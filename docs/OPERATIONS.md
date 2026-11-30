@@ -23,7 +23,7 @@ First start downloads the Postgres+AGE image, the Qdrant image, the Valkey image
 
 ## Network exposure and host ports
 
-Every published port binds to `OPENCG__BIND_ADDRESS`, which defaults to `127.0.0.1`, so nothing is reachable from other machines unless you change it. Set it to `0.0.0.0` only on purpose, and only after setting real passwords and tokens (see [`SECURITY.md`](../SECURITY.md)). The pipeline and ingestion APIs have no authentication of their own.
+Every published port binds to `OPENCG__BIND_ADDRESS`, which defaults to `127.0.0.1`, so nothing is reachable from other machines unless you change it. Set it to `0.0.0.0` only on purpose, and only after setting real passwords and tokens (see [`SECURITY.md`](../SECURITY.md)). In `none` auth mode the pipeline and ingestion APIs have no authentication, which is why services refuse a non-loopback bind address in that mode.
 
 Each host port can be moved in `.env` to dodge a collision; the container ports never change:
 
@@ -414,7 +414,7 @@ The dashboards are code: JSON in [`infra/grafana/dashboards/`](../infra/grafana/
 
 Every MCP result and every audit row carries a `correlation_id`. In Grafana, open **Explore → Tempo** and run:
 
-```
+```text
 { span.correlation_id = "<correlation id>" }
 ```
 
@@ -486,6 +486,14 @@ curl http://localhost:8000/audit/42
 ```
 
 The admin UI's `/queries` page consumes these.
+
+## Known issues
+
+- **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
+- **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
+- **Run history is in memory.** The ingestion run list clears when the service restarts.
+- **Moderate and low dependency advisories** remain, each needing a major-version upgrade. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
+- **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 
 ## Troubleshooting
 

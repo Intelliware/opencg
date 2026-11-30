@@ -1,6 +1,6 @@
 # Roadmap
 
-What openCG plans to build, and what to pick up next. Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md), the README's shipped-changes table and [`openspec/changes/archive/`](./openspec/changes/archive/); this file lists only work still to do.
+What openCG plans to build, and what to pick up next. Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md) and [`openspec/changes/archive/`](./openspec/changes/archive/); this file lists only work still to do.
 
 ## How to use this roadmap
 
