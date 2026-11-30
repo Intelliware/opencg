@@ -22,7 +22,7 @@ Overdraft limits are offered in steps of CAD 100, from CAD 100 up to CAD 1,000 f
 |---|---|
 | Monthly overdraft protection fee | CAD 5, charged only in months the overdraft is used |
 | Interest on the overdrawn balance | Daily, at the rate published on our website |
-| Non-sufficient-funds fee (no protection, item declined) | CAD 45 |
+| Non-sufficient-funds fee (no protection, item declined) | CAD 10, at most once in two business days, and none when the shortfall is under CAD 10 |
 | Item paid beyond the limit | CAD 20 |
 
 Interest accrues each day the account is overdrawn and is charged at month end.
