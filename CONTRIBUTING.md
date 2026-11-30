@@ -36,7 +36,7 @@ Every published port binds to `127.0.0.1` and can be moved in `.env` if somethin
 
 - **Starting:** in your proposal PR, set the item to `proposed` and add yourself as `Owner`.
 - **Approved:** set it to `in-progress`.
-- **Shipped:** the PR that runs `openspec archive <id>` deletes the item. The CHANGELOG and the README's shipped table record it from then on.
+- **Shipped:** the PR that runs `openspec archive <id>` deletes the item. The CHANGELOG and `openspec/changes/archive/` record it from then on.
 
 `make check-roadmap` (part of `make ci-static`) fails if the roadmap and `openspec/changes/` disagree, and says how to fix it.
 
@@ -68,8 +68,12 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook | `make storybook` | no | Static build of every component story |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
+| Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
+
+In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly.
 
 ### Running the e2e suite
 
@@ -100,7 +104,11 @@ The agent guide ([`AGENTS.md`](./AGENTS.md)) holds the full list. The ones revie
 - Python tests against asyncpg use the fake `_Pool`/`_Conn` pattern (see `services/pipeline/tests/test_catalog.py`).
 - New compose ports use `${OPENCG__<SERVICE>__HOST_PORT:-default}` and bind to `${OPENCG__BIND_ADDRESS:-127.0.0.1}`.
 
-`AGENTS.md`, `CLAUDE.md` and `.cursor/rules/opencg.mdc` must keep identical bodies; `make check-agent-guides` enforces it.
+`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md` must keep identical bodies; `make check-agent-guides` enforces it.
+
+## Writing documentation
+
+The README is for someone deciding whether to use openCG and trying it for the first time; reference material belongs in `docs/`. Follow [`docs/STYLE.md`](./docs/STYLE.md), and run `make check-docs` before you commit documentation changes.
 
 ## Commits and pull requests
 

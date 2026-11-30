@@ -1,0 +1,188 @@
+# Architecture
+
+This page explains how openCG is built: the retrieval pipeline, the services and stores, the data model, and the rules the system enforces. Read it to understand the design or before changing it. To run the stack, see [`OPERATIONS.md`](./OPERATIONS.md); for every endpoint, see [`API.md`](./API.md).
+
+## The retrieval pipeline
+
+Every request from an AI tool runs the same stages in order. Each stage answers one question, and each is independently testable, observable and replaceable.
+
+| Stage | Question it answers | In openCG today |
+|---|---|---|
+| Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
+| Hybrid retrieval | What is relevant? | Dense search in Qdrant and full-text search in Postgres, run in parallel and fused by reciprocal rank fusion |
+| Entitle | What may they see? | One OPA decision per candidate, based on its classification and the caller's roles. Denied candidates are removed |
+| Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
+| Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
+
+Intent classification, reranking and token-budget compression are planned stages; see [`ROADMAP.md`](../ROADMAP.md).
+
+## Services and stores
+
+```mermaid
+flowchart LR
+  subgraph clients["Clients"]
+    direction TB
+    ai["AI tools: Claude Code, Claude Desktop, Cursor, claude.ai, agents"]
+    browser["Browser: admin UI"]
+  end
+  mcp["MCP server (TypeScript, :8181)"]
+  ui["Admin UI (Next.js, :3000)"]
+  subgraph private["Loopback or private network"]
+    direction TB
+    pipe["Pipeline (FastAPI, :8000)"]
+    ing["Ingestion (FastAPI + CLI, :8100)"]
+    pg[("Postgres + Apache AGE: catalogue, graph, audit")]
+    qd[("Qdrant: vectors")]
+    vk[("Valkey: cache, sessions")]
+    ol["Ollama: embeddings"]
+    opa["OPA: policy"]
+  end
+  idp["OIDC issuer: bundled Keycloak or your own"]
+  chat["Chat model: Ollama Cloud (graph extraction)"]
+  src[("Git repositories")]
+  ai --> mcp
+  browser --> ui
+  mcp --> pipe
+  ui --> pipe
+  pipe --> pg
+  pipe --> qd
+  pipe --> ol
+  pipe --> opa
+  pipe -- "proxy runs" --> ing
+  ing --> pg
+  ing --> qd
+  ing --> ol
+  ing --> chat
+  ing -- "clone" --> src
+  mcp -.-> idp
+  ui -.-> idp
+  pipe -.-> idp
+```
+
+| Component | Technology | Role | Default host port |
+|---|---|---|---|
+| MCP server | TypeScript, `@modelcontextprotocol/sdk` | Exposes openCG's tools over stdio or Streamable HTTP (`/mcp`) | 8181 |
+| Pipeline | Python 3.12, FastAPI, asyncpg | Retrieval, admin APIs, graph APIs, proxy to ingestion | 8000 |
+| Ingestion | Python 3.12, FastAPI, Click CLI | Clone, chunk, embed and store sources; extract the knowledge graph | 8100 |
+| Admin UI | Next.js 16, React 19 | Inspect queries, vectors, entities, ingestion and the graph | 3000 |
+| Postgres + Apache AGE | PostgreSQL 16 | Catalogue, audit logs, knowledge graph | 5432 |
+| Qdrant | Qdrant | Vector store | 6333 |
+| Valkey | Valkey | Admin UI sessions; cache (unused so far) | 6379 |
+| Ollama | Ollama | Local embeddings (`nomic-embed-text`) | 11435 |
+| OPA | Open Policy Agent | Entitlement and action decisions | 8281 (debugging only) |
+| Keycloak | Keycloak | Bundled OIDC issuer, `oidc` mode only | 8380 |
+| OTel Collector | OpenTelemetry | Receives traces from every service | 4318 |
+
+Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPERATIONS.md`](./OPERATIONS.md#network-exposure-and-host-ports).
+
+**Trust boundary.** In `oidc` mode every service checks the caller's access token on every route except health and metrics, and OPA authorises each action. In `none` mode nothing is authenticated, so the services refuse to start on a non-loopback bind address. Postgres, Qdrant, Valkey and Ollama have no openCG authentication; keep them on loopback or a private network.
+
+## Stack
+
+| Concern | Choice |
+|---|---|
+| Monorepo | `pnpm` + `uv` workspaces |
+| MCP server | TypeScript (`@modelcontextprotocol/sdk`) |
+| Pipeline, ingestion, workers | Python 3.12 (FastAPI, asyncpg, httpx) |
+| Vector store | Qdrant (dense and lexical fusion) |
+| Catalogue, audit, graph | PostgreSQL 16 + Apache AGE |
+| Cache, admin UI sessions | Valkey |
+| Identity, policy | Any OIDC provider (bundled Keycloak `26.8.1` for local use); OPA `1.21.4` for entitlement and action decisions |
+| Embeddings | Ollama (`nomic-embed-text`, compose-internal) |
+| Chat, extraction | Ollama Cloud (`gemma4:31b` default) |
+| Admin UI | Next.js 16 (App Router, React 19) + Storybook |
+| Observability | OpenTelemetry → Collector → Tempo, Prometheus, Grafana (opt-in: `make up-obs`); `/metrics` on every service |
+| Tests | pytest, vitest, Playwright (admin UI end-to-end), a deterministic smoke script |
+| Deployment | Docker Compose (`dev` profile; smoke and e2e overlays for tests) |
+| CI | GitHub Actions: `static`, `dependency-review`, full-stack `stack`, `observability`; Dependabot |
+
+## Ingestion
+
+The `git` connector is the only one so far. It clones a repository and splits it two ways:
+
+- **Code files** become one chunk per AST symbol (class, function or method), using [graphifyy](https://github.com/safishamsi/graphify). The same pass writes a deterministic code graph (`calls`, `imports`, `uses`) as confirmed edges.
+- **Text files** become paragraph chunks. After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+
+Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`.
+
+## Data model
+
+### PostgreSQL 16 + Apache AGE
+
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `090_grants`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+
+Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
+
+**`opencg.entity`** is the catalogue: one row per document (parent) and per chunk.
+
+| Column | Type | Notes |
+|---|---|---|
+| `entity_id` | `uuid` PK | Stable: derived from tenant and `source_uri` (chunks from the parent and chunk or symbol ID) |
+| `tenant` · `source` · `source_uri` | `text` not null | Unique together (`entity_source_uri_uq`); chunk URIs carry `#chunk=N` or `#symbol=<id>` |
+| `source_revision` | `text` | For example the git commit |
+| `parent_entity_id` | `uuid` → `entity`, on delete cascade | Null for documents |
+| `title` · `body` | `text` (`body` not null) | Raw text, kept for replay and the admin UI |
+| `content_hash` | `text` not null | |
+| `classification` | `text`, default `internal` | Checked by OPA at retrieval |
+| `owner` | `text` | |
+| `metadata` | `jsonb`, default `{}` | For example `chunk_index`, `symbol_id` |
+| `freshness_state` | `text`, default `fresh` | `fresh`, `stale` or `unknown` |
+| `created_at` · `updated_at` · `ingested_at` · `last_verified_at` | `timestamptz` | |
+| `tombstoned_at` | `timestamptz` | Soft delete; cleared by re-ingest |
+
+Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
+
+**`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
+
+- **Columns:** `correlation_id`, `tenant`, `principal`, `roles text[]`, `tool`, `query`, `intent_plan`, `retriever_versions`, `model_versions` (`jsonb`), `vector_collection`, `vector_snapshot_id`, `candidate_ids uuid[]`, `candidate_decisions jsonb`, `final_entity_ids uuid[]`, `final_context_hash`, `tokens_in`, `tokens_out`, `latency_ms`, `outcome` (`ok` or `error`), `error_code`, `legal_hold boolean`, `auth_method`, and the cost columns.
+- **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set.
+- **Indexes:** `correlation_id`; `(principal, created_at desc)`; `(tenant, created_at desc)`.
+
+**`opencg.access_audit_log`** records every denied request and every allowed state-changing action. See [`OPERATIONS.md`](./OPERATIONS.md#access-audit-log).
+
+**`opencg.relationship_vocab`** holds the relationship types. Columns: `name` PK (`^[a-z][a-z0-9_]*$`), `description`, `inverse`, `directed`, `deprecated_at`, `created_at`. Ten are seeded:
+
+- semantic: `depends_on`, `defined_in`, `supersedes`, `mentions`, `related_to` (undirected), `causes`, `derived_from`;
+- code: `calls`, `imports`, `uses`.
+
+**`opencg.concept`** holds the graph nodes.
+
+- **Columns:** `concept_id` PK, `tenant`, `name`, `dedupe_key` (unique per tenant), `description`, `aliases text[]`, `state`, `confidence`, `extractor_version`, `symbol_id`, `symbol_kind`, `source_entity_id`, `created_at`, `updated_at`, `tombstoned_at`.
+- **States:** `candidate`, `confirmed` or `tombstoned`.
+- **Indexes:** `(tenant, state)`; `(tenant, symbol_id)` where set.
+
+**`opencg.relationship_edge`** holds the graph edges.
+
+- **Columns:** `edge_id` PK, `tenant`, `type` (→ `relationship_vocab.name`), `from_concept_id`, `to_concept_id` (→ `concept`), `state` (the same three values), `confidence`, `extractor_version`, `created_at`, `updated_at`, `tombstoned_at`.
+- **Constraints:** `(tenant, from, type, to)` is unique.
+- **Indexes:** `(state, confidence desc)`, `from_concept_id`, `to_concept_id`.
+
+**`opencg.relationship_evidence`** records which chunks support an edge. Columns: `evidence_id` bigserial PK, `edge_id` (→ `relationship_edge`, on delete cascade), `entity_id` (→ `entity`), `span`, `extractor_version`, `confidence`, `created_at`. Indexes: `edge_id`, `entity_id`.
+
+**`opencg.graph_audit_log`** records every graph state change.
+
+- **Columns:** `id`, `created_at`, `actor`, `tenant`, `target_kind` (`concept`, `edge` or `vocab`), `target_id`, `from_state`, `to_state`, `reason`, `before` and `after` (`jsonb`).
+- **Immutability:** the trigger `graph_audit_log_no_modify` rejects every `UPDATE` and `DELETE`.
+- **Indexes:** `(target_id, created_at desc)`, `(actor, created_at desc)`, `(tenant, created_at desc)`.
+
+### Qdrant
+
+There is one collection per source, named `<collection_prefix><source>` (default `default__git`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
+
+The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time, not written to Qdrant.
+
+### Valkey
+
+Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but not used yet.
+
+## Business rules
+
+- **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
+- **Audit on every retrieval.** Each retrieval writes one audit row recording every candidate's decision and the policy revision.
+- **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search, while its Qdrant point stays. Re-ingesting the source clears the tombstone. Tombstoning does not cascade to chunks.
+- **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.
+- **Graph states.** Code relationships from graphifyy are written `confirmed`. Relationships extracted from text stay `candidate` until an operator promotes them. Those below `OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE` (0.6) or with an unknown type are dropped.
+- **Extraction is best-effort.** Extractor failures are logged and counted, and never fail an ingest.
+- **Audit logs are append-only.** Database triggers enforce it; corrections are new rows.
+- **Token accounting.** Every model call records its tokens on its OTel span and in `opencg_tokens_total`.
+- **"Run now" URL guard.** URLs must be `https`, `ssh`, `git` or `user@host:path`, and must resolve to public addresses unless listed in `OPENCG__INGESTION__GIT__ALLOWED_HOSTS`. They may not embed a password, start with `-`, or use `ext::` or `file://`. Local paths are allowed only under `OPENCG__INGESTION__GIT__LOCAL_ROOTS`.

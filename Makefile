@@ -25,7 +25,7 @@ PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -169,8 +169,11 @@ api-key: ## Print a new dev-only API key and its key-file entry: `make api-key N
 opa-revision: ## Recompute infra/opa/data/opencg.json meta.revision after editing a policy or data file
 	python3 infra/opa/revision.py --write
 
-check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc bodies differ
+check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc / .github/copilot-instructions.md bodies differ
 	./scripts/check-agent-guides.sh
+
+check-docs: ## Check README.md, CONTRIBUTING.md and docs/*.md against docs/STYLE.md
+	python3 scripts/check-docs.py
 
 check-roadmap: ## Fail if ROADMAP.md is malformed or out of step with openspec/changes/
 	python3 scripts/check-roadmap.py
@@ -187,7 +190,7 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test opa-test storybook check-agent-guides check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke and e2e (needs .env)
 	$(COMPOSE) $(PROFILES) up -d --wait

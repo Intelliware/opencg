@@ -1,6 +1,6 @@
 # Open Context Graph — Agent guide
 
-> **This file is the canonical agent guide. It is duplicated to `CLAUDE.md` and `.cursor/rules/opencg.mdc` so the three tools that respect different file conventions all see the same instructions. If you update one, update the others (or run `make sync-agent-files` if it exists).**
+> **This file is the canonical agent guide. Its body is duplicated to `CLAUDE.md` (Claude Code), `.cursor/rules/opencg.mdc` (Cursor) and `.github/copilot-instructions.md` (GitHub Copilot), so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
 
 You are working on **Open Context Graph** (openCG) — an open-source, self-hostable enterprise context-engineering pipeline that exposes a private knowledge catalogue to any AI tool through MCP. Read this file before doing anything else.
 
@@ -69,11 +69,28 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 - **Metrics and dashboards**: every service serves `/metrics`; metric families live in `packages/shared-py/src/opencg_shared/metrics.py` (the MCP server mirrors two in `services/mcp-server/src/metrics.ts`). Ingestion runs in Prometheus multiprocess mode, so use only counters and histograms there (a gauge needs a `multiprocess_mode`). Dashboards are JSON in `infra/grafana/dashboards/`; `make check-dashboards` fails on an `opencg_*` metric the shared module doesn't define. The observability overlay is opt-in: never add Prometheus, Tempo or Grafana to the default `dev` stack or the `stack` CI job.
 - **Best-effort extraction**: ingest-time chat-model calls (the knowledge-graph text extractor) MUST NOT fail the ingest on extractor errors. Log + counter + continue.
 
+## Writing documentation
+
+The README is for someone deciding whether to use openCG and trying it for the first time, not for its builders. Reference material belongs in `docs/`, contributor material in `CONTRIBUTING.md`, and project history in `CHANGELOG.md` and `openspec/`. Before editing any Markdown outside `openspec/`, read `docs/STYLE.md`. It has the audiences, the fixed README outline and these rules:
+
+1. Lead with the reader's outcome: the first paragraph says what the page is for and who should read it.
+2. Explain before you reference: a concept, a table or a diagram comes before routes, columns or flags.
+3. Use plain words: no change names, archive dates or stage jargon in the README or `docs/`; define terms on first use.
+4. Keep paragraphs short (about five sentences or 120 words, one idea each), in active voice, addressing the reader as "you".
+5. Number the steps, one action each, prerequisites first, and say what success looks like.
+6. Make commands copy-pasteable from the repo root, with placeholders written as `<repo-url>`.
+7. Give every fenced code block a language tag.
+8. Give every image alt text, and prefer Mermaid diagrams.
+9. Link, don't duplicate: one home per fact.
+10. Use Canadian spelling: catalogue, organisation, behaviour, licence (the noun).
+
+A new file in `docs/` needs a row in the README's Documentation table. Run `make check-docs` before committing documentation; CI runs it in the `static` job.
+
 ## Where stuff lives
 
-```
+```text
 openspec/changes/<name>/            in-flight changes (proposal + design + specs + tasks)
-openspec/specs/                     archived spec baseline (empty until first archive)
+openspec/specs/                     merged spec baseline
 openspec/project.md                 project context loaded by OpenSpec skills
 packages/shared/                    TS wire types
 packages/shared-py/                 Python mirrors + OTel + Prom + config loader
@@ -93,12 +110,12 @@ infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
 infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Grafana overlay (make up-obs)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
-scripts/                            check-agent-guides.sh, check-dashboards.py (+ tests/)
+scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)
 demo/                               synthetic demo packs, personas and demo-seed/reset/smoke scripts (docs/DEMO.md)
 infra/compose/docker-compose.demo.yml  demo overlay: packs mounted into ingestion, persona API keys file
 .github/                            CI workflow, Dependabot, ruleset, templates
-docs/OPERATIONS.md                  operator runbook
+docs/                               README's reference: ARCHITECTURE, API, MCP, OPERATIONS (runbook), DEMO, STYLE (doc rules)
 ```
 
 ## Secrets

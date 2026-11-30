@@ -46,6 +46,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - **Provider label for Ollama Cloud chat is now `ollama-cloud`** (was `ollama`) on tokens, cost, provider errors and spans; `providers.chat.provider` defaults to `ollama-cloud`, and an older `provider: ollama` block with an `ollama.com` base URL is relabelled at start-up. Queries or dashboards that filter chat on `provider="ollama"` need updating.
 - Embedding tokens spent during ingestion are now counted (`opencg_tokens_total{stage="ingest_embed"}`).
 - `make down` and `make down-v` also remove the observability overlay's containers (and, for `down-v`, its volumes) and orphaned overlay services.
+- **The README is rewritten for first-time readers**, following the structure of NVIDIA's auto-ontology README: what openCG is and why, a numbered Quickstart with expected output, how it works, and connecting AI tools. Reference material moved to the new `docs/ARCHITECTURE.md`, `docs/API.md` and `docs/MCP.md`. The documentation rules are in `docs/STYLE.md`, enforced by the new `make check-docs` (CI `static` job), and carried in the agent guides, which now include `.github/copilot-instructions.md` for GitHub Copilot.
 
 ### Fixed
 

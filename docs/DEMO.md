@@ -50,7 +50,7 @@ Start `claude`, run `/mcp`, choose **opencg → Authenticate**, and sign in as a
 ```json
 { "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "http://localhost:8181/mcp"] } } }
 ```
-A claude.ai custom connector needs a public HTTPS URL. See the README's "Connect from claude.ai"; it isn't needed for a local demo.
+A claude.ai custom connector needs a public HTTPS URL. See [Connect from claude.ai](./MCP.md#connect-from-claudeai); it isn't needed for a local demo.
 
 **Cursor.** Add this to `~/.cursor/mcp.json` and sign in when prompted:
 ```json

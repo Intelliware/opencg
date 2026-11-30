@@ -49,6 +49,7 @@ jobs:
       - run: make opa-test # Rego tests + policy revision check, via the pinned OPA image
       - run: make storybook
       - run: make check-agent-guides
+      - run: make check-docs
       - run: make check-dashboards
       - run: make openspec-validate
       - run: make secrets-scan
