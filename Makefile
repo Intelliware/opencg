@@ -133,6 +133,7 @@ DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 PACK ?= all
 
 demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
+	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
 	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json
 	$(DEMO_COMPOSE) up -d --wait
@@ -192,9 +193,10 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 
 ci-static: lint typecheck test opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
 
-ci-stack: ## CI's stack job, locally: start the stack, then smoke and e2e (needs .env)
+ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
 	$(COMPOSE) $(PROFILES) up -d --wait
 	$(MAKE) smoke
 	$(MAKE) e2e
+	$(MAKE) demo-smoke
 
 ci: ci-static ci-stack ## The whole CI gate, locally

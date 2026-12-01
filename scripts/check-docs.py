@@ -46,6 +46,8 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 MD_LINK_RE = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+\"[^\"]*\")?\s*\)")
 HTML_ATTR_RE = re.compile(r"<(a|img)\b[^>]*>", re.IGNORECASE)
+# A reference-style link definition: `[label]: target` (up to three spaces in).
+REF_DEF_RE = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?")
 INLINE_CODE_RE = re.compile(r"`+[^`]*`+")
 WORD_RE = re.compile(r"[\w'\u2019-]+")
 
@@ -161,6 +163,12 @@ def parse(path: Path, root: Path) -> Doc:
     return doc
 
 
+def _attr(tag: str, name: str) -> str | None:
+    """An HTML attribute's value, in double or single quotes."""
+    m = re.search(rf"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)
+    return None if m is None else (m.group(1) if m.group(1) is not None else m.group(2))
+
+
 def links(doc: Doc) -> list[tuple[int, bool, str, str]]:
     """(line, is_image, text_or_alt, target) for every Markdown and HTML link or image."""
     out = []
@@ -170,19 +178,15 @@ def links(doc: Doc) -> list[tuple[int, bool, str, str]]:
         line = INLINE_CODE_RE.sub("", raw)
         for m in MD_LINK_RE.finditer(line):
             out.append((n, m.group(1) == "!", m.group(2), m.group(3)))
+        ref = REF_DEF_RE.match(line)
+        if ref:
+            out.append((n, False, ref.group(1), ref.group(2)))
         for m in HTML_ATTR_RE.finditer(line):
             tag = m.group(0)
             attr = "src" if m.group(1).lower() == "img" else "href"
-            target = re.search(rf'\b{attr}\s*=\s*"([^"]*)"', tag)
-            alt = re.search(r'\balt\s*=\s*"([^"]*)"', tag)
-            out.append(
-                (
-                    n,
-                    m.group(1).lower() == "img",
-                    alt.group(1) if alt else "",
-                    target.group(1) if target else "",
-                )
-            )
+            target = _attr(tag, attr)
+            alt = _attr(tag, "alt")
+            out.append((n, m.group(1).lower() == "img", alt or "", target or ""))
     return out
 
 

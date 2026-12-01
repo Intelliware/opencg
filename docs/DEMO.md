@@ -22,7 +22,7 @@ make demo-up              # stack in signed-in (oidc) mode with the bundled Keyc
 make demo-seed            # personas + all packs; or PACK=wealth|payments|retail
 ```
 
-`make demo-up OBS=1` adds Prometheus, Tempo and Grafana (about 700 MB more) for the trace walkthrough in step 5. Re-running `make demo-seed` is safe: personas are updated, and documents keep their IDs, so nothing is duplicated.
+`make demo-up OBS=1` adds Prometheus, Tempo and Grafana (about 700 MB more) for the trace walkthrough in step 5. Re-running `make demo-seed` is safe: personas are updated (demo roles they should no longer have are removed), documents keep their IDs so nothing is duplicated, and anything `make demo-reset` removed comes back.
 
 **What seeding creates:**
 
@@ -57,13 +57,16 @@ A claude.ai custom connector needs a public HTTPS URL. See [Connect from claude.
 { "mcpServers": { "opencg": { "url": "http://localhost:8181/mcp" } } }
 ```
 
-**If a tool can't sign in, use a persona API key (dev only).** Run `DEMO_API_KEYS=1 make demo-seed`. One key per persona is written to `demo/.persona-keys` (mode 600, gitignored); they are never printed. Send a key as a header:
+**If a tool can't sign in, use a persona API key (dev only).** Run `DEMO_API_KEYS=1 make demo-seed`. One key per persona is written to `demo/.persona-keys` (mode 600, gitignored); they are never printed. Re-running keeps existing keys; delete `demo/.persona-keys` and run it again to replace them all. Send a key as a header:
 ```json
 { "mcpServers": { "opencg-reader": { "url": "http://localhost:8181/mcp",
   "headers": { "Authorization": "Bearer <the demo-reader key from demo/.persona-keys>" } } } }
 ```
 
-**Check the connection** before the audience arrives. Ask: *"Using opencg, what are the wire cut-off times?"* Every persona gets the same public answer from the *Juniper Bay Payments Wire and EFT Fees and Cut-off Times*.
+**Check the connection** before the audience arrives. Ask a question about a public document in a pack you seeded, and every persona gets the same answer:
+- payments: *"Using opencg, what are the wire cut-off times?"* (the *Juniper Bay Payments Wire and EFT Fees and Cut-off Times*);
+- wealth: *"Using opencg, what does the wealth fee schedule charge?"* (the *Juniper Bay Wealth Fee Schedule*);
+- retail: *"Using opencg, what are the overdraft protection terms?"* (the *Juniper Bay Bank Overdraft Protection Terms*).
 
 **Switch persona:**
 - with OAuth, sign out at `http://localhost:8380/realms/opencg/account` and authenticate the tool again;
@@ -142,5 +145,5 @@ The reset tombstones the pack's documents, and the concepts first seen in them, 
 | `OPENCG__DEMO__PASSWORD is not set` | Copy the line from `.env.example` into `.env` |
 | Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It restarts OPA so the demo domains load, and adds the demo roles to the `opencg` token scope |
 | Tool sign-in fails or loops | Check `http://localhost:8380` is reachable and `OPENCG__KEYCLOAK__PUBLIC_URL` matches it; use a persona API key meanwhile |
-| Graph is empty | Set `OPENCG__PROVIDERS__CHAT__API_KEY`, then re-run `make demo-seed` |
+| Graph is empty | Set `OPENCG__PROVIDERS__CHAT__API_KEY` in `.env`, run `make demo-up` so `ingestion` restarts with it, then re-run `make demo-seed` |
 | Port already in use | Move it in `.env` (for example `OPENCG__ADMIN_UI__HOST_PORT`), then run `make demo-up` again |

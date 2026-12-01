@@ -115,6 +115,23 @@ def test_broken_anchor_fails_and_good_anchor_passes(repo: Path) -> None:
     assert len(found) == 1 and "no heading for #teardown" in found[0]
 
 
+def test_reference_style_link_is_checked(repo: Path) -> None:
+    (repo / "docs" / "GUIDE.md").write_text(
+        GUIDE + "\nSee [ops][o] and [setup][s].\n\n[o]: ./OPS.md\n[s]: #setup\n"
+    )
+    found = problems(repo)
+    assert len(found) == 1 and "link target ./OPS.md does not exist" in found[0]
+
+
+def test_single_quoted_html_attributes(repo: Path) -> None:
+    (repo / "docs" / "GUIDE.md").write_text(
+        GUIDE + "\n<a href='./OPS.md'>ops</a> <img src='./x.png'>\n"
+    )
+    found = problems(repo)
+    assert any("link target ./OPS.md does not exist" in p for p in found)
+    assert any("no alt text" in p for p in found)
+
+
 def test_same_file_anchor(repo: Path) -> None:
     (repo / "docs" / "GUIDE.md").write_text(
         GUIDE + "\nBack to [setup](#setup), not [this](#nowhere).\n"

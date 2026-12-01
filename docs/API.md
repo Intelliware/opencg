@@ -6,7 +6,7 @@ Host ports below are the defaults; all of them can be moved in `.env`.
 
 ## Authentication
 
-In `oidc` mode every endpoint except `/healthz`, `/readyz` and `/metrics` needs `Authorization: Bearer <access token>` from the configured issuer. OPA authorises every route as one action, such as `retrieve`, `graph.write` or `ingestion.run`.
+In `oidc` mode every pipeline, ingestion and MCP server endpoint needs `Authorization: Bearer <access token>` from the configured issuer, except `/healthz`, `/readyz`, `/metrics` and the OAuth discovery document `/.well-known/oauth-protected-resource`. OPA authorises every route as one action, such as `retrieve`, `graph.write` or `ingestion.run`. The admin UI uses a sign-in session instead of a token, and its `/api/healthz` and `/api/auth/*` routes are open so you can sign in.
 
 In `none` mode requests run as the stub identity, and OPA still applies. Dev-only API keys (`ock_…`) work in either mode when `OPENCG__ENVIRONMENT=dev`. See [`OPERATIONS.md`](./OPERATIONS.md#authentication-and-access-control).
 

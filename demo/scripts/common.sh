@@ -9,10 +9,16 @@ PACKS=(wealth payments retail)
 CLASSES=(public internal confidential)
 
 # cfg KEY DEFAULT: the shell value, else the last KEY= line in .env, else DEFAULT.
+# Like the Makefile's env_value, surrounding quotes are stripped from .env values.
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
   if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
-    value="$(sed -n "s/^${key}=//p" "$ROOT/.env" | tail -n 1)"
+    value="$(sed -n "s/^[[:space:]]*${key}=//p" "$ROOT/.env" | tail -n 1)"
+    value="${value%$'\r'}"
+    case "$value" in
+      \"*\") value="${value#\"}"; value="${value%\"}" ;;
+      \'*\') value="${value#\'}"; value="${value%\'}" ;;
+    esac
   fi
   printf '%s' "${value:-$default}"
 }
@@ -50,11 +56,12 @@ require_dev() {
   [ "$env" = "dev" ] || die "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$env')"
 }
 
-# packs_for ARG: expand wealth|payments|retail|all to pack names.
-packs_for() {
+# select_packs ARG: set SELECTED from wealth|payments|retail|all. Runs in the
+# calling shell (not a subshell), so a bad value stops the script.
+select_packs() {
   case "${1:-all}" in
-    all) printf '%s\n' "${PACKS[@]}" ;;
-    wealth | payments | retail) printf '%s\n' "$1" ;;
+    all) SELECTED=("${PACKS[@]}") ;;
+    wealth | payments | retail) SELECTED=("$1") ;;
     *) die "PACK must be wealth, payments, retail or all (got '$1')" ;;
   esac
 }
@@ -67,15 +74,36 @@ classification_of() {
 # prefix_of PACK CLASS: the source URI prefix of every entity from that folder.
 prefix_of() { printf 'git://opencg-demo-%s-%s/' "$1" "$2"; }
 
+# pack_uri_sql PACK [COLUMN]: a SQL condition true only for the pack's three exact
+# folder prefixes (starts_with, so no LIKE wildcards can widen the match).
+pack_uri_sql() {
+  local col="${2:-source_uri}" class out=""
+  for class in "${CLASSES[@]}"; do
+    out="${out:+$out OR }starts_with($col, '$(prefix_of "$1" "$class")')"
+  done
+  printf '(%s)' "$out"
+}
+
+# sql QUERY: run one query in the postgres container; tuples only, unaligned.
+sql() {
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"' sh "$1" </dev/null
+}
+
+# DEMO_RESET_REASON tags the concept tombstones demo-reset makes, so demo-seed
+# can restore exactly those (and not a concept a reviewer tombstoned).
+DEMO_RESET_REASON="demo-reset"
+
 # kcadm ARGS...: Keycloak admin CLI inside the keycloak container, logged in with
 # the bootstrap admin from the container's own environment (never on our command line).
+# kcadm get writes a stray blank line to stderr; real errors still come through.
 kcadm() {
   "${COMPOSE[@]}" exec -T keycloak sh -c '
     /opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config \
       --server http://localhost:8080 --realm master \
       --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
     exec /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config
-  ' kcadm "$@" </dev/null
+  ' kcadm "$@" </dev/null 2> >(grep -v '^[[:space:]]*$' >&2 || true)
 }
 
 # client_token CLIENT_ID: a client-credentials access token for a demo service

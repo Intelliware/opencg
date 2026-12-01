@@ -43,3 +43,11 @@
 - [x] 6.2 `make ci-static`, `make smoke`, `make demo-smoke` (`make ci-static`, `make smoke` and `make demo-smoke` pass locally)
 - [x] 6.3 Set the `ROADMAP.md` item to `in-progress` when implementation starts. Commit, push and open the PR
 - [ ] 6.4 After merge: `openspec archive add-showcase-seed-packs`, and delete the roadmap item in the same PR
+
+## 7. Review fixes (PR #8 review, 2026-11-30)
+
+- [x] 7.1 Seed and reset stop on a bad `PACK` value; `personas.json` and `questions.json` load in the calling shell, so a missing or malformed file fails
+- [x] 7.2 Keycloak: password set over stdin with `set -eu` (no temp file); demo roles read from `personas.json`, only missing scope mappings added, failures stop the seed; re-seeding removes managed demo roles a persona or service account no longer has; `DEMO_API_KEYS=1` keeps existing keys (delete `demo/.persona-keys` to rotate)
+- [x] 7.3 Reset matches the three exact folder prefixes, tags its concept tombstones `demo-reset`, and skips concepts a relationship found outside the pack uses; seed restores only `demo-reset` tombstones in the selected packs, through the API (a reviewer's tombstone stays). Checked by hand with a test concept, since the chat stub's concepts are all first seen in the group documents
+- [x] 7.4 `demo-smoke`: leak check on each fragment's `classification`, every chunk's classification checked, bad-`PACK` check, and a reset → re-seed round trip
+- [x] 7.5 `cfg()` strips quotes like the Makefile; `demo-up` refuses a non-dev environment; `ci-stack` runs `demo-smoke`; DEMO.md, API.md and the approval-limits prose corrected; `check-docs` follows reference-style links and single-quoted HTML attributes

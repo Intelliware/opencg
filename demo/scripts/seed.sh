@@ -1,53 +1,102 @@
 #!/usr/bin/env bash
 # make demo-seed PACK=wealth|payments|retail|all
 #
-# 1. Demo roles, personas and service accounts in the bundled Keycloak (idempotent).
+# 1. Demo roles, personas and service accounts in the bundled Keycloak (idempotent;
+#    a re-run also removes demo roles a persona should no longer have).
 # 2. Ingests demo/packs/group/internal once, then each pack's public, internal and
 #    confidential folders as separate runs (confidential as confidential:<pack>).
+# 3. Restores the concepts a previous demo-reset tombstoned in the selected packs.
 # Runs only with OPENCG__ENVIRONMENT=dev. DEMO_STUB=1 uses the smoke chat stub.
 set -euo pipefail
 # shellcheck source=demo/scripts/common.sh
 source "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
 require_dev
-PACK="${1:-${PACK:-all}}"
-SELECTED=()
-while IFS= read -r p; do SELECTED+=("$p"); done < <(packs_for "$PACK")
+select_packs "${1:-${PACK:-all}}"
+
+# Read demo/personas.json once, in this shell, so a missing or malformed file stops
+# the script (a python3 inside < <(...) would fail silently).
+PERSONAS_TSV="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+for r in d["roles"]:
+    print("role", r["name"], r["description"], sep="\t")
+for p in d["personas"]:
+    print("persona", p["username"], p["first"], p["last"], " ".join(p["roles"]), sep="\t")
+for s in d["service_accounts"]:
+    print("service", s["client_id"], " ".join(s["roles"]), sep="\t")
+' "$DEMO/personas.json")"
+# rows_of KIND: the personas.json rows of one kind, without the kind column.
+rows_of() { awk -v k="$1" 'index($0, k "\t") == 1 { print substr($0, length(k) + 2) }' <<<"$PERSONAS_TSV"; }
+# The demo domain roles (personas.json "roles"), and every role the demo assigns.
+# Only these managed roles are ever removed from a persona or service account.
+DOMAIN_ROLES="$(rows_of role | cut -f1 | tr '\n' ' ')"
+MANAGED_ROLES="$(
+  {
+    rows_of role | cut -f1
+    rows_of persona | cut -f4 | tr ' ' '\n'
+    rows_of service | cut -f2 | tr ' ' '\n'
+  } | sort -u | tr '\n' ' '
+)"
+[ -n "${DOMAIN_ROLES// /}" ] || die "demo/personas.json lists no roles"
 
 # --- Keycloak -----------------------------------------------------------------
 role_rep() { kcadm get "roles/$1" -r opencg 2>/dev/null; }
+json_names() { python3 -c 'import json, sys; [print(r["name"]) for r in json.load(sys.stdin)]'; }
+has_word() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 ensure_roles() {
-  local name description scope_id reps
+  local name description scope_id missing
   while IFS=$'\t' read -r name description; do
     if ! role_rep "$name" >/dev/null; then
-      kcadm create roles -r opencg -s "name=$name" -s "description=$description" >/dev/null 2>&1
+      kcadm create roles -r opencg -s "name=$name" -s "description=$description" >/dev/null
       say "role $name created"
     fi
-  done < <(python3 -c 'import json,sys; [print(r["name"], r["description"], sep="\t") for r in json.load(open(sys.argv[1]))["roles"]]' "$DEMO/personas.json")
+  done < <(rows_of role)
   # The opencg client scope only puts mapped roles into tokens (fullScopeAllowed is
-  # off), so the demo roles must be added to its scope mappings.
+  # off), so the demo roles must be added to its scope mappings. Only the missing
+  # ones are added, and a failure stops the seed: otherwise tokens would silently
+  # lack the domain roles.
   scope_id="$(kcadm get client-scopes -r opencg --fields id,name --format csv --noquotes | awk -F, '$2=="opencg"{print $1}')"
   [ -n "$scope_id" ] || die "client scope 'opencg' not found in the realm"
-  reps="$(for r in wealth payments retail; do role_rep "$r"; done | python3 -c '
+  missing="$(kcadm get "client-scopes/$scope_id/scope-mappings/realm" -r opencg | json_names |
+    python3 -c 'import sys; have = set(sys.stdin.read().split()); print(" ".join(r for r in sys.argv[1].split() if r not in have))' "$DOMAIN_ROLES")"
+  if [ -n "$missing" ]; then
+    kcadm get roles -r opencg | python3 -c '
 import json, sys
-text, dec, out, i = sys.stdin.read(), json.JSONDecoder(), [], 0
-while True:
-    while i < len(text) and text[i].isspace():
-        i += 1
-    if i >= len(text):
-        break
-    obj, i = dec.raw_decode(text, i)
-    out.append(obj)
-print(json.dumps(out))')"
-  printf '%s' "$reps" | "${COMPOSE[@]}" exec -T keycloak sh -c 'cat >/tmp/demo-roles.json'
-  kcadm create "client-scopes/$scope_id/scope-mappings/realm" -r opencg -f /tmp/demo-roles.json >/dev/null 2>&1 || true
+want = sys.argv[1].split()
+reps = [r for r in json.load(sys.stdin) if r["name"] in want]
+if len(reps) != len(want):
+    sys.exit("roles missing from the realm: " + " ".join(sorted(set(want) - {r["name"] for r in reps})))
+print(json.dumps(reps))' "$missing" | "${COMPOSE[@]}" exec -T keycloak sh -c 'cat >/tmp/demo-roles.json'
+    kcadm create "client-scopes/$scope_id/scope-mappings/realm" -r opencg -f /tmp/demo-roles.json >/dev/null ||
+      die "adding $missing to the opencg client scope failed"
+    say "added $missing to the opencg token scope"
+  fi
 }
 
 user_id() { kcadm get users -r opencg -q "username=$1" -q exact=true --fields id --format csv --noquotes | head -n1; }
 
+# sync_roles USERNAME "ROLE ...": give the user every listed role, and remove any
+# other managed demo role (a stale or test grant from an earlier seed).
+sync_roles() {
+  local user="$1" want="$2" id have role
+  id="$(user_id "$user")"
+  [ -n "$id" ] || die "Keycloak user $user not found"
+  have="$(kcadm get "users/$id/role-mappings/realm" -r opencg | json_names | tr '\n' ' ')"
+  for role in $want; do
+    has_word "$role" "$have" || kcadm add-roles -r opencg --uusername "$user" --rolename "$role" >/dev/null
+  done
+  for role in $have; do
+    if has_word "$role" "$MANAGED_ROLES" && ! has_word "$role" "$want"; then
+      kcadm remove-roles -r opencg --uusername "$user" --rolename "$role" >/dev/null
+      say "removed stale role $role from $user"
+    fi
+  done
+}
+
 ensure_personas() {
-  local password username first last roles id role
+  local password username first last roles id
   password="$(cfg OPENCG__DEMO__PASSWORD "")"
   [ -n "$password" ] || die "OPENCG__DEMO__PASSWORD is not set (see .env.example)"
   while IFS=$'\t' read -r username first last roles; do
@@ -57,20 +106,21 @@ ensure_personas() {
         -s "email=$username@demo.invalid" -s "firstName=$first" -s "lastName=$last" >/dev/null
       say "persona $username created"
     fi
-    printf '%s' "$password" | "${COMPOSE[@]}" exec -T keycloak sh -c 'cat >/tmp/demo-pw'
-    "${COMPOSE[@]}" exec -T keycloak sh -c '
+    # The password goes in on stdin, never into a file or onto our command line,
+    # and a failed admin login or set-password fails the seed.
+    printf '%s' "$password" | "${COMPOSE[@]}" exec -T keycloak sh -c '
+      set -eu
+      pw="$(cat)"
       /opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config --server http://localhost:8080 \
-        --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
-      /opt/keycloak/bin/kcadm.sh set-password --config /tmp/kcadm.config -r opencg --username "$1" --new-password "$(cat /tmp/demo-pw)"
-      rm -f /tmp/demo-pw' sh "$username" </dev/null
-    for role in $roles; do
-      kcadm add-roles -r opencg --uusername "$username" --rolename "$role" >/dev/null
-    done
-  done < <(python3 -c 'import json,sys; [print(p["username"],p["first"],p["last"]," ".join(p["roles"]),sep="\t") for p in json.load(open(sys.argv[1]))["personas"]]' "$DEMO/personas.json")
+        --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" </dev/null >/dev/null 2>&1
+      /opt/keycloak/bin/kcadm.sh set-password --config /tmp/kcadm.config -r opencg --username "$1" --new-password "$pw" </dev/null >/dev/null' \
+      sh "$username" || die "setting the password for $username failed"
+    sync_roles "$username" "$roles"
+  done < <(rows_of persona)
 }
 
 ensure_service_accounts() {
-  local client roles id role
+  local client roles id
   while IFS=$'\t' read -r client roles; do
     id="$(kcadm get clients -r opencg -q "clientId=$client" --fields id --format csv --noquotes | head -n1)"
     if [ -z "$id" ]; then
@@ -79,10 +129,8 @@ ensure_service_accounts() {
         -s fullScopeAllowed=false -s 'description=openCG demo service account (dev only)' >/dev/null
       say "service account $client created"
     fi
-    for role in $roles; do
-      kcadm add-roles -r opencg --uusername "service-account-$client" --rolename "$role" >/dev/null
-    done
-  done < <(python3 -c 'import json,sys; [print(s["client_id"]," ".join(s["roles"]),sep="\t") for s in json.load(open(sys.argv[1]))["service_accounts"]]' "$DEMO/personas.json")
+    sync_roles "service-account-$client" "$roles"
+  done < <(rows_of service)
 }
 
 # --- Ingestion ----------------------------------------------------------------
@@ -126,6 +174,38 @@ ingest_folder() {
   say "ingested $pack/$class as $classification"
 }
 
+# restore_reset_concepts: put the concepts demo-reset tombstoned in the selected
+# packs back in the state they had, through the pipeline API so each restore is
+# audited. Re-ingesting deliberately leaves a tombstoned concept alone (a reviewer
+# may have removed it), so only concepts whose latest audit row is demo-reset's
+# tombstone are touched.
+restore_reset_concepts() {
+  local in_packs="" pack rows header id from action n=0
+  for pack in "${SELECTED[@]}"; do
+    in_packs="${in_packs:+$in_packs OR }$(pack_uri_sql "$pack" e.source_uri)"
+  done
+  rows="$(sql "SELECT c.concept_id, last.from_state
+    FROM (SELECT DISTINCT ON (target_id) target_id, from_state, to_state, reason
+          FROM opencg.graph_audit_log WHERE target_kind = 'concept'
+          ORDER BY target_id, id DESC) last
+    JOIN opencg.concept c ON c.concept_id::text = last.target_id
+    JOIN opencg.entity e ON e.entity_id = c.source_entity_id
+    WHERE c.state = 'tombstoned' AND last.to_state = 'tombstoned'
+      AND last.reason = '$DEMO_RESET_REASON' AND ($in_packs)")"
+  [ -n "$rows" ] || return 0
+  header="$(mktemp)"
+  (umask 077 && printf 'authorization: Bearer %s\n' "$(client_token opencg-demo-admin)" >"$header")
+  while IFS='|' read -r id from; do
+    if [ "$from" = "confirmed" ]; then action=promote; else action=demote; fi
+    curl -fsS -o /dev/null -X POST -H @"$header" -H 'content-type: application/json' \
+      -d '{"reason":"demo-seed"}' "$PIPELINE_URL/graph/concepts/$id/$action" ||
+      { rm -f "$header"; die "restoring concept $id failed"; }
+    n=$((n + 1))
+  done <<<"$rows"
+  rm -f "$header"
+  say "$n concept(s) restored from demo-reset"
+}
+
 # OPA reads its data only at start; restart it so the demo domains are loaded.
 "${COMPOSE[@]}" restart opa >/dev/null
 say "OPA reloaded (demo confidential domains)"
@@ -138,14 +218,21 @@ ensure_service_accounts
 # --- Optional per-persona dev API keys (DEMO_API_KEYS=1) -------------------------
 # Raw keys go to demo/.persona-keys (mode 600, gitignored), never to the terminal;
 # only their SHA-256 goes to demo/.api-keys.json, which pipeline and mcp-server load
-# at start, so both are restarted.
+# at start, so both are restarted. A persona's existing key is kept, so tools that
+# already use it keep working; delete demo/.persona-keys to rotate them all.
 ensure_api_keys() {
   python3 - "$DEMO/personas.json" "$DEMO/.api-keys.json" "$DEMO/.persona-keys" <<'PY'
 import hashlib, json, os, secrets, sys
 personas, hashes_path, raw_path = sys.argv[1:]
+existing = {}
+if os.path.exists(raw_path):
+    for line in open(raw_path):
+        name, sep, value = line.strip().partition("=")
+        if sep and value.startswith("ock_"):
+            existing[name] = value
 entries, lines = [], []
 for p in json.load(open(personas))["personas"]:
-    raw = "ock_" + secrets.token_urlsafe(32)
+    raw = existing.get(p["username"]) or "ock_" + secrets.token_urlsafe(32)
     entries.append({"name": f"demo-{p['username']}", "key_sha256": hashlib.sha256(raw.encode()).hexdigest(),
                     "principal": p["username"], "roles": p["roles"]})
     lines.append(f"{p['username']}={raw}")
@@ -154,9 +241,10 @@ with open(hashes_path, "w") as f:  # rewrite in place: the bind mount follows th
 fd = os.open(raw_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     f.write("\n".join(lines) + "\n")
+os.chmod(raw_path, 0o600)  # O_CREAT's mode only applies to a new file
 PY
   "${COMPOSE[@]}" restart pipeline mcp-server >/dev/null
-  say "persona API keys written to demo/.persona-keys (dev only; pipeline and mcp-server restarted)"
+  say "persona API keys in demo/.persona-keys (dev only; existing keys kept; pipeline and mcp-server restarted)"
 }
 if [ "${DEMO_API_KEYS:-0}" = "1" ]; then
   ensure_api_keys
@@ -168,5 +256,6 @@ for pack in "${SELECTED[@]}"; do
     ingest_folder "$pack" "$class"
   done
 done
+restore_reset_concepts
 
 echo "✓ demo seeded: ${SELECTED[*]}. Sign in as demo-advisor, demo-payments-ops, demo-branch, demo-compliance or demo-reader (password: OPENCG__DEMO__PASSWORD in .env). See docs/DEMO.md."

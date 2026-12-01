@@ -20,7 +20,7 @@ These limits apply to the release of any outgoing wire, Lynx payment or real-tim
 | 1,000,000 to 4,999,999 | Head of Payments Operations and the Chief Operating Officer |
 | 5,000,000 or more | Chief Operating Officer and the Chief Financial Officer, with the Chief Risk Officer informed |
 
-A payment above CAD 250,000 must be approved by the Head of Payments Operations. A payment above CAD 1,000,000 must be approved by the Chief Operating Officer. Payments of CAD 5,000,000 or more need the Chief Financial Officer as well.
+From CAD 250,000 the Head of Payments Operations must approve. From CAD 1,000,000 the Chief Operating Officer must approve, with the Head of Payments Operations up to CAD 4,999,999. From CAD 5,000,000 the Chief Operating Officer and the Chief Financial Officer approve together.
 
 ## Four-eyes rule
 
