@@ -5,7 +5,7 @@ What openCG plans to build, and what to pick up next. Shipped work is recorded i
 ## How to use this roadmap
 
 - **Pick an item** with status `ready`, preferably from **Now**. Check its `Depends on`.
-- **Start it:** run `openspec new change <id>` (the item's heading is the change name), write the proposal, and in the same pull request set the item to `proposed` and add `Owner`.
+- **Start it:** read the item, the summary at the top of its band and its dependencies; the proposal builds on them and stays within the item's Scope (change the item in the same pull request if it must grow). Run `openspec new change <id>` (the item's heading is the change name), write the proposal, and in the same pull request set the item to `proposed` and add `Owner`.
 - **Build it:** once the owner approves the proposal, set the item to `in-progress`.
 - **Finish it:** the pull request that runs `openspec archive <id>` deletes the item from this file.
 - **Drop or split it:** delete or replace the item and give the reason in the pull request. To abandon a started change, delete its `openspec/changes/<id>/` folder and set the item back to `ready`.
@@ -21,6 +21,14 @@ Each item has:
 - a **Problem** and a **Scope**.
 
 ## Now
+
+**Current programme: prove that openCG beats a frontier model alone and plain RAG.** The items below build a public, reproducible benchmark, then raise openCG's score on it, in this order. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
+
+- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the persona's entitled documents in the prompt); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
+- **Models:** Claude Opus 5.5 and gemma4:31b, so the result holds for banks that self-host.
+- **Scored without an LLM judge:** answer accuracy, calculations, confidential leaks, abstention on unanswerable questions, current versus superseded values, citations, and tokens and cost per correct answer.
+- **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a no-tools control, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
+- **Targets**, committed before the first run and revisited after the baseline: at least 15 points over plain RAG overall and 25 on calculations, zero leaks, at least 90% abstention, and at most a quarter of the long-context arm's tokens per correct answer.
 
 ### add-showcase-seed-packs
 
@@ -59,7 +67,48 @@ Each item has:
   - versioned releases with checksums.
 - `make demo-seed CORPUS=juniper-bay@<version>` downloads a pinned release, verifies its checksum and ingests it alongside the packs, with classification per folder.
 - The showcase packs and `make demo-smoke` stay as they are; CI never needs the corpus.
-- Later, the corpus's question-and-answer pairs serve as the evaluation set for `add-answerability-check` and `add-rerank-and-compression`, and its office formats test `add-sharepoint-connector`.
+- The corpus's question-and-answer pairs are the main evaluation set for `add-benchmark-harness`, and its office formats later test `add-sharepoint-connector`.
+
+### add-benchmark-harness
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** new: benchmark
+- **Depends on:** add-demo-corpus
+- **Source:** benchmark programme (2026-12-01)
+
+**Problem:** nothing measures whether openCG answers better than a frontier model alone or plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
+
+**Scope:**
+- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand or nightly with keys, never in pull-request CI. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
+- Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leak terms (the corpus checker's regex), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
+- Every question asked as the entitled persona and as `demo-reader`. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
+- Corpus additions, in the corpus repository: about 60 unanswerable questions near real topics, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
+- Ships with the published baseline scorecard of openCG as it is today.
+
+### improve-retrieval-basics
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** retrieval-pipeline, ingestion, mcp-server
+- **Depends on:** add-benchmark-harness
+- **Source:** benchmark programme code review (2026-12-01)
+
+**Problem:** retrieval loses accuracy for avoidable reasons. Keyword search uses the `'simple'` text-search configuration (no stemming) and can return whole-file parent rows that crowd out chunks. Embeddings skip the model's task prefixes and carry no title or heading context. Entitlement runs after the top-k cut with no backfill, so restricted users get fewer results. `filters` is accepted but ignored, and the usage JSON is sent into the model's context.
+
+**Scope:** fix each, one benchmark row per fix: exclude parent rows from the lexical leg, an English text-search configuration, nomic query and document prefixes, title and heading path in the embedded text, entitlement before the cut with overfetch and backfill, working `filters`, and usage kept out of the tool result the model reads. Keep a fix only if it beats run-to-run noise without raising leaks.
+
+### add-rerank-and-compression
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** retrieval-pipeline, model-providers
+- **Depends on:** add-benchmark-harness
+- **Source:** add-foundation 5.6
+
+**Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
+
+**Scope:** a cross-encoder rerank through a provider adapter, plus token-budget-aware compression that drops whole documents first. Both report per-stage tokens and cost. Measured as a benchmark row against `improve-retrieval-basics`.
 
 ### add-graph-entitlement
 
@@ -72,6 +121,90 @@ Each item has:
 **Problem:** `/graph/*` applies no entitlement. Any caller with `graph.read` (the `reader` role) sees concepts, model-written descriptions and relationships extracted from confidential entities, and the IDs of those entities.
 
 **Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Cover it in smoke and e2e for each role.
+
+### add-document-links
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** knowledge-graph, ingestion, mcp-server
+- **Depends on:** add-graph-entitlement
+- **Source:** benchmark programme (2026-12-01)
+
+**Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
+
+**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement.
+
+### add-graph-enriched-retrieval
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** retrieval-pipeline, knowledge-graph
+- **Depends on:** add-graph-entitlement, add-document-links
+- **Source:** add-foundation 5.5
+
+**Problem:** retrieval does not use the knowledge graph, so related concepts never reach the agent unless their text matches.
+
+**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions.
+
+### add-answerability-check
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** retrieval-pipeline, mcp-server
+- **Depends on:** add-benchmark-harness
+- **Source:** auto-ontology evaluation (2026-11-27)
+
+**Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
+
+**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and graph matches, with no extra model call by default. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
+
+### add-supersession-aware-retrieval
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** retrieval-pipeline, knowledge-graph
+- **Depends on:** add-benchmark-harness
+- **Source:** benchmark programme (2026-12-01)
+
+**Problem:** when a document is replaced by a newer version, both compete in retrieval, so an agent can quote a superseded value (for example an old fee) next to the current one.
+
+**Scope:** honour `supersedes` edges and declared `superseded_by` metadata: leave superseded versions out by default (or rank them below their replacement when asked for history), and say which version answered. Measured on the benchmark's supersession questions.
+
+### add-public-benchmarks
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** new: benchmark
+- **Depends on:** add-benchmark-harness
+- **Source:** benchmark programme (2026-12-01)
+
+**Problem:** results on our own synthetic corpus alone invite the criticism that we chose the ground. Open-source credibility needs public datasets others already trust.
+
+**Scope:** add public datasets to the harness, after confirming their licences: MultiHop-RAG for multi-hop answers and null (unanswerable) questions across all arms, and a BEIR finance set (FiQA) for retrieval-only scores (nDCG@10, recall@k) against the plain-RAG baseline. Scripts download them; nothing is vendored. Text-to-SQL sets stay out: they are auto-ontology's lane.
+
+### add-comparison-demo
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** showcase-packs, new: benchmark
+- **Depends on:** add-benchmark-harness, add-graph-enriched-retrieval, add-answerability-check, add-supersession-aware-retrieval
+- **Source:** benchmark programme (2026-12-01)
+
+**Problem:** the demo shows the persona split, but not why openCG beats a frontier model alone or plain RAG.
+
+**Scope:** a scripted, recordable demo on Juniper Bay: the same question in three tabs (model alone, plain RAG, openCG with its audit trail and citations) for four scenes: a calculation that needs a methodology and its parameter schedule, a confidential question asked by two personas, a superseded value, and a question the corpus doesn't cover. It ends on the benchmark scorecard and the command to rerun it. A section in `docs/DEMO.md`.
+
+### add-structured-data-routing
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** mcp-server, retrieval-pipeline
+- **Depends on:** add-answerability-check
+- **Source:** auto-ontology evaluation (2026-11-27)
+
+**Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
+
+**Scope:** configure an external MCP server for structured data. Return a routing hint, or forward the question, when coverage shows a data question. Identity is propagated; nothing is forwarded without configuration. Shown as a joint demo with auto-ontology, not a contest: SQL accuracy is its lane.
 
 ### restrict-dynamic-client-registration
 
@@ -195,18 +328,6 @@ Each item has:
 
 **Scope:** provider protocols, a registry resolving `provider:model`, Anthropic and OpenAI-compatible adapters with usage accounting, and recorded-response tests.
 
-### add-answerability-check
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** retrieval-pipeline, mcp-server
-- **Depends on:** none
-- **Source:** auto-ontology evaluation (2026-11-27)
-
-**Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
-
-**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and graph matches, with no extra model call by default.
-
 ### add-audit-search
 
 - **Status:** ready
@@ -231,18 +352,6 @@ Each item has:
 
 **Scope:** import Apache Ossie semantic-model YAML as confirmed concepts and relationships, with their source recorded. Re-importing is idempotent. Export can follow later.
 
-### add-structured-data-routing
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** mcp-server, retrieval-pipeline
-- **Depends on:** add-answerability-check
-- **Source:** auto-ontology evaluation (2026-11-27)
-
-**Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
-
-**Scope:** configure an external MCP server for structured data. Return a routing hint, or forward the question, when coverage shows a data question. Identity is propagated; nothing is forwarded without configuration.
-
 ### add-confluence-connector
 
 - **Status:** ready
@@ -254,18 +363,6 @@ Each item has:
 **Problem:** teams that keep their knowledge in Confluence can't ingest it.
 
 **Scope:** a Confluence connector on the framework: incremental sync, storage-format-to-text conversion with the storage format kept in metadata, and classification per space.
-
-### add-rerank-and-compression
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** retrieval-pipeline, model-providers
-- **Depends on:** none
-- **Source:** add-foundation 5.6
-
-**Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
-
-**Scope:** a cross-encoder rerank through a provider adapter, plus token-budget-aware compression that drops whole documents first. Both report per-stage tokens and cost.
 
 ### add-log-aggregation
 
@@ -292,18 +389,6 @@ Each item has:
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 
 **Scope:** classify intent through a provider adapter into a `RetrievalPlan` (sources, weights, graph depth), with skip rules, token accounting and the plan recorded in the audit row.
-
-### add-graph-enriched-retrieval
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** retrieval-pipeline, knowledge-graph
-- **Depends on:** add-graph-entitlement
-- **Source:** add-foundation 5.5
-
-**Problem:** retrieval does not use the knowledge graph, so related concepts never reach the agent unless their text matches.
-
-**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement.
 
 ### add-custom-api-connector
 

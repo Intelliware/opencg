@@ -36,6 +36,8 @@ This applies to:
 
 `ROADMAP.md` is the backlog: pick `ready` items, and each item's heading is its OpenSpec change name. Proposing a change sets its item to `proposed`, approval sets `in-progress`, and the archive PR deletes the item. `make check-roadmap` enforces this.
 
+**Every proposal builds on the roadmap.** Before writing one, read `ROADMAP.md`: the item's Problem, Scope and `Depends on`, the summary at the top of its band (the current programme, its targets and how work is measured), and the neighbouring items, so the change neither duplicates nor pre-empts them. The proposal names its item and stays within its Scope; if the work needs more, change the roadmap item in the same PR and say why. If there is no item, add one first. Work outside Now needs a reason in the proposal.
+
 In-flight changes: run `openspec list`. Shipped changes are archived under `openspec/changes/archive/` (including `add-foundation`, the original v0 vision, archived as superseded on 2026-11-27 with its open tasks moved to the roadmap); the merged baseline is in `openspec/specs/`. `main` is protected: changes land through pull requests with one approving review and green `static`, `stack`, `observability` and `dependency-review` checks.
 
 ## Stack at a glance
