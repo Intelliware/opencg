@@ -25,7 +25,7 @@ PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -123,6 +123,30 @@ e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST
 	$(COMPOSE) $(PROFILES) up -d --wait --no-recreate
 	pnpm --filter @opencg/admin-ui e2e
 
+# Demo (add-showcase-seed-packs; docs/DEMO.md): the stack in oidc mode with the
+# bundled Keycloak and the demo overlay, which mounts demo/packs into ingestion.
+# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo.
+DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
+	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \
+	$(if $(OBS),-f infra/compose/docker-compose.observability.yml) \
+	--env-file .env --profile dev --profile idp
+PACK ?= all
+
+demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
+	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
+	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
+	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json
+	$(DEMO_COMPOSE) up -d --wait
+
+demo-seed: ## Seed demo personas and packs: make demo-seed PACK=wealth|payments|retail|all
+	./demo/scripts/seed.sh $(PACK)
+
+demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PACK=...
+	./demo/scripts/reset.sh $(PACK)
+
+demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
+	./demo/scripts/smoke.sh
+
 hydration-stress: ## Admin UI hydration stress check (needs a seeded stack; BROWSERS=7 CYCLES=30 by default)
 	BROWSERS=$(or $(BROWSERS),7) CYCLES=$(or $(CYCLES),30) \
 		pnpm --filter @opencg/admin-ui exec node scripts/hydration-stress.cjs
@@ -146,8 +170,11 @@ api-key: ## Print a new dev-only API key and its key-file entry: `make api-key N
 opa-revision: ## Recompute infra/opa/data/opencg.json meta.revision after editing a policy or data file
 	python3 infra/opa/revision.py --write
 
-check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc bodies differ
+check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc / .github/copilot-instructions.md bodies differ
 	./scripts/check-agent-guides.sh
+
+check-docs: ## Check README.md, CONTRIBUTING.md and docs/*.md against docs/STYLE.md
+	python3 scripts/check-docs.py
 
 check-roadmap: ## Fail if ROADMAP.md is malformed or out of step with openspec/changes/
 	python3 scripts/check-roadmap.py
@@ -164,11 +191,12 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test opa-test storybook check-agent-guides check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
 
-ci-stack: ## CI's stack job, locally: start the stack, then smoke and e2e (needs .env)
+ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
 	$(COMPOSE) $(PROFILES) up -d --wait
 	$(MAKE) smoke
 	$(MAKE) e2e
+	$(MAKE) demo-smoke
 
 ci: ci-static ci-stack ## The whole CI gate, locally

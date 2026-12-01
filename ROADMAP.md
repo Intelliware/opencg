@@ -1,6 +1,6 @@
 # Roadmap
 
-What openCG plans to build, and what to pick up next. Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md), the README's shipped-changes table and [`openspec/changes/archive/`](./openspec/changes/archive/); this file lists only work still to do.
+What openCG plans to build, and what to pick up next. Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md) and [`openspec/changes/archive/`](./openspec/changes/archive/); this file lists only work still to do.
 
 ## How to use this roadmap
 
@@ -24,7 +24,7 @@ Each item has:
 
 ### add-showcase-seed-packs
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** L
 - **Capabilities:** new: showcase-packs, ingestion, smoke-testing
 - **Depends on:** none
@@ -39,6 +39,27 @@ Each item has:
 - `make demo-seed PACK=…` and `make demo-reset`.
 - `docs/DEMO.md`: run the stack, connect Claude Code, Claude Desktop and Cursor over MCP, and follow a per-pack script.
 - Smoke coverage that each pack ingests and that persona differences hold.
+
+### add-demo-corpus
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** new: demo-corpus, showcase-packs
+- **Depends on:** add-showcase-seed-packs
+- **Source:** owner request (2026-11-30)
+
+**Problem:** the showcase packs are a small CI fixture (32 documents). They prove the persona split but can't show retrieval picking the right document out of thousands, a dense knowledge graph, or ingestion throughput and cost at volume.
+
+**Scope:**
+- A bulk synthetic Juniper Bay corpus in its own repository, [Intelliware/juniper-bay-corpus](https://github.com/Intelliware/juniper-bay-corpus), with:
+  - a fact sheet that keeps the generated documents consistent with the showcase packs;
+  - a generator;
+  - a leak checker: no public or internal document may state a confidential fact;
+  - question-and-answer pairs;
+  - versioned releases with checksums.
+- `make demo-seed CORPUS=juniper-bay@<version>` downloads a pinned release, verifies its checksum and ingests it alongside the packs, with classification per folder.
+- The showcase packs and `make demo-smoke` stay as they are; CI never needs the corpus.
+- Later, the corpus's question-and-answer pairs serve as the evaluation set for `add-answerability-check` and `add-rerank-and-compression`, and its office formats test `add-sharepoint-connector`.
 
 ### add-graph-entitlement
 

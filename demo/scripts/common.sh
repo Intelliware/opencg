@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Shared helpers for demo/scripts/{seed,reset,smoke}.sh (add-showcase-seed-packs).
+# Sourced, not run. Never prints secrets.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEMO="$ROOT/demo"
+PACKS=(wealth payments retail)
+CLASSES=(public internal confidential)
+
+# cfg KEY DEFAULT: the shell value, else the last KEY= line in .env, else DEFAULT.
+# Like the Makefile's env_value, surrounding quotes are stripped from .env values.
+cfg() {
+  local key="$1" default="$2" value="${!1:-}"
+  if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
+    value="$(sed -n "s/^[[:space:]]*${key}=//p" "$ROOT/.env" | tail -n 1)"
+    value="${value%$'\r'}"
+    case "$value" in
+      \"*\") value="${value#\"}"; value="${value%\"}" ;;
+      \'*\') value="${value#\'}"; value="${value%\'}" ;;
+    esac
+  fi
+  printf '%s' "${value:-$default}"
+}
+
+# The demo stack: base + oidc overlay (bundled Keycloak) + demo overlay. DEMO_STUB=1
+# (demo-smoke) adds the smoke overlay for its deterministic chat stub.
+COMPOSE=(
+  docker compose
+  -f "$ROOT/infra/compose/docker-compose.yml"
+  -f "$ROOT/infra/compose/docker-compose.oidc.yml"
+  -f "$ROOT/infra/compose/docker-compose.demo.yml"
+)
+if [ "${DEMO_STUB:-0}" = "1" ]; then
+  COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.smoke.yml")
+fi
+# Keep the observability overlay if the demo was started with `make demo-up OBS=1`,
+# so later compose calls don't recreate services without it.
+if [ -n "$(docker ps -q --filter label=com.docker.compose.service=grafana 2>/dev/null)" ]; then
+  COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
+fi
+COMPOSE+=(--env-file "$ROOT/.env" --profile dev --profile idp)
+
+# The demo overlay mounts this file into pipeline and mcp-server; it must exist.
+[ -f "$DEMO/.api-keys.json" ] || printf '[]\n' >"$DEMO/.api-keys.json"
+
+OIDC_ISSUER="$(cfg OPENCG__KEYCLOAK__PUBLIC_URL "http://localhost:$(cfg OPENCG__KEYCLOAK__HOST_PORT 8380)")/realms/opencg"
+PIPELINE_URL="http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)"
+
+die() { echo "✗ $*" >&2; exit 1; }
+say() { echo "• $*"; }
+
+require_dev() {
+  local env
+  env="$(cfg OPENCG__ENVIRONMENT production)"
+  [ "$env" = "dev" ] || die "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$env')"
+}
+
+# select_packs ARG: set SELECTED from wealth|payments|retail|all. Runs in the
+# calling shell (not a subshell), so a bad value stops the script.
+select_packs() {
+  case "${1:-all}" in
+    all) SELECTED=("${PACKS[@]}") ;;
+    wealth | payments | retail) SELECTED=("$1") ;;
+    *) die "PACK must be wealth, payments, retail or all (got '$1')" ;;
+  esac
+}
+
+# classification_of PACK CLASS
+classification_of() {
+  if [ "$2" = "confidential" ]; then printf 'confidential:%s' "$1"; else printf '%s' "$2"; fi
+}
+
+# prefix_of PACK CLASS: the source URI prefix of every entity from that folder.
+prefix_of() { printf 'git://opencg-demo-%s-%s/' "$1" "$2"; }
+
+# pack_uri_sql PACK [COLUMN]: a SQL condition true only for the pack's three exact
+# folder prefixes (starts_with, so no LIKE wildcards can widen the match).
+pack_uri_sql() {
+  local col="${2:-source_uri}" class out=""
+  for class in "${CLASSES[@]}"; do
+    out="${out:+$out OR }starts_with($col, '$(prefix_of "$1" "$class")')"
+  done
+  printf '(%s)' "$out"
+}
+
+# sql QUERY: run one query in the postgres container; tuples only, unaligned.
+sql() {
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"' sh "$1" </dev/null
+}
+
+# DEMO_RESET_REASON tags the concept tombstones demo-reset makes, so demo-seed
+# can restore exactly those (and not a concept a reviewer tombstoned).
+DEMO_RESET_REASON="demo-reset"
+
+# kcadm ARGS...: Keycloak admin CLI inside the keycloak container, logged in with
+# the bootstrap admin from the container's own environment (never on our command line).
+# kcadm get writes a stray blank line to stderr; real errors still come through.
+kcadm() {
+  "${COMPOSE[@]}" exec -T keycloak sh -c '
+    /opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config \
+      --server http://localhost:8080 --realm master \
+      --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+    exec /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config
+  ' kcadm "$@" </dev/null 2> >(grep -v '^[[:space:]]*$' >&2 || true)
+}
+
+# client_token CLIENT_ID: a client-credentials access token for a demo service
+# account. The secret is read through kcadm and never printed.
+client_token() {
+  local client="$1" id secret
+  id="$(kcadm get clients -r opencg -q "clientId=$client" --fields id --format csv --noquotes | head -n1)"
+  [ -n "$id" ] || die "no Keycloak client $client; run make demo-seed first"
+  secret="$(kcadm get "clients/$id/client-secret" -r opencg --fields value --format csv --noquotes)"
+  curl -fsS --max-time 15 -X POST "$OIDC_ISSUER/protocol/openid-connect/token" \
+    --data-urlencode grant_type=client_credentials \
+    --data-urlencode "client_id=$client" \
+    --data-urlencode "client_secret=$secret" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+}
