@@ -30,11 +30,21 @@ Every published port binds to `127.0.0.1` and can be moved in `.env` if somethin
 
 `make help` lists every target.
 
+## Picking up work
+
+[`ROADMAP.md`](./ROADMAP.md) is the backlog. Pick an item with status `ready`, preferably from **Now**, and check what it depends on. Its heading is the name of the OpenSpec change you'll create. To suggest something that isn't there, add an item in a pull request or open a feature proposal issue.
+
+- **Starting:** in your proposal PR, set the item to `proposed` and add yourself as `Owner`.
+- **Approved:** set it to `in-progress`.
+- **Shipped:** the PR that runs `openspec archive <id>` deletes the item. The CHANGELOG and `openspec/changes/archive/` record it from then on.
+
+`make check-roadmap` (part of `make ci-static`) fails if the roadmap and `openspec/changes/` disagree, and says how to fix it.
+
 ## The OpenSpec workflow (required)
 
 Every feature, scope change, architectural pivot, significant dependency change, or anything that adds, changes or removes a requirement goes through an [OpenSpec](https://github.com/Fission-AI/OpenSpec) change **before code is written**:
 
-1. `openspec new change <kebab-case-name>`
+1. `openspec new change <kebab-case-name>`, using the roadmap item's ID, and set the item to `proposed` (add an item first if there isn't one)
 2. Write `proposal.md`: why, what changes, affected capabilities, impact.
 3. Write `design.md` (decisions with alternatives, risks, open questions) and `specs/<capability>/spec.md` (requirements using SHALL/MUST, each with testable WHEN/THEN scenarios).
 4. Write `tasks.md`: the implementation checklist, grouped by phase.
@@ -42,7 +52,7 @@ Every feature, scope change, architectural pivot, significant dependency change,
 6. Open the proposal for review and get agreement **before implementing**.
 7. Implement phase by phase, ticking tasks as you go. Anything you discover along the way is recorded in the change, not worked around silently.
 8. Run the smoke and e2e suites against a live stack.
-9. When it ships, `openspec archive <name>` merges the change's spec deltas into `openspec/specs/`.
+9. When it ships, `openspec archive <name>` merges the change's spec deltas into `openspec/specs/`; delete the item from `ROADMAP.md` in the same PR.
 
 Tiny fixes that change no requirement or scenario (a typo, a lint fix, a dependency bump) can go straight to code. When in doubt, write the proposal.
 
@@ -58,8 +68,12 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook | `make storybook` | no | Static build of every component story |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
+| Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
+
+In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly.
 
 ### Running the e2e suite
 
@@ -90,7 +104,11 @@ The agent guide ([`AGENTS.md`](./AGENTS.md)) holds the full list. The ones revie
 - Python tests against asyncpg use the fake `_Pool`/`_Conn` pattern (see `services/pipeline/tests/test_catalog.py`).
 - New compose ports use `${OPENCG__<SERVICE>__HOST_PORT:-default}` and bind to `${OPENCG__BIND_ADDRESS:-127.0.0.1}`.
 
-`AGENTS.md`, `CLAUDE.md` and `.cursor/rules/opencg.mdc` must keep identical bodies; `make check-agent-guides` enforces it.
+`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md` must keep identical bodies; `make check-agent-guides` enforces it.
+
+## Writing documentation
+
+The README is for someone deciding whether to use openCG and trying it for the first time; reference material belongs in `docs/`. Follow [`docs/STYLE.md`](./docs/STYLE.md), and run `make check-docs` before you commit documentation changes.
 
 ## Commits and pull requests
 
