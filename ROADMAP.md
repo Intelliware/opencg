@@ -159,6 +159,18 @@ Each item has:
 
 **Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification, connector status for `/connectors` and the admin UI, and the git connector moved onto it. Fixture-based tests every connector reuses.
 
+### tombstone-deleted-git-files
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** ingestion
+- **Depends on:** none
+- **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
+
+**Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
+
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+
 ### add-sharepoint-connector
 
 - **Status:** ready

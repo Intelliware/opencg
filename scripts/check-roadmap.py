@@ -71,6 +71,16 @@ def parse(text: str) -> tuple[list[Item], list[str]]:
     return items, problems
 
 
+def _paragraph_after(body: str, marker: str) -> str | None:
+    """The text of the paragraph a marker opens (None if the marker is missing)."""
+    start = body.find(marker)
+    if start == -1:
+        return None
+    # The parser drops blank lines, so the paragraph ends at the next **Label:** line.
+    text = re.split(r"\n\*\*[^*\n]+:\*\*", body[start + len(marker) :], maxsplit=1)[0]
+    return text.strip()
+
+
 def check(root: Path) -> list[str]:
     roadmap = root / "ROADMAP.md"
     if not roadmap.is_file():
@@ -121,8 +131,11 @@ def check(root: Path) -> list[str]:
                 problems.append(f"{where}: unknown field '{name}'")
         body = "\n".join(item.body)
         for marker in ("**Problem:**", "**Scope:**"):
-            if marker not in body:
+            text = _paragraph_after(body, marker)
+            if text is None:
                 problems.append(f"{where}: add a {marker} paragraph")
+            elif not text:
+                problems.append(f"{where}: the {marker} paragraph is empty; say what it is")
 
         status = item.fields.get("Status", "")
         if status and status not in STATUSES:
@@ -135,6 +148,8 @@ def check(root: Path) -> list[str]:
             None, (c.strip() for c in item.fields.get("Capabilities", "").split(","))
         ):
             if cap.startswith("new:"):
+                if not cap[len("new:") :].strip():
+                    problems.append(f"{where}: name the new capability, as 'new: <name>'")
                 continue
             if cap not in capabilities:
                 problems.append(

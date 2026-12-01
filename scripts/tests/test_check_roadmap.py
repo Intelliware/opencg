@@ -80,6 +80,16 @@ def test_missing_roadmap(tmp_path):
         ("## Now\n\n" + item("add-a", depends="ghost"), "depends on 'ghost'"),
         ("## Now\n\n" + item("add-a", extra="- **Priority:** high"), "unknown field 'Priority'"),
         ("## Now\n\n" + item("add-a", body="**Scope:** s."), "add a **Problem:**"),
+        (
+            "## Now\n\n" + item("add-a", body="**Problem:**\n\n**Scope:** s."),
+            "**Problem:** paragraph is empty",
+        ),
+        (
+            "## Now\n\n" + item("add-a", body="**Problem:** p.\n\n**Scope:**   "),
+            "**Scope:** paragraph is empty",
+        ),
+        ("## Now\n\n" + item("add-a", caps="new:"), "name the new capability"),
+        ("## Now\n\n" + item("add-a", caps="ingestion, new: "), "name the new capability"),
         ("## Now\n\n### add-a\n\n**Problem:** p.\n\n**Scope:** s.\n", "add '- **Status:** …'"),
     ],
 )

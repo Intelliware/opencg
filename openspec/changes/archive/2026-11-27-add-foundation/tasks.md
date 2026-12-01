@@ -1,6 +1,6 @@
 ## Implementation strategy
 
-**The thin-MVP subset has been split out into its own OpenSpec change: [`bootstrap-thin-mvp`](../archive/2026-11-10-bootstrap-thin-mvp/proposal.md).** That change is the authoritative contract for the first end-to-end working slice. This `add-foundation` change remains the canonical record of the full v0 vision; the deferred capability subsets it describes (full knowledge graph, intent classifier, rerank+compress, OPA enforcement, additional connectors, enrichment workers, full admin UI, OTel/Grafana stack, `local-prod` profile) will each be picked up by their own follow-up changes that MODIFY the requirements `bootstrap-thin-mvp` set.
+**The thin-MVP subset has been split out into its own OpenSpec change: [`bootstrap-thin-mvp`](../2026-11-10-bootstrap-thin-mvp/proposal.md).** That change is the authoritative contract for the first end-to-end working slice. This `add-foundation` change remains the canonical record of the full v0 vision; the deferred capability subsets it describes (full knowledge graph, intent classifier, rerank+compress, OPA enforcement, additional connectors, enrichment workers, full admin UI, OTel/Grafana stack, `local-prod` profile) will each be picked up by their own follow-up changes that MODIFY the requirements `bootstrap-thin-mvp` set.
 
 ## 1. Repository scaffolding
 
@@ -186,7 +186,8 @@ Archived as superseded, without syncing its spec deltas: the baseline in `opensp
 | 11.5 Usage feedback consumer | Roadmap `add-usage-feedback` |
 | 9.1–9.3, 9.5 Qdrant bootstrap, upsert, search, tests | Shipped by `bootstrap-thin-mvp` (dense) and `exclude-tombstoned-from-retrieval` |
 | 10.1, 10.3, 10.7 Connector framework, Confluence, fixture tests | Roadmap `add-confluence-connector` |
-| 10.2, 10.6, 10.8 Git connector, content-hash idempotency, connector status | Shipped by `bootstrap-thin-mvp`, `adopt-graphifyy` and `add-admin-vector-and-content` |
+| 10.2 (except tombstone on delete), 10.6, 10.8 Git connector, content-hash idempotency, connector status | Shipped by `bootstrap-thin-mvp`, `adopt-graphifyy` and `add-admin-vector-and-content` |
+| 10.2 Tombstone on delete | Roadmap `tombstone-deleted-git-files` |
 | 10.4 Custom HTTP API connector | Roadmap `add-custom-api-connector` |
 | 10.5 Web indexer | Roadmap `add-web-indexer` |
 | 12.2 Audit writer and immutability trigger | Shipped by `bootstrap-thin-mvp` |

@@ -51,6 +51,7 @@ jobs:
       - run: make check-agent-guides
       - run: make check-docs
       - run: make check-dashboards
+      - run: make check-roadmap
       - run: make openspec-validate
       - run: make secrets-scan
 
