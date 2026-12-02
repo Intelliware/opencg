@@ -218,6 +218,7 @@ def _report(args: argparse.Namespace) -> int:
         keep_arm=args.keep,
         keep_target=args.keep_target,
         corpus_dir=Path(corpus_dir) if corpus_dir else None,
+        refresh_reference=args.refresh_reference,
     )
     print(f"✓ {store.dir / 'scorecard.md'}")
     for s in card["sanity"]:
@@ -246,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--reproduce", action="store_true")
     rep.add_argument("--keep", help="an A4-onward arm to decide on against the reference row")
     rep.add_argument("--corpus-dir", help="the corpus checkout of an unpinned run")
+    rep.add_argument(
+        "--refresh-reference",
+        action="store_true",
+        help="the run re-runs the ledger's reference row and, if complete, replaces it (D12)",
+    )
     rep.add_argument(
         "--keep-target",
         default="entitled_accuracy",

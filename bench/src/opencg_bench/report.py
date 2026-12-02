@@ -652,6 +652,25 @@ def current_reference(path: Path) -> str | None:
     return refs[-1] if refs else None
 
 
+def reference_arm_problems(rows: list[Row], arm: str, models: list[str], limit: float) -> list:
+    """Why an arm can't be the reference row: on any model, a gated evaluation subset over
+    the missing limit (D10, D12). Empty when it can. Planned conversations that never ran
+    are rows too (missing, `not_run`), so an unfinished arm is caught here."""
+    problems = []
+    for model in models:
+        if not any(r.model == model and r.arm == arm for r in rows):
+            problems.append(f"{model} {arm}: not run")
+            continue
+        for metric in GATED:
+            sub = subset(rows, model, arm, metric)
+            if sub and missing_share(sub) > limit:
+                problems.append(
+                    f"{model} {arm} {metric}: {_p100(missing_share(sub))}% missing "
+                    f"(limit {_p100(limit)}%)"
+                )
+    return problems
+
+
 # --- output ---------------------------------------------------------------------------
 
 
@@ -872,6 +891,10 @@ def to_markdown(card: dict) -> str:
                     f"{_fmt(c.get('p'))} | "
                     f"{_fmt(c['passed'])} |"
                 )
+        lines.append("")
+    if card.get("reference_problems"):
+        lines += ["## Reference row", "", "Not the reference row:", ""]
+        lines += [f"- {p}" for p in card["reference_problems"]]
         lines.append("")
     if card.get("sigma_d"):
         lines += [
@@ -1103,17 +1126,34 @@ def build(
     resamples: int = stats.BOOTSTRAP_RESAMPLES,
     today: str | None = None,
     corpus_dir: Path | None = None,
+    refresh_reference: bool = False,
 ) -> dict:
-    """Score a run and write scorecard.md and scorecard.json into its folder."""
+    """Score a run and write scorecard.md and scorecard.json into its folder.
+
+    With `refresh_reference`, the run is a re-run of the ledger's reference row (D12: one
+    over 30 days old, or whose model changed) and, if it is complete, becomes the reference.
+    """
     from opencg_bench.hypotheses import reference_problems
     from opencg_bench.prereg import verify_run
 
+    if refresh_reference and (keep_arm or baselines):
+        raise ReportError("REFRESH_REFERENCE takes neither KEEP nor BASELINE")
     man, rows, records, hyp, ds = _load_run(store, corpus_dir)
     verification = verify_run(store, publishable=bool(man.get("publishable")))
     if verification.problems and man.get("publishable"):
         raise ReportError("; ".join(verification.problems))
 
     run_arms = {r.arm for r in rows}
+    refresh_arm = None
+    if refresh_reference:
+        replaced = current_reference(ledger)
+        if not replaced:
+            raise ReportError("the ledger has no reference row to re-run (the baseline sets it)")
+        refresh_arm = replaced.partition(":")[2]
+        if refresh_arm not in run_arms:
+            raise ReportError(
+                f"the reference row is {replaced}: its re-run needs the arm {refresh_arm}"
+            )
     base_manifests = []
     base_ids: set[str] = set()
     all_models = configured_models(store)
@@ -1144,7 +1184,8 @@ def build(
     slice_name = man["slice"]
     models = sorted({r.model for r in rows})
     limit = float(((hyp or {}).get("missing_rule") or {}).get("max_missing_share", 0.05))
-    gaps = plan_gaps(man, all_models, () if keep_arm else BASELINE_ARMS)
+    needed = () if keep_arm else (refresh_arm,) if refresh_arm else BASELINE_ARMS
+    gaps = plan_gaps(man, all_models, needed)
     never_ran = sum(1 for rec in records if rec.get("missing_reason") == NOT_RUN)
     if never_ran:
         gaps.append(f"{never_ran} planned conversation(s) never ran (resume the run)")
@@ -1276,6 +1317,20 @@ def build(
         decision = "kept" if card["keep"]["kept"] else "not kept"
         if card["keep"]["kept"]:
             reference = f"{man['run_id']}:{keep_arm}"
+    elif refresh_arm:
+        if not (hyp and scored_eval):
+            raise ReportError(
+                "a reference re-run needs a scored run on evaluation questions and the "
+                "pre-registration"
+            )
+        if gaps:
+            raise ReportError("a reference re-run needs the full plan: " + "; ".join(gaps))
+        problems = reference_arm_problems(rows, refresh_arm, all_models or models, limit)
+        card["reference_problems"] = problems
+        if problems:
+            raise ReportError("the re-run can't be the reference row: " + "; ".join(problems))
+        reference = f"{man['run_id']}:{refresh_arm}"
+        decision = f"re-run of the reference row {reference_before(ledger, reference)}"
     elif (
         scored_eval
         and not gaps
@@ -1285,7 +1340,12 @@ def build(
         # the first reference row, or this run's own (a rebuild keeps it)
         and current_reference(ledger) in (None, f"{man['run_id']}:A3")
     ):
-        reference = f"{man['run_id']}:A3"  # the baseline's A3 is the first reference row
+        # the baseline's A3 is the first reference row, if every gated subset is complete
+        card["reference_problems"] = reference_arm_problems(rows, "A3", all_models or models, limit)
+        if card["reference_problems"]:
+            decision = "missing outputs over the limit: not the reference"
+        else:
+            reference = f"{man['run_id']}:A3"
     # Every look at evaluation questions is logged (D11), with why it decided nothing.
     if unpublishable:
         decision = "unpublishable: no decision"

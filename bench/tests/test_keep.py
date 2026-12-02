@@ -237,3 +237,91 @@ async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
         keep(new.store, "A4-x")
     assert report.ledger_rows(ledger)[: len(rows_before)] == rows_before
     assert len(report.ledger_rows(ledger)) == len(rows_before) + 1  # only the row added here
+
+
+def _make_missing(store, arm: str, model: str) -> None:
+    """Mark every stored conversation of one arm and model missing (a rate limit)."""
+    import json
+
+    lines = []
+    for line in store.conversations.read_text().splitlines():
+        rec = json.loads(line)
+        if rec["arm"] == arm and rec["model"] == model:
+            rec.update(outcome="missing", missing_reason="rate_limit", answer=None)
+        lines.append(json.dumps(rec))
+    store.conversations.write_text("\n".join(lines) + "\n")
+
+
+async def test_a_baseline_over_the_missing_limit_is_not_the_reference(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _make_missing(base.store, "A3", "gemma")
+    card = report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert report.current_reference(ledger) is None
+    assert report.ledger_rows(ledger)[-1]["decision"] == (
+        "missing outputs over the limit: not the reference"
+    )
+    assert any(
+        p.startswith("gemma A3 reader_withheld: 100.0% missing") for p in card["reference_problems"]
+    )
+    assert "## Reference row" in (base.store.dir / "scorecard.md").read_text()
+
+
+async def test_a_reference_re_run_becomes_the_reference_row(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    with pytest.raises(report.ReportError, match="no reference row to re-run"):
+        report.build(
+            rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert report.current_reference(ledger) == "base:A3"
+    # without the flag, a re-run is a partial plan of the baseline and changes nothing
+    report.build(rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert report.current_reference(ledger) == "base:A3"
+    report.build(
+        rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+    )
+    assert report.current_reference(ledger) == "rerun:A3"
+    assert report.ledger_rows(ledger)[-1]["decision"].startswith(
+        "re-run of the reference row base:A3"
+    )
+    n = len(report.ledger_rows(ledger))
+    report.build(
+        rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+    )
+    assert len(report.ledger_rows(ledger)) == n  # a rebuild adds nothing
+    with pytest.raises(report.ReportError, match="neither KEEP nor BASELINE"):
+        report.build(
+            rerun.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            refresh_reference=True,
+        )
+
+
+async def test_a_reference_re_run_must_be_complete(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rows_before = report.ledger_rows(ledger)
+
+    def refresh(store):
+        return report.build(
+            store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+
+    other = await _a4(tmp_path, ds, run_id="other", arms=["A2"])
+    with pytest.raises(report.ReportError, match="needs the arm A3"):
+        refresh(other.store)
+    partial = await _a4(tmp_path, ds, run_id="partial", arms=["A3"], limit=1)
+    with pytest.raises(report.ReportError, match="needs the full plan"):
+        refresh(partial.store)
+    lossy = await _a4(tmp_path, ds, run_id="lossy", arms=["A3"])
+    _make_missing(lossy.store, "A3", "opus")
+    with pytest.raises(report.ReportError, match="can't be the reference row: .*opus A3"):
+        refresh(lossy.store)
+    assert report.ledger_rows(ledger) == rows_before
