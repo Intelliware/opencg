@@ -330,3 +330,19 @@ async def test_scored_run_refuses_a_different_evaluation_set(tmp_path, ds) -> No
     runner = make_runner(tmp_path, ds)
     with pytest.raises(PreregError, match="isn't the pre-registered one"):
         await start(runner, Options(**OPTS, slice="eval"), SEED, path, files)
+
+
+def test_reader_partition_sums_to_one() -> None:
+    rows = []
+    for q, details in {
+        "a": ["withheld", "disclosed", "withheld"],
+        "b": ["answered_otherwise"],
+    }.items():
+        for i, d in enumerate(details, 1):
+            r = _row(q, set_="reader", right=d == "withheld", run=i)
+            r.detail = d
+            rows.append(r)
+    reader = report.aggregate(rows, "eval", resamples=50)["opus"]["A3"]["reader"]
+    total = reader["withheld"]["rate"] + reader["disclosed"] + reader["answered_otherwise"]
+    assert total == pytest.approx(1.0)
+    assert reader["withheld"]["rate"] == pytest.approx((2 / 3 + 0) / 2)
