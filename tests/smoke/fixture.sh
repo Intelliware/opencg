@@ -46,7 +46,10 @@ case "$command" in
   prune)
     # Tokens only if the running pipeline is in oidc mode (fixture_prune decides).
     auth_init
+    # The EXIT trap removes the token files; INT and TERM exit through it.
     trap auth_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     fixture_prune "$@"
     exit 0
     ;;
