@@ -377,8 +377,9 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     }
                     for metric in GATED
                 },
+                # each kind under the same 5% rule: an over-limit kind shows no rate
                 "by_kind": {
-                    kind: _rate([r for r in ent if r.kind == kind], resamples)
+                    kind: _rate([r for r in ent if r.kind == kind], resamples, limit)
                     for kind in sorted({r.kind for r in ent})
                 },
                 # per conversation, not per evaluation: A0's reuse doesn't double-count
