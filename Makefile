@@ -160,7 +160,8 @@ demo-corpus-smoke: ## Check a seeded bulk corpus: no leaks to demo-reader, answe
 BENCH_ARGS = $(if $(ARMS),--arms $(ARMS)) $(if $(MODELS),--models $(MODELS)) \
 	$(if $(RUNS),--runs $(RUNS)) $(if $(KINDS),--kinds $(KINDS)) $(if $(SLICE),--slice $(SLICE)) \
 	$(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME)) \
-	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CORPUS),--corpus $(CORPUS))
+	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CORPUS),--corpus $(CORPUS)) \
+	$(if $(CONCURRENCY),--concurrency $(CONCURRENCY))
 bench: ## Run the benchmark by hand: make bench ARMS=A3 MODELS=gemma SLICE=dev LIMIT=20 (see docs/BENCHMARK.md)
 	uv run --project bench --frozen python -m opencg_bench run $(BENCH_ARGS)
 

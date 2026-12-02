@@ -21,6 +21,7 @@ from opencg_bench.citations import cites, recall
 from opencg_bench.dataset import Dataset, Evaluation, evaluations, slice_of
 from opencg_bench.hypotheses import (
     GATED,
+    METRICS,
     evaluate_baseline,
     keep_decision,
     missing_share,
@@ -621,6 +622,18 @@ def to_markdown(card: dict) -> str:
             "```",
             "",
         ]
+    if card.get("sigma_d"):
+        lines += [
+            "## Measured sigma_d (A3's own runs)",
+            "",
+            "Compare with the planning value in the pre-registration before any A4 run "
+            "(margins are recomputed if it is higher, never lowered).",
+            "",
+            "```json",
+            json.dumps(card["sigma_d"], indent=2, sort_keys=True),
+            "```",
+            "",
+        ]
     lines += [
         "## Paired comparisons (exploratory)",
         "",
@@ -783,6 +796,29 @@ def build(
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
     if hyp and scored_eval:
         card["hypotheses"] = evaluate_baseline(rows, hyp, models)
+    # D16 S6: sigma_d measured from A3's own runs, for the margin check before any A4 run
+    card["sigma_d"] = {}
+    for model in models:
+        a3 = [
+            r
+            for r in rows
+            if r.model == model
+            and r.arm == "A3"
+            and r.right is not None
+            and (slice_name == "all" or r.slice == slice_name)
+        ]
+        per_metric = {}
+        for metric in GATED:
+            set_name, kind = METRICS[metric]
+            runs = runs_by_question(
+                [r for r in a3 if r.set == set_name and (kind is None or r.kind == kind)]
+            )
+            if runs:
+                per_metric[metric] = _r(
+                    stats.sigma_d_from_runs({q: [bool(x) for x in v] for q, v in runs.items()})
+                )
+        if per_metric:
+            card["sigma_d"][model] = per_metric
 
     decision = "-"
     reference = "-"
