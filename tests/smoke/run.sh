@@ -6,8 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/smoke/lib.sh
 source "$ROOT/tests/smoke/lib.sh"
 
-PIPELINE_URL="${PIPELINE_URL:-http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)}"
-QDRANT_URL="${QDRANT_URL:-http://localhost:$(cfg OPENCG__QDRANT__HOST_PORT 6333)}"
+# PIPELINE_URL, QDRANT_URL and psql_value come from lib.sh.
 INGESTION_URL="${INGESTION_URL:-http://localhost:$(cfg OPENCG__INGESTION__HOST_PORT 8100)}"
 MCP_URL="${MCP_URL:-http://localhost:$(cfg OPENCG__MCP__HOST_PORT 8181)}"
 # SMOKE_OBS=1 (`make smoke-obs`) also applies the OPTIONAL observability overlay
@@ -25,6 +24,7 @@ fi
 SMOKE_INGEST_TIMEOUT_SECONDS="${SMOKE_INGEST_TIMEOUT_SECONDS:-120}"
 SMOKE_IDP_TIMEOUT_SECONDS="${SMOKE_IDP_TIMEOUT_SECONDS:-180}"
 SMOKE_TOKEN_TIMEOUT_SECONDS="${SMOKE_TOKEN_TIMEOUT_SECONDS:-60}"
+SMOKE_PRUNE_TIMEOUT_SECONDS="${SMOKE_PRUNE_TIMEOUT_SECONDS:-120}"
 SMOKE_CHAT_MODE="${SMOKE_CHAT_MODE:-stub}"
 RUN_ID="$(date -u +%Y%m%d%H%M%S)-$$"
 FIXTURE_DIR="$(fixture_dir "$RUN_ID")"
@@ -42,6 +42,7 @@ READER_PRINCIPAL="service-account-opencg-smoke-reader"
 START_SECONDS=$SECONDS
 SMOKE_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ACTIVE_PID=""
+STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
 
@@ -91,11 +92,35 @@ kill_ingestion_children() {
   ' >/dev/null 2>&1 || true
 }
 
+# stop_stage: stop the active stage's timer, then its whole process group
+# (TERM, then KILL after a 5 s grace), and wait until the group is gone.
+# Waiting on the stage's subshell alone isn't enough: it dies at once on TERM
+# while its children (prune.py, docker compose exec) may not.
+stop_stage() {
+  if [ -n "$STAGE_TIMER" ]; then
+    kill "$STAGE_TIMER" >/dev/null 2>&1 || true
+    wait "$STAGE_TIMER" 2>/dev/null || true
+    STAGE_TIMER=""
+  fi
+  if [ -n "$ACTIVE_PID" ]; then
+    local tries=0
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+    while kill -0 -- "-$ACTIVE_PID" >/dev/null 2>&1; do
+      if [ "$tries" -ge 50 ]; then
+        kill -KILL -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+        break
+      fi
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    wait "$ACTIVE_PID" 2>/dev/null || true
+    ACTIVE_PID=""
+  fi
+}
+
 cleanup() {
   local status=$?
-  if [ -n "$ACTIVE_PID" ]; then
-    kill "$ACTIVE_PID" >/dev/null 2>&1 || true
-  fi
+  stop_stage
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
@@ -120,44 +145,55 @@ auth_init
 ) &
 OVERALL_TIMER=$!
 
+# run_timed [--hint TEXT] NAME SECONDS COMMAND...: run COMMAND as a stage with
+# its own deadline, capped at the overall budget left. The stage runs in its own
+# process group, so a timeout or an exit stops everything it started. On
+# failure, TEXT (if given) says how to resume.
 run_timed() {
+  local hint=""
+  if [ "$1" = "--hint" ]; then
+    hint=$2
+    shift 2
+  fi
   local name=$1
   local timeout=$2
   shift 2
   local started=$SECONDS
-  local timer
-  STAGE_LOG="$(mktemp)"
+  local remaining=$((SMOKE_TIMEOUT_SECONDS - (SECONDS - START_SECONDS)))
   say "$name"
-  "$@" >"$STAGE_LOG" 2>&1 &
+  if [ "$remaining" -le 0 ]; then
+    fail "$name: no time left in the ${SMOKE_TIMEOUT_SECONDS}s overall budget"
+  fi
+  if [ "$timeout" -gt "$remaining" ]; then
+    timeout=$remaining
+  fi
+  STAGE_LOG="$(mktemp)"
+  # Job control only for the launch: the stage gets its own process group.
+  set -m
+  "$@" >"$STAGE_LOG" 2>&1 </dev/null &
   ACTIVE_PID=$!
+  set +m
   (
     sleep "$timeout"
-    kill -TERM "$ACTIVE_PID" >/dev/null 2>&1 || true
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
   ) &
-  timer=$!
+  STAGE_TIMER=$!
   local status
   if wait "$ACTIVE_PID"; then
-    kill "$timer" >/dev/null 2>&1 || true
-    wait "$timer" 2>/dev/null || true
     ACTIVE_PID=""
+    stop_stage
     cat "$STAGE_LOG"
     pass "$name completed in $((SECONDS - started))s"
     return 0
   else
     status=$?
   fi
-  kill "$timer" >/dev/null 2>&1 || true
-  wait "$timer" 2>/dev/null || true
-  ACTIVE_PID=""
+  stop_stage
   cat "$STAGE_LOG" >&2
+  if [ -n "$hint" ]; then
+    printf '  to resume: %s\n' "$hint" >&2
+  fi
   fail "$name failed after $((SECONDS - started))s (exit $status)"
-}
-
-psql_value() {
-  # Credentials come from the container's own POSTGRES_* environment.
-  "${COMPOSE[@]}" exec -T postgres \
-    sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" \
-    | tr -d '\r'
 }
 
 # Wait until COMMAND succeeds, at most SECONDS; print its last output.
@@ -305,6 +341,10 @@ if client.split(".")[:2] != server.split(".")[:2]:
     )
 PY
 pass "Qdrant client $CLIENT_VERSION matches server $SERVER_VERSION"
+
+run_timed --hint "tests/smoke/fixture.sh prune" \
+  "Prune earlier smoke runs" "$SMOKE_PRUNE_TIMEOUT_SECONDS" \
+  fixture_prune "$RUN_ID" "$LEGAL_RUN_ID"
 
 say "Record ingestion embedding tokens before the run"
 INGEST_EMBED_BEFORE="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="ingest_embed"')" \

@@ -64,6 +64,21 @@ if [ "$TEST_AUTH_MODE" = "oidc" ]; then
   OVERLAY_SERVICES+=(keycloak)
 fi
 
+# Host-published service URLs, shared by run.sh and fixture.sh.
+PIPELINE_URL="${PIPELINE_URL:-http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)}"
+QDRANT_URL="${QDRANT_URL:-http://localhost:$(cfg OPENCG__QDRANT__HOST_PORT 6333)}"
+
+# psql_value SQL: run one statement in Postgres, print rows (tA, "|"). Fails
+# when psql or the exec fails, whatever the caller's pipefail setting.
+psql_value() {
+  local out
+  # Credentials come from the container's own POSTGRES_* environment.
+  out="$("${COMPOSE[@]}" exec -T postgres \
+    sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" </dev/null)" \
+    || return
+  printf '%s\n' "${out//$'\r'/}"
+}
+
 # ---------------------------------------------------------------------------
 # Tokens (oidc mode). Client-credentials grant against the bundled Keycloak's
 # host-published port; the token's `iss` is the public issuer the services
@@ -238,6 +253,233 @@ fixture_add_phrase() {
 # assertion is scoped to the run's source_uri prefix).
 fixture_remove() {
   "${COMPOSE[@]}" exec -T ingestion rm -rf "$(fixture_dir "$1")" >/dev/null 2>&1 || true
+}
+
+# ---------------------------------------------------------------------------
+# Prune earlier fixture copies (isolate-smoke-fixtures, design D2-D4).
+#
+# fixture_prune [KEEP_ID...]: tombstone, through the pipeline API, what earlier
+# git://opencg-smoke-<id>/ copies left behind, and delete their Qdrant points.
+# A copy is pruned when it still has work (a live entity, a live chat-stub
+# concept named after its ID, or a live edge at one of those concepts) and it
+# is finished: its directory is gone from the ingestion container, or its newest
+# entity is older than SMOKE_PRUNE_MAX_AGE_SECONDS. Per copy, in order: edges,
+# stub concepts, Qdrant points, the directory of an age-pruned copy, entities.
+# Entities go last so a stopped prune selects the copy again. Safe to rerun.
+# ---------------------------------------------------------------------------
+
+SMOKE_PRUNE_MAX_AGE_SECONDS="${SMOKE_PRUNE_MAX_AGE_SECONDS:-7200}"
+PRUNE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prune.py"
+PRUNE_COPIES_PER_ROUND=25 # copies pruned together, step by step
+PRUNE_CALLS_PER_BATCH=200 # API calls per prune.py run (one fresh token each)
+PRUNE_TENANT=""
+PRUNE_COLLECTION=""
+PRUNE_AUTH_MODE=""
+
+# _prune_settings: tenant and Qdrant collection prefix from the running
+# pipeline's load_config(), and its auth mode from OPENCG__AUTH__MODE (default
+# none, as the pipeline reads it). OPENCG_TEST_AUTH_MODE is deliberately ignored.
+_prune_settings() {
+  local out
+  out="$("${COMPOSE[@]}" exec -T pipeline uv run --package opencg-pipeline python -c '
+import os
+from opencg_shared.config import load_config
+cfg = load_config()
+print(cfg.tenant)
+print(cfg.qdrant.collection_prefix)
+print((os.environ.get("OPENCG__AUTH__MODE") or "none").strip().lower())
+' </dev/null)" || { echo "prune: could not read the pipeline's settings" >&2; return 1; }
+  out="${out//$'\r'/}"
+  PRUNE_TENANT="$(sed -n 1p <<<"$out")"
+  PRUNE_COLLECTION="$(sed -n 2p <<<"$out")git"
+  PRUNE_AUTH_MODE="$(sed -n 3p <<<"$out")"
+  [[ "$PRUNE_TENANT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected tenant '$PRUNE_TENANT'" >&2; return 1; }
+  [[ "$PRUNE_COLLECTION" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected collection '$PRUNE_COLLECTION'" >&2; return 1; }
+  case "$PRUNE_AUTH_MODE" in
+    oidc | none) ;;
+    *) echo "prune: unexpected auth mode '$PRUNE_AUTH_MODE'" >&2; return 1 ;;
+  esac
+}
+
+# _prune_dirs: the IDs whose fixture directory exists in the ingestion
+# container. Fails (instead of printing nothing) when the container can't be reached.
+_prune_dirs() {
+  local out
+  out="$("${COMPOSE[@]}" exec -T ingestion sh -c '
+    for d in /tmp/opencg-smoke-*; do
+      if [ -d "$d" ]; then printf "%s\n" "${d#/tmp/opencg-smoke-}"; fi
+    done
+  ' </dev/null)" || return
+  printf '%s\n' "${out//$'\r'/}"
+}
+
+# _prune_names IDS...: the SQL list of the chat stub's concept names for IDS.
+_prune_names() {
+  local id out=""
+  for id in "$@"; do
+    out="${out:+$out, }'Smoke catalogue $id', 'Context windows $id'"
+  done
+  printf '%s' "$out"
+}
+
+# _prune_uri_match IDS...: SQL matching entities under any of the IDS' prefixes.
+_prune_uri_match() {
+  local id out=""
+  for id in "$@"; do
+    out="${out:+$out OR }starts_with(source_uri, 'git://opencg-smoke-$id/')"
+  done
+  printf '(%s)' "$out"
+}
+
+# _prune_tombstone KIND: tombstone the IDs on stdin (one per line) through the
+# pipeline API, PRUNE_CALLS_PER_BATCH per prune.py run, each run with a fresh
+# token in oidc mode. Prints the number tombstoned.
+_prune_tombstone() {
+  local kind="$1" total=0 n=0 batch="" id count
+  while IFS= read -r id || [ -n "$id" ]; do
+    [ -n "$id" ] || continue
+    batch="${batch}${id}"$'\n'
+    n=$((n + 1))
+    if [ "$n" -ge "$PRUNE_CALLS_PER_BATCH" ]; then
+      count="$(_prune_tombstone_batch "$kind" "$batch")" || return 1
+      total=$((total + count))
+      batch="" n=0
+    fi
+  done
+  if [ -n "$batch" ]; then
+    count="$(_prune_tombstone_batch "$kind" "$batch")" || return 1
+    total=$((total + count))
+  fi
+  printf '%s' "$total"
+}
+
+_prune_tombstone_batch() {
+  local kind="$1" batch="$2" file
+  local header=()
+  if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
+    file="$(auth_header_file opencg-smoke)" || return 1
+    header=(--header-file "$file")
+  fi
+  printf '%s' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
+    ${header[@]+"${header[@]}"}
+}
+
+# _prune_round IDS... (AGED IDS are in PRUNE_AGED): prune one round of copies.
+_prune_round() {
+  local names uri ids count
+  names="$(_prune_names "$@")"
+  uri="$(_prune_uri_match "$@")"
+
+  ids="$(psql_value "
+    SELECT DISTINCT e.edge_id
+    FROM opencg.relationship_edge e
+    JOIN opencg.concept c ON c.concept_id IN (e.from_concept_id, e.to_concept_id)
+    WHERE e.tenant = '$PRUNE_TENANT' AND e.state <> 'tombstoned'
+      AND c.tenant = '$PRUNE_TENANT' AND c.name IN ($names)
+  ")" || return 1
+  count="$(_prune_tombstone graph/edges <<<"$ids")" || return 1
+  PRUNED_EDGES=$((PRUNED_EDGES + count))
+
+  ids="$(psql_value "
+    SELECT concept_id FROM opencg.concept
+    WHERE tenant = '$PRUNE_TENANT' AND state <> 'tombstoned' AND name IN ($names)
+  ")" || return 1
+  count="$(_prune_tombstone graph/concepts <<<"$ids")" || return 1
+  PRUNED_CONCEPTS=$((PRUNED_CONCEPTS + count))
+
+  # Chunk points, live or tombstoned (parent rows never reach Qdrant).
+  ids="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE tenant = '$PRUNE_TENANT' AND parent_entity_id IS NOT NULL AND $uri
+  ")" || return 1
+  if [ -n "$ids" ]; then
+    count="$(python3 "$PRUNE_PY" qdrant --base "$QDRANT_URL" --collection "$PRUNE_COLLECTION" <<<"$ids")" \
+      || return 1
+    PRUNED_POINTS=$((PRUNED_POINTS + count))
+  fi
+
+  # An age-pruned copy's directory goes before its entities: if the prune stops
+  # in between, the missing directory still selects the copy next time.
+  local id
+  for id in "$@"; do
+    case " $PRUNE_AGED " in
+      *" $id "*) fixture_remove "$id" ;;
+    esac
+  done
+
+  ids="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE tenant = '$PRUNE_TENANT' AND tombstoned_at IS NULL AND $uri
+  ")" || return 1
+  count="$(_prune_tombstone entities <<<"$ids")" || return 1
+  PRUNED_ENTITIES=$((PRUNED_ENTITIES + count))
+}
+
+fixture_prune() {
+  local keep=" $* " dirs rows now id newest selected=() round=()
+  local id_re='^[A-Za-z0-9_-]+$'
+  for id in "$@"; do
+    [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
+  done
+  _prune_settings || return 1
+  dirs="$(_prune_dirs)" \
+    || { echo "prune: could not list fixture directories in the ingestion container" >&2; return 1; }
+  dirs=" ${dirs//$'\n'/ } "
+
+  rows="$(psql_value "
+    WITH copies AS (
+      SELECT substring(source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/') AS id,
+             bool_or(tombstoned_at IS NULL) AS live,
+             extract(epoch FROM max(updated_at))::bigint AS newest
+      FROM opencg.entity
+      WHERE tenant = '$PRUNE_TENANT' AND starts_with(source_uri, 'git://opencg-smoke-')
+      GROUP BY 1
+    )
+    SELECT copies.id, copies.newest
+    FROM copies
+    WHERE copies.id IS NOT NULL AND (
+      copies.live
+      OR EXISTS (
+        SELECT 1 FROM opencg.concept c
+        WHERE c.tenant = '$PRUNE_TENANT' AND c.state <> 'tombstoned'
+          AND c.name IN ('Smoke catalogue ' || copies.id, 'Context windows ' || copies.id))
+      OR EXISTS (
+        SELECT 1 FROM opencg.relationship_edge e
+        JOIN opencg.concept c ON c.concept_id IN (e.from_concept_id, e.to_concept_id)
+        WHERE e.tenant = '$PRUNE_TENANT' AND e.state <> 'tombstoned' AND c.tenant = '$PRUNE_TENANT'
+          AND c.name IN ('Smoke catalogue ' || copies.id, 'Context windows ' || copies.id))
+    )
+    ORDER BY copies.newest, copies.id
+  ")" || { echo "prune: could not select earlier copies" >&2; return 1; }
+
+  now="$(date +%s)"
+  PRUNE_AGED=""
+  while IFS='|' read -r id newest; do
+    [ -n "$id" ] || continue
+    case "$keep" in *" $id "*) continue ;; esac
+    case "$dirs" in
+      *" $id "*)
+        [ $((now - newest)) -ge "$SMOKE_PRUNE_MAX_AGE_SECONDS" ] || continue
+        PRUNE_AGED="$PRUNE_AGED $id"
+        ;;
+    esac
+    selected+=("$id")
+  done <<<"$rows"
+
+  PRUNED_EDGES=0 PRUNED_CONCEPTS=0 PRUNED_POINTS=0 PRUNED_ENTITIES=0
+  for id in ${selected[@]+"${selected[@]}"}; do
+    round+=("$id")
+    if [ "${#round[@]}" -ge "$PRUNE_COPIES_PER_ROUND" ]; then
+      _prune_round "${round[@]}" || return 1
+      round=()
+    fi
+  done
+  if [ "${#round[@]}" -gt 0 ]; then
+    _prune_round "${round[@]}" || return 1
+  fi
+  printf 'pruned %s earlier fixture copies (%s past the %ss age limit): %s entities, %s concepts, %s edges, %s Qdrant points\n' \
+    "${#selected[@]}" "$(wc -w <<<"$PRUNE_AGED" | tr -d ' ')" "$SMOKE_PRUNE_MAX_AGE_SECONDS" \
+    "$PRUNED_ENTITIES" "$PRUNED_CONCEPTS" "$PRUNED_EDGES" "$PRUNED_POINTS"
 }
 
 # ---------------------------------------------------------------------------
