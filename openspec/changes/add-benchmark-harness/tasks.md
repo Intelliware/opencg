@@ -20,9 +20,9 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 2. Dataset
 
-- [ ] 2.1 Dataset interface (D2) and the Juniper Bay dataset: questions, set membership and accounts (D5), leak facts, the per-question split, refusal of ill-shaped `expect` blocks
-- [ ] 2.2 `demo/scripts/leakterms.py`: add the fact's `source` document to `LeakTerm`; update its tests
-- [ ] 2.3 `demo/scripts/corpus.py` `cmd_smoke`: keep the reader leak check on every question; leave questions without `answer_doc` out of the hit rate, with overall and per-division denominators counting only questions that have one (guard zero); unit test in `scripts/tests/test_demo_corpus.py` (the `demo-corpus` delta)
+- [x] 2.1 Dataset interface (D2) and the Juniper Bay dataset: questions, set membership and accounts (D5), leak facts, the per-question split, refusal of ill-shaped `expect` blocks
+- [x] 2.2 `demo/scripts/leakterms.py`: add the fact's `source` document to `LeakTerm`; update its tests
+- [x] 2.3 `demo/scripts/corpus.py` `cmd_smoke`: keep the reader leak check on every question; leave questions without `answer_doc` out of the hit rate, with overall and per-division denominators counting only questions that have one (guard zero); unit test in `scripts/tests/test_demo_corpus.py` (the `demo-corpus` delta)
 
 ## 3. Agent loop and arms
 

@@ -308,3 +308,32 @@ def test_estimate_prices_the_services_provider_and_model(tmp_path, capsys):
 def test_estimate_does_not_price_a_model_under_another_provider(tmp_path, capsys):
     corpus.cmd_estimate(_checkout(tmp_path, DOCS), "on", "ollama", "gemma4:31b")
     assert "unknown (no price for ollama gemma4:31b" in capsys.readouterr().err
+
+
+def test_leak_terms_carry_the_fact_source():
+    facts = [
+        {
+            "facts": [
+                {
+                    "id": "rate",
+                    "classification": "confidential:retail",
+                    "terms": ["4.54%"],
+                    "source": "mortgage-payment-calculation-parameters",
+                }
+            ]
+        }
+    ]
+    (term,) = lt.leak_terms(facts)
+    assert term.source == "mortgage-payment-calculation-parameters"
+    assert lt.leak_terms(FACTS)[0].source == ""  # a fact without a source
+
+
+def test_hit_rate_counts_only_questions_with_an_answering_document():
+    # unanswerable questions never enter `hits`, so they can't dilute the rate
+    lines = corpus.hit_rate_lines({"retail": [3, 4], "hr": [1, 1]})
+    assert lines[-1].split()[1:] == ["4/5", "80.0%"]
+    assert any(line.split()[0] == "retail" and "75.0%" in line for line in lines)
+
+
+def test_hit_rate_with_no_answerable_questions_is_not_a_division_by_zero():
+    assert corpus.hit_rate_lines({})[-1].split()[1:] == ["0/0", "n/a"]

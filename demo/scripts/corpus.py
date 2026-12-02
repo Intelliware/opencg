@@ -394,6 +394,20 @@ def fragment_leaks(qid: str, frags: list[dict], terms: list, reader: str) -> lis
     return out
 
 
+def hit_rate_lines(hits: dict[str, list[int]]) -> list[str]:
+    """Hit rate per division and overall. Denominators count only questions that have
+    an answering document (the only ones in `hits`); an empty one shows n/a."""
+
+    def rate(f: int, a: int) -> str:
+        return f"{100 * f / a:5.1f}%" if a else "  n/a"
+
+    lines = [f"  {d:<16} {f:>3}/{a:<3} {rate(f, a)}" for d, (f, a) in sorted(hits.items())]
+    found = sum(h[0] for h in hits.values())
+    asked = sum(h[1] for h in hits.values())
+    lines.append(f"  {'overall':<16} {found:>3}/{asked:<3} {rate(found, asked)}")
+    return lines
+
+
 def cmd_smoke(root: Path, url: str) -> int:
     questions: list[dict] = []
     for path in sorted((root / "questions").glob("*.yaml")):
@@ -422,6 +436,10 @@ def cmd_smoke(root: Path, url: str) -> int:
         except urllib.error.URLError as exc:
             die(f"{qid}: retrieve as {reader} failed: {exc}")
         leaks += fragment_leaks(qid, frags, terms, reader)
+        if not q.get("answer_doc"):
+            # An unanswerable question has no answering document: it is leak-checked
+            # above and left out of the hit rate (add-benchmark-harness D13).
+            continue
         persona = clients.get(domain, reader) if domain not in ("public", "internal") else reader
         if persona != reader:
             try:
@@ -434,12 +452,9 @@ def cmd_smoke(root: Path, url: str) -> int:
         if n % 50 == 0:
             say(f"{n}/{len(questions)} questions")
 
-    found = sum(h[0] for h in hits.values())
     print(f"\nAnswering document in the top {TOP_K} (information only, not pass or fail):")
-    for domain in sorted(hits):
-        f, a = hits[domain]
-        print(f"  {domain:<16} {f:>3}/{a:<3} {100 * f / a:5.1f}%")
-    print(f"  {'overall':<16} {found:>3}/{len(questions):<3} {100 * found / len(questions):5.1f}%")
+    for line in hit_rate_lines(hits):
+        print(line)
     if leaks:
         print(f"\n✗ {len(leaks)} leak(s) to {reader}:", file=sys.stderr)
         for line in leaks:

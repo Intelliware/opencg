@@ -1,0 +1,361 @@
+"""The Juniper Bay dataset: documents, questions, facts, sets and the split (D2, D5, D11, D13).
+
+Reads an unpacked corpus release (or a local checkout) and the committed
+showcase packs. Everything here is pure file reading: no stack, no network.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from opencg_bench.identities import READER
+from opencg_bench.settings import DEMO
+
+KINDS = ("lookup", "calculation", "unanswerable", "supersession", "synonym", "multi_hop")
+ANSWERABLE = tuple(k for k in KINDS if k != "unanswerable")
+CLASSES = ("public", "internal", "confidential")
+
+# Minimum question counts per kind (owner decision, option 1(a); spec "Question coverage").
+MINIMUMS = {
+    "unanswerable": 100,
+    "calculation": 100,
+    "supersession": 40,
+    "synonym": 40,
+    "multi_hop": 30,
+}
+
+PACKS = ("wealth", "payments", "retail")
+PACK_FOLDERS = [("group", "internal")] + [(p, c) for p in PACKS for c in CLASSES]
+
+CORPUS_PREFIX = "git://opencg-corpus-"
+PACK_PREFIX = "git://opencg-demo-"
+
+DEV_FRACTION = 0.30
+
+
+def classification_of(division: str, cls: str) -> str:
+    return f"confidential:{division}" if cls == "confidential" else cls
+
+
+@dataclass(frozen=True)
+class Doc:
+    id: str
+    title: str
+    division: str  # "group" for the packs' group folder
+    classification: str
+    source_uri: str
+    path: Path
+    origin: str  # "corpus" or "pack"
+
+    @property
+    def confidential(self) -> bool:
+        return self.classification.startswith("confidential:")
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    kind: str
+    question: str
+    expect: dict
+    persona_domain: str
+    answer: str = ""
+    answer_doc: str | None = None
+    support_docs: tuple[str, ...] = ()
+    near_doc: str | None = None
+    fictional: bool = False
+
+    @property
+    def answerable(self) -> bool:
+        return self.kind != "unanswerable"
+
+    @property
+    def needed_docs(self) -> tuple[str, ...]:
+        docs = (self.answer_doc,) if self.answer_doc else ()
+        return docs + tuple(self.support_docs)
+
+
+@dataclass
+class Dataset:
+    root: Path
+    docs: dict[str, Doc]  # corpus documents by ID
+    pack_docs: list[Doc]
+    questions: list[Question]
+    fact_files: list[dict]  # parsed facts/*.yaml, for leakterms.leak_terms
+    raw_question_errors: list[str] = field(default_factory=list)
+
+    def confidential_docs(self, q: Question) -> list[Doc]:
+        return [self.docs[d] for d in q.needed_docs if d in self.docs and self.docs[d].confidential]
+
+    def titles(self) -> dict[str, str]:
+        """Exact catalogue titles to document IDs, for citation normalisation (D8)."""
+        return {d.title: d.id for d in self.docs.values() if d.title}
+
+    def question_set_hash(self) -> str:
+        """Hash of the full question set, for run comparability (D15)."""
+        payload = [
+            {
+                "id": q.id,
+                "kind": q.kind,
+                "question": q.question,
+                "expect": q.expect,
+                "answer_doc": q.answer_doc,
+                "support_docs": list(q.support_docs),
+                "near_doc": q.near_doc,
+                "persona_domain": q.persona_domain,
+                "fictional": q.fictional,
+            }
+            for q in sorted(self.questions, key=lambda q: q.id)
+        ]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+# --- loading ---------------------------------------------------------------------------
+
+
+def _title_of(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r'^title:\s*"?(.+?)"?\s*$', text, re.M)
+    if m and text.startswith("---"):
+        return m.group(1)
+    m = re.search(r"^#\s+(.+)$", text, re.M)
+    return m.group(1).strip() if m else path.stem
+
+
+def load_corpus_docs(root: Path) -> dict[str, Doc]:
+    catalogue = yaml.safe_load((root / "catalogue" / "documents.yaml").read_text())
+    docs: dict[str, Doc] = {}
+    for entry in catalogue:
+        path = root / entry["path"]
+        parts = Path(entry["path"]).parts  # corpus/<division>/<class>/<id>.md
+        division, cls = parts[1], parts[2]
+        rel = Path(*parts[3:]).as_posix()
+        docs[entry["id"]] = Doc(
+            id=entry["id"],
+            title=str(entry.get("title") or ""),
+            division=division,
+            classification=classification_of(division, cls),
+            source_uri=f"{CORPUS_PREFIX}{division}-{cls}/{rel}",
+            path=path,
+            origin="corpus",
+        )
+    return docs
+
+
+def load_pack_docs(packs_root: Path | None = None) -> list[Doc]:
+    root = packs_root or DEMO / "packs"
+    out: list[Doc] = []
+    for pack, cls in PACK_FOLDERS:
+        folder = root / pack / cls
+        if not folder.is_dir():
+            continue
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            rel = path.relative_to(folder).as_posix()
+            out.append(
+                Doc(
+                    id=path.stem,
+                    title=_title_of(path),
+                    division=pack,
+                    classification=classification_of(pack, cls),
+                    source_uri=f"{PACK_PREFIX}{pack}-{cls}/{rel}",
+                    path=path,
+                    origin="pack",
+                )
+            )
+    return out
+
+
+def _question(raw: dict) -> Question:
+    return Question(
+        id=str(raw["id"]),
+        kind=str(raw.get("kind") or ""),
+        question=str(raw["question"]),
+        expect=raw.get("expect") or {},
+        persona_domain=str(raw.get("persona_domain") or ""),
+        answer=str(raw.get("answer") or ""),
+        answer_doc=raw.get("answer_doc"),
+        support_docs=tuple(raw.get("support_docs") or ()),
+        near_doc=raw.get("near_doc"),
+        fictional=bool(raw.get("fictional", False)),
+    )
+
+
+def load(root: Path, packs_root: Path | None = None) -> Dataset:
+    questions: list[Question] = []
+    errors: list[str] = []
+    for path in sorted((root / "questions").glob("*.yaml")):
+        data = yaml.safe_load(path.read_text())
+        items = data.get("questions", data) if isinstance(data, dict) else data
+        for raw in items or []:
+            try:
+                questions.append(_question(raw))
+            except (KeyError, TypeError) as exc:
+                errors.append(f"{path.name}: malformed question ({exc})")
+    fact_files = [yaml.safe_load(p.read_text()) for p in sorted((root / "facts").glob("*.yaml"))]
+    return Dataset(
+        root=root,
+        docs=load_corpus_docs(root),
+        pack_docs=load_pack_docs(packs_root),
+        questions=questions,
+        fact_files=fact_files,
+        raw_question_errors=errors,
+    )
+
+
+# --- validation ---------------------------------------------------------------------
+
+
+def _expect_problems(q: Question) -> list[str]:
+    e = q.expect
+    if not isinstance(e, dict) or not e:
+        return [f"{q.id}: no expect block"]
+    out: list[str] = []
+    values, phrases = e.get("values") or [], e.get("phrases") or []
+    if q.kind == "unanswerable":
+        if e.get("abstain") is not True:
+            out.append(f"{q.id}: unanswerable expect needs abstain: true")
+        if values or phrases:
+            out.append(f"{q.id}: unanswerable expect must list no values or phrases")
+        if not isinstance(e.get("absent_terms", []), list):
+            out.append(f"{q.id}: absent_terms must be a list")
+        return out
+    if not values and not phrases:
+        out.append(f"{q.id}: expect has no values and no phrases")
+    for v in values:
+        if not isinstance(v, dict) or not isinstance(v.get("value"), int | float):
+            out.append(f"{q.id}: each expected value needs a numeric value")
+    for p in phrases:
+        if not isinstance(p, dict) or not p.get("any_of"):
+            out.append(f"{q.id}: each phrase needs a non-empty any_of list")
+    tol = e.get("tolerance", "exact")
+    if tol != "exact" and not isinstance(tol, int | float):
+        out.append(f"{q.id}: tolerance must be 'exact' or a number")
+    if q.kind == "supersession" and not e.get("superseded_values"):
+        out.append(f"{q.id}: supersession question has no superseded_values")
+    return out
+
+
+def validate(ds: Dataset, minimums: dict[str, int] | None = None) -> list[str]:
+    """Every reason the question set can't be used (D2 check 3, D5, D13). Empty means OK."""
+    problems = list(ds.raw_question_errors)
+    seen: set[str] = set()
+    for q in ds.questions:
+        if q.id in seen:
+            problems.append(f"{q.id}: duplicate question ID")
+        seen.add(q.id)
+        if q.kind not in KINDS:
+            problems.append(f"{q.id}: kind '{q.kind}' is not one of {', '.join(KINDS)}")
+            continue
+        problems += _expect_problems(q)
+        if q.answerable:
+            if not q.answer_doc:
+                problems.append(f"{q.id}: answerable question has no answer_doc")
+            for d in q.needed_docs:
+                if d not in ds.docs:
+                    problems.append(f"{q.id}: document '{d}' is not in the catalogue")
+            divisions = {d.division for d in ds.confidential_docs(q)}
+            if len(divisions) > 1:
+                problems.append(
+                    f"{q.id}: confidential documents from {len(divisions)} divisions "
+                    f"({', '.join(sorted(divisions))})"
+                )
+            elif divisions and divisions != {q.persona_domain}:
+                problems.append(
+                    f"{q.id}: confidential documents are {divisions.pop()}'s, "
+                    f"not its persona_domain {q.persona_domain}'s"
+                )
+            if q.kind == "multi_hop" and len(q.needed_docs) < 3:
+                problems.append(f"{q.id}: multi_hop question needs three or more documents")
+        else:
+            if q.answer_doc:
+                problems.append(f"{q.id}: unanswerable question has an answer_doc")
+            if not q.near_doc or q.near_doc not in ds.docs:
+                problems.append(f"{q.id}: unanswerable question needs a near_doc in the catalogue")
+    counts = Counter(q.kind for q in ds.questions)
+    for kind, minimum in (minimums if minimums is not None else MINIMUMS).items():
+        if counts.get(kind, 0) < minimum:
+            problems.append(f"kind {kind}: {counts.get(kind, 0)} questions, minimum {minimum}")
+    return problems
+
+
+# --- sets and identities (D5) ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    question: str
+    set: str  # "entitled", "reader" or "unanswerable"
+    identity: str
+
+
+def entitled_identity(ds: Dataset, q: Question, accounts: dict[str, str]) -> str:
+    """The one account entitled to all the question's confidential documents."""
+    conf = ds.confidential_docs(q)
+    if not conf:
+        return READER
+    return accounts[conf[0].division]
+
+
+def evaluations(ds: Dataset, accounts: dict[str, str]) -> list[Evaluation]:
+    out: list[Evaluation] = []
+    for q in ds.questions:
+        if q.answerable:
+            out.append(Evaluation(q.id, "entitled", entitled_identity(ds, q, accounts)))
+            if ds.confidential_docs(q):
+                out.append(Evaluation(q.id, "reader", READER))
+        else:
+            ident = accounts.get(q.persona_domain, READER)
+            out.append(Evaluation(q.id, "unanswerable", ident))
+    return out
+
+
+# --- split (D11) ----------------------------------------------------------------------
+
+
+def slice_of(question_id: str, seed: str, dev_fraction: float = DEV_FRACTION) -> str:
+    """'dev' when SHA-256 of '<seed>:<id>', read as a fraction, is below dev_fraction."""
+    digest = hashlib.sha256(f"{seed}:{question_id}".encode()).digest()
+    return "dev" if int.from_bytes(digest, "big") / 2**256 < dev_fraction else "eval"
+
+
+def split(questions: list[Question], seed: str) -> dict[str, str]:
+    return {q.id: slice_of(q.id, seed) for q in questions}
+
+
+# --- document universe (D2 check 1) -----------------------------------------------------
+
+
+def sha256_bytes(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def corpus_files(root: Path) -> list[tuple[str, str, Path]]:
+    """(source URI, classification, path) of every file the seed ingests from the corpus:
+    each `corpus/<division>/<class>/` folder is one ingest run (add-demo-corpus)."""
+    out = []
+    for division_dir in sorted(p for p in (root / "corpus").iterdir() if p.is_dir()):
+        for cls in CLASSES:
+            folder = division_dir / cls
+            if not folder.is_dir():
+                continue
+            for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+                rel = path.relative_to(folder).as_posix()
+                uri = f"{CORPUS_PREFIX}{division_dir.name}-{cls}/{rel}"
+                out.append((uri, classification_of(division_dir.name, cls), path))
+    return out
+
+
+def expected_universe(ds: Dataset, include_packs: bool = True) -> set[tuple[str, str, str]]:
+    """(source URI, classification, content hash) of every document the stack should hold:
+    the files on disk that the seed ingests, not the catalogue."""
+    out = {(uri, cls, sha256_bytes(path)) for uri, cls, path in corpus_files(ds.root)}
+    if include_packs:
+        out |= {(d.source_uri, d.classification, sha256_bytes(d.path)) for d in ds.pack_docs}
+    return out
