@@ -144,7 +144,8 @@ bearer_token() {
 # shell (not inside $(...)), so every later subshell shares the token cache.
 auth_init() {
   if [ -z "$AUTH_HEADER_DIR" ]; then
-    AUTH_HEADER_DIR="$(mktemp -d)"
+    # Under $TMPDIR explicitly: macOS mktemp -d ignores it without a template.
+    AUTH_HEADER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/opencg-smoke-auth.XXXXXX")"
     chmod 700 "$AUTH_HEADER_DIR"
   fi
 }

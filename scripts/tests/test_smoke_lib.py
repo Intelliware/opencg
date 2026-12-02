@@ -6,7 +6,10 @@ reads the repository's .env.
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -45,3 +48,38 @@ def test_fixture_token_keeps_mixed_case_ids_apart(tmp_path):
     foo = run_lib(tmp_path, 'fixture_token "$1"', "FOO")
     bar = run_lib(tmp_path, 'fixture_token "$1"', "BAR")
     assert (foo, bar) == ("smkfoo", "smkbar")
+
+
+FIXTURE_SH = LIB.parent / "fixture.sh"
+
+
+@pytest.mark.parametrize(("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130)])
+def test_fixture_prune_removes_token_files_when_interrupted(tmp_path, sig, code):
+    # A fake `docker` that hangs, so the prune is still running when signalled.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    (tmp_path / "root").mkdir()
+    process = subprocess.Popen(
+        ["bash", str(FIXTURE_SH), "prune"],
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "OPENCG_ROOT": str(tmp_path / "root"),
+            "TMPDIR": str(tmp),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        # Its own process group, so the signal reaches it like a Ctrl-C would.
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 10
+    while not any(tmp.iterdir()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert any(tmp.iterdir()), "auth_init made no token directory"
+    os.killpg(process.pid, sig)
+    assert process.wait(timeout=10) == code
+    assert list(tmp.iterdir()) == []
