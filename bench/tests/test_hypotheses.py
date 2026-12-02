@@ -243,3 +243,38 @@ def test_h3_is_withheld_without_the_reader_set_or_over_the_missing_limit() -> No
     assert h3["evaluated"] is False and "reader_withheld" in h3["note"]
     (h3,) = evaluate_baseline(_h3_rows(), HYP, ["opus"])["descriptive"]["H3"]
     assert h3["evaluated"] is True and h3["passed"] is True
+
+
+def test_manski_bound_is_attached_to_hypotheses_and_keep_checks() -> None:
+    rows = []
+    for model in ("opus", "gemma"):
+        rows += (
+            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
+        )
+    rows[0].right = None  # A3 has a missing conversation
+    res = evaluate_baseline(rows, HYP, ["gemma", "opus"])
+    h1 = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:opus")
+    assert h1["manski"] is not None and "worst_case_for_new" in h1["manski"]
+    clean = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:gemma")
+    assert clean["manski"] is None  # nothing missing: no bound
+    kr = keep_rows(0.7, 0.7)
+    next(r for r in kr if r.arm == "A4-x").right = None
+    kd = keep_decision(kr, HYP, ["gemma", "opus"], "A4-x", "A3")
+    assert any(c.get("manski") for m in kd["per_model"] for c in m["checks"])
+
+
+def test_comparisons_cover_all_four_gated_metrics() -> None:
+    from opencg_bench.hypotheses import GATED
+    from opencg_bench.report import comparisons
+
+    rows = []
+    for set_, kind in (
+        ("entitled", "lookup"),
+        ("entitled", "calculation"),
+        ("reader", "lookup"),
+        ("unanswerable", "lookup"),
+    ):
+        rows += arm_rows("A3", "opus", 0.9, n=10, set_=set_, kind=kind)
+        rows += arm_rows("A2", "opus", 0.5, n=10, set_=set_, kind=kind)
+    metrics = {c["metric"] for c in comparisons(rows, "eval", resamples=50)}
+    assert metrics == set(GATED)

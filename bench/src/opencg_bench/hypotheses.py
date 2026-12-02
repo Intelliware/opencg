@@ -75,6 +75,7 @@ class TestResult:
     met: bool
     confirmed: bool = False
     note: str = ""
+    manski: dict | None = None  # the worst case for the new arm, when either arm has missing
 
     def to_dict(self) -> dict:
         return {
@@ -88,7 +89,16 @@ class TestResult:
             "met": self.met,
             "confirmed": self.confirmed,
             "note": self.note,
+            "manski": self.manski,
         }
+
+
+def manski(new_rows: list, ref_rows: list) -> dict | None:
+    """The Manski worst case beside the complete-case difference, whenever either arm has a
+    missing conversation (D16 S7; spec "Missing outputs withhold the decision")."""
+    if not (missing_share(new_rows) or missing_share(ref_rows)):
+        return None
+    return stats.manski_bounds(runs_by_question(new_rows), runs_by_question(ref_rows))
 
 
 def _comparison(
@@ -113,6 +123,7 @@ def _comparison(
         held,
         met=(not held) and est >= target,
         note=f"{dropped} question(s) dropped as missing" if dropped else "",
+        manski=manski(new_rows, ref_rows),
     )
 
 
@@ -373,6 +384,7 @@ def keep_decision(
                 "n": gain.n,
                 "passed": (not held) and gain.p < alpha,
                 "withheld": held,
+                "manski": manski(new_t, ref_t),
             }
         )
         leaks = sum(
@@ -400,6 +412,7 @@ def keep_decision(
                     "n": t.n,
                     "passed": (not held) and t.p < alpha,
                     "withheld": held,
+                    "manski": manski(n_rows, r_rows),
                 }
             )
         per_model.append(

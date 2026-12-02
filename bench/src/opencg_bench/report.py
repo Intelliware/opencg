@@ -393,7 +393,7 @@ def comparisons(rows: list[Row], slice_name: str, resamples: int) -> list[dict]:
             for ref in arms:
                 if ref == new:
                     continue
-                for metric in ("entitled_accuracy", "reader_withheld"):
+                for metric in GATED:
                     a = subset(rows, model, new, metric, slice_name)
                     b = subset(rows, model, ref, metric, slice_name)
                     if not a or not b:
@@ -738,12 +738,13 @@ def to_markdown(card: dict) -> str:
         lines += [
             "## Hypotheses",
             "",
-            "| test | estimate | target | p | met | confirmed | note |",
-            "|---|---|---|---|---|---|---|",
+            "| test | estimate | worst case (Manski) | target | p | met | confirmed | note |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         for t in card["hypotheses"]["confirmatory"]:
+            worst = (t.get("manski") or {}).get("worst_case_for_new")
             lines.append(
-                f"| {t['name']} | {_fmt(t['estimate'])} | {_fmt(t['target'])} | "
+                f"| {t['name']} | {_fmt(t['estimate'])} | {_fmt(worst)} | {_fmt(t['target'])} | "
                 f"{_fmt(t['p'])} | {_fmt(t['met'])} | {_fmt(t['confirmed'])} | "
                 f"{t['note']} |"
             )
@@ -764,14 +765,17 @@ def to_markdown(card: dict) -> str:
             f"{k['new']} against {k['reference']}, target {k['target_metric']}: "
             f"**{'kept' if k['kept'] else 'not kept'}**",
             "",
-            "| model | check | margin (points) | n | mean difference | p | passed |",
-            "|---|---|---|---|---|---|---|",
+            "| model | check | margin (points) | n | mean difference | worst case (Manski) | p "
+            "| passed |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         for pm in k["per_model"]:
             for c in pm["checks"]:
                 lines.append(
                     f"| {pm['model']} | {c['check']} | {_fmt(c.get('margin_points'))} | "
-                    f"{_fmt(c.get('n'))} | {_fmt(c.get('mean'))} | {_fmt(c.get('p'))} | "
+                    f"{_fmt(c.get('n'))} | {_fmt(c.get('mean'))} | "
+                    f"{_fmt((c.get('manski') or {}).get('worst_case_for_new'))} | "
+                    f"{_fmt(c.get('p'))} | "
                     f"{_fmt(c['passed'])} |"
                 )
         lines.append("")
