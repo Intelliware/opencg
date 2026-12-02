@@ -30,8 +30,8 @@
 
 ## 4. Docs and static checks
 
-- [ ] 4.1 Where `docs/OPERATIONS.md` and `CONTRIBUTING.md` explain smoke and e2e, add one line each on the prune, clearing an old backlog with `fixture.sh prune` first, and not running smoke and e2e at the same time. Run `make check-docs`
-- [ ] 4.2 `bash -n` and `shellcheck` on the changed scripts; `make lint typecheck test`
+- [x] 4.1 Where `docs/OPERATIONS.md` and `CONTRIBUTING.md` explain smoke and e2e, add one line each on the prune, clearing an old backlog with `fixture.sh prune` first, and not running smoke and e2e at the same time. Run `make check-docs`
+- [x] 4.2 `bash -n` and `shellcheck` on the changed scripts; `make lint typecheck test`
 
 ## 5. Verify
 
