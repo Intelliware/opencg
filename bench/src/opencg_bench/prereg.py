@@ -61,7 +61,13 @@ def resolve_at_run_start(
     run_start: dt.datetime, cwd: Path = ROOT, remote: str = "origin", fetch: bool = True
 ) -> Prereg:
     if fetch:
-        _git(cwd, "fetch", "--quiet", remote, "main", check=False)
+        # a stale origin/main could resolve an older pre-registration: never carry on
+        fetched = _git(cwd, "fetch", "--quiet", remote, "main", check=False)
+        if fetched.returncode != 0:
+            raise PreregError(
+                f"git fetch {remote} main failed, so {remote}/main may be stale: "
+                + (fetched.stderr.strip() or f"exit {fetched.returncode}")
+            )
     commit = _git(
         cwd, "log", "-1", "--format=%H", f"{remote}/main", "--", HYPOTHESES, check=False
     ).stdout.strip()
