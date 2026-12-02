@@ -16,10 +16,10 @@ export function ConceptRow({ concept }: { concept: ConceptListItem }) {
       <span
         className={cn(
           concept.state === "confirmed"
-            ? "text-emerald-600 dark:text-emerald-400"
+            ? "text-success-fg"
             : concept.state === "candidate"
-              ? "text-amber-600 dark:text-amber-400"
-              : "text-red-600 dark:text-red-400"
+              ? "text-warning-fg"
+              : "text-danger-fg"
         )}
       >
         {concept.state}

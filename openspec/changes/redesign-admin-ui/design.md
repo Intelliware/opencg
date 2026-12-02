@@ -133,6 +133,11 @@ A vitest suite computes WCAG contrast for every token pair the UI uses, in both 
 
 `--brand` stays at today's indigo hue, as the owner decided (Decisions by the owner, 1). The token names stay the same if the colour ever changes.
 
+Two values moved when the contrast test was written:
+
+- **Light `--warning` is a deeper amber than amber-500.** A status dot carries meaning, so it needs 3:1 against the surface, and no amber light enough to read as amber at 50% lightness reaches 2.2:1 on white. `--warning-fg`, the text colour, was already darker and did not move.
+- **`--border-strong` is a mid grey, not a light hairline.** WCAG 1.4.11 asks 3:1 of an input outline, which the shadcn default (`240 6% 90%`) misses by a wide margin. `--border` keeps the light hairline for decorative separators, which the rule does not cover.
+
 ### D4. The app shell
 
 ```text
@@ -362,6 +367,7 @@ The open palette:
   - Next hides server error messages in production, so the boundary can't name the failing service. Where a page catches a failure itself, the message does name the service: `/help`'s service status here (D9a), and the overview cards later.
   - Turning silent `[]` returns into "could not load" states on the list pages is `redesign-admin-data-pages`.
 - **`not-found.tsx`:** "We couldn't find that page", with links to Overview, Help and the palette. `forbidden.tsx` moves into the same frame and keeps `PermissionDenied`.
+  - Adding it also fixes a theme bug found in phase 2: Next's built-in not-found page injects its own `<style>` with `body { color: #000; background: #fff }`, which outranks `globals.css` and leaves an unknown URL white in the dark theme. Our own page carries no such style, so the tokens apply.
 - **`EmptyState`:** an icon, a title, one sentence and a primary action. It's the pattern the follow-up slices use; the queries empty state uses it now (D10).
 
 ### D8. The overview page moves to `redesign-admin-overview`

@@ -115,7 +115,7 @@ export function VectorExplorer() {
 
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
-        <div className="p-3 text-red-600 dark:text-red-400">{error}</div>
+        <div className="p-3 text-danger-fg">{error}</div>
       ) : null}
 
       {response ? (

@@ -16,15 +16,15 @@
 
 ## 2. Design tokens, motion and themes
 
-- [ ] 2.1 Define the semantic tokens in `globals.css` for `:root` and `.dark`: surfaces, text (including `--fg-dimmed`), spacing (`--space-1` to `--space-8` on a 4 px base, mapped to Tailwind's spacing scale), lines, `--brand*`, status, `chart-1` to `chart-5`, radius, elevation, motion and type scale. Keep the shadcn names with their meanings: `--accent` stays the neutral hover surface, and `--primary` aliases `--brand`. Verify that a vitest parses `globals.css` and finds every colour token in both themes
-- [ ] 2.2 Map Tailwind colours, radius, shadows and font to the tokens in `tailwind.config.ts`.
+- [x] 2.1 Define the semantic tokens in `globals.css` for `:root` and `.dark`: surfaces, text (including `--fg-dimmed`), spacing (`--space-1` to `--space-8` on a 4 px base, mapped to Tailwind's spacing scale), lines, `--brand*`, status, `chart-1` to `chart-5`, radius, elevation, motion and type scale. Keep the shadcn names with their meanings: `--accent` stays the neutral hover surface, and `--primary` aliases `--brand`. Verify that a vitest parses `globals.css` and finds every colour token in both themes
+- [x] 2.2 Map Tailwind colours, radius, shadows and font to the tokens in `tailwind.config.ts`.
   - Point Tremor's `tremor.*` and `dark-tremor.*` keys at the tokens.
   - Add the flat colours `chart-1` to `chart-5`.
   - Replace the `safelist` with `(bg|text|border|ring|stroke|fill)-chart-[1-5]` and the `hover:` and `data-[selected]:` variants Tremor 3.18.7 emits.
   - Pass `colors={["chart-1"]}` in `src/app/page.tsx`, `StatCard.tsx` and `BreakdownCard.stories.tsx`.
 
   Verify in Storybook that the chart's bars carry `fill-chart-1` and change colour with the theme
-- [ ] 2.3 Motion (design D3):
+- [x] 2.3 Motion (design D3):
   - map Tailwind's `transitionDuration` default and the `duration-*` classes to the motion tokens;
   - change `sheet.tsx`'s `duration-500` and `duration-300`, and `dialog.tsx:41`'s literal `duration-200`, to the tokens;
   - check that the enter and exit animations in `dialog.tsx`, `dropdown-menu.tsx` and `select.tsx:78` resolve to 200 ms or less;
@@ -32,15 +32,15 @@
   - add the `@media (prefers-reduced-motion: reduce)` rule (`animation: none !important; transition-duration: 0ms !important`) to `globals.css`.
 
   Verified by 6.4
-- [ ] 2.4 Add `src/lib/tokens.test.ts` (with a small HSL-to-contrast helper) that checks every used token pair against WCAG 2.2 AA in both themes, including `--fg-dimmed` and the neutral `--accent` hover surface behind text. Tune values until it passes. Verify that `pnpm --filter @opencg/admin-ui test` is green, and that the test fails when a muted-text value is darkened on purpose
-- [ ] 2.5 Add the ESLint rule from design D3, which checks string `Literal` and `TemplateElement` nodes in authored `.ts` and `.tsx` (excluding `src/components/ui/**`, stories and tests), with a vitest over must-match and must-not-match fixtures (`#run-now`, `#418` in a longer string).
+- [x] 2.4 Add `src/lib/tokens.test.ts` (with a small HSL-to-contrast helper) that checks every used token pair against WCAG 2.2 AA in both themes, including `--fg-dimmed` and the neutral `--accent` hover surface behind text. Tune values until it passes. Verify that `pnpm --filter @opencg/admin-ui test` is green, and that the test fails when a muted-text value is darkened on purpose
+- [x] 2.5 Add the ESLint rule from design D3, which checks string `Literal` and `TemplateElement` nodes in authored `.ts` and `.tsx` (excluding `src/components/ui/**`, stories and tests), with a vitest over must-match and must-not-match fixtures (`#run-now`, `#418` in a longer string).
   - Replace every current hit with tokens: 30 lines in 17 files, all but `GraphExplorer.tsx`'s six handled here: `EntityRow`, `QueryRow`, `ConnectorCard`, `StatCard`, `PermissionDenied`, `UnauthenticatedBanner`, `VectorExplorer`, `RunNowPanel`, `EntityDetailView`, `IngestionRunRow`, `ConceptDetail`, `AuditRecordView`, `EntityDetail.tsx:177`, `CostValue.tsx:11`, `TokenBar.tsx:28` and `ConceptRow.tsx:19-22`. `GraphExplorer.tsx` is in 2.6.
   - Replace `opacity-55` and `opacity-70` on dimmed rows with `--fg-dimmed`.
 
   Verify that `pnpm lint` is green and the existing vitest suites pass
-- [ ] 2.6 Make the graph map read its node, edge, label and ring colours from tokens with `getComputedStyle`, replacing `COLORS`, and redraw on theme change. When there is an initial focus, reserve the `lg:w-80` detail column from the first render, with a panel skeleton. Under reduced motion, call `zoomToFit` with a 0 ms duration. Verify by hand on `/graph` in both themes, by the unchanged `graph.spec.ts`, and by the layout gate (6.2)
-- [ ] 2.7 Add `ThemeMenu` (Light, Dark, System radio group) as a standalone component with stories for each choice. The existing `ThemeToggle` stays in the sidebar until 3.3 replaces it. Verify with `build-storybook` and a vitest that each choice calls `setTheme`
-- [ ] 2.8 Add `src/components/Foundations.stories.tsx` (title "Foundations/Tokens"), rendering the swatches and scales from the CSS variables through the existing `WithTheme` decorator. Verify that it appears in `build-storybook` and re-renders when you flip the theme toolbar
+- [~] 2.6 Make the graph map read its node, edge, label and ring colours from tokens with `getComputedStyle`, replacing `COLORS`, and redraw on theme change. When there is an initial focus, reserve the `lg:w-80` detail column from the first render, with a panel skeleton. Under reduced motion, call `zoomToFit` with a 0 ms duration. Verify by hand on `/graph` in both themes, by the unchanged `graph.spec.ts`, and by the layout gate (6.2)
+- [x] 2.7 Add `ThemeMenu` (Light, Dark, System radio group) as a standalone component with stories for each choice. The existing `ThemeToggle` stays in the sidebar until 3.3 replaces it. Verify with `build-storybook` and a vitest that each choice calls `setTheme`
+- [x] 2.8 Add `src/components/Foundations.stories.tsx` (title "Foundations/Tokens"), rendering the swatches and scales from the CSS variables through the existing `WithTheme` decorator. Verify that it appears in `build-storybook` and re-renders when you flip the theme toolbar
 
 ## 3. App shell
 

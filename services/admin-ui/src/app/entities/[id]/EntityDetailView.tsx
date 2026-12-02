@@ -42,7 +42,7 @@ export function EntityDetailView({ entity }: { entity: Entity }) {
     <>
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
-        <div className="mb-3 rounded-md border border-destructive/50 p-3 text-sm text-red-600 dark:text-red-400">
+        <div className="mb-3 rounded-md border border-danger/50 p-3 text-sm text-danger-fg">
           {error}
         </div>
       ) : null}

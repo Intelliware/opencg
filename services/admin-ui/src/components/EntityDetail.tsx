@@ -174,7 +174,7 @@ export function EntityDetail({
       {!tombstoned && onTombstone ? (
         <Card className="border-destructive/50">
           <CardHeader className="p-4 pb-0">
-            <CardTitle className="text-red-600 dark:text-red-400">
+            <CardTitle className="text-danger-fg">
               Tombstone entity
             </CardTitle>
           </CardHeader>

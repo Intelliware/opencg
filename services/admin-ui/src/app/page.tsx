@@ -75,7 +75,7 @@ export default async function HomePage() {
               data={chartData}
               index="day"
               categories={["queries"]}
-              colors={["indigo"]}
+              colors={["chart-1"]}
               className="h-56"
               showLegend={false}
             />

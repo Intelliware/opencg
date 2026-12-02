@@ -31,7 +31,7 @@ export function StatCard({ label, value, delta, deltaLabel, spark, error }: Stat
               <div
                 className={cn(
                   "mt-1 flex items-center gap-1 text-xs",
-                  delta >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400",
+                  delta >= 0 ? "text-success-fg" : "text-danger-fg",
                 )}
               >
                 {delta >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
@@ -45,7 +45,7 @@ export function StatCard({ label, value, delta, deltaLabel, spark, error }: Stat
             data={spark}
             index="x"
             categories={["y"]}
-            colors={["indigo"]}
+            colors={["chart-1"]}
             className="h-10 w-24"
           />
         )}

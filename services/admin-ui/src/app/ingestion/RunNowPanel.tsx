@@ -72,7 +72,7 @@ export function RunNowPanel() {
             {busy ? "Starting…" : "Run now"}
           </Button>
           {error ? (
-            <span className="self-center text-xs text-red-600 dark:text-red-400">
+            <span className="self-center text-xs text-danger-fg">
               {error}
             </span>
           ) : null}

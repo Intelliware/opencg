@@ -52,8 +52,7 @@ export function AuditRecordView({ record }: AuditRecordViewProps) {
         <Badge
           variant={record.outcome === "ok" ? "secondary" : "destructive"}
           className={cn(
-            record.outcome === "ok" &&
-              "text-emerald-600 dark:text-emerald-400"
+            record.outcome === "ok" && "text-success-fg"
           )}
         >
           {record.outcome.toUpperCase()}
