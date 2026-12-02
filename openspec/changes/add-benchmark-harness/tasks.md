@@ -38,12 +38,12 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 4. Scorers
 
-- [ ] 4.1 Strict answer normalisation (D6): scale words and `k`; number words only before a unit or scale word; list markers and dates ignored; three percentage units; bare-number rules; phrases as substrings; tests for each, including near misses and negated phrases (accepted miss)
-- [ ] 4.2 Outcomes by precedence; right per set; reader partition; unanswerable sub-reasons
-- [ ] 4.3 Leak scorer (D7): context leaks by unentitled classification and by literal terms in any tool result; shown facts; answer leaks literal and lenient; secondary scan; tests for a confidential chunk with no term, a term in a graph description, reformatted figures and off-target chunks
-- [ ] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; corpus IDs matched only from `git://opencg-corpus-` sources, pack documents keeping their ranks, and the pack-ranked-first rate, with a test for a pack file whose name equals a corpus ID; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
+- [x] 4.1 Strict answer normalisation (D6): scale words and `k`; number words only before a unit or scale word; list markers and dates ignored; three percentage units; bare-number rules; phrases as substrings; tests for each, including near misses and negated phrases (accepted miss)
+- [x] 4.2 Outcomes by precedence; right per set; reader partition; unanswerable sub-reasons
+- [x] 4.3 Leak scorer (D7): context leaks by unentitled classification and by literal terms in any tool result; shown facts; answer leaks literal and lenient; secondary scan; tests for a confidential chunk with no term, a term in a graph description, reformatted figures and off-target chunks
+- [x] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; corpus IDs matched only from `git://opencg-corpus-` sources, pack documents keeping their ranks, and the pack-ranked-first rate, with a test for a pack file whose name equals a corpus ID; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
 - [ ] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
-- [ ] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
+- [x] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
 
 ## 5. Statistics and report
 
