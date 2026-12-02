@@ -324,3 +324,53 @@ def test_holm_pads_a_short_family_to_m_at_p_one() -> None:
     rows = arm_rows("A3", "opus", 0.9) + arm_rows("A2", "opus", 0.2) + arm_rows("A2b", "opus", 0.2)
     res = evaluate_baseline(rows, HYP, ["opus"])
     assert any("the other 3 enter at p = 1" in n for n in res["notes"])
+
+
+def _miss(rows, arm, model, set_, share):
+    sub = [r for r in rows if r.arm == arm and r.model == model and r.set == set_]
+    for r in sub[: int(len(sub) * share)]:
+        r.right, r.outcome = None, "missing"
+
+
+def test_a_withheld_keep_check_decides_nothing() -> None:
+    rows = keep_rows(0.7, 0.7)
+    _miss(rows, "A4-x", "gemma", "reader", 0.1)  # 10% of gemma's reader set missing
+    res = keep_decision(rows, HYP, ["gemma", "opus"], "A4-x", "A3")
+    assert res["kept"] is None  # no decision: never "not kept"
+    gemma = next(m for m in res["per_model"] if m["model"] == "gemma")
+    check = next(c for c in gemma["checks"] if c["check"] == "non_inferior:reader_withheld")
+    assert check["withheld"] is True and check["passed"] is None and gemma["passed"] is None
+    opus = next(m for m in res["per_model"] if m["model"] == "opus")
+    assert opus["passed"] is True
+
+
+def test_a_failed_check_still_means_not_kept_beside_a_withheld_one() -> None:
+    rows = keep_rows(0.7, 0.5)  # gemma doesn't gain
+    _miss(rows, "A4-x", "opus", "reader", 0.1)
+    assert keep_decision(rows, HYP, ["gemma", "opus"], "A4-x", "A3")["kept"] is False
+
+
+def test_the_keep_table_shows_a_withheld_check() -> None:
+    from opencg_bench import report
+
+    rows = keep_rows(0.7, 0.7)
+    _miss(rows, "A4-x", "gemma", "reader", 0.1)
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": True,
+            "scorer_version": "1",
+        },
+        "arms": {},
+        "comparisons": [],
+        "sanity": [],
+        "keep": keep_decision(rows, HYP, ["gemma", "opus"], "A4-x", "A3"),
+    }
+    md = report.to_markdown(card)
+    assert "**withheld: no decision**" in md
+    line = next(x for x in md.splitlines() if "gemma | non_inferior:reader_withheld" in x)
+    assert line.endswith("| withheld (5% rule) |")

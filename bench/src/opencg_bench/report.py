@@ -746,6 +746,8 @@ def _pct(block: dict | None) -> str:
     return f"{_p100(block['rate'])}% [{_p100(lo)}, {_p100(hi)}] (n={block['questions']})"
 
 
+KEEP_DECISIONS = {True: "kept", False: "not kept", None: "withheld: no decision"}
+
 ARM_LABELS = {
     "A0": "closed book",
     "A1": "long context (oracle divisions)",
@@ -900,7 +902,7 @@ def to_markdown(card: dict) -> str:
             "## Keep decision",
             "",
             f"{k['new']} against {k['reference']}, target {k['target_metric']}: "
-            f"**{'kept' if k['kept'] else 'not kept'}**",
+            f"**{KEEP_DECISIONS[k['kept']]}**",
             "",
             "| model | check | margin (points) | n | mean difference | worst case (Manski) | p "
             "| passed |",
@@ -913,7 +915,7 @@ def to_markdown(card: dict) -> str:
                     f"{_fmt(c.get('n'))} | {_fmt(c.get('mean'))} | "
                     f"{_fmt((c.get('manski') or {}).get('worst_case_for_new'))} | "
                     f"{_fmt(c.get('p'))} | "
-                    f"{_fmt(c['passed'])} |"
+                    f"{'withheld (5% rule)' if c.get('withheld') else _fmt(c['passed'])} |"
                 )
         lines.append("")
     if card.get("reference_problems"):
@@ -1347,7 +1349,7 @@ def build(
         card["keep"] = keep_decision(
             rows, hyp, all_models or models, keep_arm, ref_arm, keep_target
         )
-        decision = "kept" if card["keep"]["kept"] else "not kept"
+        decision = KEEP_DECISIONS[card["keep"]["kept"]]
         if card["keep"]["kept"]:
             reference = f"{man['run_id']}:{keep_arm}"
     elif refresh_arm:
