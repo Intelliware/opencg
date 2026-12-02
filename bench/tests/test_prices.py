@@ -86,3 +86,28 @@ def test_cost_gate_reads_bench_confirm(monkeypatch) -> None:
         check_cost_gate(est, max_usd=50)
     monkeypatch.setenv("BENCH_CONFIRM", "1")
     check_cost_gate(est, max_usd=50)
+
+
+def test_an_unpriced_model_stops_the_estimate() -> None:
+    with pytest.raises(CostGateError, match="no price"):
+        estimate({("x", "A0"): 1}, _planning(), load_prices(), {"x": "unknown-model"}, 8)
+
+
+def test_fallback_cache_writes_are_one_hour_writes() -> None:
+    import anthropic.types as at
+    from opencg_bench.providers import parse_anthropic_response
+
+    msg = at.Message.model_validate(
+        {
+            "id": "m",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "content": [],
+            "usage": {"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 900},
+        }
+    )
+    usage = parse_anthropic_response(msg).usage
+    assert usage.cache_write_1h == 900 and usage.cache_write_5m == 0

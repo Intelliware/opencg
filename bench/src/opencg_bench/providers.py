@@ -228,7 +228,8 @@ def parse_anthropic_response(resp: Any) -> ModelTurn:
     write_5m = int(getattr(cache_creation, "ephemeral_5m_input_tokens", 0) or 0)
     write_1h = int(getattr(cache_creation, "ephemeral_1h_input_tokens", 0) or 0)
     if not cache_creation:
-        write_5m = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
+        # no per-TTL breakdown: every request asks for one-hour breakpoints, so bill them so
+        write_1h = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
     usage = Usage(
         input=int(u.input_tokens or 0),
         cache_read=int(getattr(u, "cache_read_input_tokens", 0) or 0),
