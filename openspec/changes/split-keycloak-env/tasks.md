@@ -23,9 +23,9 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 1. Env files
 
-- [ ] 1.1 Add `.env.keycloak.example` with the nine moved variables (design D1) and their existing `dev-only-…` values. Keep the development-only warning and the note that Keycloak reads them at first realm import. Say that a production bundled Keycloak must delete or replace the six smoke and dev-user lines (design D5)
-- [ ] 1.2 Remove those lines from `.env.example`. In the bundled Keycloak section, point to `.env.keycloak.example` and keep `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`
-- [ ] 1.3 Add `.env.keycloak` to `.gitignore`. Check that `git check-ignore .env.keycloak` matches and that `.env.keycloak.example` is tracked
+- [x] 1.1 Add `.env.keycloak.example` with the nine moved variables (design D1) and their existing `dev-only-…` values. Keep the development-only warning and the note that Keycloak reads them at first realm import. Say that a production bundled Keycloak must delete or replace the six smoke and dev-user lines (design D5)
+- [x] 1.2 Remove those lines from `.env.example`. In the bundled Keycloak section, point to `.env.keycloak.example` and keep `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`
+- [x] 1.3 Add `.env.keycloak` to `.gitignore`. Check that `git check-ignore .env.keycloak` matches and that `.env.keycloak.example` is tracked
 
 ## 2. Preflight script, Postgres, compose and Makefile
 
