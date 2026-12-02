@@ -133,7 +133,7 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 6. Verify
 
-- [ ] 6.1 `make test`, `make test-scripts` and `make lint`
+- [x] 6.1 `make test`, `make test-scripts` and `make lint` (Also `make typecheck`. Done 2026-12-02, all green.)
 - [ ] 6.2 Fresh clone, `cp .env.example .env` only, `make up-d` (`none` mode, no `.env.keycloak`), then `make smoke`, `make e2e`, `make demo-up` and `make demo-smoke`: all pass in `oidc` mode, including the container checks from 4.2
 - [ ] 6.3 `make demo-corpus-smoke` on a seeded corpus: `client-token.sh` still prints only the token
 - [ ] 6.4 `OPENCG_TEST_AUTH_MODE=none make e2e` with no `.env.keycloak`: passes, and its restore succeeds
@@ -146,9 +146,9 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - before switching, record the Postgres volume name and one catalogue row the run did not create;
   - after Keycloak starts, the volume is the same and the row is still there;
   - the pipeline and ingestion recover without a restart of their own. If they don't, the preflight also restarts them (design Risks)
-- [ ] 6.8 `make secrets-scan` and the pre-push secret grep in AGENTS.md
-- [ ] 6.9 `openspec validate split-keycloak-env --strict`, `make check-roadmap`
-- [ ] 6.10 Start the bundled Keycloak with `OPENCG__ENVIRONMENT=production` and a `dev-only-` value in `.env.keycloak`: it refuses, and its log names the variable and both example files
+- [x] 6.8 `make secrets-scan` and the pre-push secret grep in AGENTS.md (Done 2026-12-02. `make secrets-scan` scans no commits from a git worktree, so gitleaks ran on a clone of this branch: the change's 13 commits and the checked-out tree, no leaks. The grep finds nothing in the change's diff.)
+- [x] 6.9 `openspec validate split-keycloak-env --strict`, `make check-roadmap` (Done 2026-12-02. Validation prints an INFO that archiving needs the `identity-access` spec, which exists once `add-identity-and-opa` is archived; see 7.2.)
+- [x] 6.10 Start the bundled Keycloak with `OPENCG__ENVIRONMENT=production` and a `dev-only-` value in `.env.keycloak`: it refuses, and its log names the variable and both example files (Done 2026-12-02 without the shared stack: `docker compose -p sketest … --env-file .env --env-file .env.keycloak run --rm --no-deps keycloak` from a scratch copy of `infra/` with dummy values. Keycloak refused, naming `KC_BOOTSTRAP_ADMIN_PASSWORD` and both example files, no value. Without `--env-file .env.keycloak` it stopped with "KC_DB_PASSWORD must be set (see .env.keycloak.example …)". Everything removed afterwards.)
 
 ## 7. Finish
 
