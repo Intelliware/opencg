@@ -1,7 +1,7 @@
 ## 0. Roadmap
 
 - [x] 0.1 Set `restrict-dynamic-client-registration` in `ROADMAP.md` to `proposed`, with Owner `emphilip`, and `Depends on: add-identity-and-opa` (its archive must come first, task 6.2)
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress` (owner approval, 2026-12-02)
 
 ## 1. Confirm Keycloak behaviour (spike, no commits)
 
@@ -48,6 +48,8 @@
   - a comment by the pinned image in `infra/compose/docker-compose.yml` saying to run `make idp-prod-check` when bumping it;
   - the same step in `CONTRIBUTING.md`, where contributor procedures live;
   - a "Common gotchas" line in `AGENTS.md` and its three mirrors (`CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`), then `make check-agent-guides`
+- [ ] 3.5 A path-filtered CI job (owner decision 3) that runs `make idp-prod-check` on pull requests changing `infra/keycloak/**`, `tests/smoke/idp-prod-check.sh` or `infra/compose/docker-compose.yml`, reusing the `stack` job's cached Keycloak image. Confirm it runs on a Keycloak image bump and is skipped on an unrelated pull request
+- [ ] 3.6 `make idp-restrict-registration` (owner decision 4): runs the 1.5 remediation command against the running stack's `keycloak`, then prints the clients not on the expected list from 1.1; deletes nothing. Exits non-zero when the stack or the component is missing. Test it on the pre-change realm in 5.5
 
 ## 4. Documentation
 
@@ -63,10 +65,10 @@
 - [ ] 4.2 `docs/OPERATIONS.md`, troubleshooting: a `403` from the registration endpoint during MCP sign-in means anonymous registration is off and the client needs a pre-registered client ID (Keycloak still advertises the endpoint for authenticated registration)
 - [ ] 4.3 `docs/OPERATIONS.md`: the one-time step for realms imported in `staging`/`production` before this change (design D3):
   - the admin console path, with a warning **not to delete** the anonymous policies, which would open registration completely;
-  - the commands from 1.5, copy-pasteable from the repository root;
+  - `make idp-restrict-registration` (3.6) as the main path;
   - a note that they use the container's bootstrap admin, and what to substitute if that account was replaced;
   - how to check it worked (an anonymous registration gets `403`);
-  - the client review: the listing command, the expected client IDs recorded in 1.1 copied verbatim, and deleting any other client the operator didn't register on purpose;
+  - the client review: the clients the target prints, the expected client IDs recorded in 1.1 copied verbatim, and deleting any other client the operator didn't register on purpose;
   - a realm imported in `dev` (dev users, enabled smoke clients) is not fixed this way: recreate the `keycloak` database
 - [ ] 4.4 `docs/OPERATIONS.md`:
   - "Connecting your own IdP" step 3: reword so that pre-registering one client per MCP client type is the recommended path for a shared deployment, and an IdP's anonymous registration is used only with restricted anonymous policies. Mention blocking the registration endpoint at a proxy only with the caveat that it also blocks initial-access-token registration and client self-updates;
@@ -86,7 +88,7 @@
 - [ ] 5.4 `make idp-prod-check`
 - [ ] 5.5 By hand on a `production` stack:
   - create a temporary user holding only `reader`, and a Claude Code client with the documented steps; sign in as that user with `claude mcp add --client-id`, list tools, run a `retrieve_for_context` call, and check the token's `roles` claim is `["reader"]`; check that a password-grant token request for that client is refused; delete the temporary user afterwards;
-  - import a realm in `production` from the commit before this change, register one client anonymously, then restart Keycloak with the new entrypoint on the same database: an anonymous registration still gets `201` (the stored policy). Apply the one-time step (4.3): an anonymous registration now gets `403`, and the client review finds and removes the added client
+  - import a realm in `production` from the commit before this change, register one client anonymously, then restart Keycloak with the new entrypoint on the same database: an anonymous registration still gets `201` (the stored policy). Run `make idp-restrict-registration`: an anonymous registration now gets `403`, and the target lists the added client, which is then removed
 
 ## 6. Ship
 

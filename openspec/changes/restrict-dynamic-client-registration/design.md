@@ -33,8 +33,8 @@ The URI check only examines URIs a client declares, so a client that declares no
 
 **Non-Goals:**
 - Restricting anonymous registration on an operator's own IdP (Okta, Auth0, Entra ID). The documentation points out the risk; the configuration is theirs.
-- An operator setting to re-enable anonymous registration in `staging` or `production`. See open question 1.
-- A committed, pre-registered MCP client in the realm. See open question 2.
+- An operator setting to re-enable anonymous registration in `staging` or `production` (owner decision 1).
+- A committed, pre-registered MCP client in the realm (owner decision 2; follow-up `add-preregistered-mcp-clients`).
 - Changing authenticated registration (initial access tokens, admin console, `kcadm.sh`).
 - Changing how openCG treats a token with no roles. OPA already denies it.
 - Tightening dev registration (for example refusing no-URI clients in `dev`). The dev realm is behind a loopback port binding.
@@ -70,7 +70,7 @@ Keycloak still advertises `registration_endpoint` in the realm's discovery docum
 
 ### D3. Existing realms: a documented one-time step, not an automatic fix
 
-The realm is imported only when it doesn't exist, so a `staging` or `production` stack whose realm was imported before this change keeps a limit of 200. Automating the fix would mean the entrypoint starting Keycloak, waiting, and calling the admin API on every start, which changes the startup path for every deployment to cover a one-time migration. Instead, `docs/OPERATIONS.md` gives the fix in two forms:
+The realm is imported only when it doesn't exist, so a `staging` or `production` stack whose realm was imported before this change keeps a limit of 200. Automating the fix would mean the entrypoint starting Keycloak, waiting, and calling the admin API on every start, which changes the startup path for every deployment to cover a one-time migration. Instead, `docs/OPERATIONS.md` gives the fix in two forms (owner decision 4 wraps the command in `make idp-restrict-registration`):
 
 - the admin console path: realm `opencg` → Clients → Client registration → Anonymous access policies → Max Clients Limit → 0;
 - one copy-pasteable command run from the repository root, following the `kcadm` helper in `demo/scripts/common.sh`: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile idp exec -T keycloak sh -c '…'`. The `--profile idp` is needed because `keycloak` is only in that profile. Inside one shell, the script:
@@ -129,7 +129,7 @@ The existing "Connecting your own IdP" step 3 currently presents open self-regis
 
 **The negative check must not pass for the wrong reason.** A `403` at limit `0` only proves something if the same request succeeds at the old limit. Task 1.1 therefore first sends the exact payloads, on both endpoints, at limit `200`, expects `201`, and confirms the no-URI client can mint a token with audience `opencg`. Only then does it confirm `403` at `0`. Task 3.3's deliberate failure run sends each payload independently, so one failing assertion doesn't hide the others.
 
-`idp-prod-check` runs by hand during verification and on Keycloak image bumps, not in CI, because it adds two Keycloak starts to a job that already starts one. See open question 3.
+`idp-prod-check` runs by hand during verification, and in a path-filtered CI job on pull requests that touch Keycloak (owner decision 3).
 
 ### Measurement
 
@@ -137,7 +137,7 @@ This change does not touch retrieval and has no benchmark row. The benchmark arm
 
 ## Risks / Trade-offs
 
-- **[Existing production realms stay open until the operator acts]** → `CHANGELOG.md`, `docs/OPERATIONS.md` and the entrypoint's log line point at the one-time step. An automatic fix is open question 4.
+- **[Existing production realms stay open until the operator acts]** → `CHANGELOG.md`, `docs/OPERATIONS.md` and the entrypoint's log line point at the one-time step. `make idp-restrict-registration` makes the step one command (owner decision 4).
 - **[Clients registered anonymously before the fix keep working]** → Lowering the limit doesn't remove them, and their registration access tokens pass the authenticated policies. The one-time step's second part reviews the realm's clients and deletes unexpected ones (D3).
 - **[Operators must register each MCP client type by hand]** → One client per type, not per user, documented step by step. It is the same model already documented for Entra ID.
 - **[MCP clients still try registration and fail with `403`]** → Keycloak advertises the registration endpoint for authenticated use. The troubleshooting note explains the `403`.
@@ -145,7 +145,7 @@ This change does not touch retrieval and has no benchmark row. The benchmark arm
 - **[A client created by hand keeps direct access grants on]** → Anyone holding a public client's ID could then send a user's password straight to the token endpoint, bypassing the browser sign-in and any second factor configured there. The documented steps turn it off, and the password-grant scenario checks it.
 - **[A `staging` stack used as a shared developer sandbox loses self-registration]** → Such a stack can use pre-registered clients. Setting `OPENCG__ENVIRONMENT=dev` instead brings back dev users, API keys and anonymous registration (including no-URI client-credentials clients) for a freshly imported realm, so it belongs only on a trusted network.
 - **[Keycloak's Max Clients Limit counts all realm clients, not only anonymous ones]** → That is why `0` refuses everything. It also means the dev cap of 200 allows slightly fewer than 200 registrations, as it does today.
-- **[Keycloak may change the policy's semantics in a later version, and Dependabot opens weekly compose image bumps]** → A comment by the pinned image in `docker-compose.yml` and the Keycloak bump step in `CONTRIBUTING.md` say to run `make idp-prod-check`. A reviewer can still miss it; open question 3 asks whether to run it in CI on such PRs.
+- **[Keycloak may change the policy's semantics in a later version, and Dependabot opens weekly compose image bumps]** → A comment by the pinned image in `docker-compose.yml` and the Keycloak bump step in `CONTRIBUTING.md` say to run `make idp-prod-check`. The path-filtered CI job runs it on such pull requests (owner decision 3).
 
 ## Migration Plan
 
@@ -154,11 +154,13 @@ This change does not touch retrieval and has no benchmark row. The benchmark arm
 3. `dev` and `test` stacks need nothing.
 4. Rollback: revert the commit. A realm imported with `0` keeps it until an administrator raises the limit in the console, which the same documentation describes.
 
-## Open Questions
+## Decisions by the owner
 
-1. **Opt-in for anonymous registration in `staging`?** Some teams may want Claude Code users to self-register against a shared stack. This change offers no setting for it; an administrator can still raise the limit in the console. Should there be an operator setting, such as `OPENCG__KEYCLOAK__ANONYMOUS_REGISTRATION=on` with an explicit redirect-host allow-list?
-2. **Ship pre-registered MCP clients in the realm?** The realm could carry disabled-by-default clients (`opencg-mcp-claude-code`, public; `opencg-mcp-claude-ai`, confidential, also used by Claude Desktop's connectors) with standard flow only, PKCE `S256` and full scope off, so operators only enable them, set redirect URIs and, for claude.ai, a secret. That widens the realm and its review surface, and would also fix claude.ai against a `dev` stack. This change documents manual creation instead.
-3. **Run `make idp-prod-check` in CI?** Dependabot opens weekly pull requests that bump the compose images, including Keycloak, and a manual step on those is easy to miss. Options: keep it by hand (this proposal); run it in a CI job filtered to changes under `infra/keycloak/` or to the Keycloak image line; or run it in every `stack` run (about two extra Keycloak starts).
-4. **Fix existing realms automatically?** A one-shot `make idp-restrict-registration` target could run D3's `kcadm.sh` command and print the clients that are not built-in or committed, leaving the deletion to the operator. That makes the first part a single command and the review a short list. It is small; it is left out only to keep the change to its item's Scope. The copy-pasteable command in D3 is long, which argues for the target.
-5. **Cursor and Claude Desktop.** If the current Cursor release, or a Claude Desktop config-file entry, can't be given a fixed client ID, it can't use a `staging` or `production` stack with the bundled Keycloak. Is documenting that limit enough, or should open question 2 cover it?
-6. **Size.** The item is sized S. With the spike, the production check script, the remediation command and the documentation, the work sits at the top of S and could run into M. If that is too much, two parts can move out without weakening the fix: `make idp-prod-check` could become a documented manual procedure (open question 3), and the remediation command could become the `make` target in open question 4 in a follow-up.
+The proposal's open questions, decided at approval. Where a decision adds work, the tasks include it, and it overrides the earlier text of D3 and D5.
+
+1. **Opt-in for anonymous registration in `staging`.** Decided by the owner, 2026-12-02: no operator setting. Anonymous registration stays off in `staging` and `production`; an administrator who needs it can still raise the limit in the console, as documented.
+2. **Pre-registered MCP clients in the realm.** Decided by the owner, 2026-12-02: not in this change, which documents creating them by hand. Shipping pre-registered clients in the realm is a follow-up roadmap item, `add-preregistered-mcp-clients`.
+3. **`make idp-prod-check` in CI.** Decided by the owner, 2026-12-02: a path-filtered CI job runs it on pull requests that change `infra/keycloak/**`, `tests/smoke/idp-prod-check.sh`, or `infra/compose/docker-compose.yml` (which carries the pinned Keycloak image, so Dependabot's weekly bumps trigger it). It still runs by hand during verification. This replaces D5's "not in CI"; the job is a separate workflow job, not a step in `stack`, so other pull requests pay nothing (task 3.5).
+4. **Fixing existing realms.** Decided by the owner, 2026-12-02: add `make idp-restrict-registration`. It runs D3's remediation command against the running stack's `keycloak` and then prints the clients that are not on the expected list recorded in task 1.1, leaving deletion to the operator. `docs/OPERATIONS.md` documents the target as the main path, with the admin console as the alternative; the long copy-pasteable command is no longer needed in the docs (task 4.3).
+5. **Cursor and Claude Desktop.** Decided by the owner, 2026-12-02: document the limit. If the current Cursor release, or a Claude Desktop config-file entry, can't take a fixed client ID, the documentation says it works only against a `dev` stack with the bundled Keycloak; `add-preregistered-mcp-clients` revisits them.
+6. **Size.** Decided by the owner, 2026-12-02: the item stays S, and nothing moves to a follow-up. The CI job and the `make` target from decisions 3 and 4 are in scope.

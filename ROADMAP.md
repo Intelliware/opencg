@@ -209,7 +209,7 @@ Each item has:
 
 ### restrict-dynamic-client-registration
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** identity-access
 - **Depends on:** add-identity-and-opa
@@ -258,6 +258,18 @@ Each item has:
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
 ## Next
+
+### add-preregistered-mcp-clients
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** identity-access
+- **Depends on:** restrict-dynamic-client-registration
+- **Source:** restrict-dynamic-client-registration review (2026-12-02)
+
+**Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
+
+**Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
 
 ### add-connector-framework
 
