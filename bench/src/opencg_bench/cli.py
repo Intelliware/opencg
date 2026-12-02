@@ -34,6 +34,9 @@ from opencg_bench.stack import (
     probe_access_control,
 )
 
+# Flags that fix a run's plan; a resumed run restores them from its manifest.
+RUN_OPTION_FLAGS = ("arms", "models", "runs", "kinds", "slice", "limit", "corpus")
+
 KEY_NAMES = ["ANTHROPIC_API_KEY", "OPENCG__PROVIDERS__CHAT__API_KEY", "OPENCG__OLLAMA__API_KEY"]
 
 
@@ -95,16 +98,38 @@ async def _run(args: argparse.Namespace) -> int:
     from opencg_bench.providers import AnthropicClient, OllamaClient, ollama_show
 
     cfg = load_config()
+    previous = None
+    if args.resume:
+        # A resumed run restores its own options; a conflicting flag is refused.
+        given = [f"--{n}" for n in RUN_OPTION_FLAGS if getattr(args, n) is not None]
+        if given:
+            print(
+                f"✗ RESUME restores the run's own options; drop {', '.join(given)}", file=sys.stderr
+            )
+            return 2
+        resumed = RunStore(args.resume)
+        if not resumed.manifest_path.is_file():
+            print(f"✗ there is no run {args.resume} to resume", file=sys.stderr)
+            return 2
+        previous = resumed.manifest()
     seed = cfg.get("split_seed")
     if not seed:
         print("✗ bench/config.yaml has no split_seed yet (task 0.4)", file=sys.stderr)
         return 2
-    corpus = resolve_corpus(args.corpus or os.environ.get("CORPUS"), os.environ.get("CORPUS_DIR"))
+    corpus_spec = args.corpus or os.environ.get("CORPUS")
+    corpus_dir = os.environ.get("CORPUS_DIR")
+    if previous is not None:
+        corpus_spec = previous["corpus"] if previous.get("corpus_sha256") else None
+        corpus_dir = None if previous.get("corpus_sha256") else corpus_dir
+    corpus = resolve_corpus(corpus_spec, corpus_dir)
     ds = dataset.load(corpus.root)
     accounts = division_accounts()
     keys = read_env(KEY_NAMES)
     ep = endpoints()
-    model_keys = args.models.split(",") if args.models else list(cfg["models"])
+    if previous is not None:
+        model_keys = list(previous["models"])
+    else:
+        model_keys = args.models.split(",") if args.models else list(cfg["models"])
     run_id = args.resume or (
         dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + head_sha()[:8]
     )
@@ -148,13 +173,19 @@ async def _run(args: argparse.Namespace) -> int:
             RunStore(run_id),
             tokens,
         )
+        if previous is not None:
+            restored = {k: previous[k] for k in ("arms", "runs", "kinds", "slice", "limit")}
+        else:
+            restored = {
+                "arms": args.arms.split(",") if args.arms else list(cfg["arms"]),
+                "runs": args.runs if args.runs is not None else 3,
+                "kinds": args.kinds.split(",") if args.kinds else list(dataset.KINDS),
+                "slice": args.slice or "all",
+                "limit": args.limit,
+            }
         opts = Options(
-            arms=args.arms.split(",") if args.arms else list(cfg["arms"]),
             models=model_keys,
-            runs=args.runs,
-            kinds=args.kinds.split(",") if args.kinds else list(dataset.KINDS),
-            slice=args.slice,
-            limit=args.limit,
+            **restored,
             resume=args.resume,
             retry_missing=args.retry_missing,
             unpinned_ok=os.environ.get("BENCH_UNPINNED") == "1",
@@ -198,9 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="run the benchmark against the live dev stack")
     r.add_argument("--arms")
     r.add_argument("--models")
-    r.add_argument("--runs", type=int, default=3)
+    r.add_argument("--runs", type=int)
     r.add_argument("--kinds")
-    r.add_argument("--slice", choices=["dev", "eval", "all"], default="all")
+    r.add_argument("--slice", choices=["dev", "eval", "all"])
     r.add_argument("--limit", type=int)
     r.add_argument("--resume")
     r.add_argument("--retry-missing", action="store_true")

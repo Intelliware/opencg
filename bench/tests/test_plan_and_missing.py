@@ -231,3 +231,65 @@ def test_unpinned_corpus_needs_its_directory(tmp_path) -> None:
     with pytest.raises(report.ReportError, match="CORPUS_DIR"):
         report.corpus_root({"corpus": "local", "corpus_sha256": None})
     assert report.corpus_root({"corpus": "local", "corpus_sha256": None}, tmp_path) == tmp_path
+
+
+async def test_resume_must_match_the_runs_options(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    other = Options(arms=["A2"], models=["opus"], runs=1, confirmed=True, slice="all", resume="r1")
+    with pytest.raises(RunError, match="keeps its own options; these differ: arms"):
+        await start(runner, other, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+
+
+async def test_resume_refuses_a_changed_stack_and_keeps_inputs(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["gemma", "opus"], runs=3, confirmed=True, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    copied = (runner.store.inputs / "hypotheses.yaml").stat().st_mtime_ns
+    resume = Options(
+        arms=["A3"], models=["gemma", "opus"], runs=3, confirmed=True, slice="all", resume="r1"
+    )
+    again = await start(runner, resume, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert again["run_started"] == man["run_started"] and again["publishable"] == man["publishable"]
+    assert len(again["resumed_at"]) == 1
+    assert (runner.store.inputs / "hypotheses.yaml").stat().st_mtime_ns == copied  # untouched
+
+    runner.stack.configuration_hash = lambda digest: "a-different-stack"
+    with pytest.raises(RunError, match="configuration_hash"):
+        await start(runner, resume, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+
+
+async def test_resume_refuses_changed_inputs(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    files = inputs(tmp_path)
+    changed = tmp_path / "prices-changed.yaml"
+    changed.write_text(files["prices.yaml"].read_text() + "\n# edited\n")
+    files["prices.yaml"] = changed
+    resume = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all", resume="r1")
+    with pytest.raises(RunError, match="inputs"):
+        await start(runner, resume, SEED, hypotheses_file(tmp_path), files)
+
+
+async def test_resume_of_a_missing_run(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds, run_id="nope")
+    with pytest.raises(RunError, match="no run nope"):
+        await start(runner, Options(arms=["A3"], models=["opus"], resume="nope"), SEED)
+
+
+def test_cli_refuses_option_flags_on_resume(capsys) -> None:
+    from opencg_bench import cli
+
+    code = cli.main(["run", "--resume", "r1", "--arms", "A2"])
+    assert code == 2
+    assert "drop --arms" in capsys.readouterr().err
