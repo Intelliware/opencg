@@ -7,8 +7,9 @@
 #                  -f infra/compose/docker-compose.demo.yml \
 #                  --profile dev --profile idp ...
 #
-# Mounts the synthetic packs read-only into ingestion; demo/scripts/seed.sh copies
-# each folder to /tmp/opencg-demo-<pack>-<class>, commits it and ingests it with
+# Mounts the synthetic packs, and the bulk corpus that `make demo-seed CORPUS=...`
+# downloads into demo/.corpus (add-demo-corpus), read-only into ingestion;
+# demo/scripts/seed.sh copies each folder to /tmp, commits it and ingests it with
 # the CLI, so local paths under /tmp must be allowed.
 #
 # demo/.api-keys.json (gitignored; `make demo-up` creates it as `[]`) holds the
@@ -20,6 +21,7 @@ services:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS: /tmp
     volumes:
       - ../../demo/packs:/opt/opencg/demo-packs:ro
+      - ../../demo/.corpus:/opt/opencg/demo-corpus:ro
 
   pipeline:
     environment:
