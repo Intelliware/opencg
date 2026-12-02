@@ -131,11 +131,13 @@ This change is not a benchmark row. It is kept if:
 - **Direct Qdrant deletes drift from what the product does** → only for fixture chunks tombstoned in the same stage. If tombstones later remove points, the Qdrant step (D2 step 3.3) deletes nothing and can be dropped.
 - **A recreated ingestion container prunes a run in progress** → only when smoke and e2e overlap, which already breaks both (Context). The docs say not to overlap them.
 
-## Open Questions
+## Owner Decisions
 
-1. Is a direct Qdrant point delete from the test harness acceptable, or do you want tombstones to remove Qdrant points in the product (a retrieval change outside this item)?
-2. Is two hours the right maximum age for a prefix whose directory survived, or should the directory be the only signal?
-3. Should there be a `make smoke-prune` target, or is `tests/smoke/fixture.sh prune` enough?
-4. The graph writers re-confirm a tombstoned concept in AGE but not in Postgres (`graph_writer.py:126-162`). This change avoids that path, but it is a product bug for any re-ingest after a reviewer tombstones a code concept. Should it become its own roadmap item?
-5. Tombstoning a concept leaves its edges live, and the candidate list doesn't check endpoint state (`graph.py:194`, `graph.py:346-399`), so a reviewer who deletes a concept still sees its edges in the queue. The prune works around it by tombstoning edges first. Should that also become its own roadmap item, or join the one in question 4?
-6. **Size.** The roadmap item says S (about a day). After three review rounds the plan has grown: process-group handling in `run_timed`, a Python prune helper with its own tests, and eleven verification steps. That is closer to M (two to three days). Options: (a) accept M and change the item's Size when it moves to `in-progress`; or (b) keep S by cutting to the token (D1) plus a prune without the age rule (directory only, D4) and without `fixture.sh prune` for e2e (D6), leaving e2e's review-queue crowding for a follow-up item. Which do you want?
+The proposal's open questions, settled when the owner approved it:
+
+1. **Decided by the owner, 2026-12-02:** the test scripts delete fixture points from Qdrant directly (D2 step 3.3). Making tombstones remove points in the product stays out of this change.
+2. **Decided by the owner, 2026-12-02:** a copy whose folder survived is pruned once its newest entity is two hours old (`SMOKE_PRUNE_MAX_AGE_SECONDS`, default 7200; D4).
+3. **Decided by the owner, 2026-12-02:** no `make smoke-prune` target; `tests/smoke/fixture.sh prune` is the standalone command (D5, D6).
+4. **Decided by the owner, 2026-12-02:** the code writer's re-ingest of a tombstoned concept (`graph_writer.py:126-162`) becomes its own roadmap item, `fix-concept-tombstone-consistency`. This change only avoids that path.
+5. **Decided by the owner, 2026-12-02:** edges left live after a concept is tombstoned (`graph.py:194`, `graph.py:346-399`) join the same item, `fix-concept-tombstone-consistency`. The prune works around it by tombstoning edges first.
+6. **Decided by the owner, 2026-12-02:** option (a), the full plan as designed. The roadmap item's Size is now M.

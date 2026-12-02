@@ -1,7 +1,7 @@
 ## 0. Roadmap
 
 - [x] 0.1 Set `isolate-smoke-fixtures` in `ROADMAP.md` to `proposed`, with Owner `emphilip`
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress`, with Size `M` (owner decision 6), and add the follow-up item `fix-concept-tombstone-consistency` (owner decisions 4 and 5)
 
 ## 1. Reproduce
 
