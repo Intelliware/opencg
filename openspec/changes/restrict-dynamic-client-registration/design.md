@@ -73,37 +73,57 @@ Keycloak still advertises `registration_endpoint` in the realm's discovery docum
 The realm is imported only when it doesn't exist, so a `staging` or `production` stack created before this change, or switched from `dev` without recreating the `keycloak` database, keeps a limit of 200. Automating the fix would mean the entrypoint starting Keycloak, waiting, and calling the admin API on every start, which changes the startup path for every deployment to cover a one-time migration. Instead, `docs/OPERATIONS.md` gives the fix in two forms:
 
 - the admin console path: realm `opencg` → Clients → Client registration → Anonymous access policies → Max Clients Limit → 0;
-- a copy-pasteable command run from the repository root with `docker compose -f infra/compose/docker-compose.yml --env-file .env exec keycloak /opt/keycloak/bin/kcadm.sh …`. It signs in to the master realm, finds the anonymous "Max Clients Limit" component with `kcadm.sh get components` and its CSV output, and sets `config.max-clients` to `0`. It uses only `kcadm.sh` and the image's shell tools, because the image has no `jq` or `python3`. The section notes that the command signs in as the bootstrap admin (`KC_BOOTSTRAP_ADMIN_USERNAME`, password `OPENCG__KEYCLOAK__ADMIN_PASSWORD`); an operator who replaced that temporary account substitutes their own administrator.
+- one copy-pasteable command run from the repository root, following the `kcadm` helper in `demo/scripts/common.sh`: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile idp exec -T keycloak sh -c '…'`. The `--profile idp` is needed because `keycloak` is only in that profile. Inside one shell, the script:
+  1. creates a mode-600 temporary `kcadm` config file and removes it on exit (`trap`), so no master-realm token stays on the container;
+  2. signs in to the master realm with `--config` that file and the container's own `$KC_BOOTSTRAP_ADMIN_USERNAME` and `$KC_BOOTSTRAP_ADMIN_PASSWORD`, so no password is on the host's command line;
+  3. finds the component with `providerId` `max-clients` and `subType` `anonymous` through `kcadm.sh get components -r opencg --fields id,providerId,subType --format csv --noquotes` and `awk`, because the image has no `jq` or `python3`;
+  4. sets `config.max-clients` to the string list `["0"]`, the form the realm file uses, with `kcadm.sh update components/<id> -r opencg -s 'config.max-clients=["0"]'`.
 
-Both forms end with how to check the result: an anonymous registration request gets `403`. `CHANGELOG.md` flags the step. `make down-v` and a fresh import also apply it, at the cost of the realm's data.
+  The section notes that the command uses the bootstrap admin from the container's environment; an operator who replaced that temporary account substitutes their own administrator's credentials.
+
+Both forms end with how to check the result: an anonymous registration request gets `403`.
+
+**Clients already registered anonymously stay active.** Lowering the limit stops new registrations only. A client an outsider registered while the realm was exposed keeps its secret and its registration access token, which Keycloak checks against the authenticated policies, not the anonymous ones. It can keep minting tokens that openCG accepts, filling the access audit log with denials and opening MCP sessions. So the one-time step has a second part: list the realm's clients (admin console, or `kcadm.sh get clients -r opencg --fields clientId,id`), and delete every client that is not one of Keycloak's built-ins, `opencg-admin-ui`, the disabled `opencg-smoke*` clients, or a client the operator registered on purpose. The documentation lists the built-in client IDs so the review is mechanical.
+
+`CHANGELOG.md` flags both parts. `make down-v` and a fresh import also apply them, at the cost of the realm's data.
 
 ### D4. Document pre-registered MCP clients per client type
 
 The MCP authorization flow works without registration when the client is given a client ID. Claude Code supports this with `claude mcp add --client-id <id> --callback-port <port>`, and claude.ai's custom connector has OAuth client ID and secret fields under advanced settings. `docs/OPERATIONS.md` gets one numbered procedure:
 
 1. In the Keycloak admin console, create an OpenID Connect client per client type, for example `opencg-mcp-claude-code` and `opencg-mcp-claude-ai`.
-2. Choose the client type:
-   - for tools on the user's machine (Claude Code, and Cursor where its version accepts a client ID): client authentication off (a public client), standard flow only, PKCE method `S256`;
-   - for claude.ai, which runs the flow on its servers: client authentication on (a confidential client, with a secret entered in the connector), standard flow only, PKCE method `S256`.
-3. Set the redirect URIs: `http://localhost:<port>/callback` for Claude Code with a fixed callback port, Cursor's documented callback, and claude.ai's documented callback URL.
-4. On the client's **Client scopes → Dedicated scope → Scope** tab, turn **Full scope allowed** off. Every client in the committed realm has it off, so the `roles` claim carries only `admin`, `reader` and the domain roles, not `default-roles-opencg` or `offline_access`. Keycloak turns it on for clients created by hand.
-5. Leave the default client scopes, which include `opencg`.
-6. Enter the client ID (and, for claude.ai, the secret) in the MCP client.
+2. Choose the client type and flows. Keycloak's wizard turns **Direct access grants** (the password grant) on by default; turn it off, and leave **Standard flow** as the only flow:
+   - for tools on the user's machine (Claude Code, and Cursor where its version accepts a client ID): client authentication off (a public client);
+   - for claude.ai (and Claude Desktop's connectors, below), which runs the flow on its servers: client authentication on (a confidential client, with a secret entered in the connector).
+3. After saving, open the client's **Advanced** tab and set **Proof Key for Code Exchange Code Challenge Method** to `S256`. The wizard doesn't offer it.
+4. Set the redirect URIs: `http://localhost:<port>/callback` for Claude Code with a fixed callback port, Cursor's documented callback, and claude.ai's documented callback URL.
+5. On the client's **Client scopes → Dedicated scope → Scope** tab, turn **Full scope allowed** off. Every client in the committed realm has it off, so the `roles` claim carries only the roles mapped into the `opencg` client scope, not `default-roles-opencg` or `offline_access`. Keycloak turns it on for clients created by hand.
+6. Leave the default client scopes, which include `opencg`. The realm maps only `admin`, `reader` and `legal` into that scope (`scopeMappings` in `realm-opencg.json`). An operator who adds a confidential domain role must also add it to the `opencg` client scope's role mappings, as `demo/scripts/seed.sh` does for the demo roles; otherwise tokens silently lack it.
+7. Enter the client ID (and, for claude.ai, the secret) in the MCP client.
 
-Success looks like the client signing in and listing openCG's tools. A troubleshooting note says that a `403` from the registration endpoint during MCP sign-in means anonymous registration is off and the client needs a pre-registered client ID. The section also points out that a client's version may not accept a fixed client ID (Cursor is checked in task 4.1); such a client can only be used against a `dev` stack. The existing "Connecting your own IdP" step 3 gains a sentence: if an operator's own IdP allows anonymous registration, restrict its anonymous policies there. Blocking its registration endpoint at a proxy is mentioned only with D1's caveat that it also blocks authenticated registration.
+**Claude Desktop.** Its custom connectors (Settings → Connectors) are claude.ai connectors and use the claude.ai client. A local entry in `claude_desktop_config.json` that bridges to the remote server through a helper such as `mcp-remote` behaves like a local tool; whether it can be given a fixed client ID is checked in task 4.1 and documented either way.
+
+Success looks like the client signing in and listing openCG's tools. A troubleshooting note says that a `403` from the registration endpoint during MCP sign-in means anonymous registration is off and the client needs a pre-registered client ID. The section also points out that a client's version may not accept a fixed client ID (Cursor is checked in task 4.1); such a client can only be used against a `dev` stack.
+
+The existing "Connecting your own IdP" step 3 currently presents open self-registration as the norm ("clients register themselves"). It is reworded so that pre-registering one client per MCP client type is the recommended path for any shared deployment, and an IdP's anonymous registration is used only if its anonymous policies are restricted (for example to known redirect hosts). Blocking the registration endpoint at a proxy is mentioned only with D1's caveat that it also blocks authenticated registration. The paragraph that lists what an unset `OPENCG__ENVIRONMENT` turns off (dev users, API keys, dev-only secrets) gains anonymous client registration in the bundled Keycloak.
 
 `docs/MCP.md`'s "Connect from claude.ai" section is updated too: claude.ai's callback is not a local URI, so with the bundled Keycloak claude.ai always needs a pre-registered client, in `dev` as well. Exact redirect URIs and flags are checked against each client's current documentation when the docs are written (task 4.1).
 
 ### D5. Prove both policies: smoke for `dev`, a by-hand check for production
 
-- **Smoke (`oidc` mode):** the smoke and e2e stacks run with `OPENCG__ENVIRONMENT=dev`, from `.env.example`, locally and in CI. Register an anonymous client with a `localhost` redirect URI and expect `201`, then delete it with its registration access token so repeated runs never approach the cap. Register one with `https://registration-check.invalid/cb` and expect `403`. This covers the dev behaviour the quickstart depends on, which no test checks today.
-- **`make idp-prod-check`:** `tests/smoke/idp-prod-check.sh` must run beside a live dev stack and must not read the developer's `.env`. It therefore:
+- **Smoke (`oidc` mode):** the smoke and e2e stacks run with `OPENCG__ENVIRONMENT=dev`, from `.env.example`, locally and in CI. The smoke checks the entrypoint's log line for `dev`. It registers an anonymous client with a `localhost` redirect URI and expects `201`, then deletes it with its registration access token and expects `204`, so repeated runs never approach the cap. The registration access token goes through a mode-600 header file, like the smoke's other tokens (`tests/smoke/lib.sh`), never on a command line. It registers one with `https://registration-check.invalid/cb` and expects `403` with no `client_id` in the response. The smoke has no Keycloak admin login today and doesn't gain one for this: counting clients after a refusal is checked in production by `idp-prod-check`, which has an admin login anyway. This covers the dev behaviour the quickstart depends on, which no test checks today.
+- **`make idp-prod-check`:** `tests/smoke/idp-prod-check.sh` must run beside a live dev stack, on a fresh clone with no repository-root `.env`, and must not read the developer's `.env`. It therefore:
   1. writes a fresh env file with mode 600 in a temporary directory, with generated Keycloak, database and admin UI secrets and no `dev-only-*` values, and removes it on exit;
-  2. runs compose with the host's `OPENCG__*` and `KC_*` variables removed from its environment, so none leak in (the compose file passes `OPENCG__SMOKE__*` and `OPENCG__IDP__*` through, and their `dev-only-*` values would make the entrypoint exit);
-  3. uses its own compose project name, its own volumes, and free host ports for Postgres and Keycloak (`OPENCG__POSTGRES__HOST_PORT`, `OPENCG__KEYCLOAK__HOST_PORT`), so it doesn't collide with the dev stack's 5432 and 8380;
-  4. runs twice on fresh volumes: once with `OPENCG__ENVIRONMENT=production`, once with no `OPENCG__ENVIRONMENT` line;
-  5. in each run, checks that the entrypoint logged that the import sets anonymous registration off; that an anonymous registration with a `localhost` redirect URI and one with no URIs and the client-credentials grant both get `403`; that the realm's client count, read through the admin API, is unchanged after them; that an administrator can create a public client through the admin API; and that a registration with an initial access token from the admin API gets `201`;
-  6. removes the project and its volumes, also on failure.
+  2. runs compose with the host's `OPENCG__*`, `KC_*` and `COMPOSE_*` variables removed from its environment, so neither values nor `COMPOSE_PROFILES` or `COMPOSE_ENV_FILES` leak in (the compose file passes `OPENCG__SMOKE__*` and `OPENCG__IDP__*` through, and their `dev-only-*` values would make the entrypoint exit);
+  3. starts only `postgres` and `keycloak` with `--profile idp` and no `dev` profile, so none of the services whose `env_file` is the repository-root `.env` are loaded. If Compose still requires that file for services outside the active profiles, the script adds a minimal override for the check instead;
+  4. uses its own compose project name, its own volumes, and free host ports for Postgres and Keycloak (`OPENCG__POSTGRES__HOST_PORT`, `OPENCG__KEYCLOAK__HOST_PORT`), so it doesn't collide with the dev stack's 5432 and 8380;
+  5. runs twice on fresh volumes: once with `OPENCG__ENVIRONMENT=production`, once with no `OPENCG__ENVIRONMENT` line;
+  6. in each run, checks that the entrypoint logged that the import sets anonymous registration off; that an anonymous registration with a `localhost` redirect URI and one with no URIs and the client-credentials grant both get `403`; that the realm's client count, read through the admin API, is unchanged after them; that an administrator can create a public client with PKCE method `S256` through the admin API, and reads it back with that setting; and that a registration with an initial access token from the admin API gets `201`;
+  7. removes the project and its volumes, also on failure.
+
+The `postgres` service is in the `dev` profile today; if it can't start under `--profile idp` alone, the script names it explicitly (`up postgres keycloak`), which Compose allows for a named service whatever its profile.
+
+**The negative check must not pass for the wrong reason.** A `403` at limit `0` only proves something if the same request succeeds at the old limit. Task 1.1 therefore first sends the exact no-URI client-credentials payload at limit `200`, expects `201`, and confirms the new client can mint a token with audience `opencg`. Only then does it confirm `403` at `0`. Task 3.3's deliberate failure run sends each payload independently, so one failing assertion doesn't hide the others.
 
 `idp-prod-check` runs by hand during verification and on Keycloak image bumps, not in CI, because it adds two Keycloak starts to a job that already starts one. See open question 3.
 
@@ -114,6 +134,7 @@ This change does not touch retrieval and has no benchmark row. The benchmark arm
 ## Risks / Trade-offs
 
 - **[Existing production realms stay open until the operator acts]** → `CHANGELOG.md`, `docs/OPERATIONS.md` and the entrypoint's log line point at the one-time step. An automatic fix is open question 4.
+- **[Clients registered anonymously before the fix keep working]** → Lowering the limit doesn't remove them, and their registration access tokens pass the authenticated policies. The one-time step's second part reviews the realm's clients and deletes unexpected ones (D3).
 - **[Operators must register each MCP client type by hand]** → One client per type, not per user, documented step by step. It is the same model already documented for Entra ID.
 - **[MCP clients still try registration and fail with `403`]** → Keycloak advertises the registration endpoint for authenticated use. The troubleshooting note explains the `403`.
 - **[A client created by hand keeps Keycloak's default full scope]** → Its tokens would carry built-in roles in `roles`. The documented steps turn full scope off; the policy acts only on the roles named in its data, so the extra roles add noise, not access.
@@ -124,14 +145,14 @@ This change does not touch retrieval and has no benchmark row. The benchmark arm
 ## Migration Plan
 
 1. Ship the realm and entrypoint change. New `staging` and `production` realms import with anonymous registration off.
-2. Existing `staging` and `production` stacks apply the documented one-time step (admin console or `kcadm.sh`), then register their MCP clients as in D4.
+2. Existing `staging` and `production` stacks apply the documented one-time step (admin console or `kcadm.sh`): set the limit to 0, then review the realm's clients and delete unexpected ones. Then they register their MCP clients as in D4.
 3. `dev` and `test` stacks need nothing.
 4. Rollback: revert the commit. A realm imported with `0` keeps it until an administrator raises the limit in the console, which the same documentation describes.
 
 ## Open Questions
 
 1. **Opt-in for anonymous registration in `staging`?** Some teams may want Claude Code users to self-register against a shared stack. This change offers no setting for it; an administrator can still raise the limit in the console. Should there be an operator setting, such as `OPENCG__KEYCLOAK__ANONYMOUS_REGISTRATION=on` with an explicit redirect-host allow-list?
-2. **Ship pre-registered MCP clients in the realm?** The realm could carry disabled-by-default clients (`opencg-mcp-claude-code`, public; `opencg-mcp-claude-ai`, confidential) with full scope off, so operators only enable them, set redirect URIs and, for claude.ai, a secret. That widens the realm and its review surface, and would also fix claude.ai against a `dev` stack. This change documents manual creation instead.
+2. **Ship pre-registered MCP clients in the realm?** The realm could carry disabled-by-default clients (`opencg-mcp-claude-code`, public; `opencg-mcp-claude-ai`, confidential, also used by Claude Desktop's connectors) with standard flow only, PKCE `S256` and full scope off, so operators only enable them, set redirect URIs and, for claude.ai, a secret. That widens the realm and its review surface, and would also fix claude.ai against a `dev` stack. This change documents manual creation instead.
 3. **Run `make idp-prod-check` in CI?** Dependabot opens weekly pull requests that bump the compose images, including Keycloak, and a manual step on those is easy to miss. Options: keep it by hand (this proposal); run it in a CI job filtered to changes under `infra/keycloak/` or to the Keycloak image line; or run it in every `stack` run (about two extra Keycloak starts).
-4. **Fix existing realms automatically?** A one-shot `make idp-restrict-registration` target (running D3's `kcadm.sh` command) would make the one-time step a single command. It is small; it is left out only to keep the change to its item's Scope.
+4. **Fix existing realms automatically?** A one-shot `make idp-restrict-registration` target could run D3's `kcadm.sh` command and print the clients that are not built-in or committed, leaving the deletion to the operator. That makes the first part a single command and the review a short list. It is small; it is left out only to keep the change to its item's Scope. The copy-pasteable command in D3 is long, which argues for the target.
 5. **Cursor.** If the current Cursor release can't be given a fixed client ID, it can't use a `staging` or `production` stack with the bundled Keycloak. Is documenting that limit enough, or should open question 2 cover it?

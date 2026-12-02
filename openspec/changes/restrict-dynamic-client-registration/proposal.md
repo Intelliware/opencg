@@ -12,7 +12,7 @@ This change is not a benchmark improvement. It is in the Now band because the be
 - **Smoke proves the dev policy:** a registration with a `localhost` redirect URI succeeds (the client is then deleted), and one with a non-local redirect URI is refused.
 - **A by-hand check proves the production policy:** `make idp-prod-check` starts a throwaway Postgres and Keycloak in its own compose project, with its own ports and a generated env file, for `OPENCG__ENVIRONMENT=production` and for an unset environment. It checks that anonymous registrations are refused and create no client, that the entrypoint logs the setting, and that administrator and initial-access-token registration still work.
 - **Documentation:**
-  - `docs/OPERATIONS.md` gains a section on registering MCP clients when self-registration is off: a public client with PKCE for Claude Code (and Cursor, where its version accepts a client ID), a confidential client for claude.ai's custom connector, both with full scope off. It explains that a `403` during MCP sign-in means a client ID is needed, and how to turn anonymous registration off in a realm imported before this change.
+  - `docs/OPERATIONS.md` gains a section on registering MCP clients when self-registration is off: a public client for Claude Code (and Cursor, where its version accepts a client ID), a confidential client for claude.ai's custom connector and Claude Desktop's connectors, all with standard flow only, PKCE `S256` and full scope off. It explains that a `403` during MCP sign-in means a client ID is needed, and how to turn anonymous registration off in a realm imported before this change and remove clients registered while it was on. "Connecting your own IdP" recommends pre-registered MCP clients instead of presenting open registration as the norm.
   - `docs/MCP.md` says self-registration works with the bundled Keycloak only in `dev` and `test`, shows `claude mcp add --client-id`, and updates "Connect from claude.ai", which needs a pre-registered client with the bundled Keycloak in every environment.
   - `SECURITY.md`'s "Bundled Keycloak" row and `CHANGELOG.md` note the restriction.
 
@@ -24,19 +24,20 @@ None.
 
 ### Modified Capabilities
 
-- `identity-access`: adds four requirements: anonymous client registration only in dev and test; development registration limits; administrators register clients in every environment; MCP client registration is documented. The capability is still in flight in `add-identity-and-opa`, which is shipped but not archived, so the delta adds requirements instead of modifying that change's "Development realm clients" requirement, which stays true for `dev` and `test`. This change archives after `add-identity-and-opa`.
+- `identity-access`: adds five requirements: anonymous client registration only in dev and test; development registration limits; administrators register clients in every environment; MCP client registration is documented; existing realm remediation is documented. The capability is still in flight in `add-identity-and-opa`, which is shipped but not archived, so the delta can only add requirements for now. That change's "Development realm clients" requirement says, for every environment, that the realm allows anonymous registration limited to local hosts, which contradicts the first requirement above. Once `add-identity-and-opa` archives and its requirement is in the baseline, this change adds a MODIFIED delta that limits that clause to realms imported for `dev` and `test`, before it archives (tasks 6.2 and 6.3).
 
 ## Impact
 
 - **Code and configuration:**
   - `infra/keycloak/realm-opencg.json`: the anonymous Max Clients Limit becomes a placeholder;
+  - `Makefile`: the `idp-prod-check` target;
   - `infra/keycloak/entrypoint.sh`: sets that placeholder per environment and logs what the realm import will set;
   - `tests/smoke/run.sh` (and `lib.sh`): two registration assertions in `oidc` mode;
   - new `tests/smoke/idp-prod-check.sh` and a `make idp-prod-check` target;
-  - a comment by the pinned Keycloak image in `infra/compose/docker-compose.yml`, and the Keycloak bump step in `CONTRIBUTING.md`;
+  - a comment by the pinned Keycloak image in `infra/compose/docker-compose.yml`, the Keycloak bump step in `CONTRIBUTING.md`, and a gotcha line in `AGENTS.md` and its three mirrors (`CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`);
   - `docs/OPERATIONS.md`, `docs/MCP.md`, `SECURITY.md`, `CHANGELOG.md`.
 - **No new operator settings** and no change to the services, OPA or the admin UI.
-- **Existing deployments:** a realm imported before this change keeps a limit of 200. Operators of `staging` and `production` stacks apply the documented one-time step. The release notes say so.
+- **Existing deployments:** a realm imported before this change keeps a limit of 200, and any client registered anonymously while it was exposed stays active. Operators of `staging` and `production` stacks apply the documented one-time step: set the limit to 0, then review the realm's clients and delete unexpected ones. The release notes say so.
 - **Benchmark:** none. The benchmark arms run in `dev`, where registration is unchanged.
 - **Roadmap neighbours:**
   - `split-keycloak-env` also edits the Keycloak service and its documentation, but moves secrets only. Whichever lands second rebases; neither depends on the other. `idp-prod-check.sh` writes its own env file, so it works before and after the split.
