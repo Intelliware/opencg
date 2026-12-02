@@ -85,8 +85,8 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 10. Docs
 
-- [ ] 10.1 `docs/BENCHMARK.md`, following `docs/STYLE.md` (plain words, no change names): what it measures, the arms, the three question sets, scoring without a judge, running a slice and a full sweep, cost and time, reading the scorecard, the evaluation set and keep rule, a nightly-sized slice, seed time (12–14 minutes per corpus load, re-seed without `CORPUS` unless the corpus changed, pointing to `docs/DEMO.md` §7) and the shared pack and corpus index; a row in the README Documentation table; `make check-docs`
-- [ ] 10.2 `docs/DEMO.md`: point from the corpus section to the benchmark
+- [x] 10.1 `docs/BENCHMARK.md`, following `docs/STYLE.md` (plain words, no change names): what it measures, the arms, the three question sets, scoring without a judge, running a slice and a full sweep, cost and time, reading the scorecard, the evaluation set and keep rule, a nightly-sized slice, seed time (12–14 minutes per corpus load, re-seed without `CORPUS` unless the corpus changed, pointing to `docs/DEMO.md` §7) and the shared pack and corpus index; a row in the README Documentation table; `make check-docs`
+- [x] 10.2 `docs/DEMO.md`: point from the corpus section to the benchmark
 - [ ] 10.3 `CHANGELOG.md` entry
 
 ## 11. Verify and ship
