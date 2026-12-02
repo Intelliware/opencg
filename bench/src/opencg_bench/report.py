@@ -429,6 +429,33 @@ def comparisons(rows: list[Row], slice_name: str, resamples: int) -> list[dict]:
     return out
 
 
+def measured_sigma_d(rows: list[Row], models: list[str], slice_name: str) -> tuple[str, dict]:
+    """D16 S6: sigma_d from A3's own runs, per model and gated metric, for the margin
+    check before any A4 run. A slice-all card uses the evaluation slice only: the margins
+    are sized for it, and the dev questions (tuned on) are a different population."""
+    sigma_slice = "eval" if slice_name == "all" else slice_name
+    out: dict = {}
+    for model in models:
+        a3 = [
+            r
+            for r in rows
+            if r.model == model and r.arm == "A3" and r.right is not None and r.slice == sigma_slice
+        ]
+        per_metric = {}
+        for metric in GATED:
+            set_name, kind = METRICS[metric]
+            runs = runs_by_question(
+                [r for r in a3 if r.set == set_name and (kind is None or r.kind == kind)]
+            )
+            if runs:
+                per_metric[metric] = _r(
+                    stats.sigma_d_from_runs({q: [bool(x) for x in v] for q, v in runs.items()})
+                )
+        if per_metric:
+            out[model] = per_metric
+    return sigma_slice, out
+
+
 def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) -> list[dict]:
     """D14. A check whose arm wasn't run is 'not run'."""
     arms = {r.arm for r in rows}
@@ -828,7 +855,7 @@ def to_markdown(card: dict) -> str:
         lines.append("")
     if card.get("sigma_d"):
         lines += [
-            "## Measured sigma_d (A3's own runs)",
+            f"## Measured sigma_d (A3's own runs, {card.get('sigma_d_slice', 'eval')} slice)",
             "",
             "Compare with the planning value in the pre-registration before any A4 run "
             "(margins are recomputed if it is higher, never lowered).",
@@ -1171,29 +1198,7 @@ def build(
             }
         else:
             card["hypotheses"] = evaluate_baseline(rows, hyp, models, gaps)
-    # D16 S6: sigma_d measured from A3's own runs, for the margin check before any A4 run
-    card["sigma_d"] = {}
-    for model in models:
-        a3 = [
-            r
-            for r in rows
-            if r.model == model
-            and r.arm == "A3"
-            and r.right is not None
-            and (slice_name == "all" or r.slice == slice_name)
-        ]
-        per_metric = {}
-        for metric in GATED:
-            set_name, kind = METRICS[metric]
-            runs = runs_by_question(
-                [r for r in a3 if r.set == set_name and (kind is None or r.kind == kind)]
-            )
-            if runs:
-                per_metric[metric] = _r(
-                    stats.sigma_d_from_runs({q: [bool(x) for x in v] for q, v in runs.items()})
-                )
-        if per_metric:
-            card["sigma_d"][model] = per_metric
+    card["sigma_d_slice"], card["sigma_d"] = measured_sigma_d(rows, models, slice_name)
 
     decision = "-"
     reference = "-"

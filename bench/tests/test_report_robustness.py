@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import httpx
+import pytest
 import respx
 from opencg_bench import report
 from opencg_bench.citations import recall
@@ -117,3 +118,22 @@ async def test_ollama_tool_arguments_that_are_not_an_object() -> None:
         client = OllamaClient(http, "https://ollama.test", None, "gemma4:31b", None)
         t = await client.turn([], [client.user_message("q")], [], False)
     assert [c.input for c in t.tool_calls] == [{"_unparseable": "[1, 2]"}, {"_unparseable": "7"}]
+
+
+def test_sigma_d_on_a_slice_all_card_uses_eval_runs_only() -> None:
+    from test_hypotheses import row
+
+    rows = []
+    for i in range(10):  # eval: deterministic, sigma_d 0
+        rows += [row(f"e{i}", "A3", "opus", run, right=True) for run in (1, 2, 3)]
+    for i in range(10):  # dev: flips 2:1, sigma_d sqrt(2/9) if pooled in
+        for run in (1, 2, 3):
+            r = row(f"d{i}", "A3", "opus", run, right=run != 3)
+            r.slice = "dev"
+            rows.append(r)
+    sl, sig = report.measured_sigma_d(rows, ["opus"], "all")
+    assert sl == "eval" and sig["opus"]["entitled_accuracy"] == 0.0
+    sl, sig = report.measured_sigma_d(rows, ["opus"], "dev")
+    assert sl == "dev" and sig["opus"]["entitled_accuracy"] == pytest.approx(
+        math.sqrt(2 / 9), abs=1e-6
+    )
