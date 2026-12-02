@@ -1189,6 +1189,11 @@ def build(
         bman, brows, brecords, _, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
         problems = comparability_problems(man, bman)
+        if bman.get("slice") not in ("all", man["slice"]):
+            # its rows can't cover the run's questions: a mix, or nothing to compare
+            problems.append(
+                f"slice: run {man['slice']!r}, baseline {bman.get('slice')!r} doesn't cover it"
+            )
         if problems:
             raise ReportError(f"baseline {b.run_id} isn't comparable: " + "; ".join(problems))
         # A baseline is held to the same standard as the run: verified, complete, publishable.
