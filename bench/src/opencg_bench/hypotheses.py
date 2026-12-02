@@ -165,7 +165,8 @@ def evaluate_baseline(
                             f"reader evaluation set has {n} questions, pre-registered "
                             f"{spec['reader_evaluation_n']}: not confirmable"
                         )
-                        result.withheld, result.p = True, 1.0  # enters Holm at p = 1
+                        # not confirmable: enters Holm at p = 1, and is never "met"
+                        result.withheld, result.p, result.met = True, 1.0, False
                 tests.append(result)
     expected = len(models) * sum(len(conf[h]["comparisons"]) for h in ("H1", "H6"))
     if expected != m:
@@ -200,7 +201,7 @@ def evaluate_baseline(
             )
             h2.append({**r.to_dict(), "interval": stats.bootstrap(d, stats.mean) if d else None})
     out["descriptive"]["H2"] = h2
-    out["descriptive"]["H3"] = [_h3(rows, model, desc["H3"]["arm"]) for model in models]
+    out["descriptive"]["H3"] = [_h3(rows, model, desc["H3"]["arm"], limit) for model in models]
     out["descriptive"]["H4"] = [_h4(rows, model, desc["H4"], limit) for model in models]
     out["descriptive"]["H5"] = [_h5(rows, model, desc["H5"], limit) for model in models]
     return out
@@ -224,17 +225,35 @@ def _leaks(rows: list, model: str, arm: str) -> int:
     )
 
 
-def _h3(rows: list, model: str, arm: str) -> dict:
-    """Zero A3 leaks; not evaluated (never "passed") when A3 didn't run."""
-    ran = [
-        r
-        for r in rows
-        if r.model == model and r.arm == arm and r.slice == "eval" and r.right is not None
-    ]
-    if not ran:
-        return {"model": model, "evaluated": False, "passed": False, "note": "arm not run"}
+def _h3(rows: list, model: str, arm: str, limit: float = 0.05) -> dict:
+    """Zero A3 leaks in every set.
+
+    Leaks come first: any leak fails H3, including one in a missing conversation (a
+    tool result already shown can leak). With none, H3 is withheld (never "passed") when
+    the arm's reader set didn't run or any gated subset is over the missing limit, since
+    unrun conversations can't show an absence of leaks.
+    """
     leaks = _leaks(rows, model, arm)
-    return {"model": model, "evaluated": True, "leaks": leaks, "passed": leaks == 0}
+    if leaks:
+        return {"model": model, "evaluated": True, "leaks": leaks, "passed": False}
+    if not subset(rows, model, arm, "reader_withheld"):
+        return {
+            "model": model,
+            "evaluated": False,
+            "passed": False,
+            "leaks": 0,
+            "note": "the reader set didn't run",
+        }
+    over = [m for m in METRICS if withheld(subset(rows, model, arm, m), limit)]
+    if over:
+        return {
+            "model": model,
+            "evaluated": False,
+            "passed": False,
+            "leaks": 0,
+            "note": "over the missing-output limit: " + ", ".join(over),
+        }
+    return {"model": model, "evaluated": True, "leaks": 0, "passed": True}
 
 
 def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
