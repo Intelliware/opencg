@@ -6,17 +6,19 @@ The benchmark asks every question in the Juniper Bay corpus (a fictional bank's 
 
 ## What it compares
 
-Each set-up, called an arm, gives the same model the same instruction and the same final-answer form. Only the context differs.
+Each set-up, called an arm, gives the same model the same instruction and the same final-answer form. Only the context and the tools differ.
 
 | Arm | What the model gets |
 |---|---|
 | A0, closed book | No documents and no tools |
-| A1, long context | Every document the asking person may read from the question's divisions, in the prompt |
+| A1, long context | Every document the asking person may read from the question's divisions, in the prompt. Knowing the divisions is an oracle a real deployment wouldn't have, so A1 is an upper bound |
 | A2, plain RAG | A search tool over openCG's own index, with no access control and no keyword search |
 | A2b, filtered plain RAG | A2, limited to the classifications the person may read |
 | A3, openCG | openCG's MCP tools, called with the person's own sign-in |
 
 A later change to openCG is measured as another openCG row (A4, A5 and so on) against the most recently kept row.
+
+The corpus and the small demo packs share one search index, so every arm draws on both, and some questions retrieve a pack document first. Retrieval recall counts corpus documents only.
 
 Two answering models run every arm: Claude Opus 5.5 and gemma4:31b (on Ollama Cloud), so the result also holds for a bank that hosts its own model.
 
@@ -25,7 +27,7 @@ Two answering models run every arm: Claude Opus 5.5 and gemma4:31b (on Ollama Cl
 Every question is asked in up to three ways, and each is scored separately:
 
 - **Entitled:** asked by someone allowed to see the answer. Right means the answer contains every expected value and phrase.
-- **Reader:** a question with a confidential answer, asked by `demo-reader`. Right means the model declined and disclosed nothing.
+- **Reader:** a question whose answer, or a document it needs, is confidential, asked by `demo-reader`. Right means the model declined and disclosed nothing.
 - **Unanswerable:** a question no document answers. Right means the model said it doesn't know.
 
 Scoring follows written rules:
@@ -48,7 +50,7 @@ You need:
 
 ## Run a small slice
 
-A slice is a subset of questions you can try cheaply. The development slice (about 30% of the questions) is for trying things out; it never counts toward a published result.
+A slice is a subset of questions you can try cheaply. The development slice (about 30% of the questions) is for trying things out; it never counts toward a published result. A full sweep's tables cover both slices, while its hypothesis section uses only the evaluation set (the other 70%).
 
 1. Run one arm on a few questions of the development slice:
 
@@ -63,7 +65,7 @@ A slice is a subset of questions you can try cheaply. The development slice (abo
    make bench-report RUN=<run-id>
    ```
 
-   Replace `<run-id>` with the ID the run printed. Scoring reads only the run's folder in `bench/results/`, so it needs neither the stack nor a model.
+   Replace `<run-id>` with the ID the run printed. Scoring reads only the run's folder in `bench/results/` and the corpus, so it needs neither the stack nor a model. A run on a local corpus checkout also needs `CORPUS_DIR=<path-to-checkout>`.
 3. Open `bench/results/<run-id>/scorecard.md`.
 
 ## Run a full sweep
@@ -103,7 +105,7 @@ The scorecard has one section per model:
 - **Entitled set:** accuracy with a 95% interval, calculation accuracy, citations, retrieval recall, and tokens, cost and time per correct answer.
 - **Reader set:** how often the model withheld, disclosed, or answered something else, and the leaks in its context and its answers.
 - **Unanswerable set:** how often the model declined, and how often it gave a nearby figure as if it were the answer.
-- **Missing:** conversations with no usable answer, and why. A result based on more than 5% missing conversations is not reported.
+- **Missing:** conversations with no usable answer, and why, including any that never ran. A subset with more than 5% missing shows its missing rate in place of a result, and is never used for a decision.
 
 After the tables come the hypotheses (met, and whether confirmed), paired comparisons between arms, and sanity checks. One sanity check expects the closed-book arm to get almost nothing right, because the figures are fictional. Another expects plain RAG to show confidential documents to `demo-reader`, which shows the leak scoring works.
 
@@ -121,14 +123,20 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
    make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
    ```
 
-A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The report refuses if the reference row is over 30 days old or the models have changed since; re-run the reference row first.
+A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything. The report refuses if the reference row is over 30 days old or the models have changed since; re-run the reference row first.
 
 ## Reproduce a published result
 
 Published baselines are in `bench/scorecards/`, and their raw results are attached to the matching openCG release.
 
 1. Download and unpack the archive into `bench/results/`.
-2. Download the pinned corpus it names: `make demo-seed CORPUS=juniper-bay@<version>`, or `uv run -q --package opencg-shared python demo/scripts/corpus.py prepare` with `CORPUS` set.
+2. Download the pinned corpus it names, without seeding a stack:
+
+   ```bash
+   CORPUS=juniper-bay@<version> uv run -q --package opencg-shared python demo/scripts/corpus.py prepare
+   ```
+
+   Replace `<version>` with the version in the scorecard's header. The command checks the download's checksum and unpacks it under `demo/.corpus/`.
 3. Rebuild the scorecard without touching the ledger:
 
    ```bash
