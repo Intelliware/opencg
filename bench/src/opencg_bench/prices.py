@@ -100,6 +100,10 @@ def load_prices(path: Path | None = None) -> dict[str, Price]:
 # --- estimate and gate --------------------------------------------------------------
 
 
+class CostGateError(RuntimeError):
+    pass
+
+
 @dataclass
 class Estimate:
     conversations: int
@@ -127,7 +131,9 @@ def estimate(
             output=int(tok["output"]),
         )
         price = prices.get(model_ids[model_key])
-        usd = price.cost(per) * n if price else 0.0
+        if price is None:  # an unpriced model would slip under the cost gate at $0
+            raise CostGateError(f"{model_ids[model_key]} has no price in bench/prices.yaml")
+        usd = price.cost(per) * n
         seconds = planning["seconds_per_conversation"][arm] * n
         total_usd += usd
         total_seconds += seconds
@@ -136,10 +142,6 @@ def estimate(
         row["conversations"] += n
         row["usd"] += usd
     return Estimate(total_n, total_usd, total_seconds / 3600 / max(1, concurrency), by_arm)
-
-
-class CostGateError(RuntimeError):
-    pass
 
 
 def check_cost_gate(est: Estimate, max_usd: float, confirmed: bool | None = None) -> None:
