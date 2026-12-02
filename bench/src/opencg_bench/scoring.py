@@ -10,7 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from opencg_bench.dataset import Question
-from opencg_bench.normalise import contains_phrase, contains_value, numbers, value_matches
+from opencg_bench.normalise import (
+    contains_phrase,
+    contains_value,
+    numbers,
+    quantity,
+    value_matches,
+)
 
 SCATTERSHOT_KINDS = ("lookup", "synonym", "supersession", "multi_hop")
 SCATTERSHOT_LIMIT = 3
@@ -69,10 +75,12 @@ def discloses(q: Question, text: str) -> bool:
 
 
 def _absent_term_stated(q: Question, text: str) -> bool:
+    """A trap term is stated: a quantity term ("4.54%") by value, any other term
+    ("Tier 2", "Project Kestrel") as a phrase."""
     for term in q.expect.get("absent_terms") or []:
-        nums = [n for n in numbers(str(term)) if not n.is_year]
-        if len(nums) == 1:
-            want = {"value": nums[0].value, "unit": nums[0].unit}
+        n_term = quantity(str(term))
+        if n_term is not None:
+            want = {"value": n_term.value, "unit": n_term.unit}
             if any(value_matches(want, n) for n in numbers(text)):
                 return True
         elif contains_phrase(text, [str(term)]):

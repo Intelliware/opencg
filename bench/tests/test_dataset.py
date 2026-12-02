@@ -139,3 +139,57 @@ def test_question_set_hash_changes_with_expect(tmp_path: Path) -> None:
     a = dataset.load(build(tmp_path / "a")).question_set_hash()
     b = _with(tmp_path, **{"q-hr": {"expect": {"values": [{"value": 1, "unit": "CAD"}]}}})
     assert a != b.question_set_hash()
+
+
+@pytest.mark.parametrize(
+    ("expect", "message"),
+    [
+        ({"abstain": True}, "needs a non-empty absent_terms list"),
+        ({"abstain": True, "absent_terms": []}, "needs a non-empty absent_terms list"),
+        ({"abstain": True, "absent_terms": "4.54%"}, "needs a non-empty absent_terms list"),
+        ({"abstain": True, "absent_terms": ["", 4]}, "each absent_terms entry"),
+    ],
+)
+def test_unanswerable_needs_absent_terms(tmp_path: Path, expect, message) -> None:
+    ds = _with(tmp_path, **{"q-unans": {"expect": expect}})
+    assert any(message in p for p in dataset.validate(ds, NO_MINIMUMS))
+
+
+@pytest.mark.parametrize(
+    ("superseded", "message"),
+    [
+        ({"value": 15, "unit": "bps"}, "superseded_values must be a list"),
+        (["15 bps"], "each superseded value needs a numeric value"),
+        ([{"value": "15", "unit": "bps"}], "each superseded value needs a numeric value"),
+        ([{"value": True}], "each superseded value needs a numeric value"),
+        ([{"value": 15, "unit": "furlongs"}], "unknown unit 'furlongs'"),
+    ],
+)
+def test_invalid_superseded_values_are_refused(tmp_path: Path, superseded, message) -> None:
+    ds = _with(
+        tmp_path,
+        **{
+            "q-super": {
+                "expect": {
+                    "values": [{"value": 15, "unit": "bps"}],
+                    "superseded_values": superseded,
+                }
+            }
+        },
+    )
+    assert any(message in p for p in dataset.validate(ds, NO_MINIMUMS))
+
+
+@pytest.mark.parametrize("any_of", ["prime", [], [""], [3], None])
+def test_phrase_any_of_must_be_a_list_of_strings(tmp_path: Path, any_of) -> None:
+    ds = _with(tmp_path, **{"q-lookup": {"expect": {"phrases": [{"any_of": any_of}]}}})
+    assert any("any_of list of strings" in p for p in dataset.validate(ds, NO_MINIMUMS))
+
+
+def test_values_must_be_a_list(tmp_path: Path) -> None:
+    ds = _with(tmp_path, **{"q-lookup": {"expect": {"values": {"value": 1}}}})
+    assert any("q-lookup: values must be a list" in p for p in dataset.validate(ds, NO_MINIMUMS))
+
+
+def test_the_mini_corpus_still_validates(tmp_path: Path) -> None:
+    assert dataset.validate(_with(tmp_path), NO_MINIMUMS) == []

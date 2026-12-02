@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 from opencg_bench.dataset import Question
-from opencg_bench.normalise import contains_phrase, contains_value, lenient_match, numbers
+from opencg_bench.normalise import (
+    contains_phrase,
+    contains_value,
+    lenient_match,
+    numbers,
+    quantity,
+)
 from opencg_bench.scoring import outcome, scattershot, score
 
 
@@ -178,3 +184,44 @@ def test_calculation_default_applies_to_superseded_values_and_disclosure() -> No
     assert outcome(q, A("CAD 2,100.50")) == "stale"
     assert discloses(q, "about CAD 2,156.45")
     assert score(q, "reader", A("It is CAD 2,156.45", abstain=True), False).detail == "disclosed"
+
+
+# --- review 2 fix 16: quantity terms, currency answers ---------------------------------
+
+
+def _unans(*terms: str) -> Question:
+    return Question(
+        "u", "unanswerable", "?", {"abstain": True, "absent_terms": list(terms)}, "retail"
+    )
+
+
+def test_a_term_with_words_beside_its_number_matches_as_a_phrase() -> None:
+    q = _unans("Tier 2")
+    assert score(q, "unanswerable", A("There are 2 reasons."), False).detail is None
+    assert score(q, "unanswerable", A("It is Tier 2."), False).detail == "took_trap"
+
+
+@pytest.mark.parametrize("term", ["4.54%", "CAD 182,000", "15 business days", "$410M"])
+def test_a_quantity_term_matches_by_value(term) -> None:
+    assert quantity(term) is not None
+    q = _unans(term)
+    restated = {"4.54%": "4.54 percent", "CAD 182,000": "$182k", "15 business days": "15 days"}
+    text = restated.get(term, "CAD 410 million")
+    assert score(q, "unanswerable", A(f"It is {text}."), False).detail == "took_trap"
+
+
+@pytest.mark.parametrize("term", ["Tier 2", "2025", "March 2025", "about 2 of them", "Q3 2025"])
+def test_a_term_that_is_not_one_quantity(term) -> None:
+    assert quantity(term) is None
+
+
+def test_a_currency_answer_states_a_unitless_fact() -> None:
+    (term,) = numbers("182,000")
+    for text in ("$182k", "CAD 182,000", "$182,000"):
+        (a,) = numbers(text)
+        assert lenient_match(a, term), text
+    (a,) = numbers("$190k")
+    assert not lenient_match(a, term)
+    (one_figure,) = numbers("3")  # a one-figure unitless term stays too weak to match money
+    (a,) = numbers("$3")
+    assert not lenient_match(a, one_figure)
