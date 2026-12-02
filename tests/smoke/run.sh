@@ -96,8 +96,8 @@ kill_ingestion_children() {
 # reaped, a zombie leader still counts as a member of its process group (on
 # Linux), so `kill -0 -- -PGID` would keep succeeding after every process died.
 reap_stage_leader() {
-  case "$(ps -o stat= -p "$ACTIVE_PID" 2>/dev/null)" in
-    "" | Z*) wait "$ACTIVE_PID" 2>/dev/null || true ;;
+  case "$(ps -o stat= -p "$ACTIVE_PID" 2>/dev/null || true)" in
+    "" | *Z*) wait "$ACTIVE_PID" 2>/dev/null || true ;;
   esac
 }
 
@@ -107,7 +107,8 @@ reap_stage_leader() {
 # while its children (prune.py, docker compose exec) may not.
 stop_stage() {
   if [ -n "$STAGE_TIMER" ]; then
-    kill "$STAGE_TIMER" >/dev/null 2>&1 || true
+    # The timer is its own process group: signal the group, so its sleep goes too.
+    kill -TERM -- "-$STAGE_TIMER" >/dev/null 2>&1 || true
     wait "$STAGE_TIMER" 2>/dev/null || true
     STAGE_TIMER=""
   fi
@@ -139,7 +140,7 @@ cleanup() {
   fixture_remove "$LEGAL_RUN_ID"
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
-    kill "$OVERALL_TIMER" >/dev/null 2>&1 || true
+    kill -TERM -- "-$OVERALL_TIMER" >/dev/null 2>&1 || true
   fi
   if [ -n "$STAGE_LOG" ]; then
     rm -f "$STAGE_LOG"
@@ -151,14 +152,18 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 auth_init
 
+# The overall timer runs as its own process group (job control on for the
+# launch only), so cleanup() can stop it and its sleep together. Its sleep has
+# no stdout or stderr, so nothing it leaves holds run.sh's output open (a pipe
+# such as `make smoke | tee` would wait).
+set -m
 (
-  # sleep gets no stdout or stderr, so killing this timer leaves nothing that
-  # holds run.sh's output open (a pipe such as `make smoke | tee` would wait).
   sleep "$SMOKE_TIMEOUT_SECONDS" >/dev/null 2>&1
   printf '\n✗ full smoke exceeded %ss overall deadline\n' "$SMOKE_TIMEOUT_SECONDS" >&2
   kill -TERM "$$"
 ) &
 OVERALL_TIMER=$!
+set +m
 
 # run_timed [--hint TEXT] NAME SECONDS COMMAND...: run COMMAND as a stage with
 # its own deadline, capped at the overall budget left. The stage runs in its own
@@ -185,12 +190,16 @@ run_timed() {
   if [ "$timeout" -gt "$remaining" ]; then
     timeout=$remaining
   fi
+  # One log per stage: drop the previous stage's before making the next.
+  if [ -n "$STAGE_LOG" ]; then
+    rm -f "$STAGE_LOG"
+  fi
   STAGE_LOG="$(mktemp)"
-  # Job control only for the launch: the stage gets its own process group.
+  # Job control only for these launches: the stage and its timer each get
+  # their own process group, so each can be stopped with everything it started.
   set -m
   "$@" >"$STAGE_LOG" 2>&1 </dev/null &
   ACTIVE_PID=$!
-  set +m
   # The timer's sleep must not hold run.sh's stdout and stderr open (a pipe
   # such as `make smoke | tee` would wait for it).
   (
@@ -198,6 +207,7 @@ run_timed() {
     kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
   ) </dev/null >/dev/null 2>&1 &
   STAGE_TIMER=$!
+  set +m
   local status
   if wait "$ACTIVE_PID"; then
     ACTIVE_PID=""
