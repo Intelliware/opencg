@@ -7,9 +7,10 @@ Postgres is queried read-only. Used by the runner; tests use fakes instead.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 import httpx
+import httpx2  # the MCP SDK's HTTP client
 
 from opencg_bench.arms import Hit, parse_retrieval_result
 from opencg_bench.preflight import ProbeResult
@@ -149,13 +150,29 @@ class McpSession:
         return "".join(texts), bool(getattr(result, "isError", False))
 
 
+class BearerAuth(httpx2.Auth):
+    """A fresh bearer token on every MCP request: the server checks the token on each one,
+    and a long conversation can outlive the token it started with."""
+
+    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
+        self._token = token
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        request.headers["Authorization"] = f"Bearer {await self._token()}"
+        yield request
+
+
 @contextlib.asynccontextmanager
-async def mcp_session(url: str, headers: dict[str, str]) -> AsyncIterator[McpSession]:
+async def mcp_session(
+    url: str, headers: dict[str, str] | None = None, auth: httpx2.Auth | None = None
+) -> AsyncIterator[McpSession]:
     from mcp import ClientSession
     from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
     async with (
-        create_mcp_http_client(headers=headers) as http,
+        create_mcp_http_client(headers=headers, auth=auth) as http,
         streamable_http_client(url, http_client=http) as streams,
         ClientSession(streams[0], streams[1]) as session,
     ):

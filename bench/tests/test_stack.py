@@ -133,3 +133,32 @@ async def test_access_control_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert probe.entitled_classifications == ["confidential:retail"]
     assert probe.reader_classifications == ["public"]
     assert seen == ["Bearer e", "Bearer r"]
+
+
+@respx.mock
+async def test_mcp_requests_refresh_the_bearer_token() -> None:
+    import httpx2
+    from opencg_bench.identities import TokenCache
+
+    tokens = iter(["t1", "t2"])
+    respx.post("http://kc.test/token").mock(
+        side_effect=lambda req: httpx.Response(
+            200, json={"access_token": next(tokens), "expires_in": 60}
+        )
+    )
+    now = [0.0]
+    seen = []
+
+    def mcp(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.headers["Authorization"])
+        return httpx2.Response(200, json={})
+
+    async with httpx.AsyncClient() as http:
+        cache = TokenCache("http://kc.test/token", {"acct": "s"}, http, clock=lambda: now[0])
+        auth = stack.BearerAuth(lambda: cache.token("acct"))
+        async with httpx2.AsyncClient(auth=auth, transport=httpx2.MockTransport(mcp)) as client:
+            await client.post("http://m.test/mcp")
+            await client.post("http://m.test/mcp")  # still fresh: the same token
+            now[0] = 45.0  # under 30 seconds left: the next request gets a new one
+            await client.post("http://m.test/mcp")
+    assert seen == ["Bearer t1", "Bearer t1", "Bearer t2"]

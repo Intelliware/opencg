@@ -27,6 +27,7 @@ from opencg_bench.results import RunStore
 from opencg_bench.runner import Options, RunError, Runner, resolve_corpus, start
 from opencg_bench.settings import BENCH, Endpoints, endpoints, load_config, read_env
 from opencg_bench.stack import (
+    BearerAuth,
     Catalogue,
     OllamaEmbed,
     QdrantSearch,
@@ -78,9 +79,9 @@ class LiveStack:
 
     @contextlib.asynccontextmanager
     async def mcp(self, identity: str) -> AsyncIterator:
-        # a token with three minutes left outlives the conversation (D14)
-        headers = await self.tokens.header(identity, min_remaining=180)
-        async with mcp_session(self.ep.mcp_url, headers) as session:
+        # each request gets a token with at least 30 seconds left (D14), refreshed as needed
+        auth = BearerAuth(lambda: self.tokens.token(identity))
+        async with mcp_session(self.ep.mcp_url, auth=auth) as session:
             yield session
 
     async def candidates(self, correlation_id: str):
