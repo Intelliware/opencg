@@ -167,8 +167,8 @@ The nine names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOA
 1. Check that you have Docker Compose v2.17 or later: `docker compose version`. Older versions silently use only the last `--env-file`, so `make` refuses them.
 2. Run `make up-d`. If `.env` still assigns any of the nine names, it stops before starting anything and lists the names, never the values.
 3. **Without the bundled Keycloak** (`none` mode, or your own IdP): delete those lines from `.env`. You need no `.env.keycloak`. Skip to step 6.
-4. **With the bundled Keycloak:** create `.env.keycloak`, readable only by you (`touch .env.keycloak && chmod 600 .env.keycloak`), and move the lines from `.env` into it in your editor, keeping their values. In `dev` or `test`, if you never changed the `dev-only-…` values, you can delete the lines instead, and the next `make up-d` copies the example for you.
-5. Check that `.env.keycloak` has every name and `.env` has none, without showing any value. Both commands print nothing when the move is complete:
+4. **With the bundled Keycloak:** create `.env.keycloak`, readable only by you (`touch .env.keycloak && chmod 600 .env.keycloak`), and move the lines from `.env` into it in your editor, keeping their values. In `dev` or `test`, if you never changed the `dev-only-…` values, you can delete the lines instead, and the next `make up-d` copies the example for you; then skip to step 6.
+5. If you moved the lines, check that `.env.keycloak` has every name and `.env` has none, without showing any value. Both commands print nothing when the move is complete:
 
    ```bash
    comm -13 <(sed -n 's/^ *\(export *\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\) *=.*/\2/p' .env.keycloak | sort -u) <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' .env.keycloak.example | sort -u)
@@ -178,7 +178,7 @@ The nine names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOA
    The first lists names missing from `.env.keycloak`: copy those lines from `.env.keycloak.example`. The second lists names still in `.env`.
 6. Run `make up-d` again. Compose recreates the openCG services without the Keycloak variables. With the bundled Keycloak, it recreates Postgres once if Postgres lacked the database password; the data volume is kept, and Keycloak keeps its realm and users. Success is `make ps` showing every service healthy, and `make smoke` passing.
 
-Rollback: on the previous version of openCG, put the lines back into `.env` and delete `.env.keycloak`. Nothing in the databases changes, so there is nothing else to undo.
+Rollback: on the previous version of openCG, put the lines back into `.env` and delete `.env.keycloak`. Your catalogue data is untouched. With the bundled Keycloak, step 6 may have created the `keycloak` role and database in Postgres if they were missing, and it always sets that role's password to the one in `.env.keycloak`. Rolling back leaves both in place, which is harmless: the previous version uses the same role, database and password.
 
 ## Configuration
 

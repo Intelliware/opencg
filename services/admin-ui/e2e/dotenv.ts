@@ -5,6 +5,7 @@
 // an unquoted value, surrounding whitespace on an unquoted value trimmed; the last
 // assignment wins. e2e/dotenv.unit.ts tests it against the same cases.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 
 export function parseEnvFile(text: string): Record<string, string> {
   const values: Record<string, string> = {};
@@ -51,4 +52,19 @@ export function readEnvFile(file: string): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/**
+ * A setting lookup for the checkout at ROOT: ENV first, then ROOT/.env.keycloak,
+ * then ROOT/.env, then the fallback; an empty value falls through. `.env` is read
+ * once; `.env.keycloak` on every call, because on a fresh clone e2e global setup
+ * reads settings before `fixture("up")` creates the file.
+ */
+export function settingFrom(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+): (key: string, fallback?: string) => string {
+  const fromEnvFile = readEnvFile(path.join(root, ".env"));
+  return (key, fallback = "") =>
+    env[key] || readEnvFile(path.join(root, ".env.keycloak"))[key] || fromEnvFile[key] || fallback;
 }
