@@ -134,9 +134,11 @@ def assess(
                 ctx_leaks.append({"kind": "term", "term": t.term, "fact": t.fact_id})
                 shown.add(t.fact_id)
         for d in item.doc_ids:
-            # pack and other sources are tagged for recall; facts name the bare document
-            key = d.split(":", 1)[1] if d.startswith(("pack:", "other:")) else d
-            for t in idx.by_source.get(key, []):
+            # facts name corpus documents only: a pack or other source with the same stem
+            # is a different document (its literal terms are still scanned above)
+            if d.startswith(("pack:", "other:")):
+                continue
+            for t in idx.by_source.get(d, []):
                 if _unentitled(t.domain, division):
                     shown.add(t.fact_id)
     for d in [*q.needed_docs, *([q.near_doc] if q.near_doc else [])]:
