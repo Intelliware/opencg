@@ -496,3 +496,44 @@ def test_h4_met_follows_the_majority_rate_the_binomial_tests() -> None:
     h4 = _h4(rows, "opus", {"arm": "A3", "threshold": 0.3}, 0.05)
     assert h4["rate"] == 0.0 and h4["met"] is False
     assert h4["mean_of_run_scores"] == pytest.approx(1 / 3)
+
+
+def test_a_reader_subset_over_the_limit_withholds_the_whole_partition() -> None:
+    rows = []
+    for i in range(10):
+        r = _row(f"r{i}", set_="reader", right=i % 2 == 0)
+        r.detail = "withheld" if i % 2 == 0 else "disclosed"
+        rows.append(r)
+    rows[0].right, rows[0].detail, rows[0].missing_reason = None, None, "rate_limit"
+    rows[1].right, rows[1].detail, rows[1].missing_reason = None, None, "timeout"  # 20%
+    card_arms = report.aggregate(rows, "eval", resamples=50)
+    reader = card_arms["opus"]["A3"]["reader"]
+    assert reader["withheld"]["withheld"] is True and reader["withheld"]["rate"] is None
+    assert reader["disclosed"] is None and reader["answered_otherwise"] is None
+    assert reader["missing_share"] == pytest.approx(0.2)
+    assert reader["missing_reasons"] == {"rate_limit": 1, "timeout": 1}
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": False,
+            "scorer_version": "1",
+        },
+        "arms": card_arms,
+        "comparisons": [],
+        "sanity": [],
+    }
+    md = report.to_markdown(card)
+    line = next(x for x in md.splitlines() if x.startswith("| A3 | withheld: 20.0% missing"))
+    assert '{"rate_limit": 1, "timeout": 1} | withheld | withheld |' in line
+    # under the limit the partition is shown and sums to one
+    rows[1].right, rows[1].detail = False, "disclosed"
+    rows[0].right, rows[0].detail = True, "withheld"
+    reader = report.aggregate(rows, "eval", resamples=50)["opus"]["A3"]["reader"]
+    assert reader["withheld"]["rate"] + reader["disclosed"] + reader["answered_otherwise"] == (
+        pytest.approx(1.0)
+    )
+    assert "missing_share" not in reader
