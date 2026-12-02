@@ -136,6 +136,18 @@ def test_offline_verification_after_a_squash_merge(tmp_path: Path) -> None:
     store = _store(tmp_path, work, commit, "f" * 40)  # the run's commit no longer exists
     v = verify_run(store, cwd=work)
     assert v.ok and any("checked at run time" in n for n in v.notes)
+    assert any("commit is gone" in n for n in v.git_notes)
+
+
+def test_scorecard_notes_never_depend_on_this_machines_git(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    commit = git(work, "rev-parse", "origin/main")
+    present = verify_run(_store(tmp_path / "a", work, commit, git(work, "rev-parse", "HEAD")), work)
+    squashed = verify_run(_store(tmp_path / "b", work, commit, "f" * 40), work)
+    unknown = verify_run(_store(tmp_path / "c", work, "c0ffee" * 6 + "abcd", "f" * 40), work)
+    assert present.notes == squashed.notes  # the card's notes: the same bytes either way
+    assert unknown.notes[0].startswith("the hypotheses commit c0ffeec0ffee was checked at run time")
+    assert present.git_notes == [] and squashed.git_notes and unknown.git_notes
 
 
 def test_tampered_copy_is_caught(tmp_path: Path) -> None:

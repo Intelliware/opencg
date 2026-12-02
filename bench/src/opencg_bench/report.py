@@ -1406,7 +1406,8 @@ def build(
         failed = [s["check"] for s in card["sanity"] if s["status"] == "fail"]
         if failed:
             raise ReportError("sanity check failed: " + "; ".join(failed))
-    return card
+    # this machine's git notes, for the caller to print; never written to the card
+    return {**card, "git_notes": list(verification.git_notes)}
 
 
 def dt_parse(text: str):
