@@ -221,15 +221,16 @@ Each item has:
 
 ### split-keycloak-env
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** identity-access
 - **Depends on:** none
 - **Source:** add-identity-and-opa task 15.8
+- **Owner:** `emphilip`
 
 **Problem:** Keycloak's admin and database secrets sit in the shared `.env` that every service loads.
 
-**Scope:** move them into their own env file that only the Keycloak service reads. Update `.env.example`, OPERATIONS and the dev-only guards.
+**Scope:** move them into their own env file that only the Keycloak service reads, along with the other Keycloak-only credentials no openCG service uses: the smoke service-account secrets and the dev and demo user passwords. Update `.env.example`, OPERATIONS and the dev-only guards.
 
 ### isolate-smoke-fixtures
 
