@@ -25,7 +25,7 @@ PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -93,6 +93,13 @@ test-ui:
 test-scripts:
 	uv run --package opencg-shared pytest scripts/tests
 
+# The benchmark harness is its own uv project (bench/); its tests run offline with
+# fakes and recorded responses: no stack, no keys, no model calls. Kept out of
+# `make test`, so local runs don't need the bench environment; CI runs it as its
+# own step in the static job.
+test-bench: ## The benchmark harness's offline unit tests (no stack, no keys, no model calls)
+	uv run --project bench --frozen pytest bench/tests
+
 lint: ## Lint TS (eslint/tsc) and Python (ruff check + format check)
 	pnpm --filter @opencg/shared build
 	pnpm -r lint
@@ -148,6 +155,21 @@ demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PA
 demo-corpus-smoke: ## Check a seeded bulk corpus: no leaks to demo-reader, answering-document hit rate (CORPUS=... or CORPUS_DIR=...)
 	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" ./demo/scripts/corpus-smoke.sh
 
+# Benchmark (add-benchmark-harness; docs/BENCHMARK.md). Run by hand with keys, never
+# in pull-request CI. Arguments map to the harness CLI; empty ones are left out.
+BENCH_ARGS = $(if $(ARMS),--arms $(ARMS)) $(if $(MODELS),--models $(MODELS)) \
+	$(if $(RUNS),--runs $(RUNS)) $(if $(KINDS),--kinds $(KINDS)) $(if $(SLICE),--slice $(SLICE)) \
+	$(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME)) \
+	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CORPUS),--corpus $(CORPUS))
+bench: ## Run the benchmark by hand: make bench ARMS=A3 MODELS=gemma SLICE=dev LIMIT=20 (see docs/BENCHMARK.md)
+	uv run --project bench --frozen python -m opencg_bench run $(BENCH_ARGS)
+
+bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>] [STRICT=1] [REPRODUCE=1]
+	@test -n "$(RUN)" || { echo "usage: make bench-report RUN=<run-id>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench report --run $(RUN) \
+	  $(if $(BASELINE),--baseline $(BASELINE)) $(if $(filter 1,$(STRICT)),--strict) \
+	  $(if $(filter 1,$(REPRODUCE)),--reproduce)
+
 demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
 	./demo/scripts/smoke.sh
 
@@ -183,6 +205,9 @@ check-docs: ## Check README.md, CONTRIBUTING.md and docs/*.md against docs/STYLE
 check-roadmap: ## Fail if ROADMAP.md is malformed or out of step with openspec/changes/
 	python3 scripts/check-roadmap.py
 
+check-bench-workflows: ## Fail if any CI workflow runs the benchmark or seeds or checks the bulk corpus
+	python3 scripts/check-bench-workflows.py
+
 check-dashboards: ## Lint the Grafana dashboards (and promtool-check prometheus.yml when Docker is up)
 	uv run --package opencg-shared python scripts/check-dashboards.py
 
@@ -195,7 +220,7 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test test-bench opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
 	$(COMPOSE) $(PROFILES) up -d --wait

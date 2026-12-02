@@ -22,6 +22,9 @@ members = [
   "services/pipeline",
   "services/ingestion",
 ]
+# The benchmark harness is its own uv project with its own lockfile, so no
+# service image depends on it (add-benchmark-harness, design D1).
+exclude = ["bench"]
 
 [tool.uv.sources]
 opencg-shared = { workspace = true }
