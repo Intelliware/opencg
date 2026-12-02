@@ -801,7 +801,7 @@ def corpus_root(man: dict, corpus_dir: Path | None = None) -> Path:
 
 def _load_run(
     store: RunStore, corpus_dir: Path | None = None
-) -> tuple[dict, list[Row], list[dict], dict | None]:
+) -> tuple[dict, list[Row], list[dict], dict | None, Dataset]:
     """Score a run from its folder: its own copies of the leak matcher, personas and prices."""
     from opencg_bench import dataset as dataset_mod
     from opencg_bench.identities import division_accounts
@@ -829,7 +829,7 @@ def _load_run(
         man["seed"],
         credit_mixed,
     )
-    return man, rows, records, hyp
+    return man, rows, records, hyp, ds
 
 
 def build(
@@ -848,7 +848,7 @@ def build(
     from opencg_bench.hypotheses import reference_problems
     from opencg_bench.prereg import verify_run
 
-    man, rows, records, hyp = _load_run(store, corpus_dir)
+    man, rows, records, hyp, ds = _load_run(store, corpus_dir)
     verification = verify_run(store, publishable=bool(man.get("publishable")))
     if verification.problems and man.get("publishable"):
         raise ReportError("; ".join(verification.problems))
@@ -857,7 +857,7 @@ def build(
     base_manifests = []
     base_ids: set[str] = set()
     for b in baselines or []:
-        bman, brows, brecords, _ = _load_run(b, corpus_dir)
+        bman, brows, brecords, _, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
         problems = comparability_problems(man, bman)
         if problems:
@@ -919,7 +919,17 @@ def build(
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
     card["plan_gaps"] = gaps
     if hyp and scored_eval:
-        card["hypotheses"] = evaluate_baseline(rows, hyp, models, gaps)
+        from opencg_bench.runner import evaluation_set_problems
+
+        split_problems = evaluation_set_problems(hyp, ds, man["seed"])
+        if split_problems:
+            card["hypotheses"] = {
+                "confirmatory": [],
+                "descriptive": {},
+                "notes": ["H1 and H6 not evaluated: " + "; ".join(split_problems)],
+            }
+        else:
+            card["hypotheses"] = evaluate_baseline(rows, hyp, models, gaps)
     # D16 S6: sigma_d measured from A3's own runs, for the margin check before any A4 run
     card["sigma_d"] = {}
     for model in models:

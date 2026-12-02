@@ -197,6 +197,10 @@ def hypotheses_file(tmp_path: Path, delta_r=25) -> Path:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
     hyp["seed"] = SEED
     hyp["kind_minimums"] = {}  # the mini corpus is tiny
+    from minicorpus import QUESTIONS
+    from opencg_bench.dataset import slice_of
+
+    hyp["evaluation_ids"] = sorted(q["id"] for q in QUESTIONS if slice_of(q["id"], SEED) == "eval")
     hyp["confirmatory"]["H6"]["target_points"] = delta_r
     path = tmp_path / "hypotheses.yaml"
     path.write_text(yaml.safe_dump(hyp))
