@@ -322,6 +322,16 @@ def keep_decision(
     margins = {k: float(v) / 100 for k, v in rule["margins_points"].items()}
     per_model = []
     for model in models:
+        if not any(r.model == model and r.arm == new_arm for r in rows):
+            # every configured model must be present: one model can't keep a change alone
+            per_model.append(
+                {
+                    "model": model,
+                    "checks": [{"check": "model run", "passed": False}],
+                    "passed": False,
+                }
+            )
+            continue
         checks = []
         new_t, ref_t = (
             subset(rows, model, new_arm, target_metric),

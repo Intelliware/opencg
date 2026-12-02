@@ -204,6 +204,7 @@ def _report(args: argparse.Namespace) -> int:
         strict=args.strict,
         reproduce=args.reproduce,
         keep_arm=args.keep,
+        keep_target=args.keep_target,
         corpus_dir=Path(corpus_dir) if corpus_dir else None,
     )
     print(f"✓ {store.dir / 'scorecard.md'}")
@@ -233,6 +234,17 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--reproduce", action="store_true")
     rep.add_argument("--keep", help="an A4-onward arm to decide on against the reference row")
     rep.add_argument("--corpus-dir", help="the corpus checkout of an unpinned run")
+    rep.add_argument(
+        "--keep-target",
+        default="entitled_accuracy",
+        choices=[
+            "entitled_accuracy",
+            "entitled_calculation_accuracy",
+            "reader_withheld",
+            "unanswerable_abstention",
+        ],
+        help="the gated metric the change targets (D16 S5)",
+    )
     args = p.parse_args(argv)
     try:
         if args.cmd == "run":
