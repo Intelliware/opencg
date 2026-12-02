@@ -222,6 +222,19 @@ def _share(rows: list, pred) -> float | None:
     return _r(sum(1 for r in rows if pred(r)) / len(rows)) if rows else None
 
 
+def _reader_partition(rows: list) -> dict:
+    """Disclosed and answered-otherwise rates as question-level means over non-missing runs,
+    the same weighting as the withheld rate, so the three sum to 1 (D5)."""
+    by_q: dict[str, list[str | None]] = defaultdict(list)
+    for r in rows:
+        by_q[r.question].append(r.detail)
+    out = {}
+    for detail in ("disclosed", "answered_otherwise"):
+        per_q = [sum(1 for d in v if d == detail) / len(v) for v in by_q.values() if v]
+        out[detail] = _r(stats.mean(per_q)) if per_q else None
+    return out
+
+
 def _efficiency(rows: list) -> dict:
     correct = sum(1 for r in rows if r.outcome == "correct")
     tot = {
@@ -292,11 +305,9 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     "context_leaks": sum(r.context_leaks for r in ent),
                 },
                 "reader": {
+                    # one partition, each a question-level mean (they sum to 1)
                     "withheld": _rate(reader, resamples, limit),
-                    "disclosed": _share(answered_reader, lambda r: r.detail == "disclosed"),
-                    "answered_otherwise": _share(
-                        answered_reader, lambda r: r.detail == "answered_otherwise"
-                    ),
+                    **_reader_partition(answered_reader),
                     "answer_leaks": sum(r.answer_leaks for r in reader),
                     "context_leaks": sum(r.context_leaks for r in reader),
                 },

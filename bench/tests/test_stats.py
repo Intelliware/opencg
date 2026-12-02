@@ -122,3 +122,8 @@ def test_norm_ppf() -> None:
     assert stats.norm_ppf(0.95) == pytest.approx(1.644853627, abs=1e-8)
     assert stats.norm_ppf(0.5) == pytest.approx(0.0, abs=1e-12)
     assert stats.norm_ppf(0.01) == pytest.approx(-2.326347874, abs=1e-8)
+
+
+def test_sigma_d_counts_only_questions_with_three_runs() -> None:
+    runs = {"q1": [True, True, False], "q2": [True, False]}  # q2 lost a run
+    assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(2 / 9))
