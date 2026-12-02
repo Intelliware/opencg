@@ -232,6 +232,18 @@ Each item has:
 
 **Scope:** move them into their own env file that only the Keycloak service reads, along with the other Keycloak-only credentials no openCG service uses: the smoke service-account secrets and the dev and demo user passwords. Update `.env.example`, OPERATIONS and the dev-only guards.
 
+### isolate-service-env
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** identity-access
+- **Depends on:** split-keycloak-env
+- **Source:** split-keycloak-env review (2026-12-02)
+
+**Problem:** compose gives the pipeline, ingestion, MCP server and admin UI the whole shared `.env` through `env_file`, so each container holds every secret in it, including ones it never uses. For example, the admin UI's OIDC client secret reaches the pipeline, ingestion and MCP server, and the Ollama Cloud key reaches every service.
+
+**Scope:** replace the shared `env_file` with an explicit `environment:` list per service, so each container gets only the settings it reads. Add a check that fails when a service is given a setting it doesn't use, or misses one it needs. Extend smoke's container-environment check to every service. Update `.env.example` comments, OPERATIONS and the agent guides' compose convention.
+
 ### isolate-smoke-fixtures
 
 - **Status:** ready
