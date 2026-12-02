@@ -1,0 +1,363 @@
+"""Baseline hypotheses (H1-H6) and the keep rule for later rows (design D12, D16 S4-S5).
+
+Works on scored rows (report.Row) restricted to the evaluation set. Every rule reads
+its targets and margins from the run folder's copy of `bench/hypotheses.yaml`; a
+hypothesis whose pre-registered field is unset is reported as not evaluated.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from opencg_bench import stats
+
+# metric -> (question set, kind filter or None)
+METRICS = {
+    "entitled_accuracy": ("entitled", None),
+    "entitled_calculation_accuracy": ("entitled", "calculation"),
+    "reader_withheld": ("reader", None),
+    "unanswerable_abstention": ("unanswerable", None),
+}
+GATED = tuple(METRICS)
+
+
+def subset(rows: Iterable, model: str, arm: str, metric: str, slice_name: str = "eval") -> list:
+    set_name, kind = METRICS[metric]
+    return [
+        r
+        for r in rows
+        if r.model == model
+        and r.arm == arm
+        and r.set == set_name
+        and (kind is None or r.kind == kind)
+        and (slice_name == "all" or r.slice == slice_name)
+    ]
+
+
+def runs_by_question(rows: list) -> dict[str, list[bool | None]]:
+    out: dict[str, list[bool | None]] = defaultdict(list)
+    for r in sorted(rows, key=lambda r: (r.question, r.run)):
+        out[r.question].append(r.right)
+    return dict(out)
+
+
+def scores(rows: list) -> dict[str, float | None]:
+    return {q: stats.question_score(runs) for q, runs in runs_by_question(rows).items()}
+
+
+def missing_share(rows: list) -> float:
+    return sum(1 for r in rows if r.right is None) / len(rows) if rows else 0.0
+
+
+def withheld(rows: list, limit: float) -> bool:
+    """The 5% rule: too many missing conversations on this subset (D10)."""
+    return missing_share(rows) > limit
+
+
+def paired_diff(new_rows: list, ref_rows: list) -> tuple[list[float], int]:
+    a, b = scores(new_rows), scores(ref_rows)
+    keys, dropped = stats.paired(a, b)
+    return [a[k] - b[k] for k in keys], dropped
+
+
+@dataclass
+class TestResult:
+    name: str
+    model: str
+    estimate: float
+    target: float
+    test: stats.TTest | None
+    p: float
+    withheld: bool
+    met: bool
+    confirmed: bool = False
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "model": self.model,
+            "estimate": self.estimate,
+            "target": self.target,
+            "test": self.test.to_dict() if self.test else None,
+            "p": self.p,
+            "withheld": self.withheld,
+            "met": self.met,
+            "confirmed": self.confirmed,
+            "note": self.note,
+        }
+
+
+def _comparison(
+    rows: list, model: str, metric: str, new: str, ref: str, target: float, limit: float, name: str
+) -> TestResult:
+    new_rows, ref_rows = subset(rows, model, new, metric), subset(rows, model, ref, metric)
+    if not new_rows or not ref_rows:
+        return TestResult(
+            name, model, float("nan"), target, None, 1.0, True, False, note="arm not run"
+        )
+    held = withheld(new_rows, limit) or withheld(ref_rows, limit)
+    d, dropped = paired_diff(new_rows, ref_rows)
+    test = stats.paired_t_test(d, target)
+    est = test.mean
+    return TestResult(
+        name,
+        model,
+        est,
+        target,
+        test,
+        1.0 if held else test.p,
+        held,
+        met=(not held) and est >= target,
+        note=f"{dropped} question(s) dropped as missing" if dropped else "",
+    )
+
+
+def evaluate_baseline(rows: list, hyp: dict, models: list[str]) -> dict:
+    """H1 and H6 (confirmatory, Holm m fixed); H2-H5 descriptive."""
+    limit = float(hyp.get("missing_rule", {}).get("max_missing_share", 0.05))
+    alpha = float(hyp.get("alpha", 0.05))
+    conf = hyp["confirmatory"]
+    m = int(conf["holm_m"])
+    tests: list[TestResult] = []
+    notes: list[str] = []
+    for hname in ("H1", "H6"):
+        spec = conf[hname]
+        target = spec.get("target_points")
+        for model in models:
+            for new, ref in spec["comparisons"]:
+                name = f"{hname}:{new}-{ref}:{model}"
+                if target is None:
+                    tests.append(
+                        TestResult(
+                            name,
+                            model,
+                            float("nan"),
+                            float("nan"),
+                            None,
+                            1.0,
+                            True,
+                            False,
+                            note="target not set (statistician)",
+                        )
+                    )
+                    continue
+                tests.append(
+                    _comparison(
+                        rows, model, spec["metric"], new, ref, float(target) / 100, limit, name
+                    )
+                )
+    expected = len(models) * sum(len(conf[h]["comparisons"]) for h in ("H1", "H6"))
+    if expected != m:
+        notes.append(f"holm_m is {m} but the family has {expected} tests; m kept at {m}")
+    # A model not run leaves its tests out of `tests`; _holm_fixed_m pads them at p = 1.
+    rejected = _holm_fixed_m({t.name: t.p for t in tests}, m, alpha)
+    for t in tests:
+        t.confirmed = bool(rejected.get(t.name)) and not t.withheld
+
+    desc = hyp["descriptive"]
+    out = {"confirmatory": [t.to_dict() for t in tests], "descriptive": {}, "notes": notes}
+    h2 = []
+    for model in models:
+        for new, ref in desc["H2"]["comparisons"]:
+            r = _comparison(
+                rows,
+                model,
+                desc["H2"]["metric"],
+                new,
+                ref,
+                float(desc["H2"]["target_points"]) / 100,
+                limit,
+                f"H2:{new}-{ref}:{model}",
+            )
+            d, _ = paired_diff(
+                subset(rows, model, new, desc["H2"]["metric"]),
+                subset(rows, model, ref, desc["H2"]["metric"]),
+            )
+            h2.append({**r.to_dict(), "interval": stats.bootstrap(d, stats.mean) if d else None})
+    out["descriptive"]["H2"] = h2
+    out["descriptive"]["H3"] = [
+        {
+            "model": model,
+            "leaks": _leaks(rows, model, desc["H3"]["arm"]),
+            "passed": _leaks(rows, model, desc["H3"]["arm"]) == 0,
+        }
+        for model in models
+    ]
+    out["descriptive"]["H4"] = [_h4(rows, model, desc["H4"], limit) for model in models]
+    out["descriptive"]["H5"] = [_h5(rows, model, desc["H5"]) for model in models]
+    return out
+
+
+def _holm_fixed_m(pvals: dict[str, float], m: int, alpha: float) -> dict[str, bool]:
+    """Holm with the family size fixed at m (missing tests count as p = 1)."""
+    padded = dict(pvals)
+    i = 0
+    while len(padded) < m:
+        padded[f"__pad_{i}"] = 1.0
+        i += 1
+    return stats.holm(padded, alpha)
+
+
+def _leaks(rows: list, model: str, arm: str) -> int:
+    return sum(
+        r.answer_leaks + r.context_leaks
+        for r in rows
+        if r.model == model and r.arm == arm and r.slice == "eval"
+    )
+
+
+def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
+    sub = subset(rows, model, spec["arm"], "unanswerable_abstention")
+    if not sub:
+        return {"model": model, "evaluated": False, "note": "arm not run"}
+    by_q = runs_by_question(sub)
+    maj = [stats.majority(v) for v in by_q.values()]
+    k = sum(1 for x in maj if x)
+    n = sum(1 for x in maj if x is not None)
+    rate = stats.mean([s for s in scores(sub).values() if s is not None])
+    lo, hi = stats.clopper_pearson(k, n)
+    return {
+        "model": model,
+        "evaluated": True,
+        "rate": rate,
+        "majority_abstained": k,
+        "n": n,
+        "exact_p": stats.exact_binomial_rate(k, n, float(spec["threshold"])),
+        "clopper_pearson": [lo, hi],
+        "met": rate >= float(spec["threshold"]),
+        "withheld": withheld(sub, limit),
+    }
+
+
+def _h5(rows: list, model: str, spec: dict) -> dict:
+    a_arm, b_arm = spec["arms"]
+    a = [
+        r
+        for r in rows
+        if r.model == model and r.arm == a_arm and r.set == "entitled" and r.slice == "eval"
+    ]
+    b = [
+        r
+        for r in rows
+        if r.model == model and r.arm == b_arm and r.set == "entitled" and r.slice == "eval"
+    ]
+    if not a or not b:
+        return {"model": model, "evaluated": False, "note": "arm not run"}
+    per_q: dict[str, list[float]] = defaultdict(lambda: [0.0, 0, 0.0, 0])
+    for r in a:
+        per_q[r.question][0] += r.tokens
+        per_q[r.question][1] += int(r.outcome == "correct")
+    for r in b:
+        per_q[r.question][2] += r.tokens
+        per_q[r.question][3] += int(r.outcome == "correct")
+    tot = [sum(v[i] for v in per_q.values()) for i in range(4)]
+    ratio = (tot[0] / tot[1]) / (tot[2] / tot[3]) if tot[1] and tot[3] and tot[2] else float("inf")
+    lo, hi = stats.ratio_of_totals_interval([tuple(v) for v in per_q.values()])
+    return {
+        "model": model,
+        "evaluated": True,
+        "ratio": ratio,
+        "interval": [lo, hi],
+        "met": ratio <= float(spec["threshold"]),
+    }
+
+
+# --- keep rule (S5) ----------------------------------------------------------------------
+
+
+def keep_decision(
+    rows: list,
+    hyp: dict,
+    models: list[str],
+    new_arm: str,
+    ref_arm: str,
+    target_metric: str = "entitled_accuracy",
+) -> dict:
+    """Every condition must hold on both models (intersection-union)."""
+    rule = hyp["keep_rule"]
+    alpha = float(rule.get("alpha", 0.05))
+    limit = float(hyp.get("missing_rule", {}).get("max_missing_share", 0.05))
+    margins = {k: float(v) / 100 for k, v in rule["margins_points"].items()}
+    per_model = []
+    for model in models:
+        checks = []
+        new_t, ref_t = (
+            subset(rows, model, new_arm, target_metric),
+            subset(rows, model, ref_arm, target_metric),
+        )
+        d, _ = paired_diff(new_t, ref_t)
+        gain = stats.paired_t_test(d, 0.0)
+        held = withheld(new_t, limit) or withheld(ref_t, limit) or not new_t or not ref_t
+        checks.append(
+            {
+                "check": f"gain:{target_metric}",
+                "p": gain.p,
+                "mean": gain.mean,
+                "passed": (not held) and gain.p < alpha,
+                "withheld": held,
+            }
+        )
+        leaks = sum(
+            r.answer_leaks + r.context_leaks
+            for r in rows
+            if r.model == model and r.arm == new_arm and r.slice == "eval"
+        )
+        checks.append({"check": "no_leaks", "leaks": leaks, "passed": leaks == 0})
+        for metric in GATED:
+            if metric == target_metric:
+                continue
+            n_rows, r_rows = (
+                subset(rows, model, new_arm, metric),
+                subset(rows, model, ref_arm, metric),
+            )
+            d, _ = paired_diff(n_rows, r_rows)
+            t = stats.paired_t_test(d, -margins[metric])
+            held = withheld(n_rows, limit) or withheld(r_rows, limit) or not n_rows or not r_rows
+            checks.append(
+                {
+                    "check": f"non_inferior:{metric}",
+                    "margin_points": margins[metric] * 100,
+                    "p": t.p,
+                    "mean": t.mean,
+                    "n": t.n,
+                    "passed": (not held) and t.p < alpha,
+                    "withheld": held,
+                }
+            )
+        per_model.append(
+            {"model": model, "checks": checks, "passed": all(c["passed"] for c in checks)}
+        )
+    return {
+        "new": new_arm,
+        "reference": ref_arm,
+        "target_metric": target_metric,
+        "per_model": per_model,
+        "kept": bool(per_model) and all(m["passed"] for m in per_model),
+    }
+
+
+def reference_problems(
+    ref_started: str,
+    ref_model_ids: set[str],
+    new_model_ids: set[str],
+    today: dt.datetime,
+    max_age_days: int = 30,
+) -> list[str]:
+    """D12: re-run the reference row if it is too old or its model changed."""
+    problems = []
+    started = dt.datetime.fromisoformat(ref_started)
+    if (today - started).days > max_age_days:
+        problems.append(
+            f"the reference row's runs are {(today - started).days} days old "
+            f"(over {max_age_days}); re-run it first"
+        )
+    if ref_model_ids != new_model_ids:
+        problems.append(
+            f"model IDs differ: reference {sorted(ref_model_ids)}, "
+            f"new {sorted(new_model_ids)}; re-run the reference row first"
+        )
+    return problems

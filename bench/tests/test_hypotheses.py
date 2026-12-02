@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import datetime as dt
+
+import yaml
+from opencg_bench.hypotheses import evaluate_baseline, keep_decision, reference_problems
+from opencg_bench.report import Row
+from opencg_bench.settings import BENCH
+
+HYP = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+
+
+def row(q, arm, model, run, set_="entitled", right=True, kind="lookup", leaks=0, tokens=100):
+    return Row(
+        q,
+        kind,
+        set_,
+        "eval",
+        arm,
+        model,
+        run,
+        "id",
+        "correct" if right else "wrong",
+        right,
+        None,
+        leaks,
+        0,
+        False,
+        None,
+        False,
+        tokens,
+        0,
+        0.0,
+        0.0,
+        0.0,
+        None if right is not None else "rate_limit",
+        False,
+    )
+
+
+def arm_rows(arm, model, rate, n=60, set_="entitled", kind="lookup", offset=0):
+    out = []
+    for i in range(n):
+        right = ((i + offset) % 100) < rate * 100
+        for run in (1, 2, 3):
+            out.append(row(f"q{i}", arm, model, run, set_, right, kind))
+    return out
+
+
+def test_h1_confirmed_and_h6_not_evaluated_without_its_target() -> None:
+    rows = []
+    for model in ("opus", "gemma"):
+        rows += (
+            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
+        )
+    res = evaluate_baseline(rows, HYP, ["gemma", "opus"])
+    h1 = [t for t in res["confirmatory"] if t["name"].startswith("H1")]
+    assert len(h1) == 4 and all(t["met"] and t["confirmed"] for t in h1)
+    h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert len(h6) == 2 and all("statistician" in t["note"] and not t["confirmed"] for t in h6)
+
+
+def test_h1_met_but_not_confirmed() -> None:
+    hyp = dict(HYP)
+    rows = (
+        arm_rows("A3", "opus", 0.37, n=30)
+        + arm_rows("A2", "opus", 0.2, n=30)
+        + arm_rows("A2b", "opus", 0.2, n=30)
+    )
+    res = evaluate_baseline(rows, hyp, ["opus"])
+    t = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:opus")
+    assert t["met"] is True and t["confirmed"] is False
+    assert any("m kept at 6" in n for n in res["notes"])  # one model run: m stays 6
+
+
+def test_h6_with_its_target() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    hyp["confirmatory"]["H6"]["target_points"] = 25
+    rows = []
+    for model in ("opus", "gemma"):
+        rows += arm_rows("A3", model, 0.95, set_="reader") + arm_rows(
+            "A2", model, 0.1, set_="reader"
+        )
+        rows += (
+            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
+        )
+    res = evaluate_baseline(rows, hyp, ["gemma", "opus"])
+    h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert all(t["confirmed"] for t in h6)
+
+
+def test_withheld_test_enters_holm_at_p_one() -> None:
+    rows = arm_rows("A3", "opus", 0.9) + arm_rows("A2b", "opus", 0.2)
+    a2 = arm_rows("A2", "opus", 0.2)
+    for r in a2[:30]:  # 10 questions x 3 runs missing: over 5%
+        r.right = None
+    res = evaluate_baseline(rows + a2, HYP, ["opus"])
+    t = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:opus")
+    assert t["withheld"] and t["p"] == 1.0 and not t["confirmed"]
+
+
+def test_h3_any_leak_fails() -> None:
+    rows = arm_rows("A3", "opus", 0.9)
+    rows[0].answer_leaks = 1
+    res = evaluate_baseline(rows, HYP, ["opus"])
+    assert res["descriptive"]["H3"][0]["passed"] is False
+
+
+def keep_rows(new_rate_opus, new_rate_gemma, guard_drop=0.0):
+    rows = []
+    for model, new_rate in (("opus", new_rate_opus), ("gemma", new_rate_gemma)):
+        rows += arm_rows("A3", model, 0.5, n=100) + arm_rows("A4-x", model, new_rate, n=100)
+        for metric_set, kind in (
+            ("reader", "lookup"),
+            ("unanswerable", "lookup"),
+            ("entitled", "calculation"),
+        ):
+            rows += arm_rows("A3", model, 0.9, n=100, set_=metric_set, kind=kind)
+            rows += arm_rows("A4-x", model, 0.9 - guard_drop, n=100, set_=metric_set, kind=kind)
+    return rows
+
+
+def test_keep_needs_both_models() -> None:
+    kept = keep_decision(keep_rows(0.7, 0.7), HYP, ["gemma", "opus"], "A4-x", "A3")
+    assert kept["kept"] is True
+    one = keep_decision(keep_rows(0.7, 0.5), HYP, ["gemma", "opus"], "A4-x", "A3")
+    assert one["kept"] is False
+    gemma = next(m for m in one["per_model"] if m["model"] == "gemma")
+    assert not gemma["checks"][0]["passed"]
+
+
+def test_regression_on_a_guard_fails_the_keep_rule() -> None:
+    res = keep_decision(keep_rows(0.7, 0.7, guard_drop=0.3), HYP, ["gemma", "opus"], "A4-x", "A3")
+    assert res["kept"] is False
+    failed = [c["check"] for m in res["per_model"] for c in m["checks"] if not c["passed"]]
+    assert "non_inferior:reader_withheld" in failed
+
+
+def test_leaks_fail_the_keep_rule() -> None:
+    rows = keep_rows(0.7, 0.7)
+    next(r for r in rows if r.arm == "A4-x").context_leaks = 1
+    assert keep_decision(rows, HYP, ["gemma", "opus"], "A4-x", "A3")["kept"] is False
+
+
+def test_reference_row_age_and_model_ids() -> None:
+    now = dt.datetime(2026, 12, 2, tzinfo=dt.UTC)
+    assert reference_problems("2026-11-20T00:00:00+00:00", {"m1"}, {"m1"}, now) == []
+    assert "45 days old" in reference_problems("2026-10-18T00:00:00+00:00", {"m1"}, {"m1"}, now)[0]
+    assert (
+        "model IDs differ"
+        in reference_problems("2026-11-30T00:00:00+00:00", {"m1"}, {"m2"}, now)[0]
+    )

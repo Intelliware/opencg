@@ -14,9 +14,9 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 1.3 `scripts/check-bench-workflows.py` and `make check-bench-workflows`: fail when a workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`; pass `make demo-smoke`; tests in `scripts/tests/`; add it as its own step in the `static` job and to `make ci-static`
 - [x] 1.4 Config: `bench/config.yaml` (arms, call limit, concurrency, cost threshold) and `bench/prices.yaml` (source, date, cache-write per TTL, input-length tiers; Opus 5.5, and gemma4:31b at Ollama Cloud's published rates with a subscription footnote); host URLs from the `OPENCG__*__HOST_PORT` settings
 - [x] 1.5 Identities: division-to-account map from `demo/personas.json`; entitled account per question (D5); secrets read once at start, serially, through `kcadm`, kept in memory; tokens from Keycloak's token endpoint by client credentials over `httpx`, cached per account until 30 seconds before expiry, one refresh per account at a time; never logged or stored. Unit tests with `respx`: concurrent workers share one refresh, no secret or token in results or logs, and an internal answer with confidential support
-- [ ] 1.6 Results store and manifest: JSON Lines per conversation with every tool call; git SHA, run start, clean-tree flag, configuration hash (effective `docker compose config`, redacted), corpus and pack state, question-set hash, slice and run type, model settings, response model IDs and digests, scorer version, `hypotheses_commit`; copies of `hypotheses.yaml`, `prices.yaml`, `config.yaml`, `leakterms.py` and `personas.json` with hashes
-- [ ] 1.7 `make bench ARMS=… MODELS=… RUNS=… KINDS=… SLICE=… LIMIT=… RESUME=… RETRY_MISSING=…` and `make bench-report RUN=… [BASELINE=…] [STRICT=1] [REPRODUCE=1]`; `bench/results/` in `.gitignore`
-- [ ] 1.8 Preflight (D2) with unit tests on fixtures: document universe by (source URI, classification, content hash) for corpus and packs; no stray live documents; question-set validation, including one division per question and kind minimums; the OIDC probe with its positive control; the clean-tree check; the cost gate; calibration versus scored run types
+- [x] 1.6 Results store and manifest: JSON Lines per conversation with every tool call; git SHA, run start, clean-tree flag, configuration hash (effective `docker compose config`, redacted), corpus and pack state, question-set hash, slice and run type, model settings, response model IDs and digests, scorer version, `hypotheses_commit`; copies of `hypotheses.yaml`, `prices.yaml`, `config.yaml`, `leakterms.py` and `personas.json` with hashes
+- [x] 1.7 `make bench ARMS=… MODELS=… RUNS=… KINDS=… SLICE=… LIMIT=… RESUME=… RETRY_MISSING=…` and `make bench-report RUN=… [BASELINE=…] [STRICT=1] [REPRODUCE=1]`; `bench/results/` in `.gitignore`
+- [x] 1.8 Preflight (D2) with unit tests on fixtures: document universe by (source URI, classification, content hash) for corpus and packs; no stray live documents; question-set validation, including one division per question and kind minimums; the OIDC probe with its positive control; the clean-tree check; the cost gate; calibration versus scored run types
 
 ## 2. Dataset
 
@@ -42,19 +42,19 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 4.2 Outcomes by precedence; right per set; reader partition; unanswerable sub-reasons
 - [x] 4.3 Leak scorer (D7): context leaks by unentitled classification and by literal terms in any tool result; shown facts; answer leaks literal and lenient; secondary scan; tests for a confidential chunk with no term, a term in a graph description, reformatted figures and off-target chunks
 - [x] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; corpus IDs matched only from `git://opencg-corpus-` sources, pack documents keeping their ranks, and the pack-ranked-first rate, with a test for a pack file whose name equals a corpus ID; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
-- [ ] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
+- [x] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
 - [x] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
 
 ## 5. Statistics and report
 
-- [ ] 5.1 Question-clustered percentile bootstrap for intervals; paired one-sided t-tests with inclusive nulls and the zero-variance rule; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
-- [ ] 5.2 Missing-output rule per gated subset and the Manski bound in the stated direction (D16 S7); tests
-- [ ] 5.3 H1 and H6 with Holm at m = 6 (withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
-- [ ] 5.4 Keep rule on both models, the margin table, the reference row from the ledger, the 30-day and model-ID rule; tests, including gain on one model only and a stale reference row (D12, D16 S5)
-- [ ] 5.5 Pre-registration at run start (resolve from `origin/main`) and offline verification from the run folder; refusal of a publishable re-score with a changed leak matcher, personas file or scorer version; tests with a temporary git repository (D11)
-- [ ] 5.6 Sanity checks with thresholds and `STRICT=1` (D14)
-- [ ] 5.7 `BASELINE=` comparisons filtered to the run's slice, with the comparability check (D15)
-- [ ] 5.8 `scorecard.md` and `scorecard.json`; idempotent ledger entries, none when `REPRODUCE=1`; a test that reproducing fixed results is byte-identical
+- [x] 5.1 Question-clustered percentile bootstrap for intervals; paired one-sided t-tests with inclusive nulls and the zero-variance rule; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
+- [x] 5.2 Missing-output rule per gated subset and the Manski bound in the stated direction (D16 S7); tests
+- [x] 5.3 H1 and H6 with Holm at m = 6 (withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
+- [x] 5.4 Keep rule on both models, the margin table, the reference row from the ledger, the 30-day and model-ID rule; tests, including gain on one model only and a stale reference row (D12, D16 S5)
+- [x] 5.5 Pre-registration at run start (resolve from `origin/main`) and offline verification from the run folder; refusal of a publishable re-score with a changed leak matcher, personas file or scorer version; tests with a temporary git repository (D11)
+- [x] 5.6 Sanity checks with thresholds and `STRICT=1` (D14)
+- [x] 5.7 `BASELINE=` comparisons filtered to the run's slice, with the comparability check (D15)
+- [x] 5.8 `scorecard.md` and `scorecard.json`; idempotent ledger entries, none when `REPRODUCE=1`; a test that reproducing fixed results is byte-identical
 
 ## 6. Corpus authoring (Intelliware/juniper-bay-corpus)
 

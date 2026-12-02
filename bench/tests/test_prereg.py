@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from opencg_bench import SCORER_VERSION
+from opencg_bench.prereg import PreregError, resolve_at_run_start, verify_run
+from opencg_bench.results import RunStore, sha256_file
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def repo_with_origin(tmp_path: Path, when: str = "2026-12-01T00:00:00+00:00") -> Path:
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    git(work, "config", "user.email", "t@example.com")
+    git(work, "config", "user.name", "t")
+    git(work, "checkout", "-q", "-b", "main")
+    (work / "bench").mkdir()
+    (work / "bench" / "hypotheses.yaml").write_text("seed: s\n")
+    git(work, "add", ".")
+    subprocess.run(
+        ["git", "commit", "-qm", "pre-register"],
+        cwd=work,
+        check=True,
+        env={
+            "GIT_AUTHOR_DATE": when,
+            "GIT_COMMITTER_DATE": when,
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+        },
+    )
+    git(work, "push", "-q", "origin", "main")
+    git(work, "checkout", "-q", "-b", "harness")
+    (work / "code.py").write_text("x = 1\n")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "harness")
+    return work
+
+
+RUN = dt.datetime(2026, 12, 3, tzinfo=dt.UTC)
+
+
+def test_resolves_the_commit_on_origin_main(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    pre = resolve_at_run_start(RUN, cwd=work)
+    assert pre.commit == git(work, "rev-parse", "origin/main")
+    assert pre.committed_at.startswith("2026-12-01")
+
+
+def test_refuses_an_edited_working_tree(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    (work / "bench" / "hypotheses.yaml").write_text("seed: changed\n")
+    with pytest.raises(PreregError, match="differs from the hypotheses commit"):
+        resolve_at_run_start(RUN, cwd=work)
+
+
+def test_refuses_a_commit_newer_than_the_run(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    with pytest.raises(PreregError, match="not older than the run"):
+        resolve_at_run_start(dt.datetime(2026, 11, 30, tzinfo=dt.UTC), cwd=work)
+
+
+def test_refuses_when_not_on_main(tmp_path: Path) -> None:
+    origin = tmp_path / "o.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    work = tmp_path / "w"
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    git(work, "config", "user.email", "t@example.com")
+    git(work, "config", "user.name", "t")
+    git(work, "checkout", "-q", "-b", "main")
+    (work / "a").write_text("a\n")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "init")
+    git(work, "push", "-q", "origin", "main")
+    with pytest.raises(PreregError, match="not on origin/main"):
+        resolve_at_run_start(RUN, cwd=work)
+
+
+def test_refuses_when_main_is_not_an_ancestor(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    git(work, "checkout", "-q", "--orphan", "other")
+    git(work, "rm", "-rq", "--cached", ".")
+    (work / "z").write_text("z\n")
+    git(work, "add", "z")
+    git(work, "commit", "-qm", "unrelated")
+    with pytest.raises(PreregError, match="not an ancestor"):
+        resolve_at_run_start(RUN, cwd=work)
+
+
+def _store(tmp_path: Path, work: Path, commit: str, run_sha: str) -> RunStore:
+    store = RunStore("r", tmp_path / "results")
+    hashes = store.copy_inputs({"hypotheses.yaml": work / "bench" / "hypotheses.yaml"})
+    store.write_manifest(
+        {
+            "run_type": "scored",
+            "run_started": RUN.isoformat(),
+            "git_sha": run_sha,
+            "inputs": hashes,
+            "scorer_version": SCORER_VERSION,
+            "prereg": {
+                "commit": commit,
+                "committed_at": "2026-12-01T00:00:00+00:00",
+                "blob_sha256": sha256_file(work / "bench" / "hypotheses.yaml"),
+            },
+        }
+    )
+    return store
+
+
+def test_offline_verification_uses_the_run_folder(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    commit = git(work, "rev-parse", "origin/main")
+    store = _store(tmp_path, work, commit, git(work, "rev-parse", "HEAD"))
+    # a later edit on main (or in the working tree) doesn't affect the run's check
+    (work / "bench" / "hypotheses.yaml").write_text("seed: revised-after-baseline\n")
+    v = verify_run(store, cwd=work)
+    assert v.ok, v.problems
+
+
+def test_offline_verification_after_a_squash_merge(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    commit = git(work, "rev-parse", "origin/main")
+    store = _store(tmp_path, work, commit, "f" * 40)  # the run's commit no longer exists
+    v = verify_run(store, cwd=work)
+    assert v.ok and any("checked at run time" in n for n in v.notes)
+
+
+def test_tampered_copy_is_caught(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    store = _store(
+        tmp_path, work, git(work, "rev-parse", "origin/main"), git(work, "rev-parse", "HEAD")
+    )
+    (store.inputs / "hypotheses.yaml").write_text("seed: tampered\n")
+    v = verify_run(store, cwd=work)
+    assert any("doesn't match the manifest" in p for p in v.problems)
+
+
+def test_publishable_rescore_refuses_a_changed_leak_matcher(tmp_path: Path, monkeypatch) -> None:
+    from opencg_bench import prereg, results
+
+    work = repo_with_origin(tmp_path)
+    store = _store(
+        tmp_path, work, git(work, "rev-parse", "origin/main"), git(work, "rev-parse", "HEAD")
+    )
+    old = tmp_path / "leakterms_old.py"
+    old.write_text("# old matcher\n")
+    store.copy_inputs({"leakterms.py": old})
+    current = tmp_path / "leakterms_now.py"
+    current.write_text("# changed matcher\n")
+    monkeypatch.setitem(results.INPUT_FILES, "leakterms.py", current)
+    monkeypatch.setattr(prereg, "INPUT_FILES", results.INPUT_FILES)
+    man = store.manifest()
+    man["inputs"]["leakterms.py"] = sha256_file(store.inputs / "leakterms.py")
+    store.manifest_path.write_text(json.dumps(man))
+    v = verify_run(store, cwd=work, publishable=True)
+    assert any("leakterms.py has changed" in p for p in v.problems)

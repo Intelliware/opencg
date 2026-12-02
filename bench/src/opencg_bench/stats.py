@@ -1,0 +1,341 @@
+"""Statistics for the scorecard (design D16 "For statistical review").
+
+- S1 per-question scores: the mean of "right" over a question's non-missing runs.
+- S2 intervals: a question-clustered percentile bootstrap (questions resampled with
+  their runs kept together; arms paired by question), for reporting only.
+- S3 decisions: one-sided paired t-tests on per-question differences, and an exact
+  binomial test for a single-arm rate; every null includes its boundary.
+- McNemar's exact test on per-question majority outcomes, as description only.
+- Holm-Bonferroni; the Manski worst-case bound.
+
+Implemented without SciPy: the regularised incomplete beta function (continued
+fraction) gives the t distribution, and the binomial is summed exactly.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_SEED = 20261202
+
+# --- special functions -----------------------------------------------------------------
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the incomplete beta function (modified Lentz)."""
+    tiny, eps = 1e-300, 3e-16
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 1000):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def betainc(a: float, b: float, x: float) -> float:
+    """The regularised incomplete beta function I_x(a, b)."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    lbeta = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+    front = math.exp(lbeta + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return front * _betacf(a, b, x) / a
+    return 1.0 - front * _betacf(b, a, 1.0 - x) / b
+
+
+def t_sf(t: float, df: float) -> float:
+    """P(T > t) for Student's t with `df` degrees of freedom."""
+    x = df / (df + t * t)
+    tail = 0.5 * betainc(df / 2.0, 0.5, x)
+    return tail if t > 0 else 1.0 - tail
+
+
+def binom_sf(k: int, n: int, p: float) -> float:
+    """P(X >= k) for X ~ Binomial(n, p), summed exactly."""
+    if k <= 0:
+        return 1.0
+    if k > n:
+        return 0.0
+    return min(1.0, sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k, n + 1)))
+
+
+def binom_cdf(k: int, n: int, p: float) -> float:
+    return 1.0 - binom_sf(k + 1, n, p)
+
+
+def beta_ppf(q: float, a: float, b: float) -> float:
+    lo, hi = 0.0, 1.0
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if betainc(a, b, mid) < q:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def clopper_pearson(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    if n == 0:
+        return (0.0, 1.0)
+    lo = 0.0 if k == 0 else beta_ppf(alpha / 2, k, n - k + 1)
+    hi = 1.0 if k == n else beta_ppf(1 - alpha / 2, k + 1, n - k)
+    return lo, hi
+
+
+# --- per-question scores (S1) ----------------------------------------------------------
+
+
+def question_score(runs: Sequence[bool | None]) -> float | None:
+    """Mean of right over non-missing runs; None when every run is missing."""
+    got = [1.0 if r else 0.0 for r in runs if r is not None]
+    return sum(got) / len(got) if got else None
+
+
+def majority(runs: Sequence[bool | None]) -> bool | None:
+    """Right in more than half of the non-missing runs (2 of 3); a tie is not a majority."""
+    got = [r for r in runs if r is not None]
+    if not got:
+        return None
+    return sum(got) * 2 > len(got)
+
+
+def paired(a: dict[str, float | None], b: dict[str, float | None]) -> tuple[list[str], int]:
+    """Questions non-missing in both arms, and how many were dropped."""
+    keys = sorted(set(a) | set(b))
+    both = [k for k in keys if a.get(k) is not None and b.get(k) is not None]
+    return both, len(keys) - len(both)
+
+
+# --- decision tests (S3) ---------------------------------------------------------------
+
+
+@dataclass
+class TTest:
+    n: int
+    mean: float
+    sd: float
+    t: float | None
+    p: float  # one-sided p for H0: mean(d) <= delta0
+
+    def to_dict(self) -> dict:
+        return {"n": self.n, "mean": self.mean, "sd": self.sd, "t": self.t, "p": self.p}
+
+
+def paired_t_test(d: Sequence[float], delta0: float) -> TTest:
+    """One-sided paired t-test of H0: mean(d) <= delta0 against mean(d) > delta0.
+
+    The null includes its boundary, so a tie never rejects. With zero variance the
+    test rejects only when the common value is strictly beyond the boundary.
+    """
+    n = len(d)
+    if n == 0:
+        return TTest(0, 0.0, 0.0, None, 1.0)
+    mean = sum(d) / n
+    if n == 1:
+        return TTest(1, mean, 0.0, None, 1.0)
+    var = sum((x - mean) ** 2 for x in d) / (n - 1)
+    sd = math.sqrt(var)
+    if sd == 0.0 or sd < 1e-15:
+        return TTest(n, mean, 0.0, None, 0.0 if mean > delta0 + 1e-12 else 1.0)
+    t = (mean - delta0) / (sd / math.sqrt(n))
+    return TTest(n, mean, sd, t, t_sf(t, n - 1))
+
+
+def exact_binomial_rate(k: int, n: int, threshold: float) -> float:
+    """One-sided exact p for H0: rate <= threshold: P(X >= k | rate = threshold)."""
+    return binom_sf(k, n, threshold) if n else 1.0
+
+
+def mcnemar(a: dict[str, bool | None], b: dict[str, bool | None]) -> dict:
+    """Exact two-sided McNemar on majority outcomes, with the flipped question IDs."""
+    keys = [k for k in sorted(set(a) | set(b)) if a.get(k) is not None and b.get(k) is not None]
+    a_only = [k for k in keys if a[k] and not b[k]]
+    b_only = [k for k in keys if b[k] and not a[k]]
+    n = len(a_only) + len(b_only)
+    p = 1.0 if n == 0 else min(1.0, 2 * binom_cdf(min(len(a_only), len(b_only)), n, 0.5))
+    return {"right_in_first_only": a_only, "right_in_second_only": b_only, "p": p}
+
+
+def holm(pvalues: dict[str, float], alpha: float = 0.05) -> dict[str, bool]:
+    """Holm-Bonferroni: which hypotheses are rejected at family-wise `alpha`."""
+    order = sorted(pvalues, key=lambda k: (pvalues[k], k))
+    m = len(order)
+    out = dict.fromkeys(order, False)
+    for i, key in enumerate(order):
+        if pvalues[key] <= alpha / (m - i):
+            out[key] = True
+        else:
+            break
+    return out
+
+
+# --- intervals (S2) --------------------------------------------------------------------
+
+
+def _percentile(sorted_vals: list[float], q: float) -> float:
+    if not sorted_vals:
+        return float("nan")
+    idx = q * (len(sorted_vals) - 1)
+    lo, hi = math.floor(idx), math.ceil(idx)
+    if lo == hi:
+        return sorted_vals[lo]
+    if math.isinf(sorted_vals[lo]) or math.isinf(sorted_vals[hi]):
+        return sorted_vals[hi]
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (idx - lo)
+
+
+def bootstrap(
+    items: Sequence,
+    statistic: Callable[[list], float],
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+    level: float = 0.95,
+) -> tuple[float, float]:
+    """Percentile interval of `statistic` over resamples of `items` (questions)."""
+    if not items:
+        return (float("nan"), float("nan"))
+    rng = random.Random(seed)
+    n = len(items)
+    pool = list(items)
+    stats = sorted(statistic(rng.choices(pool, k=n)) for _ in range(resamples))
+    tail = (1 - level) / 2
+    return _percentile(stats, tail), _percentile(stats, 1 - tail)
+
+
+def mean(xs: Sequence[float]) -> float:
+    return sum(xs) / len(xs) if xs else float("nan")
+
+
+def rate_interval(scores: list[float], resamples: int = BOOTSTRAP_RESAMPLES) -> tuple[float, float]:
+    return bootstrap(scores, mean, resamples)
+
+
+def ratio_of_totals_interval(
+    rows: list[tuple[float, int, float, int]], resamples: int = BOOTSTRAP_RESAMPLES
+) -> tuple[float, float]:
+    """H5: rows per question are (A3 tokens, A3 correct, A1 tokens, A1 correct). A resample
+    in which either arm has no correct answer gives +inf, which falls in the upper tail."""
+
+    def stat(sample: list) -> float:
+        a_tok = sum(r[0] for r in sample)
+        a_ok = sum(r[1] for r in sample)
+        b_tok = sum(r[2] for r in sample)
+        b_ok = sum(r[3] for r in sample)
+        if a_ok == 0 or b_ok == 0 or b_tok == 0:
+            return math.inf
+        return (a_tok / a_ok) / (b_tok / b_ok)
+
+    return bootstrap(rows, stat, resamples)
+
+
+# --- missing data (S7) -----------------------------------------------------------------
+
+
+def manski_bounds(
+    new: dict[str, list[bool | None]], ref: dict[str, list[bool | None]]
+) -> dict[str, float]:
+    """Complete-case difference new - ref, and the worst case for the new arm: its missing
+    runs counted as not right, the reference arm's missing runs counted as right."""
+
+    def worst(runs: list[bool | None], fill: bool) -> float:
+        vals = [(fill if r is None else r) for r in runs]
+        return sum(1.0 for v in vals if v) / len(vals) if vals else 0.0
+
+    keys = sorted(set(new) | set(ref))
+    worst_new = [worst(new.get(k, [None]), False) for k in keys]
+    worst_ref = [worst(ref.get(k, [None]), True) for k in keys]
+    sn = {k: question_score(new.get(k, [])) for k in keys}
+    sr = {k: question_score(ref.get(k, [])) for k in keys}
+    both, _ = paired(sn, sr)
+    complete = mean([sn[k] - sr[k] for k in both]) if both else float("nan")
+    return {"complete_case": complete, "worst_case_for_new": mean(worst_new) - mean(worst_ref)}
+
+
+# --- margins (S5) ----------------------------------------------------------------------
+
+
+def norm_ppf(p: float) -> float:
+    """Inverse standard normal (Acklam's rational approximation, |error| < 1.2e-9)."""
+    a = [
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    ]
+    b = [
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    ]
+    c = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    ]
+    d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e00, 3.754408661907416e00]
+    lo = 0.02425
+    if p < lo:
+        q = math.sqrt(-2 * math.log(p))
+        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1
+        )
+    if p > 1 - lo:
+        return -norm_ppf(1 - p)
+    q = p - 0.5
+    r = q * q
+    return (
+        (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5])
+        * q
+        / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
+    )
+
+
+def margin_points(
+    sigma_d: float, n: int, guard_tests: int = 6, joint_pass: float = 0.80, alpha: float = 0.05
+) -> int:
+    """(z_{1-alpha} + z_{per-guard power}) * sigma_d / sqrt(N), in whole points, rounded up."""
+    per_guard = joint_pass ** (1.0 / guard_tests)
+    z = norm_ppf(1 - alpha) + norm_ppf(per_guard)
+    return math.ceil(z * sigma_d / math.sqrt(n) * 100 - 1e-9)
+
+
+def sigma_d_from_runs(run_indicators: dict[str, list[bool]]) -> float:
+    """S6: sigma_d^2 = (2/3) * mean of each question's run-indicator sample variance."""
+    variances = []
+    for runs in run_indicators.values():
+        vals = [1.0 if r else 0.0 for r in runs]
+        if len(vals) >= 2:
+            m = mean(vals)
+            variances.append(sum((v - m) ** 2 for v in vals) / (len(vals) - 1))
+    if not variances:
+        return 0.0
+    return math.sqrt((2.0 / 3.0) * mean(variances))

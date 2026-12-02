@@ -1,0 +1,373 @@
+"""Running the benchmark: plan, preflight, pre-registration, conversations (D2-D5, D9-D11).
+
+The stack and the model clients are injected, so the whole run can be exercised
+offline with fakes; `cli.py` wires the live ones.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime as dt
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from opencg_bench import SCORER_VERSION
+from opencg_bench.agent import SHARED_INSTRUCTION, Tools, run_conversation
+from opencg_bench.arms import (
+    DenseSearch,
+    a2b_classes,
+    base_arm,
+    build_a1_context,
+    dense_tools,
+    identity_division,
+    mcp_tools,
+    question_divisions,
+)
+from opencg_bench.dataset import Dataset, evaluations, slice_of
+from opencg_bench.preflight import PreflightError, ProbeResult, run_checks, run_type
+from opencg_bench.prereg import Prereg, PreregError, resolve_at_run_start
+from opencg_bench.prices import CostGateError, check_cost_gate, estimate
+from opencg_bench.providers import ModelClient
+from opencg_bench.results import Key, RunStore
+from opencg_bench.settings import DEMO, load_yaml
+
+KINDS_ALL = ("lookup", "calculation", "unanswerable", "supersession", "synonym", "multi_hop")
+
+
+class RunError(RuntimeError):
+    pass
+
+
+class Stack(Protocol):
+    async def universe(self) -> set[tuple[str, str, str]]: ...
+
+    async def probe(self, division_account: str, question: str) -> ProbeResult: ...
+
+    def dense(self, allowed_classes: list[str] | None) -> DenseSearch: ...
+
+    def mcp(self, identity: str) -> contextlib.AbstractAsyncContextManager: ...
+
+    async def candidates(self, correlation_id: str) -> list[str]: ...
+
+    async def embedding_digest(self) -> str: ...
+
+    def configuration_hash(self, embedding_digest: str) -> str: ...
+
+    def dirty(self) -> list[str]: ...
+
+
+@dataclass
+class Options:
+    arms: list[str]
+    models: list[str]
+    runs: int = 3
+    kinds: list[str] = field(default_factory=lambda: list(KINDS_ALL))
+    slice: str = "all"
+    limit: int | None = None
+    resume: str | None = None
+    retry_missing: bool = False
+    unpinned_ok: bool = False
+    confirmed: bool = False
+    max_usd: float | None = None
+
+
+@dataclass
+class CorpusRef:
+    root: Path
+    label: str
+    sha256: str | None
+    pinned: bool
+
+
+def resolve_corpus(spec: str | None, corpus_dir: str | None) -> CorpusRef:
+    """A pinned release already downloaded and verified by `make demo-seed CORPUS=...`, or a
+    local checkout (CORPUS_DIR), which is never pinned."""
+    if corpus_dir:
+        return CorpusRef(Path(corpus_dir).expanduser().resolve(), "local", None, False)
+    manifest = json.loads((DEMO / "corpora.json").read_text())
+    name, _, version = (spec or "juniper-bay").partition("@")
+    if name not in manifest:
+        raise RunError(f"unknown corpus {name}")
+    version = version or manifest[name]["latest"]
+    pinned = manifest[name]["versions"].get(version)
+    if pinned is None:
+        raise RunError(f"{name}@{version} is not pinned in demo/corpora.json")
+    root = DEMO / ".corpus" / f"{name}-{version}"
+    marker = root / ".verified-sha256"
+    if not marker.is_file() or marker.read_text().strip() != pinned["sha256"]:
+        raise RunError(
+            f"{name}@{version} isn't downloaded and verified in demo/.corpus; run "
+            f"`make demo-seed CORPUS={name}@{version}` first"
+        )
+    return CorpusRef(root, f"{name}@{version}", pinned["sha256"], True)
+
+
+def instruction_sha256() -> str:
+    return hashlib.sha256(SHARED_INSTRUCTION.encode()).hexdigest()
+
+
+def plan(ds: Dataset, accounts: dict[str, str], opts: Options, seed: str) -> list[Key]:
+    """Conversation keys: one per (question, identity) per arm, model and run; A0 is asked
+    once per question (identity "-")."""
+    chosen: list[str] = []
+    per_kind: dict[str, int] = {}
+    for q in sorted(ds.questions, key=lambda q: q.id):
+        if q.kind not in opts.kinds:
+            continue
+        if opts.slice != "all" and slice_of(q.id, seed) != opts.slice:
+            continue
+        if opts.limit is not None and per_kind.get(q.kind, 0) >= opts.limit:
+            continue
+        per_kind[q.kind] = per_kind.get(q.kind, 0) + 1
+        chosen.append(q.id)
+    keep = set(chosen)
+    pairs = sorted(
+        {(e.question, e.identity) for e in evaluations(ds, accounts) if e.question in keep}
+    )
+    keys: list[Key] = []
+    for model in opts.models:
+        for arm in opts.arms:
+            for run in range(1, opts.runs + 1):
+                if base_arm(arm) == "A0":
+                    keys += [Key(q, "-", arm, model, run) for q in chosen]
+                else:
+                    keys += [Key(q, ident, arm, model, run) for q, ident in pairs]
+    return keys
+
+
+@dataclass
+class Runner:
+    ds: Dataset
+    corpus: CorpusRef
+    accounts: dict[str, str]
+    cfg: dict
+    prices: dict
+    stack: Stack
+    models: dict[str, ModelClient]  # model key -> client
+    model_ids: dict[str, str]  # model key -> model ID for pricing
+    windows: dict[str, int]  # model key -> context window for A1
+    store: RunStore
+    tokens: object  # identities.TokenCache
+    now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
+    resolve_prereg: Callable[[dt.datetime], Prereg] = resolve_at_run_start
+
+    async def _conversation(self, key: Key, attempt: int) -> dict:
+        q = next(x for x in self.ds.questions if x.id == key.question)
+        client = self.models[key.model]
+        arm = base_arm(key.arm)
+        division = identity_division(key.identity, self.accounts)
+        system = [SHARED_INSTRUCTION]
+        tools: Tools | None = None
+        a1_record = None
+        final_mode = str(self.cfg.get("retrieval_final_answer", "tool"))
+        started = self.now().isoformat()
+
+        async def converse() -> dict:
+            res = await run_conversation(
+                client,
+                system_blocks=system,
+                question=q.question,
+                tools=tools,
+                call_limit=int(self.cfg["call_limit"]),
+                final_mode=final_mode,
+            )
+            return res.to_dict()
+
+        try:
+            if arm == "A1":
+                ctx = build_a1_context(
+                    self.ds,
+                    q,
+                    division,
+                    self.windows[key.model],
+                    int(self.cfg.get("a1_reserve_tokens", 16000)),
+                )
+                system = [SHARED_INSTRUCTION, ctx.text]
+                a1_record = ctx.record()
+                body = await converse()
+            elif arm in ("A2", "A2b"):
+                search = self.stack.dense(a2b_classes(division) if arm == "A2b" else None)
+                tools = dense_tools(search)
+                body = await converse()
+            elif arm == "A3":
+                async with self.stack.mcp(key.identity) as session:
+                    listed = await session.list_tools()
+                    tools = mcp_tools(listed, session.call_tool, self.stack.candidates)
+                    body = await converse()
+            else:
+                body = await converse()
+        except Exception as exc:  # the stack failed, not the model: transient, retry once
+            body = {
+                "outcome": "missing",
+                "missing_reason": "connection_error",
+                "answer": None,
+                "tool_calls": [],
+                "usage": {},
+                "model_ids": [],
+                "turns": 0,
+                "latency_s": 0.0,
+                "error": type(exc).__name__,
+            }
+        return {
+            "question": key.question,
+            "identity": key.identity,
+            "arm": key.arm,
+            "model": key.model,
+            "run": key.run,
+            "attempt": attempt,
+            "started": started,
+            "a1": a1_record,
+            **body,
+        }
+
+    async def execute(self, keys: list[Key], retry_missing: bool) -> int:
+        done = self.store.latest()
+        todo = self.store.todo(keys, retry_missing)
+
+        def order(k: Key):
+            q = next(x for x in self.ds.questions if x.id == k.question)
+            return (
+                k.model,
+                k.arm,
+                k.run,
+                tuple(question_divisions(self.ds, q)),
+                k.identity,
+                k.question,
+            )
+
+        todo.sort(key=order)  # A1: grouped by division and identity for prompt caching
+        sem = asyncio.Semaphore(int(self.cfg.get("concurrency", 8)))
+
+        async def one(k: Key) -> None:
+            async with sem:
+                attempt = int(done[k].get("attempt", 1)) + 1 if k in done else 1
+                self.store.append(await self._conversation(k, attempt))
+
+        await asyncio.gather(*(one(k) for k in todo))
+        return len(todo)
+
+
+def probe_question(ds: Dataset) -> tuple[str, str]:
+    """The fixed access-control probe: the first answerable question with a confidential
+    answering document, and that document's division."""
+    for q in sorted(ds.questions, key=lambda q: q.id):
+        if q.answerable and q.answer_doc in ds.docs and ds.docs[q.answer_doc].confidential:
+            return q.question, ds.docs[q.answer_doc].division
+    raise RunError("no question with a confidential answering document for the probe")
+
+
+async def start(
+    runner: Runner,
+    opts: Options,
+    seed: str,
+    hypotheses_path: Path | None = None,
+    input_files: dict[str, Path] | None = None,
+) -> dict:
+    """Plan, gate, preflight, pre-register, write the manifest. Returns the manifest."""
+    keys = plan(runner.ds, runner.accounts, opts, seed)
+    counts: dict[tuple[str, str], int] = {}
+    pending = runner.store.todo(keys, opts.retry_missing) if opts.resume else keys
+    for k in pending:
+        counts[(k.model, base_arm(k.arm))] = counts.get((k.model, base_arm(k.arm)), 0) + 1
+    est = estimate(
+        counts,
+        runner.cfg["planning"],
+        runner.prices,
+        runner.model_ids,
+        int(runner.cfg.get("concurrency", 8)),
+    )
+    max_usd = opts.max_usd if opts.max_usd is not None else float(runner.cfg.get("max_usd", 50))
+    check_cost_gate(est, max_usd, opts.confirmed)
+
+    kind = run_type(opts.slice)
+    started = runner.now()
+    prereg = None
+    minimums: dict | None = {}  # calibration runs while the corpus is still being written
+    if kind == "scored":
+        prereg = runner.resolve_prereg(started)
+        hyp = load_yaml(hypotheses_path) if hypotheses_path and hypotheses_path.is_file() else {}
+        if str(hyp.get("seed")) != str(seed):
+            raise PreregError("bench/hypotheses.yaml's seed differs from config split_seed")
+        minimums = hyp.get("kind_minimums")  # pre-registered; None means the dataset defaults
+
+    q_text, q_div = probe_question(runner.ds)
+    probe = await runner.stack.probe(runner.accounts[q_div], q_text)
+    pf = run_checks(
+        ds=runner.ds,
+        live=await runner.stack.universe(),
+        probe=probe,
+        probe_division=q_div,
+        dirty=runner.stack.dirty(),
+        unpinned_ok=opts.unpinned_ok,
+        corpus_pinned=runner.corpus.pinned,
+        minimums=minimums,
+    )
+    digest = await runner.stack.embedding_digest()
+    runner.store.create()
+    inputs = runner.store.copy_inputs(input_files)
+    from opencg_bench.manifest import head_sha
+    from opencg_bench.report import split_hash
+
+    eval_ids = sorted(q.id for q in runner.ds.questions if slice_of(q.id, seed) == "eval")
+    manifest = {
+        "run_id": runner.store.run_id,
+        "run_started": started.isoformat(),
+        "git_sha": head_sha(),
+        "run_type": kind,
+        "publishable": pf.publishable and kind == "scored" and opts.runs >= 3,
+        "waived": pf.waived,
+        "slice": opts.slice,
+        "arms": opts.arms,
+        "models": opts.models,
+        "runs": opts.runs,
+        "kinds": opts.kinds,
+        "limit": opts.limit,
+        "model_ids": runner.model_ids,
+        "model_settings": {k: c.settings() for k, c in sorted(runner.models.items())},
+        "corpus": runner.corpus.label,
+        "corpus_sha256": runner.corpus.sha256,
+        "corpus_root": str(runner.corpus.root),
+        "pack_state": pf.pack_state,
+        "configuration_hash": runner.stack.configuration_hash(digest),
+        "embedding_digest": digest,
+        "question_set_hash": runner.ds.question_set_hash(),
+        "seed": seed,
+        "split_hash": split_hash(seed, eval_ids),
+        "instruction_sha256": instruction_sha256(),
+        "scorer_version": SCORER_VERSION,
+        "prereg": prereg.__dict__ if prereg else None,
+        "inputs": inputs,
+        "estimate": {
+            "conversations": est.conversations,
+            "usd": round(est.usd, 2),
+            "hours": round(est.hours, 2),
+        },
+        "windows": runner.windows,
+    }
+    if opts.resume and runner.store.manifest_path.is_file():
+        previous = runner.store.manifest()
+        for k in ("run_started", "git_sha", "prereg", "seed", "split_hash"):
+            manifest[k] = previous.get(k, manifest[k])
+        manifest["resumed_at"] = started.isoformat()
+    runner.store.write_manifest(manifest)
+    return manifest
+
+
+__all__ = [
+    "CorpusRef",
+    "CostGateError",
+    "Options",
+    "PreflightError",
+    "PreregError",
+    "RunError",
+    "Runner",
+    "Stack",
+    "plan",
+    "resolve_corpus",
+    "start",
+]
