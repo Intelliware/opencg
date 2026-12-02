@@ -962,11 +962,20 @@ def build(
                 "a keep decision needs a scored run on evaluation questions, "
                 "the pre-registration and a BASELINE"
             )
+        if keep_target not in GATED:
+            raise ReportError(f"KEEP_TARGET must be one of {', '.join(GATED)}")
+        not_publishable = [m["run_id"] for m in [man, *base_manifests] if not m.get("publishable")]
+        if not_publishable:
+            raise ReportError(
+                "a keep decision needs publishable runs; not publishable: "
+                + ", ".join(not_publishable)
+            )
         current = current_reference(ledger)
-        named = f"{base_manifests[0]['run_id']}:A3"
-        if current and current != named and not current.startswith(base_manifests[0]["run_id"]):
+        if not current:
+            raise ReportError("the ledger has no reference row yet (the baseline sets it)")
+        ref_run, _, ref_arm = current.partition(":")
+        if ref_run != base_manifests[0]["run_id"]:  # the exact run ID, never a prefix
             raise ReportError(f"BASELINE isn't the ledger's current reference row {current}")
-        ref_arm = current.split(":", 1)[1] if current else "A3"
         now = dt_parse(today) if today else _utcnow()
         new_ids = {m for ids in card["header"]["response_model_ids"].values() for m in ids}
         problems = reference_problems(
@@ -980,13 +989,16 @@ def build(
             raise ReportError("; ".join(problems))
         if gaps:
             raise ReportError("a keep decision needs the full plan: " + "; ".join(gaps))
-        card["keep"] = keep_decision(rows, hyp, models, keep_arm, ref_arm, keep_target)
+        card["keep"] = keep_decision(
+            rows, hyp, all_models or models, keep_arm, ref_arm, keep_target
+        )
         decision = "kept" if card["keep"]["kept"] else "not kept"
         if card["keep"]["kept"]:
             reference = f"{man['run_id']}:{keep_arm}"
     elif (
         scored_eval
         and not gaps
+        and man.get("publishable")
         and not base_manifests
         and "A3" in run_arms
         and not current_reference(ledger)
