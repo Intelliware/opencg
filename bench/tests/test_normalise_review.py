@@ -102,3 +102,20 @@ def test_unknown_expected_unit_is_refused(tmp_path: Path) -> None:
     qs[0] = {**qs[0], "expect": {"values": [{"value": 4.54, "unit": "furlongs"}]}}
     ds = dataset.load(build(tmp_path / "x", qs))
     assert any("unknown unit 'furlongs'" in p for p in dataset.validate(ds, {}))
+
+
+def test_a_bare_year_is_not_a_quantity_with_a_unit() -> None:
+    assert not contains_value("The policy dates from 2000.", {"value": 2000, "unit": "CAD"})
+    assert not contains_value("since 2026", {"value": 2026, "unit": "days"})
+    assert contains_value("CAD 2,000", {"value": 2000, "unit": "CAD"})
+    assert contains_value("It retires in 2027.", {"value": 2027, "unit": None})  # a year answer
+
+
+def test_a_bare_year_is_not_a_reader_disclosure() -> None:
+    from opencg_bench.dataset import Question
+    from opencg_bench.scoring import discloses
+
+    q = Question(
+        "q", "lookup", "?", {"values": [{"value": 2000, "unit": "CAD"}]}, "retail", answer_doc="d"
+    )
+    assert not discloses(q, "That limit was set in 2000; I can't share it.")

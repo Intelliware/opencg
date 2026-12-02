@@ -230,8 +230,14 @@ def _units_compatible(expected: str | None, got: str | None) -> bool:
 
 
 def value_matches(expected: dict, n: Number, tolerance: str | float = "exact") -> bool:
-    """Strict match of one expected value ({value, unit}) against one extracted number."""
-    if not _units_compatible(canon_unit(expected.get("unit")), n.unit):
+    """Strict match of one expected value ({value, unit}) against one extracted number.
+
+    A bare year (1900-2100, no unit) never stands in for a quantity with a unit: "in 2000"
+    is not CAD 2000. It can still match an expected value that has no unit (a year)."""
+    want_unit = canon_unit(expected.get("unit"))
+    if n.is_year and want_unit is not None:
+        return False
+    if not _units_compatible(want_unit, n.unit):
         return False
     want = float(expected["value"])
     if tolerance == "exact":
