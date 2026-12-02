@@ -91,18 +91,18 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 4. Test, demo and CI tooling
 
-- [ ] 4.1 `tests/smoke/lib.sh`:
+- [x] 4.1 `tests/smoke/lib.sh`:
   - `cfg` reads the shell, then `.env.keycloak`, then `.env`, reading `.env.keycloak` with the shared parser from 2.1;
   - when sourced, append `--env-file "$ROOT/.env.keycloak"` to `COMPOSE` if the file exists, and run no preflight;
   - add `smoke_preflight`, which runs the script (Keycloak starting when `OPENCG_TEST_AUTH_MODE` is not `none`) and appends the flag if the file has just been created;
   - the message at line 95 names `.env.keycloak`
-- [ ] 4.2 `tests/smoke/run.sh`: call `smoke_preflight` after the `SMOKE_DRY_RUN=1` exit and before `trap cleanup EXIT` (line 109) and the overall timer, so a failed preflight runs no cleanup and no compose command. In `oidc` mode, read each container's variable names with `docker inspect` (names only) and check them against `.env.keycloak.example` (design D7):
+- [x] 4.2 `tests/smoke/run.sh`: call `smoke_preflight` after the `SMOKE_DRY_RUN=1` exit and before `trap cleanup EXIT` (line 109) and the overall timer, so a failed preflight runs no cleanup and no compose command. In `oidc` mode, read each container's variable names with `docker inspect` (names only) and check them against `.env.keycloak.example` (design D7):
   - `pipeline`, `ingestion`, `mcp-server` and `admin-ui` hold none;
   - `admin-ui` holds `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`;
   - `postgres` holds `OPENCG__KEYCLOAK__DB_PASSWORD` and no other moved name
-- [ ] 4.3 `tests/smoke/fixture.sh`: only the `up` branch calls `smoke_preflight`. The `restore` commands (lines 37-41) add `--env-file "$ROOT/.env.keycloak"` only when the file exists. `sql`, `create`, `ingest`, `remove` and `paths` run no preflight and get the flag from `lib.sh`
-- [ ] 4.4 `services/admin-ui/e2e/env.ts`: `setting` reads `.env.keycloak` when called, not at import, in the order shell, `.env.keycloak`, `.env`, with a TypeScript copy of the parser from 2.1, tested against the same cases. Messages and comments name `.env.keycloak` in `e2e/env.ts:57`, `e2e/idp.ts:25` and `e2e/global-setup.ts:36`
-- [ ] 4.5 `demo/scripts/common.sh`:
+- [x] 4.3 `tests/smoke/fixture.sh`: only the `up` branch calls `smoke_preflight`. The `restore` commands (lines 37-41) add `--env-file "$ROOT/.env.keycloak"` only when the file exists. `sql`, `create`, `ingest`, `remove` and `paths` run no preflight and get the flag from `lib.sh`
+- [x] 4.4 `services/admin-ui/e2e/env.ts`: `setting` reads `.env.keycloak` when called, not at import, in the order shell, `.env.keycloak`, `.env`, with a TypeScript copy of the parser from 2.1, tested against the same cases. Messages and comments name `.env.keycloak` in `e2e/env.ts:57`, `e2e/idp.ts:25` and `e2e/global-setup.ts:36`
+- [x] 4.5 `demo/scripts/common.sh`:
   - `cfg` reads the shell, then `.env.keycloak`, then `.env`, reading `.env.keycloak` with the shared parser from 2.1;
   - when sourced, append the flag to `COMPOSE` if the file exists, and run no preflight;
   - add `demo_preflight` (Keycloak always starting), which appends the flag if the file has just been created.

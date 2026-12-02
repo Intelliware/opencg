@@ -43,4 +43,3 @@ def test_missing_variable_names_its_example_file(missing: str, example: str) -> 
     p = run(env)
     assert p.returncode == 1
     assert f"{missing} must be set (see {example}" in p.stderr
-

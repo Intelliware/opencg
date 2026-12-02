@@ -1,8 +1,11 @@
 // Settings for the e2e suite, resolved the same way as tests/smoke/lib.sh:
-// environment first, then the repo's .env, then the compose default.
+// environment first, then the repo's .env.keycloak (the bundled Keycloak's
+// secrets), then .env, then the compose default.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { readEnvFile } from "./dotenv";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, "../../..");
@@ -26,8 +29,14 @@ function dotenv(): Record<string, string> {
 
 const fromFile = dotenv();
 
+/**
+ * `.env.keycloak` is read on every call, not at import: on a fresh clone global
+ * setup imports this module before `fixture("up")` creates the file.
+ */
 export function setting(key: string, fallback = ""): string {
-  return process.env[key] || fromFile[key] || fallback;
+  return (
+    process.env[key] || readEnvFile(path.join(REPO_ROOT, ".env.keycloak"))[key] || fromFile[key] || fallback
+  );
 }
 
 export const ADMIN_URL =
@@ -54,7 +63,7 @@ export const OIDC_ISSUER = `${setting(
   `http://localhost:${setting("OPENCG__KEYCLOAK__HOST_PORT", "8380")}`,
 ).replace(/\/+$/, "")}/realms/opencg`;
 
-/** Dev users imported into the bundled realm (.env.example, dev-only values). */
+/** Dev users imported into the bundled realm (.env.keycloak, dev-only values in .env.keycloak.example). */
 export const USERS = {
   alice: { username: "alice", password: () => setting("OPENCG__IDP__ALICE_PASSWORD") },
   bob: { username: "bob", password: () => setting("OPENCG__IDP__BOB_PASSWORD") },

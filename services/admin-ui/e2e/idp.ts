@@ -22,7 +22,7 @@ export class ServiceToken {
   async get(): Promise<string> {
     if (this.token && Date.now() < this.expiresAt - 60_000) return this.token;
     const secret = SERVICE_CLIENT.secret();
-    if (!secret) throw new Error("OPENCG__SMOKE__CLIENT_SECRET is not set (environment or .env)");
+    if (!secret) throw new Error("OPENCG__SMOKE__CLIENT_SECRET is not set (environment or .env.keycloak)");
     const res = await fetch(`${OIDC_ISSUER}/protocol/openid-connect/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },

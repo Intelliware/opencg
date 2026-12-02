@@ -14,11 +14,20 @@
 # helpers at another checkout's compose files and .env.
 
 ROOT="${OPENCG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# The Keycloak env-file preflight and its Compose-compatible parser (kenv_get),
+# from this checkout; the preflight itself runs against $ROOT.
+KEYCLOAK_ENV_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/keycloak-env.sh"
+# shellcheck source=scripts/keycloak-env.sh
+source "$KEYCLOAK_ENV_SCRIPT"
 
-# Read a setting from the environment, else from $ROOT/.env, else a default.
-# Keeps host ports in step with the compose file's OPENCG__*__HOST_PORT values.
+# Read a setting from the environment, else from $ROOT/.env.keycloak (the bundled
+# Keycloak's secrets), else from $ROOT/.env, else a default. Keeps host ports in
+# step with the compose file's OPENCG__*__HOST_PORT values.
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
+  if [ -z "$value" ]; then
+    value="$(kenv_get "$ROOT/.env.keycloak" "$key" || true)"
+  fi
   if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
     value="$(sed -n "s/^${key}=//p" "$ROOT/.env" | tail -n 1)"
   fi
@@ -53,9 +62,30 @@ if [ "${SMOKE_OBS:-0}" = "1" ]; then
   COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
 fi
 COMPOSE+=(--env-file "$ROOT/.env" --profile dev)
+# The bundled Keycloak's secrets: compose reads them only to fill in variables.
+# Added only when the file exists (compose exits on a missing --env-file);
+# smoke_preflight adds it after creating it.
+if [ -f "$ROOT/.env.keycloak" ]; then
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
+fi
 if [ "$TEST_AUTH_MODE" = "oidc" ]; then
   COMPOSE+=(--profile idp)
 fi
+
+# smoke_preflight: run before anything starts or recreates services (run.sh and
+# `fixture.sh up` only, never when this file is sourced). It refuses Keycloak
+# secrets left in .env and, in oidc mode, creates .env.keycloak (dev/test) and
+# Keycloak's database; see scripts/keycloak-env.sh. All its output is on stderr.
+smoke_preflight() {
+  local args=()
+  if [ "$TEST_AUTH_MODE" = "oidc" ]; then
+    args=(--keycloak)
+  fi
+  OPENCG_ROOT="$ROOT" "$KEYCLOAK_ENV_SCRIPT" ${args[@]+"${args[@]}"} || return 1
+  if [ -f "$ROOT/.env.keycloak" ] && ! printf '%s\n' "${COMPOSE[@]}" | grep -qxF "$ROOT/.env.keycloak"; then
+    COMPOSE+=(--env-file "$ROOT/.env.keycloak")
+  fi
+}
 
 # The services the overlays touch. Bringing all of them up (not just ingestion)
 # recreates every openCG service whose auth settings changed.
@@ -64,10 +94,47 @@ if [ "$TEST_AUTH_MODE" = "oidc" ]; then
   OVERLAY_SERVICES+=(keycloak)
 fi
 
+# container_env_names SERVICE: the variable names set in SERVICE's container
+# (NAME=... entries only: an unset bare compose key shows up as NAME with no '=').
+# Names only; values never leave this function.
+container_env_names() {
+  local id
+  id="$("${COMPOSE[@]}" ps -q "$1")"
+  [ -n "$id" ] || { echo "no running $1 container" >&2; return 1; }
+  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" |
+    sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C sort -u
+}
+
+# Design D7: the bundled Keycloak's secrets reach Keycloak and (only the database
+# password) Postgres, never an openCG service.
+check_keycloak_secret_isolation() {
+  local moved svc names hit status=0
+  moved="$(kenv_names "$ROOT/.env.keycloak.example")"
+  for svc in pipeline ingestion mcp-server admin-ui; do
+    names="$(container_env_names "$svc")" || return 1
+    hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$names") <(printf '%s\n' "$moved"))"
+    if [ -n "$hit" ]; then
+      echo "$svc holds Keycloak-only variables: $(printf '%s' "$hit" | tr '\n' ' ')" >&2
+      status=1
+    fi
+    if [ "$svc" = admin-ui ] && ! printf '%s\n' "$names" | grep -qx OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET; then
+      echo "admin-ui lacks OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET" >&2
+      status=1
+    fi
+  done
+  names="$(container_env_names postgres)" || return 1
+  hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$names") <(printf '%s\n' "$moved"))"
+  if [ "$hit" != "OPENCG__KEYCLOAK__DB_PASSWORD" ]; then
+    echo "postgres must hold OPENCG__KEYCLOAK__DB_PASSWORD and no other Keycloak-only variable; it holds: ${hit:-none}" >&2
+    status=1
+  fi
+  return "$status"
+}
+
 # ---------------------------------------------------------------------------
 # Tokens (oidc mode). Client-credentials grant against the bundled Keycloak's
 # host-published port; the token's `iss` is the public issuer the services
-# expect. Secrets come from the environment or .env and are never printed.
+# expect. Secrets come from the environment or .env.keycloak and are never printed.
 # ---------------------------------------------------------------------------
 
 KEYCLOAK_URL="${KEYCLOAK_URL:-$(cfg OPENCG__KEYCLOAK__PUBLIC_URL "http://localhost:$(cfg OPENCG__KEYCLOAK__HOST_PORT 8380)")}"
@@ -92,7 +159,7 @@ fetch_token() {
   local client="$1" var secret
   var="$(client_secret_var "$client")" || { echo "unknown smoke client $client" >&2; return 2; }
   secret="$(cfg "$var" "")"
-  [ -n "$secret" ] || { echo "$var is not set (environment or .env)" >&2; return 2; }
+  [ -n "$secret" ] || { echo "$var is not set (environment or .env.keycloak; see .env.keycloak.example)" >&2; return 2; }
   curl -fsS --max-time 15 -X POST "$OIDC_ISSUER/protocol/openid-connect/token" \
     --data-urlencode grant_type=client_credentials \
     --data-urlencode "client_id=$client" \
