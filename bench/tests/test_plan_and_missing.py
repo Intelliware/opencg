@@ -293,3 +293,40 @@ def test_cli_refuses_option_flags_on_resume(capsys) -> None:
     code = cli.main(["run", "--resume", "r1", "--arms", "A2"])
     assert code == 2
     assert "drop --arms" in capsys.readouterr().err
+
+
+def test_evaluation_set_must_match_the_preregistration(ds) -> None:
+    from opencg_bench.runner import evaluation_set_problems
+
+    hyp = {"dev_fraction": 0.30, "evaluation_ids": ["q-internal", "q-super"]}
+    assert evaluation_set_problems(hyp, ds, SEED) == []
+    assert (
+        "lists no evaluation_ids"
+        in evaluation_set_problems({"dev_fraction": 0.30, "evaluation_ids": []}, ds, SEED)[0]
+    )
+    assert (
+        "isn't the pre-registered one"
+        in evaluation_set_problems(
+            {"dev_fraction": 0.30, "evaluation_ids": ["q-internal"]}, ds, SEED
+        )[0]
+    )
+    assert (
+        "dev_fraction"
+        in evaluation_set_problems(
+            {"dev_fraction": 0.25, "evaluation_ids": ["q-internal", "q-super"]}, ds, SEED
+        )[0]
+    )
+
+
+async def test_scored_run_refuses_a_different_evaluation_set(tmp_path, ds) -> None:
+    import yaml
+    from opencg_bench.prereg import PreregError
+
+    files = inputs(tmp_path)  # writes tmp_path/hypotheses.yaml; edit it afterwards
+    path = files["hypotheses.yaml"]
+    hyp = yaml.safe_load(path.read_text())
+    hyp["evaluation_ids"] = ["q-internal"]
+    path.write_text(yaml.safe_dump(hyp))
+    runner = make_runner(tmp_path, ds)
+    with pytest.raises(PreregError, match="isn't the pre-registered one"):
+        await start(runner, Options(**OPTS, slice="eval"), SEED, path, files)

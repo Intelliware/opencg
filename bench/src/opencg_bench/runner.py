@@ -315,6 +315,9 @@ async def start(
         if str(hyp.get("seed")) != str(seed):
             raise PreregError("bench/hypotheses.yaml's seed differs from config split_seed")
         minimums = hyp.get("kind_minimums")  # pre-registered; None means the dataset defaults
+        problems = evaluation_set_problems(hyp, runner.ds, seed)
+        if problems:
+            raise PreregError("; ".join(problems))
 
     q_text, q_div = probe_question(runner.ds)
     probe = await runner.stack.probe(runner.accounts[q_div], q_text)
@@ -383,6 +386,30 @@ async def start(
 
 
 RESUME_OPTIONS = ("arms", "models", "runs", "kinds", "slice", "limit")
+
+
+def evaluation_set_problems(hyp: dict, ds: Dataset, seed: str) -> list[str]:
+    """The pre-registered split must be the live one exactly (D11)."""
+    from opencg_bench.dataset import DEV_FRACTION
+
+    problems = []
+    if float(hyp.get("dev_fraction", -1)) != DEV_FRACTION:
+        problems.append(
+            f"pre-registered dev_fraction {hyp.get('dev_fraction')!r} isn't the "
+            f"harness's {DEV_FRACTION}"
+        )
+    registered = sorted(hyp.get("evaluation_ids") or [])
+    live = sorted(q.id for q in ds.questions if slice_of(q.id, seed) == "eval")
+    if not registered:
+        problems.append("the pre-registration lists no evaluation_ids")
+    elif registered != live:
+        extra = sorted(set(live) - set(registered))[:5]
+        gone = sorted(set(registered) - set(live))[:5]
+        problems.append(
+            f"the live evaluation set isn't the pre-registered one (not registered: "
+            f"{extra}; registered but not live: {gone})"
+        )
+    return problems
 
 
 def _resume(
