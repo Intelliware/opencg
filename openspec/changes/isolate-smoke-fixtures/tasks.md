@@ -9,11 +9,11 @@
 
 ## 2. Token
 
-- [ ] 2.1 `tests/smoke/lib.sh`: `fixture_token ID` folds ASCII uppercase to lowercase, drops every character that is not a letter or digit, and prefixes `smk`
-- [ ] 2.2 Fixture: put a `SMOKE_RUN_TOKEN` placeholder in every README paragraph and in the docstring of each function in `context_tools.py` (not the module docstring, which no chunk keeps); `fixture_create` replaces it with the copy's token; the line `fixture_add_phrase` appends to the legal copy carries the legal copy's token instead of `LEGAL_PHRASE`
-- [ ] 2.3 Unit test (ingestion tests): stamp the fixture as `fixture_create` does and run `chunk_text` and `chunk_code_by_symbols` over it; assert fewer than 20 chunks, at least one with symbol metadata, and, with whole-word matching (`\b<token>\b`), every chunk containing its copy's token and none containing another copy's (test with a main and a `-legal` token, where one is a prefix of the other)
-- [ ] 2.4 Unit test in `scripts/tests/`: `fixture_token` for a smoke ID, a `-legal` ID, an `e2e-…-ui` ID, and two mixed-case IDs that must give different tokens (`FOO`, `BAR`)
-- [ ] 2.5 `tests/smoke/run.sh`: append the main copy's token to `/retrieve`, `/search/vector`, the post-tombstone check, the MCP call and the `smoke-obs` traced call; use the legal copy's token in place of `$LEGAL_PHRASE` in the legal-copy queries (`run.sh:437,462,480`)
+- [x] 2.1 `tests/smoke/lib.sh`: `fixture_token ID` folds ASCII uppercase to lowercase, drops every character that is not a letter or digit, and prefixes `smk`
+- [x] 2.2 Fixture: put a `SMOKE_RUN_TOKEN` placeholder in every README paragraph and in the docstring of each function in `context_tools.py` (not the module docstring, which no chunk keeps); `fixture_create` replaces it with the copy's token; the line `fixture_add_phrase` appends to the legal copy carries the legal copy's token instead of `LEGAL_PHRASE`
+- [x] 2.3 Unit test (ingestion tests): stamp the fixture as `fixture_create` does and run `chunk_text` and `chunk_code_by_symbols` over it; assert fewer than 20 chunks, at least one with symbol metadata, and, with whole-word matching (`\b<token>\b`), every chunk containing its copy's token and none containing another copy's (test with a main and a `-legal` token, where one is a prefix of the other)
+- [x] 2.4 Unit test in `scripts/tests/`: `fixture_token` for a smoke ID, a `-legal` ID, an `e2e-…-ui` ID, and two mixed-case IDs that must give different tokens (`FOO`, `BAR`)
+- [x] 2.5 `tests/smoke/run.sh`: append the main copy's token to `/retrieve`, `/search/vector`, the post-tombstone check, the MCP call and the `smoke-obs` traced call; use the legal copy's token in place of `$LEGAL_PHRASE` in the legal-copy queries (`run.sh:437,462,480`)
 
 ## 3. Prune
 

@@ -32,7 +32,10 @@ SOURCE_PREFIX="$(fixture_prefix "$RUN_ID")"
 # A second copy, ingested as confidential:legal (oidc mode only).
 LEGAL_RUN_ID="$RUN_ID-legal"
 LEGAL_PREFIX="$(fixture_prefix "$LEGAL_RUN_ID")"
-LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# One-word run tokens: every chunk of a copy carries its token, and every query
+# that asserts on a copy's content includes it (design D1).
+RUN_TOKEN="$(fixture_token "$RUN_ID")"
+LEGAL_TOKEN="$(fixture_token "$LEGAL_RUN_ID")"
 # Principals the bundled Keycloak gives the client-credentials accounts.
 SMOKE_PRINCIPAL="service-account-opencg-smoke"
 READER_PRINCIPAL="service-account-opencg-smoke-reader"
@@ -374,7 +377,7 @@ RESP="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -398,7 +401,7 @@ pass "current-run retrieval audit row present"
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
-  -d '{"query":"amber-context protocol","top_k":20}')"
+  -d "{\"query\":\"amber-context protocol $RUN_TOKEN\",\"top_k\":20}")"
 printf '%s' "$VS" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
@@ -410,7 +413,7 @@ pass "vector search returned a current-run hit"
 if oidc; then
   ingest_legal_copy() {
     fixture_create "$LEGAL_RUN_ID" stub
-    fixture_add_phrase "$LEGAL_RUN_ID" "$LEGAL_PHRASE"
+    fixture_add_phrase "$LEGAL_RUN_ID"
     fixture_ingest "$LEGAL_RUN_ID" stub confidential:legal
   }
   run_timed "Ingest a confidential:legal fixture copy" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_legal_copy
@@ -434,7 +437,7 @@ if oidc; then
       \"correlation_id\": \"$2\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\",\"legal\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 10,
       \"token_budget\": 4000
     }"
@@ -459,7 +462,7 @@ assert not leaked, f"confidential:legal fragments returned to opencg-smoke: {lea
   [ "${DENY_DECISIONS:-0}" -ge 1 ] \
     || fail "audit_log for smoke-$RUN_ID-legal-deny has no deny decision with package + revision for the legal copy"
   VS_DENIED="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_DENIED" | python3 -c '
 import json, sys
 hits = [h["entity_id"] for h in json.load(sys.stdin)["hits"] if h["source_uri"].startswith(sys.argv[1])]
@@ -477,7 +480,7 @@ assert got, "opencg-smoke-legal got no confidential:legal fragment"
 assert all(f["classification"] == "confidential:legal" for f in got), got
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal did not get the confidential:legal copy from /retrieve"
   VS_ALLOWED="$(acurl_as opencg-smoke-legal -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_ALLOWED" | python3 -c '
 import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
@@ -563,7 +566,7 @@ AFTER="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID-after-tombstone\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -675,7 +678,7 @@ else
 fi
 
 say "Call retrieve_for_context through the MCP server (HTTP transport)"
-MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
   || fail "MCP retrieve_for_context call failed"
 [ -n "$MCP_CORRELATION_ID" ] || fail "MCP result had no correlation_id"
 pass "MCP retrieve_for_context returned correlation_id $MCP_CORRELATION_ID"
@@ -814,7 +817,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Prometheus has no pipeline retrieval token sample within ${SMOKE_OBS_WAIT_SECONDS}s"
 
   say "Observability: traced MCP call"
-  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
     || fail "MCP retrieve_for_context call failed"
   pass "MCP retrieve_for_context correlation_id $OBS_CORRELATION_ID"
 

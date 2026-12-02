@@ -161,17 +161,28 @@ acurl() { acurl_as opencg-smoke "$@"; }
 fixture_dir() { printf '/tmp/opencg-smoke-%s' "$1"; }
 fixture_prefix() { printf 'git://opencg-smoke-%s/' "$1"; }
 
+# fixture_token ID: the copy's run token, one word that only this copy's text
+# and queries carry: `smk` + the ID folded to lowercase, keeping only letters
+# and digits (so the text search can't split it on hyphens). Match it as a
+# whole word: one copy's token can start another's (smk…4242, smk…4242legal).
+fixture_token() {
+  printf 'smk%s' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
+}
+
 # fixture_create RUN_ID [stub|cloud]: copy the committed fixture, stamp the run
-# ID into it (the chat stub derives run-unique concept names from it) and commit.
+# ID (the chat stub derives run-unique concept names from it) and the run token
+# (every chunk carries it) into it, and commit.
 fixture_create() {
   local run_id="$1" mode="${2:-stub}"
   "${COMPOSE[@]}" exec -T ingestion sh -c '
     set -eu
     destination=$1
     run_id=$2
+    token=$4
     rm -rf "$destination"
     cp -R /opt/opencg/smoke-fixture "$destination"
-    sed -i "s/SMOKE_RUN_ID/$run_id/g" "$destination/README.md"
+    sed -i -e "s/SMOKE_RUN_ID/$run_id/g" -e "s/SMOKE_RUN_TOKEN/$token/g" \
+      "$destination/README.md" "$destination/context_tools.py"
     if [ "$3" = "cloud" ]; then
       rm -f "$destination/context_tools.py"
     fi
@@ -180,7 +191,7 @@ fixture_create() {
     git -C "$destination" config user.email "smoke@localhost"
     git -C "$destination" add .
     git -C "$destination" commit -qm "smoke fixture"
-  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode"
+  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode" "$(fixture_token "$run_id")"
 }
 
 # fixture_ingest RUN_ID [stub|cloud] [CLASSIFICATION]: ingest the fixture with
@@ -212,15 +223,15 @@ fixture_ingest() {
     --classification "$classification"
 }
 
-# fixture_add_phrase RUN_ID PHRASE: append a line with PHRASE to the fixture's
-# README and commit, so lexical retrieval can single the copy out.
+# fixture_add_phrase RUN_ID: append a privileged-legal line carrying the copy's
+# run token to the fixture's README and commit, for the confidential:legal copy.
 fixture_add_phrase() {
   "${COMPOSE[@]}" exec -T ingestion sh -c '
     set -eu
     printf "\nPrivileged legal matter %s: settlement terms are restricted.\n" "$2" >>"$1/README.md"
     git -C "$1" add README.md
     git -C "$1" commit -qm "legal phrase"
-  ' sh "$(fixture_dir "$1")" "$2"
+  ' sh "$(fixture_dir "$1")" "$(fixture_token "$1")"
 }
 
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
