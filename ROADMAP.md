@@ -50,11 +50,12 @@ Each item has:
 
 ### add-demo-corpus
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** new: demo-corpus, showcase-packs
+- **Capabilities:** new: demo-corpus
 - **Depends on:** add-showcase-seed-packs
 - **Source:** owner request (2026-11-30)
+- **Owner:** `emphilip`
 
 **Problem:** the showcase packs are a small CI fixture (32 documents). They prove the persona split but can't show retrieval picking the right document out of thousands, a dense knowledge graph, or ingestion throughput and cost at volume.
 

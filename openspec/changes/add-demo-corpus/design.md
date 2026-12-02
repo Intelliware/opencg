@@ -1,0 +1,104 @@
+## Context
+
+The showcase packs (`add-showcase-seed-packs`) established how demo data is loaded:
+
+- **Ingestion:** `demo/scripts/seed.sh` copies each `<pack>/<class>` folder inside the ingestion container to `/tmp`, commits it, and ingests it with `opencg_ingestion.cli git … --classification`. The demo overlay allows local paths under `/tmp`.
+- **Access:** domain roles, personas and service accounts come from `demo/personas.json`, and are created with `kcadm` against the bundled Keycloak. `confidential_domains` lives in `infra/opa/data/opencg.json`, because OPA can't merge a second data file into the same list.
+- **Reset:** `make demo-reset` selects a pack's entities by exact source URI prefix (`git://opencg-demo-<pack>-<class>/`).
+
+The Juniper Bay corpus holds 1,524 Markdown documents (101 public, 910 internal, 513 confidential, 8.2 MB) under `corpus/<division>/<class>/`, spread over 14 divisions. Each document has YAML front matter (`id`, `classification`, `refers_to`, …). The corpus also has 345 questions and 1,964 facts with 2,750 leak terms. It has no releases yet.
+
+At the default chunking (2,000 characters, 200 overlap), the corpus comes to about 4,600 chunks. Text extraction makes one chat call per chunk, one after another, with a 30-second timeout.
+
+## Goals / Non-Goals
+
+**Goals:**
+- One command loads a pinned, verified corpus version on a laptop, alongside the packs.
+- Every division's confidential folder is protected, and `demo-reader` provably gets nothing confidential across all 345 questions.
+- The benchmark harness gets a stable corpus path, per-division principals and a leak scorer it can reuse.
+
+**Non-Goals:**
+- Changing retrieval, chunking or front-matter handling. Those are `improve-retrieval-basics` and `add-document-links`.
+- Adding questions or superseded documents. That is `add-benchmark-harness`, in the corpus repository.
+- Office formats or the SharePoint connector.
+- Loading the corpus in CI.
+- A corpus reset target. See open questions.
+
+## Decisions
+
+### D1. Releases with a pinned checksum, not git clones or GitHub source archives
+
+`demo/corpora.json` maps `juniper-bay` versions to a release-asset URL, its SHA-256 and the corpus's division list. The loader:
+
+1. downloads the asset to `demo/.corpus/juniper-bay-<version>.tar.gz`;
+2. verifies the checksum, and deletes the file and stops on a mismatch;
+3. unpacks it to `demo/.corpus/juniper-bay-<version>/`.
+
+`CORPUS=juniper-bay` with no version means the newest pinned version.
+
+*Why:* a benchmark result has to name the exact data it ran on. GitHub's auto-generated source archives are not guaranteed to be byte-stable, so their checksums can drift. An uploaded asset is fixed.
+
+*Alternative:* cloning at a tag. That needs git and network access at seed time and gives no checksum, and a tag can be moved.
+
+### D2. `CORPUS_DIR` for corpus development
+
+`CORPUS_DIR=<path>` loads a local checkout instead. There is no checksum check, and the seed prints a warning that the result is not reproducible. Benchmark reports will record whether a pinned version or a local directory was used.
+
+### D3. Host download, read-only mount, the same ingest path as the packs
+
+The demo overlay mounts `demo/.corpus` read-only at `/opt/opencg/demo-corpus`, and `make demo-up` creates the directory first. Each corpus folder is copied to `/tmp/opencg-corpus-<division>-<class>`, committed and ingested exactly as the packs are, which gives source URIs `git://opencg-corpus-<division>-<class>/…`. That is 42 ingest runs: 14 divisions × 3 classes.
+
+*Why:* this reuses a path that is already tested, with its content-hash idempotency, so re-seeding is safe and only changed files are re-embedded. The distinct prefix keeps `demo-reset`'s pack prefixes from ever matching corpus entities.
+
+### D4. Text extraction off by default for the corpus
+
+Corpus runs pass `OPENCG__PROVIDERS__EXTRACTION__ENABLED=false` unless `CORPUS_EXTRACT=1` is set. With extraction on, the seed first prints the chunk count, an estimated cost from `observability.pricing` and the estimated time.
+
+*Why:* serial extraction at about 4,600 chunks would take hours. Retrieval doesn't use the graph yet. The graph work in the programme (`add-document-links`) builds edges from declared links, with no model involved. The packs keep extraction on, as before.
+
+### D5. All 14 divisions in policy and personas, always
+
+- **Policy:** `confidential_domains` gains `capital-markets`, `commercial`, `compliance`, `corporate`, `digital`, `finance`, `hr`, `insurance`, `risk`, `technology` and `treasury`, with a policy test for each.
+- **Roles:** `demo/personas.json` gains their domain roles.
+- **Service accounts:** one per division without one, `opencg-demo-<division>` with `reader` plus the division role. The existing `opencg-demo-advisor`, `-payments-ops` and `-branch` accounts serve wealth, payments and retail.
+- **`demo-compliance`** gets every domain role.
+
+These are created on every seed, with or without `CORPUS`. A domain role grants nothing until documents carry that classification.
+
+*Why:* a single persona set keeps `sync_roles` simple, because it already removes stale managed roles. A corpus-only persona file would need a second managed set.
+
+*Alternative:* create them only when `CORPUS` is set. That would mean a second, partial seed would strip roles that the first one granted.
+
+The domain list is duplicated in `corpora.json`. A seed check fails if any corpus division is missing from the policy data or `personas.json`.
+
+### D6. `make demo-corpus-smoke`: a deterministic leak and coverage check
+
+The smoke check runs by hand after a corpus seed, retrieving only, with no model calls:
+
+1. **Counts.** Live entities under the corpus prefixes, by classification, match `catalogue/documents.yaml` (101 / 910 / 513).
+2. **Leaks.** For every question, `POST /retrieve` as `opencg-demo-reader` returns no fragment classified `confidential:*`, and no fragment text matches a leak term from `facts/` (the same case-insensitive word-boundary matching as `checks/check.py`). Any hit fails the check.
+3. **Coverage.** For every question with a division `persona_domain`, retrieval as that division's service account is checked for the `answer_doc` among the fragments. Questions whose `persona_domain` is `public` or `internal` are retrieved as `opencg-demo-reader`. The check reports the hit rate overall and by division. **This is information, not pass or fail.** It is the first recall@k number the benchmark will improve on.
+
+The leak-term matching lives in a small Python module under `demo/scripts/`, so `add-benchmark-harness` imports it instead of copying it.
+
+### Measurement
+
+This change loads data and is not a benchmark row. It is kept if:
+
+- a fresh clone seeds the pinned corpus without error;
+- the counts match;
+- `make demo-corpus-smoke` reports **zero** leaks across all 345 questions as `demo-reader`.
+
+The coverage numbers are recorded in the pull request as openCG's starting point for retrieval. `add-benchmark-harness` turns them into the published baseline.
+
+## Risks / Trade-offs
+
+- **Seeding time and disk.** Embedding about 4,600 chunks on CPU Ollama takes minutes, not seconds, and the unpacked release is about 10 MB. → The docs give measured timings. Re-seeding skips unchanged files.
+- **Front matter is embedded with each document.** The first chunk of every document carries its YAML. That may help or hurt retrieval; `improve-retrieval-basics` measures it.
+- **Leak-term false positives.** A term that also appears in public text could flag a false leak. → The corpus checker already treats cross-division matches as warnings. The smoke check reports the term and fragment, so a false positive is fixed in the corpus's fact data, not suppressed here.
+- **Two repositories move together.** A corpus release that renames divisions would break the loader. → The division list in `corpora.json` is checked against the unpacked folders before any ingest.
+- **Keycloak gets 11 more service accounts** on every demo seed. This is dev only, and they are cheap.
+
+## Open Questions
+
+- **Corpus removal.** Should there be a `make demo-reset CORPUS=…`, or is "start a fresh stack" enough for a benchmark dataset? Proposed answer: leave it out until the harness shows a need, because content-hash re-ingest already keeps a seeded corpus current.
