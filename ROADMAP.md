@@ -209,11 +209,12 @@ Each item has:
 
 ### restrict-dynamic-client-registration
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** identity-access
 - **Depends on:** none
 - **Source:** add-identity-and-opa task 15.9
+- **Owner:** `emphilip`
 
 **Problem:** the bundled Keycloak allows anonymous dynamic client registration in every environment, so anyone who can reach it can register an OAuth client.
 
