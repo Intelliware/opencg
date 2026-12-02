@@ -42,7 +42,10 @@ def _chunks(copy: Path):
 
 
 def test_fixture_has_placeholders():
-    assert "SMOKE_RUN_TOKEN" in (FIXTURE / "README.md").read_text()
+    # Every README paragraph, the heading included, so no chunk depends on
+    # being merged with a neighbour to get the token.
+    paragraphs = [p for p in (FIXTURE / "README.md").read_text().split("\n\n") if p.strip()]
+    assert all("SMOKE_RUN_TOKEN" in p for p in paragraphs), paragraphs
     assert "SMOKE_RUN_TOKEN" in (FIXTURE / "context_tools.py").read_text()
 
 

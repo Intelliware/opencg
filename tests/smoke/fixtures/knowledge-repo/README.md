@@ -1,4 +1,4 @@
-# openCG smoke knowledge
+# openCG smoke knowledge (SMOKE_RUN_TOKEN)
 
 Smoke run: SMOKE_RUN_ID (token SMOKE_RUN_TOKEN)
 
