@@ -212,7 +212,7 @@ Each item has:
 - **Status:** proposed
 - **Size:** S
 - **Capabilities:** identity-access
-- **Depends on:** none
+- **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.9
 - **Owner:** `emphilip`
 

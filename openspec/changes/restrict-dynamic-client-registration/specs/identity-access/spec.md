@@ -2,7 +2,7 @@
 
 ### Requirement: Anonymous client registration only in dev and test
 
-When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` set to `staging` or `production`, or unset, the realm SHALL refuse every anonymous registration request, whatever URIs or grant types it declares, and a refused request MUST create no client. A realm that already exists keeps its stored policies until an operator changes them. In every environment the entrypoint MUST log what the import sets and that an existing realm keeps its stored policy.
+When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` set to `staging` or `production`, or unset, the realm SHALL refuse every anonymous registration request on both of its registration endpoints (OpenID Connect and Keycloak's native one), whatever URIs or grant types the request declares, and a refused request MUST create no client.
 
 #### Scenario: Anonymous registration refused in production
 
@@ -14,29 +14,38 @@ When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` 
 - **WHEN** the bundled Keycloak imports the realm with `OPENCG__ENVIRONMENT=production` and an anonymous registration request declares no URIs and the `client_credentials` grant type
 - **THEN** the realm returns `403`, its client count is unchanged, and no new service account exists that could obtain a token with audience `opencg`
 
+#### Scenario: Native registration endpoint refused in production
+
+- **WHEN** the bundled Keycloak imports the realm with `OPENCG__ENVIRONMENT=production` and an anonymous request to `/realms/opencg/clients-registrations/default` declares no URIs and `serviceAccountsEnabled: true`
+- **THEN** the realm returns `403` and its client count is unchanged
+
 #### Scenario: Unset environment refuses registration
 
 - **WHEN** the bundled Keycloak imports the realm with no `OPENCG__ENVIRONMENT` set and an anonymous registration request arrives
 - **THEN** the realm returns `403` and its client count is unchanged, as in `production`
 
-#### Scenario: Entrypoint reports the import setting honestly
+### Requirement: Registration setting applies at first import and is logged
+
+The registration setting SHALL take effect when the realm is first imported; a realm that already exists keeps its stored policies until an operator changes them. In every environment the Keycloak entrypoint MUST log what the import sets and that an existing realm keeps its stored policy.
+
+#### Scenario: Entrypoint reports the import setting in production
 
 - **WHEN** the bundled Keycloak starts with `OPENCG__ENVIRONMENT=production`
 - **THEN** the entrypoint logs that the realm import sets anonymous client registration off, that this applies on first import only, and that an existing realm keeps its stored policy
-
-#### Scenario: Existing realm keeps its policy
-
-- **WHEN** a realm imported with `OPENCG__ENVIRONMENT=dev` is restarted with `OPENCG__ENVIRONMENT=production` without recreating the `keycloak` database
-- **THEN** the realm keeps its anonymous client limit of 200 until an operator applies the documented one-time step
 
 #### Scenario: Entrypoint reports the import setting in dev
 
 - **WHEN** the bundled Keycloak starts with `OPENCG__ENVIRONMENT=dev`
 - **THEN** the entrypoint logs that the realm import sets anonymous client registration on for local URIs, that this applies on first import only, and that an existing realm keeps its stored policy
 
+#### Scenario: Production realm imported before this change keeps its policy
+
+- **WHEN** a realm imported with `OPENCG__ENVIRONMENT=production` before this change is restarted with the new entrypoint, without recreating the `keycloak` database
+- **THEN** an anonymous registration with a `localhost` redirect URI still gets `201`, until an operator applies the documented one-time step
+
 ### Requirement: Development registration limits
 
-When the realm is imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, an anonymous registration SHALL be accepted only if every URI the client declares is on `localhost`, `127.0.0.1` or `host.docker.internal`; a client that declares no URIs passes this check. Anonymously registered clients MUST require consent and have full scope disabled. Anonymous requests MUST be refused once the realm holds 200 or more clients of any kind.
+When the realm is imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, it SHALL keep accepting anonymous registration for MCP clients on the developer's machine: a client whose declared URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal` MUST be accepted, and a client declaring any other URI MUST be refused.
 
 #### Scenario: Local MCP client registers itself in dev
 
@@ -54,8 +63,8 @@ A realm administrator SHALL be able to register clients through the Keycloak adm
 
 #### Scenario: Administrator registers an MCP client in production
 
-- **WHEN** a realm administrator creates a public client with PKCE through the Keycloak admin API in a realm imported with `OPENCG__ENVIRONMENT=production`
-- **THEN** the client is created with PKCE method `S256`, and an MCP client configured with its client ID completes the authorization-code flow and calls `/mcp` with the token it receives
+- **WHEN** a realm administrator creates a public client with PKCE through the Keycloak admin API in a realm imported with `OPENCG__ENVIRONMENT=production`, and a user holding only the `reader` role exists
+- **THEN** the client is created with PKCE method `S256`, and that user, through an MCP client configured with its client ID, completes the authorization-code flow and calls `/mcp` with the token it receives
 
 #### Scenario: Initial access token registration in production
 
@@ -64,16 +73,16 @@ A realm administrator SHALL be able to register clients through the Keycloak adm
 
 ### Requirement: MCP client registration is documented
 
-`docs/OPERATIONS.md` SHALL give numbered steps for registering an MCP client with the bundled Keycloak by hand: a public client for local tools or a confidential one for claude.ai, standard flow only, PKCE `S256`, full scope off, and their redirect URIs. It MUST explain a `403` during MCP sign-in. `docs/MCP.md` MUST say that clients register themselves only in `dev` and `test`, and that claude.ai always needs a pre-registered client.
+`docs/OPERATIONS.md` SHALL give numbered steps for registering an MCP client with the bundled Keycloak by hand: a public client for local tools or a confidential one for claude.ai, standard flow only, PKCE `S256`, full scope off, and their redirect URIs, plus creating users when the realm has none. It MUST explain a `403` during MCP sign-in. `docs/MCP.md` MUST say that clients register themselves only in `dev` and `test`, and that claude.ai always needs a pre-registered client.
 
 #### Scenario: Pre-registered Claude Code client signs in
 
-- **WHEN** an operator of a `production` stack follows the documented steps to create a client for Claude Code and runs `claude mcp add --transport http --client-id <client-id> --callback-port <port> opencg <mcp-url>`
-- **THEN** Claude Code signs in through the bundled Keycloak and lists openCG's tools
+- **WHEN** an operator of a `production` stack follows the documented steps to create a user holding only `reader` and a client for Claude Code, and runs `claude mcp add --transport http --client-id <client-id> --callback-port <port> opencg <mcp-url>`
+- **THEN** that user signs in through the bundled Keycloak, Claude Code lists openCG's tools, and a `retrieve_for_context` call returns results
 
 #### Scenario: Hand-made client's roles claim
 
-- **WHEN** a user with role `reader` signs in through a client created with the documented steps
+- **WHEN** a user holding only the `reader` role signs in through a client created with the documented steps
 - **THEN** the access token's `roles` claim is `["reader"]`, without `default-roles-opencg` or `offline_access`
 
 #### Scenario: Hand-made client refuses the password grant
@@ -83,10 +92,15 @@ A realm administrator SHALL be able to register clients through the Keycloak adm
 
 ### Requirement: Existing realm remediation is documented
 
-`docs/OPERATIONS.md` SHALL give a one-time step, copy-pasteable from the repository root, that turns anonymous registration off in an `opencg` realm imported before this behaviour existed, and a review that removes clients registered anonymously while it was on.
+`docs/OPERATIONS.md` SHALL give a one-time step, copy-pasteable from the repository root, that turns anonymous registration off in an `opencg` realm imported for `staging` or `production` before this behaviour existed, and a review that removes clients registered anonymously while it was on. It MUST say that a realm imported in `dev` is not fixed this way and its `keycloak` database must be recreated.
 
 #### Scenario: Existing realm brought in line
 
 - **WHEN** an operator runs the documented one-time step from the repository root against a `production` realm imported with the old limit of 200
 - **THEN** a later anonymous registration request gets `403`
-- **AND** the documented client review leaves only Keycloak's built-in clients, `opencg-admin-ui`, the disabled `opencg-smoke*` clients and the clients the operator registered on purpose
+- **AND** the documented client review leaves only the expected client IDs recorded from a fresh import and the clients the operator registered on purpose
+
+#### Scenario: Remediation fails loudly
+
+- **WHEN** the documented command finds no anonymous Max Clients Limit component in the realm
+- **THEN** it exits non-zero and names the missing component, and changes nothing
