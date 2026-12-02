@@ -1018,19 +1018,34 @@ def build(
     run_arms = {r.arm for r in rows}
     base_manifests = []
     base_ids: set[str] = set()
+    all_models = configured_models(store)
+    baseline_gaps: list[str] = []
     for b in baselines or []:
         bman, brows, brecords, _, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
         problems = comparability_problems(man, bman)
         if problems:
             raise ReportError(f"baseline {b.run_id} isn't comparable: " + "; ".join(problems))
-        rows += [r for r in brows if r.arm not in run_arms]
+        # A baseline is held to the same standard as the run: verified, complete, publishable.
+        bver = verify_run(b, publishable=bool(bman.get("publishable")))
+        bgaps = list(bver.problems) + plan_gaps(bman, all_models)
+        bnever = sum(1 for rec in brecords if rec.get("missing_reason") == NOT_RUN)
+        if bnever:
+            bgaps.append(f"{bnever} planned conversation(s) never ran")
+        if not bman.get("publishable"):
+            bgaps.append("not publishable")
+        baseline_gaps += [f"baseline {b.run_id}: {g}" for g in bgaps]
+        # only the report's own slice: dev rows never reach an evaluation scorecard
+        rows += [
+            r
+            for r in brows
+            if r.arm not in run_arms and (man["slice"] == "all" or r.slice == man["slice"])
+        ]
         base_manifests.append(bman)
 
     slice_name = man["slice"]
     models = sorted({r.model for r in rows})
     limit = float(((hyp or {}).get("missing_rule") or {}).get("max_missing_share", 0.05))
-    all_models = configured_models(store)
     gaps = plan_gaps(man, all_models, () if keep_arm else BASELINE_ARMS)
     never_ran = sum(1 for rec in records if rec.get("missing_reason") == NOT_RUN)
     if never_ran:
@@ -1043,7 +1058,7 @@ def build(
         unpublishable.append("the run is not publishable")
     if verification.problems:
         unpublishable.append("verification problems: " + "; ".join(verification.problems))
-    gaps += unpublishable
+    gaps += unpublishable + baseline_gaps
     response_ids: dict[str, list[str]] = defaultdict(list)
     for rec in records:
         for mid in rec.get("model_ids") or []:
@@ -1089,11 +1104,14 @@ def build(
         "verification": {"problems": verification.problems, "notes": verification.notes},
     }
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
+    from opencg_bench.runner import evaluation_set_problems
+
+    # A split that isn't the pre-registered one blocks every decision, not just H1 and H6.
+    split_problems = evaluation_set_problems(hyp, ds, man["seed"]) if hyp and scored_eval else []
+    if split_problems:
+        gaps.append("evaluation set: " + "; ".join(split_problems))
     card["plan_gaps"] = gaps
     if hyp and scored_eval:
-        from opencg_bench.runner import evaluation_set_problems
-
-        split_problems = evaluation_set_problems(hyp, ds, man["seed"])
         if split_problems:
             card["hypotheses"] = {
                 "confirmatory": [],

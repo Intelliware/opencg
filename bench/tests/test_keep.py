@@ -137,3 +137,61 @@ def test_one_model_cannot_keep_a_change_alone() -> None:
     assert res["kept"] is False
     gemma = next(m for m in res["per_model"] if m["model"] == "gemma")
     assert gemma["checks"] == [{"check": "model run", "passed": False}]
+
+
+async def test_a_baseline_is_filtered_to_the_reports_slice(tmp_path, ds, monkeypatch) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+    seen = []
+    real = report.sanity_checks
+
+    def capture(rows, opus_key, records):
+        seen.extend(rows)
+        return real(rows, opus_key, records)
+
+    monkeypatch.setattr(report, "sanity_checks", capture)
+    report.build(
+        new.store, [base.store], ledger=ledger, resamples=50, corpus_dir=ds.root, keep_arm="A4-x"
+    )
+    baseline_rows = [r for r in seen if r.arm != "A4-x"]
+    assert baseline_rows and all(r.slice == "eval" for r in baseline_rows)
+
+
+async def test_an_incomplete_baseline_cannot_support_a_keep(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    runner = make_runner(tmp_path, ds, run_id="base")
+    opts = Options(**OPTS, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    keys = plan(ds, ACCOUNTS, opts, SEED)
+    await runner.execute(keys, False)
+    report.build(runner.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    # drop half the baseline's results: its planned conversations no longer all ran
+    lines = runner.store.conversations.read_text().splitlines()
+    runner.store.conversations.write_text("\n".join(lines[: len(lines) // 2]) + "\n")
+    new = await _a4(tmp_path, ds)
+    with pytest.raises(report.ReportError, match="baseline base: .*never ran"):
+        report.build(
+            new.store,
+            [runner.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+        )
+
+
+async def test_a_split_problem_blocks_keep_and_reference(tmp_path, ds, monkeypatch) -> None:
+    from opencg_bench import runner as runner_mod
+
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    monkeypatch.setattr(
+        runner_mod,
+        "evaluation_set_problems",
+        lambda hyp, ds_, seed: ["the live evaluation set isn't the registered one"],
+    )
+    card = report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert any(g.startswith("evaluation set:") for g in card["plan_gaps"])
+    assert report.current_reference(ledger) is None
