@@ -5,7 +5,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 0.1 Set `add-benchmark-harness` in `ROADMAP.md` to `proposed`, with Owner; edit its Scope for the `expect` block, who asks what, the two leak matchers, and the nightly slice (proposal, Deviations)
 - [x] 0.2 On approval, set it to `in-progress`; record the owner's decisions (design, Owner decisions: corpus option (a), A1 summary wording, budget, split, nightly, stub tools, effort, H6, statistician review)
 - [ ] 0.3 Confirm `add-demo-corpus` has shipped, including its `v1.0.0` corpus release
-- [ ] 0.4 Fix the split seed and record it, before any calibration run
+- [x] 0.4 Fix the split seed and record it, before any calibration run
 
 ## 1. Package, plumbing and CI
 

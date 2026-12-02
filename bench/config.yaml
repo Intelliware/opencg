@@ -6,7 +6,7 @@ arms: [A0, A1, A2, A2b, A3]
 
 # The split seed (task 0.4). Calibration runs use it before pre-registration;
 # bench/hypotheses.yaml must repeat it.
-split_seed: null
+split_seed: "3880b80951acde74"
 
 # Six tool calls of any kind except submit_answer, then one final turn (D4).
 call_limit: 6
