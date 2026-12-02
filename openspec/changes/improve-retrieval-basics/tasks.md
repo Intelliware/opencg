@@ -1,0 +1,59 @@
+## 0. Roadmap
+
+- [x] 0.1 Set `improve-retrieval-basics` in `ROADMAP.md` to `proposed`, with Owner, and edit its Scope: one evaluation-set keep decision with per-fix development-slice rows, `filters` and usage tested rather than screened, and the document title (proposal, Deviations)
+- [ ] 0.2 On approval, set it to `in-progress`
+- [ ] 0.3 Before implementing, rebase onto `main` once `add-identity-and-opa` is archived (#11), `add-demo-corpus` is merged, and `add-benchmark-harness` has published its baseline
+
+## 1. Configuration and switches
+
+- [ ] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `embeddings.profile` (`name`, `query_prefix`, `document_prefix`, `document_template`, default `nomic-v1`), `retrieval.entitle_overfetch` (default 3), and `retrieval.basics.*` (five switches, default on). Unit tests for defaults and the environment overrides
+- [ ] 1.2 Add the profile name and the switches to whatever the harness hashes as configuration (its D15), so every row records them
+
+## 2. Keyword leg (D1, D2)
+
+- [ ] 2.1 `infra/postgres/init/080_retrieval_fts.sql`: the `search_tsv` generated column and its GIN index, idempotent. Add `("opencg", "entity", "search_tsv")` to `storage/schema.py` with a readiness test
+- [ ] 2.2 `CatalogStore.lexical_search`: chunk rows only, any-term English tsquery, `ts_rank_cd` on `search_tsv`, the trigram fallback, and the two switches. Fake-pool tests record the SQL for each switch combination
+- [ ] 2.3 A live test against the dev Postgres: stemmed match, any-term match, and no parent row returned
+
+## 3. Embedding profile, title and heading path (D3, D4)
+
+- [ ] 3.1 `chunk_text`: `heading_path` metadata, fenced code ignored. Tests for nesting, level reset, code fences, and no headings
+- [ ] 3.2 Git connector: the title from front matter, then the first `# ` heading, then the path. Chunk titles use it. Tests for each case, and that source URIs are unchanged
+- [ ] 3.3 Ingestion: embed the prefixed template; store raw text; add `embed_profile` to the payload; honour `document_profile`. Tests on the embedded input and payload
+- [ ] 3.4 Pipeline: prefix the query; count `profile_mismatch` into the span attribute and `opencg_retrieval_profile_mismatch_total` (defined in `opencg_shared/metrics.py`); warn once per process. Tests for both
+- [ ] 3.5 Token accounting is unchanged: `ingest_embed` and `hybrid_retrieval` counters still increment, with the prefixed input's token counts
+
+## 4. Entitlement backfill (D5)
+
+- [ ] 4.1 Hybrid stage: overfetch both legs to `min(top_k × entitle_overfetch, 200)` and return that many fused candidates when `entitle_backfill` is on
+- [ ] 4.2 Entitle stage: keep the first `top_k` allowed, record `beyond_top_k` drops, and add `requested`, `allowed` and `short` to the span. Tests: backfill, short, overflow audited, one OPA call
+- [ ] 4.3 OPA policy test with a 200-candidate input; record its latency in the pull request
+
+## 5. Filters (D6)
+
+- [ ] 5.1 Pipeline: validate `filters` (422 `invalid_arguments` before any embedding call); apply them to both legs. Tests for each key, lists, unknown keys and wrong types, and that a filter can't widen access
+- [ ] 5.2 MCP server: declare the two keys in `tools.ts` with no additional properties; map the pipeline's 422 to `invalid_arguments`. Tests
+
+## 6. Usage out of the tool text (D7)
+
+- [ ] 6.1 `server.ts`: text content is `{correlation_id, fragments}`; usage and the context hash go to `_meta`. Update the MCP tests that parse the text
+- [ ] 6.2 Check that `tests/smoke`, `demo/scripts` and the harness's A3 parser read only `correlation_id` and `fragments` from the text. Update any that read `usage`
+
+## 7. Smoke, docs and operations
+
+- [ ] 7.1 Smoke: a restricted persona gets `top_k` fragments where enough allowed documents exist; the `/readyz` check names `080_retrieval_fts.sql` on an old volume (unit-level if a live old volume is impractical)
+- [ ] 7.2 `docs/MCP.md` (usage in `_meta`, the `filters` keys), `docs/OPERATIONS.md` (apply the init script; re-ingest to change the embedding profile; what `profile_mismatch` means), `docs/ARCHITECTURE.md` (retrieval stages). Run `make check-docs`
+- [ ] 7.3 `CHANGELOG.md` entry
+
+## 8. Measure (design, Measurement)
+
+- [ ] 8.1 Re-seed the demo stack with the corpus pinned by the baseline, with all switches on; confirm `profile_mismatch = 0` and `make demo-corpus-smoke` has zero leaks. Record its hit rate beside 92.5%
+- [ ] 8.2 Development-slice ablation: all on (twice, for noise), each switch off in turn (five rows), and the reference build; A3 on gemma4:31b, one run each. Turn off any switch that leaks or clearly harms first-call recall@5, and record why
+- [ ] 8.3 Evaluation-set keep decision: A3 on both models, three runs, against the reference row under the harness's keep rule. Record the scorecard and ledger entry; the pull request states kept or not kept
+- [ ] 8.4 If not kept, stop and bring the scorecard to the owner before any further change
+
+## 9. Verify and ship
+
+- [ ] 9.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green
+- [ ] 9.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request
+- [ ] 9.3 After merge: `openspec archive improve-retrieval-basics` (after `add-identity-and-opa` is archived), and delete the roadmap item in the same pull request. Propose the clean-up that removes the `retrieval.basics` switches
