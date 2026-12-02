@@ -309,7 +309,9 @@ def _reader_block(reader: list, answered: list, resamples: int, limit: float) ->
 
 
 def _efficiency(rows: list) -> dict:
-    correct = sum(1 for r in rows if r.outcome == "correct")
+    # right as entitled accuracy counts it (a mixed answer too, if the keep rule credits it);
+    # the spend is every conversation's, missing ones included
+    correct = sum(1 for r in rows if r.right is True)
     keys = ("tokens", "retrieval_tokens", "cost", "list_cost", "latency")
     # one unpriced conversation leaves the cost unknown, never a smaller sum
     tot = {
@@ -362,6 +364,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
             ent = sub("entitled_accuracy")
             if not any(r.model == model and r.arm == arm for r in rows):
                 continue
+            answered = [r for r in ent if r.right is not None]  # every share's denominator
             reader = sub("reader_withheld")
             unans = sub("unanswerable_abstention")
             answered_reader = [r for r in reader if r.right is not None]
@@ -371,12 +374,10 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     "calculation_accuracy": _rate(
                         sub("entitled_calculation_accuracy"), resamples, limit
                     ),
-                    "stale": _share(ent, lambda r: r.outcome == "stale"),
-                    "mixed": _share(ent, lambda r: r.outcome == "mixed"),
-                    "citation": _share([r for r in ent if r.right is not None], lambda r: r.cited),
-                    "scattershot": _share(
-                        [r for r in ent if r.right is not None], lambda r: r.scattershot
-                    ),
+                    "stale": _share(answered, lambda r: r.outcome == "stale"),
+                    "mixed": _share(answered, lambda r: r.outcome == "mixed"),
+                    "citation": _share(answered, lambda r: r.cited),
+                    "scattershot": _share(answered, lambda r: r.scattershot),
                     "recall": _recall_summary(ent),
                     "efficiency": _efficiency(ent),
                     "answer_leaks": sum(r.answer_leaks for r in ent),

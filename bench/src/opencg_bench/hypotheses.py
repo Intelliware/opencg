@@ -355,12 +355,12 @@ def _h5(rows: list, model: str, spec: dict, limit: float = 0.05) -> dict:
             "note": "over the missing-output limit: no result",
         }
     per_q: dict[str, list[float]] = defaultdict(lambda: [0.0, 0, 0.0, 0])
-    for r in a:
+    for r in a:  # right as entitled accuracy counts it
         per_q[r.question][0] += r.tokens
-        per_q[r.question][1] += int(r.outcome == "correct")
+        per_q[r.question][1] += int(r.right is True)
     for r in b:
         per_q[r.question][2] += r.tokens
-        per_q[r.question][3] += int(r.outcome == "correct")
+        per_q[r.question][3] += int(r.right is True)
     tot = [sum(v[i] for v in per_q.values()) for i in range(4)]
     ratio = (tot[0] / tot[1]) / (tot[2] / tot[3]) if tot[1] and tot[3] and tot[2] else float("inf")
     lo, hi = stats.ratio_of_totals_interval([tuple(v) for v in per_q.values()])
