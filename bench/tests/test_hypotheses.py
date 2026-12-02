@@ -208,3 +208,38 @@ def test_recall_summary_aggregates_candidate_recall_and_skips_missing() -> None:
     rows[2].recall, rows[2].right = hit, None  # a missing conversation is left out
     s = _recall_summary(rows[:3])
     assert s["candidate_first_at_1"] == 0.5 and s["candidate_conversation"] == 0.5
+
+
+def test_a_withheld_h6_is_never_met() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    hyp["confirmatory"]["H6"]["target_points"] = 25
+    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 59
+    res = evaluate_baseline(_h6_rows(), hyp, ["gemma", "opus"])
+    h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert all(t["met"] is False for t in h6)
+
+
+def _h3_rows():
+    rows = arm_rows("A3", "opus", 0.9) + arm_rows("A3", "opus", 0.95, set_="reader")
+    rows += arm_rows("A3", "opus", 0.9, set_="unanswerable")
+    return rows
+
+
+def test_h3_leak_first_even_in_a_missing_conversation() -> None:
+    rows = _h3_rows()
+    rows[0].right, rows[0].context_leaks = None, 1  # missing, but it had seen a leak
+    (h3,) = evaluate_baseline(rows, HYP, ["opus"])["descriptive"]["H3"]
+    assert h3["evaluated"] is True and h3["passed"] is False and h3["leaks"] == 1
+
+
+def test_h3_is_withheld_without_the_reader_set_or_over_the_missing_limit() -> None:
+    no_reader = arm_rows("A3", "opus", 0.9)
+    (h3,) = evaluate_baseline(no_reader, HYP, ["opus"])["descriptive"]["H3"]
+    assert h3["evaluated"] is False and h3["passed"] is False
+    rows = _h3_rows()
+    for r in [r for r in rows if r.set == "reader"][:30]:
+        r.right = None
+    (h3,) = evaluate_baseline(rows, HYP, ["opus"])["descriptive"]["H3"]
+    assert h3["evaluated"] is False and "reader_withheld" in h3["note"]
+    (h3,) = evaluate_baseline(_h3_rows(), HYP, ["opus"])["descriptive"]["H3"]
+    assert h3["evaluated"] is True and h3["passed"] is True
