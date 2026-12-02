@@ -48,7 +48,7 @@ At the default chunking (2,000 characters, 200 overlap), the corpus comes to abo
 
 The demo overlay mounts `demo/.corpus` read-only at `/opt/opencg/demo-corpus`, and `make demo-up` creates the directory first. Each corpus folder is copied to `/tmp/opencg-corpus-<division>-<class>`, committed and ingested exactly as the packs are, which gives source URIs `git://opencg-corpus-<division>-<class>/…`. That is 42 ingest runs: 14 divisions × 3 classes.
 
-*Why:* this reuses a path that is already tested, with its content-hash idempotency, so re-seeding is safe and only changed files are re-embedded. The distinct prefix keeps `demo-reset`'s pack prefixes from ever matching corpus entities.
+*Why:* this reuses a path that is already tested: entity IDs are stable, so re-seeding creates no duplicates. Every run re-embeds every chunk, though, so a corpus re-seed takes as long as the first load (measured: 14 minutes, then 12); re-seeding without `CORPUS` leaves the loaded corpus in place. The distinct prefix keeps `demo-reset`'s pack prefixes from ever matching corpus entities.
 
 ### D4. Text extraction off by default for the corpus
 
@@ -93,12 +93,13 @@ The coverage numbers are recorded in the pull request as openCG's starting point
 
 ## Risks / Trade-offs
 
-- **Seeding time and disk.** Embedding about 4,600 chunks on CPU Ollama takes minutes, not seconds, and the unpacked release is about 10 MB. → The docs give measured timings. Re-seeding skips unchanged files.
+- **Seeding time and disk.** Embedding about 4,600 chunks on CPU Ollama takes minutes, not seconds, and the unpacked release is about 10 MB. → The docs give measured timings and say to re-seed without `CORPUS` unless the corpus changed.
 - **Front matter is embedded with each document.** The first chunk of every document carries its YAML. That may help or hurt retrieval; `improve-retrieval-basics` measures it.
 - **Leak-term false positives.** A term that also appears in public text could flag a false leak. → The corpus checker already treats cross-division matches as warnings. The smoke check reports the term and fragment, so a false positive is fixed in the corpus's fact data, not suppressed here.
 - **Two repositories move together.** A corpus release that renames divisions would break the loader. → The division list in `corpora.json` is checked against the unpacked folders before any ingest.
+- **The corpus competes with the packs.** With both loaded, two of `make demo-smoke`'s reader-referral checks (wealth-1, retail-1) rank a corpus procedure above the pack's referral document. CI never loads the corpus, so CI is unaffected; the docs say to run the scripted pack demo on a stack without the corpus. This is also the argument for a corpus removal command (open question below).
 - **Keycloak gets 11 more service accounts** on every demo seed. This is dev only, and they are cheap.
 
 ## Open Questions
 
-- **Corpus removal.** Should there be a `make demo-reset CORPUS=…`, or is "start a fresh stack" enough for a benchmark dataset? Proposed answer: leave it out until the harness shows a need, because content-hash re-ingest already keeps a seeded corpus current.
+- **Corpus removal.** Should there be a `make demo-reset CORPUS=…`, or is "start a fresh stack" enough for a benchmark dataset? Proposed answer: leave it out of this change. The competition with the pack scripts (above) shows a need, so propose it as a follow-up if the demo or benchmark work needs pack-only and corpus stacks side by side.

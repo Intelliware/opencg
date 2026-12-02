@@ -19,6 +19,8 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Bank-scale demo corpus** (`add-demo-corpus`): `make demo-seed CORPUS=juniper-bay[@<version>]` downloads a release of the synthetic Juniper Bay corpus (about 1,500 documents, 14 divisions, 345 questions), verifies the SHA-256 pinned in `demo/corpora.json`, and loads each division's folders with their classification. Text extraction is off for the corpus unless `CORPUS_EXTRACT=1`. `make demo-corpus-smoke` fails on any confidential fragment or leak term returned to `demo-reader` and reports how often each question's answering document is retrieved. The 11 new divisions are confidential domains in the OPA data, each with a demo role and an `opencg-demo-<division>` service account; `demo-compliance` holds every domain role. See `docs/DEMO.md` step 7.
+
 - **Demo packs** (`add-showcase-seed-packs`):
   - synthetic wealth, payments and retail banking content at the fictional Juniper Bay Financial Group (`demo/packs/`), split into public, internal and `confidential:<pack>` folders;
   - five demo personas created in the bundled Keycloak at seed time (dev only), plus optional per-persona dev API keys;

@@ -56,6 +56,35 @@ test_demo_domain_roles_do_not_cross if {
 	decide_one(["reader", "wealth", "payments", "retail"], "confidential:legal") == {"allow": false, "reason": "classification_restricted"}
 }
 
+# Corpus divisions (add-demo-corpus): every Juniper Bay division is a confidential
+# domain that its own role opens, and no other division's role does.
+corpus_divisions := [
+	"capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr",
+	"insurance", "payments", "retail", "risk", "technology", "treasury", "wealth",
+]
+
+test_corpus_divisions_allowed_only_with_their_role if {
+	every domain in corpus_divisions {
+		decide_one(["reader", domain], concat(":", ["confidential", domain])) == {"allow": true, "reason": "allowed"}
+		decide_one(["reader"], concat(":", ["confidential", domain])) == {"allow": false, "reason": "classification_restricted"}
+	}
+}
+
+test_corpus_division_roles_do_not_cross if {
+	every role in corpus_divisions {
+		every domain in corpus_divisions {
+			cross_division_denied(role, domain)
+		}
+	}
+}
+
+cross_division_denied(role, domain) if role == domain
+
+cross_division_denied(role, domain) if {
+	role != domain
+	decide_one(["reader", role], concat(":", ["confidential", domain])) == {"allow": false, "reason": "classification_restricted"}
+}
+
 test_legal_only_principal_gets_legal_content_but_not_internal if {
 	decide_one(["legal"], "confidential:legal") == {"allow": true, "reason": "allowed"}
 	decide_one(["legal"], "internal") == {"allow": false, "reason": "classification_restricted"}
@@ -67,8 +96,8 @@ test_unknown_classification_denied_whatever_the_roles if {
 }
 
 test_undeclared_confidential_domain_is_unknown if {
-	# `hr` is not in confidential_domains, so holding a role `hr` does not help.
-	decide_one(["reader", "hr"], "confidential:hr") == {"allow": false, "reason": "unknown_classification"}
+	# `marketing` is not in confidential_domains, so holding a role `marketing` does not help.
+	decide_one(["reader", "marketing"], "confidential:marketing") == {"allow": false, "reason": "unknown_classification"}
 	decide_one(["reader", "legal"], "confidential:") == {"allow": false, "reason": "unknown_classification"}
 	decide_one(["reader", "legal"], "confidential:legal:x") == {"allow": false, "reason": "unknown_classification"}
 }
@@ -92,7 +121,7 @@ test_empty_roles_get_no_role if {
 }
 
 test_unrecognised_roles_get_no_role if {
-	decide_one(["viewer", "hr"], "public") == {"allow": false, "reason": "no_role"}
+	decide_one(["viewer", "marketing"], "public") == {"allow": false, "reason": "no_role"}
 }
 
 test_missing_roles_get_no_role if {

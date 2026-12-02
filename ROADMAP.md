@@ -50,7 +50,7 @@ Each item has:
 
 ### add-demo-corpus
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: demo-corpus
 - **Depends on:** add-showcase-seed-packs

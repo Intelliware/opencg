@@ -41,8 +41,14 @@ if [ -n "$(docker ps -q --filter label=com.docker.compose.service=grafana 2>/dev
 fi
 COMPOSE+=(--env-file "$ROOT/.env" --profile dev --profile idp)
 
-# The demo overlay mounts this file into pipeline and mcp-server; it must exist.
+# The demo overlay mounts this file into pipeline and mcp-server, and demo/.corpus
+# into ingestion; both must exist.
 [ -f "$DEMO/.api-keys.json" ] || printf '[]\n' >"$DEMO/.api-keys.json"
+mkdir -p "$DEMO/.corpus"
+
+# The bulk corpus helper (demo/scripts/corpus.py) needs PyYAML, so it runs with the
+# workspace's Python rather than the system python3.
+CORPUS_PY=(uv run -q --project "$ROOT" --package opencg-shared python "$DEMO/scripts/corpus.py")
 
 OIDC_ISSUER="$(cfg OPENCG__KEYCLOAK__PUBLIC_URL "http://localhost:$(cfg OPENCG__KEYCLOAK__HOST_PORT 8380)")/realms/opencg"
 PIPELINE_URL="http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)"
@@ -73,6 +79,10 @@ classification_of() {
 
 # prefix_of PACK CLASS: the source URI prefix of every entity from that folder.
 prefix_of() { printf 'git://opencg-demo-%s-%s/' "$1" "$2"; }
+
+# corpus_prefix_of DIVISION CLASS: the same for a bulk corpus folder. Distinct from
+# every pack prefix, so demo-reset PACK=<pack> never selects a corpus entity.
+corpus_prefix_of() { printf 'git://opencg-corpus-%s-%s/' "$1" "$2"; }
 
 # pack_uri_sql PACK [COLUMN]: a SQL condition true only for the pack's three exact
 # folder prefixes (starts_with, so no LIKE wildcards can widen the match).
@@ -118,4 +128,27 @@ client_token() {
     --data-urlencode "client_id=$client" \
     --data-urlencode "client_secret=$secret" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+}
+
+# check_corpus_counts: (after corpus prepare) live corpus documents per folder and classification match
+# the catalogue, and no chunk carries another classification.
+check_corpus_counts() {
+  local division class n want got wrong prefix expected bad=0
+  expected="$("${CORPUS_PY[@]}" counts "$DEMO/.corpus/$CORPUS_REL")" || die "reading the corpus catalogue failed"
+  while IFS=$'\t' read -r division class n; do
+    want="$(classification_of "$division" "$class")"
+    prefix="$(corpus_prefix_of "$division" "$class")"
+    got="$(sql "SELECT count(DISTINCT split_part(source_uri, '#', 1)) FROM opencg.entity
+                WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                  AND classification = '$want'")"
+    wrong="$(sql "SELECT count(*) FROM opencg.entity
+                  WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                    AND classification <> '$want'")"
+    if [ "$got" != "$n" ] || [ "$wrong" != "0" ]; then
+      echo "✗ corpus $division/$class: $got of $n documents as $want, $wrong chunk(s) misclassified" >&2
+      bad=1
+    fi
+  done <<<"$expected"
+  [ "$bad" = 0 ] || die "corpus counts don't match the catalogue"
+  say "corpus counts match the catalogue"
 }

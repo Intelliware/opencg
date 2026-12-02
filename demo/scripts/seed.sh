@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# make demo-seed PACK=wealth|payments|retail|all
+# make demo-seed PACK=wealth|payments|retail|all [CORPUS=juniper-bay[@<version>]]
 #
 # 1. Demo roles, personas and service accounts in the bundled Keycloak (idempotent;
 #    a re-run also removes demo roles a persona should no longer have).
 # 2. Ingests demo/packs/group/internal once, then each pack's public, internal and
 #    confidential folders as separate runs (confidential as confidential:<pack>).
 # 3. Restores the concepts a previous demo-reset tombstoned in the selected packs.
+# 4. With CORPUS (or CORPUS_DIR), loads the bulk corpus after the packs: a pinned,
+#    checksum-verified release (demo/corpora.json), one ingest run per
+#    corpus/<division>/<class>/ folder, text extraction off unless CORPUS_EXTRACT=1.
 # Runs only with OPENCG__ENVIRONMENT=dev. DEMO_STUB=1 uses the smoke chat stub.
 set -euo pipefail
 # shellcheck source=demo/scripts/common.sh
@@ -13,6 +16,13 @@ source "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
 require_dev
 select_packs "${1:-${PACK:-all}}"
+
+# Resolve, download and verify the corpus first, so a bad version or checksum stops
+# the seed before anything changes.
+if [ -n "${CORPUS:-}${CORPUS_DIR:-}" ]; then
+  corpus_vars="$("${CORPUS_PY[@]}" prepare)" || die "corpus not loaded"
+  eval "$corpus_vars"
+fi
 
 # Read demo/personas.json once, in this shell, so a missing or malformed file stops
 # the script (a python3 inside < <(...) would fail silently).
@@ -258,4 +268,55 @@ for pack in "${SELECTED[@]}"; do
 done
 restore_reset_concepts
 
-echo "✓ demo seeded: ${SELECTED[*]}. Sign in as demo-advisor, demo-payments-ops, demo-branch, demo-compliance or demo-reader (password: OPENCG__DEMO__PASSWORD in .env). See docs/DEMO.md."
+# --- Bulk corpus (add-demo-corpus) ------------------------------------------------
+# ingest_corpus_folder DIVISION CLASS: like ingest_folder, from the mounted corpus.
+ingest_corpus_folder() {
+  local division="$1" class="$2" classification log
+  classification="$(classification_of "$division" "$class")"
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    src=/opt/opencg/demo-corpus/$1/corpus/$2/$3
+    dst=/tmp/opencg-corpus-$2-$3
+    [ -d "$src" ] || { echo "missing $src" >&2; exit 1; }
+    rm -rf "$dst" && cp -R "$src" "$dst"
+    git -C "$dst" init -q
+    git -C "$dst" config user.name "openCG Demo"
+    git -C "$dst" config user.email "demo@localhost"
+    git -C "$dst" add . && git -C "$dst" commit -qm "demo corpus $2/$3"
+  ' sh "$CORPUS_REL" "$division" "$class" </dev/null
+  log="$(mktemp)"
+  if ! "${COMPOSE[@]}" exec -T ${INGEST_ENV[@]+"${INGEST_ENV[@]}"} ${CORPUS_ENV[@]+"${CORPUS_ENV[@]}"} ingestion \
+    uv run --package opencg-ingestion python -m opencg_ingestion.cli git "/tmp/opencg-corpus-$division-$class" \
+    --classification "$classification" >"$log" 2>&1 </dev/null; then
+    tail -n 30 "$log" >&2
+    rm -f "$log"
+    die "ingesting corpus $division/$class failed"
+  fi
+  rm -f "$log"
+  say "ingested corpus $division/$class as $classification"
+}
+
+if [ -n "${CORPUS_LABEL:-}" ]; then
+  "${COMPOSE[@]}" exec -T ingestion test -d "/opt/opencg/demo-corpus/$CORPUS_REL/corpus" </dev/null ||
+    die "the ingestion container can't see demo/.corpus; restart the stack with make demo-up"
+  CORPUS_ENV=()
+  if [ "${CORPUS_EXTRACT:-0}" = "1" ]; then
+    "${CORPUS_PY[@]}" estimate "$DEMO/.corpus/$CORPUS_REL" "$(cfg OPENCG__PROVIDERS__CHAT__MODEL gemma4:31b)"
+    sleep 10 # time to read the estimate and stop
+  else
+    CORPUS_ENV=(-e OPENCG__PROVIDERS__EXTRACTION__ENABLED=false)
+    say "corpus: knowledge-graph text extraction off (CORPUS_EXTRACT=1 turns it on)"
+  fi
+  read -r -a corpus_divisions <<<"$CORPUS_DIVISIONS"
+  started=$SECONDS
+  for division in "${corpus_divisions[@]}"; do
+    for class in "${CLASSES[@]}"; do
+      ingest_corpus_folder "$division" "$class"
+    done
+  done
+  check_corpus_counts
+  say "corpus $CORPUS_LABEL loaded in $(((SECONDS - started) / 60))m$(((SECONDS - started) % 60))s"
+  [ "$CORPUS_PINNED" = 1 ] || say "corpus came from CORPUS_DIR: not a pinned release"
+fi
+
+echo "✓ demo seeded: ${SELECTED[*]}${CORPUS_LABEL:+ + corpus $CORPUS_LABEL}. Sign in as demo-advisor, demo-payments-ops, demo-branch, demo-compliance or demo-reader (password: OPENCG__DEMO__PASSWORD in .env). See docs/DEMO.md."

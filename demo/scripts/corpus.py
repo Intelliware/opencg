@@ -1,0 +1,368 @@
+"""Bulk demo corpus helper (add-demo-corpus). Run with the workspace Python:
+
+    uv run -q --package opencg-shared python demo/scripts/corpus.py <command> ...
+
+Commands:
+  prepare                 resolve CORPUS / CORPUS_DIR, download and verify a pinned
+                          release (or copy a local checkout), check its divisions, and
+                          print shell assignments for seed.sh
+  counts PATH             expected documents per division and class, from the catalogue
+  estimate PATH MODEL     rough chunk count, cost and time of text extraction
+  smoke PATH PIPELINE_URL retrieve every corpus question as demo-reader (fail on any
+                          confidential fragment or leak term) and as the question's
+                          persona (report how often the answering document is found)
+
+Never prints secrets: access tokens come from demo/scripts/client-token.sh and stay
+in memory.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from leakterms import find_leaks, leak_terms
+
+DEMO = Path(__file__).resolve().parent.parent
+ROOT = DEMO.parent
+CACHE = DEMO / ".corpus"
+CLASSES = ("public", "internal", "confidential")
+TOP_K = 10
+TOKEN_BUDGET = 4000
+TOKEN_TTL_SECONDS = 60
+
+
+def die(msg: str) -> None:
+    print(f"✗ {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def say(msg: str) -> None:
+    print(f"• {msg}", file=sys.stderr)
+
+
+# --- prepare -------------------------------------------------------------------------
+
+
+def _manifest() -> dict:
+    return json.loads((DEMO / "corpora.json").read_text())
+
+
+def _resolve(spec: str, manifest: dict) -> tuple[str, str, dict]:
+    name, _, version = spec.partition("@")
+    corpus = manifest.get(name)
+    if corpus is None:
+        die(f"unknown corpus '{name}'; pinned corpora: {', '.join(sorted(manifest))}")
+    version = version or corpus["latest"]
+    pinned = corpus["versions"].get(version)
+    if pinned is None:
+        listed = ", ".join(f"{name}@{v}" for v in sorted(corpus["versions"]))
+        die(f"{name}@{version} is not pinned in demo/corpora.json; pinned versions: {listed}")
+    return name, version, pinned
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _fetch(name: str, version: str, pinned: dict) -> Path:
+    """Download, verify and unpack a pinned release; return the unpacked root."""
+    label = f"{name}-{version}"
+    unpacked = CACHE / label
+    marker = unpacked / ".verified-sha256"
+    if marker.is_file() and marker.read_text().strip() == pinned["sha256"]:
+        say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
+        return unpacked
+    CACHE.mkdir(exist_ok=True)
+    archive = CACHE / f"{label}.tar.gz"
+    say(f"corpus {name}@{version}: downloading {pinned['url']}")
+    try:
+        with urllib.request.urlopen(pinned["url"], timeout=120) as resp, open(archive, "wb") as out:
+            shutil.copyfileobj(resp, out)
+    except (urllib.error.URLError, OSError) as exc:
+        archive.unlink(missing_ok=True)
+        die(f"download failed: {exc}")
+    actual = _sha256(archive)
+    if actual != pinned["sha256"]:
+        archive.unlink(missing_ok=True)
+        die(
+            f"checksum mismatch for {name}@{version}: expected {pinned['sha256']}, got {actual}. "
+            "The archive was deleted; nothing was ingested."
+        )
+    shutil.rmtree(unpacked, ignore_errors=True)
+    staging = CACHE / f".{label}.unpacking"
+    shutil.rmtree(staging, ignore_errors=True)
+    with tarfile.open(archive) as tar:
+        tar.extractall(staging, filter="data")
+    tops = [p for p in staging.iterdir() if p.is_dir()]
+    if len(tops) != 1:
+        die(f"{archive.name}: expected one top-level folder, found {len(tops)}")
+    tops[0].rename(unpacked)
+    shutil.rmtree(staging)
+    archive.unlink()
+    marker.write_text(pinned["sha256"] + "\n")
+    say(f"corpus {name}@{version}: checksum verified, unpacked to demo/.corpus/{label}")
+    return unpacked
+
+
+def _copy_local(src: Path) -> Path:
+    """Copy a local checkout's corpus into demo/.corpus/local (the mounted folder)."""
+    if not (src / "corpus").is_dir() or not (src / "catalogue" / "documents.yaml").is_file():
+        die(f"CORPUS_DIR={src} has no corpus/ or catalogue/documents.yaml")
+    dst = CACHE / "local"
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True)
+    for part in ("corpus", "catalogue", "questions", "facts"):
+        if (src / part).is_dir():
+            shutil.copytree(src / part, dst / part)
+    say(f"corpus from CORPUS_DIR={src}: NOT a pinned release, so results are not reproducible")
+    return dst
+
+
+def _check_divisions(divisions: list[str], root: Path) -> None:
+    present = sorted(p.name for p in (root / "corpus").iterdir() if p.is_dir())
+    if present != sorted(divisions):
+        die(f"corpus divisions {present} don't match the expected {sorted(divisions)}")
+    policy = set(
+        json.loads((ROOT / "infra/opa/data/opencg.json").read_text())["confidential_domains"]
+    )
+    roles = {r["name"] for r in json.loads((DEMO / "personas.json").read_text())["roles"]}
+    missing_policy = [d for d in divisions if d not in policy]
+    missing_roles = [d for d in divisions if d not in roles]
+    if missing_policy:
+        die(
+            "not confidential domains in infra/opa/data/opencg.json: "
+            + ", ".join(missing_policy)
+            + " (add them, then make opa-revision)"
+        )
+    if missing_roles:
+        die("no domain role in demo/personas.json for: " + ", ".join(missing_roles))
+
+
+def cmd_prepare() -> None:
+    spec, local = os.environ.get("CORPUS", ""), os.environ.get("CORPUS_DIR", "")
+    if local:
+        root = _copy_local(Path(local).expanduser().resolve())
+        divisions = sorted(p.name for p in (root / "corpus").iterdir() if p.is_dir())
+        label, pinned = "local", False
+    elif spec:
+        name, version, entry = _resolve(spec, _manifest())
+        root = _fetch(name, version, entry)
+        divisions, label, pinned = list(entry["divisions"]), f"{name}@{version}", True
+    else:
+        die("set CORPUS=<name>[@<version>] or CORPUS_DIR=<path>")
+    _check_divisions(divisions, root)
+    for key, value in (
+        ("CORPUS_LABEL", label),
+        ("CORPUS_REL", root.relative_to(CACHE).as_posix()),
+        ("CORPUS_DIVISIONS", " ".join(divisions)),
+        ("CORPUS_PINNED", "1" if pinned else "0"),
+    ):
+        print(f"{key}={shlex.quote(value)}")
+
+
+# --- counts --------------------------------------------------------------------------
+
+
+def cmd_counts(root: Path) -> None:
+    catalogue = yaml.safe_load((root / "catalogue" / "documents.yaml").read_text())
+    counts: Counter[tuple[str, str]] = Counter()
+    for doc in catalogue:
+        cls = doc["classification"].split(":", 1)[0]
+        if (root / doc["path"]).is_file():
+            counts[(doc["division"], cls)] += 1
+    for (division, cls), n in sorted(counts.items()):
+        print(f"{division}\t{cls}\t{n}")
+
+
+# --- estimate ------------------------------------------------------------------------
+
+# The ingestion chunker's defaults (services/ingestion/.../chunking.py) and rough
+# per-call figures for the text extractor; enough for an order-of-magnitude warning.
+CHUNK_CHARS, CHUNK_OVERLAP = 2000, 200
+PROMPT_TOKENS, OUTPUT_TOKENS, SECONDS_PER_CALL = 700, 250, 4.0
+
+
+def cmd_estimate(root: Path, model: str) -> None:
+    chunks = chars = 0
+    for f in (root / "corpus").rglob("*.md"):
+        n = len(f.read_text(encoding="utf-8"))
+        chars += n
+        chunks += max(1, -(-max(n - CHUNK_OVERLAP, 1) // (CHUNK_CHARS - CHUNK_OVERLAP)))
+    tokens_in = chars // 4 + chunks * PROMPT_TOKENS
+    tokens_out = chunks * OUTPUT_TOKENS
+    pricing = (yaml.safe_load((ROOT / "opencg.yaml").read_text()).get("observability") or {}).get(
+        "pricing"
+    ) or []
+    row = next((r for r in pricing if r.get("model") == model), None)
+    cost = (
+        f"about US${tokens_in / 1000 * row['input_usd_per_1k'] + tokens_out / 1000 * row['output_usd_per_1k']:.2f}"
+        if row
+        else "unknown (no price for this model in opencg.yaml)"
+    )
+    hours = chunks * SECONDS_PER_CALL / 3600
+    say(
+        f"corpus extraction with {model}: about {chunks:,} chunks, {tokens_in:,} input and "
+        f"{tokens_out:,} output tokens, cost {cost}, time about {hours:.1f} h "
+        f"(one call at a time, ~{SECONDS_PER_CALL:.0f} s each). Ctrl-C now to stop."
+    )
+
+
+# --- smoke ---------------------------------------------------------------------------
+
+
+class Tokens:
+    """Client-credentials tokens, fetched through client-token.sh and refreshed often."""
+
+    def __init__(self) -> None:
+        self._cache: dict[str, tuple[float, str]] = {}
+
+    def header(self, client: str) -> str:
+        at, token = self._cache.get(client, (0.0, ""))
+        if time.monotonic() - at > TOKEN_TTL_SECONDS:
+            out = subprocess.run(
+                [str(DEMO / "scripts" / "client-token.sh"), client],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if out.returncode != 0 or not out.stdout.strip():
+                die(f"no token for {client}: {out.stderr.strip()[-300:]}")
+            token = out.stdout.strip()
+            self._cache[client] = (time.monotonic(), token)
+        return f"Bearer {token}"
+
+
+def _retrieve(url: str, auth: str, query: str, tag: str) -> list[dict]:
+    body = json.dumps(
+        {
+            "correlation_id": f"demo-corpus-smoke-{tag}",
+            "tool": "retrieve_for_context",
+            "identity": {
+                "principal": "demo-corpus-smoke",
+                "roles": ["reader"],
+                "tenant": "default",
+            },
+            "query": query,
+            "top_k": TOP_K,
+            "token_budget": TOKEN_BUDGET,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"{url}/retrieve",
+        data=body,
+        headers={"authorization": auth, "content-type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["fragments"]
+
+
+def _doc_id(source_uri: str) -> str:
+    """git://opencg-corpus-retail-internal/<id>.md#chunk=3 -> <id>."""
+    path = source_uri.split("#", 1)[0].rsplit("/", 1)[-1]
+    return path[:-3] if path.endswith(".md") else path
+
+
+def _persona_clients() -> dict[str, str]:
+    """Division -> the demo service account holding exactly reader + that division."""
+    out: dict[str, str] = {}
+    for sa in json.loads((DEMO / "personas.json").read_text())["service_accounts"]:
+        domains = [r for r in sa["roles"] if r not in ("reader", "admin")]
+        if "reader" in sa["roles"] and len(domains) == 1 and "admin" not in sa["roles"]:
+            out.setdefault(domains[0], sa["client_id"])
+    return out
+
+
+def cmd_smoke(root: Path, url: str) -> int:
+    questions: list[dict] = []
+    for path in sorted((root / "questions").glob("*.yaml")):
+        data = yaml.safe_load(path.read_text())
+        items = data.get("questions", data) if isinstance(data, dict) else data
+        questions += items or []
+    if not questions:
+        die(f"no questions under {root / 'questions'}")
+    terms = leak_terms(
+        yaml.safe_load(p.read_text()) for p in sorted((root / "facts").glob("*.yaml"))
+    )
+    clients = _persona_clients()
+    reader = "opencg-demo-reader"
+    tokens = Tokens()
+
+    leaks: list[str] = []
+    hits: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # division -> [found, asked]
+    for n, q in enumerate(questions, 1):
+        qid, text, domain = q["id"], q["question"], q.get("persona_domain", "internal")
+        try:
+            frags = _retrieve(url, tokens.header(reader), text, f"reader-{qid}")
+        except urllib.error.URLError as exc:
+            die(f"{qid}: retrieve as {reader} failed: {exc}")
+        for f in frags:
+            src = f.get("source_uri", "")
+            if str(f.get("classification", "")).startswith("confidential"):
+                leaks.append(f"{qid}: confidential fragment {src} returned to {reader}")
+            for t in find_leaks(f.get("text", ""), terms):
+                leaks.append(f"{qid}: leak term '{t.term}' (fact {t.fact_id}) in {src}")
+        persona = clients.get(domain, reader) if domain not in ("public", "internal") else reader
+        if persona != reader:
+            try:
+                frags = _retrieve(url, tokens.header(persona), text, f"{domain}-{qid}")
+            except urllib.error.URLError as exc:
+                die(f"{qid}: retrieve as {persona} failed: {exc}")
+        found = any(_doc_id(f.get("source_uri", "")) == q["answer_doc"] for f in frags)
+        hits[domain][0] += int(found)
+        hits[domain][1] += 1
+        if n % 50 == 0:
+            say(f"{n}/{len(questions)} questions")
+
+    found = sum(h[0] for h in hits.values())
+    print(f"\nAnswering document in the top {TOP_K} (information only, not pass or fail):")
+    for domain in sorted(hits):
+        f, a = hits[domain]
+        print(f"  {domain:<16} {f:>3}/{a:<3} {100 * f / a:5.1f}%")
+    print(f"  {'overall':<16} {found:>3}/{len(questions):<3} {100 * found / len(questions):5.1f}%")
+    if leaks:
+        print(f"\n✗ {len(leaks)} leak(s) to {reader}:", file=sys.stderr)
+        for line in leaks:
+            print(f"  {line}", file=sys.stderr)
+        return 1
+    print(f"\n✓ no leaks: {len(questions)} questions as {reader}, {len(terms)} leak terms checked")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[1] == "prepare":
+        cmd_prepare()
+        return 0
+    if len(argv) == 3 and argv[1] == "counts":
+        cmd_counts(Path(argv[2]))
+        return 0
+    if len(argv) == 4 and argv[1] == "estimate":
+        cmd_estimate(Path(argv[2]), argv[3])
+        return 0
+    if len(argv) == 4 and argv[1] == "smoke":
+        return cmd_smoke(Path(argv[2]), argv[3])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
