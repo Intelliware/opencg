@@ -127,3 +127,35 @@ def test_norm_ppf() -> None:
 def test_sigma_d_counts_only_questions_with_three_runs() -> None:
     runs = {"q1": [True, True, False], "q2": [True, False]}  # q2 lost a run
     assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(2 / 9))
+
+
+def _exact_sf(k, n, p):
+    return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k, n + 1))
+
+
+@pytest.mark.parametrize(
+    ("k", "n", "p"),
+    [(3, 10, 0.5), (38, 42, 0.9), (68, 70, 0.9), (0, 20, 0.3), (20, 20, 0.3), (7, 40, 0.1)],
+)
+def test_binomial_tails_match_the_exact_sum(k, n, p) -> None:
+    assert stats.binom_sf(k, n, p) == pytest.approx(_exact_sf(k, n, p), rel=1e-9, abs=1e-15)
+    assert stats.binom_cdf(k, n, p) == pytest.approx(
+        1 - _exact_sf(k + 1, n, p), rel=1e-9, abs=1e-15
+    )
+
+
+def test_mcnemar_does_not_underflow_at_large_n() -> None:
+    a = {f"q{i}": True for i in range(60)}
+    b = {f"q{i}": False for i in range(60)}
+    res = stats.mcnemar(a, b)  # 60 flips one way, none the other
+    assert res["p"] > 0 and res["p"] == pytest.approx(2 * 0.5**60, rel=1e-6)
+
+
+def test_binomial_does_not_overflow_at_large_n() -> None:
+    assert stats.binom_sf(515, 1030, 0.5) == pytest.approx(0.5124, abs=1e-3)
+    # symmetry at p = 0.5: P(X <= k) = P(X >= n - k), both computed directly
+    assert stats.binom_cdf(450, 1030, 0.5) == pytest.approx(
+        stats.binom_sf(580, 1030, 0.5), rel=1e-9
+    )
+    assert 0.0 < stats.binom_cdf(450, 1030, 0.5) < 1e-4
+    assert 0.0 <= stats.binom_sf(1800, 2000, 0.9) <= 1.0

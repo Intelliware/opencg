@@ -73,16 +73,23 @@ def t_sf(t: float, df: float) -> float:
 
 
 def binom_sf(k: int, n: int, p: float) -> float:
-    """P(X >= k) for X ~ Binomial(n, p), summed exactly."""
+    """P(X >= k) for X ~ Binomial(n, p), as I_p(k, n - k + 1): stable for any n (no float
+    overflow from large binomial coefficients)."""
     if k <= 0:
         return 1.0
     if k > n:
         return 0.0
-    return min(1.0, sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k, n + 1)))
+    return betainc(k, n - k + 1, p)
 
 
 def binom_cdf(k: int, n: int, p: float) -> float:
-    return 1.0 - binom_sf(k + 1, n, p)
+    """P(X <= k), as I_{1-p}(n - k, k + 1): computed directly, never as 1 - sf, so a tiny
+    lower tail doesn't cancel to zero."""
+    if k < 0:
+        return 0.0
+    if k >= n:
+        return 1.0
+    return betainc(n - k, k + 1, 1.0 - p)
 
 
 def beta_ppf(q: float, a: float, b: float) -> float:
