@@ -61,8 +61,8 @@ class Row:
     scattershot: bool
     tokens: int
     retrieval_tokens: int
-    cost: float
-    list_cost: float
+    cost: float | None  # None: the model isn't in the price table
+    list_cost: float | None
     latency: float
     missing_reason: str | None
     fictional: bool
@@ -110,6 +110,22 @@ def _retrieval_tokens(rec: dict) -> int:
     return total
 
 
+def conversation_cost(
+    price: Price | None, rec: dict, usage: Usage
+) -> tuple[float | None, float | None]:
+    """(cost as charged, list cost) of one conversation, priced request by request, since
+    a long-context tier applies to one request's prompt. None for an unpriced model, or
+    for a tiered price with only the conversation's total recorded."""
+    if price is None:
+        return None, None
+    turns = [Usage.from_dict(u) for u in rec.get("turn_usage") or []]
+    if turns:
+        return sum(price.cost(u) for u in turns), sum(price.list_cost(u) for u in turns)
+    if price.tiers and usage.total:
+        return None, None
+    return price.cost(usage), price.list_cost(usage)
+
+
 def score_records(
     records: list[dict],
     ds: Dataset,
@@ -143,9 +159,9 @@ def score_records(
         answer = rec.get("answer")
         context = _a1_context(rec, docs, texts) + tool_context(rec.get("tool_calls") or [])
         usage = Usage.from_dict(rec.get("usage"))
-        price = prices.get(model_ids.get(rec["model"], rec["model"]))
-        cost = price.cost(usage) if price else 0.0
-        list_cost = price.list_cost(usage) if price else 0.0
+        cost, list_cost = conversation_cost(
+            prices.get(model_ids.get(rec["model"], rec["model"])), rec, usage
+        )
         rcl = (
             recall(
                 rec.get("tool_calls") or [],
@@ -294,13 +310,17 @@ def _reader_block(reader: list, answered: list, resamples: int, limit: float) ->
 
 def _efficiency(rows: list) -> dict:
     correct = sum(1 for r in rows if r.outcome == "correct")
+    keys = ("tokens", "retrieval_tokens", "cost", "list_cost", "latency")
+    # one unpriced conversation leaves the cost unknown, never a smaller sum
     tot = {
-        k: sum(getattr(r, k) for r in rows)
-        for k in ("tokens", "retrieval_tokens", "cost", "list_cost", "latency")
+        k: None if any(getattr(r, k) is None for r in rows) else sum(getattr(r, k) for r in rows)
+        for k in keys
     }
     if not correct:
         return {k + "_per_correct": "n/a" for k in tot} | {"correct": 0}
-    return {k + "_per_correct": _r(v / correct, 4) for k, v in tot.items()} | {"correct": correct}
+    return {
+        k + "_per_correct": None if v is None else _r(v / correct, 4) for k, v in tot.items()
+    } | {"correct": correct}
 
 
 def _recall_summary(rows: list) -> dict | None:
