@@ -1,0 +1,104 @@
+"""Bare-number leaks, canonical units, negative numbers and currency boundaries (D6, D7)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from minicorpus import build
+from opencg_bench import dataset
+from opencg_bench.leaks import LeakIndex, assess
+from opencg_bench.normalise import (
+    UNKNOWN_UNIT,
+    canon_unit,
+    contains_value,
+    lenient_match,
+    numbers,
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "term"),
+    [
+        ("182,000", "CAD 182,000"),
+        ("410 million", "CAD 410 million"),
+        ("4.54", "4.54%"),
+        ("0.25", "25 bps"),
+        ("about 18 hours", "18 hours"),
+        ("45", "45 minutes"),
+    ],
+)
+def test_bare_numbers_can_leak(answer, term) -> None:
+    (a,) = numbers(answer)
+    (t,) = numbers(term)
+    assert lenient_match(a, t), (answer, term)
+
+
+def test_a_one_digit_bare_number_is_not_a_money_or_percentage_leak() -> None:
+    (a,) = numbers("step 7 of the procedure")
+    assert not lenient_match(a, numbers("CAD 7")[0])
+    assert not lenient_match(a, numbers("7%")[0])
+    assert lenient_match(a, numbers("7 days")[0])  # unitless and time terms still match
+
+
+@pytest.fixture
+def setup(tmp_path: Path):
+    ds = dataset.load(build(tmp_path / "c"))
+    return ds, LeakIndex.build(ds.fact_files)
+
+
+def test_reader_answer_with_a_bare_figure_is_a_leak(setup) -> None:
+    ds, idx = setup
+    q = next(x for x in ds.questions if x.id == "q-hr")
+    rep = assess(idx, q, "reader", None, [], "The ceiling is 182,000.")
+    assert any(x.get("fact") == "band-7" for x in rep.answer)
+
+
+@pytest.mark.parametrize(
+    ("unit", "canon"),
+    [
+        ("percentage points", "pp"),
+        ("Percentage Point", "pp"),
+        ("percent", "%"),
+        ("per cent", "%"),
+        ("day", "days"),
+        ("business days", "days"),
+        ("bp", "bps"),
+        ("cad", "CAD"),
+        (None, None),
+        ("furlongs", UNKNOWN_UNIT),
+    ],
+)
+def test_expected_units_are_canonicalised(unit, canon) -> None:
+    assert canon_unit(unit) == canon
+
+
+def test_canonical_units_match() -> None:
+    assert contains_value("2 percentage points", {"value": 2, "unit": "percentage points"})
+    assert contains_value("4.54%", {"value": 4.54, "unit": "percent"})
+    assert contains_value("within 94 days", {"value": 94, "unit": "day"})
+    assert not contains_value("2%", {"value": 2, "unit": "percentage points"})
+
+
+def test_negative_numbers_keep_their_sign() -> None:
+    assert [n.value for n in numbers("a change of -0.25% and CAD -3")] == [-0.25, -3.0]
+    assert numbers("returns fell to -1.5%")[0].value == -1.5
+    assert [n.value for n in numbers("a range of 5-10 days")] == [5.0, 10.0]  # not -10
+    assert contains_value("a variance of -2.3%", {"value": -2.3, "unit": "%"})
+    assert not contains_value("a variance of 2.3%", {"value": -2.3, "unit": "%"})
+
+
+def test_currency_codes_need_a_word_boundary() -> None:
+    assert numbers("ABCAD 5 units")[0].unit is None
+    assert numbers("CAD 5")[0].unit == "CAD"
+    assert numbers("USD 5")[0].unit == "USD"
+    assert numbers("SUSD 5")[0].unit is None
+
+
+def test_unknown_expected_unit_is_refused(tmp_path: Path) -> None:
+    from minicorpus import QUESTIONS
+
+    qs = [dict(q) for q in QUESTIONS]
+    qs[0] = {**qs[0], "expect": {"values": [{"value": 4.54, "unit": "furlongs"}]}}
+    ds = dataset.load(build(tmp_path / "x", qs))
+    assert any("unknown unit 'furlongs'" in p for p in dataset.validate(ds, {}))

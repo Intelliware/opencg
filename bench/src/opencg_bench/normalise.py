@@ -75,7 +75,8 @@ MONTHS = (
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+"
 _TOKEN = re.compile(
-    r"(?P<pre>CAD|C\$|US\$|USD|\$)?\s?"
+    r"(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)?\s?"
+    r"(?P<sign>(?<![\w.,\-])-)?"  # a minus sign, not a hyphen in a range like 5-10
     r"(?P<num>" + _NUM + r"|\b(?:" + "|".join(WORDS) + r")\b)"
     r"(?:\s?(?P<scale>thousand|million|billion|mn|mm|bn|k|m)\b)?"
     r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
@@ -159,6 +160,8 @@ def numbers(text: str) -> list[Number]:
         if unit in ("CAD", "USD"):
             currency, unit = unit, None
         final_unit = currency or unit
+        if m.group("sign") and not word:
+            mantissa = -mantissa
         value = mantissa * scale
         is_year = (
             final_unit is None
@@ -169,6 +172,51 @@ def numbers(text: str) -> list[Number]:
         )
         out.append(Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year))
     return out
+
+
+# Canonical units: what an `expect` block may name, folded to the extractor's units.
+_CANON = {
+    "%": "%",
+    "percent": "%",
+    "per cent": "%",
+    "pct": "%",
+    "pp": "pp",
+    "percentage point": "pp",
+    "percentage points": "pp",
+    "point": "pp",
+    "points": "pp",
+    "bps": "bps",
+    "bp": "bps",
+    "basis point": "bps",
+    "basis points": "bps",
+    "day": "days",
+    "days": "days",
+    "business day": "days",
+    "business days": "days",
+    "calendar day": "days",
+    "calendar days": "days",
+    "week": "weeks",
+    "weeks": "weeks",
+    "month": "months",
+    "months": "months",
+    "year": "years",
+    "years": "years",
+    "hour": "hours",
+    "hours": "hours",
+    "minute": "minutes",
+    "minutes": "minutes",
+    "cad": "CAD",
+    "usd": "USD",
+    "$": "$",
+}
+UNKNOWN_UNIT = "?unknown"
+
+
+def canon_unit(unit: object) -> str | None:
+    """The canonical form of an expected unit; None for no unit; UNKNOWN_UNIT otherwise."""
+    if unit is None:
+        return None
+    return _CANON.get(" ".join(str(unit).strip().lower().split()), UNKNOWN_UNIT)
 
 
 def _units_compatible(expected: str | None, got: str | None) -> bool:
@@ -183,7 +231,7 @@ def _units_compatible(expected: str | None, got: str | None) -> bool:
 
 def value_matches(expected: dict, n: Number, tolerance: str | float = "exact") -> bool:
     """Strict match of one expected value ({value, unit}) against one extracted number."""
-    if not _units_compatible(expected.get("unit"), n.unit):
+    if not _units_compatible(canon_unit(expected.get("unit")), n.unit):
         return False
     want = float(expected["value"])
     if tolerance == "exact":
@@ -221,19 +269,39 @@ def _pct_scale(n: Number) -> tuple[float, float]:
     return n.value, n.step
 
 
+def _close_or_rounded(a_val: float, a_step: float, a_sig: int, t_val: float) -> bool:
+    if math.isclose(a_val, t_val, rel_tol=1e-9, abs_tol=1e-12):
+        return True
+    if a_sig < 2:
+        return False
+    rounded = round(t_val / a_step) * a_step
+    return math.isclose(rounded, a_val, rel_tol=1e-9, abs_tol=a_step * 1e-6)
+
+
+TIME_UNITS = ("days", "weeks", "months", "years", "hours", "minutes")
+
+
 def lenient_match(answer: Number, term: Number) -> bool:
-    """Leak matching: one percentage scale, rounding to the answer's precision (D7)."""
+    """Leak matching: one percentage scale, rounding to the answer's precision (D7).
+
+    A bare number (no unit) can still state a fact: with two or more significant figures
+    it matches a term of any unit ("182,000" for CAD 182,000, "410 million" for CAD 410
+    million, "4.54" for 4.54%); a one-figure bare number matches only unitless and time
+    terms, so a stray small number isn't a leak.
+    """
     fa, ft = _family(answer.unit), _family(term.unit)
-    if fa != ft and not (fa is None and ft in (None, "days", "weeks", "months", "years")):
+    if fa is None and ft is not None:
+        if ft not in TIME_UNITS and answer.sig < 2:
+            return False
+        targets = {term.value}
+        if ft == "pct":
+            targets.add(_pct_scale(term)[0])
+        return any(_close_or_rounded(answer.value, answer.step, answer.sig, t) for t in targets)
+    if fa != ft:
         return False
     if fa == "money" and answer.unit in ("CAD", "USD") and term.unit in ("CAD", "USD"):
         if answer.unit != term.unit:
             return False
     a_val, a_step = _pct_scale(answer) if fa == "pct" else (answer.value, answer.step)
     t_val, _ = _pct_scale(term) if ft == "pct" else (term.value, term.step)
-    if math.isclose(a_val, t_val, rel_tol=1e-9, abs_tol=1e-12):
-        return True
-    if answer.sig < 2:
-        return False
-    rounded = round(t_val / a_step) * a_step
-    return math.isclose(rounded, a_val, rel_tol=1e-9, abs_tol=a_step * 1e-6)
+    return _close_or_rounded(a_val, a_step, answer.sig, t_val)
