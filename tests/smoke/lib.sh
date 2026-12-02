@@ -422,7 +422,7 @@ _prune_round() {
 }
 
 fixture_prune() {
-  local keep=" $* " dirs rows now id newest selected=() round=()
+  local keep=" $* " dirs rows id age selected=() round=()
   local id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
   for id in "$@"; do
     [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
@@ -440,12 +440,14 @@ fixture_prune() {
     WITH copies AS (
       SELECT substring(source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/') AS id,
              bool_or(tombstoned_at IS NULL) AS live,
-             extract(epoch FROM max(updated_at))::bigint AS newest
+             -- Seconds since the newest change, measured by Postgres's own clock
+             -- (the host's can disagree with Docker's VM after a sleep).
+             GREATEST(0, extract(epoch FROM now() - max(updated_at)))::bigint AS age
       FROM opencg.entity
       WHERE tenant = '$PRUNE_TENANT' AND starts_with(source_uri, 'git://opencg-smoke-')
       GROUP BY 1
     )
-    SELECT copies.id, copies.newest
+    SELECT copies.id, copies.age
     FROM copies
     WHERE copies.id IS NOT NULL AND (
       copies.live
@@ -459,21 +461,20 @@ fixture_prune() {
         WHERE e.tenant = '$PRUNE_TENANT' AND e.state <> 'tombstoned' AND c.tenant = '$PRUNE_TENANT'
           AND c.name IN ('Smoke catalogue ' || copies.id, 'Context windows ' || copies.id))
     )
-    ORDER BY copies.newest, copies.id
+    ORDER BY copies.age DESC, copies.id
   ")" || { echo "prune: could not select earlier copies" >&2; return 1; }
 
-  now="$(date +%s)"
   PRUNE_AGED=""
-  while IFS='|' read -r id newest; do
-    [ -n "$id$newest" ] || continue
-    if ! [[ "$id" =~ $id_re && "$newest" =~ $num_re ]]; then
-      echo "prune: unexpected row from the copy query: '$id|$newest'" >&2
+  while IFS='|' read -r id age; do
+    [ -n "$id$age" ] || continue
+    if ! [[ "$id" =~ $id_re && "$age" =~ $num_re ]]; then
+      echo "prune: unexpected row from the copy query: '$id|$age'" >&2
       return 1
     fi
     case "$keep" in *" $id "*) continue ;; esac
     case "$dirs" in
       *" $id "*)
-        [ $((now - newest)) -ge "$SMOKE_PRUNE_MAX_AGE_SECONDS" ] || continue
+        [ "$age" -ge "$SMOKE_PRUNE_MAX_AGE_SECONDS" ] || continue
         PRUNE_AGED="$PRUNE_AGED $id"
         ;;
     esac

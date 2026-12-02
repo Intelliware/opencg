@@ -43,6 +43,8 @@ def copy_id(uri):
 assert args[:2] == ["exec", "-T"], args
 service = args[2]
 if service == "pipeline":
+    if state.get("pipeline_fail"):
+        sys.exit(1)
     print(state["tenant"]); print(state["collection_prefix"]); print(state["auth_mode"])
 elif service == "ingestion":
     if args[3:5] == ["rm", "-rf"]:
@@ -64,12 +66,20 @@ elif service == "postgres":
     names = set(re.findall(r"'((?:Smoke catalogue|Context windows) [A-Za-z0-9_-]+)'", sql))
     if "WITH copies AS" in sql:
         assert starts == ["git://opencg-smoke-"], sql
+        # A copy has work only through the clauses the query actually has:
+        # a live entity, a live stub concept, or a live edge at one.
+        live_clause = "copies.live" in sql
+        concept_clause = bool(re.search(
+            r"FROM opencg\.concept c\s+WHERE c\.tenant = '[^']*' AND c\.state <> 'tombstoned'", sql))
+        edge_clause = "FROM opencg.relationship_edge e" in sql and "e.state <> 'tombstoned'" in sql
         if state.get("bad_row"):
             print("bad id; drop|12")
         for c in copies:
             cid = copy_id(c["uri"])
-            if c["uri"].startswith(starts[0]) and cid and c.get("work", True):
-                print(f"{cid}|{c['newest']}")
+            work = ((live_clause and c["entities"]) or (concept_clause and c["concepts"])
+                    or (edge_clause and c["edges"]))
+            if c["uri"].startswith(starts[0]) and cid and work:
+                print(f"{cid}|{c['age']}")
     elif "edge_id" in sql:
         for c in copies:
             if names & {f"Smoke catalogue {copy_id(c['uri'])}", f"Context windows {copy_id(c['uri'])}"}:
@@ -171,14 +181,25 @@ class Stub:
 
 
 def copy(
-    cid: str, newest: int, *, tenant: str = "default", uri: str | None = None, entities: int = 2
+    cid: str,
+    age: int,
+    *,
+    tenant: str = "default",
+    uri: str | None = None,
+    entities: int = 2,
+    concepts: bool = True,
+    edges: bool = True,
 ) -> dict:
+    """A fixture copy; `age` is seconds since its newest entity changed (Postgres computes it).
+
+    `entities`, `concepts` and `edges` are what is still live (not tombstoned).
+    """
     return {
         "tenant": tenant,
         "uri": uri or f"git://opencg-smoke-{cid}/README.md",
-        "newest": newest,
-        "edges": [f"edge-{cid}"],
-        "concepts": [f"concept-{cid}-a", f"concept-{cid}-b"],
+        "age": age,
+        "edges": [f"edge-{cid}"] if edges else [],
+        "concepts": [f"concept-{cid}-a", f"concept-{cid}-b"] if concepts else [],
         "chunks": [f"chunk-{cid}"],
         "entities": [f"entity-{cid}-{n}" for n in range(entities)],
     }
@@ -254,19 +275,16 @@ def pruned_copies(stub: Stub) -> set[str]:
     return {re.fullmatch(r"entity-(.+)-\d+", e).group(1) for e in deletes(stub, "entities")}
 
 
-NOW = int(time.time())
-
-
 # --- selection -----------------------------------------------------------------
 
 
 def test_selects_finished_copies_only(env):
     copies = [
-        copy("gone", NOW - 60),  # directory missing: pruned
-        copy("running", NOW - 60),  # directory present, young: left
-        copy("stale", NOW - 10_000),  # directory present, past max age: pruned
-        copy("keep-gone", NOW - 60),  # kept, directory missing: left
-        copy("keep-stale", NOW - 10_000),  # kept, directory past max age: left
+        copy("gone", 60),  # directory missing: pruned
+        copy("running", 60),  # directory present, young: left
+        copy("stale", 10_000),  # directory present, past max age: pruned
+        copy("keep-gone", 60),  # kept, directory missing: left
+        copy("keep-stale", 10_000),  # kept, directory past max age: left
     ]
     result, events, stub = env(
         state(copies, ["running", "stale", "keep-stale"]), "keep-gone", "keep-stale"
@@ -287,10 +305,10 @@ def test_selects_finished_copies_only(env):
 
 def test_leaves_other_tenants_and_non_fixture_sources(env):
     copies = [
-        copy("gone", NOW - 60),
-        copy("other", NOW - 60, tenant="other-tenant"),
-        copy("demo", NOW - 60, uri="git://opencg-demo-wealth-public/policy.md"),
-        copy("corpus", NOW - 60, uri="git://opencg-corpus-hr-internal/doc.md"),
+        copy("gone", 60),
+        copy("other", 60, tenant="other-tenant"),
+        copy("demo", 60, uri="git://opencg-demo-wealth-public/policy.md"),
+        copy("corpus", 60, uri="git://opencg-corpus-hr-internal/doc.md"),
     ]
     result, _, stub = env(state(copies, []))
     assert result.returncode == 0, result.stderr
@@ -309,7 +327,7 @@ def test_leaves_other_tenants_and_non_fixture_sources(env):
     ],
 )
 def test_prefix_colliding_ids_are_kept_apart(env, keep, dirs, expected):
-    copies = [copy("abc", NOW - 60), copy("abc-legal", NOW - 60)]
+    copies = [copy("abc", 60), copy("abc-legal", 60)]
     result, _, stub = env(state(copies, dirs), *keep)
     assert result.returncode == 0, result.stderr
     assert pruned_copies(stub) == expected
@@ -329,7 +347,7 @@ def test_no_work_no_calls(env):
 
 
 def test_steps_run_in_order_with_payloads_and_paths(env):
-    result, events, _ = env(state([copy("old", NOW - 10_000)], ["old"]))
+    result, events, _ = env(state([copy("old", 10_000)], ["old"]))
     assert result.returncode == 0, result.stderr
     steps = []
     for event in events:
@@ -358,7 +376,7 @@ def test_steps_run_in_order_with_payloads_and_paths(env):
 def test_round_and_batch_boundaries(env):
     # 30 copies of 10 entities: a round of 25 (250 entity calls, so batches of
     # 200 and 50) and a round of 5 (50 calls).
-    copies = [copy(f"c{n:02d}", NOW - 60 + n, entities=10) for n in range(30)]
+    copies = [copy(f"c{n:02d}", 60 - n, entities=10) for n in range(30)]
     result, _, stub = env(state(copies, []))
     assert result.returncode == 0, result.stderr
     assert "pruned 30 earlier fixture copies" in result.stdout
@@ -384,14 +402,14 @@ def test_round_and_batch_boundaries(env):
 
 
 def test_failed_directory_listing_changes_nothing(env):
-    result, events, stub = env(state([copy("gone", NOW)], [], ingestion_down=True))
+    result, events, stub = env(state([copy("gone", 0)], [], ingestion_down=True))
     assert result.returncode != 0
     assert "could not list fixture directories" in result.stderr
     assert stub.calls == [] and events == []
 
 
 def test_server_error_partway_stops_before_entities(env):
-    copies = [copy("a", NOW - 60), copy("b", NOW - 60)]
+    copies = [copy("a", 60), copy("b", 60)]
     result, _, stub = env(state(copies, []), fail_path="/graph/concepts/concept-b-a")
     assert result.returncode != 0
     assert "HTTP 500" in result.stderr
@@ -400,14 +418,14 @@ def test_server_error_partway_stops_before_entities(env):
 
 
 def test_failed_directory_removal_stops_before_entities(env):
-    result, _, stub = env(state([copy("stale", NOW - 10_000)], ["stale"], rm_fails=True))
+    result, _, stub = env(state([copy("stale", 10_000)], ["stale"], rm_fails=True))
     assert result.returncode != 0
     assert "could not remove /tmp/opencg-smoke-stale" in result.stderr
     assert deletes(stub, "entities") == []
 
 
 def test_unexpected_row_changes_nothing(env):
-    result, events, stub = env(state([copy("gone", NOW)], [], bad_row=True))
+    result, events, stub = env(state([copy("gone", 0)], [], bad_row=True))
     assert result.returncode == 1
     assert "unexpected row" in result.stderr
     assert stub.calls == [] and events == []
@@ -415,7 +433,7 @@ def test_unexpected_row_changes_nothing(env):
 
 @pytest.mark.parametrize("max_age", ["2h", "-5", "1.5", " 60"])
 def test_bad_max_age_is_refused(env, max_age):
-    result, events, stub = env(state([copy("gone", NOW)], []), max_age=max_age)
+    result, events, stub = env(state([copy("gone", 0)], []), max_age=max_age)
     assert result.returncode == 2
     assert "SMOKE_PRUNE_MAX_AGE_SECONDS must be a whole number" in result.stderr
     assert stub.calls == [] and events == []
@@ -431,14 +449,14 @@ def test_bad_keep_id_is_refused(env):
 
 
 def test_open_mode_sends_no_token(env):
-    result, _, stub = env(state([copy("gone", NOW)], []))
+    result, _, stub = env(state([copy("gone", 0)], []))
     assert result.returncode == 0, result.stderr
     assert not any("/protocol/openid-connect/token" in c["path"] for c in stub.calls)
     assert all(c["auth"] is None for c in stub.calls)
 
 
 def test_oidc_mode_sends_the_token_and_never_prints_it(env):
-    result, _, stub = env(state([copy("gone", NOW)], [], auth_mode="oidc"))
+    result, _, stub = env(state([copy("gone", 0)], [], auth_mode="oidc"))
     assert result.returncode == 0, result.stderr
     token_calls = [c for c in stub.calls if c["path"].endswith("/protocol/openid-connect/token")]
     assert token_calls and token_calls[0]["path"] == "/realms/opencg/protocol/openid-connect/token"
@@ -447,3 +465,48 @@ def test_oidc_mode_sends_the_token_and_never_prints_it(env):
     # Qdrant needs no token, and the token never reaches the output.
     assert all(c["auth"] is None for c in stub.calls if c["path"].startswith("/collections/"))
     assert TOKEN not in result.stdout and TOKEN not in result.stderr
+
+
+# --- the work predicate ------------------------------------------------------------
+
+
+def test_work_comes_from_live_entities_concepts_or_edges(env):
+    copies = [
+        copy("entity-only", 60, concepts=False, edges=False),
+        copy("concept-only", 60, entities=0, edges=False),
+        copy("edge-only", 60, entities=0, concepts=False),
+        copy("done", 60, entities=0, concepts=False, edges=False),  # fully pruned
+    ]
+    result, _, stub = env(state(copies, []))
+    assert result.returncode == 0, result.stderr
+    assert "pruned 3 earlier fixture copies" in result.stdout
+    assert pruned_copies(stub) == {"entity-only"}
+    assert sorted(deletes(stub, "graph/concepts")) == [
+        "concept-concept-only-a",
+        "concept-concept-only-b",
+    ]
+    assert deletes(stub, "graph/edges") == ["edge-edge-only"]
+    lookups = [c["body"]["ids"] for c in stub.calls if c["path"].endswith("/points")]
+    looked_up = {i for ids in lookups for i in ids}
+    assert looked_up == {"chunk-entity-only", "chunk-concept-only", "chunk-edge-only"}
+
+
+# --- settings from the running pipeline ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"pipeline_fail": True}, "could not read the pipeline's settings"),
+        ({"tenant": "bad'tenant"}, "unexpected tenant"),
+        ({"tenant": ""}, "unexpected tenant"),
+        ({"collection_prefix": "acme git "}, "unexpected collection"),
+        ({"auth_mode": "kerberos"}, "unexpected auth mode"),
+    ],
+    ids=["exec-fails", "quote-in-tenant", "empty-tenant", "bad-prefix", "bad-auth-mode"],
+)
+def test_bad_pipeline_settings_change_nothing(env, override, message):
+    result, events, stub = env(state([copy("gone", 60)], [], **override))
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert stub.calls == [] and events == []
