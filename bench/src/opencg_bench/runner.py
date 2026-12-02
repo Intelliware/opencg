@@ -312,6 +312,10 @@ async def start(
     """
     from opencg_bench.arms import is_valid_arm
 
+    for label, values in (("arm", opts.arms), ("model", opts.models)):
+        repeated = sorted({v for v in values if values.count(v) > 1})
+        if repeated:
+            raise RunError(f"repeated {label}(s): {', '.join(repeated)}")
     unknown = [a for a in opts.arms if not is_valid_arm(a)]
     if unknown:
         raise RunError(
@@ -405,6 +409,7 @@ async def start(
         "run_id": runner.store.run_id,
         "run_started": started.isoformat(),
         "git_sha": head_sha(),
+        "bench_tree": bench_tree(),
         "run_type": kind,
         # A partial plan (LIMIT, a subset of kinds, fewer than 3 runs, not every configured
         # model) is never publishable.
@@ -451,6 +456,13 @@ async def start(
 RESUME_OPTIONS = ("arms", "models", "runs", "kinds", "slice", "limit")
 
 
+def bench_tree() -> str:
+    """The committed bench/ tree; with the git SHA it pins the harness a run used."""
+    from opencg_bench.manifest import git
+
+    return git("rev-parse", "HEAD:bench")
+
+
 def evaluation_set_problems(hyp: dict, ds: Dataset, seed: str) -> list[str]:
     """The pre-registered split must be the live one exactly (D11)."""
     from opencg_bench.dataset import DEV_FRACTION
@@ -484,6 +496,7 @@ def _resume(
     started: dt.datetime,
 ) -> dict:
     """Check that a resumed run meets the same stack and inputs; touch only resumed_at."""
+    from opencg_bench.manifest import head_sha
     from opencg_bench.results import INPUT_FILES, sha256_file
 
     files = input_files or INPUT_FILES
@@ -497,6 +510,9 @@ def _resume(
         "question_set_hash": runner.ds.question_set_hash(),
         "instruction_sha256": instruction_sha256(),
         "inputs": {name: sha256_file(p) for name, p in files.items() if p.is_file()},
+        "git_sha": head_sha(),
+        "bench_tree": bench_tree(),
+        "windows": runner.windows,
     }
     differ = [k for k, v in current.items() if previous.get(k) != v]
     if previous.get("publishable") and not pf.publishable:

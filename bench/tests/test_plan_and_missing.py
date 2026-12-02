@@ -441,3 +441,33 @@ async def test_a_finished_run_supersedes_its_partial_ledger_row(tmp_path, ds) ->
     assert report.current_reference(ledger) == "r1:A3"
     report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
     assert len(report.ledger_rows(ledger)) == 2  # an identical rebuild is a no-op
+
+
+async def test_resume_refuses_a_different_commit_tree_or_window(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert man["bench_tree"] and man["git_sha"]
+    resume = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all", resume="r1")
+    for key, value in (("git_sha", "0" * 40), ("bench_tree", "1" * 40)):
+        tampered = runner.store.manifest()
+        tampered[key] = value
+        runner.store.write_manifest(tampered)
+        with pytest.raises(RunError, match=key):
+            await start(runner, resume, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+        runner.store.write_manifest(man)
+    runner.windows["opus"] = 200_000
+    with pytest.raises(RunError, match="windows"):
+        await start(runner, resume, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+
+
+async def test_repeated_arms_or_models_are_refused(tmp_path, ds) -> None:
+    from opencg_bench.runner import RunError
+
+    runner = make_runner(tmp_path, ds)
+    with pytest.raises(RunError, match="repeated arm"):
+        await start(runner, Options(arms=["A3", "A3"], models=["opus"]), SEED)
+    with pytest.raises(RunError, match="repeated model"):
+        await start(runner, Options(arms=["A3"], models=["opus", "opus"]), SEED)
