@@ -9,7 +9,9 @@ Scoping assertions by prefix keeps mutations safe (the `Current-run assertions` 
 | `/retrieve` and MCP `retrieve_for_context`, dense leg | Qdrant top `2 × top_k` (20), then tombstoned points dropped | Tombstoning never touches Qdrant (`catalog.live_entity_ids`), and older chunks are near-identical vectors |
 | `/search/vector` (smoke and e2e) | Qdrant top `2 × top_k` (40), then tombstoned points dropped | Same |
 | `/retrieve`, lexical leg | `top_k` (10) from Postgres full-text search with `plainto_tsquery('simple', …)` | Every live copy contains every query word |
-| e2e `/graph/edges?state=candidate&limit=200` and `/entities?source=git&limit=200` | First 200 | The review queue is ordered by `confidence DESC, created_at DESC` (`graph.py:216`). Smoke's own lookup is safe, because its 0.99 edge is the newest at the top confidence; e2e's 0.9 `derived_from` edge (`graph.spec.ts:50-53`) falls behind every older 0.99 candidate left by runs that failed before promoting, and behind older 0.9 candidates |
+| Review queue: smoke and e2e `/graph/edges?state=candidate&limit=200`, and the admin UI's candidate tab (`limit: 50`, `src/app/graph/page.tsx:28`) that `graph.spec.ts:62-66` clicks through | First 200 (API) or 50 (UI) | Ordered by `confidence DESC, created_at DESC` (`graph.py:216`). Each run's 0.99 `related_to` edge is the newest at the top confidence, so smoke's and e2e's promote targets are safe. e2e's 0.9 `derived_from` reject target (`graph.spec.ts:50-53`) is the newest 0.9 edge, but it sits behind every older 0.99 candidate. Those come from copies nobody promotes: every `oidc` smoke run's `-legal` copy (`run.sh:411-415`), every e2e run's `-ui` copy (`ingestion.spec.ts:20-32`) and runs that failed before promoting. So the UI tab loses it after about 49 such candidates, and the API after about 199 |
+
+`/entities?source=git&limit=200`, which e2e also reads, is not crowded: it is ordered by `updated_at DESC` (`catalog.py:118-137`), so the newest run leads it, and it lists tombstoned rows anyway.
 
 ### How the graph is keyed
 
@@ -43,7 +45,7 @@ Two extractors write concepts, and they behave differently on repeat ingests:
 
 ### D1. A single-word token in every chunk and every current-run smoke query
 
-`fixture_token ID` prints `smk` followed by the ID's lowercase letters and digits: `20261202101500-4242` gives `smk202612021015004242`, and its legal copy `20261202101500-4242-legal` gives `smk202612021015004242legal`. `fixture_create` replaces a `SMOKE_RUN_TOKEN` placeholder in:
+`fixture_token ID` folds ASCII uppercase to lowercase, drops every character that is not a letter or digit, and prefixes `smk`. IDs may contain `[A-Za-z0-9_-]` (`fixture.sh:56`), so folding first keeps `FOO` and `BAR` distinct (`smkfoo`, `smkbar`). `20261202101500-4242` gives `smk202612021015004242`, and its legal copy `20261202101500-4242-legal` gives `smk202612021015004242legal`. `fixture_create` replaces a `SMOKE_RUN_TOKEN` placeholder in:
 
 - every paragraph of the README;
 - the docstring of each function in `context_tools.py`. Code is chunked per symbol by `chunk_code_by_symbols` (`chunking.py:187-238`), which drops the module node and any lines before the first symbol, so a module docstring would reach no chunk;
@@ -61,28 +63,34 @@ A unit test stamps the fixture the way `fixture_create` does and runs the ingest
 
 `fixture_prune [KEEP_ID…]`, run as a stage in `run.sh` after the Qdrant version check and before `fixture_create`, and by the e2e global setup before its `create`:
 
-1. **Read the effective settings.** Tenant and Qdrant collection prefix come from the running pipeline's own configuration (`load_config()` inside the pipeline container), so `opencg.yaml` and environment overrides both count. All SQL is scoped to that tenant, as the pipeline's delete routes are (`catalog.py:213`, `graph.py:357,478`).
-2. **Select prefixes to prune.** A fixture prefix under `git://opencg-smoke-` is a candidate when it is not in `KEEP_ID…` and it still has work: at least one live entity, or at least one non-tombstoned stub concept (D3). It is pruned when its directory is missing from the ingestion container, or when `max(updated_at)` over its entities is older than `SMOKE_PRUNE_MAX_AGE_SECONDS` (default 7200). Fully pruned prefixes are never selected again, so the cost of a run doesn't grow with history.
-3. **Graph.** Tombstone, through `DELETE /graph/edges/{id}`, every non-tombstoned edge with an endpoint among the selected prefixes' stub concepts; then those concepts, through `DELETE /graph/concepts/{id}`. The reason is `smoke: prune earlier runs`.
-4. **Qdrant.** If the `<prefix>git` collection is missing (404), there are no points. Otherwise, for the selected prefixes' chunk entities (`parent_entity_id IS NOT NULL`; parent rows are never upserted to Qdrant, `pipeline_runner.py:125-210`), live or tombstoned, ask which points exist (`POST /collections/{name}/points` with `with_payload` and `with_vector` false), then delete only those with `POST /collections/{name}/points/delete?wait=true`, in batches of 500. The count reported is the number of existing points deleted.
-5. **Entities.** Tombstone the selected prefixes' live entities through `DELETE /entities/{id}`. This is last, so a prune stopped part-way still has live entities and is selected again next time.
-6. **Directories.** `fixture_remove` each selected prefix whose directory still exists (the age-pruned case).
-7. **Report** prefixes, entities, concepts, edges and points pruned.
+1. **Read the effective settings from the running pipeline.** One `docker compose exec -T pipeline` call prints, from `load_config()`, the tenant and the Qdrant collection prefix (so `opencg.yaml` and environment overrides both count) and the auth mode the pipeline is actually running. The prune fetches and sends bearer tokens only when that mode is `oidc`. `OPENCG_TEST_AUTH_MODE` is not used here: it defaults to `oidc` (`lib.sh:35`), but a stack after `make up-d`, after `make e2e`'s restore (`fixture.sh:36-42`) or after `OPENCG_TEST_AUTH_MODE=none make smoke` runs in `none` mode with Keycloak stopped. All SQL is scoped to the tenant, as the pipeline's delete routes are (`catalog.py:213`, `graph.py:357,478`).
+2. **Select prefixes to prune.** A fixture prefix under `git://opencg-smoke-` is a candidate when it is not in `KEEP_ID…` and it still has work: at least one live entity, at least one non-tombstoned stub concept (D3), or at least one non-tombstoned edge with either endpoint at one of its stub concepts. Tombstoning a concept doesn't cascade to its edges (`graph.py:346-399`), and the candidate list doesn't check endpoint state (`graph.py:194`), so a left-over edge is work. A candidate is pruned when its directory is missing from the ingestion container, or when `max(updated_at)` over its entities is older than `SMOKE_PRUNE_MAX_AGE_SECONDS` (default 7200). The directory listing comes from one `docker compose exec -T ingestion` call; if that call fails, the prune fails instead of treating every directory as missing. Fully pruned prefixes are never selected again, so the cost of a run doesn't grow with history.
+3. **Prune each selected prefix in this order:**
+   1. **Edges:** tombstone, through `DELETE /graph/edges/{id}`, every non-tombstoned edge with either endpoint at one of the prefix's stub concepts;
+   2. **Concepts:** tombstone those stub concepts through `DELETE /graph/concepts/{id}`. Both use the reason `smoke: prune earlier runs`;
+   3. **Qdrant:** if the `<prefix>git` collection is missing (404), there are no points. Otherwise take the prefix's chunk entity IDs (`parent_entity_id IS NOT NULL`; parent rows are never upserted to Qdrant, `pipeline_runner.py:125-210`), live or tombstoned, ask which points exist (`POST /collections/{name}/points` with `with_payload` and `with_vector` false), and delete only those with `POST /collections/{name}/points/delete?wait=true`. Both calls go in batches of 500 IDs. The count reported is the number of existing points deleted;
+   4. **Entities, last:** tombstone the prefix's live entities through `DELETE /entities/{id}`.
 
-The per-ID calls run in one Python helper (`tests/smoke/prune.py`, standard library only) that keeps one HTTP connection open per service and sets a timeout on every request; `lib.sh` passes it a fresh bearer-token header file for each batch of 200 calls. That replaces about 17 `curl` processes per pruned smoke prefix in `oidc` mode with a few requests over a reused connection. In `oidc` mode the calls run as the `opencg-smoke` service account (which has the admin role) and are audited; in `none` mode, as the local user. SQL is used only to select IDs, as the smoke and `make demo-reset` already do.
+   Each step leaves the prefix selectable until the next one is done: edges and concepts are work in step 2, and the entities that keep the prefix selectable are tombstoned only after its points are gone. So a prune stopped anywhere is picked up again, and no vector is left behind for an entity that has already been tombstoned.
+4. **Directories.** `fixture_remove` each selected prefix whose directory still exists (the age-pruned case).
+5. **Report** prefixes, entities, concepts, edges and points pruned.
+
+The per-ID calls run in one Python helper (`tests/smoke/prune.py`, standard library only) that keeps one HTTP connection open per service and sets a timeout on every request. Servers close idle keep-alive sockets (uvicorn after 5 s), so on `RemoteDisconnected` or `ConnectionResetError` the helper reconnects and retries that request once; every call is idempotent, so a retry is safe. In `oidc` mode, `lib.sh` passes it a fresh bearer-token header file for each batch of 200 calls. That replaces about 17 `curl` processes per pruned smoke run (two prefixes in `oidc` mode, about 8 or 9 calls each) with a few requests over reused connections. In `oidc` mode the calls run as the `opencg-smoke` service account (which has the admin role) and are audited; in `none` mode, as the local user. SQL is used only to select IDs, as the smoke and `make demo-reset` already do.
+
+A unit test runs `prune.py` against a local `ThreadingHTTPServer` stub. It covers a Qdrant 404, filtering to existing points and the counts, 500-ID batching, a non-2xx response (exit non-zero), a request timeout, the one reconnect on a closed socket, and a clean exit on `SIGTERM`.
 
 **Why tombstone through the API rather than update rows in SQL:** the API writes the access and graph audit rows; a SQL update would be the one unaudited state change in the test suite.
 
 **Why delete Qdrant points directly:** the product never removes points on tombstone, so without this the dense window keeps filling with tombstoned smoke chunks. The points belong to fixture chunks tombstoned in the same stage.
 
 **Alternatives considered:**
-- *Token only, no prune.* Fixes the lexical leg, but not the dense window or e2e's review queue, and the stack keeps growing. Rejected.
+- *Token only, no prune.* Fixes the lexical leg, but not the dense window or the review queue, and the stack keeps growing. Rejected.
 - *Prune at the end of each run.* A run that is killed, times out or fails leaves its data, which is how stacks accumulate it. The roadmap item asks for cleanup at the start.
 - *A separate Qdrant collection or tenant for smoke.* Would need per-run configuration and would no longer test the default path. Rejected.
 
 ### D3. Prune only what is unique to a fixture prefix
 
-The graph step touches only the chat stub's concepts, `Smoke catalogue <id>` and `Context windows <id>`, matched by exact name for each selected prefix's ID, and the edges that end at them. Their names contain the prefix's ID, so no later ingest re-creates them and the graph writers' missing un-tombstone (Context) can't bite. Graphifyy concepts and edges are shared across every copy and don't accumulate; cloud-mode concepts may be shared with other data. Neither is pruned.
+The graph step touches only the chat stub's concepts, `Smoke catalogue <id>` and `Context windows <id>`, matched by exact name for each selected prefix's ID, and the edges with either endpoint at them. Their names contain the prefix's ID, so no later ingest re-creates them and the graph writers' missing un-tombstone (Context) can't bite. Graphifyy concepts and edges are shared across every copy and don't accumulate; cloud-mode concepts may be shared with other data. Neither is pruned.
 
 Because a stub edge's endpoints are unique to one prefix, the edge belongs to that prefix whatever its evidence rows say. Evidence rows survive tombstoning (catalog-store spec), so an evidence-based rule would have to reason about earlier prunes; the name rule doesn't.
 
@@ -90,13 +98,21 @@ Because a stub edge's endpoints are unique to one prefix, the edge belongs to th
 
 Each run deletes its directories in its exit trap, so a present directory means its run may still be going, typically a hand-run `fixture.sh create` + `ingest` being debugged in the same container. The maximum age catches directories a killed run left behind; the age is `max(updated_at)` over the prefix's entities. Recreating the ingestion container wipes `/tmp`, so after a recreate every earlier prefix counts as finished; that is why smoke and e2e must not overlap (Context).
 
-### D5. Its own deadline, resumable
+### D5. Its own deadline, resumable, and stopped cleanly
 
-The prune runs under `run_timed` with `SMOKE_PRUNE_TIMEOUT_SECONDS` (default 120). `run_timed` gains two things all stages benefit from: the stage deadline is capped at the overall budget left, and a stage can pass a hint printed on failure. The prune's hint is `tests/smoke/fixture.sh prune`, which has no deadline. Every request in the helper and every `curl` in `fixture_prune` has a timeout, so a hung call can't outlive the stage. Each step skips what is already done, so a stage that times out on a large backlog has still made progress.
+The prune runs under `run_timed` with `SMOKE_PRUNE_TIMEOUT_SECONDS` (default 120). `run_timed` changes in three ways, which every stage benefits from:
+
+- **Capped deadline:** a stage's deadline is the smaller of its own and the overall budget left. If no budget is left, the stage fails at once instead of starting a timer with a negative interval.
+- **Clean stop:** `run_timed` starts the stage as its own process group (`set -m` around the launch, or `setsid` where available) and on timeout, or when the runner gets `INT` or `TERM`, signals the whole group with `TERM` and waits for it. Today it signals only the background subshell (`run.sh:128-145`), so a foreground child such as `python3 tests/smoke/prune.py` would keep sending requests after the runner exits. `prune.py` handles `SIGTERM` by finishing or abandoning the request in flight and exiting non-zero without starting another.
+- **Resume hint:** a stage can pass a hint printed on failure. The prune's hint is `tests/smoke/fixture.sh prune`, which works in either auth mode (D2 step 1) and has no deadline.
+
+Every request in the helper and every `curl` in `fixture_prune` has a timeout. Each step skips what is already done, so a stage that times out on a large backlog has still made progress.
 
 ### D6. Shared with e2e through `fixture.sh`
 
-`PIPELINE_URL`, `QDRANT_URL` and `psql_value` move from `run.sh` to `lib.sh`. `fixture.sh prune [KEEP_ID…]` runs `auth_init`, sets `trap auth_cleanup EXIT`, and calls `fixture_prune`. The e2e global setup calls it before `create`. In CI, where `make smoke` runs first, the e2e prune removes the smoke run's leftovers, and the next smoke removes e2e's.
+`PIPELINE_URL`, `QDRANT_URL` and `psql_value` move from `run.sh` to `lib.sh`. `fixture.sh prune [KEEP_ID…]` runs `auth_init`, sets `trap auth_cleanup EXIT`, and calls `fixture_prune`. The e2e global setup calls it before `create` and logs its output. In CI, where `make smoke` runs first, the e2e prune removes the smoke run's leftovers, and the next smoke removes e2e's.
+
+`fixture-cli.ts` runs `fixture.sh` with `spawnSync` (`fixture-cli.ts:7-16`), which shows nothing until the command exits. On a large backlog the e2e setup therefore looks idle while it prunes. We accept that, rather than make e2e stream output, because after the first prune each run removes only one earlier run (about a second); the docs say to clear an old backlog with `fixture.sh prune` first, which prints as it goes.
 
 ### Measurement
 
@@ -121,3 +137,4 @@ This change is not a benchmark row. It is kept if:
 2. Is two hours the right maximum age for a prefix whose directory survived, or should the directory be the only signal?
 3. Should there be a `make smoke-prune` target, or is `tests/smoke/fixture.sh prune` enough?
 4. The graph writers re-confirm a tombstoned concept in AGE but not in Postgres (`graph_writer.py:126-162`). This change avoids that path, but it is a product bug for any re-ingest after a reviewer tombstones a code concept. Should it become its own roadmap item?
+5. Tombstoning a concept leaves its edges live, and the candidate list doesn't check endpoint state (`graph.py:194`, `graph.py:346-399`), so a reviewer who deletes a concept still sees its edges in the queue. The prune works around it by tombstoning edges first. Should that also become its own roadmap item, or join the one in question 4?
