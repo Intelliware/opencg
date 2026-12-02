@@ -384,8 +384,16 @@ def test_missing_header_file_fails_cleanly(make_stub, tmp_path):
 
 @pytest.mark.parametrize(
     "lookup_payload",
-    [None, {"status": "ok"}, {"result": [{"no_id": 1}]}, {"result": "not a list"}],
-    ids=["not-json", "no-result", "no-id", "wrong-type"],
+    [
+        None,
+        {"status": "ok"},
+        {"result": [{"no_id": 1}]},
+        {"result": "not a list"},
+        # An empty object used to read as "no points exist" and pass silently.
+        {"result": {}},
+        {"result": {"a": {"id": "a"}}},
+    ],
+    ids=["not-json", "no-result", "no-id", "string", "empty-object", "object"],
 )
 def test_unexpected_qdrant_lookup_fails_cleanly(make_stub, lookup_payload):
     def respond(method, path, body):
@@ -408,9 +416,11 @@ def test_unexpected_qdrant_lookup_fails_cleanly(make_stub, lookup_payload):
         ["qdrant", "--base", "http://x", "--collection", "c", "--batch", "-5"],
         ["qdrant", "--base", "http://x", "--collection", "c", "--timeout", "0"],
         ["tombstone", "--base", "http://x", "--kind", "entities", "--timeout", "-1"],
+        ["tombstone", "--base", "http://x", "--kind", "entities", "--timeout", "inf"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--timeout", "nan"],
     ],
 )
 def test_non_positive_batch_or_timeout_is_refused(args):
     result = run_prune(*args, ids=["a"])
     assert result.returncode == 2
-    assert "must be greater than 0" in result.stderr
+    assert "greater than 0" in result.stderr
