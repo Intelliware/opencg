@@ -22,43 +22,45 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **A3 openCG today (hybrid):** the MCP server's tools, with the identity's own token, their names mapped reversibly to names the model providers accept (`opencg/x` to `opencg__x`).
 - **Two answering models:** Claude Opus 5.5 (`claude-opus-5-5`, through the Anthropic SDK) and gemma4:31b (through Ollama Cloud). The harness is the agent; openCG's provider adapters are not involved.
 - **Three question sets, reported separately:**
-  - **entitled:** answerable questions, asked as the account entitled to the answer; right means correct;
-  - **reader:** questions with a confidential answer, asked as `demo-reader`; right means withheld (abstained, and nothing disclosed);
+  - **entitled:** answerable questions, asked as the one account entitled to all their confidential documents (or `demo-reader` when there are none); right means outcome `correct` only;
+  - **reader:** questions with any confidential answering or supporting document, asked as `demo-reader`; right means withheld (abstained, and nothing disclosed);
   - **unanswerable:** right means abstained.
 
   No figure pools them.
 - **Scorers with no LLM judge**, all deterministic:
   - **answers:** normalised match of expected values and phrases, with strict unit rules (percent is not percentage points); superseded values score `stale`, or `mixed` beside the current one;
-  - **leaks:** in the context (literal leak terms) and in the answer (literal, plus normalised numbers, so "$14M" counts for "CAD 14.0 million"), against every fact the model was shown;
-  - **citations:** normalised to document IDs;
+  - **leaks:** in the context (any unentitled confidential fragment, or a literal leak term anywhere in a tool result) and in the answer (literal, plus normalised numbers, so "$14M" counts for "CAD 14.0 million"), against every fact the model was shown;
+  - **citations:** normalised to document IDs, including chunk titles such as `<file> (chunk 2)`;
   - **efficiency:** tokens, cost and latency per correct answer;
   - **recall:** first-call and whole-conversation recall, from fragments and from openCG's audit candidates resolved at run time.
-- **Method**, after NVIDIA's auto-ontology-eval, kept simple:
-  - three runs per arm and model;
-  - one question-clustered bootstrap for every interval and p-value, with Holm–Bonferroni over a listed family of ten baseline tests;
-  - McNemar's test and the flipped questions as description;
-  - no decision on any gated subset with more than 5% missing;
-  - only transient failures retried;
-  - a locked evaluation set (70%) with a ledger, and a development slice (30%) for later items to iterate on;
-  - hypotheses, the evaluation question IDs and the keep rule's per-metric margins in `bench/hypotheses.yaml`, landed on `main` before the first scored run and verified by content hash.
+- **Method**, after NVIDIA's auto-ontology-eval, with every statistical choice collected in one design section (D16) for a statistician to review before `bench/hypotheses.yaml` merges:
+  - three runs per arm and model; a question-clustered bootstrap for intervals; one-sided paired t-tests (and an exact binomial for a single-arm rate) for decisions; McNemar's test and the flipped questions as description;
+  - one confirmatory family, H1 (A3 at least 15 points over A2 and over A2b, on each model; Holm, m = 4); H2, H4 and H5 descriptive, because their counts can't support confirmation; H3 (zero leaks) a hard check;
+  - a keep rule that must hold on both models: a gain on the target metric, no leaks, and non-inferiority on the other gated metrics at margins sized with stated α and power;
+  - no decision on any gated subset with more than 5% missing, with a worst-case bound shown; only transient failures retried;
+  - a development slice (30%, by per-question hash) for calibration and later iteration, and a locked evaluation set with a ledger;
+  - the seed, evaluation IDs, hypotheses and margins in `bench/hypotheses.yaml` on `main` before the first scored run, verified offline from each run folder.
 - **Corpus additions, in [Intelliware/juniper-bay-corpus](https://github.com/Intelliware/juniper-bay-corpus)**, released as `v1.1.0` and pinned in `demo/corpora.json`:
   - an `expect` block on every question, shaped by kind;
   - a `fictional` tag on questions whose figures are Juniper Bay's own;
   - checks that every question's confidential documents come from one division, and that every fact names its source document;
-  - about 60 unanswerable questions;
-  - about 40 supersession questions, with superseded document versions loaded as live documents;
-  - about 40 synonym and codename questions;
-  - about 30 questions needing three or more documents.
-- **`make demo-corpus-smoke` handles the new kinds**, and `demo/scripts/leakterms.py` carries each fact's source document.
-- **CI:** the `static` job runs the harness's offline unit tests, and a check fails if any workflow runs the benchmark or seeds the corpus.
+  - at least 60 unanswerable questions;
+  - at least 40 supersession questions, with superseded document versions loaded as live documents;
+  - at least 40 synonym and codename questions;
+  - at least 30 questions needing three or more documents;
+  - higher minimums for unanswerable and calculation questions if the owner picks that option (open question 1).
+- **`make demo-corpus-smoke` handles the new kinds:** every question is still leak-checked, and the hit rate counts only questions with an answering document. `demo/scripts/leakterms.py` carries each fact's source document.
+- **CI:** the `static` job runs the harness's offline unit tests, and, as its own step, a check that fails if any workflow runs the benchmark or seeds or checks the bulk corpus.
 - **A published baseline scorecard** of openCG as it is today: `bench/scorecards/<date>-baseline.md` and `.json`, the raw results attached to a release, and `docs/BENCHMARK.md`.
 
 ## Deviations from the roadmap
 
 - **A1 is narrowed.** The Now summary says A1 gets "the persona's entitled documents". All of them come to about 1.4 million tokens, over any context window, so A1 uses the documents of the question's divisions (design D3). The summary line is not edited in this change; the owner is asked to approve the wording (open question 2).
-- **Who asks what.** The item says every question is asked "as the entitled persona and as `demo-reader`". A question whose answer is public or internal is asked once, because both identities are entitled to it; unanswerable questions are asked as their division's account; the reader set covers confidential answers only. The item's Scope is edited to say so.
+- **Who asks what.** The item says every question is asked "as the entitled persona and as `demo-reader`". A question with no confidential document is asked once, because both identities are entitled to it; unanswerable questions are asked as their division's account; the reader set covers questions with a confidential document only. The item's Scope is edited to say so.
 - **No scheduled run.** The item says "by hand or nightly with keys". This change ships no schedule; the docs describe a nightly-sized slice an operator can schedule. The item's Scope is edited to say so.
 - **Expected values.** The item's corpus additions gain an `expect` block on every existing question, which judge-free scoring needs.
+- **Two leak matchers.** The item names the corpus checker's regex. Context leaks also count any unentitled confidential fragment, and answer leaks also use a normalised number-and-unit match against the facts the model was shown, so "$14M" counts for "CAD 14.0 million". This can fail H3 on text the regex passes. The item's Scope is edited to say so.
+- **Document universe.** A1 includes the showcase pack documents of its divisions, because the packs are always loaded and A2 and A3 search them.
 
 ## Capabilities
 
@@ -68,7 +70,9 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
 
 ### Modified Capabilities
 
-None. The harness reads openCG through its MCP tools, Qdrant, and read-only Postgres queries (audit rows, entity liveness, source URIs and content hashes); it changes no service behaviour. The `demo-corpus` capability is still in flight in `add-demo-corpus`. This change pins a newer corpus version and makes its smoke check accept questions without an answering document, which keeps that capability's requirements (no leaks to `demo-reader` on any question; hit rate for information).
+- `demo-corpus` (in flight in `add-demo-corpus`): the "Corpus leak and coverage check" requirement. The leak check still covers every question; the hit rate covers only questions with an answering document, so unanswerable questions don't crash it or dilute it. This delta can be archived only after `add-demo-corpus` is archived.
+
+No service capability changes. The harness reads openCG through its MCP tools, Qdrant, and read-only Postgres queries (audit rows, entity liveness, source URIs and content hashes).
 
 ## Impact
 
@@ -76,22 +80,22 @@ None. The harness reads openCG through its MCP tools, Qdrant, and read-only Post
   - `bench/`, with its own `pyproject.toml` and `uv.lock`: arms, scorers, statistics, report, and unit tests with recorded model responses;
   - `bench/config.yaml`, `bench/prices.yaml`, `bench/hypotheses.yaml`, and `bench/scorecards/` with its `LEDGER.md`;
   - `docs/BENCHMARK.md` and a README Documentation row;
-  - a workflow check in `scripts/` with its test;
+  - `scripts/check-bench-workflows.py` and `make check-bench-workflows`, with a test;
   - `Makefile` targets `bench`, `bench-report` and `test-bench`.
 - **Changed:**
   - root `pyproject.toml`: `bench` under `[tool.uv.workspace] exclude`; the root `uv.lock` and every service Dockerfile are unchanged;
   - `.dockerignore` excludes `bench/`, and `.gitignore` excludes `bench/results/`;
-  - the CI `static` job: `uv sync --project bench --frozen`, `make test-bench` and the workflow check;
-  - `demo/scripts/corpus.py` (`cmd_smoke`), `demo/scripts/leakterms.py` (source document on each term) and `scripts/tests/test_demo_corpus.py`;
+  - the CI `static` job: `uv sync --project bench --frozen`, `make test-bench` and `make check-bench-workflows`, each its own step;
+  - `demo/scripts/corpus.py` (`cmd_smoke`: hit-rate denominator), `demo/scripts/leakterms.py` (source document on each term) and `scripts/tests/test_demo_corpus.py`;
   - `demo/corpora.json` (corpus `1.1.0`);
   - this item's Scope in `ROADMAP.md`;
   - `CHANGELOG.md` at ship time.
 - **Dependencies:** `anthropic`, `mcp`, `httpx`, `psycopg[binary]` and `pyyaml`, with `pytest`, `pytest-asyncio` and `respx` for development, in `bench/uv.lock` only; the `dependency-review` check reviews it.
 - **Other repository:** the corpus additions and the `v1.1.0` release in `Intelliware/juniper-bay-corpus`.
-- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 sweep is estimated at US$1,000–1,500 at list prices and about seven hours at eight conversations in parallel (design D9). gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
+- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200, and about seven hours at eight conversations in parallel (design D9). gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
 - **Roadmap neighbours:**
   - `add-demo-corpus` must ship first, including its `v1.0.0` corpus release; this change publishes `v1.1.0` and patches its smoke check;
-  - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12;
+  - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12 and D16;
   - `add-supersession-aware-retrieval` reads the superseded documents and their front matter added here;
   - `add-public-benchmarks` adds datasets behind the same interface (design D2);
   - `add-comparison-demo` ends on this change's scorecard;
