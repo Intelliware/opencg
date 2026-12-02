@@ -74,7 +74,7 @@ psql_value() {
   local out
   # Credentials come from the container's own POSTGRES_* environment.
   out="$("${COMPOSE[@]}" exec -T postgres \
-    sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" </dev/null)" \
+    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" </dev/null)" \
     || return
   printf '%s\n' "${out//$'\r'/}"
 }
@@ -181,7 +181,7 @@ fixture_prefix() { printf 'git://opencg-smoke-%s/' "$1"; }
 # and digits (so the text search can't split it on hyphens). Match it as a
 # whole word: one copy's token can start another's (smk…4242, smk…4242legal).
 fixture_token() {
-  printf 'smk%s' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
+  printf 'smk%s' "$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
 }
 
 # fixture_create RUN_ID [stub|cloud]: copy the committed fixture, stamp the run
@@ -250,7 +250,8 @@ fixture_add_phrase() {
 }
 
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
-# assertion is scoped to the run's source_uri prefix).
+# assertion is scoped to the run's source_uri prefix). Best effort, for traps;
+# the prune removes directories itself and fails if it can't.
 fixture_remove() {
   "${COMPOSE[@]}" exec -T ingestion rm -rf "$(fixture_dir "$1")" >/dev/null 2>&1 || true
 }
@@ -399,11 +400,15 @@ _prune_round() {
   fi
 
   # An age-pruned copy's directory goes before its entities: if the prune stops
-  # in between, the missing directory still selects the copy next time.
+  # in between, the missing directory still selects the copy next time. A failed
+  # removal stops the prune before the entities, so the copy stays selectable.
   local id
   for id in "$@"; do
     case " $PRUNE_AGED " in
-      *" $id "*) fixture_remove "$id" ;;
+      *" $id "*)
+        "${COMPOSE[@]}" exec -T ingestion rm -rf "$(fixture_dir "$id")" </dev/null \
+          || { echo "prune: could not remove $(fixture_dir "$id") in the ingestion container" >&2; return 1; }
+        ;;
     esac
   done
 
@@ -417,10 +422,14 @@ _prune_round() {
 
 fixture_prune() {
   local keep=" $* " dirs rows now id newest selected=() round=()
-  local id_re='^[A-Za-z0-9_-]+$'
+  local id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
   for id in "$@"; do
     [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
   done
+  [[ "$SMOKE_PRUNE_MAX_AGE_SECONDS" =~ $num_re ]] || {
+    echo "prune: SMOKE_PRUNE_MAX_AGE_SECONDS must be a whole number of seconds (got '$SMOKE_PRUNE_MAX_AGE_SECONDS')" >&2
+    return 2
+  }
   _prune_settings || return 1
   dirs="$(_prune_dirs)" \
     || { echo "prune: could not list fixture directories in the ingestion container" >&2; return 1; }
@@ -455,7 +464,11 @@ fixture_prune() {
   now="$(date +%s)"
   PRUNE_AGED=""
   while IFS='|' read -r id newest; do
-    [ -n "$id" ] || continue
+    [ -n "$id$newest" ] || continue
+    if ! [[ "$id" =~ $id_re && "$newest" =~ $num_re ]]; then
+      echo "prune: unexpected row from the copy query: '$id|$newest'" >&2
+      return 1
+    fi
     case "$keep" in *" $id "*) continue ;; esac
     case "$dirs" in
       *" $id "*)

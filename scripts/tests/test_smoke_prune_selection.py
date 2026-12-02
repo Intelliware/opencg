@@ -1,14 +1,19 @@
 """Tests for `fixture_prune` in tests/smoke/lib.sh (run by `make test-scripts`).
 
 No Docker: COMPOSE is replaced by a fake `docker` (below) that answers the
-prune's `exec` calls from a JSON state file, and a local HTTP stub plays both
-the pipeline API and Qdrant. Every call lands in one event log, so the tests
-check which copies are pruned and in what order.
+prune's `exec` calls from a JSON state file, and a local HTTP stub plays the
+pipeline API, Qdrant and the Keycloak token endpoint. Every call lands in one
+event log, so the tests check which copies are pruned, how, and in what order.
+
+The fake evaluates the prune's SQL predicates for real: `tenant = '…'`,
+`starts_with(source_uri, '…')` and the stub-concept `name IN (…)` lists, so a
+broken filter in lib.sh shows up as a wrong selection.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -19,6 +24,7 @@ from pathlib import Path
 import pytest
 
 LIB = Path(__file__).resolve().parent.parent.parent / "tests" / "smoke" / "lib.sh"
+TOKEN = "tok-secret-123"
 
 FAKE_DOCKER = r"""
 import json, os, re, sys, time
@@ -30,12 +36,18 @@ def log(event):
     with open(os.environ["FAKE_LOG"], "a") as f:
         f.write(json.dumps([time.time_ns(), event]) + "\n")
 
+def copy_id(uri):
+    m = re.match(r"^git://opencg-smoke-([A-Za-z0-9_-]+)/", uri)
+    return m.group(1) if m else None
+
 assert args[:2] == ["exec", "-T"], args
 service = args[2]
 if service == "pipeline":
     print(state["tenant"]); print(state["collection_prefix"]); print(state["auth_mode"])
 elif service == "ingestion":
     if args[3:5] == ["rm", "-rf"]:
+        if state.get("rm_fails"):
+            sys.exit(1)
         log(["rm", args[5].removeprefix("/tmp/opencg-smoke-")])
     elif state.get("ingestion_down"):
         sys.exit(1)
@@ -44,30 +56,36 @@ elif service == "ingestion":
             print(d)
 elif service == "postgres":
     sql = args[-1]
-    log(["sql", sql.split()[0:3]])
-    copies = state["copies"]
-    named = set(re.findall(r"'(?:Smoke catalogue|Context windows) ([A-Za-z0-9_-]+)'", sql))
-    uris = set(re.findall(r"git://opencg-smoke-([A-Za-z0-9_-]+)/", sql))
+    tenants = set(re.findall(r"tenant = '([^']*)'", sql))
+    assert len(tenants) == 1, f"every prune query is tenant-scoped: {sql}"
+    tenant = tenants.pop()
+    copies = [c for c in state["copies"] if c["tenant"] == tenant]
+    starts = re.findall(r"starts_with\(source_uri, '([^']*)'\)", sql)
+    names = set(re.findall(r"'((?:Smoke catalogue|Context windows) [A-Za-z0-9_-]+)'", sql))
     if "WITH copies AS" in sql:
-        for cid, c in copies.items():
-            if c.get("work", True):
+        assert starts == ["git://opencg-smoke-"], sql
+        if state.get("bad_row"):
+            print("bad id; drop|12")
+        for c in copies:
+            cid = copy_id(c["uri"])
+            if c["uri"].startswith(starts[0]) and cid and c.get("work", True):
                 print(f"{cid}|{c['newest']}")
     elif "edge_id" in sql:
-        for cid in named:
-            for e in copies[cid]["edges"]:
-                print(e)
+        for c in copies:
+            if names & {f"Smoke catalogue {copy_id(c['uri'])}", f"Context windows {copy_id(c['uri'])}"}:
+                print("\n".join(c["edges"]))
     elif "FROM opencg.concept" in sql:
-        for cid in named:
-            for c in copies[cid]["concepts"]:
-                print(c)
+        for c in copies:
+            if names & {f"Smoke catalogue {copy_id(c['uri'])}", f"Context windows {copy_id(c['uri'])}"}:
+                print("\n".join(c["concepts"]))
     elif "parent_entity_id IS NOT NULL" in sql:
-        for cid in uris:
-            for e in copies[cid]["chunks"]:
-                print(e)
+        for c in copies:
+            if any(c["uri"].startswith(s) for s in starts):
+                print("\n".join(c["chunks"]))
     elif "tombstoned_at IS NULL" in sql:
-        for cid in uris:
-            for e in copies[cid]["entities"]:
-                print(e)
+        for c in copies:
+            if any(c["uri"].startswith(s) for s in starts):
+                print("\n".join(c["entities"]))
     else:
         sys.exit(f"unexpected SQL: {sql}")
 else:
@@ -76,11 +94,11 @@ else:
 
 
 class Stub:
-    """The pipeline API and Qdrant on one port; appends to the shared event log."""
+    """Pipeline API, Qdrant and the token endpoint on one port."""
 
-    def __init__(self, log: Path, existing_points: set[str]):
+    def __init__(self, log: Path, existing_points: set[str], fail_path: str | None):
         stub = self
-        self.headers: list[dict[str, str]] = []
+        self.calls: list[dict] = []
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -93,34 +111,50 @@ class Stub:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def _event(self, event):
-                with log.open("a") as f:
-                    f.write(json.dumps([time.time_ns(), event]) + "\n")
-
             def _body(self):
                 n = int(self.headers.get("content-length") or 0)
-                return json.loads(self.rfile.read(n)) if n else None
+                raw = self.rfile.read(n) if n else b""
+                try:
+                    return json.loads(raw) if raw else None
+                except ValueError:
+                    return raw.decode()
+
+            def _record(self, body):
+                call = {
+                    "method": self.command,
+                    "path": self.path,
+                    "body": body,
+                    "auth": self.headers.get("authorization"),
+                    "conn": self.client_address[1],
+                }
+                stub.calls.append(call)
+                with log.open("a") as f:
+                    f.write(json.dumps([time.time_ns(), ["http", call]]) + "\n")
 
             def do_DELETE(self):
-                self._body()
-                stub.headers.append(dict(self.headers))
-                kind, _, obj = self.path.lstrip("/").rpartition("/")
-                self._event(["delete", kind, obj])
-                self._reply(200, {})
+                body = self._body()
+                self._record(body)
+                if fail_path and fail_path in self.path:
+                    self._reply(500, {"detail": "boom"})
+                else:
+                    self._reply(200, {})
 
             def do_GET(self):
+                self._record(None)
                 self._reply(200, {"result": {}})
 
             def do_POST(self):
                 body = self._body()
-                if self.path.endswith("/points"):
+                self._record(body)
+                if self.path.endswith("/protocol/openid-connect/token"):
+                    self._reply(200, {"access_token": TOKEN})
+                elif self.path.endswith("/points"):
                     self._reply(
                         200, {"result": [{"id": i} for i in body["ids"] if i in existing_points]}
                     )
                 else:
                     for point in body["points"]:
                         existing_points.discard(point)
-                        self._event(["point", point])
                     self._reply(200, {"result": {"status": "completed"}})
 
             def log_message(self, *args):
@@ -136,13 +170,28 @@ class Stub:
         self.server.server_close()
 
 
-def copy(cid: str, newest: int) -> dict:
+def copy(
+    cid: str, newest: int, *, tenant: str = "default", uri: str | None = None, entities: int = 2
+) -> dict:
     return {
+        "tenant": tenant,
+        "uri": uri or f"git://opencg-smoke-{cid}/README.md",
         "newest": newest,
         "edges": [f"edge-{cid}"],
-        "concepts": [f"concept-{cid}-1", f"concept-{cid}-2"],
+        "concepts": [f"concept-{cid}-a", f"concept-{cid}-b"],
         "chunks": [f"chunk-{cid}"],
-        "entities": [f"file-{cid}", f"chunk-{cid}"],
+        "entities": [f"entity-{cid}-{n}" for n in range(entities)],
+    }
+
+
+def state(copies: list[dict], dirs: list[str], **extra) -> dict:
+    return {
+        "tenant": "default",
+        "collection_prefix": "acme__",  # not the default, to prove it is read from the pipeline
+        "auth_mode": "none",
+        "copies": copies,
+        "dirs": dirs,
+        **extra,
     }
 
 
@@ -151,19 +200,20 @@ def env(tmp_path):
     fake = tmp_path / "fake_docker.py"
     fake.write_text(FAKE_DOCKER)
     log = tmp_path / "events.log"
-    log.touch()
     stubs: list[Stub] = []
 
-    def run(state: dict, *keep: str, max_age: int = 7200):
+    def run(st: dict, *keep: str, max_age: str = "7200", fail_path: str | None = None):
+        log.write_text("")
         state_file = tmp_path / "state.json"
-        state_file.write_text(json.dumps(state))
-        points = {c for v in state["copies"].values() for c in v["chunks"]}
-        stub = Stub(log, points)
+        state_file.write_text(json.dumps(st))
+        points = {c for v in st["copies"] for c in v["chunks"]}
+        stub = Stub(log, points, fail_path)
         stubs.append(stub)
         root = tmp_path / "root"  # no .env here, so lib.sh never reads the repository's
         root.mkdir(exist_ok=True)
         script = (
-            f'source "{LIB}"; COMPOSE=("{sys.executable}" "{fake}"); auth_init; fixture_prune "$@"'
+            f'source "{LIB}"; COMPOSE=("{sys.executable}" "{fake}"); '
+            'auth_init; trap auth_cleanup EXIT; fixture_prune "$@"'
         )
         result = subprocess.run(
             ["bash", "-c", script, "bash", *keep],
@@ -172,92 +222,228 @@ def env(tmp_path):
                 "OPENCG_ROOT": str(root),
                 "PIPELINE_URL": stub.base,
                 "QDRANT_URL": stub.base,
+                "KEYCLOAK_URL": stub.base,
+                "OPENCG__SMOKE__CLIENT_SECRET": "client-secret",
                 "FAKE_STATE": str(state_file),
                 "FAKE_LOG": str(log),
-                "SMOKE_PRUNE_MAX_AGE_SECONDS": str(max_age),
+                "SMOKE_PRUNE_MAX_AGE_SECONDS": max_age,
             },
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=120,
             check=False,
         )
         events = [e for _, e in sorted(json.loads(line) for line in log.read_text().splitlines())]
-        return result, [e for e in events if e[0] != "sql"], stub
+        return result, events, stub
 
     yield run
     for stub in stubs:
         stub.close()
 
 
-def state(copies: dict, dirs: list[str], **extra) -> dict:
-    return {
-        "tenant": "default",
-        "collection_prefix": "default__",
-        "auth_mode": "none",
-        "copies": copies,
-        "dirs": dirs,
-        **extra,
-    }
+def deletes(stub: Stub, kind: str) -> list[str]:
+    return [
+        c["path"].rsplit("/", 1)[1]
+        for c in stub.calls
+        if c["method"] == "DELETE" and c["path"].startswith(f"/{kind}/")
+    ]
+
+
+def pruned_copies(stub: Stub) -> set[str]:
+    """Copies with any entity tombstoned (entity IDs are entity-<copy>-<n>)."""
+    return {re.fullmatch(r"entity-(.+)-\d+", e).group(1) for e in deletes(stub, "entities")}
+
+
+NOW = int(time.time())
+
+
+# --- selection -----------------------------------------------------------------
 
 
 def test_selects_finished_copies_only(env):
-    now = int(time.time())
-    copies = {
-        "gone": copy("gone", now - 60),  # directory missing: pruned
-        "running": copy("running", now - 60),  # directory present, young: kept
-        "stale": copy("stale", now - 10_000),  # directory present, too old: pruned
-        "kept": copy("kept", now - 60),  # passed as KEEP_ID: kept
-    }
-    result, events, _ = env(state(copies, ["running", "stale", "kept"]), "kept")
+    copies = [
+        copy("gone", NOW - 60),  # directory missing: pruned
+        copy("running", NOW - 60),  # directory present, young: left
+        copy("stale", NOW - 10_000),  # directory present, past max age: pruned
+        copy("keep-gone", NOW - 60),  # kept, directory missing: left
+        copy("keep-stale", NOW - 10_000),  # kept, directory past max age: left
+    ]
+    result, events, stub = env(
+        state(copies, ["running", "stale", "keep-stale"]), "keep-gone", "keep-stale"
+    )
     assert result.returncode == 0, result.stderr
-    touched = {e[-1].rsplit("-", 1)[-1] if e[0] != "rm" else e[1] for e in events}
-    touched = {t for t in touched if t in copies}
-    assert touched == {"gone", "stale"}
-    assert ["rm", "stale"] in events
-    assert ["rm", "gone"] not in events
+    assert pruned_copies(stub) == {"gone", "stale"}
+    assert sorted(deletes(stub, "graph/edges")) == ["edge-gone", "edge-stale"]
+    assert sorted(deletes(stub, "graph/concepts")) == [
+        "concept-gone-a",
+        "concept-gone-b",
+        "concept-stale-a",
+        "concept-stale-b",
+    ]
+    assert [e for e in events if e[0] == "rm"] == [["rm", "stale"]]
     assert "pruned 2 earlier fixture copies (1 past the 7200s age limit)" in result.stdout
     assert "4 entities, 4 concepts, 2 edges, 2 Qdrant points" in result.stdout
 
 
-def test_steps_run_in_order_per_copy(env):
-    now = int(time.time())
-    result, events, _ = env(state({"old": copy("old", now - 10_000)}, ["old"]))
-    assert result.returncode == 0, result.stderr
-    kinds = [e[1] if e[0] == "delete" else e[0] for e in events]
-    assert kinds == [
-        "graph/edges",
-        "graph/concepts",
-        "graph/concepts",
-        "point",
-        "rm",
-        "entities",
-        "entities",
+def test_leaves_other_tenants_and_non_fixture_sources(env):
+    copies = [
+        copy("gone", NOW - 60),
+        copy("other", NOW - 60, tenant="other-tenant"),
+        copy("demo", NOW - 60, uri="git://opencg-demo-wealth-public/policy.md"),
+        copy("corpus", NOW - 60, uri="git://opencg-corpus-hr-internal/doc.md"),
     ]
+    result, _, stub = env(state(copies, []))
+    assert result.returncode == 0, result.stderr
+    assert pruned_copies(stub) == {"gone"}
+    assert deletes(stub, "graph/edges") == ["edge-gone"]
+    assert sorted(deletes(stub, "graph/concepts")) == ["concept-gone-a", "concept-gone-b"]
+
+
+@pytest.mark.parametrize(
+    ("keep", "dirs", "expected"),
+    [
+        (["abc"], [], {"abc-legal"}),  # base kept, its -legal copy pruned
+        (["abc-legal"], [], {"abc"}),  # the reverse
+        ([], ["abc"], {"abc-legal"}),  # base running, -legal finished
+        ([], ["abc-legal"], {"abc"}),
+    ],
+)
+def test_prefix_colliding_ids_are_kept_apart(env, keep, dirs, expected):
+    copies = [copy("abc", NOW - 60), copy("abc-legal", NOW - 60)]
+    result, _, stub = env(state(copies, dirs), *keep)
+    assert result.returncode == 0, result.stderr
+    assert pruned_copies(stub) == expected
+    (only,) = expected
+    assert deletes(stub, "graph/edges") == [f"edge-{only}"]
 
 
 def test_no_work_no_calls(env):
-    result, events, _ = env(state({}, []))
+    result, events, stub = env(state([], []))
     assert result.returncode == 0, result.stderr
+    assert stub.calls == []
     assert events == []
     assert "pruned 0 earlier fixture copies" in result.stdout
 
 
+# --- order, payloads, paths ------------------------------------------------------
+
+
+def test_steps_run_in_order_with_payloads_and_paths(env):
+    result, events, _ = env(state([copy("old", NOW - 10_000)], ["old"]))
+    assert result.returncode == 0, result.stderr
+    steps = []
+    for event in events:
+        if event[0] == "rm":
+            steps.append(("rm", event[1]))
+            continue
+        call = event[1]
+        steps.append((call["method"], call["path"], call["body"]))
+    assert steps == [
+        ("DELETE", "/graph/edges/edge-old", {"reason": "smoke: prune earlier runs"}),
+        ("DELETE", "/graph/concepts/concept-old-a", {"reason": "smoke: prune earlier runs"}),
+        ("DELETE", "/graph/concepts/concept-old-b", {"reason": "smoke: prune earlier runs"}),
+        ("GET", "/collections/acme__git", None),
+        (
+            "POST",
+            "/collections/acme__git/points",
+            {"ids": ["chunk-old"], "with_payload": False, "with_vector": False},
+        ),
+        ("POST", "/collections/acme__git/points/delete?wait=true", {"points": ["chunk-old"]}),
+        ("rm", "old"),
+        ("DELETE", "/entities/entity-old-0", None),
+        ("DELETE", "/entities/entity-old-1", None),
+    ]
+
+
+def test_round_and_batch_boundaries(env):
+    # 30 copies of 10 entities: a round of 25 (250 entity calls, so batches of
+    # 200 and 50) and a round of 5 (50 calls).
+    copies = [copy(f"c{n:02d}", NOW - 60 + n, entities=10) for n in range(30)]
+    result, _, stub = env(state(copies, []))
+    assert result.returncode == 0, result.stderr
+    assert "pruned 30 earlier fixture copies" in result.stdout
+    assert "300 entities, 60 concepts, 30 edges, 30 Qdrant points" in result.stdout
+    entity_calls = [c for c in stub.calls if c["path"].startswith("/entities/")]
+    batches: list[int] = []
+    previous = None
+    for call in entity_calls:  # one prune.py run per batch, one connection each
+        if call["conn"] != previous:
+            batches.append(0)
+        batches[-1] += 1
+        previous = call["conn"]
+    assert batches == [200, 50, 50]
+    # Every copy of round one has its graph and points done before any entity
+    # of round one, and round two starts after round one's entities.
+    order = [c["path"] for c in stub.calls]
+    first_entity = order.index("/entities/entity-c00-0")
+    assert order.index("/graph/edges/edge-c24") < first_entity
+    assert order.index("/graph/edges/edge-c25") > order.index("/entities/entity-c24-9")
+
+
+# --- failures ---------------------------------------------------------------------
+
+
 def test_failed_directory_listing_changes_nothing(env):
-    now = int(time.time())
-    result, events, _ = env(state({"gone": copy("gone", now)}, [], ingestion_down=True))
+    result, events, stub = env(state([copy("gone", NOW)], [], ingestion_down=True))
     assert result.returncode != 0
     assert "could not list fixture directories" in result.stderr
-    assert events == []
+    assert stub.calls == [] and events == []
 
 
-def test_open_mode_sends_no_token(env):
-    now = int(time.time())
-    result, _, stub = env(state({"gone": copy("gone", now)}, []))
-    assert result.returncode == 0, result.stderr
-    assert stub.headers and all("authorization" not in h for h in stub.headers)
+def test_server_error_partway_stops_before_entities(env):
+    copies = [copy("a", NOW - 60), copy("b", NOW - 60)]
+    result, _, stub = env(state(copies, []), fail_path="/graph/concepts/concept-b-a")
+    assert result.returncode != 0
+    assert "HTTP 500" in result.stderr
+    assert deletes(stub, "entities") == []
+    assert not any("/points" in c["path"] for c in stub.calls)
+
+
+def test_failed_directory_removal_stops_before_entities(env):
+    result, _, stub = env(state([copy("stale", NOW - 10_000)], ["stale"], rm_fails=True))
+    assert result.returncode != 0
+    assert "could not remove /tmp/opencg-smoke-stale" in result.stderr
+    assert deletes(stub, "entities") == []
+
+
+def test_unexpected_row_changes_nothing(env):
+    result, events, stub = env(state([copy("gone", NOW)], [], bad_row=True))
+    assert result.returncode == 1
+    assert "unexpected row" in result.stderr
+    assert stub.calls == [] and events == []
+
+
+@pytest.mark.parametrize("max_age", ["2h", "-5", "1.5", " 60"])
+def test_bad_max_age_is_refused(env, max_age):
+    result, events, stub = env(state([copy("gone", NOW)], []), max_age=max_age)
+    assert result.returncode == 2
+    assert "SMOKE_PRUNE_MAX_AGE_SECONDS must be a whole number" in result.stderr
+    assert stub.calls == [] and events == []
 
 
 def test_bad_keep_id_is_refused(env):
-    result, events, _ = env(state({}, []), "bad id; drop")
+    result, events, stub = env(state([], []), "bad id; drop")
     assert result.returncode == 2
-    assert events == []
+    assert stub.calls == [] and events == []
+
+
+# --- auth --------------------------------------------------------------------------
+
+
+def test_open_mode_sends_no_token(env):
+    result, _, stub = env(state([copy("gone", NOW)], []))
+    assert result.returncode == 0, result.stderr
+    assert not any("/protocol/openid-connect/token" in c["path"] for c in stub.calls)
+    assert all(c["auth"] is None for c in stub.calls)
+
+
+def test_oidc_mode_sends_the_token_and_never_prints_it(env):
+    result, _, stub = env(state([copy("gone", NOW)], [], auth_mode="oidc"))
+    assert result.returncode == 0, result.stderr
+    token_calls = [c for c in stub.calls if c["path"].endswith("/protocol/openid-connect/token")]
+    assert token_calls and token_calls[0]["path"] == "/realms/opencg/protocol/openid-connect/token"
+    api_calls = [c for c in stub.calls if c["method"] == "DELETE"]
+    assert api_calls and all(c["auth"] == f"Bearer {TOKEN}" for c in api_calls)
+    # Qdrant needs no token, and the token never reaches the output.
+    assert all(c["auth"] is None for c in stub.calls if c["path"].startswith("/collections/"))
+    assert TOKEN not in result.stdout and TOKEN not in result.stderr
