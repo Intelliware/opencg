@@ -162,3 +162,30 @@ def test_sigma_d_without_three_run_questions_is_no_estimate() -> None:
     }
     md = report.to_markdown(card)
     assert '"entitled_accuracy": null' in md and "no question had three scored runs" in md
+
+
+def test_stale_and_mixed_shares_are_over_answered_conversations() -> None:
+    from test_plan_and_missing import _row
+
+    rows = [_row(f"q{i}") for i in range(10)]
+    for r in rows[:2]:
+        r.right, r.outcome = None, "missing"
+    for r in rows[2:4]:
+        r.right, r.outcome = False, "stale"
+    rows[4].outcome = "mixed"  # credited: right is True
+    ent = report.aggregate(rows, "eval", resamples=50, limit=0.5)["opus"]["A3"]["entitled"]
+    assert ent["stale"] == 0.25 and ent["mixed"] == 0.125  # of 8 answered, not 10
+
+
+def test_efficiency_and_h5_count_right_as_accuracy_does() -> None:
+    from opencg_bench.hypotheses import _h5
+    from test_plan_and_missing import _row
+
+    a3 = [_row(f"q{i}") for i in range(4)]
+    a3[0].outcome = "mixed"  # right is True: credited by the keep rule
+    assert report._efficiency(a3)["correct"] == 4
+    a1 = [_row(f"q{i}", arm="A1") for i in range(4)]
+    for r in a1:
+        r.tokens = 400
+    h5 = _h5(a3 + a1, "opus", {"arms": ["A3", "A1"], "threshold": 0.5}, 0.05)
+    assert h5["ratio"] == 0.25  # (400 / 4) / (1600 / 4), the mixed answer counted
