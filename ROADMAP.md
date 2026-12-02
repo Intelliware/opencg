@@ -89,15 +89,16 @@ Each item has:
 
 ### improve-retrieval-basics
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, ingestion, mcp-server
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme code review (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** retrieval loses accuracy for avoidable reasons. Keyword search uses the `'simple'` text-search configuration (no stemming) and can return whole-file parent rows that crowd out chunks. Embeddings skip the model's task prefixes and carry no title or heading context. Entitlement runs after the top-k cut with no backfill, so restricted users get fewer results. `filters` is accepted but ignored, and the usage JSON is sent into the model's context.
 
-**Scope:** fix each, one benchmark row per fix: exclude parent rows from the lexical leg, an English text-search configuration, nomic query and document prefixes, title and heading path in the embedded text, entitlement before the cut with overfetch and backfill, working `filters`, and usage kept out of the tool result the model reads. Keep a fix only if it beats run-to-run noise without raising leaks.
+**Scope:** fix each: exclude parent rows from the lexical leg, an English text-search configuration, nomic query and document prefixes, the document title (from front matter or the first heading) and heading path in the embedded text, entitlement before the cut with overfetch and backfill, working `filters`, and usage kept out of the tool result the model reads. Each retrieval fix gets its own switch and its own development-slice ablation row; the evaluation set is used once, for the change as a whole, under the benchmark's keep rule, so seven fixes don't spend seven looks at it. `filters` and the usage change are tested rather than screened, because no benchmark question exercises them. Keep the change only if it beats run-to-run noise without raising leaks.
 
 ### add-rerank-and-compression
 
