@@ -188,6 +188,11 @@ fixture_token() {
 # fixture_create RUN_ID [stub|cloud]: copy the committed fixture, stamp the run
 # ID (the chat stub derives run-unique concept names from it) and the run token
 # (every chunk carries it) into it, and commit.
+# The fixture files fixture_create stamps: every file in the committed fixture
+# (services/ingestion/tests/test_smoke_fixture_chunks.py reads this line and
+# checks it against the fixture directory).
+SMOKE_FIXTURE_STAMPED="README.md context_tools.py"
+
 fixture_create() {
   local run_id="$1" mode="${2:-stub}"
   "${COMPOSE[@]}" exec -T ingestion sh -c '
@@ -197,8 +202,9 @@ fixture_create() {
     token=$4
     rm -rf "$destination"
     cp -R /opt/opencg/smoke-fixture "$destination"
-    sed -i -e "s/SMOKE_RUN_ID/$run_id/g" -e "s/SMOKE_RUN_TOKEN/$token/g" \
-      "$destination/README.md" "$destination/context_tools.py"
+    for file in $5; do
+      sed -i -e "s/SMOKE_RUN_ID/$run_id/g" -e "s/SMOKE_RUN_TOKEN/$token/g" "$destination/$file"
+    done
     if [ "$3" = "cloud" ]; then
       rm -f "$destination/context_tools.py"
     fi
@@ -207,7 +213,7 @@ fixture_create() {
     git -C "$destination" config user.email "smoke@localhost"
     git -C "$destination" add .
     git -C "$destination" commit -qm "smoke fixture"
-  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode" "$(fixture_token "$run_id")"
+  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode" "$(fixture_token "$run_id")" "$SMOKE_FIXTURE_STAMPED"
 }
 
 # fixture_ingest RUN_ID [stub|cloud] [CLASSIFICATION]: ingest the fixture with

@@ -10,7 +10,16 @@ from pathlib import Path
 import pytest
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
 
-FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "smoke" / "fixtures" / "knowledge-repo"
+SMOKE = Path(__file__).resolve().parents[3] / "tests" / "smoke"
+FIXTURE = SMOKE / "fixtures" / "knowledge-repo"
+
+
+def _stamped_files() -> list[str]:
+    """The files fixture_create stamps, from SMOKE_FIXTURE_STAMPED in lib.sh."""
+    match = re.search(r'^SMOKE_FIXTURE_STAMPED="([^"]*)"$', (SMOKE / "lib.sh").read_text(), re.M)
+    assert match, "SMOKE_FIXTURE_STAMPED not found in tests/smoke/lib.sh"
+    return match.group(1).split()
+
 
 # A main copy and its legal copy: one token is a prefix of the other, so every
 # check matches whole words.
@@ -24,7 +33,8 @@ def _word(token: str) -> re.Pattern[str]:
 
 def _stamp(destination: Path, run_id: str, token: str, *, legal: bool) -> Path:
     destination.mkdir()
-    for source in FIXTURE.iterdir():
+    for name in _stamped_files():
+        source = FIXTURE / name
         text = source.read_text().replace("SMOKE_RUN_ID", run_id).replace("SMOKE_RUN_TOKEN", token)
         if legal and source.name == "README.md":
             # fixture_add_phrase
@@ -39,6 +49,12 @@ def _chunks(copy: Path):
         body = path.read_text()
         out.extend(chunk_code_by_symbols(path, body) if is_code_path(path) else chunk_text(body))
     return out
+
+
+def test_fixture_create_stamps_every_fixture_file():
+    # One list in lib.sh: a file added to the fixture must be added there too,
+    # or it would reach the index unstamped.
+    assert sorted(_stamped_files()) == sorted(p.name for p in FIXTURE.iterdir())
 
 
 def test_fixture_has_placeholders():
