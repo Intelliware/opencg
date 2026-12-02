@@ -927,7 +927,8 @@ def to_markdown(card: dict) -> str:
             f"## Measured sigma_d (A3's own runs, {card.get('sigma_d_slice', 'eval')} slice)",
             "",
             "Compare with the planning value in the pre-registration before any A4 run "
-            "(margins are recomputed if it is higher, never lowered).",
+            "(margins are recomputed if it is higher, never lowered). `null` means no "
+            "estimate: no question had three scored runs.",
             "",
             "```json",
             json.dumps(card["sigma_d"], indent=2, sort_keys=True, allow_nan=False),

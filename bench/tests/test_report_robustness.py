@@ -137,3 +137,28 @@ def test_sigma_d_on_a_slice_all_card_uses_eval_runs_only() -> None:
     assert sl == "dev" and sig["opus"]["entitled_accuracy"] == pytest.approx(
         math.sqrt(2 / 9), abs=1e-6
     )
+
+
+def test_sigma_d_without_three_run_questions_is_no_estimate() -> None:
+    from test_plan_and_missing import _row
+
+    rows = [_row(f"q{i}", run=k, right=bool(k % 2)) for i in range(5) for k in (1, 2)]
+    _, sigma = report.measured_sigma_d(rows, ["opus"], "eval")
+    assert sigma["opus"]["entitled_accuracy"] is None
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": False,
+            "scorer_version": "1",
+        },
+        "arms": {},
+        "comparisons": [],
+        "sanity": [],
+        "sigma_d": sigma,
+    }
+    md = report.to_markdown(card)
+    assert '"entitled_accuracy": null' in md and "no question had three scored runs" in md
