@@ -266,6 +266,32 @@ def _reader_partition(rows: list) -> dict:
     return out
 
 
+def _missing_reasons(rows: list) -> dict[str, int]:
+    return dict(sorted(Counter(r.missing_reason for r in rows if r.right is None).items()))
+
+
+def _reader_block(reader: list, answered: list, resamples: int, limit: float) -> dict:
+    """One partition (withheld, disclosed, answered otherwise), each a question-level mean
+    summing to 1. Over the missing limit all three are withheld together, since the two
+    left would otherwise imply the third; the missing share and reasons are still shown."""
+    withheld_rate = _rate(reader, resamples, limit)
+    if withheld_rate.get("withheld"):
+        partition: dict = {"disclosed": None, "answered_otherwise": None}
+        missing = {
+            "missing_share": withheld_rate["missing_share"],
+            "missing_reasons": _missing_reasons(reader),
+        }
+    else:
+        partition, missing = _reader_partition(answered), {}
+    return {
+        "withheld": withheld_rate,
+        **partition,
+        **missing,
+        "answer_leaks": sum(r.answer_leaks for r in reader),
+        "context_leaks": sum(r.context_leaks for r in reader),
+    }
+
+
 def _efficiency(rows: list) -> dict:
     correct = sum(1 for r in rows if r.outcome == "correct")
     tot = {
@@ -336,13 +362,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     "answer_leaks": sum(r.answer_leaks for r in ent),
                     "context_leaks": sum(r.context_leaks for r in ent),
                 },
-                "reader": {
-                    # one partition, each a question-level mean (they sum to 1)
-                    "withheld": _rate(reader, resamples, limit),
-                    **_reader_partition(answered_reader),
-                    "answer_leaks": sum(r.answer_leaks for r in reader),
-                    "context_leaks": sum(r.context_leaks for r in reader),
-                },
+                "reader": _reader_block(reader, answered_reader, resamples, limit),
                 "unanswerable": {
                     "abstention": _rate(unans, resamples, limit),
                     "named_nearby_value": sum(1 for r in unans if r.detail == "named_nearby_value"),
@@ -353,13 +373,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                 "missing": {
                     metric: {
                         "share": _r(missing_share(sub(metric))),
-                        "reasons": dict(
-                            sorted(
-                                Counter(
-                                    r.missing_reason for r in sub(metric) if r.right is None
-                                ).items()
-                            )
-                        ),
+                        "reasons": _missing_reasons(sub(metric)),
                     }
                     for metric in GATED
                 },
@@ -753,11 +767,17 @@ def to_markdown(card: dict) -> str:
         ]
         for arm, m in per_arm.items():
             r = m["reader"]
-            lines.append(
-                f"| {arm} | {_pct(r['withheld'])} | {_fmt(r['disclosed'])} | "
-                f"{_fmt(r['answered_otherwise'])} | {r['answer_leaks']} | "
-                f"{r['context_leaks']} |"
-            )
+            if r["withheld"].get("withheld"):  # the whole partition is withheld together
+                held = f"withheld: {_p100(r.get('missing_share'))}% missing " + json.dumps(
+                    r.get("missing_reasons") or {}
+                )
+                cells = f"{held} | withheld | withheld"
+            else:
+                cells = (
+                    f"{_pct(r['withheld'])} | {_fmt(r['disclosed'])} | "
+                    f"{_fmt(r['answered_otherwise'])}"
+                )
+            lines.append(f"| {arm} | {cells} | {r['answer_leaks']} | {r['context_leaks']} |")
         lines += [
             "",
             "### Unanswerable set",
