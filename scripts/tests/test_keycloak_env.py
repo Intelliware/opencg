@@ -8,6 +8,7 @@ a stub `docker` (KEYCLOAK_ENV_DOCKER), so nothing here touches Docker or a real
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -464,3 +465,29 @@ def test_make_db_apply_015_goes_through_the_preflight(make_root: Path) -> None:
         )
         for c in calls
     )
+
+
+# --- CI workflow (task 4.6) ----------------------------------------------------
+
+CI = REPO / ".github" / "workflows" / "ci.yml"
+
+
+def test_ci_compose_commands_add_the_keycloak_file_only_when_it_exists() -> None:
+    text = CI.read_text()
+    assert ".env.keycloak.example" not in text, "CI must start from .env.example alone"
+    runs = [line.strip() for line in text.splitlines()]
+    compose = [
+        line
+        for line in runs
+        if re.match(r"\$COMPOSE_(TEST|OBS|OBS_TEST)\b", line)
+        or line.startswith("$COMPOSE_OBS ")
+        or (line.startswith("docker compose ") and "--env-file .env" in line)
+    ]
+    loop_pull = [line for line in runs if "$COMPOSE_OBS" in line and " pull " in line]
+    assert compose and loop_pull
+    for line in compose + loop_pull:
+        assert '"${extra[@]}"' in line, line
+        flag = line.index('"${extra[@]}"')
+        assert not re.search(r"\b(up|pull|logs|ps)\b", line[:flag]), line
+    guard = "extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)"
+    assert text.count(guard) == 5

@@ -108,11 +108,11 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - add `demo_preflight` (Keycloak always starting), which appends the flag if the file has just been created.
 
   `demo/scripts/smoke.sh` calls `demo_preflight` after `require_dev` and before its compose `up` (line 14). `client-token.sh`, `seed.sh`, `reset.sh` and `corpus-smoke.sh` don't call it. In `demo/scripts/seed.sh`, the messages at lines 111 and 322 name `.env.keycloak`
-- [ ] 4.6 `.github/workflows/ci.yml`:
+- [x] 4.6 `.github/workflows/ci.yml`:
   - do **not** create `.env.keycloak`. The `stack` and `observability` jobs keep copying only `.env.example`, so their `none`-mode start followed by `oidc` smoke exercises the fresh-clone path;
   - `COMPOSE_TEST`, `COMPOSE_OBS` and `COMPOSE_OBS_TEST` stay fixed strings;
   - every step that runs them, and the extra `docker compose … up` at line 209, builds `extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)` and puts `"${extra[@]}"` right after the `$COMPOSE_*` string, before the subcommand (`--env-file` is a global option). That includes `$COMPOSE_OBS pull` (line 374), `$COMPOSE_OBS up` (line 381) and the `if: failure()` log steps (lines 251-257 and 385-391)
-- [ ] 4.7 Find any remaining compose commands with `grep -rn -- '--env-file'` and apply the same rule: add the file only when it exists
+- [x] 4.7 Find any remaining compose commands with `grep -rn -- '--env-file'` and apply the same rule: add the file only when it exists. (Done: the only other one, `docs/OPERATIONS.md:456`, is task 5.4; the same raw command in the `060_audit_cost.sql` header now reads `make db-apply SQL=060_audit_cost.sql`. `scripts/tests/test_keycloak_env.py` checks every compose command in `ci.yml`.)
 
 ## 5. Docs and agent guides
 
