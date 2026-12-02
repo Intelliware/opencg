@@ -46,3 +46,14 @@ def test_report_errors_are_messages_not_tracebacks(tmp_path, monkeypatch, capsys
 def test_keep_target_is_validated_by_the_cli() -> None:
     with pytest.raises(SystemExit):
         cli.main(["report", "--run", "x", "--keep-target", "accuracy"])
+
+
+async def test_report_command_prints_git_notes(tmp_path, ds, monkeypatch, capsys) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    monkeypatch.setattr(cli, "RunStore", lambda rid: RunStore(rid, tmp_path / "results"))
+    monkeypatch.setattr(report, "LEDGER", tmp_path / "LEDGER.md")
+    assert cli.main(["report", "--run", "r1", "--corpus-dir", str(ds.root)]) == 0
+    assert "note: the hypotheses commit isn't available" in capsys.readouterr().out

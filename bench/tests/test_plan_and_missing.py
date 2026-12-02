@@ -578,3 +578,22 @@ def test_a_withheld_hypothesis_test_shows_no_estimate_and_says_why() -> None:
     md = report.to_markdown(card)
     assert "| confirmed | withheld | note |" in md
     assert "| H1:x | - |" in md and "| yes | withheld: over the missing-output limit |" in md
+
+
+async def test_git_notes_are_printed_beside_the_card_never_on_it(tmp_path, ds, capsys) -> None:
+    import json
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50)
+    # the fake pre-registration commit isn't in this repository: a note about this machine
+    assert any("isn't available" in n for n in card["git_notes"])
+    written = json.loads((runner.store.dir / "scorecard.json").read_text())
+    assert "git_notes" not in written
+    assert written["verification"]["notes"] == [
+        "the hypotheses commit c0ffee was checked at run time: an ancestor of the run's "
+        "commit, older than the run, the same file"
+    ]
+    assert "isn't available" not in (runner.store.dir / "scorecard.md").read_text()

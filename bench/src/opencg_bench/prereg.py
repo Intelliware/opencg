@@ -91,7 +91,11 @@ def resolve_at_run_start(
 @dataclass
 class Verification:
     problems: list[str] = field(default_factory=list)
+    # from the run folder alone: these go on the scorecard
     notes: list[str] = field(default_factory=list)
+    # about this machine's git (a commit gone after a squash-merge): printed beside the
+    # scorecard, never on it, so the card depends only on the run folder
+    git_notes: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -120,6 +124,10 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
         if not pre:
             v.problems.append("a scored run has no pre-registration record")
         else:
+            v.notes.append(
+                f"the hypotheses commit {pre['commit'][:12]} was checked at run time: an "
+                "ancestor of the run's commit, older than the run, the same file"
+            )
             copy = store.inputs / "hypotheses.yaml"
             if not copy.is_file():
                 v.problems.append("the run folder has no copy of hypotheses.yaml")
@@ -138,12 +146,12 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
                     if not is_ancestor(cwd, pre["commit"], man["git_sha"]):
                         v.problems.append("the hypotheses commit is not an ancestor of the run")
                 else:
-                    v.notes.append(
+                    v.git_notes.append(
                         "the run's commit is gone (squash-merge?): ancestry was "
                         "checked at run time"
                     )
             else:
-                v.notes.append(
+                v.git_notes.append(
                     "the hypotheses commit isn't available: verified from the run "
                     "folder's records only"
                 )

@@ -221,6 +221,8 @@ def _report(args: argparse.Namespace) -> int:
         refresh_reference=args.refresh_reference,
     )
     print(f"✓ {store.dir / 'scorecard.md'}")
+    for note in card.get("git_notes") or []:
+        print(f"  note: {note}")
     for s in card["sanity"]:
         print(f"  {s['status']:>7}  {s['check']}")
     return 0
