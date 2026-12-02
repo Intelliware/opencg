@@ -216,3 +216,12 @@ def test_a_recorded_commit_without_the_hypotheses_file_fails(tmp_path: Path) -> 
     store.manifest_path.write_text(json.dumps(man))
     problems = verify_run(store, cwd=work).problems
     assert any("has no bench/hypotheses.yaml" in p for p in problems)
+
+
+def test_a_failed_fetch_stops_a_scored_run(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    git(work, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    with pytest.raises(PreregError, match="git fetch origin main failed"):
+        resolve_at_run_start(RUN, cwd=work)
+    # the last fetched origin/main is still there, but is only used without fetching
+    assert resolve_at_run_start(RUN, cwd=work, fetch=False).commit
