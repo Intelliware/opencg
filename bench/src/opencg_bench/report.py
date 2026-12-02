@@ -771,6 +771,10 @@ def to_markdown(card: dict) -> str:
         f"- response model IDs: {json.dumps(h.get('response_model_ids'), sort_keys=True)}",
         "",
     ]
+    if card.get("plan_gaps"):
+        lines += ["## Why this card decides nothing", ""]
+        lines += [f"- {g}" for g in card["plan_gaps"]]
+        lines.append("")
     for model, per_arm in card["arms"].items():
         lines += [
             f"## {model}",
@@ -876,6 +880,9 @@ def to_markdown(card: dict) -> str:
                 f"{_fmt(t['p'])} | {_fmt(t['met'])} | {_fmt(t['confirmed'])} | "
                 f"{_fmt(t['withheld'])} | {t['note']} |"
             )
+        if card["hypotheses"].get("notes"):
+            lines.append("")
+            lines += [f"- {n}" for n in card["hypotheses"]["notes"]]
         lines += [
             "",
             "Descriptive (H2-H5, exploratory):",

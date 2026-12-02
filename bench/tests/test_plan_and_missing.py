@@ -47,6 +47,10 @@ async def test_a_limited_run_is_partial_never_publishable_and_decides_nothing(tm
     assert "LIMIT=1" in card["plan_gaps"]
     assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
     assert any("nothing is confirmed" in n for n in card["hypotheses"]["notes"])
+    md = (runner.store.dir / "scorecard.md").read_text()
+    assert "## Why this card decides nothing\n\n- LIMIT=1\n" in md
+    note = next(n for n in card["hypotheses"]["notes"] if "nothing is confirmed" in n)
+    assert f"- {note}" in md  # the hypothesis notes are on the card too
     (row,) = report.ledger_rows(ledger)  # the look is still logged (D11)
     assert row["decision"] == "partial plan: no decision" and row["reference"] == "-"
 
