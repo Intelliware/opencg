@@ -16,6 +16,7 @@ from pathlib import Path
 import yaml
 
 from opencg_bench.identities import READER
+from opencg_bench.normalise import UNKNOWN_UNIT, canon_unit
 from opencg_bench.settings import DEMO
 
 KINDS = ("lookup", "calculation", "unanswerable", "supersession", "synonym", "multi_hop")
@@ -228,6 +229,9 @@ def _expect_problems(q: Question) -> list[str]:
         return out
     if not values and not phrases:
         out.append(f"{q.id}: expect has no values and no phrases")
+    for v in values + list(e.get("superseded_values") or []):
+        if isinstance(v, dict) and canon_unit(v.get("unit")) == UNKNOWN_UNIT:
+            out.append(f"{q.id}: unknown unit {v.get('unit')!r}")
     for v in values:
         if not isinstance(v, dict) or not isinstance(v.get("value"), int | float):
             out.append(f"{q.id}: each expected value needs a numeric value")
