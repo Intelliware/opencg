@@ -6,13 +6,13 @@
 
 ## 1. Dependencies and font
 
-- [ ] 1.1 Add `cmdk`, `@fontsource-variable/inter` and `@radix-ui/react-tooltip` to `dependencies`, and `@axe-core/playwright` and `@storybook/addon-a11y` (the same 8.6.x as Storybook) to `devDependencies`, pinned exactly after checking advisories. Verify that `pnpm install --frozen-lockfile` succeeds and the `dependency-review` check is green
-- [ ] 1.2 In `layout.tsx`, load the single Fontsource Latin `wght` `.woff2` through `next/font/local` with `weight: "100 900"`, `variable: "--font-sans"` and the generated fallback. Put `inter.variable` on `<html>`, and point Tailwind's `fontFamily.sans` at `var(--font-sans)`. Verify that:
+- [x] 1.1 Add `cmdk`, `@fontsource-variable/inter` and `@radix-ui/react-tooltip` to `dependencies`, and `@axe-core/playwright` and `@storybook/addon-a11y` (the same 8.6.x as Storybook) to `devDependencies`, pinned exactly after checking advisories. Verify that `pnpm install --frozen-lockfile` succeeds and the `dependency-review` check is green
+- [x] 1.2 In `layout.tsx`, load the single Fontsource Latin `wght` `.woff2` through `next/font/local` with `weight: "100 900"`, `variable: "--font-sans"` and the generated fallback. Put `inter.variable` on `<html>`, and point Tailwind's `fontFamily.sans` at `var(--font-sans)`. Verify that:
   - `next build` (Turbopack) resolves the relative, pnpm-symlinked `src` path, or else switch to the `src/fonts/` copy in design D2;
   - it builds with the network off;
   - the emitted `@font-face` has a `font-weight: 100 900` range;
   - the page's computed font is Inter.
-- [ ] 1.3 In `.storybook/preview.tsx`, import `@fontsource-variable/inter/wght.css`, set `--font-sans: "Inter Variable"`, and wrap stories in `TooltipProvider` (also added in `layout.tsx`). Verify that `build-storybook` exits 0 and a story renders in Inter
+- [x] 1.3 In `.storybook/preview.tsx`, import `@fontsource-variable/inter/wght.css`, set `--font-sans: "Inter Variable"`, and wrap stories in `TooltipProvider` (also added in `layout.tsx`). Verify that `build-storybook` exits 0 and a story renders in Inter
 
 ## 2. Design tokens, motion and themes
 

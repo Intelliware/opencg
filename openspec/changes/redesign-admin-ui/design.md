@@ -81,7 +81,12 @@ We also rejected, and don't add:
 - **A Tailwind 4 upgrade:** its CSS-first configuration is a migration of its own, and Tremor 3 expects the v3 configuration. If wanted, it's a separate change.
 - **Replacing Tremor:** charts aren't the problem. Binding Tremor to our tokens (D3) fixes the drift.
 
-Versions are pinned exactly when the change is implemented, after checking advisories, as with the rest of `package.json`.
+Versions are pinned exactly when the change is implemented, after checking advisories, as with the rest of `package.json`. The pinned set is `cmdk@1.1.1`, `@fontsource-variable/inter@5.3.0`, `@radix-ui/react-tooltip@1.4.1`, `@axe-core/playwright@4.14.1` and `@storybook/addon-a11y@8.6.19`. `pnpm audit` reports no advisory that these introduce: the two findings whose paths run through `@storybook/addon-a11y` reach `esbuild@0.21.5` and `ws@8.21.0` by way of `@storybook/core@8.6.19`, which the existing `storybook` devDependency already pins at the same versions in the base lockfile.
+
+Two things that task 1.2 left open resolved in favour of the simpler option:
+
+- **Turbopack resolves the relative, pnpm-symlinked `src` path.** `next build` emits the font with `font-weight: 100 900` and an `Arial`-matched fallback, offline as well as online, so the `src/fonts/` copy is not needed.
+- **Storybook sets `--font-sans` in CSS, not JavaScript.** Setting it from the theme decorator's effect left `font-family: var(--font-sans), …` invalid for the first paint, which drops the whole declaration and renders the story in the browser default. A three-line `.storybook/preview.css` sets the token at parse time instead, and covers docs pages and portals too.
 
 ### D3. Semantic tokens as CSS variables, read by everything
 
