@@ -123,7 +123,23 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
    make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
    ```
 
-A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything. The report refuses if the reference row is over 30 days old or the models have changed since; re-run the reference row first.
+A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything.
+
+The report refuses if the reference row is over 30 days old or the models have changed since. To re-run the reference row:
+
+1. Run the reference row's arm again on the evaluation set, on both models. For the first reference row, that arm is `A3`:
+
+   ```bash
+   make bench ARMS=A3 SLICE=eval
+   ```
+
+2. Score the run as the new reference row:
+
+   ```bash
+   make bench-report RUN=<re-run-id> REFRESH_REFERENCE=1
+   ```
+
+The run becomes the reference row only if it is complete, publishable and under the 5% missing limit on every measure; otherwise the report says why and the ledger is unchanged. A baseline's `A3` is held to the same 5% rule before it becomes the first reference row.
 
 ## Reproduce a published result
 
