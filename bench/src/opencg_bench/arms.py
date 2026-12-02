@@ -193,6 +193,28 @@ Live = Callable[[list[str]], Awaitable[set[str]]]
 OVERFETCH_CAP = 200  # stages/hybrid_retrieval.py
 
 
+def retrieval_out_of_bounds(args: dict) -> bool:
+    """Arguments outside retrieve_for_context's declared bounds (top_k 1-200, token_budget
+    at least 100), judged on the raw values the model sent; absent means in bounds."""
+
+    def raw(key: str):
+        value = args.get(key)
+        if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+            return int(value)
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        return value
+
+    top_k, budget = raw("top_k"), raw("token_budget")
+    if "top_k" in args and isinstance(top_k, int) and not isinstance(top_k, bool):
+        if not 1 <= top_k <= 200:
+            return True
+    if "token_budget" in args and isinstance(budget, int) and not isinstance(budget, bool):
+        if budget < 100:
+            return True
+    return False
+
+
 def overfetch_limit(top_k: int) -> int:
     return min(2 * top_k, max(top_k, OVERFETCH_CAP))
 
@@ -232,9 +254,6 @@ class DenseSearch:
             return f"{key} must be an integer"
         return value or default
 
-    def is_out_of_bounds(self, top_k: int, token_budget: int) -> bool:
-        return not (1 <= top_k <= 200) or token_budget < 100
-
     async def run(self, args: dict) -> ToolOutcome:
         query = args.get("query")
         if not isinstance(query, str) or not query.strip():
@@ -250,11 +269,25 @@ class DenseSearch:
             if isinstance(problem, str):
                 body = {"code": "invalid_arguments", "message": problem}
                 return ToolOutcome(json.dumps(body), True, {"fragments": []})
-        oob = self.is_out_of_bounds(top_k, budget)
+        # Bounds are judged on the arguments as the model sent them, before 0 becomes the
+        # default (D3), and counted the same way for A3 (retrieval_out_of_bounds).
+        oob = retrieval_out_of_bounds(args)
         if oob:
             self.out_of_bounds += 1
+        if top_k < 0:
+            # openCG passes a negative top_k on to Qdrant, which refuses it; the MCP tool
+            # then returns an error. Mirror the error, not the crash.
+            body = {"code": "pipeline_error", "message": "top_k must not be negative"}
+            return ToolOutcome(json.dumps(body), True, {"fragments": [], "out_of_bounds": True})
         vector, embed_tokens = await self.embed(query)
-        hits = await self.search(vector, overfetch_limit(top_k), self.allowed_classes)
+        try:
+            hits = await self.search(vector, overfetch_limit(top_k), self.allowed_classes)
+        except Exception as exc:  # Qdrant refusing the query is a tool error, as in openCG
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if isinstance(status, int) and 400 <= status < 500:
+                body = {"code": "pipeline_error", "message": f"vector search refused: {status}"}
+                return ToolOutcome(json.dumps(body), True, {"fragments": [], "out_of_bounds": oob})
+            raise
         live = await self.live([h.entity_id for h in hits])
         kept = [h for h in hits if h.entity_id in live][:top_k]
         fragments, used = [], 0
@@ -376,6 +409,8 @@ def mcp_tools(
             return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
         text, is_error = await call_tool(mcp_name, args)
         record: dict = {"mcp_name": mcp_name}
+        if mcp_name.endswith("retrieve_for_context"):
+            record["out_of_bounds"] = retrieval_out_of_bounds(args)
         if mcp_name.endswith("retrieve_for_context") and not is_error:
             parsed = parse_retrieval_result(text)
             record.update(parsed)
