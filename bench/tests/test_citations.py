@@ -95,3 +95,12 @@ def test_candidate_first_call_recall_at_k() -> None:
     )
     r = recall([c], "d", (), with_candidates=True)
     assert r.candidate_first_at == {1: False, 3: True, 5: True}
+
+
+def test_a_pack_citation_with_spaces_never_stands_for_a_corpus_document() -> None:
+    from opencg_bench.citations import cites
+    from opencg_bench.dataset import PACK_PREFIX
+
+    uri = f"  {PACK_PREFIX}retail/mortgage-params.md#chunk=0"
+    assert not cites({"citations": [uri]}, "mortgage-params", {})
+    assert cites({"citations": [" mortgage-params "]}, "mortgage-params", {})

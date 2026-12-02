@@ -265,8 +265,10 @@ def _expect_problems(q: Question) -> list[str]:
         ):
             out.append(f"{q.id}: each phrase needs a non-empty any_of list of strings")
     tol = e.get("tolerance", "exact")
-    if tol != "exact" and not isinstance(tol, int | float):
-        out.append(f"{q.id}: tolerance must be 'exact' or a number")
+    if tol != "exact" and (
+        isinstance(tol, bool) or not isinstance(tol, int | float) or not tol >= 0
+    ):
+        out.append(f"{q.id}: tolerance must be 'exact' or a number of at least 0")
     if q.kind == "supersession" and not e.get("superseded_values"):
         out.append(f"{q.id}: supersession question has no superseded_values")
     return out
