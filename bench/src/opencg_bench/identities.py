@@ -43,7 +43,12 @@ def division_accounts(personas_path: Path | None = None) -> dict[str, str]:
 
 
 class SecretError(RuntimeError):
-    pass
+    """A secret or token couldn't be had. `status_code` is Keycloak's HTTP status, when
+    there was one, so a 5xx is a transient failure (agent.transient_reason)."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def read_secret_with_kcadm(client_id: str) -> str:
@@ -122,7 +127,10 @@ class TokenCache:
             )
             self.fetches += 1
             if resp.status_code != 200:
-                raise SecretError(f"token request for {client_id} failed: HTTP {resp.status_code}")
+                raise SecretError(
+                    f"token request for {client_id} failed: HTTP {resp.status_code}",
+                    status_code=resp.status_code,
+                )
             body = resp.json()
             entry.token = body["access_token"]
             entry.expires_at = self._clock() + float(body.get("expires_in", 300))

@@ -54,12 +54,15 @@ _CONNECTION = {
 }
 
 
-def transient_reason(exc: BaseException) -> str | None:
-    """The missing reason for a transient failure, or None for anything else."""
+# psycopg's connection-level errors (the database went away or refused us).
+_DATABASE = {"OperationalError", "InterfaceError"}
+
+
+def _leaf_reason(exc: BaseException) -> str | None:
     names = {cls.__name__ for cls in type(exc).__mro__}
     if names & _TIMEOUT:
         return "timeout"
-    if names & _CONNECTION:
+    if names & _CONNECTION or names & _DATABASE:
         return "connection_error"
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
@@ -71,6 +74,24 @@ def transient_reason(exc: BaseException) -> str | None:
     if "RateLimitError" in names:
         return "rate_limit"
     return None
+
+
+def transient_reason(exc: BaseException, _depth: int = 0) -> str | None:
+    """The missing reason for a transient failure, or None for anything else.
+
+    Exception groups (the MCP client's anyio task group raises them) are unwrapped:
+    transient only if every leaf is. An exception's __cause__ is followed, so a
+    transient error re-raised as another type is still recognised.
+    """
+    if _depth > 20:
+        return None
+    if isinstance(exc, BaseExceptionGroup):
+        reasons = [transient_reason(e, _depth + 1) for e in exc.exceptions]
+        return reasons[0] if reasons and all(reasons) else None
+    reason = _leaf_reason(exc)
+    if reason is None and exc.__cause__ is not None and exc.__cause__ is not exc:
+        return transient_reason(exc.__cause__, _depth + 1)
+    return reason
 
 
 @dataclass
