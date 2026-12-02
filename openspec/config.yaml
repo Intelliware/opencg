@@ -1,1 +1,23 @@
 schema: spec-driven
+
+# Injected into every `openspec instructions` call, so proposals are written
+# against the backlog rather than from scratch.
+context: |
+  openCG's backlog is ROADMAP.md at the repository root. Each change is a
+  roadmap item: its heading is the change name, and its Problem, Scope,
+  Depends on and Source fields are the starting brief. The summary at the
+  top of each band states the current programme, its targets and how work
+  is measured (the Now band: a public benchmark against a frontier model
+  alone and plain RAG). The agent guide (AGENTS.md) holds the project rules.
+
+rules:
+  proposal:
+    - Read the change's ROADMAP.md item, the summary at the top of its band and the items it depends on before writing.
+    - Name the roadmap item in the Why section, and build on its Problem and Scope; don't restate a different problem.
+    - Stay within the item's Scope. If the work must grow, edit the roadmap item in the same pull request and say why in the proposal.
+    - Check neighbouring items so the change neither duplicates nor pre-empts them; list the ones it touches under Impact.
+    - If the change is not on the roadmap, add an item first. Work outside the Now band needs a stated reason.
+  design:
+    - For work in the current programme, say how the change will be measured (which benchmark rows or questions) and what result keeps it.
+  tasks:
+    - Include setting the roadmap item to proposed (with Owner), then in-progress on approval, and deleting it in the archive pull request.
