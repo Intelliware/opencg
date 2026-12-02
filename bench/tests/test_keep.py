@@ -195,3 +195,18 @@ async def test_a_split_problem_blocks_keep_and_reference(tmp_path, ds, monkeypat
     card = report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
     assert any(g.startswith("evaluation set:") for g in card["plan_gaps"])
     assert report.current_reference(ledger) is None
+
+
+def test_a_kept_change_compares_with_the_reference_before_it(tmp_path) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    row = {"date": "2026-12-02", "slice": "all", "scorer": "1"}
+    report.ledger_append(
+        ledger, {**row, "runs": "base", "arms": "A3", "reference": "base:A3", "decision": "-"}
+    )
+    report.ledger_append(
+        ledger,
+        {**row, "runs": "new,base", "arms": "A4-x", "reference": "new:A4-x", "decision": "kept"},
+    )
+    assert report.current_reference(ledger) == "new:A4-x"
+    assert report.reference_before(ledger, "new:A4-x") == "base:A3"  # a rebuild of "new"
+    assert report.reference_before(ledger, "other:A4-y") == "new:A4-x"  # the next change
