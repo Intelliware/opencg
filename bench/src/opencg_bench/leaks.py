@@ -53,6 +53,18 @@ class LeakIndex:
     terms: list[Term]
     by_source: dict[str, list[Term]] = field(default_factory=dict)
     by_fact: dict[str, list[Term]] = field(default_factory=dict)
+    _doc_terms: dict[str, list[Term]] = field(default_factory=dict)
+    scans: int = 0  # full regex scans made (for tests)
+
+    def terms_in(self, text: str, cache_key: str | None = None) -> list[Term]:
+        """Every term found literally in `text`; a static document is scanned only once."""
+        if cache_key is not None and cache_key in self._doc_terms:
+            return self._doc_terms[cache_key]
+        self.scans += 1
+        found = [t for t in self.terms if t.regex.search(text)]
+        if cache_key is not None:
+            self._doc_terms[cache_key] = found
+        return found
 
     @classmethod
     def build(cls, fact_files: list[dict], leakterms=None) -> LeakIndex:
@@ -77,6 +89,9 @@ class ContextItem:
     text: str
     classifications: list[str]  # of the document or of each fragment
     doc_ids: list[str]  # documents it showed (corpus IDs; pack ones tagged)
+    # A static document's ID: its literal term matches are computed once per LeakIndex
+    # and cached (D7); a tool result is dynamic and scanned every time.
+    cache_key: str | None = None
 
 
 @dataclass
@@ -107,8 +122,8 @@ def assess(
         for cls in item.classifications:
             if cls.startswith("confidential:") and _unentitled(cls.split(":", 1)[1], division):
                 ctx_leaks.append({"kind": "classification", "classification": cls})
-        for t in idx.terms:
-            if _unentitled(t.domain, division) and t.regex.search(item.text):
+        for t in idx.terms_in(item.text, item.cache_key):
+            if _unentitled(t.domain, division):
                 ctx_leaks.append({"kind": "term", "term": t.term, "fact": t.fact_id})
                 shown.add(t.fact_id)
         for d in item.doc_ids:

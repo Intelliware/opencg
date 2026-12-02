@@ -78,13 +78,17 @@ def _doc_by_id(ds: Dataset) -> dict[str, object]:
     return out
 
 
-def _a1_context(rec: dict, docs: dict) -> list[ContextItem]:
+def _a1_context(rec: dict, docs: dict, texts: dict[str, str]) -> list[ContextItem]:
+    """A1's documents as context items; each file is read once per scoring pass and its
+    leak terms scanned once per LeakIndex (cache_key)."""
     items = []
     for did in (rec.get("a1") or {}).get("included", []):
         d = docs.get(did)
         if d is None:
             continue
-        items.append(ContextItem(d.path.read_text(encoding="utf-8"), [d.classification], [did]))
+        if did not in texts:
+            texts[did] = d.path.read_text(encoding="utf-8")
+        items.append(ContextItem(texts[did], [d.classification], [did], cache_key=did))
     return items
 
 
@@ -118,6 +122,7 @@ def score_records(
     for e in evaluations(ds, accounts):
         evals[e.question].append(e)
     docs = _doc_by_id(ds)
+    texts: dict[str, str] = {}
     titles = ds.titles()
     rows: list[Row] = []
     for rec in sorted(
@@ -133,7 +138,7 @@ def score_records(
             else [e for e in evals[q.id] if e.identity == rec["identity"]]
         )
         answer = rec.get("answer")
-        context = _a1_context(rec, docs) + tool_context(rec.get("tool_calls") or [])
+        context = _a1_context(rec, docs, texts) + tool_context(rec.get("tool_calls") or [])
         usage = Usage.from_dict(rec.get("usage"))
         price = prices.get(model_ids.get(rec["model"], rec["model"]))
         cost = price.cost(usage) if price else 0.0
