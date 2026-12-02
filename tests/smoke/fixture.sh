@@ -10,13 +10,14 @@
 #   tests/smoke/fixture.sh ingest RUN_ID [stub|cloud]
 #   tests/smoke/fixture.sh remove RUN_ID
 #   tests/smoke/fixture.sh paths  RUN_ID            # prints dir=… and prefix=…
+#   tests/smoke/fixture.sh prune  [KEEP_ID…]        # prune earlier copies (no deadline)
 set -euo pipefail
 
 # shellcheck source=tests/smoke/lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 usage() {
-  sed -n '2,12p' "$0" >&2
+  sed -n '2,13p' "$0" >&2
   exit 2
 }
 
@@ -40,6 +41,16 @@ case "$command" in
       docker compose -f "$ROOT/infra/compose/docker-compose.yml" --env-file "$ROOT/.env" \
         --profile dev --profile idp rm -sf keycloak >/dev/null 2>&1 || true
     fi
+    exit 0
+    ;;
+  prune)
+    # Tokens only if the running pipeline is in oidc mode (fixture_prune decides).
+    auth_init
+    # The EXIT trap removes the token files; INT and TERM exit through it.
+    trap auth_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    fixture_prune "$@"
     exit 0
     ;;
   sql)

@@ -66,6 +66,10 @@ export default async function globalSetup() {
     await saveSignedInState("bob", BOB_STATE);
   }
 
+  // Prune what earlier smoke and e2e runs left, so their identical copies don't
+  // crowd this run's lookups. Output arrives when it finishes (spawnSync).
+  console.log("[e2e] pruning earlier smoke fixture copies");
+  console.log(fixture("prune").trim());
   fixture("create", runId);
   const summary = fixture("ingest", runId);
   if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(summary)) {

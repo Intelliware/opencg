@@ -52,6 +52,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Fixed
 
+- **`make smoke` and `make e2e` no longer fail intermittently on long-lived stacks** (`isolate-smoke-fixtures`). Fixture copies left by earlier runs, with identical text, pushed the current run's documents out of retrieval and its 0.9 candidate edge off the admin UI's candidate tab; on a stack with about 120 leftover copies, 3 of 5 smokes and the e2e graph test failed. Each copy now carries a one-word run token in every chunk, and the smoke's queries include it. Before it builds its fixture, the smoke (and the e2e setup) prunes earlier copies whose run has finished: their entities, chat-stub concepts and edges are tombstoned through the pipeline API (audited like any other tombstone) and their points deleted from Qdrant; nothing outside `git://opencg-smoke-` sources is touched. The prune stage has its own deadline (`SMOKE_PRUNE_TIMEOUT_SECONDS`, 120 s); `tests/smoke/fixture.sh prune` clears a large backlog without one. A copy whose directory is still present is kept for `SMOKE_PRUNE_MAX_AGE_SECONDS` (2 hours). Smoke stages now run in their own process groups and stop with everything they started. See `docs/OPERATIONS.md` § Full smoke and cloud canary.
 - Intermittent React hydration error #418 in the admin UI under load (#2): 0 in 1,680 stressed loads on Next 16 vs 34 in 560 on 15.5.29. The e2e reload workaround is removed.
 
 ## [0.1.0] - 2026-11-10

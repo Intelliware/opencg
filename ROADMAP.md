@@ -233,11 +233,12 @@ Each item has:
 
 ### isolate-smoke-fixtures
 
-- **Status:** ready
-- **Size:** S
+- **Status:** in-progress
+- **Size:** M
 - **Capabilities:** smoke-testing
 - **Depends on:** none
 - **Source:** add-identity-and-opa verification (2026-11-23)
+- **Owner:** `emphilip`
 
 **Problem:** leftover smoke fixtures with identical text can push the current run's documents out of the top results, so smoke fails intermittently on long-lived stacks.
 
@@ -304,6 +305,21 @@ Each item has:
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
 **Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+
+### fix-concept-tombstone-consistency
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** knowledge-graph, ingestion
+- **Depends on:** none
+- **Source:** isolate-smoke-fixtures review (2026-12-02)
+
+**Problem:** deleting (tombstoning) a concept leaves the knowledge graph inconsistent in two ways. When a code concept a reviewer tombstoned is re-ingested, the Graphifyy writer keeps it tombstoned in Postgres but marks it confirmed in the graph store, and re-confirms its edges. And a tombstoned concept's edges stay live, so the candidate review queue still lists them.
+
+**Scope:**
+- Re-ingest: decide whether re-ingesting brings a tombstoned code concept back or leaves it tombstoned, and make the Postgres row and the graph store agree either way, along with its edges.
+- Concept tombstone: tombstone the concept's live edges with it (audited, like any other), or have the edge lists and traversal skip edges with a tombstoned endpoint.
+- Tests for both, through the code and text writers and the review API.
 
 ### add-sharepoint-connector
 
