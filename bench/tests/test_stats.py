@@ -159,3 +159,10 @@ def test_binomial_does_not_overflow_at_large_n() -> None:
     )
     assert 0.0 < stats.binom_cdf(450, 1030, 0.5) < 1e-4
     assert 0.0 <= stats.binom_sf(1800, 2000, 0.9) <= 1.0
+
+
+def test_one_difference_follows_the_zero_variance_rule() -> None:
+    assert stats.paired_t_test([0.3], 0.15).p == 0.0  # strictly beyond: rejects
+    assert stats.paired_t_test([0.15], 0.15).p == 1.0  # on the boundary: a tie
+    assert stats.paired_t_test([0.0], 0.15).p == 1.0
+    assert stats.paired_t_test([], 0.0).p == 1.0
