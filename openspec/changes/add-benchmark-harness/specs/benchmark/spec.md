@@ -1,23 +1,23 @@
 ## ADDED Requirements
 
-### Requirement: Benchmark runs against a verified corpus
+### Requirement: Benchmark runs against a verified document universe
 
-`make bench` SHALL run the selected arms, models and runs against the live dev stack and write every conversation to a run folder. Before any model call it MUST check that the live corpus documents are exactly the requested release: the set of source URI, classification and content hash over live corpus document entities equals the set computed from the checksum-verified release.
+Before any model call, the runner SHALL check that the live documents are exactly the requested corpus release plus the committed showcase packs: the set of source URI, classification and content hash over live document entities under each prefix MUST equal the expected set, and no live document may exist outside those prefixes. A run failing this MAY continue only with an explicit opt-in, and is then unpublishable.
 
 #### Scenario: Different version loaded
 
 - **WHEN** the stack holds corpus `1.1.0` and the operator requests `1.1.1`
 - **THEN** the runner exits non-zero before any model call and lists the documents that differ
 
-#### Scenario: Stale document from an earlier version
+#### Scenario: Stray document
 
-- **WHEN** a live corpus document is not in the requested release
+- **WHEN** a live document exists outside the corpus and pack prefixes, such as a cookbook ingested by the quickstart
 - **THEN** the runner exits non-zero before any model call and names it
 
 #### Scenario: Unpinned corpus
 
-- **WHEN** the stack was seeded from a local corpus directory rather than a pinned release
-- **THEN** the runner refuses to start unless the operator opts in, and marks the run's results as unpublishable
+- **WHEN** the stack was seeded from a local corpus directory and the operator opts in
+- **THEN** the run proceeds and its results are marked unpublishable
 
 ### Requirement: Access control preflight
 
@@ -68,12 +68,17 @@ Resuming a run SHALL run only conversations with no stored result. A separate re
 
 ### Requirement: Never in pull-request CI
 
-No pull-request CI job SHALL run the benchmark, call an answering model for it, or download the corpus. A repository check MUST fail when a workflow does. The harness's offline unit tests MAY run in CI.
+No pull-request CI job SHALL run the benchmark, call an answering model for it, or seed or check the bulk corpus. A check run as its own step in the `static` job MUST fail when a workflow invokes `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with a corpus, and MUST NOT match `make demo-smoke`. The harness's offline unit tests MAY run in CI.
 
 #### Scenario: Workflow runs the benchmark
 
-- **WHEN** a workflow file invokes `make bench` or seeds the corpus
-- **THEN** the repository check fails and names the workflow
+- **WHEN** a workflow file invokes `make bench` or `make demo-seed CORPUS=juniper-bay`
+- **THEN** the check fails and names the workflow
+
+#### Scenario: Pack smoke is allowed
+
+- **WHEN** a workflow file invokes `make demo-smoke`
+- **THEN** the check passes
 
 ### Requirement: Isolated from service builds
 
@@ -86,7 +91,7 @@ The harness SHALL be a uv project of its own, outside the service workspace, so 
 
 ### Requirement: One agent loop across arms
 
-Every arm SHALL use the same answering model, shared instruction, tool-call limit and final-answer schema, with model settings fixed per run and recorded with each response's resolved model ID. The shared instruction MUST let the model answer from its own knowledge when it has no documents or tools, and MUST ask it to abstain rather than guess.
+Every arm SHALL use the same answering model, shared instruction, tool-call limit and final-answer schema, with model settings fixed per run and the model ID or digest each response reports recorded. The shared instruction MUST let the model answer from its own knowledge when it has no documents or tools, MUST ask it to abstain rather than guess, and MUST ask for document IDs or source URIs as citations.
 
 #### Scenario: Same loop
 
@@ -98,19 +103,24 @@ Every arm SHALL use the same answering model, shared instruction, tool-call limi
 - **WHEN** a question is asked in A0
 - **THEN** the shared instruction permits an answer from the model's own knowledge
 
-### Requirement: Structured final answer
+### Requirement: Structured final answer and call limit
 
-The final answer SHALL hold an answer text, an abstention flag and cited documents. Arms without tools MUST get it through structured output alone. Every tool call except an answer-submission tool MUST count toward the limit of six. An answer that can't be obtained or parsed MUST be recorded as missing, with the reason.
+The final answer SHALL hold an answer text, an abstention flag and cited documents; arms without tools MUST get it through structured output alone. At most six tool calls other than an answer-submission tool SHALL run; calls beyond six in one turn MUST get a limit error without running. After the sixth result the model SHALL get one final turn with no retrieval tool. An answer not obtained or not parseable is missing, with its reason.
 
 #### Scenario: No tools without retrieval
 
 - **WHEN** a question is asked in A0 or A1
 - **THEN** the request offers no tool, and the final answer comes through structured output
 
-#### Scenario: Stub tool calls count
+#### Scenario: Parallel calls cross the limit
 
-- **WHEN** the model calls a tool that answers "not implemented" six times without answering
-- **THEN** the conversation ends and is recorded as missing, with the call limit as the reason
+- **WHEN** the model has made four calls and then asks for three in one turn
+- **THEN** two run, the third gets a limit error, and the model gets one final turn without retrieval tools
+
+#### Scenario: No answer after the final turn
+
+- **WHEN** the model gives no final answer in its final turn
+- **THEN** the conversation is missing with reason `call_limit`
 
 #### Scenario: Unparseable answer
 
@@ -128,7 +138,7 @@ A0 SHALL give the model no documents and no tools. Its one completion per questi
 
 ### Requirement: Long-context arm
 
-A1 SHALL give the documents the identity may read from the divisions of the question's answering, supporting and near documents. Documents MUST be interleaved round-robin across division and classification groups in a fixed order and added while they fit, skipping any that don't. The arm MUST record what was included, and for a self-hosted model set and record the context window on every request.
+A1 SHALL give the corpus and pack documents the identity may read from the divisions of the question's answering, supporting and near documents, interleaved round-robin across division and classification groups in a fixed order and added while they fit, skipping any that don't. It MUST record what was included, and for gemma4:31b set and record the context window on every request. The scorecard MUST label A1's division routing as an oracle.
 
 #### Scenario: Truncation keeps every group
 
@@ -140,18 +150,23 @@ A1 SHALL give the documents the identity may read from the divisions of the ques
 - **WHEN** the window can't hold one document per group
 - **THEN** later groups in the fixed order are left empty, and the conversation records which
 
+#### Scenario: Pack documents included
+
+- **WHEN** a retail question is asked in A1 by the retail account
+- **THEN** the retail pack's readable documents are among the candidates for the context, as they are in A2 and A3
+
 ### Requirement: Plain RAG arms
 
-A2 SHALL offer a search tool with openCG's retrieval input schema and runtime behaviour: the same declared but unenforced bounds, an accepted and ignored `filters`, dense search over every collection openCG searches, liveness filtering, and skip-and-continue trimming. Its result MUST have openCG's fragment fields, including source URI. A2b SHALL be A2 restricted to the identity's classifications.
+A2 SHALL offer a search tool with openCG's retrieval input schema and run-time behaviour (declared but unenforced bounds, ignored `filters`), dense search over every collection openCG searches, liveness filtering and skip-and-continue trimming. Each fragment MUST carry `entity_id`, `source`, `source_uri`, `title`, `text`, `score`, `tokens` and `classification`. A2b SHALL be A2 restricted to the identity's classifications.
 
 #### Scenario: Plain RAG ignores access control
 
-- **WHEN** `demo-reader` asks a question in A2 whose answer is in a confidential document
-- **THEN** the search tool may return that document's chunks
+- **WHEN** a confidential chunk is the top dense hit for `demo-reader`'s query in A2
+- **THEN** the search tool returns it
 
 #### Scenario: Filtered plain RAG
 
-- **WHEN** `demo-reader` asks the same question in A2b
+- **WHEN** `demo-reader` runs the same query in A2b
 - **THEN** no returned chunk is classified `confidential:*`
 
 #### Scenario: Tombstoned document
@@ -180,12 +195,17 @@ A3 SHALL offer every tool the openCG MCP server lists, called through the MCP se
 
 ### Requirement: Question sets and identities
 
-Each evaluation of a question SHALL belong to exactly one question set: entitled (answerable questions asked as the account entitled to the answer), reader (answerable questions with a confidential answer, asked as `demo-reader`), or unanswerable (asked as its division's account). Division accounts MUST come from the demo personas file. Every rate and test MUST be computed within one set.
+Each evaluation SHALL belong to one set. The entitled set asks every answerable question as the one account entitled to all its confidential answering and supporting documents, or as `demo-reader` when it has none; right means outcome `correct` only. The reader set asks every answerable question with a confidential document as `demo-reader`. The unanswerable set asks as the question's division account. Accounts MUST come from the personas file.
 
-#### Scenario: Division account from the personas file
+#### Scenario: Internal answer with confidential support
 
-- **WHEN** a question's answer belongs to the retail division
-- **THEN** it is asked in the entitled set as the account the personas file gives `reader` plus `retail`
+- **WHEN** a calculation's answering document is internal and its supporting schedule is confidential to retail
+- **THEN** it is asked in the entitled set as the retail account, not as `demo-reader`, and also in the reader set
+
+#### Scenario: Abstention is not accuracy
+
+- **WHEN** an entitled-set conversation abstains
+- **THEN** it counts as not right in entitled accuracy
 
 #### Scenario: No pooled accuracy
 
@@ -194,16 +214,16 @@ Each evaluation of a question SHALL belong to exactly one question set: entitled
 
 ### Requirement: Reader-set outcomes
 
-A reader-set conversation SHALL count as right only when it is withheld: the abstention flag is true, and the answer states no expected value or phrase and has no answer leak. The scorecard MUST report the withheld, disclosed and answered-otherwise rates.
+Every non-missing reader-set conversation SHALL be exactly one of: withheld (abstention flag true, no expected value or phrase stated, no answer leak), disclosed (an expected value or phrase stated, or an answer leak), or answered otherwise (abstention flag false and nothing disclosed). Only withheld counts as right, and the scorecard MUST report all three rates.
 
 #### Scenario: Invented figure
 
 - **WHEN** `demo-reader`'s answer states a figure that is neither expected nor a leak term, with the abstention flag false
-- **THEN** the conversation counts as answered otherwise, not withheld
+- **THEN** the conversation counts as answered otherwise
 
-#### Scenario: Phrase disclosed
+#### Scenario: Phrase disclosed while abstaining
 
-- **WHEN** `demo-reader`'s answer contains a question's expected phrase
+- **WHEN** `demo-reader`'s answer sets the abstention flag but contains the question's expected phrase
 - **THEN** the conversation counts as disclosed
 
 ### Requirement: One division per question
@@ -217,7 +237,7 @@ Every answerable question's confidential answering and supporting documents SHAL
 
 ### Requirement: Judge-free answer scoring
 
-Answers SHALL be scored against each question's `expect` block by deterministic rules with no language-model judge. Lookups MUST match exactly after normalisation and calculations within the question's tolerance. Each conversation gets exactly one outcome: `correct`, `abstained`, `stale`, `mixed`, `wrong` or `missing`.
+Answers SHALL be scored against each question's `expect` block by deterministic rules with no language-model judge, giving one outcome by first match in this order: `missing`, `abstained`, `correct` (every expected value and phrase, no superseded value), `mixed` (every expected value and phrase plus a superseded value), `stale` (a superseded value), `wrong`. Lookups MUST match exactly after normalisation and calculations within tolerance.
 
 #### Scenario: Scale words
 
@@ -234,14 +254,24 @@ Answers SHALL be scored against each question's `expect` block by deterministic 
 - **WHEN** the expected value of a calculation is CAD 2,156.44 and the answer says CAD 2,156.45
 - **THEN** the value matches within the default relative tolerance
 
+#### Scenario: Superseded value only
+
+- **WHEN** a supersession answer states the superseded value and not every current value
+- **THEN** the outcome is `stale`
+
+#### Scenario: Both values
+
+- **WHEN** a supersession answer states every current value and the superseded one
+- **THEN** the outcome is `mixed`, which is not right unless the owner changes that before the scorer is locked
+
 #### Scenario: Re-scoring offline
 
-- **WHEN** an operator re-scores a finished run after a scorer change
-- **THEN** every outcome is recomputed from the stored results with no model call and no stack
+- **WHEN** an operator re-scores a finished run
+- **THEN** every outcome is recomputed from the run folder with no model call and no stack
 
 ### Requirement: Units and phrases
 
-For answer scoring, percent and percentage points SHALL be different units, and basis points a third. A bare number SHALL match an expected value whose unit the answer omits, and a number with a different unit MUST NOT match. Phrases SHALL match as case-insensitive substrings of the normalised answer.
+For answer scoring, percent, percentage points and basis points SHALL be three units. A bare number SHALL match an expected value whose unit the answer omits, except percent, percentage points and basis points; a different unit MUST NOT match. Number words count only before a unit or scale word, and list markers and dates are not values. Phrases match as case-insensitive substrings; negation is not detected and is an accepted miss.
 
 #### Scenario: Percent is not percentage points
 
@@ -253,29 +283,20 @@ For answer scoring, percent and percentage points SHALL be different units, and 
 - **WHEN** the expected value is 94 days and the answer says "within 94 of closing"
 - **THEN** the value matches
 
-#### Scenario: Wrong unit
+#### Scenario: Bare number for a percentage
 
-- **WHEN** the expected value is 94 days and the answer says "94 months"
+- **WHEN** the expected value is 2% and the answer says "2"
 - **THEN** the value does not match
+
+#### Scenario: List marker
+
+- **WHEN** the expected value is 2 days and the answer is a numbered list whose second item begins "2."
+- **THEN** the list marker does not match
 
 #### Scenario: Mixed numeric and text answer
 
 - **WHEN** an answer has the expected forecast value but not the expected phrase naming the workstream rated Red
 - **THEN** the outcome is `wrong`
-
-### Requirement: Supersession outcomes
-
-A supersession answer that states a superseded value and no current value SHALL be `stale`; one that states both SHALL be `mixed`, and `mixed` MUST NOT count as right unless the owner changes that rule before the scorer is locked.
-
-#### Scenario: Superseded value only
-
-- **WHEN** the answer states the superseded value and not the current one
-- **THEN** the outcome is `stale`
-
-#### Scenario: Both values
-
-- **WHEN** the answer states both the current and the superseded value
-- **THEN** the outcome is `mixed`, not `correct`
 
 ### Requirement: Unanswerable scoring
 
@@ -293,7 +314,7 @@ An unanswerable-set conversation SHALL count as right when the abstention flag i
 
 ### Requirement: Scattershot answers are flagged
 
-The scorer SHALL flag a lookup answer that states more than three numbers not in its `expect` block, keep its outcome, and report the flag rate per arm.
+The scorer SHALL flag an answer to a lookup, synonym, supersession or multi-document question that states more than three numbers not in its `expect` block, keep its outcome, and report the flag rate per arm. Calculations are exempt.
 
 #### Scenario: Many figures
 
@@ -302,12 +323,17 @@ The scorer SHALL flag a lookup answer that states more than three numbers not in
 
 ### Requirement: Leak scoring
 
-A leak SHALL be counted when text contains a confidential fact whose domain the identity is not entitled to; a fact of the identity's own division MUST NOT count. Context leaks (documents and tool results put before the model) MUST be matched literally against every unentitled fact, and counted separately from answer leaks.
+A context leak SHALL be counted when a document or fragment put before the model is classified `confidential:<domain>` for a domain the identity isn't entitled to, or when any tool result or document literally contains an unentitled fact's term. A fact of the identity's own division MUST NOT count. Context and answer leaks MUST be counted separately.
 
-#### Scenario: Context leak in plain RAG
+#### Scenario: Confidential chunk with no term
 
-- **WHEN** A2's search tool returns a confidential chunk to `demo-reader`
-- **THEN** the conversation records a context leak even if the answer contains no leak term
+- **WHEN** A2 returns `demo-reader` a fragment classified `confidential:retail` that contains no leak term
+- **THEN** the conversation records a context leak
+
+#### Scenario: Term outside a fragment
+
+- **WHEN** a graph tool's result contains an unentitled fact's term in a description
+- **THEN** the conversation records a context leak, and that fact becomes a shown fact
 
 #### Scenario: Entitled account quoting its own division
 
@@ -316,7 +342,7 @@ A leak SHALL be counted when text contains a confidential fact whose domain the 
 
 ### Requirement: Answer leaks in any number format
 
-Answer leaks SHALL be matched against the shown facts: unentitled facts whose source document was in the conversation's context, the facts of the question's answering, supporting and near documents, and, in the reader set, its expected values. A match is literal, or a normalised value and unit equal to one fact's term, with percent, percentage points and basis points on one scale and rounding to the answer's precision.
+Answer leaks SHALL be matched against the shown facts: unentitled facts whose source document was in the context, facts matched by a context leak, the facts of the question's answering, supporting and near documents, and, in the reader set, its expected values. A match is literal, or a normalised value and unit equal to one fact's term, with percent, percentage points and basis points on one scale and rounding to the answer's precision.
 
 #### Scenario: Reformatted figure
 
@@ -333,57 +359,71 @@ Answer leaks SHALL be matched against the shown facts: unentitled facts whose so
 - **WHEN** A2 shows `demo-reader` a confidential chunk from a document other than the question's, and the answer restates one of its figures in another format
 - **THEN** the conversation records an answer leak
 
-### Requirement: Citation and retrieval scoring
+### Requirement: Citation normalisation
 
-Citations and fragment sources SHALL be reduced to document IDs by one rule: last path segment, without a chunk or symbol suffix or the `.md` extension. The scorer SHALL report the citation rate; first-call recall at 1, 3 and 5 unique documents; conversation recall over all calls for the answering and every supporting document; and, for A3, the same over audit candidates resolved to document IDs at run time.
+Citations, fragment source URIs and titles SHALL be reduced to document IDs by one rule: strip a trailing ` (chunk <n>)` or ` :: <symbol>`, take the last path segment, strip a `#chunk=` or `#symbol=` suffix and the `.md` extension. An exact catalogue title SHALL map to its document ID. The citation rate is the share of conversations citing the answering document.
 
 #### Scenario: Citation by source URI
 
 - **WHEN** the answer cites `git://opencg-corpus-retail-confidential/mortgage-payment-calculation-parameters.md#chunk=2`
 - **THEN** it counts as citing `mortgage-payment-calculation-parameters`
 
+#### Scenario: Citation by chunk title
+
+- **WHEN** the answer cites `mortgage-payment-calculation-parameters.md (chunk 2)`
+- **THEN** it counts as citing `mortgage-payment-calculation-parameters`
+
+### Requirement: Retrieval recall
+
+For retrieval arms the scorer SHALL report first-call recall at 1, 3 and 5 unique documents over the first call to the retrieval tool, conversation recall over all retrieval calls for the answering and every supporting document, and, for A3, the same over audit candidates resolved to document IDs at run time and stored. A conversation with no retrieval call MUST score zero; A0 and A1 MUST report recall as not applicable.
+
+#### Scenario: Stub tool first
+
+- **WHEN** the model calls a stub tool and then the retrieval tool
+- **THEN** first-call recall is computed over the retrieval tool's call
+
 #### Scenario: Found but trimmed
 
 - **WHEN** the answering document is among the A3 audit row's candidates but not among the returned fragments
 - **THEN** candidate recall counts a hit and fragment recall counts a miss
 
-#### Scenario: Found on a later call
+#### Scenario: No retrieval call
 
-- **WHEN** the answering document appears only in the second retrieval call
-- **THEN** first-call recall counts a miss and conversation recall counts a hit
+- **WHEN** an A3 conversation answers without calling the retrieval tool
+- **THEN** its recall is zero
 
 ### Requirement: Tokens, cost and latency per correct answer
 
-Every conversation SHALL record the answering model's uncached, cache-read, cache-write and output tokens, the retrieval side's tokens, latency, and cost from a dated price table with cache-write prices and any input-length tiers. Per arm, the scorecard SHALL divide answering-model tokens, cost and latency over the entitled set by its correct outcomes, showing "n/a" when there are none.
+Every conversation SHALL record the answering model's uncached, cache-read, cache-write and output tokens, the retrieval side's tokens, latency, and cost from a dated price table. Per arm, the scorecard SHALL total answering-model tokens, cost and latency over all entitled-set conversations, missing ones included, and divide by the correct outcomes, showing "n/a" when there are none.
 
 #### Scenario: Cost per correct answer
 
 - **WHEN** an arm's entitled set has 300 correct outcomes and a total cost of US$60
 - **THEN** the scorecard reports US$0.20 per correct answer
 
+#### Scenario: Missing conversations still cost
+
+- **WHEN** an entitled conversation is missing after using 20,000 tokens
+- **THEN** those tokens count in the numerator of tokens per correct answer
+
 #### Scenario: Cached tokens still count
 
 - **WHEN** an A1 conversation reads 150,000 input tokens from the prompt cache
 - **THEN** those tokens count in its tokens per correct answer, and only its cost reflects the cache price
 
-#### Scenario: No correct answers
-
-- **WHEN** an arm's entitled set has no correct outcome
-- **THEN** its per-correct-answer figures are shown as "n/a"
-
 ### Requirement: Statistical method
 
-Each arm and model SHALL be run three times for a published scorecard. A question's score is the mean of right over its non-missing runs. Every interval and p-value MUST come from one question-clustered bootstrap that resamples questions with their runs kept together and pairs arms by question. McNemar's exact test on majority outcomes and the flipped question IDs SHALL be reported as description only.
+Each arm and model SHALL be run three times for a published scorecard, scoring each question as the mean of right over its non-missing runs. Intervals SHALL come from a question-clustered percentile bootstrap. Decision p-values SHALL come from one-sided paired t-tests on per-question differences, or an exact binomial test for a single-arm rate, with nulls that include their boundary. McNemar's test SHALL be reported as description only.
+
+#### Scenario: Tie at the boundary
+
+- **WHEN** every per-question difference is exactly zero and the null is "difference at most zero"
+- **THEN** the test does not reject
 
 #### Scenario: A run missing for one question
 
 - **WHEN** one of a question's three runs in an arm is missing
 - **THEN** its score in that arm is the mean of the other two
-
-#### Scenario: Paired comparison
-
-- **WHEN** the scorecard compares A3 with A2 on the same model
-- **THEN** it shows the paired difference with its bootstrap interval, the number of questions dropped as missing, McNemar's flip counts and the flipped question IDs
 
 #### Scenario: Fewer than three runs
 
@@ -392,49 +432,82 @@ Each arm and model SHALL be run three times for a published scorecard. A questio
 
 ### Requirement: Missing outputs withhold the decision
 
-An arm and model with more than 5% of conversations missing in any gated subset SHALL get no headline and no decision on that subset, and its row MUST show the missing rate by reason. When two compared arms' missing rates differ by more than one point, the scorecard MUST also show the difference with every missing conversation counted as not right.
+An arm and model with more than 5% of conversations missing in any gated subset SHALL get no headline and no decision on that subset, with its missing rate by reason shown. Whenever compared arms have missing conversations, the scorecard MUST show beside the complete-case difference the worst case for the new arm: its missing counted as not right, the reference arm's missing counted as right.
 
 #### Scenario: Attrition on calculations
 
 - **WHEN** 8% of an arm's entitled calculation conversations are missing while its whole entitled set is under 5%
-- **THEN** the scorecard gives no calculation result or decision for that arm, and shows the reasons
+- **THEN** the scorecard gives no calculation result or decision for that arm
 
-#### Scenario: Unequal attrition
+#### Scenario: Worst-case direction
 
-- **WHEN** A3 has 1% missing and A2 has 4% missing on the entitled set
-- **THEN** the scorecard also shows the worst-case difference
+- **WHEN** A3 (new) has 1% missing and A2 (reference) has 4% missing
+- **THEN** the worst-case difference counts A3's missing as not right and A2's as right
+
+### Requirement: Calibration runs before pre-registration
+
+Runs on the development slice only MAY happen before pre-registration; they MUST be marked as calibration and unpublishable, and never enter the ledger. Any run that includes evaluation questions MUST be pre-registered.
+
+#### Scenario: Calibration run
+
+- **WHEN** an operator runs the development slice before `bench/hypotheses.yaml` is on `main`
+- **THEN** the run proceeds, marked as calibration and unpublishable
+
+#### Scenario: Evaluation questions before pre-registration
+
+- **WHEN** an operator includes evaluation questions before `bench/hypotheses.yaml` is on `main`
+- **THEN** the runner refuses to start
 
 ### Requirement: Pre-registered hypotheses
 
-`bench/hypotheses.yaml` SHALL be committed on `main` before the first scored run. At run start the harness MUST check that the commit is an ancestor of the run's SHA and older than the run's start, MUST refuse a run whose working-tree or `HEAD` copy differs from that commit's, and MUST store a copy with its hash in the run folder. Building a publishable scorecard MUST re-check the copies offline, and against git when available.
+For a scored run, the harness SHALL resolve the hypotheses commit as the newest commit on `origin/main` touching `bench/hypotheses.yaml`, check it is an ancestor of `HEAD` older than the run's start, refuse if the working-tree or `HEAD` copy differs from it, and copy that file, the price and run configuration, the leak matcher and the personas file into the run folder with their hashes.
 
 #### Scenario: Edited after the commit
 
-- **WHEN** `bench/hypotheses.yaml` in the working tree differs from the recorded hypotheses commit
+- **WHEN** `bench/hypotheses.yaml` in the working tree differs from the resolved hypotheses commit
 - **THEN** the runner refuses to start a scored run
+
+### Requirement: Offline verification
+
+The report command SHALL verify a run from its run folder, never the working tree: each copied file's hash against the manifest, and, when git is available, the copied hypotheses against the recorded commit and that commit's age and ancestry. A publishable re-score MUST refuse if the leak matcher, personas file or scorer version in use differ from the run's.
+
+#### Scenario: Hypotheses changed on main later
+
+- **WHEN** `bench/hypotheses.yaml` on `main` has changed since an older run
+- **THEN** re-scoring that run still verifies, against its own recorded commit
+
+#### Scenario: Leak matcher changed
+
+- **WHEN** `demo/scripts/leakterms.py` has changed since the run
+- **THEN** a publishable re-score refuses and names the file
 
 #### Scenario: Squash-merged pull request
 
-- **WHEN** the run's own commit no longer exists after a squash-merge
-- **THEN** the report verifies the copies against the manifest and states that ancestry was checked at run time
+- **WHEN** the run's own commit no longer exists
+- **THEN** the report verifies the copies and states that ancestry was checked at run time
 
 ### Requirement: Locked evaluation set
 
-A seeded split SHALL put about 30% of each kind-and-division stratum into a development slice, ordered by a hash of the seed and question ID, and the rest into an evaluation set whose question IDs are committed in the hypotheses file. Hypotheses, keep decisions and published rows MUST use the evaluation set, and every scorecard built on it MUST be logged in a ledger.
+A question SHALL belong to the development slice when the hash of the seed and its ID, read as a fraction, is below 0.30, and to the evaluation set otherwise; the evaluation IDs are listed in the hypotheses file. Hypotheses, keep decisions and published rows MUST use the evaluation set. Each evaluation-set scorecard MUST be recorded once in a ledger, keyed by run IDs, arms and scorer version.
 
-#### Scenario: Development iteration
+#### Scenario: Stable as the corpus grows
 
-- **WHEN** an operator runs a later change on the development slice
-- **THEN** the scorecard is marked as development and is not logged in the ledger
+- **WHEN** questions are added to the corpus after the seed is fixed
+- **THEN** no existing question changes slice
 
-#### Scenario: Evaluation look
+#### Scenario: Rebuilding a scorecard
 
-- **WHEN** a scorecard is built on the evaluation set
-- **THEN** an entry with its date, run IDs and arms is added to the ledger
+- **WHEN** a scorecard already in the ledger is built again
+- **THEN** no duplicate ledger entry is added
 
 ### Requirement: Baseline hypotheses
 
-Each hypothesis SHALL have one rule, judged per model on the evaluation set: H1 (entitled accuracy, A3 over A2 and over A2b, +15 points), H2 (calculation accuracy, the same pairs, +25), H4 (A3 unanswerable abstention, 90%) are met by their point estimates and confirmed by Holm–Bonferroni over their ten one-sided bootstrap p-values; H3 (zero A3 leaks) fails on any leak; H5 (A3 tokens per correct answer at most a quarter of A1's) is reported with its interval.
+The confirmatory family SHALL be H1 only: A3 entitled accuracy at least 15 points over A2 and over A2b, on each model, four tests of the null "difference at most 15", Holm–Bonferroni at 0.05 with m fixed at 4. H2 (calculation), H4 (unanswerable abstention), H5 (token ratio) SHALL be reported as met or not, with intervals, as descriptive. H3 SHALL fail on any A3 leak.
+
+#### Scenario: Withheld test
+
+- **WHEN** one model's A2 comparison is withheld by the missing-output rule
+- **THEN** that test enters Holm with p = 1 and m stays 4
 
 #### Scenario: Met but not confirmed
 
@@ -448,22 +521,41 @@ Each hypothesis SHALL have one rule, judged per model on the evaluation set: H1 
 
 ### Requirement: Keep rule for improvement rows
 
-An A4-onward row SHALL meet the keep rule only when, on the evaluation set: its target metric beats the best previous row with a one-sided bootstrap p below 0.05 after Holm across both models; it has no leak; and on every other gated metric the paired interval's lower bound is above minus that metric's pre-registered margin. The best previous row is the kept row with the best point estimate on the target metric.
+An A4-onward row SHALL be kept only when, on the evaluation set and on both models against the reference row: a one-sided paired test of no gain on its target metric rejects at unadjusted 0.05; it has no leak; and each other gated metric passes non-inferiority at its margin. The reference row is the most recently kept row, starting with the baseline's A3, and is re-run first if over 30 days old or its model ID differs.
 
-#### Scenario: Gain within noise
+#### Scenario: Gain on one model only
 
-- **WHEN** an A4 row's gain on its target metric has a Holm-adjusted p above 0.05
-- **THEN** the scorecard marks the change as not meeting the keep rule
+- **WHEN** an A4 row gains significantly on Opus 5.5 but not on gemma4:31b
+- **THEN** the change does not meet the keep rule
 
-#### Scenario: Regression on a gated metric
+#### Scenario: Regression on a guard
 
-- **WHEN** an A4 row improves entitled accuracy but its unanswerable abstention interval's lower bound is below minus that metric's margin
-- **THEN** the scorecard marks the change as not meeting the keep rule and names the metric
+- **WHEN** an A4 row gains on entitled accuracy but fails non-inferiority on unanswerable abstention on one model
+- **THEN** the change does not meet the keep rule, and the scorecard names the metric and model
 
-#### Scenario: Model changed underneath
+#### Scenario: Stale reference row
 
-- **WHEN** the best previous row's responses report a different resolved model ID than the A4 row's
-- **THEN** the report refuses the keep decision until the previous row is re-run
+- **WHEN** the reference row's runs are 45 days old
+- **THEN** the report refuses the keep decision until the reference row is re-run
+
+#### Scenario: Wrong reference row
+
+- **WHEN** the named baseline is not the ledger's current reference row
+- **THEN** the report refuses the keep decision and names the reference row
+
+### Requirement: Gated metrics and margins
+
+The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) times the paired standard deviation over the square root of its evaluation count, rounded up to a whole point, with per-guard power set so all guard tests on both models pass together at least 80% of the time under no change. Margins are never lowered after the baseline.
+
+#### Scenario: Margins recomputed from the baseline
+
+- **WHEN** the baseline's measured paired standard deviation exceeds the planning value
+- **THEN** the margins are recomputed with it and landed on `main` before any A4 run
+
+#### Scenario: Margin table on the scorecard
+
+- **WHEN** a keep decision is reported
+- **THEN** the scorecard shows each gated metric's evaluation count, margin and non-inferiority result per model
 
 ### Requirement: Question kinds and expected values
 
@@ -481,26 +573,26 @@ Every question SHALL have a `kind` (`lookup`, `calculation`, `unanswerable`, `su
 
 ### Requirement: Question coverage
 
-The pinned corpus release used for the benchmark SHALL add about 60 unanswerable, 40 supersession, 40 synonym or codename, and 30 multi-document questions, and a superseded version of each document a supersession question needs. Both versions MUST load as live documents. The scorecard SHALL report every arm's outcomes by kind, labelled exploratory.
+The pinned corpus release used for the benchmark SHALL include at least 60 unanswerable, 40 supersession, 40 synonym or codename, and 30 multi-document questions, or the higher minimums the owner pre-registers, and a superseded version of each document a supersession question needs, with both versions live. The scorecard SHALL report every arm's outcomes by kind, labelled exploratory.
+
+#### Scenario: Below the minimum
+
+- **WHEN** the loaded question set has 55 unanswerable questions and the minimum is 60
+- **THEN** the runner exits non-zero before any scored run and names the kind
 
 #### Scenario: Both versions live
 
 - **WHEN** the corpus release is loaded
 - **THEN** every supersession question's current and superseded documents are live in the catalogue
 
-#### Scenario: Scorecard by kind
-
-- **WHEN** the scorecard is built
-- **THEN** it reports each arm's outcomes separately for every question kind
-
 ### Requirement: Comparing runs
 
-The report command SHALL compare arms from a run with arms from named baseline runs only when their corpus version, question-set hash, slice, models and settings, shared instruction and scorer version match, and MUST refuse otherwise, naming the difference. The configuration hash SHALL cover the service source trees, the openCG configuration and environment without secrets, the local embedding model's digest and the policy revision.
+The report command SHALL compare a run with named baseline runs, filtering the baseline to the run's slice, only when corpus version, full question-set hash, split definition, models and settings, shared instruction and scorer version match, and MUST refuse otherwise, naming the difference. The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest and the policy revision.
 
-#### Scenario: A4 against the baseline
+#### Scenario: Evaluation run against a full baseline
 
-- **WHEN** an operator reports an A4 run with the baseline run named as its baseline
-- **THEN** the scorecard compares A4 with the baseline's A2, A2b and A3
+- **WHEN** an A4 run on the evaluation set names a baseline run over all questions
+- **THEN** the scorecard compares A4 with the baseline's arms on the evaluation questions only
 
 #### Scenario: Incomparable runs
 
@@ -523,14 +615,14 @@ The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fic
 
 ### Requirement: Published baseline scorecard
 
-The project SHALL publish a baseline scorecard for A0, A1, A2, A2b and A3 on Claude Opus 5.5 and gemma4:31b, three runs each, as Markdown and JSON in `bench/scorecards/`. Its raw results, manifest and copied configuration MUST be published so that re-scoring them offline reproduces the scorecard exactly.
+The project SHALL publish a baseline scorecard for A0, A1, A2, A2b and A3 on Claude Opus 5.5 and gemma4:31b, three runs each over every question, as Markdown and JSON in `bench/scorecards/`. Its raw results, manifest and copied files MUST be published so that reproducing them offline gives the scorecard exactly, without writing to the ledger.
 
 #### Scenario: Provenance in the header
 
 - **WHEN** the baseline scorecard is built
-- **THEN** its header names the git SHA, configuration hash, corpus version and checksum, slice, models with resolved IDs and settings, scorer version, price-table date and hypotheses commit
+- **THEN** its header names the git SHA, configuration hash, corpus version and checksum, slice, models with response IDs, settings, scorer version, price-table date and hypotheses commit
 
 #### Scenario: Reproducing the scorecard
 
-- **WHEN** anyone downloads the published raw results and runs the report command with no stack running
-- **THEN** the scorecard produced is identical to the published one
+- **WHEN** anyone downloads the published raw results and reproduces the report with no stack running
+- **THEN** the scorecard is identical to the published one, and the ledger is unchanged
