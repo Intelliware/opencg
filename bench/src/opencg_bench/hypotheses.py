@@ -112,18 +112,32 @@ def _comparison(
         )
     held = withheld(new_rows, limit) or withheld(ref_rows, limit)
     d, dropped = paired_diff(new_rows, ref_rows)
+    notes = [f"{dropped} question(s) dropped as missing"] if dropped else []
+    if held:
+        # the 5% rule: no headline and no decision, only the worst case beside it (D10)
+        return TestResult(
+            name,
+            model,
+            float("nan"),
+            target,
+            None,
+            1.0,
+            True,
+            False,
+            note="; ".join(["withheld: over the missing-output limit", *notes]),
+            manski=manski(new_rows, ref_rows),
+        )
     test = stats.paired_t_test(d, target)
-    est = test.mean
     return TestResult(
         name,
         model,
-        est,
+        test.mean,
         target,
         test,
-        1.0 if held else test.p,
-        held,
-        met=(not held) and est >= target,
-        note=f"{dropped} question(s) dropped as missing" if dropped else "",
+        test.p,
+        False,
+        met=test.mean >= target,
+        note="; ".join(notes),
         manski=manski(new_rows, ref_rows),
     )
 
@@ -220,7 +234,8 @@ def evaluate_baseline(
                 subset(rows, model, new, desc["H2"]["metric"]),
                 subset(rows, model, ref, desc["H2"]["metric"]),
             )
-            h2.append({**r.to_dict(), "interval": stats.bootstrap(d, stats.mean) if d else None})
+            interval = stats.bootstrap(d, stats.mean) if d and not r.withheld else None
+            h2.append({**r.to_dict(), "interval": interval})
     out["descriptive"]["H2"] = h2
     out["descriptive"]["H3"] = [_h3(rows, model, desc["H3"]["arm"], limit) for model in models]
     out["descriptive"]["H4"] = [_h4(rows, model, desc["H4"], limit) for model in models]

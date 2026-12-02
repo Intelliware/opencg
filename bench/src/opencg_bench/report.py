@@ -865,15 +865,16 @@ def to_markdown(card: dict) -> str:
         lines += [
             "## Hypotheses",
             "",
-            "| test | estimate | worst case (Manski) | target | p | met | confirmed | note |",
-            "|---|---|---|---|---|---|---|---|",
+            "| test | estimate | worst case (Manski) | target | p | met | confirmed | withheld "
+            "| note |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for t in card["hypotheses"]["confirmatory"]:
             worst = (t.get("manski") or {}).get("worst_case_for_new")
             lines.append(
                 f"| {t['name']} | {_fmt(t['estimate'])} | {_fmt(worst)} | {_fmt(t['target'])} | "
                 f"{_fmt(t['p'])} | {_fmt(t['met'])} | {_fmt(t['confirmed'])} | "
-                f"{t['note']} |"
+                f"{_fmt(t['withheld'])} | {t['note']} |"
             )
         lines += [
             "",

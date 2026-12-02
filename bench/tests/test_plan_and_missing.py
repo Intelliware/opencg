@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -541,3 +542,35 @@ def test_a_reader_subset_over_the_limit_withholds_the_whole_partition() -> None:
         pytest.approx(1.0)
     )
     assert "missing_share" not in reader
+
+
+def test_a_withheld_hypothesis_test_shows_no_estimate_and_says_why() -> None:
+    from opencg_bench.hypotheses import _comparison
+
+    rows = [_row(f"q{i}", run=k) for i in range(20) for k in (1, 2, 3)]
+    ref = [_row(f"q{i}", arm="A2", right=False, run=k) for i in range(20) for k in (1, 2, 3)]
+    for r in [r for r in ref if r.run == 1][:4]:  # 4 of 60 = 6.7% missing, no question dropped
+        r.right, r.outcome = None, "missing"
+    t = _comparison(rows + ref, "opus", "entitled_accuracy", "A3", "A2", 0.15, 0.05, "H1:x")
+    assert t.withheld and not t.met and t.p == 1.0 and t.test is None
+    assert math.isnan(t.estimate)  # no headline, though the point estimate is far above target
+    assert t.note == "withheld: over the missing-output limit"
+    assert t.manski is not None  # the worst case is still shown
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": False,
+            "scorer_version": "1",
+        },
+        "arms": {},
+        "comparisons": [],
+        "sanity": [],
+        "hypotheses": {"confirmatory": [t.to_dict()], "descriptive": {}, "notes": []},
+    }
+    md = report.to_markdown(card)
+    assert "| confirmed | withheld | note |" in md
+    assert "| H1:x | - |" in md and "| yes | withheld: over the missing-output limit |" in md
