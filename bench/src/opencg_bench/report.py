@@ -638,11 +638,26 @@ def ledger_append(path: Path, entry: dict) -> bool:
     return True
 
 
-def reference_before(path: Path, own: str) -> str | None:
-    """The reference row a keep decision compares with. If the ledger's latest reference is
-    the row being decided (`own`, a kept change being rebuilt), the one before it."""
-    refs = [r["reference"] for r in ledger_rows(path) if r["reference"] not in ("", "-")]
-    while refs and refs[-1] == own:
+def reference_for(path: Path, own_run: str, runs: str, arms: str) -> str | None:
+    """The reference row a decision on `runs` (with `arms`) compares with or replaces.
+
+    If the ledger already logged that decision, the reference current just before its
+    first row: a rebuild or a reproduction later still finds the same one, whatever
+    became the reference since. Otherwise the current one, skipping a reference that is
+    the run's own (`own_run`), such as a kept change being rebuilt."""
+    rows = ledger_rows(path)
+    first = next(
+        (
+            i
+            for i, r in enumerate(rows)
+            if (r["runs"], r["arms"], r["scorer"]) == (runs, arms, SCORER_VERSION)
+        ),
+        None,
+    )
+    if first is not None:
+        rows = rows[:first]
+    refs = [r["reference"] for r in rows if r["reference"] not in ("", "-")]
+    while refs and refs[-1].partition(":")[0] == own_run:
         refs.pop()
     return refs[-1] if refs else None
 
@@ -1144,9 +1159,12 @@ def build(
         raise ReportError("; ".join(verification.problems))
 
     run_arms = {r.arm for r in rows}
+    # the ledger key of this scorecard's row (D11)
+    runs_key = ",".join([man["run_id"]] + [b.run_id for b in baselines or []])
+    arms_key = ",".join(sorted(run_arms))
     refresh_arm = None
     if refresh_reference:
-        replaced = current_reference(ledger)
+        replaced = reference_for(ledger, man["run_id"], runs_key, arms_key)
         if not replaced:
             raise ReportError("the ledger has no reference row to re-run (the baseline sets it)")
         refresh_arm = replaced.partition(":")[2]
@@ -1283,7 +1301,7 @@ def build(
                 "a keep decision needs publishable runs; not publishable: "
                 + ", ".join(not_publishable)
             )
-        current = reference_before(ledger, f"{man['run_id']}:{keep_arm}")
+        current = reference_for(ledger, man["run_id"], runs_key, arms_key)
         if not current:
             raise ReportError("the ledger has no reference row yet (the baseline sets it)")
         ref_run, _, ref_arm = current.partition(":")
@@ -1298,7 +1316,8 @@ def build(
             )
         if ref_arm not in (base_manifests[0].get("arms") or []):
             raise ReportError(f"BASELINE has no arm {ref_arm} (the reference row {current})")
-        now = dt_parse(today) if today else _utcnow()
+        # the reference's age when the new row ran: a later rebuild gives the same answer
+        now = dt_parse(today or man["run_started"])
         new_ids = {m for ids in card["header"]["response_model_ids"].values() for m in ids}
         problems = reference_problems(
             base_manifests[0]["run_started"],
@@ -1330,7 +1349,7 @@ def build(
         if problems:
             raise ReportError("the re-run can't be the reference row: " + "; ".join(problems))
         reference = f"{man['run_id']}:{refresh_arm}"
-        decision = f"re-run of the reference row {reference_before(ledger, reference)}"
+        decision = f"re-run of the reference row {replaced}"
     elif (
         scored_eval
         and not gaps
@@ -1359,8 +1378,8 @@ def build(
             ledger,
             {
                 "date": man["run_started"][:10],
-                "runs": ",".join([man["run_id"]] + card["header"]["baselines"]),
-                "arms": ",".join(sorted(run_arms)),
+                "runs": runs_key,
+                "arms": arms_key,
                 "slice": slice_name,
                 "scorer": SCORER_VERSION,
                 "reference": reference,
@@ -1372,12 +1391,6 @@ def build(
         if failed:
             raise ReportError("sanity check failed: " + "; ".join(failed))
     return card
-
-
-def _utcnow():
-    import datetime as dt
-
-    return dt.datetime.now(dt.UTC)
 
 
 def dt_parse(text: str):
