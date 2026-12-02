@@ -82,9 +82,12 @@ smoke_preflight() {
     args=(--keycloak)
   fi
   OPENCG_ROOT="$ROOT" "$KEYCLOAK_ENV_SCRIPT" ${args[@]+"${args[@]}"} || return 1
-  if [ -f "$ROOT/.env.keycloak" ] && ! printf '%s\n' "${COMPOSE[@]}" | grep -qxF "$ROOT/.env.keycloak"; then
-    COMPOSE+=(--env-file "$ROOT/.env.keycloak")
-  fi
+  local arg
+  [ -f "$ROOT/.env.keycloak" ] || return 0
+  for arg in "${COMPOSE[@]}"; do
+    [ "$arg" != "$ROOT/.env.keycloak" ] || return 0
+  done
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
 }
 
 # The services the overlays touch. Bringing all of them up (not just ingestion)

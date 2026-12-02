@@ -134,7 +134,7 @@ moved="$(kenv_names "$KC_EXAMPLE")"
 # 2. Leftover Keycloak secrets in .env (names only).
 leftover="$(LC_ALL=C comm -12 <(kenv_names "$ENV_FILE") <(printf '%s\n' "$moved"))"
 if [ -n "$leftover" ]; then
-	die "$(printf '%s' "$leftover" | tr '\n' ' ')still assigned in .env. These Keycloak secrets now live in .env.keycloak, because compose loads .env into every openCG service. Without the bundled Keycloak, delete these lines from .env; with it, move them to .env.keycloak, keeping their values. See $MIGRATION."
+	die "$(printf '%s' "$leftover" | tr '\n' ' ') still assigned in .env. These Keycloak secrets now live in .env.keycloak, because compose loads .env into every openCG service. Without the bundled Keycloak, delete these lines from .env; with it, move them to .env.keycloak, keeping their values. See $MIGRATION."
 fi
 
 # The environment the stack runs as: the shell wins over .env; unset means production.

@@ -76,6 +76,14 @@ def test_cfg_reads_shell_then_keycloak_file_then_env(root: Path) -> None:
     assert p.stdout == "shell"
 
 
+def test_cfg_missing_name_under_errexit(root: Path) -> None:
+    # LIB runs under `set -euo pipefail` (bash 3.2 on macOS): a name in neither
+    # file must give the default, called in a substitution and bare.
+    (root / ".env.keycloak").write_text("OPENCG__SMOKE__CLIENT_SECRET=x\n")
+    p = bash(root, LIB + 'q="$(cfg MISSING_NAME 5)"; cfg MISSING2 3; echo " end:$q"')
+    assert (p.returncode, p.stdout) == (0, "3 end:5\n"), p.stderr
+
+
 def test_compose_gets_the_keycloak_file_only_when_it_exists(root: Path) -> None:
     script = LIB + 'printf "%s\\n" "${COMPOSE[@]}"'
     assert str(root / ".env.keycloak") not in bash(root, script).stdout
@@ -98,6 +106,13 @@ def test_smoke_preflight_oidc_creates_file_and_adds_it(root: Path) -> None:
     assert p.stdout.splitlines().count(str(root / ".env.keycloak")) == 1
     assert "created .env.keycloak" in p.stderr
     assert any(c.endswith("up -d --wait postgres") for c in calls(root))
+
+
+def test_smoke_preflight_adds_the_file_once(root: Path) -> None:
+    (root / ".env.keycloak").write_text("OPENCG__KEYCLOAK__DB_PASSWORD=x\n")
+    p = bash(root, LIB + 'smoke_preflight; smoke_preflight; printf "%s\\n" "${COMPOSE[@]}"')
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines().count(str(root / ".env.keycloak")) == 1
 
 
 def test_smoke_preflight_none_mode_creates_nothing(root: Path) -> None:

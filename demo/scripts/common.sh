@@ -87,9 +87,12 @@ require_dev() {
 # that only uses a running stack: client-token.sh's stdout is a token.
 demo_preflight() {
   OPENCG_ROOT="$ROOT" "$KEYCLOAK_ENV_SCRIPT" --keycloak || exit 1
-  if [ -f "$ROOT/.env.keycloak" ] && ! printf '%s\n' "${COMPOSE[@]}" | grep -qxF "$ROOT/.env.keycloak"; then
-    COMPOSE+=(--env-file "$ROOT/.env.keycloak")
-  fi
+  local arg
+  [ -f "$ROOT/.env.keycloak" ] || return 0
+  for arg in "${COMPOSE[@]}"; do
+    [ "$arg" != "$ROOT/.env.keycloak" ] || return 0
+  done
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
 }
 
 # select_packs ARG: set SELECTED from wealth|payments|retail|all. Runs in the

@@ -112,6 +112,9 @@ def parse(path: Path, name: str) -> tuple[int, str]:
         ('A=""', ""),
         ("A=''", ""),
         ("A=a=b", "a=b"),
+        # Compose keeps a comment that directly follows `=` and spaces as the value.
+        ("A= # comment", "# comment"),
+        ("A=#val", "#val"),
     ],
 )
 def test_parser_follows_compose(tmp_path: Path, line: str, value: str) -> None:
@@ -127,6 +130,34 @@ def test_parser_last_assignment_wins_and_skips_comments(tmp_path: Path) -> None:
     assert parse(f, "A") == (0, "second")
     assert parse(f, "MISSING")[0] == 1
     assert parse(tmp_path / "nope.env", "A")[0] == 1
+
+
+def test_missing_name_under_errexit_returns_default(tmp_path: Path) -> None:
+    # bash 3.2 (macOS /bin/bash) included: a failing kenv_get behind `|| true` must
+    # not stop a `set -euo pipefail` caller.
+    f = tmp_path / "e.env"
+    f.write_text("PRESENT=1\n")
+    script = (
+        'set -euo pipefail; source "$1"; '
+        'v="$(kenv_get "$2" MISSING || true)"; kenv_get "$2" MISSING2 || true; echo "end:$v"'
+    )
+    p = subprocess.run(
+        ["bash", "-c", script, "_", str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (p.returncode, p.stdout) == (0, "end:\n"), p.stderr
+
+
+def test_preflight_missing_names_under_errexit(root: Path) -> None:
+    # .env without OPENCG__ENVIRONMENT (line 144) and .env.keycloak without the
+    # database password (line 178): the script must reach its own empty-password stop.
+    (root / ".env").write_text("OPENCG__PIPELINE__HOST_PORT=8000\n")
+    (root / ".env.keycloak").write_text("OPENCG__SMOKE__CLIENT_SECRET=x\n")
+    p = run(root, "--keycloak")
+    assert p.returncode == 1
+    assert "OPENCG__KEYCLOAK__DB_PASSWORD is empty" in p.stderr
 
 
 def test_names_come_from_the_example() -> None:
@@ -184,7 +215,7 @@ def test_leftover_lines_refused_by_name_only(root: Path, line: str) -> None:
         p = run(root, *args)
         assert p.returncode == 1
         name = line.strip().removeprefix("export ").split("=")[0].strip()
-        assert name in p.stderr
+        assert f"keycloak-env: {name} still assigned in .env." in p.stderr
         assert "Moving Keycloak secrets to .env.keycloak" in p.stderr
         assert SECRET not in p.stderr + p.stdout
         assert p.stdout == ""
@@ -203,8 +234,7 @@ def test_all_nine_leftovers_listed(root: Path) -> None:
     env.write_text(env.read_text() + "".join(f"{n}={SECRET}\n" for n in MOVED))
     p = run(root)
     assert p.returncode == 1
-    for n in MOVED:
-        assert n in p.stderr
+    assert f"keycloak-env: {' '.join(MOVED)} still assigned in .env." in p.stderr
     assert SECRET not in p.stderr
 
 
@@ -491,3 +521,37 @@ def test_ci_compose_commands_add_the_keycloak_file_only_when_it_exists() -> None
         assert not re.search(r"\b(up|pull|logs|ps)\b", line[:flag]), line
     guard = "extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)"
     assert text.count(guard) == 5
+
+
+def test_make_demo_up_in_dev_creates_the_file_and_passes_it(make_root: Path) -> None:
+    # .env is in `none` mode: demo-up always starts the bundled Keycloak.
+    (make_root / "demo").mkdir()
+    p = make(make_root, "demo-up")
+    assert p.returncode == 0, p.stderr
+    assert (make_root / ".env.keycloak").exists()
+    ups = compose_ups(make_root)
+    assert any(c.endswith(" up -d --wait postgres") for c in ups[:-1])
+    assert (
+        "--env-file .env --env-file .env.keycloak --profile dev --profile idp up -d --wait"
+        in ups[-1]
+    )
+
+
+def test_make_demo_up_outside_dev_stops_before_the_preflight(make_root: Path) -> None:
+    (make_root / "demo").mkdir()
+    (make_root / ".env").write_text("OPENCG__ENVIRONMENT=test\n")
+    p = make(make_root, "demo-up")
+    assert p.returncode != 0
+    assert "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got 'test')" in p.stderr
+    assert not (make_root / ".env.keycloak").exists()
+    assert docker_calls(make_root) == []
+
+
+def test_make_e2e_in_production_without_the_file_stops_before_compose(make_root: Path) -> None:
+    (make_root / ".env").write_text("OPENCG__ENVIRONMENT=production\n")
+    p = make(make_root, "e2e")
+    assert p.returncode != 0
+    assert ".env.keycloak not found" in p.stderr
+    assert not (make_root / ".env.keycloak").exists()
+    assert compose_ups(make_root) == []
+    assert not any(c.startswith("pnpm") for c in docker_calls(make_root))

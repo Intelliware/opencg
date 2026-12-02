@@ -78,6 +78,14 @@ def test_cfg_reads_the_demo_password_from_the_keycloak_file(tree: Path) -> None:
     assert p.stdout == "kc-demo", p.stderr
 
 
+def test_cfg_missing_name_under_errexit(tree: Path) -> None:
+    # common.sh sets `set -euo pipefail` itself (bash 3.2 on macOS): a name in
+    # neither file must give the default, called in a substitution and bare.
+    (tree / ".env.keycloak").write_text("OPENCG__DEMO__PASSWORD=x\n")
+    p = run(tree, src(tree) + 'q="$(cfg MISSING_NAME 5)"; cfg MISSING2 3; echo " end:$q"')
+    assert (p.returncode, p.stdout) == (0, "3 end:5\n"), p.stderr
+
+
 def test_compose_gets_the_keycloak_file_only_when_it_exists(tree: Path) -> None:
     script = src(tree) + 'printf "%s\\n" "${COMPOSE[@]}"'
     assert str(tree / ".env.keycloak") not in run(tree, script).stdout
@@ -91,6 +99,13 @@ def test_demo_preflight_creates_file_and_adds_it(tree: Path) -> None:
     assert (tree / ".env.keycloak").exists()
     assert p.stdout.splitlines().count(str(tree / ".env.keycloak")) == 1
     assert "created .env.keycloak" in p.stderr
+
+
+def test_demo_preflight_adds_the_file_once(tree: Path) -> None:
+    (tree / ".env.keycloak").write_text("OPENCG__KEYCLOAK__DB_PASSWORD=x\n")
+    p = run(tree, src(tree) + 'demo_preflight; demo_preflight; printf "%s\\n" "${COMPOSE[@]}"')
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines().count(str(tree / ".env.keycloak")) == 1
 
 
 def test_demo_preflight_refuses_leftovers(tree: Path) -> None:
