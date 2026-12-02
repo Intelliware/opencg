@@ -10,8 +10,10 @@ What it builds on, from `add-demo-corpus`:
   - The catalogue keeps only path, extension and size as metadata, not front matter, and the seed stores no corpus version. Text extraction is off.
 - **The questions.** 345 in `questions/*.yaml`, each with `id`, `question`, `answer`, `answer_doc`, `persona_domain` and, for most, `reader_doc`. 52 have `kind: calculation`, `support_docs` and `working`. 327 answers contain a number; 18 don't. Every question's confidential documents come from its own `persona_domain` division; four division questions have a non-confidential `answer_doc`.
 - **Facts.** 1,964 confidential facts in `facts/*.yaml`, each with a `source` document and leak `terms`. `demo/scripts/leakterms.py` matches terms literally, as whole tokens; its `LeakTerm` doesn't carry the source.
-- **Identities.** `demo/personas.json` lists one service account per division holding `reader` plus that division's role (eleven named `opencg-demo-<division>`, plus `opencg-demo-advisor`, `-payments-ops` and `-branch` for wealth, payments and retail). `opencg-demo-reader` holds `reader` only. `demo/scripts/client-token.sh` fetches tokens through `kcadm`, which writes a shared config file in the Keycloak container.
-- **First numbers.** `make demo-corpus-smoke` found the answering document in the top 10 fragments for 319 of 345 questions, and no leak to `demo-reader`. Its overall hit rate divides by every question (`demo/scripts/corpus.py`).
+- **Identities.** `demo/personas.json` lists one service account per division holding `reader` plus that division's role (eleven named `opencg-demo-<division>`, plus `opencg-demo-advisor`, `-payments-ops` and `-branch` for wealth, payments and retail). `opencg-demo-reader` holds `reader` only. `demo/scripts/client-token.sh` reads the client secret through two `kcadm` calls (each a `docker exec` into Keycloak, sharing one config file) and then calls the token endpoint (`demo/scripts/common.sh`). `make demo-corpus-smoke` took 27 minutes for about 700 retrievals that way, even with tokens reused for 60 seconds. Access tokens live 300 seconds (`infra/keycloak/realm-opencg.json`).
+- **First numbers (v1.0.0).** `make demo-corpus-smoke` found the answering document in openCG's top 10 fragments for 319 of 345 questions (92.5%; 75–100% by division), with no leak to `demo-reader` across all 345 questions and 2,750 leak terms. Its overall hit rate divides by every question (`demo/scripts/corpus.py`).
+- **Seed time.** Ingestion re-embeds every chunk on every run; there is no content-hash skip. Loading v1.0.0 took 12–14 minutes, and every re-seed with `CORPUS` set takes as long. `add-demo-corpus`'s `docs/DEMO.md` §7 says to re-seed without `CORPUS` unless the corpus changed.
+- **Shared index.** Packs and corpus share one index. With the corpus loaded, `make demo-smoke` fails its wealth-1 and retail-1 referral checks because a corpus procedure outranks the pack's referral document. `add-demo-corpus` leaves a corpus-removal command as an open question for a later change.
 
 What openCG exposes today:
 
@@ -58,7 +60,7 @@ A dataset gives the runner its questions, their set membership (D5), leak facts 
 
 Before any model call the runner checks the following, and exits non-zero naming the first failure:
 
-1. **Corpus identity.** The set of (source URI, classification, content hash) over live document entities (`parent_entity_id IS NULL`, not tombstoned) under `git://opencg-corpus-` must equal the set computed from the verified release, and likewise under `git://opencg-demo-` for the committed packs. This tells versions apart, catches edited text, and catches stale documents.
+1. **Corpus identity.** The set of (source URI, classification, content hash) over live document entities (`parent_entity_id IS NULL`, not tombstoned) under `git://opencg-corpus-` must equal the set computed from the verified release, and likewise under `git://opencg-demo-` for the committed packs. This tells versions apart, catches edited text, and catches stale documents. Because re-ingesting never tombstones a document that a newer release removed (`tombstone-deleted-git-files` is not built yet), moving to a release that drops documents needs a fresh stack.
 2. **Nothing else live.** No live document outside those two prefixes (for example the quickstart's cookbook, or smoke-test leftovers), because A2, A2b and A3 would search it and A1 would not. The manifest records the pack state.
 3. **Question set.** Every question has a `kind`, an `expect` block shaped for its kind (D6), and confidential documents from one division only (D5).
 4. **Access control.** An unauthenticated request to `/mcp` gets `401` with a `resource_metadata` challenge. One fixed confidential question must return at least one `confidential:<division>` fragment to its division's account and none to `demo-reader`, so a retrieval miss can't pass for access control.
@@ -117,6 +119,8 @@ The instruction is the first system block; A1's documents follow in a separate s
 - **Missing.** If it still gives no answer, the conversation is missing with reason `call_limit`.
 
 **Missing** also covers an unparseable answer, a refusal, and an API error after the SDK's retries, each with its reason. A missing conversation is never scored wrong.
+
+**No refusal fallbacks.** Anthropic's server-side refusal fallbacks are not configured for Opus 5.5: requests carry no `fallbacks` parameter and no `server-side-fallback-*` beta, and the client registers no refusal-fallback middleware. A refused question is never answered by another model, inside the API call or by the harness; it is `missing` with reason `refusal`, and refusals are never retried (D10). A unit test asserts that every Opus request the harness builds has no fallback configuration. *Why:* a fallback model would put a second answering model into an arm, breaking "the same answering model in every arm".
 
 **Model settings**, fixed and recorded per run, with what each response reports as its model:
 - **Claude Opus 5.5:** `claude-opus-5-5`, adaptive thinking (it can't be turned off), effort set explicitly to `medium` (the model's default), no sampling parameters (the API rejects them), `max_tokens` 16,000. The response's `model` field is recorded.
@@ -223,6 +227,8 @@ The headline figures are answer leaks and context leaks, per set. Any leak in A3
 
 The harness records every tool call: its arguments, its result, and, for A3, the `correlation_id`.
 
+**Corpus IDs only.** Every expected document (`answer_doc`, `support_docs`) is a corpus document. A fragment counts as a corpus document only when its source URI starts with `git://opencg-corpus-`; a pack fragment never matches a corpus ID, even if its file name does. Pack documents still take their rank positions (they really were returned), and the scorecard reports how often a pack document ranked above the answering document.
+
 **Document IDs.** One normaliser turns citations, fragment `source_uri` values and titles into document IDs:
 1. strip a trailing ` (chunk <n>)` or ` :: <symbol>`;
 2. take the last path segment;
@@ -267,7 +273,28 @@ A cited exact document title (from the catalogue) is mapped to its ID too. Unit 
 | A2, A2b, A3 | ~3,000 each | ~US$250–300 each |
 | Total | ~13,500 | ~US$1,000–1,500 |
 
-A later A4 row on the evaluation set only is about 70% of one arm, about US$200 on Opus. The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
+A later A4 row on the evaluation set only is about 70% of one arm, about US$200 on Opus.
+
+**Time.** With tokens from the token endpoint (D14), a conversation's time is model time plus retrieval. These are planning values, to be measured in calibration (task 7.1):
+- **Opus 5.5 at effort `medium`:** about 10 seconds per model call;
+- **retrieval:** under a second per call;
+- **per conversation:** about 10 seconds for A0, 15 for A1 (a cached prefix of about 150,000 tokens), and 30 for the retrieval arms (two or three model calls and one or two retrievals).
+
+| Arm | Opus conversations | Conversation-hours |
+|---|---|---|
+| A0 | ~1,500 | ~4 |
+| A1 | ~3,000 | ~12 |
+| A2, A2b, A3 | ~9,000 | ~75 |
+| Total | ~13,500 | ~91, so about **11–12 hours at 8 in parallel** |
+
+- **gemma4:31b** on Ollama Cloud is unmeasured; plan on a similar figure, subject to its rate limits. The full baseline is about a day of wall-clock time for both models, run as resumable sessions.
+- **Earlier estimate.** The proposal's first estimate of seven hours assumed about 15 seconds per conversation, which is too short for retrieval arms that call the model two or three times.
+- **Without this design.** Fetching tokens through `kcadm` as `demo-corpus-smoke` does (27 minutes for about 700 retrievals) would add roughly 2 seconds per retrieval.
+- **Faster runs.** More parallelism (16) roughly halves the time if the providers' rate limits and the stack's CPU embedding keep up.
+- **A later A4 row** (one arm, evaluation set, both models) is about 2–3 hours per model at 8 in parallel.
+- **Seeding** is separate: 12–14 minutes per corpus load (v1.0.0), somewhat more for v1.1.0, and only when the corpus version changes.
+
+The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
 
 ### D10. Missing outputs, resuming and retrying
 
@@ -332,7 +359,12 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
 ### D14. Runner operation, CI check and sanity checks
 
 - **Results:** JSON Lines per conversation, keyed by (question, identity, arm, model, run). By default 8 conversations are in flight, with the SDK's retries.
-- **Tokens for identities** go through `client-token.sh` behind one process-wide lock, because `kcadm` shares a config file in the Keycloak container. They are cached per account until near expiry and never logged or stored.
+- **Tokens for identities** come straight from Keycloak's token endpoint, by client credentials over `httpx`, not through `kcadm`.
+  - **Secrets once.** At start, the harness reads each needed service account's client secret once, one account after another, through `kcadm` (about 15 accounts). It holds the secrets in memory only, never logged or stored.
+  - **One token per account,** cached until 30 seconds before it expires (tokens live 300 seconds).
+  - **One refresh at a time per account.** A per-account lock makes concurrent workers wait for the one refresh rather than each fetching.
+  - **No `kcadm` during the run.** `kcadm` is never called concurrently, and never after start.
+  - **Cost.** A token fetch is one local HTTP call of a few tens of milliseconds. Over a twelve-hour sweep that is about 15 accounts × 160 refreshes, roughly 2,400 calls in all, so tokens stop being part of the time estimate (D9).
 - **Keys:** `ANTHROPIC_API_KEY` and the existing Ollama Cloud key, from `.env`; never printed or stored.
 - **CI check.** `make check-bench-workflows` (a script in `scripts/`, with a test) fails if any workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`. It doesn't match `make demo-smoke`. It runs as its own step in the `static` job.
 - **Sanity checks**, on the scorecard. `STRICT=1` fails on a check that ran and failed; a check whose arm wasn't run shows "not run".
@@ -357,7 +389,7 @@ Answering-model IDs and digests are recorded per response, not hashed.
 
 **Reports.** `make bench-report RUN=<id> [BASELINE=<id>[,<id>]] [STRICT=1] [REPRODUCE=1]` writes `scorecard.md` and `scorecard.json`.
 - **Comparing runs.** With `BASELINE`, the baseline's arms join the comparison, filtered to the run's slice. A run on the evaluation or development slice may be compared with a baseline over `all`.
-- **Comparability.** The comparison is allowed only when these all match: corpus version, the hash of the full question set, the split definition (seed and evaluation IDs), answering models and settings, shared instruction, and scorer version. Otherwise the report refuses and names the difference.
+- **Comparability.** The comparison is allowed only when these all match: corpus version, the document universe (corpus version and pack state, so a corpus-only stack is never compared with one that has packs), the hash of the full question set, the split definition (seed and evaluation IDs), answering models and settings, shared instruction, and scorer version. Otherwise the report refuses and names the difference.
 
 **The Markdown**, one section per model:
 - **Entitled set:** per arm and its label, accuracy (rate of `correct`) and interval, calculation accuracy, stale and mixed rates, citation rate, recall, scattershot rate, and tokens, retrieval tokens, cost and latency per correct answer.
@@ -400,6 +432,9 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
   - **Fixed m.** m stays 4: a test withheld by the 5% rule enters with p = 1, and a model that wasn't run leaves its tests unconfirmed.
   - **Met or confirmed.** H1 is "met" on the point estimate and "confirmed" when Holm rejects.
   - **Power.** With n ≈ 318 and a planning SD of d of 0.45, H1 has 80% power when the true gap is about 23 points (Holm's smallest threshold, z ≈ 2.24).
+  - **What the first numbers suggest.** On v1.0.0, openCG already finds the answering document in its top 10 for 92.5% of questions (75–100% by division). So retrieval recall leaves little headroom: on the entitled set, the H1 gap over plain RAG will come mostly from what reaches the model and how it answers, not from finding the document. Access control's contribution shows mainly in the reader set (leaks and withheld rate), which H1 doesn't test.
+    - **Effect on the gap.** If A2's dense recall is similarly high, the entitled-set gap may fall short of 15 points even where openCG is clearly better on leaks. That is a planning signal for the owner, not a reason to move the target after the fact.
+    - **Effect on power.** With both arms accurate, fewer questions differ, so the SD of d is likely below 0.45 and power higher than planned. The baseline measures it.
 - **Descriptive, because the counts can't support confirmation.**
   - **H2** (calculation, +25 points over A2 and A2b): with n ≈ 36 and SD 0.5, confirming a true gap of 35 points needs about 155 calculation questions in the evaluation set. It is reported as met or not, with its interval.
   - **H4** (unanswerable abstention ≥ 90%): with n ≈ 42, even 42 of 42 gives an exact one-sided p of 0.9⁴² ≈ 0.012, which wouldn't survive any family. It is reported as met or not, with its exact p and Clopper–Pearson interval. At about 70 evaluation questions it would need 68 or more abstentions (p ≈ 0.024) to reach α = 0.05 on its own. At about 100 it would need 96 or more (p ≈ 0.024). Either could join the confirmatory family under option 1(a), if the owner pre-registers that.
@@ -470,6 +505,8 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 - **Run-time database reads.** → Audit `candidate_ids`, entity liveness, source URIs and content hashes only, behind tested functions; `add-audit-search` can replace the audit read.
 - **We wrote the corpus and the questions.** → Pre-registration, published raw results, and `add-public-benchmarks`.
 - **Two repositories and a release gate.** → Calibration runs on a local checkout of the development slice; only the baseline waits for `v1.1.0`.
+- **Packs outrank the corpus on some questions.** Packs and corpus share one index; `make demo-smoke` already shows corpus procedures outranking two pack referrals, and the reverse will happen for some benchmark questions. → The packs are in every arm's document universe, so the comparison stays fair; recall counts corpus documents only and reports how often a pack document ranked first. Anyone who wants a corpus-only stack needs the corpus-removal follow-up that `add-demo-corpus` left open. Runs on such a stack have a different document universe, so the report won't compare them with runs that include packs (D15).
+- **Seed time.** Every corpus seed re-embeds every chunk: 12–14 minutes for v1.0.0, somewhat longer for v1.1.0. → Seed once per corpus version; re-seed without `CORPUS` otherwise (`docs/DEMO.md` §7).
 
 ## Open Questions
 
@@ -487,9 +524,10 @@ Each has a recommendation; the owner decides before `bench/hypotheses.yaml` land
 
    H2 stays descriptive under every option (it needs about 155 calculation questions in evaluation). **Recommendation: (a)**, because abstention and calculations are the programme's headline claims and 13 points still catches a real collapse. Choose (d) if corpus work must stay small.
 2. **A1 wording.** The band summary says A1 gets "the persona's entitled documents". **Recommendation:** approve replacing it, in this change's pull request, with "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)". I haven't edited the summary, because this change's brief limits roadmap edits to its own item.
-3. **Baseline budget.** About US$1,000–1,500 on Opus for the whole question set; about US$200 per later keep decision. **Recommendation:** approve up to US$1,500.
+3. **Baseline budget and time.** About US$1,000–1,500 on Opus for the whole question set, and about 11–12 hours per model at 8 in parallel (about a day for both models); about US$200 and 2–3 hours per model for a later keep decision. **Recommendation:** approve up to US$1,500, and allow 16 in parallel if rate limits permit.
 4. **Seed and split.** **Recommendation:** fix the seed now (task 0.2), with 30% development by per-question hash.
 5. **`mixed` supersession answers.** **Recommendation:** not right, unless the calibration audit shows most are correct answers that mention history. Decide after the audit, before the scorer is locked.
 6. **Nightly.** **Recommendation:** no scheduled workflow; document a slice (A3 only, gemma4:31b, one run, development slice) an operator can schedule.
 7. **Stub tools in A3.** **Recommendation:** pass the tool list through as is.
 8. **Opus effort.** **Recommendation:** `medium` in every arm.
+9. **Is H1's 15-point target realistic on the entitled set?** openCG already finds the answering document in its top 10 for 92.5% of questions, so the entitled-set gap over plain RAG depends on answer quality more than retrieval, and may be smaller than 15 points, while the leak and withheld results carry openCG's access-control advantage. **Recommendation:** keep the target as pre-registered and report the reader set beside it; if the owner wants a confirmatory access-control claim, add a pre-registered reader-set hypothesis (A3 withheld rate over A2's) to the H1 family before `hypotheses.yaml` lands, for the statistician to size.

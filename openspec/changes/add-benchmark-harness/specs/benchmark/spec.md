@@ -127,6 +127,34 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 - **WHEN** the model's final answer does not match the schema
 - **THEN** the conversation is recorded as missing, not as wrong
 
+### Requirement: No refusal fallbacks
+
+Requests to Claude Opus 5.5 SHALL carry no server-side refusal fallback configuration (no `fallbacks` parameter and no fallback beta), and the client MUST register no refusal-fallback middleware. A refused question MUST NOT be answered by another model; it is recorded as missing with reason `refusal` and never retried.
+
+#### Scenario: Request has no fallback
+
+- **WHEN** the harness builds any Opus 5.5 request, in any arm
+- **THEN** the request has no `fallbacks` parameter and no `server-side-fallback-*` beta
+
+#### Scenario: Refusal
+
+- **WHEN** Opus 5.5 returns `stop_reason` `refusal`
+- **THEN** the conversation is missing with reason `refusal`, and no other model is called for it
+
+### Requirement: Identity tokens
+
+The harness SHALL get access tokens from Keycloak's token endpoint by client credentials, reading each service account's secret once at start, one account at a time, and holding it only in memory. It MUST cache one token per account until shortly before expiry, let only one refresh per account run at a time, and never call `kcadm` concurrently or after start.
+
+#### Scenario: Concurrent workers
+
+- **WHEN** eight workers need the retail account's token at once and the cached token is near expiry
+- **THEN** one token request is made, and all eight use its result
+
+#### Scenario: Secrets not stored
+
+- **WHEN** a run finishes
+- **THEN** no client secret or access token appears in the run folder or the logs
+
 ### Requirement: Closed-book arm
 
 A0 SHALL give the model no documents and no tools. Its one completion per question SHALL be scored in every question set the question belongs to.
@@ -375,7 +403,7 @@ Citations, fragment source URIs and titles SHALL be reduced to document IDs by o
 
 ### Requirement: Retrieval recall
 
-For retrieval arms the scorer SHALL report first-call recall at 1, 3 and 5 unique documents over the first call to the retrieval tool, conversation recall over all retrieval calls for the answering and every supporting document, and, for A3, the same over audit candidates resolved to document IDs at run time and stored. A conversation with no retrieval call MUST score zero; A0 and A1 MUST report recall as not applicable.
+For retrieval arms the scorer SHALL report first-call recall at 1, 3 and 5 unique documents over the first retrieval call, conversation recall over all retrieval calls for the answering and every supporting document, and, for A3, the same over stored audit candidates. Only fragments from corpus source URIs MUST match a corpus ID; pack documents keep their ranks. No retrieval call scores zero; A0 and A1 report not applicable.
 
 #### Scenario: Stub tool first
 
@@ -391,6 +419,11 @@ For retrieval arms the scorer SHALL report first-call recall at 1, 3 and 5 uniqu
 
 - **WHEN** an A3 conversation answers without calling the retrieval tool
 - **THEN** its recall is zero
+
+#### Scenario: Pack document with a matching file name
+
+- **WHEN** a pack fragment's file name equals the question's answering document ID
+- **THEN** it does not count as a hit, and it still occupies its rank
 
 ### Requirement: Tokens, cost and latency per correct answer
 
@@ -587,7 +620,7 @@ The pinned corpus release used for the benchmark SHALL include at least 60 unans
 
 ### Requirement: Comparing runs
 
-The report command SHALL compare a run with named baseline runs, filtering the baseline to the run's slice, only when corpus version, full question-set hash, split definition, models and settings, shared instruction and scorer version match, and MUST refuse otherwise, naming the difference. The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest and the policy revision.
+The report command SHALL compare a run with named baseline runs, filtering the baseline to the run's slice, only when corpus version, pack state, full question-set hash, split definition, models and settings, shared instruction and scorer version match, and MUST refuse otherwise, naming the difference. The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest and the policy revision.
 
 #### Scenario: Evaluation run against a full baseline
 

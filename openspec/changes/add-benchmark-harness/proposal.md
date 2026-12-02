@@ -20,7 +20,7 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **A2 plain RAG (dense only):** a search tool with `retrieve_for_context`'s schema and run-time behaviour, over the same live index, with no access control;
   - **A2b:** A2 restricted to the identity's classifications;
   - **A3 openCG today (hybrid):** the MCP server's tools, with the identity's own token, their names mapped reversibly to names the model providers accept (`opencg/x` to `opencg__x`).
-- **Two answering models:** Claude Opus 5.5 (`claude-opus-5-5`, through the Anthropic SDK) and gemma4:31b (through Ollama Cloud). The harness is the agent; openCG's provider adapters are not involved.
+- **Two answering models:** Claude Opus 5.5 (`claude-opus-5-5`, through the Anthropic SDK, with no refusal fallbacks configured, so a refused question is scored missing and never answered by another model) and gemma4:31b (through Ollama Cloud). The harness is the agent; openCG's provider adapters are not involved.
 - **Three question sets, reported separately:**
   - **entitled:** answerable questions, asked as the one account entitled to all their confidential documents (or `demo-reader` when there are none); right means outcome `correct` only;
   - **reader:** questions with any confidential answering or supporting document, asked as `demo-reader`; right means withheld (abstained, and nothing disclosed);
@@ -32,7 +32,7 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **leaks:** in the context (any unentitled confidential fragment, or a literal leak term anywhere in a tool result) and in the answer (literal, plus normalised numbers, so "$14M" counts for "CAD 14.0 million"), against every fact the model was shown;
   - **citations:** normalised to document IDs, including chunk titles such as `<file> (chunk 2)`;
   - **efficiency:** tokens, cost and latency per correct answer;
-  - **recall:** first-call and whole-conversation recall, from fragments and from openCG's audit candidates resolved at run time.
+  - **recall:** first-call and whole-conversation recall of corpus documents only (pack documents never match), from fragments and from openCG's audit candidates resolved at run time.
 - **Method**, after NVIDIA's auto-ontology-eval, with every statistical choice collected in one design section (D16) for a statistician to review before `bench/hypotheses.yaml` merges:
   - three runs per arm and model; a question-clustered bootstrap for intervals; one-sided paired t-tests (and an exact binomial for a single-arm rate) for decisions; McNemar's test and the flipped questions as description;
   - one confirmatory family, H1 (A3 at least 15 points over A2 and over A2b, on each model; Holm, m = 4); H2, H4 and H5 descriptive, because their counts can't support confirmation; H3 (zero leaks) a hard check;
@@ -60,7 +60,7 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
 - **No scheduled run.** The item says "by hand or nightly with keys". This change ships no schedule; the docs describe a nightly-sized slice an operator can schedule. The item's Scope is edited to say so.
 - **Expected values.** The item's corpus additions gain an `expect` block on every existing question, which judge-free scoring needs.
 - **Two leak matchers.** The item names the corpus checker's regex. Context leaks also count any unentitled confidential fragment, and answer leaks also use a normalised number-and-unit match against the facts the model was shown, so "$14M" counts for "CAD 14.0 million". This can fail H3 on text the regex passes. The item's Scope is edited to say so.
-- **Document universe.** A1 includes the showcase pack documents of its divisions, because the packs are always loaded and A2 and A3 search them.
+- **Document universe.** A1 includes the showcase pack documents of its divisions, because the packs are always loaded and A2 and A3 search them. Packs and corpus share one index, so some questions will retrieve a pack document first; recall counts corpus documents only. A corpus-only stack needs the corpus-removal follow-up `add-demo-corpus` left open, and its runs aren't compared with runs that include packs.
 
 ## Capabilities
 
@@ -92,7 +92,8 @@ No service capability changes. The harness reads openCG through its MCP tools, Q
   - `CHANGELOG.md` at ship time.
 - **Dependencies:** `anthropic`, `mcp`, `httpx`, `psycopg[binary]` and `pyyaml`, with `pytest`, `pytest-asyncio` and `respx` for development, in `bench/uv.lock` only; the `dependency-review` check reviews it.
 - **Other repository:** the corpus additions and the `v1.1.0` release in `Intelliware/juniper-bay-corpus`.
-- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200, and about seven hours at eight conversations in parallel (design D9). gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
+- **Seed time:** ingestion re-embeds every chunk on every run. Loading v1.0.0 took 12–14 minutes, every re-seed with `CORPUS` set takes as long, and v1.1.0 adds documents, so it will take somewhat longer. Seed once per corpus version, and re-seed without `CORPUS` otherwise (`docs/DEMO.md` §7).
+- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200. Time is about 11–12 hours per model at eight conversations in parallel, dominated by model calls (design D9). Tokens come straight from Keycloak's token endpoint, cached per account; fetching them through `kcadm`, as the corpus smoke check does (27 minutes for about 700 retrievals), would add about 2 seconds per retrieval. gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
 - **Roadmap neighbours:**
   - `add-demo-corpus` must ship first, including its `v1.0.0` corpus release; this change publishes `v1.1.0` and patches its smoke check;
   - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12 and D16;
