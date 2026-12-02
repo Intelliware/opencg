@@ -346,3 +346,61 @@ def test_reader_partition_sums_to_one() -> None:
     total = reader["withheld"]["rate"] + reader["disclosed"] + reader["answered_otherwise"]
     assert total == pytest.approx(1.0)
     assert reader["withheld"]["rate"] == pytest.approx((2 / 3 + 0) / 2)
+
+
+def test_json_never_writes_nan_or_infinity() -> None:
+    import json as _json
+    import math
+
+    text = report.to_json({"a": float("nan"), "b": [math.inf, -math.inf], "c": 1.5})
+    assert _json.loads(text) == {"a": None, "b": ["inf", "-inf"], "c": 1.5}
+
+
+def test_retrieval_tokens_count_tokens_out_too() -> None:
+    import json as _json
+
+    rec = {
+        "tool_calls": [
+            {
+                "name": "opencg__retrieve_for_context",
+                "text": _json.dumps({"usage": {"total_tokens_in": 9, "total_tokens_out": 4}}),
+            },
+            {"name": "search_knowledge", "retrieval_tokens": 5},
+        ]
+    }
+    assert report._retrieval_tokens(rec) == 18
+
+
+async def test_scorecard_has_the_review_outputs(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(**OPTS, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50)
+    md = (runner.store.dir / "scorecard.md").read_text()
+    for heading in (
+        "### Entitled accuracy by kind (exploratory)",
+        "### Tool calls and leak review",
+        "worst case for new (Manski)",
+    ):
+        assert heading in md
+    assert "out_of_bounds_calls" in card["arms"]["opus"]["A2"]
+    # gemma's A1 in-context rate is reported without a threshold (D14)
+    reported = [c for c in card["sanity"] if c["status"] == "reported"]
+    assert any(c["check"].startswith("A1 (gemma)") for c in reported)
+    assert "NaN" not in (runner.store.dir / "scorecard.json").read_text()
+
+
+def test_secondary_review_lists_matches_for_a_person() -> None:
+    r = _row("q1")
+    r.secondary = [{"fact": "fee-old", "term": "13 bps"}]
+    assert report.secondary_review([r]) == [
+        {
+            "model": "opus",
+            "arm": "A3",
+            "question": "q1",
+            "identity": "id",
+            "fact": "fee-old",
+            "term": "13 bps",
+        }
+    ]

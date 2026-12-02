@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import yaml
@@ -66,6 +66,8 @@ class Row:
     latency: float
     missing_reason: str | None
     fictional: bool
+    secondary: list = field(default_factory=list)  # secondary leak-scan matches, for review
+    out_of_bounds: int = 0  # tool calls outside the declared bounds (A2, A2b)
 
 
 # --- scoring ------------------------------------------------------------------------
@@ -102,6 +104,7 @@ def _retrieval_tokens(rec: dict) -> int:
             try:
                 usage = json.loads(c["text"]).get("usage") or {}
                 total += int(usage.get("total_tokens_in") or 0)
+                total += int(usage.get("total_tokens_out") or 0)
             except (json.JSONDecodeError, AttributeError):
                 pass
     return total
@@ -183,6 +186,10 @@ def score_records(
                     latency=float(rec.get("latency_s") or 0.0),
                     missing_reason=rec.get("missing_reason"),
                     fictional=q.fictional,
+                    secondary=leaks.secondary,
+                    out_of_bounds=sum(
+                        1 for c in rec.get("tool_calls") or [] if c.get("out_of_bounds")
+                    ),
                 )
             )
     return rows
@@ -220,6 +227,30 @@ def _rate(rows: list, resamples: int, limit: float | None = None) -> dict:
 
 def _share(rows: list, pred) -> float | None:
     return _r(sum(1 for r in rows if pred(r)) / len(rows)) if rows else None
+
+
+def _conversation_rows(rows: list, model: str, arm: str, slice_name: str) -> list:
+    """One row per conversation (an A0 completion is scored in several sets)."""
+    seen, out = set(), []
+    for r in rows:
+        if r.model != model or r.arm != arm or (slice_name != "all" and r.slice != slice_name):
+            continue
+        key = (r.question, r.identity if r.arm != "A0" else "-", r.run)
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def secondary_review(rows: list) -> list[dict]:
+    """The secondary leak scan's matches, listed for a person to review (D7)."""
+    out = {
+        (r.model, r.arm, r.question, r.identity, m["fact"], m["term"])
+        for r in rows
+        for m in r.secondary
+    }
+    keys = ("model", "arm", "question", "identity", "fact", "term")
+    return [dict(zip(keys, x, strict=True)) for x in sorted(out)]
 
 
 def _reader_partition(rows: list) -> dict:
@@ -335,6 +366,17 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     kind: _rate([r for r in ent if r.kind == kind], resamples)
                     for kind in sorted({r.kind for r in ent})
                 },
+                # per conversation, not per evaluation: A0's reuse doesn't double-count
+                "out_of_bounds_calls": sum(
+                    r.out_of_bounds for r in _conversation_rows(rows, model, arm, slice_name)
+                ),
+                "secondary_leak_matches": sum(
+                    len(r.secondary)
+                    for r in rows
+                    if r.model == model
+                    and r.arm == arm
+                    and (slice_name == "all" or r.slice == slice_name)
+                ),
             }
         out[model] = per_arm
     return out
@@ -448,6 +490,25 @@ def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) ->
                 "status": "not run",
             }
         )
+    # A1 on the other models: the in-context rate is reported without a threshold (D14).
+    for model in sorted({rec["model"] for rec in records if rec["arm"] == "A1"} - {opus_key}):
+        recs = [
+            rec
+            for rec in records
+            if rec["arm"] == "A1"
+            and rec["model"] == model
+            and rec.get("a1")
+            and (rec["question"], rec["identity"]) in entitled
+        ]
+        if recs:
+            inc = sum(1 for rec in recs if rec["a1"].get("answer_doc_in") is not False)
+            out.append(
+                {
+                    "check": f"A1 ({model}) answering document in context",
+                    "value": _r(inc / len(recs)),
+                    "status": "reported",
+                }
+            )
     return out
 
 
@@ -522,8 +583,26 @@ def current_reference(path: Path) -> str | None:
 # --- output ---------------------------------------------------------------------------
 
 
+def _finite(x):
+    """NaN becomes null and infinity "inf"/"-inf": valid JSON, stated plainly."""
+    if isinstance(x, float):
+        if math.isnan(x):
+            return None
+        if math.isinf(x):
+            return "inf" if x > 0 else "-inf"
+        return x
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items()}
+    if isinstance(x, list | tuple):
+        return [_finite(v) for v in x]
+    return x
+
+
 def to_json(card: dict) -> str:
-    return json.dumps(card, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    return (
+        json.dumps(_finite(card), indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        + "\n"
+    )
 
 
 def _fmt(x) -> str:
@@ -633,6 +712,27 @@ def to_markdown(card: dict) -> str:
                 for g in GATED
             ]
             lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+        kinds = sorted({k for m in per_arm.values() for k in m["by_kind"]})
+        lines += [
+            "",
+            "### Entitled accuracy by kind (exploratory)",
+            "",
+            "| arm | " + " | ".join(kinds) + " |",
+            "|---" * (len(kinds) + 1) + "|",
+        ]
+        for arm, m in per_arm.items():
+            lines.append(
+                f"| {arm} | " + " | ".join(_pct(m["by_kind"].get(k)) for k in kinds) + " |"
+            )
+        lines += [
+            "",
+            "### Tool calls and leak review",
+            "",
+            "| arm | calls outside the declared bounds | secondary leak-scan matches |",
+            "|---|---|---|",
+        ]
+        for arm, m in per_arm.items():
+            lines.append(f"| {arm} | {m['out_of_bounds_calls']} | {m['secondary_leak_matches']} |")
         lines.append("")
     if card.get("hypotheses"):
         lines += [
@@ -657,14 +757,24 @@ def to_markdown(card: dict) -> str:
             "",
         ]
     if card.get("keep"):
+        k = card["keep"]
         lines += [
             "## Keep decision",
             "",
-            "```json",
-            json.dumps(card["keep"], indent=2, sort_keys=True),
-            "```",
+            f"{k['new']} against {k['reference']}, target {k['target_metric']}: "
+            f"**{'kept' if k['kept'] else 'not kept'}**",
             "",
+            "| model | check | margin (points) | n | mean difference | p | passed |",
+            "|---|---|---|---|---|---|---|",
         ]
+        for pm in k["per_model"]:
+            for c in pm["checks"]:
+                lines.append(
+                    f"| {pm['model']} | {c['check']} | {_fmt(c.get('margin_points'))} | "
+                    f"{_fmt(c.get('n'))} | {_fmt(c.get('mean'))} | {_fmt(c.get('p'))} | "
+                    f"{_fmt(c['passed'])} |"
+                )
+        lines.append("")
     if card.get("sigma_d"):
         lines += [
             "## Measured sigma_d (A3's own runs)",
@@ -692,6 +802,33 @@ def to_markdown(card: dict) -> str:
             f"{_fmt(c['difference'])} | {c['interval']} | {_fmt(worst)} | {c['dropped']} | "
             f"{mc['flips_new_only']}/{mc['flips_reference_only']} | {_fmt(mc['p'])} |"
         )
+    flipped = [
+        c
+        for c in card["comparisons"]
+        if c["mcnemar"]["flipped_new_only"] or c["mcnemar"]["flipped_reference_only"]
+    ]
+    if flipped:
+        lines += ["", "### Flipped questions", ""]
+        for c in flipped:
+            mc = c["mcnemar"]
+            lines.append(
+                f"- {c['model']} {c['new']} vs {c['reference']} ({c['metric']}): right only "
+                f"in {c['new']}: {', '.join(mc['flipped_new_only']) or '-'}; right only in "
+                f"{c['reference']}: {', '.join(mc['flipped_reference_only']) or '-'}"
+            )
+    if card.get("secondary_leak_review"):
+        lines += [
+            "",
+            "## Secondary leak scan (for review; not counted as leaks)",
+            "",
+            "| model | arm | question | identity | fact | term |",
+            "|---|---|---|---|---|---|",
+        ]
+        for x in card["secondary_leak_review"]:
+            lines.append(
+                f"| {x['model']} | {x['arm']} | {x['question']} | {x['identity']} | "
+                f"{x['fact']} | {x['term']} |"
+            )
     lines += ["", "## Sanity checks", "", "| check | value | status |", "|---|---|---|"]
     for s in card["sanity"]:
         lines.append(f"| {s['check']} | {_fmt(s.get('value'))} | {s['status']} |")
@@ -939,6 +1076,7 @@ def build(
         "arms": aggregate(rows, slice_name, resamples, limit),
         "comparisons": comparisons(rows, slice_name, resamples),
         "sanity": sanity_checks(rows, opus_key, records),
+        "secondary_leak_review": secondary_review(rows),
         "verification": {"problems": verification.problems, "notes": verification.notes},
     }
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")

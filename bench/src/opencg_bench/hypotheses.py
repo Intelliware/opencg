@@ -351,6 +351,7 @@ def keep_decision(
                 "check": f"gain:{target_metric}",
                 "p": gain.p,
                 "mean": gain.mean,
+                "n": gain.n,
                 "passed": (not held) and gain.p < alpha,
                 "withheld": held,
             }
