@@ -1,7 +1,7 @@
 ## 0. Roadmap
 
-- [x] 0.1 Add `redesign-admin-ui` to the Now band of `ROADMAP.md` as `proposed`, with Owner `emphilip`, and add the `ready` follow-ups `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` after the benchmark programme items. Remove the `top_k` label from `redesign-admin-graph-and-vectors`' Problem, because it lands here. Give that item the `tokens_in` and "candidate edges" copy, and give `redesign-admin-data-pages` the "RIP" badge copy. Verify with `make check-roadmap`
-- [ ] 0.2 On the owner's approval, set the item to `in-progress`, and record the answers to design.md's Open Questions (brand colour, logo source, product name) in design.md. Verify with `make check-roadmap`
+- [x] 0.1 Add `redesign-admin-ui` to the Now band of `ROADMAP.md` as `proposed`, with Owner `emphilip`, and add the `ready` follow-ups `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` after the benchmark programme items. Remove the `top_k` label from `redesign-admin-graph-and-vectors`' Problem, because it lands here. Give that item the `tokens_in` and "candidate edges" copy, and give `redesign-admin-data-pages` the "RIP" badge copy. Set the item's `Depends on` to `add-identity-and-opa, upgrade-admin-ui-next-16`. Verify with `make check-roadmap`
+- [ ] 0.2 On the owner's approval, set the item to `in-progress`, and record the answers to design.md's Open Questions (brand colour, logo source, slice size) in design.md. Verify with `make check-roadmap`
 
 ## 1. Dependencies and font
 
@@ -15,11 +15,11 @@
 
 ## 2. Design tokens, motion and themes
 
-- [ ] 2.1 Define the semantic tokens in `globals.css` for `:root` and `.dark`: surfaces, text (including `--fg-dimmed`), lines, `--brand*`, status, `chart-1` to `chart-5`, radius, elevation, motion and type scale. Keep the shadcn names with their meanings: `--accent` stays the neutral hover surface, and `--primary` aliases `--brand`. Verify that a vitest parses `globals.css` and finds every colour token in both themes
+- [ ] 2.1 Define the semantic tokens in `globals.css` for `:root` and `.dark`: surfaces, text (including `--fg-dimmed`), spacing (`--space-1` to `--space-8` on a 4 px base, mapped to Tailwind's spacing scale), lines, `--brand*`, status, `chart-1` to `chart-5`, radius, elevation, motion and type scale. Keep the shadcn names with their meanings: `--accent` stays the neutral hover surface, and `--primary` aliases `--brand`. Verify that a vitest parses `globals.css` and finds every colour token in both themes
 - [ ] 2.2 Map Tailwind colours, radius, shadows and font to the tokens in `tailwind.config.ts`.
   - Point Tremor's `tremor.*` and `dark-tremor.*` keys at the tokens.
   - Add the flat colours `chart-1` to `chart-5`.
-  - Replace the `safelist` with `(bg|text|border|ring|stroke|fill)-chart-[1-5]` and the variants Tremor uses.
+  - Replace the `safelist` with `(bg|text|border|ring|stroke|fill)-chart-[1-5]` and the `hover:` and `data-[selected]:` variants Tremor 3.18.7 emits.
   - Pass `colors={["chart-1"]}` in `src/app/page.tsx`, `StatCard.tsx` and `BreakdownCard.stories.tsx`.
 
   Verify in Storybook that the chart's bars carry `fill-chart-1` and change colour with the theme
@@ -43,7 +43,7 @@
 
 ## 3. App shell
 
-- [ ] 3.1 Copy `docs/assets/opencg-mark-white.png` to `public/brand/`, and exempt `brand/` in `src/proxy.ts`'s matcher. Verify with a new `proxy.test.ts` case that `/brand/opencg-mark-white.png` passes without a session
+- [ ] 3.1 Copy `docs/assets/opencg-mark-white.png` to `public/brand/`, and exempt `brand/` in `src/proxy.ts`'s matcher. Verify with a `proxy.test.ts` case that tests `config.matcher` directly (`proxy()` calls bypass the matcher): `/brand/opencg-mark-white.png` doesn't match, and `/help` and `/e2e-fault` do
 - [ ] 3.2 Rebuild `Sidebar`:
   - a non-link brand header, with the mark as an `<img>` with explicit `width` and `height` on a dark tile, and "openCG";
   - the "Search or jump to… ⌘K" control;
@@ -55,7 +55,7 @@
 - [ ] 3.3 Add `AppShell` (client), with `AppShell.stories.tsx` (expanded, collapsed, phone, `none`, `oidc`).
   - `layout.tsx` reads the `opencg_sidebar` cookie, the session and the mode, and passes `initialCollapsed`, `user` and `open`.
   - `AppShell` owns the collapsed state and sets the content offset (224 px, 52 px, or 0 below 768 px).
-  - It renders the sidebar, the phone top bar and drawer (always labelled), `ModeBanner`, `<main id="main" tabIndex={-1}>`, the shortcut handler, the palette, the shortcuts dialog and `#signout-form`.
+  - It renders the sidebar, the phone top bar and drawer (always labelled), `ModeBanner`, `<main id="main" tabIndex={-1}>` and `#signout-form`. The shortcut handler, palette and shortcuts dialog are mounted in phase 4 (4.4, 4.5), once they exist.
   - Remove `md:ml-56` from `layout.tsx`.
 
   Verify with:
@@ -63,13 +63,16 @@
   - an e2e check that a collapsed reload at 1440 px has no gap and no hydration warning;
   - an e2e check that the drawer at 360 px is labelled after a desktop collapse (4.7, 7.3).
 - [ ] 3.4 Add `UserMenu` (design D4):
-  - **Trigger:** `UserBadge`, kept with its stories and test, which shows "Signed in as <principal>" in `oidc` mode; or "Local mode, not signed in".
+  - **Trigger:** a `<button>` with `aria-label="Signed in as <principal>"` in `oidc` mode, or "Local mode, not signed in", whose visible content is `UserBadge`.
+    - Remove `aria-label` from `UserBadge`'s `div` (it was an axe `aria-prohibited-attr` violation), and update `UserBadge.test.tsx:9` to assert the visible text.
+    - Add `UserBadge`'s `compact` mode (avatar only) for the 52 px rail, with a story.
   - **Items:** principal and roles, `ThemeMenu`, Keyboard shortcuts, Help and status, and Sign out (`oidc` only), which calls `requestSubmit()` on a single hidden `<form id="signout-form" method="post" action="/api/auth/signout">` rendered by the shell.
   - Remove `ThemeToggle`.
   - Write stories for both modes.
 
   Verify with vitest for the mode-specific items and the form `action`
 - [ ] 3.5 Update the tests for the user menu:
+  - `e2e/auth.spec.ts:39,84,103` and `e2e/global-setup.ts:44` keep `getByLabel("Signed in as …")`, now matching only the trigger. Check that each resolves to exactly one element;
   - `Sidebar.test.tsx` opens the menu before asserting Sign out and the form;
   - `e2e/auth.spec.ts:57` opens the user menu, then chooses Sign out;
   - `auth.spec.ts:134` opens the menu in `none` mode and asserts that there is no Sign out;
@@ -90,16 +93,16 @@
   Verify with vitest for sequences, field suppression, IME and the off switch
 - [ ] 4.2 Add the `data-platform` inline script to `layout.tsx`, and `Kbd`, which renders both modifier labels in equal-width boxes and shows one through CSS. Add `Kbd` stories for both platforms. Verify with a vitest that the server render is identical whatever the platform
 - [ ] 4.3 Add `src/lib/commands.ts`, the registry of every command in design D5, filtered by auth mode. Add a vitest asserting that every nav item, Help, and every action in the spec's "Every primary action" requirement has a command, and that `none` mode has no Sign out
-- [ ] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), imported statically by `AppShell` with its contents unmounted until opened (design D5), with groups, hand-off commands from the typed text, `Kbd` hints and focus return. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
-- [ ] 4.5 Add `ShortcutsDialog`, generated from the map, with the single-key toggle, and stories. Verify with vitest that it lists every map entry
+- [ ] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), imported statically and mounted by `AppShell` with its contents unmounted until opened (design D5). Its items navigate with `router.push()`, not `Link`, so nothing is prefetched. After a command, `onCloseAutoFocus` calls `preventDefault()`; `Esc` and outside clicks restore focus. It has groups, hand-off commands from the typed text and `Kbd` hints. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
+- [ ] 4.5 Add `ShortcutsDialog` and mount it and the shortcut handler in `AppShell`. `ShortcutsDialog` is generated from the map and has the single-key toggle; add its stories. The single-key setting is read only after mount (design D6). Verify with vitest that it lists every map entry, and that the off setting survives a simulated reload without a server-rendered difference
 - [ ] 4.6 Hand-off targets:
-  - `vectors/page.tsx` reads `q` and passes `initialQuery`. `VectorExplorer` runs it once through a ref-guarded effect with an `AbortController`, setting state only in the request's continuation. A vitest under `StrictMode` asserts one `POST`, and lint stays green;
-  - `/ingestion#run-now` focuses the repository field;
+  - `vectors/page.tsx` reads `q` and, when present, runs the first search on the server through `vectorSearch` inside `pageRead()`. It turns a 403 into `initialDenied`, leaves a 401 to `pageRead()`, and renders `<VectorExplorer key={q ?? ""} initialQuery initialResult initialError initialDenied />`, with no client effect (design D5). A vitest checks one `vectorSearch` call and results in the server output;
+  - `RunNowPanel`: `id="run-now"` on its section and `id="run-now-repo-url"` on its input. It focuses the input in a mount effect when `location.hash` is `#run-now`, and the palette command focuses it directly when already on `/ingestion`;
   - `data-page-search` goes on the vector query input, the map's `ConceptSearch` input and the Concepts tab's search.
 
   Verified by 4.7
 - [ ] 4.7 Add `e2e/keyboard.spec.ts`, verified with `make e2e`. It checks:
-  - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request of any kind when it opens and filters, chunks included; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
+  - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request of any kind (document, script, fetch or prefetch) when it opens and filters; focus isn't returned to the opener after a command; "Start a git ingestion run" focuses the field from another page and from `/ingestion`; two vector hand-offs in a row from `/vectors` each show their own results; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
   - **shortcuts:** each `G` sequence, including `G H`; `/` on `/vectors` and on `/graph` (map tab); `?`; `[`, with a collapsed reload and no hydration warning;
   - **safety:** typing `ge` in a field doesn't navigate; the off switch survives a reload.
 
@@ -113,42 +116,47 @@
     - the entity header's description is "`<source>` · `<classification>`", and the `source_uri` `Pair` stays, so `entities.spec.ts:38,44` are unchanged;
     - the entity `h1` wraps and is clamped to two lines visually;
     - the tombstone badge is rendered by the server page in the header's actions;
-    - add a `showTitle` prop, defaulting to `true`, for standalone use.
+    - add a `showTitle` prop, defaulting to `true`, for standalone use;
+    - wrap `PageHeader` and the body in a fragment, not a `section`, so `e2e/entities.spec.ts:39`'s Lineage locator still matches one element;
+    - wrap `getEntity` and `getAudit` in React's `cache()`, so `generateMetadata` and the page share one read. A vitest checks one fetch per render.
   - Update `navigation.spec.ts` (the entity detail check finds the `h1`), `queries.spec.ts:33,70` (still one "Audit #N" heading), and `EntityDetail.test.tsx` and `AuditRecordView.test.tsx`.
 
   Verify with vitest and `make e2e`
 - [ ] 5.2 Add `PageSkeleton` variants (table, canvas, detail, header placeholder) with stories, and a `loading.tsx` in each route segment: `graph`, `vectors`, `entities`, `entities/[id]`, `queries`, `queries/[id]`, `ingestion` and `help`. **Don't add a root `src/app/loading.tsx`.** List pages render their real header; `[id]` segments render the static breadcrumb parent and a two-line title placeholder. Shimmer is off under reduced motion. Verify by throttling the pipeline on your own stack (header or placeholder, then skeleton, before the data), and with the layout gate (7.2)
 - [ ] 5.3 Add `ErrorState` and `EmptyState`, each with stories (default, with action, long text).
-  - Add the root and segment `error.tsx`. Retry runs `startTransition(() => { router.refresh(); reset(); })`. "Check service status" links to `/help`.
+  - Add one root `src/app/error.tsx` (no per-segment copies: no route has its own layout). Retry runs `startTransition(() => { router.refresh(); reset(); })`. "Check service status" links to `/help`. `ErrorState` has a `page` variant (an `h1`) for the boundary and not-found page, and a `card` variant (an `h3`) for overview cards.
   - The reference ID is `error.digest`, or, with no digest, an ID from `crypto.randomUUID()` generated in a `useEffect` (never during render) and logged with the error to the console.
-  - Add the test-only `src/app/e2e-fault/page.tsx`, which throws only when `OPENCG__ADMIN_UI__TEST_ROUTES=1` and `OPENCG__ENVIRONMENT` isn't `production`, and otherwise calls `notFound()`. Set the flag in `infra/compose/docker-compose.e2e.yml`. Make sure `make e2e`'s setup recreates the admin UI with the overlay, and that teardown restores it.
-  - Add vitest for both branches of the fault route, and a `proxy.test.ts` case showing that `/e2e-fault` still needs a session in `oidc` mode.
+  - Add the test-only `src/app/e2e-fault/page.tsx`. It throws only when `OPENCG__ADMIN_UI__TEST_ROUTES` is `"1"` and `OPENCG__ENVIRONMENT` is `dev` or `test`, using `config.ts`'s rule that unset means `production`; otherwise it calls `notFound()`. Set the flag in `infra/compose/docker-compose.e2e.yml`. Make sure `make e2e`'s setup recreates the admin UI with the overlay, and that teardown restores it.
+  - Add vitest for the fault route: it throws in `dev` with the flag, and answers 404 with no flag, an unset environment, `staging` or `production`. The `config.matcher` case in 3.1 keeps it behind the session check.
   - Add `not-found.tsx` (Overview, Help and palette links), and restyle `forbidden.tsx` into the frame.
 
   Verify with vitest renders (with and without a digest, and no randomness during render), an e2e that `/e2e-fault` shows the error state in the shell, an e2e for `/entities/does-not-exist`, and this check on your own local stack, never the shared one: `docker compose stop pipeline` shows the error state, and Retry recovers after a restart without a reload. Note the result in the pull request
-- [ ] 5.4 Add `/help` (design D9a) with `ServiceStatus`, the `#connect` section and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass the admin UI `OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}` in `infra/compose/docker-compose.yml`, the MCP server's own expression. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with a vitest of the unset case
+- [ ] 5.4 Add `/help` (design D9a) with `ServiceStatus`, the `#connect` section (showing and copying `<base>/mcp`, with trailing slashes normalised) and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass the admin UI `OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}` in `infra/compose/docker-compose.yml`, the MCP server's own expression. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with vitest of the unset URL, the `/mcp` normalisation, and a failing ingestion read with a healthy pipeline read ("Not answering" and "Answering"), with no compose service stopped
 - [ ] 5.5 Small fixes on the pages this slice doesn't redesign (design D10):
   - labels for the vector query and `top_k`, the entity filters and freshness select, and the Concepts search;
   - 24 × 24 px or larger close buttons in `dialog.tsx` and `sheet.tsx`;
   - a visible focus ring on `FilterChipBar`;
-  - overflow containment for `AuditRecordView`'s grid, `CandidateEdgeRow`, the graph tab bar, the vocabulary form, the `VectorExplorer` form and metadata line, the vector page's status header (`vectors/page.tsx:12`, moved into the page header's description), the run form (`RunNowPanel.tsx:59`, stacked below 640 px), and the wide entity, query, ingestion-run and vocabulary lists;
+  - overflow containment for `AuditRecordView`'s grid, `CandidateEdgeRow`, the graph tab bar, the vocabulary form, the `VectorExplorer` form and metadata line, the vector page's status values (`vectors/page.tsx:12`, moved to a wrapping line at the top of the body, while the explanatory sentence becomes the header's description), the run form (`RunNowPanel.tsx:59`, stacked below 640 px), and the wide entity, query, ingestion-run and vocabulary lists;
+  - an `overflow-x-auto` container around each fixed-track list (`EntityRow.tsx:22`, `QueryRow.tsx:26`), with `min-w-0` on every ancestor up to `main`;
+  - on `/graph`, reserve the `lg:w-80` detail column only at `lg` and wider; below that the panel stays in normal flow;
   - the queries empty state (`queries/page.tsx:19`): an `EmptyState` linking to `/ingestion#run-now` and `/help#connect` instead of `make ingest-git`.
 
   Verify with the gates in 7.1 and 7.3
-- [ ] 5.6 Checkpoint: run the full `make hydration-stress` (7 × 30) against the production image now that the frame and segment `loading.tsx` files exist. If a segment reproduces a stuck navigation, replace its `loading.tsx` with the in-page `Suspense` fallback (design D7: same header and skeleton), rerun, and record it in design.md's Risks. Verify that it exits 0, and attach the JSON summary to the pull request
+- [ ] 5.6 Checkpoint: add `/help` to `scripts/hydration-stress.cjs`'s route list (line 120), and start half its browsers with the `opencg_sidebar=collapsed` cookie. Then run the full `make hydration-stress` (7 × 30) against the production image now that the frame and segment `loading.tsx` files exist. If a segment reproduces a stuck navigation, replace its `loading.tsx` with the in-page `Suspense` fallback (design D7: same header and skeleton), rerun, and record it in design.md's Risks. Verify that it exits 0, and attach the JSON summary to the pull request
 
 ## 6. Overview page
 
 - [ ] 6.1 Add `src/lib/overview-reads.ts`:
   - `cache()`-wrapped helpers that return `{ ok: true, data } | { ok: false, service, status }`, mapping non-OK statuses and refused connections to `ok: false`;
-  - reads still go through `pageRead()`, and any `catch` calls `unstable_rethrow(error)` first.
+  - reads go through `pageRead()`, following `runGit`'s pattern (`src/lib/api.ts:188-197`). Inside the callback they catch only refused connections, timeouts and parse failures, and map non-OK statuses other than 401 and 403 to `ok: false`. They rethrow `PipelineAuthError` and every other error, so `pageRead()` and the error boundary see them.
 
   Split the overview into per-card async server components, each in its own `Suspense` boundary with a skeleton that reserves its final height. Recent queries (5 rows) and recent runs (3 rows) use fixed single-line, truncated rows at every width. Verify with vitest that:
   - a 502 or a refused connection renders only that card's `ErrorState`;
   - a 401 throws the sign-in redirect and a 403 throws `forbidden()`;
+  - a 401 on a session under 30 s old, and a 401 in `none` mode, each reach the boundary as `pageRead()`'s plain `Error`, not a card error;
   - two cards sharing an endpoint make one request.
 - [ ] 6.2 Apply the honest labels and card links (design D8), and add the Recent queries (5) and Recent ingestion runs (3) panels from the shared reads, with a reserved `min-height`. Format timestamps in server components only. Verify with an e2e overview spec: the cards link to their pages, the panels list current-run rows, and there's no hydration warning under `Pacific/Auckland`
-- [ ] 6.3 Add `GettingStarted`, with two server-tracked steps (entities > 0; an audit row exists) and an untracked "try a vector search" link. It renders in the activity chart and recent-queries slot at the same fixed height, inside that slot's `Suspense` boundary, and is absent once both steps are done. Links go to `/ingestion#run-now`, `/help#connect` and `/vectors`, with no `make` text. Add stories (0 and 1 of 2 done, and the slot once complete) and vitest for the completion and visibility rules. Assert in the overview e2e that the seeded stack shows no checklist. Verify by hand on an empty stack started as a separate compose project, never the shared stack: count the clicks from the overview to the first vector result (four or fewer), and note it in the pull request
+- [ ] 6.3 Add `GettingStarted`, shown while there are no audit rows, with two steps (entities > 0, tracked by a fixed-size nested `Suspense` tick that reads "Couldn't check" if `/entities` fails; an audit row exists) and an untracked "try a vector search" link. It renders in the activity slot (row 2, left, 280 px), in a `Suspense` boundary that waits only on `/audit/recent`. Recent queries shows its own empty state. Links go to `/ingestion#run-now`, `/help#connect` and `/vectors`, with no `make` text. Add stories (0 and 1 of 2 done, the entity read failed) and vitest for the visibility rules and for the slot rendering while `/entities` is pending or failed. Assert in the overview e2e that the seeded stack shows no checklist. Verify by hand on an empty stack started as a separate compose project, never the shared stack: count the clicks from the overview to the first vector result (four or fewer), and note it in the pull request
 
 ## 7. Cross-route quality gates (integration)
 
@@ -160,7 +168,7 @@
   - The exceptions file may hold entries only for page bodies on routes owned by `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors`, each with a reason in the pull request.
 
   Verify with `make e2e` in `oidc` and `none` modes
-- [ ] 7.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. It fails at 0.1 or more, prints every score, and flags each one at 0.01 or more. Include an entity whose title wraps to three lines at 360 px. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, and list any flagged routes with their causes in the pull request
+- [ ] 7.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. It fails at 0.1 or more, prints every score, and flags each one at 0.01 or more. Include an entity whose title wraps to three lines at 360 px: `beforeAll` sets one current-run chunk's title to 200 characters with the `sql()` helper (`e2e/fixture-cli.ts:20`), and `afterAll` restores it. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, and list any flagged routes with their causes in the pull request
 - [ ] 7.3 In the same spec at 360 × 740: no horizontal page scroll on any route, and the drawer opens, navigates and closes. Verify with `make e2e`
 - [ ] 7.4 Add a reduced-motion e2e, verified with `make e2e`. With `reducedMotion: "reduce"`:
   - the motion tokens are `0ms`;

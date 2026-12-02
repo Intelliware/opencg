@@ -93,7 +93,8 @@ None.
 
 - `admin-ui`:
   - modifies the "Design system and styling conventions", "Dark and light themes with a persistent toggle", "App shell with sidebar navigation" and "Overview dashboard at /" requirements;
-  - modifies "Sign-out and signed-in user display" and "Unauthenticated-mode banner". Both come from the in-flight `add-identity-and-opa`, so this change is archived after it (OpenSpec refuses the archive otherwise);
+  - modifies "Existing pages and components restyled without behavioural change", narrowing it to the endpoints and URL parameters that stay fixed, and naming the tests this slice may change;
+  - modifies "Sign-out and signed-in user display" and "Unauthenticated-mode banner", from the in-flight `add-identity-and-opa`, and "End-to-end browser test suite" (adding `/help`), as `upgrade-admin-ui-next-16` left it. So this change is archived after both (OpenSpec refuses the archive otherwise), and the roadmap item depends on them;
   - adds:
     - design tokens and contrast;
     - the command palette and keyboard shortcuts;
@@ -114,7 +115,7 @@ None.
   - **Vendored primitives:** `src/components/ui/` gets motion and target-size fixes (sheet, dialog, dropdown menu, skeleton).
   - **New shared components in `src/components/`, each with stories:** `AppShell` (the client shell that owns the collapsed state and content offset), `Sidebar` (rebuilt), `UserMenu` (with `UserBadge` as its trigger), `ThemeMenu`, `CommandPalette`, `ShortcutsDialog`, `Kbd`, `PageHeader`, `EmptyState`, `ErrorState`, `PageSkeleton`, `ModeBanner` (replacing `UnauthenticatedBanner`), `GettingStarted` and `ServiceStatus`.
   - **Restyled to tokens,** with the small fixes above and no behaviour change: the existing components, including `AuditRecordView` and `EntityDetail` (heading levels).
-  - **New `/help` route.** The vectors page reads a `q` parameter, and `/ingestion#run-now` focuses the repository field.
+  - **New `/help` route.** The vectors page reads a `q` parameter and runs that first search on the server. "Start a git ingestion run" focuses the repository field, whether you come from another page or are already on `/ingestion`.
   - **Configuration:**
     - `infra/compose/docker-compose.yml` passes the admin UI the MCP server's own defaulted `OPENCG__MCP__PUBLIC_URL`;
     - `infra/compose/docker-compose.e2e.yml` sets `OPENCG__ADMIN_UI__TEST_ROUTES=1`, which switches on a test-only `/e2e-fault` route. Outside that overlay, and in production, it answers 404.
@@ -123,7 +124,8 @@ None.
   - **New e2e specs:** the shell, the palette, shortcuts, accessibility (axe), layout shift, a phone viewport and `/help`.
   - **Updated:**
     - `navigation.spec.ts` uses the theme menu;
-    - `auth.spec.ts` and `Sidebar.test.tsx` open the user menu before checking for Sign out, in both modes;
+    - `auth.spec.ts` and `Sidebar.test.tsx` open the user menu before checking for Sign out, in both modes. `auth.spec.ts` and `global-setup.ts` find the user by the menu button's "Signed in as <principal>" label, which moves there from `UserBadge`'s `div` (`UserBadge.test.tsx` follows);
+    - `scripts/hydration-stress.cjs` adds `/help` and runs half its browsers with the sidebar collapsed;
     - `navigation.spec.ts`, `queries.spec.ts` and `EntityDetail.test.tsx` expect the detail pages' new heading levels.
   - **vitest:** the shortcut, palette, token, overview-read and lint-rule logic.
   - **Storybook:** a11y on every story.

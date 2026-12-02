@@ -212,7 +212,7 @@ Each item has:
 - **Status:** proposed
 - **Size:** M
 - **Capabilities:** admin-ui
-- **Depends on:** none
+- **Depends on:** add-identity-and-opa, upgrade-admin-ui-next-16
 - **Source:** owner request (2026-12-02): "make sure the UI for the admin is modern, sleek, and intuitive to use"; Linear as the look-and-feel reference
 - **Owner:** `emphilip`
 

@@ -57,7 +57,7 @@ The admin UI SHALL provide a command palette, opened from every page with `⌘K`
 #### Scenario: Opening is instant and offline
 
 - **WHEN** the palette is opened and a query is typed
-- **THEN** no request leaves the browser for the palette's commands
+- **THEN** no request of any kind leaves the browser, including document, script and prefetch requests for the pages its commands lead to
 
 #### Scenario: The shortcut works inside a text field
 
@@ -78,7 +78,12 @@ The palette SHALL offer, from one command registry: go to each of the six pages 
 
 - **WHEN** a user types `fee schedule` in the palette and runs "Search vectors for “fee schedule”"
 - **THEN** the browser opens `/vectors?q=fee%20schedule` and the vector search runs for that text without another click
-- **AND** exactly one vector search request is sent, also under React's development double rendering
+- **AND** the results are part of the page's first render, so nothing moves after it loads
+
+#### Scenario: A second hand-off while on the vector page
+
+- **WHEN** a user on `/vectors?q=fee%20schedule` runs "Search vectors for “card limits”" from the palette
+- **THEN** the page shows the results for `card limits`, not the previous query's
 
 #### Scenario: Find a concept by name
 
@@ -87,8 +92,8 @@ The palette SHALL offer, from one command registry: go to each of the six pages 
 
 #### Scenario: Start an ingestion run
 
-- **WHEN** a user runs "Start a git ingestion run"
-- **THEN** the browser opens `/ingestion` with the repository URL field of the Run-now form focused
+- **WHEN** a user runs "Start a git ingestion run" from another page, or while already on `/ingestion`
+- **THEN** `/ingestion` shows with the repository URL field of the Run-now form focused, and focus is not returned to the control that opened the palette
 
 #### Scenario: Mode-specific commands
 
@@ -302,7 +307,7 @@ The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, t
 
 - **WHEN** the e2e suite opens `/e2e-fault` on a stack started with the e2e overlay
 - **THEN** the error state renders inside the shell and axe reports no `serious` or `critical` violation
-- **AND** on any stack without `OPENCG__ADMIN_UI__TEST_ROUTES=1`, or with `OPENCG__ENVIRONMENT=production`, `/e2e-fault` answers with the not-found page
+- **AND** `/e2e-fault` answers with the not-found page unless `OPENCG__ADMIN_UI__TEST_ROUTES` is `1` and `OPENCG__ENVIRONMENT` is `dev` or `test`, so an unset environment, `staging` and `production` all answer 404
 
 #### Scenario: Exceptions only shrink
 
@@ -330,8 +335,8 @@ The admin UI SHALL serve `/help`, which works without internet access and shows 
 
 #### Scenario: MCP connection details
 
-- **WHEN** `OPENCG__MCP__PUBLIC_URL` is `http://localhost:8181` and a user opens `/help#connect`
-- **THEN** the page shows that URL with a copy control and steps for Claude Code, Claude Desktop and Cursor
+- **WHEN** `OPENCG__MCP__PUBLIC_URL` is `http://localhost:8181` or `http://localhost:8181/` and a user opens `/help#connect`
+- **THEN** the page shows `http://localhost:8181/mcp`, the Streamable HTTP endpoint, with a copy control and steps for Claude Code, Claude Desktop and Cursor
 - **AND** when the setting is unset, the page says where to find the URL instead
 
 #### Scenario: Guidance links stay inside the app
@@ -463,13 +468,18 @@ The admin UI home page SHALL be an overview dashboard composed only from existin
 
 - **WHEN** the catalogue has no entities and no audit rows
 - **THEN** the overview shows a two-step getting-started checklist: "Ingest a repository" (linking to the Run-now form) and "Connect an AI tool and ask it a question" (linking to `/help#connect`), plus an untracked suggestion to try a vector search, and no `make` command in its text
-- **AND** the first step shows as done once an entity exists, and the second once an audit row exists
-- **AND** the checklist takes the place of the activity chart and recent-queries panel, in the same space, so it moves nothing above or below it
+- **AND** the first step shows as done once an entity exists
+- **AND** the checklist occupies the activity chart's card, at the same size and place, so it moves nothing above or below it
 
-#### Scenario: Checklist leaves once both steps are done
+#### Scenario: Checklist leaves once an AI tool has asked a question
 
-- **WHEN** the catalogue has at least one entity and at least one audit row, as on the seeded e2e stack
-- **THEN** the overview shows no getting-started checklist, and the activity chart and recent-queries panel are in its place
+- **WHEN** at least one audit row exists, as on the seeded e2e stack
+- **THEN** the overview shows no getting-started checklist, and the activity chart is in its place
+
+#### Scenario: A failed entity read doesn't hold up the query panels
+
+- **WHEN** the `/entities` read fails or is slow and `/audit/recent` succeeds
+- **THEN** the activity slot, the Queries card and recent queries render their data, and only the Entities card, top sources and the checklist's first-step tick show a loading or error state
 
 #### Scenario: First search without a terminal
 
@@ -514,3 +524,76 @@ In `none` mode, every page SHALL show a persistent banner stating that the UI is
 - **WHEN** a user in `none` mode opens any route and activates "Why?"
 - **THEN** the banner shows the full explanation naming `OPENCG__AUTH__MODE=oidc`, with a link to `/help` and no path into the repository's `docs/`
 - **AND** before that it occupies a single line at desktop width
+
+### Requirement: Existing pages and components restyled without behavioural change
+
+All existing routes (`/`, `/queries`, `/queries/[id]`, `/entities`, `/entities/[id]`, `/ingestion`, `/vectors`, `/graph`) and all existing authored components SHALL be restyled with Tailwind + kit primitives. Data fetching, proxy routes, filters, pagination and write actions MUST keep their endpoints and behaviour. URL parameters keep their meaning; this change adds only `q` on `/vectors`. Tests MAY change only where the page frame changes markup: headings, the user menu, the theme menu, and class or label assertions.
+
+#### Scenario: Graph review workflow unchanged
+
+- **WHEN** an operator promotes a candidate edge from the restyled `/graph` review queue
+- **THEN** the UI posts `/graph/edges/{id}/promote` with a reason, removes the row on success, and shows a confirmation toast, exactly as specified in `add-knowledge-graph`
+
+#### Scenario: Entity filters unchanged
+
+- **WHEN** an operator applies source and classification filters on the restyled `/entities` page
+- **THEN** the same query parameters are sent to the same proxy route as before this change
+
+#### Scenario: Only frame-related tests change
+
+- **WHEN** the pull request for this change is reviewed
+- **THEN** changed test assertions are limited to `navigation.spec.ts`, `auth.spec.ts`, `global-setup.ts`, `queries.spec.ts`, `Sidebar.test.tsx`, `UserBadge.test.tsx`, `UnauthenticatedBanner.test.tsx` (replaced by `ModeBanner`'s), `EntityDetail.test.tsx` and `AuditRecordView.test.tsx`, plus new test files
+
+### Requirement: End-to-end browser test suite
+
+The admin UI SHALL have a Playwright end-to-end suite under `services/admin-ui/e2e/` that drives every route in a real browser against the running compose stack. The suite MUST seed its own data from the committed smoke fixture with a unique run identifier, and every assertion and mutation MUST target only entities, candidate relationships and vocabulary entries created by the current run. The suite MUST be runnable with `make e2e` and MUST NOT call an external chat provider.
+
+#### Scenario: Every route renders against live services
+
+- **WHEN** `make e2e` runs against a healthy stack
+- **THEN** `/`, `/queries`, `/queries/[id]`, `/vectors`, `/entities`, `/entities/[id]`, `/ingestion`, `/graph` and `/help` each load without an error boundary, an uncaught console error or a failed same-origin request
+- **AND** sidebar navigation reaches each of the six pages, and the user menu reaches `/help`
+
+#### Scenario: Hydration errors are never tolerated
+
+- **WHEN** any route logs a React hydration error (including minified error #418) during the suite
+- **THEN** the test fails on that load
+- **AND** the suite does not reload, retry or annotate its way past the error
+
+#### Scenario: Vector search finds seeded content
+
+- **WHEN** the test searches `/vectors` for the fixture's unique retrieval phrase
+- **THEN** a result from the current run's `source_uri` prefix appears with a score and snippet
+
+#### Scenario: Retrieval appears in the query log
+
+- **WHEN** the test issues a retrieval through the pipeline and then opens `/queries`
+- **THEN** a row with the test's correlation ID is listed
+- **AND** its detail page shows token counts and fragments
+
+#### Scenario: Entity browse, detail and tombstone
+
+- **WHEN** the test filters `/entities` to the current run, opens a chunk and confirms the tombstone action
+- **THEN** the detail page shows the entity as tombstoned
+- **AND** a subsequent vector search no longer returns that chunk
+
+#### Scenario: Ingestion run from the UI
+
+- **WHEN** the test submits the "Run now" form on `/ingestion` with the run's local fixture repository
+- **THEN** a new run appears in the run list and reaches a terminal success state within the suite timeout
+
+#### Scenario: Graph review flows
+
+- **WHEN** the test searches a fixture concept on `/graph`, opens its detail, promotes one current-run candidate relationship, rejects another and adds a vocabulary entry
+- **THEN** each change is reflected in the UI after reload
+- **AND** no candidate or vocabulary entry outside the current run is modified
+
+#### Scenario: Theme toggle persists
+
+- **WHEN** the test chooses a theme in the user menu and reloads
+- **THEN** the selected theme is still applied
+
+#### Scenario: Failures leave evidence
+
+- **WHEN** an e2e test fails in CI
+- **THEN** the Playwright HTML report, trace and screenshot are uploaded as build artifacts

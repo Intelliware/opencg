@@ -113,7 +113,7 @@ Each consumer reads the tokens its own way:
 - **Tremor:** its `tremor.*` and `dark-tremor.*` keys point at the same variables.
   - For a colour that isn't one of Tailwind's base palette names, Tremor 3.18.7 (`getColorClassNames` in `dist/lib/utils.js`) emits shade-less classes such as `fill-chart-1`. So Tailwind gets flat colours `chart-1` to `chart-5`, each `hsl(var(--chart-N) / <alpha-value>)`.
   - Charts pass `colors={["chart-1"]}`, in `src/app/page.tsx`, `StatCard.tsx` and `BreakdownCard.stories.tsx`.
-  - The `safelist` shrinks to `(bg|text|border|ring|stroke|fill)-chart-[1-5]`, with the hover and `ui-selected` variants Tremor uses.
+  - The `safelist` shrinks to `(bg|text|border|ring|stroke|fill)-chart-[1-5]`, with the `hover:` and `data-[selected]:` variants Tremor 3.18.7's `getColorClassNames` emits (not `ui-selected:`).
 - **The graph canvas:** reads tokens with `getComputedStyle` when the theme changes.
 
 An ESLint rule (`no-restricted-syntax`) checks every string `Literal` and `TemplateElement` in authored `.ts` and `.tsx`, not just `className`. About half of today's raw colours sit in helper return strings (`EntityRow.tsx` `freshnessClass`, `ConceptDetail.tsx`), status objects (`IngestionRunRow.tsx`) and canvas constants (`GraphExplorer.tsx` `COLORS`).
@@ -202,12 +202,15 @@ AFTER (360 px)
 - **`AppShell`, a client component.** `layout.tsx` is a server component, and today it hard-codes `md:ml-56` on `<main>`, so a client-side collapse couldn't move the content.
   - `layout.tsx` reads the session, the auth mode and the cookie, and passes `initialCollapsed`, `user` and `open` (`none` mode) to `AppShell`.
   - `AppShell` owns the collapsed state. It sets the content offset from it: 224 px expanded, 52 px collapsed, 0 below 768 px.
-  - It renders the sidebar, the phone top bar and drawer, `ModeBanner`, `<main id="main" tabIndex={-1}>` (the skip link's focus target), the shortcut handler, the palette, the shortcuts dialog and the hidden `#signout-form`.
+  - It renders the sidebar, the phone top bar and drawer, `ModeBanner`, `<main id="main" tabIndex={-1}>` (the skip link's focus target) and the hidden `#signout-form`.
+  - From phase 4 it also mounts the shortcut handler, the palette and the shortcuts dialog. Phase 3 lands the shell without them, so its tests don't depend on components that don't exist yet.
   - `AppShell.stories.tsx` covers expanded, collapsed, phone, `none` and `oidc`.
-- **User menu** (Radix dropdown; it replaces the footer row's loose buttons, and `UserBadge` becomes the trigger's content, keeping its component, stories and test):
-  - **The trigger** shows the avatar, the principal and their roles.
-    - In `oidc` mode its accessible name stays "Signed in as <principal>", which `e2e/auth.spec.ts` (lines 39, 84 and 103) and `Sidebar.test.tsx` find it by.
-    - In `none` mode it reads "Local mode, not signed in".
+- **User menu** (Radix dropdown; it replaces the footer row's loose buttons). `UserBadge` becomes the trigger's visible content:
+  - **The accessible name moves to the trigger.** Today `UserBadge.tsx:14` puts `aria-label="Signed in as <principal>"` on a role-less `div`. That's an axe `aria-prohibited-attr` violation (serious, WCAG A) on every page, and inside a button it wouldn't name the button.
+    - So the `aria-label` moves to the `<button>` trigger: "Signed in as <principal>" in `oidc` mode, or "Local mode, not signed in".
+    - `UserBadge` loses its `aria-label` and becomes presentational (avatar, name and roles), with `UserBadge.test.tsx:9` updated to find the text.
+    - `getByLabel("Signed in as …")` in `e2e/auth.spec.ts` (lines 39, 84 and 103) and `e2e/global-setup.ts:44` then match exactly one element, the button.
+  - **In the 52 px rail,** `UserBadge` has a `compact` mode: the avatar only, with the name and roles in the trigger's tooltip. The trigger keeps its `aria-label`.
   - **Items:** a theme radio group (Light, Dark, System), "Keyboard shortcuts ?", "Help and status", and Sign out in `oidc` mode only.
   - **Sign out stays a form post.** `POST /api/auth/signout` answers with a cross-origin 303 to the identity provider's end-session endpoint (`src/app/api/auth/signout/route.ts:29`). A `fetch()` can't follow that (CORS), and a `<button>` nested inside a menu item is a nested-interactive axe violation.
     - So the shell renders one hidden `<form id="signout-form" method="post" action="/api/auth/signout">`.
@@ -216,7 +219,9 @@ AFTER (360 px)
   - **Tests change with it:**
     - `auth.spec.ts:57` opens the user menu, then clicks the "Sign out" menu item;
     - `auth.spec.ts:134` (`none` mode) opens the menu and asserts that it has no Sign out, so the check no longer passes vacuously;
-    - `Sidebar.test.tsx` opens the menu and asserts the item and the form's `action`.
+    - `auth.spec.ts:39,84,103` and `global-setup.ts:44` keep their `getByLabel` calls, which now resolve to the trigger;
+    - `Sidebar.test.tsx` opens the menu and asserts the item and the form's `action`;
+    - `UserBadge.test.tsx` asserts the visible text, not a label.
 - **Below 768 px:** a 48 px top bar (menu button, mark, palette button) and the sidebar as a Radix sheet drawer, as today.
 - **Content:** a 1280 px maximum width with 24 px gutters (16 px below 768 px). Wide tables scroll inside their own container, never the page.
 - **Skip link:** "Skip to content" is the first focusable element and moves focus to `<main id="main" tabIndex={-1}>`.
@@ -237,19 +242,44 @@ Commands in this slice:
 |---|---|
 | Navigation | Go to Overview, Graph, Vectors, Entities, Queries, Ingestion (with their `G` shortcuts); Help and status `G H` |
 | With the typed text | Search vectors for "…" → `/vectors?q=…` (the vector page runs it); Find concept "…" → `/graph?tab=concepts&search=…` (the Concepts tab already takes `search`) |
-| Actions | Start a git ingestion run → `/ingestion#run-now`, focusing the repository field; Switch to light, dark or system theme; Collapse or expand sidebar `[`; Keyboard shortcuts `?`; Sign out (`oidc` only, submits the sign-out form) |
+| Actions | Start a git ingestion run → `/ingestion#run-now`, focusing the repository field (see below); Switch to light, dark or system theme; Collapse or expand sidebar `[`; Keyboard shortcuts `?` (opens the shortcuts dialog); Sign out (`oidc` only, submits the sign-out form) |
 
 "Primary action" has a fixed meaning: an entry in the registry that a page or the shell declares. The follow-up slices add their pages' actions, such as "Tombstone this entity" and "Promote candidate", to the same file. A unit test asserts that every navigation item and every declared page action is in the registry, and e2e runs each navigation command from the keyboard.
 
 Its commands are static, which keeps it instant and safe in both auth modes.
 
+**Focus after a command.** The palette is a Radix `Dialog`, whose `onCloseAutoFocus` returns focus to the opener. That's right for `Esc` and outside clicks, but wrong after a command that moves focus on purpose.
+- When the palette closes because a command ran, `onCloseAutoFocus` calls `event.preventDefault()`, so focus goes where the command put it: the shortcuts dialog, the repository field, or the new page's `main`.
+- `Esc` and outside clicks keep the default restore.
+
+**Navigation without prefetch.** Palette items aren't `next/link` `Link`s. A `Link` in the open dialog would be prefetched as soon as it renders, which is a network request. Items navigate with `router.push()` in `onSelect`, so opening and filtering the palette loads nothing.
+
+**"Start a git ingestion run" focuses the field in both cases.**
+- `RunNowPanel`'s input gets `id="run-now-repo-url"`, and its section has `id="run-now"`.
+- **From another page,** the command runs `router.push("/ingestion#run-now")`. An App Router transition doesn't reliably focus a hash target, so `RunNowPanel` focuses its input in a mount effect when `location.hash === "#run-now"`.
+- **Already on `/ingestion`,** a push to the same path doesn't remount the panel or fire `hashchange`, so the command focuses `#run-now-repo-url` directly and replaces the hash.
+- `e2e/keyboard.spec.ts` covers both, plus the shortcuts-dialog focus.
+
 **Scope of "every primary action".** In this slice the registry holds the shell's and the overview's actions and the hand-offs listed above. Page actions such as tombstone, promote and merge are added by `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors`, each with its own spec delta.
 
-**The vector hand-off doesn't search twice.**
-- `vectors/page.tsx` reads `q` from `searchParams` and passes `initialQuery` to `VectorExplorer`.
-- `VectorExplorer` starts the first search from a ref-guarded effect: a `useRef` flag set before the request, plus an `AbortController` cancelled in the cleanup. React's development double-invoke (`reactStrictMode: true` in `next.config.mjs:3`) then sends one `POST`, not two.
-- State is set only in the request's continuation, which satisfies `react-hooks/set-state-in-effect`.
-- A vitest checks that exactly one request goes out under `StrictMode`.
+**The vector hand-off runs its first search on the server.** The reviewers offered two ways to fix the first design's client effect. Under `reactStrictMode: true` (`next.config.mjs:3`), its ref latch plus an aborting cleanup sent no search at all, and it ignored a second hand-off while already on `/vectors`. One reviewer suggested a keyed client effect; the other, a server search. We search on the server.
+- **How it works:**
+  - `vectors/page.tsx` reads `q`. When it's present, it runs the search through `vectorSearch` (`src/lib/api.ts:154`) inside `pageRead()`.
+  - A 403 is caught inside the read's callback and returned as `initialDenied`, so it shows the inline `PermissionDenied`, not the forbidden page. A 401 is left to `pageRead()`, which sends the user to sign in.
+  - Other failures become `initialError`.
+  - The page renders `<VectorExplorer key={q ?? ""} initialQuery={q} initialResult={…} initialError={…} initialDenied={…} />`.
+- **Why the server:**
+  - There's no client effect, so StrictMode's double mount, abort races and `react-hooks/set-state-in-effect` don't apply.
+  - The results are in the first render, so nothing shifts after mount. A client search would insert the results below a rendered page.
+  - The route's `loading.tsx` skeleton covers the wait.
+  - A second hand-off from the palette while on `/vectors` is a navigation to a new `q`. It re-renders the server page, and the new `key` remounts `VectorExplorer` with the new results.
+  - A keyed client effect would fix the double request, but not the post-mount shift.
+- **Later searches typed on the page** stay client-side through `/api/proxy/search/vector`, as today.
+- **Tests:**
+  - vitest renders the page with `q`, and checks one `vectorSearch` call and the results in the server output;
+  - e2e runs two palette searches in a row from `/vectors` and checks that each shows its own results.
+
+The open palette:
 
 ```text
 ┌─────────────────────────────────────────────────────┐
@@ -281,7 +311,7 @@ Its commands are static, which keeps it instant and safe in both auth modes.
 | `Esc` | Close the open dialog, palette or drawer |
 
 - **Single-key shortcuts** (everything except `⌘K` and `Esc`) never fire while focus is in an `input`, `textarea`, `select` or `contenteditable` element, or during IME composition.
-- **They can be turned off** in the shortcuts dialog (stored in `localStorage`), to meet WCAG 2.1.4 (Character Key Shortcuts) for speech-input and screen-reader users.
+- **They can be turned off** in the shortcuts dialog (stored in `localStorage`), to meet WCAG 2.1.4 (Character Key Shortcuts) for speech-input and screen-reader users. The setting is read only after mount, inside the effect that attaches the `keydown` listener and in the dialog's toggle (`useSyncExternalStore` with a server snapshot of "on"). Nothing about it is rendered on the server, so a reload can't mismatch on hydration. A vitest covers turning it off, reloading, and the listener ignoring single keys.
 - **One source:** the `?` dialog, the `/help` page, the tooltips and the palette hints all render from the map.
 - **Docs:** the full table goes in a new `docs/ADMIN_UI.md`, which a vitest checks against the map. The README's Admin UI section gets one sentence (press `⌘K` / `Ctrl+K`, or `?` for every shortcut) and a link. That keeps the README clear of `check-docs`' 12-row table limit when later slices add shortcuts, and it follows `docs/STYLE.md` (reference material in `docs/`).
 - **No hydration mismatch from the OS.** The modifier label (`⌘` or `Ctrl`) depends on the client's platform, so it can't be rendered differently on the server and the client.
@@ -304,6 +334,8 @@ Its commands are static, which keeps it instant and safe in both auth modes.
       - `AuditRecordView` has no `h3`s: its section labels are `div`s (`AuditRecordView.tsx:78`, `:83`, `:88` and `:96`: Query, Token usage, Estimated cost by provider, Candidates). These become `h2`s with the same text and style.
       - Each detail page then has one `h1` and `h2` sections, with no skipped level.
     - A `showTitle` prop, defaulting to `true`, keeps the stories and `EntityDetail.test.tsx` rendering the title when the component is used alone.
+    - **No extra `section` around the page.** `e2e/entities.spec.ts:39` finds the Lineage block as `locator("section").filter({ has: heading "Lineage" })`, so the detail pages wrap `PageHeader` and the body in a fragment, not a `section`. That keeps the locator to one match, the Lineage section itself.
+    - **One read per view.** `generateMetadata` and the page both need the record, so `getEntity` and `getAudit` in `src/lib/api.ts` are wrapped in React's `cache()`. Each view then makes one pipeline read and writes one access-audit row.
     - `navigation.spec.ts`'s entity detail check moves from "first `h2`" to "the `h1`".
 - **A `loading.tsx` in each route segment** (`graph/`, `vectors/`, `entities/`, `entities/[id]/`, `queries/`, `queries/[id]/`, `ingestion/`, `help/`).
   - **List pages** render the real `PageHeader` (their titles are static) and a `PageSkeleton` shaped like the body: a table with N rows, a canvas.
@@ -313,7 +345,9 @@ Its commands are static, which keeps it instant and safe in both auth modes.
   - **Fallback for a hanging segment:** if a segment reproduces a stuck navigation, it replaces its `loading.tsx` with an in-page `<Suspense>` boundary. The page renders the same header and wraps its data-dependent body in `Suspense`, with the same skeleton as the fallback. The loading requirement and its immediate-feedback scenario still hold, because the header and skeleton stream first. Only the route-level boundary goes.
   - Skeleton blocks have the final element's height, so swapping in content doesn't move anything. That's what keeps layout shift under the 0.01 target.
   - Shimmer is off under reduced motion.
-- **`error.tsx`** (root and per segment): an `ErrorState` with "Couldn't load this page", Retry, "Check service status" and a reference ID.
+- **One root `src/app/error.tsx`:** an `ErrorState` with "Couldn't load this page", Retry, "Check service status" and a reference ID.
+  - No route has its own `layout.tsx`, so per-segment `error.tsx` files would add nothing: the root boundary already renders inside the shell.
+  - `ErrorState` has two variants. **`page`** (the boundary, the not-found page) renders an `h1`, because it replaces the page. **`card`** (an overview card) renders an `h3` under the page's own `h1` "Overview", so a page never has two `h1`s.
   - **Retry has to re-fetch.** A bare `reset()` only re-renders the client boundary with the cached failed server payload, so it doesn't recover from a Server Component error. Retry runs `startTransition(() => { router.refresh(); reset(); })`.
   - **Service status** links to `/help`, not to `docs/`, because the admin UI image ships no `docs/` (see `services/admin-ui/Dockerfile`), and GitHub links break in air-gapped deployments.
   - **The reference ID** is `error.digest`, which matches the server log line.
@@ -328,38 +362,58 @@ Its commands are static, which keeps it instant and safe in both auth modes.
 ### D8. The overview page
 
 ```text
-EMPTY STACK (no entities, no audits)
-┌ Overview ───────────────────────────────────────────────────────────┐
-│ What's in your catalogue and how it's being used.                   │
-│ ┌ Get started ────────────────────────────────────────────── 0 of 2 ┐ │
-│ │ ○ Ingest a repository        Add a git repository on Ingestion  › │ │
-│ │ ○ Connect an AI tool         Point Claude Code, Claude Desktop  › │ │
-│ │                              or Cursor at openCG and ask it a     │ │
-│ │                              question                             │ │
-│ │   Meanwhile: try a vector search                                › │ │
-│ └───────────────────────────────────────────────────────────────────┘ │
-│ ┌Entities┐┌Queries┐┌Candidates┐┌Connectors┐   (zeros, still linked)   │
-└─────────────────────────────────────────────────────────────────────┘
+EMPTY STACK (no audit rows yet)                         1440 px; at 360 px every card stacks, same heights
+┌ Overview ─────────────────────────────────────────────────────────────┐
+│ What's in your catalogue and how it's being used.                     │
+│ ┌Entities ─┐┌Queries ──┐┌Candidates┐┌Connectors┐   row 1: 96 px          │
+│ │ 0      › ││ 0      › ││ 0      › ││ 1 of 4 › │                        │
+│ └──────────┘└──────────┘└──────────┘└──────────┘                        │
+│ ┌ Get started ──────────── 0 of 2 ┐┌ Top sources ───────────┐ row 2:    │
+│ │ ○ Ingest a repository         › ││ Nothing ingested yet.  │ 280 px    │
+│ │ ○ Connect an AI tool and ask  › ││ Ingest a repository ›  │           │
+│ │   it a question                 ││                        │           │
+│ │ Meanwhile: try a vector search› ││                        │           │
+│ └─────────────────────────────────┘└────────────────────────┘           │
+│ ┌ Recent queries ─────────────────┐┌ Recent runs ───────────┐ row 3:    │
+│ │ No queries yet. Connect an AI   ││ No runs yet.           │ 5 / 3     │
+│ │ tool ›                          ││                        │ rows high │
+│ └─────────────────────────────────┘└────────────────────────┘           │
+└───────────────────────────────────────────────────────────────────────┘
+SEEDED: the "Get started" card is the "Query activity" chart, same size, same place.
 ```
 
+- **Grid:** three rows inside the page's `main`.
+  - Row 1 is the four stat cards, 96 px high.
+  - Row 2 is two 280 px cards: the **activity slot** (the query-activity chart, or the checklist) on the left, top sources on the right.
+  - Row 3 is recent queries (5 single-line rows) and recent runs (3 single-line rows). Each card's height is fixed by its row count, in its skeleton and loaded states alike.
+  - At 360 px the cards stack in that order, at the same heights. Every card is a fixed-size box whether it's loading, loaded, empty or failed, so no card resolving can move another.
 - **Cards:** each card is its own async server component inside a `Suspense` boundary with its own skeleton. A failed read renders that card's `ErrorState` ("Couldn't reach ingestion"), and the other cards render normally. That's today's "degrades gracefully" behaviour, applied to every card.
 - **Reads that report failure.** Today every list read in `src/lib/api.ts` turns a non-OK answer into `[]` or `{ items: [], total: 0 }`: `listRecentAudits`, `listEntities`, `listConnectors`, `listRecentRuns` and `listGraphEdges`. So a `try/catch` around them would never see a 502 from a stopped ingestion service.
   - The overview gets its own read helpers in `src/lib/overview-reads.ts`, each returning `{ ok: true, data } | { ok: false, service, status }`. They map a non-OK status or a refused connection to `ok: false`, and the existing functions keep their behaviour for the other pages.
   - Each helper is wrapped in React's `cache()`, so the stat card, the chart and "Recent queries" share one `/audit/recent` read per request, and the entity card and top sources share one `/entities` read. There are no duplicate requests.
-  - **Auth interrupts still work.** The helpers still go through `pageRead()`, so a 401 still becomes `redirect()` to sign in and a 403 becomes `forbidden()`. Any `catch` calls `unstable_rethrow(error)` from `next/navigation` first, so those navigation errors are never swallowed into a card error.
-  - vitest covers a 502, a refused connection, a 401 (redirect thrown) and a 403 (`forbidden` thrown), and checks that two cards make one request.
+  - **Auth interrupts still work, by catching only what's ours to catch.** The helpers follow `runGit`'s pattern (`src/lib/api.ts:188-197`).
+    - Inside the callback passed to `pageRead()`, they catch a refused connection, a timeout or a JSON parse failure, and map a non-OK status (other than 401 and 403) to `{ ok: false, service, status }`.
+    - A `PipelineAuthError` (401 or 403) is rethrown from inside the callback, so `pageRead()` handles it outside any catch of ours: the sign-in redirect, `forbidden()`, and its two fail-loud errors for misconfiguration. Those are a pipeline 401 while the UI runs in `none` mode, and a fresh session's token being rejected (`src/lib/auth/interrupts.ts:17-27`).
+    - Any other error is rethrown too, so it reaches the route's error boundary instead of becoming "Couldn't reach …".
+  - vitest covers:
+    - a 502 and a refused connection (card error);
+    - a 401 (redirect thrown) and a 403 (`forbidden` thrown);
+    - a 401 on a session under 30 s old, and a 401 in `none` mode (both plain `Error`s reach the boundary);
+    - two cards that share an endpoint making one request.
 - **No shift as cards resolve.** The stat row and the chart have fixed heights.
   - Recent queries and recent runs show a fixed number of single-line rows (5 and 3), truncated with an ellipsis at every width, including 360 px. Their loaded height equals the skeleton's.
   - Top sources shows at most five single-line rows in a fixed-height box.
-- **Where the checklist goes, so it doesn't shift anything.** The checklist depends on the entity and audit reads, which also feed the stat row.
-  - It is never inserted above the stat row. It takes the place of the activity chart and the recent-queries panel: it renders in that same fixed-height slot, inside the same `Suspense` boundary, with the same skeleton.
-  - When it shows, the catalogue is empty or unused, so those two panels would have nothing to show anyway.
-  - When both steps are done, the slot renders the chart and recent queries instead, at the same height. Showing, hiding or replacing the checklist never moves the stat row above or the panels below.
-- **Honest labels:** "Entities" (the total), "Queries · last 100 audited", "Candidate relationships" and "Connectors · supported of configured". "Top sources" says "among the latest 200 entities". Each card links to its page with a filter where one exists.
-- **New panels from existing reads:** "Recent queries", the five newest rows from the same `/audit/recent` read, and "Recent ingestion runs", the three newest from `/ingestion/runs/recent`, which already exists.
-- **Getting started:** shown while there are no entities or no audit rows, and gone once both steps are done. It has two steps, both tracked from server data:
+- **Where the checklist goes, and what it waits for.**
+  - It lives only in the activity slot (row 2, left). It's never above the stat row, and it never replaces recent queries, which shows its own empty state ("No queries yet. Connect an AI tool ›") on an empty stack.
+  - The slot's `Suspense` boundary waits only for the shared `/audit/recent` read.
+    - With audit rows, it renders the chart.
+    - With none, it renders the checklist.
+    - So a slow or failed `/entities` read never holds up the slot, the stat row's Queries card or recent queries. They render while the Entities card is still a skeleton, as the loading requirement says.
+  - The checklist's first step ("Ingest a repository") shows its done or not-done tick in a fixed-size nested `Suspense` that waits on `/entities`. If that read fails, the tick reads "Couldn't check" and the rest of the checklist is unaffected.
+  - The checklist card is designed for the slot's 280 px: a heading with "0 of 2", two step rows with one line of explanation each, and the vector-search suggestion. There's no dead space to fill.
+- **Getting started:** shown while there are no audit rows (no AI tool has asked openCG anything yet), and gone from then on. It has two steps, both tracked from server data:
   1. **Ingest a repository:** done when entities > 0. Links to `/ingestion#run-now`.
-  2. **Connect an AI tool and ask it a question:** done when an audit row exists. Only `POST /retrieve`, which MCP tools call, writes audit rows. Links to `/help#connect`.
+  2. **Connect an AI tool and ask it a question:** done when an audit row exists, which also removes the checklist. Only `POST /retrieve`, which MCP tools call, writes audit rows. Links to `/help#connect`.
 
   A vector search isn't a tracked step, because `POST /search/vector` writes no audit row (`src/app/vectors/page.tsx` and `docs/OPERATIONS.md`, "Vector search"), so the step could never complete. It's offered as "Meanwhile: try a vector search". There's no `make` command and no link into `docs/` in the UI copy.
 - **First-run measure:** from an empty stack, a new user reaches a vector-search result in four clicks or fewer without opening a terminal. The e2e stack is always seeded (smoke runs first), so this is a manual walkthrough on an empty stack in a separate compose project, recorded in the pull request (task 6.3), not an automated test.
@@ -377,9 +431,9 @@ EMPTY STACK (no entities, no audits)
 
 The UI's guidance has to work where the admin UI runs. That can be an air-gapped deployment, and the image ships no `docs/`. So the error states, the getting-started checklist and the user menu link to an in-app page rather than to files. It's a server component built only from existing reads:
 
-- **Service status:** the pipeline's `/readyz` (as `getReadyz` does today), and ingestion through `/ingestion/connectors`. Each shows "Answering" or "Not answering", using the same result-returning reads as the overview.
+- **Service status:** the pipeline's `/readyz` (as `getReadyz` does today), and ingestion through `/ingestion/connectors`. Each shows "Answering" or "Not answering", using the same result-returning reads as the overview. A vitest renders `/help` with a failing ingestion read and a healthy pipeline read, and checks both labels; no compose service is stopped.
 - **Connect an AI tool** (`#connect`):
-  - The MCP server URL, with a copy button.
+  - The MCP endpoint, with a copy button. `OPENCG__MCP__PUBLIC_URL` is the server's base URL, but Streamable HTTP clients connect to `<base>/mcp` (`docs/MCP.md:10`). So `/help` strips any trailing `/` and shows and copies `<base>/mcp`, for example `http://localhost:8181/mcp`.
     - Compose passes the admin UI the same defaulted expression the MCP server uses (`docker-compose.yml:268`): `${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}`. So it's set on default and CI stacks, although `.env.example:39` leaves the variable commented out.
     - The unset case (the admin UI run outside compose) is covered by vitest.
   - Otherwise, where to find it.
@@ -427,10 +481,19 @@ It's reached from the user menu, the palette (`G H`), the error states and the c
 - **Ratcheting up.** Tightening the hard gate toward 0.01 once CI has a baseline is an open question for the owner.
 
 **A deterministic error state for axe.** The error boundary can't be produced on the shared stack from Playwright: the pipeline fetch is server to server, non-OK reads return empty values, and stopping the pipeline is off limits.
-- A test-only route, `src/app/e2e-fault/page.tsx` at `/e2e-fault`, throws during render, but only when `OPENCG__ADMIN_UI__TEST_ROUTES=1` and `OPENCG__ENVIRONMENT` isn't `production`. Otherwise it calls `notFound()`, so production images answer 404.
+- A test-only route, `src/app/e2e-fault/page.tsx` at `/e2e-fault`, throws during render only when **both** of these hold:
+  - `OPENCG__ADMIN_UI__TEST_ROUTES` is exactly `"1"`;
+  - `OPENCG__ENVIRONMENT` is in the allowlist `{"dev", "test"}`.
+
+  It reuses `src/lib/auth/config.ts`'s rule, where an unset environment means `production` (`config.ts:14,89`). Anything else (unset, `staging`, `production`) calls `notFound()`. This is openCG's fail-safe convention: dev-only features are allowed in named environments, not denied in one.
 - The flag is set only in `infra/compose/docker-compose.e2e.yml`, which `make e2e` applies to the admin UI.
-- A vitest covers both branches, and `/e2e-fault` gets an entry in `src/proxy.ts`'s tests showing it still needs a session in `oidc` mode.
+- vitest covers the throwing case (`dev` with the flag) and the 404 cases (no flag, unset environment, `staging` and `production` with the flag).
+- `proxy.test.ts` checks that `/e2e-fault` still needs a session in `oidc` mode, by matching `config.matcher` directly.
 - The e2e suite loads it to check the error state's markup, Retry and reference ID with axe in both themes.
+
+**A long-titled entity for the layout check.** The smoke fixture's titles are file paths of 36 characters or fewer, which never wrap to three lines.
+- `e2e/layout.spec.ts`'s `beforeAll` takes one current-run chunk and sets its `title` to a 200-character string with the `sql()` helper (`e2e/fixture-cli.ts:20`). `afterAll` restores the original title.
+- That keeps to the suite's rule that tests change only current-run data. The catalogue table isn't append-only, unlike the audit logs.
 - The "pipeline unreachable" scenario stays a manual check on your own stack.
 
 **How the gates apply to pages this slice doesn't redesign.** The other pages keep their bodies until the follow-up slices, so the gates are scoped honestly instead of quietly relaxed.
@@ -444,7 +507,9 @@ It's reached from the user menu, the palette (`G H`), the error states and the c
     - `AuditRecordView.tsx:64` becomes `grid-cols-1 sm:grid-cols-3`;
     - `CandidateEdgeRow.tsx:53`;
     - the graph tab bar (`graph/page.tsx:35`) scrolls horizontally;
-    - these wrap: the vocabulary form (`GraphActions.tsx:85`), `VectorExplorer.tsx:94` and `:123`, the vector page's status header (`vectors/page.tsx:12`, which becomes the page header's description), and the run form (`RunNowPanel.tsx:59`, field above button below 640 px);
+    - these wrap: the vocabulary form (`GraphActions.tsx:85`), `VectorExplorer.tsx:94` and `:123`, and the run form (`RunNowPanel.tsx:59`, field above button below 640 px);
+    - the vector page keeps its explanatory sentence ("Search the embedded catalogue…", `vectors/page.tsx:24`) as the one-line header description. Its tenant, model and dimensions move from the header (`vectors/page.tsx:12`) to a wrapping status line at the top of the body;
+    - **fixed grid tracks** such as `EntityRow.tsx:22` (`grid-cols-[1fr_80px_90px_90px_140px_50px]`) and `QueryRow.tsx:26` are wider than 360 px. Their list sits in an `overflow-x-auto` container, and every ancestor up to `main` is `min-w-0`, because a flex or grid child would otherwise grow to its content and widen the page. The phone-width check fails until the page's `scrollWidth` fits the viewport;
     - long entity titles wrap within the `h1`;
   - the queries empty state (`queries/page.tsx:19`) loses its `make ingest-git` copy: an `EmptyState` links to `/ingestion#run-now` and `/help#connect`.
 - **Phone width and layout shift** are strict on every route. With the fixes above, no route needs an exception.
@@ -487,8 +552,9 @@ flowchart LR
 
 - **[Selectors in e2e and hydration-stress break with the new markup]** → Keep heading text, link names, banner text and the "Signed in as <principal>" label exactly. The tests that do change are listed in D4 (theme menu, Sign out in the menu) and D7 (detail headings). Run the full `make hydration-stress` after phase 5 and before merging.
 - **[A segment `loading.tsx` brings back the Next 15.5 navigation hang]** (`upgrade-admin-ui-next-16`'s design: a root `loading.tsx` hung 3 of 30 `/queries/<id>` clicks) → There's no root `loading.tsx`, and the stress run happens right after the frame lands. If a segment reproduces a stuck navigation, it switches to the in-page `Suspense` fallback in D7, which keeps the loading requirement. Record the result in this design, and file it against Next.
+- **[The stress check doesn't cover the new route or the server-read cookie]** `scripts/hydration-stress.cjs:120` lists the eight current routes and never sends `opencg_sidebar`. → Task 5.6 adds `/help` to its route list and starts half the browsers with `opencg_sidebar=collapsed`, so the collapsed server render is stress-tested too.
 - **[The test-only fault route ships in the image]** → It answers 404 unless both the test flag is set and the environment isn't `production`, and only the e2e overlay sets the flag. A vitest guards both conditions.
-- **[The map's detail panel shifts the toolbar]** `GraphExplorer.tsx:296` mounts `<aside className="lg:w-80">` only after the detail fetch resolves, which narrows the canvas column by 320 px. → When there is an initial focus, the 320 px column is reserved from the first render, with a panel skeleton until the detail arrives.
+- **[The map's detail panel shifts the toolbar]** `GraphExplorer.tsx:296` mounts `<aside className="lg:w-80">` only after the detail fetch resolves, which narrows the canvas column by 320 px. → At `lg` (1024 px) and wider, when there's an initial focus, the 320 px column is reserved from the first render, with a panel skeleton. Below `lg` the panel stays in normal flow under the canvas (`w-full`), where appearing moves nothing above it, and reserving 320 px would break the 360 px width gate.
 - **[The layout-shift target is flaky on chart pages]** → The build fails only at 0.1; 0.01 is a reported target (D10). Tremor renders charts after mount, so the skeletons reserve their final heights and the chart containers have fixed heights. Fonts load through `next/font/local` with metric-matched fallbacks. Measure after `networkidle` plus one animation frame. Routes over the 0.01 target are reported with their cause, and the hard gate isn't loosened beyond 0.1 without the owner.
 - **[Tremor's class names change in a later 3.x]** → The flat `chart-N` colours rely on Tremor's shade-less path for non-base colours (3.18.7). A Storybook story and the overview e2e check that a chart's bars carry a `fill-chart-1` class. If an upgrade breaks that, the fallback is to point Tailwind's `indigo` shades at the chart tokens for this app only.
 - **[Single-key shortcuts clash with assistive technology or browser keys]** (screen-reader browse mode, Firefox's `/` quick find) → They never fire in fields, they can be turned off (WCAG 2.1.4), and `/` only takes effect on pages that declare a search field.
@@ -503,10 +569,11 @@ There is no data or API change. One optional setting, `OPENCG__MCP__PUBLIC_URL`,
 
 ## Open Questions
 
-These don't change the specs or the task list; the token names, logo slot and palette stay the same whatever the answers.
+Questions 1–5 don't change the specs or the task list; the token names, logo slot and palette stay the same whatever the answers. Question 6 would move the overview requirement and its tasks into a new change; the other requirements stay as written.
 
 1. **Brand colour.** Keep today's indigo, or use an openCG or Electric Mind colour? Only the `--brand*` values change.
 2. **Logo.** Is there a vector (SVG) source for the openCG mark? The repository has only PNGs (`docs/assets/opencg-logo.png`, a dark tile, and `docs/assets/opencg-mark-white.png`). Until there is one, the sidebar uses the white mark, copied to `public/brand/`, on a dark tile in both themes.
 3. **Other reference products** besides Linear (for example Vercel's dashboard or Raycast) whose details the owner likes, for the follow-up slices.
 4. **Density.** One density for now. Does the owner want a "comfortable" option later?
 5. **Layout-shift gate.** The build fails at 0.1 and reports against a 0.01 target (D10). Once CI has a baseline, should the hard gate move toward 0.01? The spec's target doesn't change either way.
+6. **Slice size.** The roadmap item is Size M (under a week). Three review rounds have grown it: tokens, shell, palette, shortcuts, page frame on nine routes, `/help`, the overview rebuild, small fixes on five pages, and four CI gates. That's more than a week. On approval, the owner chooses between relabelling it L and keeping one change, or moving the overview rebuild and Getting Started (D8, tasks 6.x) into a new `redesign-admin-overview` item. The recommendation is to split.
