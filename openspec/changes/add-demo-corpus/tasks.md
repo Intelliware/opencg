@@ -7,11 +7,11 @@
 
 - [x] 1.1 Add a release workflow. On a `v*` tag, it builds `juniper-bay-corpus-<version>.tar.gz` from `corpus/`, `questions/`, `facts/`, `catalogue/`, `LICENSE` and `README.md`, with deterministic tar settings: sorted names, fixed mtime, owner and mode. It runs `checks/check.py` first and uploads the archive and its `.sha256` as release assets ([juniper-bay-corpus#3](https://github.com/Intelliware/juniper-bay-corpus/pull/3))
 - [x] 1.2 Build the archive twice locally, and confirm both builds have the same checksum (`e4103574…c042` both times)
-- [ ] 1.3 Update the corpus's "Using it with openCG" page and README for the loader. Tag `v1.0.0` **after owner approval**
+- [x] 1.3 Update the corpus's "Using it with openCG" page and README for the loader. Tag `v1.0.0` **after owner approval**. Tagged on 2026-12-02 with owner approval; the release workflow published the archive and its checksum, `f1495915…7fe7`, which a local build from the tag reproduces exactly
 
 ## 2. Manifest, download and verify
 
-- [x] 2.1 `demo/corpora.json`: `juniper-bay` → `1.0.0` → URL, SHA-256 and the 14 divisions. The SHA-256 is from a local build of the archive; confirm it against the published `v1.0.0` asset (7.1)
+- [x] 2.1 `demo/corpora.json`: `juniper-bay` → `1.0.0` → URL, SHA-256 and the 14 divisions. The SHA-256 is the published `v1.0.0` asset's (the first pin, from a build before a README edit, was replaced)
 - [x] 2.2 `common.sh`: parse `CORPUS=<name>[@<version>]`, defaulting to the newest pinned version. Download to `demo/.corpus/`, verify the SHA-256 (delete the archive and stop on a mismatch), and unpack. Skip the download when a verified unpacked copy exists. Support `CORPUS_DIR` with its warning. Add `demo/.corpus/` to `.gitignore`. **Deviation:** the download, verify and unpack are in `demo/scripts/corpus.py` (run with the workspace Python, which has PyYAML), not in `common.sh`; unit tests cover the verified, mismatched and unknown-version paths
 - [x] 2.3 Check before ingest: every manifest division is a folder in the unpacked corpus, a confidential domain in the policy data, and a domain role in `personas.json`
 
@@ -46,7 +46,7 @@
 
 ## 7. Verify and ship
 
-- [ ] 7.1 Fresh clone: `make demo-up && make demo-seed CORPUS=juniper-bay && make demo-corpus-smoke`. Record the timings and the coverage numbers in the pull request. **Waiting on the `v1.0.0` corpus release.** Done so far with `CORPUS_DIR` on the dev stack: 42 folders loaded in 13m44s, counts match, no leaks, answering document in the top 10 for 319/345 questions (92.5%)
+- [x] 7.1 Fresh clone: `make demo-up && make demo-seed CORPUS=juniper-bay && make demo-corpus-smoke`. Record the timings and the coverage numbers in the pull request. Run from the published release on the existing dev stack, with `demo/.corpus` emptied first (not on empty volumes, to keep the owner's dev data): downloaded, checksum verified, 42 folders loaded in 12m28s, counts match, no leaks across 345 questions, answering document in the top 10 for 319/345 (92.5%); the smoke check took 27 minutes
 - [x] 7.2 `make ci-static`, `make test-scripts`, `make opa-test`, `make demo-smoke` and `make smoke` are green. CI is unchanged and never downloads the corpus. Locally: lint, typecheck, every test suite (Python 75/131/96, TypeScript 165, scripts 74), OPA 34/34, check-docs, check-roadmap, openspec-validate 17/17 and secrets-scan pass. `demo-smoke` with the corpus loaded: see 3.3
 - [x] 7.3 `openspec validate add-demo-corpus --strict`. Commit, push, open the pull request
 - [ ] 7.4 After merge: `openspec archive add-demo-corpus`, and delete the roadmap item in the same pull request
