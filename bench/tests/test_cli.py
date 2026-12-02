@@ -57,3 +57,31 @@ async def test_report_command_prints_git_notes(tmp_path, ds, monkeypatch, capsys
     monkeypatch.setattr(report, "LEDGER", tmp_path / "LEDGER.md")
     assert cli.main(["report", "--run", "r1", "--corpus-dir", str(ds.root)]) == 0
     assert "note: the hypotheses commit isn't available" in capsys.readouterr().out
+
+
+async def test_live_stack_mcp_authenticates_every_request(monkeypatch) -> None:
+    import contextlib
+
+    import httpx
+    from opencg_bench.settings import Endpoints, load_config
+    from opencg_bench.stack import BearerAuth
+
+    seen = {}
+
+    @contextlib.asynccontextmanager
+    async def fake_session(url, headers=None, auth=None):
+        seen.update(headers=headers, auth=auth)
+        yield "session"
+
+    class Tokens:
+        async def token(self, identity, min_remaining=30):
+            return f"tok-{identity}"
+
+    monkeypatch.setattr(cli, "mcp_session", fake_session)
+    ep = Endpoints("http://m/mcp", "http://q", "http://o", "http://kc", "postgresql://x")
+    async with httpx.AsyncClient() as http:
+        live = cli.LiveStack(ep, http, Tokens(), load_config())
+        async with live.mcp("acct") as s:
+            assert s == "session"
+    assert seen["headers"] is None and isinstance(seen["auth"], BearerAuth)
+    assert await seen["auth"]._token() == "tok-acct"

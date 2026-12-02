@@ -104,8 +104,9 @@ class TokenCache:
         return bool(entry.token) and self._clock() < entry.expires_at - margin
 
     async def token(self, client_id: str, min_remaining: float = EXPIRY_MARGIN_SECONDS) -> str:
-        """A token with at least `min_remaining` seconds left (30 by default). A3 asks for
-        more when it opens an MCP session, so the token outlives the conversation."""
+        """A token with at least `min_remaining` seconds left (30 by default). A3's MCP
+        session asks on every request (stack.BearerAuth), so a long conversation never
+        outlives its token."""
         margin = max(EXPIRY_MARGIN_SECONDS, min_remaining)
         entry = self._cache.setdefault(client_id, _Cached())
         if self._fresh(entry, margin):
