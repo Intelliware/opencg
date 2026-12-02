@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from opencg_bench import SCORER_VERSION, settings
-from opencg_bench.agent import SHARED_INSTRUCTION, Tools, run_conversation
+from opencg_bench.agent import SHARED_INSTRUCTION, Tools, run_conversation, transient_reason
 from opencg_bench.arms import (
     DenseSearch,
     a2b_classes,
@@ -180,6 +180,7 @@ class Runner:
             )
             return res.to_dict()
 
+        body: dict | None = None
         try:
             if arm == "A1":
                 ctx = build_a1_context(
@@ -203,18 +204,23 @@ class Runner:
                     body = await converse()
             else:
                 body = await converse()
-        except Exception as exc:  # the stack failed, not the model: transient, retry once
-            body = {
-                "outcome": "missing",
-                "missing_reason": "connection_error",
-                "answer": None,
-                "tool_calls": [],
-                "usage": {},
-                "model_ids": [],
-                "turns": 0,
-                "latency_s": 0.0,
-                "error": type(exc).__name__,
-            }
+        except Exception as exc:
+            reason = transient_reason(exc)
+            if reason is None:
+                raise  # a bug, not a passing failure: fail the run
+            if body is None:  # e.g. the MCP session couldn't open: nothing was spent yet
+                body = {
+                    "outcome": "missing",
+                    "missing_reason": reason,
+                    "answer": None,
+                    "tool_calls": [],
+                    "usage": {},
+                    "model_ids": [],
+                    "turns": 0,
+                    "latency_s": 0.0,
+                    "error": type(exc).__name__,
+                }
+            # else: the session failed while closing; the conversation's result stands
         return {
             "question": key.question,
             "identity": key.identity,
@@ -250,7 +256,10 @@ class Runner:
                 attempt = int(done[k].get("attempt", 1)) + 1 if k in done else 1
                 self.store.append(await self._conversation(k, attempt))
 
-        await asyncio.gather(*(one(k) for k in todo))
+        # A non-transient error fails the run: the task group cancels the rest.
+        async with asyncio.TaskGroup() as tg:
+            for k in todo:
+                tg.create_task(one(k))
         return len(todo)
 
 
@@ -334,6 +343,18 @@ async def start(
         minimums=minimums,
     )
     digest = await runner.stack.embedding_digest()
+    if any(base_arm(a) == "A3" for a in opts.arms):
+        # Map the MCP server's tool names once, at start: a collision fails the run here,
+        # not conversation by conversation.
+        from opencg_bench.arms import ToolNameCollision, map_tool_names
+        from opencg_bench.identities import READER
+
+        async with runner.stack.mcp(READER) as session:
+            listed = await session.list_tools()
+        try:
+            map_tool_names([t["name"] for t in listed])
+        except ToolNameCollision as exc:
+            raise RunError(f"the MCP server's tool names can't be mapped: {exc}") from exc
     if previous is not None:
         return _resume(runner, previous, pf, digest, input_files, started)
     runner.store.create()

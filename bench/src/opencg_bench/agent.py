@@ -27,6 +27,51 @@ SHARED_INSTRUCTION = (
 
 LIMIT_ERROR = "tool call limit reached"
 
+# Exception classes (by name, so httpx and the MCP SDK's httpx2 and anyio are all covered)
+# that mean the stack or a provider failed for a passing reason. Anything else is a bug
+# and fails the run (D10).
+_TIMEOUT = {
+    "TimeoutException",
+    "ReadTimeout",
+    "ConnectTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "TimeoutError",
+    "APITimeoutError",
+}
+_CONNECTION = {
+    "TransportError",
+    "ConnectError",
+    "RemoteProtocolError",
+    "ReadError",
+    "WriteError",
+    "NetworkError",
+    "ConnectionError",
+    "ClosedResourceError",
+    "BrokenResourceError",
+    "EndOfStream",
+    "APIConnectionError",
+}
+
+
+def transient_reason(exc: BaseException) -> str | None:
+    """The missing reason for a transient failure, or None for anything else."""
+    names = {cls.__name__ for cls in type(exc).__mro__}
+    if names & _TIMEOUT:
+        return "timeout"
+    if names & _CONNECTION:
+        return "connection_error"
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        if status == 429:
+            return "rate_limit"
+        if status >= 500:
+            return "server_error"
+    if "RateLimitError" in names:
+        return "rate_limit"
+    return None
+
 
 @dataclass
 class Answer:
@@ -182,7 +227,15 @@ async def run_conversation(
                 log.append({"name": call.name, "input": call.input, "skipped": "limit"})
                 continue
             calls += 1
-            outcome = await tools.call(call.name, call.input)
+            try:
+                outcome = await tools.call(call.name, call.input)
+            except Exception as exc:
+                reason = transient_reason(exc)
+                if reason is None:
+                    raise  # a bug, not a passing failure: fail the run
+                # keep the usage, turns and tool calls so far; the spend is real
+                log.append({"name": call.name, "input": call.input, "error": type(exc).__name__})
+                return done(None, reason)
             results.append((call, outcome.text, outcome.is_error))
             log.append(
                 {
