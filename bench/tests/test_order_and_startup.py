@@ -109,3 +109,23 @@ async def test_prepare_runs_after_the_gate_and_before_preflight(tmp_path, ds) ->
     opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
     await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
     assert order == ["prepare", "preflight"]
+
+
+async def test_mixed_arms_run_a1_one_prefix_at_a_time(tmp_path, ds) -> None:
+    log: list = []
+    runner = make_runner(tmp_path, ds)
+    runner.cfg["concurrency"] = 8
+    runner.models["opus"] = Timed(ds, log)
+    opts = Options(arms=["A3", "A1", "A2"], models=["opus"], runs=3, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    a1 = [(e, size) for e, _, size in log if size]
+    other = [i for i, (_, _, size) in enumerate(log) if not size]
+    first_a1 = next(i for i, (_, _, size) in enumerate(log) if size)
+    assert other and max(other) < first_a1  # no other arm's work interleaves with A1
+    sizes = [size for _, size in a1]
+    groups = [s for i, s in enumerate(sizes) if i == 0 or sizes[i - 1] != s]
+    assert len(groups) >= 3 and len(groups) == len(set(groups))  # contiguous, never revisited
+    for size in set(sizes):
+        events = [e for e, s in a1 if s == size]
+        assert events[:2] == ["start", "end"]  # the warm conversation finishes first
