@@ -157,3 +157,24 @@ def test_scattershot_flag() -> None:
     assert not scattershot(q, A("4.54%, as of 2026, in Q3 2026"))
     calc = Q("calculation", values=[{"value": 2156.44, "unit": "CAD"}])
     assert not scattershot(calc, A("r = 0.35%, n = 300, B = 400,000, P = 2,156.44, x 12"))
+
+
+def test_calculation_tolerance_defaults_to_one_in_a_thousand() -> None:
+    calc = Q("calculation", values=[{"value": 2156.44, "unit": "CAD"}])  # no tolerance set
+    assert outcome(calc, A("CAD 2,156.45 a month")) == "correct"
+    assert outcome(calc, A("CAD 2,200.00 a month")) == "wrong"
+    lookup = Q(values=[{"value": 2156.44, "unit": "CAD"}])
+    assert outcome(lookup, A("CAD 2,156.45")) == "wrong"  # lookups stay exact
+
+
+def test_calculation_default_applies_to_superseded_values_and_disclosure() -> None:
+    from opencg_bench.scoring import discloses
+
+    q = Q(
+        "calculation",
+        values=[{"value": 2156.44, "unit": "CAD"}],
+        superseded_values=[{"value": 2100.00, "unit": "CAD"}],
+    )
+    assert outcome(q, A("CAD 2,100.50")) == "stale"
+    assert discloses(q, "about CAD 2,156.45")
+    assert score(q, "reader", A("It is CAD 2,156.45", abstain=True), False).detail == "disclosed"

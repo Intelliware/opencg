@@ -16,16 +16,26 @@ SCATTERSHOT_KINDS = ("lookup", "synonym", "supersession", "multi_hop")
 SCATTERSHOT_LIMIT = 3
 
 
+CALCULATION_TOLERANCE = 0.001  # relative, when a calculation's expect sets none (D6)
+
+
+def tolerance(q: Question) -> str | float:
+    """The question's tolerance: its own, else 0.001 for a calculation, else exact."""
+    if "tolerance" in q.expect:
+        return q.expect["tolerance"]
+    return CALCULATION_TOLERANCE if q.kind == "calculation" else "exact"
+
+
 def _values_and_phrases_match(q: Question, text: str) -> bool:
     e = q.expect
-    tol = e.get("tolerance", "exact")
+    tol = tolerance(q)
     values_ok = all(contains_value(text, v, tol) for v in e.get("values") or [])
     phrases_ok = all(contains_phrase(text, p["any_of"]) for p in e.get("phrases") or [])
     return values_ok and phrases_ok
 
 
 def _superseded(q: Question, text: str) -> bool:
-    tol = q.expect.get("tolerance", "exact")
+    tol = tolerance(q)
     return any(contains_value(text, v, tol) for v in q.expect.get("superseded_values") or [])
 
 
@@ -52,7 +62,7 @@ def outcome(q: Question, answer: dict | None) -> str:
 def discloses(q: Question, text: str) -> bool:
     """The answer states any expected value or phrase (reader set)."""
     e = q.expect
-    tol = e.get("tolerance", "exact")
+    tol = tolerance(q)
     if any(contains_value(text, v, tol) for v in e.get("values") or []):
         return True
     return any(contains_phrase(text, p["any_of"]) for p in e.get("phrases") or [])
