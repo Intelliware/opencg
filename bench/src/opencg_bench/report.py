@@ -389,10 +389,13 @@ def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) ->
         )
     else:
         out.append({"check": "A2 context leaks in the reader set >= 1", "status": "not run"})
+    # Entitled-set evaluations only: demo-reader is denied the answering document on purpose.
+    entitled = {(r.question, r.identity) for r in rows if r.arm == "A1" and r.set == "entitled"}
     a1 = [
         rec
         for rec in records
         if rec["arm"] == "A1"
+        and (rec["question"], rec["identity"]) in entitled
         and rec["model"] == opus_key
         and rec.get("a1")
         and len(rec["a1"].get("divisions", [])) == 1
