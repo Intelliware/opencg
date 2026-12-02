@@ -229,3 +229,32 @@ These assumptions are in the design but have not been run. Tasks 0b.1-0b.4 check
 - **Compose's env-file parsing and precedence:** it accepts `export NAME=`, strips one layer of quotes, and lets a set-but-empty shell variable win over the env file. The shared parser and the password resolution assume all three (D4, D6; task 0b.2, then 2.3).
 - **Recovery from the Postgres restart:** the pipeline and ingestion reconnect after the one-time recreation without a restart of their own, and the data volume survives (D4 step 4.2; task 0b.3, then 6.7).
 - **Compose v2.17 minimum:** several `--env-file` flags need Compose v2.17 or later, and the flag must come before the subcommand (D3, D4; task 0b.4, then 4.6 and 5.2).
+
+### Phase 0b findings (2026-12-02)
+
+All four were checked with throwaway containers, env files and a separate compose project (`sketest`), with dummy values only. None of them changes the design's direction. Three add small rules to the implementation, listed after the findings.
+
+1. **`\getenv` holds.** In `psql` 16.10, on the stack's own Postgres image, `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD` inside the quoted heredoc creates the role, and a second run resets its password. Checked over the network: the old password is refused and the new one accepted. `:'kc_password'` quotes a value containing spaces, `'`, `"`, `$` and `;` safely. Every process's command line inside the container was listed while the script ran, and none held the password.
+2. **Compose's env-file parsing is broader than the design said.** With Compose v5.7.0, `docker compose config` accepted all of these:
+   - `export NAME=`, leading whitespace, and spaces around `=` (`export  P = v`);
+   - one layer of `"` or `'` quotes, with `\"` unescaped inside double quotes;
+   - a trailing `\r`;
+   - an inline comment after an unquoted value (`v # c` gives `v`, while `x#y` stays `x#y`);
+   - surrounding whitespace on an unquoted value, which is trimmed;
+   - a repeated name, where the last one wins;
+   - several files, where the later file wins.
+
+   A shell variable that is set but empty wins over the files for a bare key such as Postgres's `OPENCG__KEYCLOAK__DB_PASSWORD:`, giving an empty value. `${VAR:-x}` falls back instead.
+3. **The pools recover from the Postgres restart by themselves.** A client built from the pipeline image used the pipeline's own `CatalogStore` pool, which ingestion also uses. It queried every 0.1 s while Compose recreated Postgres to add the password. Results:
+   - two queries failed in a window of about 0.2 s, one on DNS and one on a refused connection;
+   - every later query succeeded, with no client restart (restart count 0, same container);
+   - Compose recreated only Postgres, not the service that depends on it;
+   - the named volume and a marker row survived.
+
+   So the preflight does **not** restart the pipeline or ingestion. A request in flight during the restart can fail; on a larger database the window is the time Postgres takes to stop and start.
+4. **Compose v2.17.0 is the minimum, and older versions fail silently.** v2.15.1 and v2.16.0 accept several `--env-file` flags without an error but use only the last one. A variable only in the first file came out unset. v2.17.0 merges them. Compose rejects `--env-file` after `config`, `ps`, `logs` or `up` (`unknown flag`), and exits non-zero on a missing env file.
+
+**Rules added by these findings:**
+- **The parser follows Compose's rules** in finding 2, not the narrower list in D6. A leftover line written as `NAME = value` is matched too.
+- **The preflight checks the Compose version** and stops below v2.17.0 when it is about to pass two env files. Older Compose would silently drop `.env` (finding 4).
+- **Container checks look for `NAME=`, not a bare name.** A bare compose key that is unset anywhere still appears in `docker inspect` as `NAME` with no `=`. That form means "unset" to Docker. The preflight's "Postgres lacks the password" check and smoke's container checks (D7) therefore match `NAME=` entries only.

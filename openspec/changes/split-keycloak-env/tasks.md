@@ -9,8 +9,8 @@
 
 Run these before writing the code that relies on each one (design.md, "To verify in the first implementation phase"). If one fails, update design.md and the affected tasks first.
 
-- [ ] 0b.1 In the stack's Postgres 16 container, run a throwaway copy of the `015_keycloak_db.sh` heredoc using `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD`. Check that it creates and updates the role, and that the password is not on `psql`'s command line (`ps` inside the container). Feeds task 2.2
-- [ ] 0b.2 With the installed Compose, check `docker compose --env-file <file> config` against a throwaway env file using dummy values:
+- [x] 0b.1 In the stack's Postgres 16 container, run a throwaway copy of the `015_keycloak_db.sh` heredoc using `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD`. Check that it creates and updates the role, and that the password is not on `psql`'s command line (`ps` inside the container). Feeds task 2.2
+- [x] 0b.2 With the installed Compose, check `docker compose --env-file <file> config` against a throwaway env file using dummy values:
   - `export NAME=value`;
   - `NAME="value"` and `NAME='value'`;
   - a CRLF line;
@@ -18,8 +18,8 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - a set-but-empty shell variable against a non-empty file value.
 
   Record the results as the parser's test cases in task 2.3
-- [ ] 0b.3 On a running `none`-mode stack, record the Postgres volume name and one catalogue row. Recreate Postgres with the Keycloak database password added. Check the volume and row survive, and whether the pipeline and ingestion serve requests again without a restart. Feeds task 6.7 and decides whether the preflight restarts them
-- [ ] 0b.4 Confirm the minimum Compose version that accepts several `--env-file` flags, and that Compose rejects `--env-file` after a subcommand. Feeds tasks 4.6 and 5.2
+- [x] 0b.3 On a running `none`-mode stack, record the Postgres volume name and one catalogue row. Recreate Postgres with the Keycloak database password added. Check the volume and row survive, and whether the pipeline and ingestion serve requests again without a restart. Feeds task 6.7 and decides whether the preflight restarts them
+- [x] 0b.4 Confirm the minimum Compose version that accepts several `--env-file` flags, and that Compose rejects `--env-file` after a subcommand. Feeds tasks 4.6 and 5.2
 
 ## 1. Env files
 
@@ -39,7 +39,7 @@ Run these before writing the code that relies on each one (design.md, "To verify
      - `up -d --wait postgres` with both env files;
      - `015_keycloak_db.sh` through `exec -T postgres bash -s`.
 
-  It also provides the shared active-assignment parser (design D6): an active-assignment parser shared with the preflight: `NAME=` or `export NAME=` with optional leading whitespace, `#` lines ignored, one layer of matching `"` or `'` quotes and a trailing `\r` stripped, last assignment wins.
+  Before passing two env files it stops below Compose v2.17.0, which would silently use only the last one (design, phase 0b finding 4). It also provides the shared active-assignment parser, following Compose's rules from phase 0b finding 2 (design D6): an active-assignment parser shared with the preflight: `NAME=` or `export NAME=` with optional leading whitespace, `#` lines ignored, one layer of matching `"` or `'` quotes and a trailing `\r` stripped, last assignment wins.
 - [ ] 2.2 `infra/postgres/init/015_keycloak_db.sh`: read the password with `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD` inside the SQL heredoc instead of `psql -v kc_password=…` (line 29), so it is on no command line. Check first-volume init and a re-run both work
 - [ ] 2.3 Tests in `scripts/tests/` for the script, run with `make test-scripts`:
   - active-assignment matching (comments, `export`, whitespace, empty values);
@@ -47,7 +47,8 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - `OPENCG_ROOT`;
   - copy in `dev`/`test`, stop in `production`;
   - empty password stop, including an exported empty shell variable and `""` or `''` in `.env.keycloak`;
-  - the parser: `export`, quotes, a CRLF line and a repeated name;
+  - the parser, with the cases from phase 0b finding 2: `export`, spaces around `=`, quotes and `\"` inside double quotes, a CRLF line, an inline ` #` comment, trimmed whitespace and a repeated name;
+  - the Compose version check;
   - name extraction from the example;
   - no output on stdout and no value in any message
 - [ ] 2.4 `infra/compose/docker-compose.yml`: update the comments on the `keycloak` and `postgres` blocks to say their secrets come from `.env.keycloak` by name. Keep the by-name entries; add no `env_file` for the new file (design D3)
