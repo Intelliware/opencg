@@ -75,10 +75,10 @@ MONTHS = (
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+"
 _TOKEN = re.compile(
-    # A minus sign before the currency prefix (-$14M) or after it ($-14M, CAD -500); a hyphen
-    # after a digit (5-10, $5-$10) is a range, never a sign.
-    r"(?P<sign_pre>(?<![\w.,\-$])-)?"
-    r"(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)?\s?"
+    # A minus sign touching the currency prefix (-$14M) or the number ($-14M, CAD -500); a
+    # hyphen after a digit (5-10, $5-$10) is a range, and one followed by a space (a list
+    # bullet "- 15 bps", a dash "rate - 4.54%", a spaced range "5 - 10") is never a sign.
+    r"(?:(?P<sign_pre>(?<![\w.,\-$])-)?(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)\s?)?"
     r"(?P<sign>(?<![\w.,\-])-)?"
     r"(?P<num>" + _NUM + r"|\b(?:" + "|".join(WORDS) + r")\b)"
     r"(?:\s?(?P<scale>thousand|million|billion|mn|mm|bn|k|m)\b)?"

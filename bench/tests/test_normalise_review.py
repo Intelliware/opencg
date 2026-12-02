@@ -141,3 +141,27 @@ def test_a_minus_sign_before_or_after_the_currency(text, value, unit) -> None:
 @pytest.mark.parametrize("text", ["$5-$10", "a range of $5 - $10", "5-10"])
 def test_currency_ranges_stay_positive(text) -> None:
     assert [n.value for n in numbers(text)] == [5.0, 10.0]
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("- 15 bps", [15.0]),
+        ("Rates:\n- 4.54%\n- 15 bps", [4.54, 15.0]),
+        ("The rate \u2014 4.54%", [4.54]),
+        ("The rate \u2013 4.54%", [4.54]),
+        ("5 - 10 days", [5.0, 10.0]),
+        ("- $14M", [14e6]),
+        ("- CAD 500", [500.0]),
+    ],
+)
+def test_a_minus_followed_by_a_space_is_never_a_sign(text, values) -> None:
+    assert [n.value for n in numbers(text)] == pytest.approx(values)
+
+
+def test_bulleted_answers_score_and_leak_as_positive() -> None:
+    assert contains_value("- 15 bps", {"value": 15, "unit": "bps"})
+    assert contains_value("The rate \u2014 4.54%", {"value": 4.54, "unit": "%"})
+    assert not contains_value("- 15 bps", {"value": -15, "unit": "bps"})
+    (a,) = numbers("- 4.54%")
+    assert lenient_match(a, numbers("4.54%")[0])
