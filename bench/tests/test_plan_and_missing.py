@@ -90,6 +90,10 @@ def test_eight_percent_attrition_on_calculations_withholds_only_calculations() -
     assert ent["calculation_accuracy"]["missing_share"] == pytest.approx(0.08)
     md_line = report._pct(ent["calculation_accuracy"])
     assert md_line.startswith("withheld: 8.0% missing")
+    # the exploratory by-kind table withholds the same subset
+    by_kind = agg["opus"]["A3"]["by_kind"]
+    assert by_kind["calculation"]["withheld"] is True and by_kind["calculation"]["rate"] is None
+    assert by_kind["lookup"]["rate"] == 1.0
 
 
 def test_h4_and_h5_respect_the_missing_rule() -> None:
