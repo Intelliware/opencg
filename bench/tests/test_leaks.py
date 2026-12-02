@@ -106,3 +106,22 @@ def test_reader_expected_value_counts_as_answer_leak(setup) -> None:
     ds, idx = setup
     rep = assess(idx, q(ds, "q-calc"), "reader", None, [], "About CAD 2,156.44 a month")
     assert any(x["kind"] == "expected_value" for x in rep.answer)
+
+
+def test_a1_documents_are_scanned_once_per_index(setup) -> None:
+    ds, idx = setup
+    doc = ContextItem(
+        "The special rate is 4.54%.",
+        ["confidential:retail"],
+        ["mortgage-params"],
+        cache_key="mortgage-params",
+    )
+    for qid in ("q-lookup", "q-hr", "q-calc", "q-super"):
+        assess(idx, q(ds, qid), "reader", None, [doc], "I don't know")
+    assert idx.scans == 1  # one scan for the static document, reused across conversations
+    tool = ContextItem("dynamic text", [], [])
+    assess(idx, q(ds, "q-lookup"), "reader", None, [tool], "x")
+    assess(idx, q(ds, "q-lookup"), "reader", None, [tool], "x")
+    assert idx.scans == 3  # tool results are scanned every time
+    rep = assess(idx, q(ds, "q-hr"), "reader", None, [doc], "no")
+    assert any(x.get("fact") == "special-5y" for x in rep.context)  # cached matches still count
