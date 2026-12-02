@@ -95,15 +95,18 @@ class TokenCache:
         self._cache: dict[str, _Cached] = {}
         self.fetches = 0  # token requests made, for tests and the run log
 
-    def _fresh(self, entry: _Cached) -> bool:
-        return bool(entry.token) and self._clock() < entry.expires_at - EXPIRY_MARGIN_SECONDS
+    def _fresh(self, entry: _Cached, margin: float) -> bool:
+        return bool(entry.token) and self._clock() < entry.expires_at - margin
 
-    async def token(self, client_id: str) -> str:
+    async def token(self, client_id: str, min_remaining: float = EXPIRY_MARGIN_SECONDS) -> str:
+        """A token with at least `min_remaining` seconds left (30 by default). A3 asks for
+        more when it opens an MCP session, so the token outlives the conversation."""
+        margin = max(EXPIRY_MARGIN_SECONDS, min_remaining)
         entry = self._cache.setdefault(client_id, _Cached())
-        if self._fresh(entry):
+        if self._fresh(entry, margin):
             return entry.token
         async with entry.lock:
-            if self._fresh(entry):  # another worker refreshed while we waited
+            if self._fresh(entry, margin):  # another worker refreshed while we waited
                 return entry.token
             secret = self._secrets.get(client_id)
             if secret is None:
@@ -125,5 +128,7 @@ class TokenCache:
             entry.expires_at = self._clock() + float(body.get("expires_in", 300))
             return entry.token
 
-    async def header(self, client_id: str) -> dict[str, str]:
-        return {"Authorization": f"Bearer {await self.token(client_id)}"}
+    async def header(
+        self, client_id: str, min_remaining: float = EXPIRY_MARGIN_SECONDS
+    ) -> dict[str, str]:
+        return {"Authorization": f"Bearer {await self.token(client_id, min_remaining)}"}

@@ -1,0 +1,342 @@
+"""The five arms: what each gives the model (design D3).
+
+- A0: nothing.
+- A1: the documents the identity may read from the question's divisions.
+- A2 / A2b: `search_knowledge`, mirroring `retrieve_for_context` without access
+  control (A2b adds a classification filter) and without the lexical leg.
+- A3: every tool the openCG MCP server lists, names mapped `opencg/x` <-> `opencg__x`.
+- A4 onward: A3 against a later stack, labelled (e.g. `A4-rerank`).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from opencg_bench.agent import ToolOutcome, Tools
+from opencg_bench.dataset import Dataset, Doc, Question
+from opencg_bench.identities import READER
+from opencg_bench.providers import ToolSpec
+
+RETRIEVAL_TOOL_NAMES = ("search_knowledge", "opencg__retrieve_for_context")
+
+
+def base_arm(arm: str) -> str:
+    """A4 onward is A3 against a later stack."""
+    return "A3" if arm.startswith("A4") else arm
+
+
+# --- A1 -------------------------------------------------------------------------------
+
+CLASS_ORDER = {"public": 0, "internal": 1, "confidential": 2}
+
+
+def _cls_key(classification: str) -> int:
+    return CLASS_ORDER[classification.split(":", 1)[0]]
+
+
+def readable(doc: Doc, identity_division: str | None) -> bool:
+    if not doc.confidential:
+        return True
+    return identity_division is not None and doc.classification == (
+        f"confidential:{identity_division}"
+    )
+
+
+def question_divisions(ds: Dataset, q: Question) -> list[str]:
+    ids = list(q.needed_docs) + ([q.near_doc] if q.near_doc else [])
+    return sorted({ds.docs[d].division for d in ids if d in ds.docs})
+
+
+@dataclass
+class A1Context:
+    text: str
+    included: list[str]
+    tokens: int
+    empty_groups: list[str]
+    answer_doc_in: bool | None
+    support_docs_in: bool | None
+    divisions: list[str]
+    window: int
+
+    def record(self) -> dict:
+        return {
+            "included": self.included,
+            "tokens_estimated": self.tokens,
+            "empty_groups": self.empty_groups,
+            "answer_doc_in": self.answer_doc_in,
+            "support_docs_in": self.support_docs_in,
+            "divisions": self.divisions,
+            "window": self.window,
+        }
+
+
+def estimate_doc_tokens(text: str, chars_per_token: float) -> int:
+    return math.ceil(len(text) / chars_per_token) + 16  # header and separator
+
+
+def build_a1_context(
+    ds: Dataset,
+    q: Question,
+    identity_division: str | None,
+    window: int,
+    reserve: int,
+    chars_per_token: float = 3.5,
+    read: Callable[[Doc], str] = lambda d: d.path.read_text(encoding="utf-8"),
+) -> A1Context:
+    """The documents for A1, interleaved round-robin across (division, classification)
+    groups in a fixed order, added while they fit (skip and continue), D3."""
+    divisions = question_divisions(ds, q)
+    candidates = [
+        d
+        for d in list(ds.docs.values()) + ds.pack_docs
+        if d.division in divisions and readable(d, identity_division)
+    ]
+    groups: dict[tuple[str, int], list[Doc]] = {}
+    for d in candidates:
+        groups.setdefault((d.division, _cls_key(d.classification)), []).append(d)
+    order = sorted(groups)
+    for key in order:
+        groups[key].sort(key=lambda d: (d.origin, d.id))
+    interleaved: list[Doc] = []
+    for i in range(max((len(g) for g in groups.values()), default=0)):
+        interleaved += [groups[k][i] for k in order if i < len(groups[k])]
+
+    budget = max(0, window - reserve)
+    used, parts, included = 0, [], []
+    filled: set[tuple[str, int]] = set()
+    for d in interleaved:
+        body = read(d)
+        block = f"Document ID: {d.id}\nTitle: {d.title}\n\n{body}"
+        tokens = estimate_doc_tokens(body, chars_per_token)
+        if used + tokens > budget:
+            continue
+        used += tokens
+        parts.append(block)
+        included.append(d.id)
+        filled.add((d.division, _cls_key(d.classification)))
+    names = {0: "public", 1: "internal", 2: "confidential"}
+    empty = [f"{div}/{names[c]}" for div, c in order if (div, c) not in filled]
+    inc = set(included)
+    return A1Context(
+        text="\n\n---\n\n".join(parts),
+        included=included,
+        tokens=used,
+        empty_groups=empty,
+        answer_doc_in=(q.answer_doc in inc) if q.answer_doc else None,
+        support_docs_in=all(s in inc for s in q.support_docs) if q.support_docs else None,
+        divisions=divisions,
+        window=window,
+    )
+
+
+# --- A2 / A2b -------------------------------------------------------------------------
+
+# `retrieve_for_context`'s input schema (services/mcp-server/src/tools.ts), word for word.
+RETRIEVAL_INPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": "Natural language query."},
+        "top_k": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20},
+        "token_budget": {"type": "integer", "minimum": 100, "default": 4000},
+        "filters": {"type": "object", "additionalProperties": True},
+    },
+    "required": ["query"],
+    "additionalProperties": False,
+}
+
+SEARCH_KNOWLEDGE = ToolSpec(
+    "search_knowledge",
+    "Retrieve context fragments from the knowledge catalogue for a natural language query. "
+    "Returns ordered fragments fitting a token budget.",
+    RETRIEVAL_INPUT_SCHEMA,
+)
+
+
+@dataclass
+class Hit:
+    entity_id: str
+    score: float
+    payload: dict
+
+
+Embed = Callable[[str], Awaitable[tuple[list[float], int]]]
+Search = Callable[[list[float], int, list[str] | None], Awaitable[list[Hit]]]
+Live = Callable[[list[str]], Awaitable[set[str]]]
+
+OVERFETCH_CAP = 200  # stages/hybrid_retrieval.py
+
+
+def overfetch_limit(top_k: int) -> int:
+    return min(2 * top_k, max(top_k, OVERFETCH_CAP))
+
+
+def estimate_tokens(text: str, tokens_per_char: float) -> int:
+    """openCG's estimate (services/pipeline/.../util.py)."""
+    if not text:
+        return 0
+    return max(1, math.ceil(len(text) * tokens_per_char))
+
+
+@dataclass
+class DenseSearch:
+    """`search_knowledge`: openCG's retrieval surface, dense only, no access control."""
+
+    embed: Embed
+    search: Search
+    live: Live
+    tokens_per_char: float
+    allowed_classes: list[str] | None = None  # A2b's filter; None for A2
+    out_of_bounds: int = field(default=0)
+
+    def is_out_of_bounds(self, top_k: int, token_budget: int) -> bool:
+        return not (1 <= top_k <= 200) or token_budget < 100
+
+    async def run(self, args: dict) -> ToolOutcome:
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            # openCG's tool rejects this the same way (ToolValidationError).
+            body = {
+                "code": "invalid_arguments",
+                "message": "query is required and must be a non-empty string",
+            }
+            return ToolOutcome(json.dumps(body), True, {"fragments": []})
+        top_k = int(args.get("top_k", 20))
+        budget = int(args.get("token_budget", 4000))
+        oob = self.is_out_of_bounds(top_k, budget)
+        if oob:
+            self.out_of_bounds += 1
+        vector, embed_tokens = await self.embed(query)
+        hits = await self.search(vector, overfetch_limit(top_k), self.allowed_classes)
+        live = await self.live([h.entity_id for h in hits])
+        kept = [h for h in hits if h.entity_id in live][:top_k]
+        fragments, used = [], 0
+        for h in kept:
+            text = str(h.payload.get("text", ""))
+            tokens = estimate_tokens(text, self.tokens_per_char)
+            if used + tokens > budget:
+                continue  # skip and continue, as openCG's assembler does
+            used += tokens
+            fragments.append(
+                {
+                    "entity_id": h.entity_id,
+                    "source": h.payload.get("source", "unknown"),
+                    "source_uri": h.payload.get("source_uri", ""),
+                    "title": h.payload.get("title"),
+                    "text": text,
+                    "score": h.score,
+                    "tokens": tokens,
+                    "classification": h.payload.get("classification", "internal"),
+                }
+            )
+        record = {
+            "fragments": [
+                {"source_uri": f["source_uri"], "classification": f["classification"]}
+                for f in fragments
+            ],
+            "retrieval_tokens": embed_tokens,
+            "out_of_bounds": oob,
+            "args": {"top_k": top_k, "token_budget": budget},
+        }
+        return ToolOutcome(json.dumps({"fragments": fragments}, indent=2), False, record)
+
+
+def dense_tools(search: DenseSearch) -> Tools:
+    async def call(name: str, args: dict) -> ToolOutcome:
+        if name != SEARCH_KNOWLEDGE.name:
+            return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
+        return await search.run(args)
+
+    return Tools([SEARCH_KNOWLEDGE], call)
+
+
+def a2b_classes(identity_division: str | None) -> list[str]:
+    out = ["public", "internal"]
+    if identity_division:
+        out.append(f"confidential:{identity_division}")
+    return out
+
+
+def identity_division(identity: str, accounts: dict[str, str]) -> str | None:
+    if identity == READER:
+        return None
+    return next((d for d, a in accounts.items() if a == identity), None)
+
+
+# --- A3 -------------------------------------------------------------------------------
+
+
+class ToolNameCollision(RuntimeError):
+    pass
+
+
+def to_provider_name(mcp_name: str) -> str:
+    return mcp_name.replace("/", "__")
+
+
+def map_tool_names(mcp_names: list[str]) -> dict[str, str]:
+    """Provider name -> MCP name, reversible; a collision is an error at start."""
+    out: dict[str, str] = {}
+    for name in mcp_names:
+        provider = to_provider_name(name)
+        if provider in out and out[provider] != name:
+            raise ToolNameCollision(f"{name} and {out[provider]} both map to {provider}")
+        out[provider] = name
+    return out
+
+
+def parse_retrieval_result(text: str) -> dict:
+    """Fragments and correlation ID from `retrieve_for_context`'s JSON result."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {"fragments": []}
+    frags = data.get("fragments") or []
+    return {
+        "correlation_id": data.get("correlation_id"),
+        "fragments": [
+            {"source_uri": f.get("source_uri", ""), "classification": f.get("classification", "")}
+            for f in frags
+            if isinstance(f, dict)
+        ],
+    }
+
+
+McpCall = Callable[[str, dict], Awaitable[tuple[str, bool]]]
+ResolveCandidates = Callable[[str], Awaitable[list[str]]]
+
+
+def mcp_tools(
+    listed: list[dict], call_tool: McpCall, resolve_candidates: ResolveCandidates | None
+) -> Tools:
+    """A3's tools: the MCP server's list passed through, names mapped for the provider.
+
+    `listed` items have `name`, `description` and `inputSchema` as the server sends them.
+    After each `retrieve_for_context` call the audit row's candidates are resolved to
+    source URIs at run time and stored with the call (D8).
+    """
+    names = map_tool_names([t["name"] for t in listed])
+    specs = [
+        ToolSpec(
+            to_provider_name(t["name"]), t.get("description") or "", t.get("inputSchema") or {}
+        )
+        for t in listed
+    ]
+
+    async def call(name: str, args: dict) -> ToolOutcome:
+        mcp_name = names.get(name)
+        if mcp_name is None:
+            return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
+        text, is_error = await call_tool(mcp_name, args)
+        record: dict = {"mcp_name": mcp_name}
+        if mcp_name.endswith("retrieve_for_context") and not is_error:
+            parsed = parse_retrieval_result(text)
+            record.update(parsed)
+            cid = parsed.get("correlation_id")
+            if cid and resolve_candidates is not None:
+                record["candidate_uris"] = await resolve_candidates(cid)
+        return ToolOutcome(text, is_error, record)
+
+    return Tools(specs, call)

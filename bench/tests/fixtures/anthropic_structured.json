@@ -1,0 +1,9 @@
+{
+  "id": "msg_fixture_4", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+  "stop_reason": "end_turn", "stop_sequence": null,
+  "content": [
+    {"type": "thinking", "thinking": "", "signature": "sig-fixture"},
+    {"type": "text", "text": "{\"answer\": \"I don't know.\", \"abstain\": true, \"citations\": []}"}
+  ],
+  "usage": {"input_tokens": 150000, "output_tokens": 40, "cache_read_input_tokens": 0}
+}
