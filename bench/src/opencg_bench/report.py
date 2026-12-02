@@ -298,6 +298,7 @@ def _recall_summary(rows: list) -> dict | None:
         "candidate_first_at_3": frac(lambda x: (x["candidate_first_at"] or {}).get("3")),
         "candidate_first_at_5": frac(lambda x: (x["candidate_first_at"] or {}).get("5")),
         "candidate_conversation": frac(lambda x: x["candidate_conversation"]),
+        "candidate_support": frac(lambda x: x.get("candidate_support")),
     }
 
 
@@ -432,9 +433,14 @@ def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) ->
     """D14. A check whose arm wasn't run is 'not run'."""
     arms = {r.arm for r in rows}
     out = []
-    a0 = [r for r in rows if r.arm == "A0" and r.set == "entitled" and r.fictional]
+    # only conversations with a result: an all-missing A0 ran nothing and passes nothing
+    a0 = [
+        r
+        for r in rows
+        if r.arm == "A0" and r.set == "entitled" and r.fictional and r.right is not None
+    ]
     if "A0" in arms and a0:
-        acc = stats.mean([1.0 if r.right else 0.0 for r in a0 if r.right is not None] or [0.0])
+        acc = stats.mean([1.0 if r.right else 0.0 for r in a0])
         out.append(
             {
                 "check": "A0 fictional accuracy <= 2%",
@@ -642,13 +648,26 @@ def _fmt(x) -> str:
     return f"{x:.3f}"
 
 
+def _p100(x) -> str:
+    """A share as a percentage figure; "-" or "inf" for what isn't a finite number."""
+    if isinstance(x, int | float) and not isinstance(x, bool):
+        return f"{x * 100:.1f}"
+    return "-" if x is None else str(x)
+
+
+def _interval(iv) -> str:
+    if not isinstance(iv, list | tuple) or len(iv) != 2:
+        return "-"
+    return f"[{_fmt(iv[0])}, {_fmt(iv[1])}]"
+
+
 def _pct(block: dict | None) -> str:
     if block and block.get("withheld"):
-        return f"withheld: {block['missing_share'] * 100:.1f}% missing"
-    if not block or block.get("rate") is None:
+        return f"withheld: {_p100(block.get('missing_share'))}% missing"
+    if not block or not isinstance(block.get("rate"), int | float):
         return "-"
-    lo, hi = block["interval"]
-    return f"{block['rate'] * 100:.1f}% [{lo * 100:.1f}, {hi * 100:.1f}] (n={block['questions']})"
+    lo, hi = block.get("interval") or (None, None)
+    return f"{_p100(block['rate'])}% [{_p100(lo)}, {_p100(hi)}] (n={block['questions']})"
 
 
 ARM_LABELS = {
@@ -661,6 +680,7 @@ ARM_LABELS = {
 
 
 def to_markdown(card: dict) -> str:
+    card = _finite(card)  # no "nan" or "Infinity" reaches a table or a JSON block
     h = card["header"]
     lines = [
         f"# Benchmark scorecard: {h['run_id']}",
@@ -778,7 +798,9 @@ def to_markdown(card: dict) -> str:
             "Descriptive (H2-H5, exploratory):",
             "",
             "```json",
-            json.dumps(card["hypotheses"]["descriptive"], indent=2, sort_keys=True),
+            json.dumps(
+                card["hypotheses"]["descriptive"], indent=2, sort_keys=True, allow_nan=False
+            ),
             "```",
             "",
         ]
@@ -812,7 +834,7 @@ def to_markdown(card: dict) -> str:
             "(margins are recomputed if it is higher, never lowered).",
             "",
             "```json",
-            json.dumps(card["sigma_d"], indent=2, sort_keys=True),
+            json.dumps(card["sigma_d"], indent=2, sort_keys=True, allow_nan=False),
             "```",
             "",
         ]
@@ -828,7 +850,7 @@ def to_markdown(card: dict) -> str:
         worst = (c.get("manski") or {}).get("worst_case_for_new")
         lines.append(
             f"| {c['model']} | {c['new']} | {c['reference']} | {c['metric']} | "
-            f"{_fmt(c['difference'])} | {c['interval']} | {_fmt(worst)} | {c['dropped']} | "
+            f"{_fmt(c['difference'])} | {_interval(c['interval'])} | {_fmt(worst)} | {c['dropped']} | "
             f"{mc['flips_new_only']}/{mc['flips_reference_only']} | {_fmt(mc['p'])} |"
         )
     flipped = [
