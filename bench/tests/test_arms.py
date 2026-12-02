@@ -37,7 +37,7 @@ def test_a1_reads_only_what_the_identity_may_read(ds) -> None:
 
 def test_a1_includes_the_divisions_pack_documents(ds) -> None:
     ctx = arms.build_a1_context(ds, q(ds, "q-lookup"), "retail", window=1_000_000, reserve=0)
-    assert "retail-credit-decisioning-policy" in ctx.included  # retail pack, confidential
+    assert "pack:retail-credit-decisioning-policy" in ctx.included  # retail pack, confidential
     assert "data-classification-standard" not in ctx.included  # group pack: not a division
     assert "fee-schedule" in ctx.included
 
@@ -56,6 +56,7 @@ def test_a1_truncation_keeps_every_group(ds) -> None:
     assert len(ctx.included) == 4
     assert ctx.empty_groups == []  # public, internal, confidential each kept at least one
     classes = {ds.docs[i].classification if i in ds.docs else "pack" for i in ctx.included}
+    assert all(i in ds.docs or i.startswith("pack:") for i in ctx.included)
     assert {"public", "internal", "confidential:retail"} <= classes | {"pack"}
 
 

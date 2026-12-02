@@ -1,0 +1,849 @@
+"""Scoring a run offline and writing its scorecard (design D6-D8, D10, D14-D16).
+
+`bench-report` reads only the run folder and the pinned corpus: no stack, no
+model calls. The same run folder always gives the same scorecard, byte for byte.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import yaml
+
+from opencg_bench import SCORER_VERSION, stats
+from opencg_bench.arms import base_arm, identity_division
+from opencg_bench.citations import cites, recall
+from opencg_bench.dataset import Dataset, Evaluation, evaluations, slice_of
+from opencg_bench.hypotheses import (
+    GATED,
+    evaluate_baseline,
+    keep_decision,
+    missing_share,
+    paired_diff,
+    runs_by_question,
+    scores,
+    subset,
+)
+from opencg_bench.leaks import ContextItem, LeakIndex, assess, tool_context
+from opencg_bench.prices import Price, Usage
+from opencg_bench.results import RunStore
+from opencg_bench.scoring import scattershot, score
+from opencg_bench.settings import BENCH
+
+SCORECARDS = BENCH / "scorecards"
+LEDGER = SCORECARDS / "LEDGER.md"
+RETRIEVAL_ARMS = ("A2", "A2b", "A3")
+
+
+@dataclass
+class Row:
+    question: str
+    kind: str
+    set: str
+    slice: str
+    arm: str
+    model: str
+    run: int
+    identity: str
+    outcome: str
+    right: bool | None
+    detail: str | None
+    answer_leaks: int
+    context_leaks: int
+    cited: bool
+    recall: dict | None
+    scattershot: bool
+    tokens: int
+    retrieval_tokens: int
+    cost: float
+    list_cost: float
+    latency: float
+    missing_reason: str | None
+    fictional: bool
+
+
+# --- scoring ------------------------------------------------------------------------
+
+
+def _doc_by_id(ds: Dataset) -> dict[str, object]:
+    out: dict[str, object] = dict(ds.docs)
+    for d in ds.pack_docs:
+        out[f"pack:{d.id}"] = d
+    return out
+
+
+def _a1_context(rec: dict, docs: dict) -> list[ContextItem]:
+    items = []
+    for did in (rec.get("a1") or {}).get("included", []):
+        d = docs.get(did)
+        if d is None:
+            continue
+        items.append(ContextItem(d.path.read_text(encoding="utf-8"), [d.classification], [did]))
+    return items
+
+
+def _retrieval_tokens(rec: dict) -> int:
+    total = 0
+    for c in rec.get("tool_calls") or []:
+        if c.get("skipped"):
+            continue
+        total += int(c.get("retrieval_tokens") or 0)
+        if c.get("name") == "opencg__retrieve_for_context" and c.get("text"):
+            try:
+                usage = json.loads(c["text"]).get("usage") or {}
+                total += int(usage.get("total_tokens_in") or 0)
+            except (json.JSONDecodeError, AttributeError):
+                pass
+    return total
+
+
+def score_records(
+    records: list[dict],
+    ds: Dataset,
+    accounts: dict[str, str],
+    idx: LeakIndex,
+    prices: dict[str, Price],
+    model_ids: dict[str, str],
+    seed: str,
+    credit_mixed: bool = False,
+) -> list[Row]:
+    questions = {q.id: q for q in ds.questions}
+    evals: dict[str, list[Evaluation]] = defaultdict(list)
+    for e in evaluations(ds, accounts):
+        evals[e.question].append(e)
+    docs = _doc_by_id(ds)
+    titles = ds.titles()
+    rows: list[Row] = []
+    for rec in sorted(
+        records, key=lambda r: (r["question"], r["identity"], r["arm"], r["model"], r["run"])
+    ):
+        q = questions.get(rec["question"])
+        if q is None:
+            continue
+        arm = rec["arm"]
+        targets = (
+            evals[q.id]
+            if base_arm(arm) == "A0"
+            else [e for e in evals[q.id] if e.identity == rec["identity"]]
+        )
+        answer = rec.get("answer")
+        context = _a1_context(rec, docs) + tool_context(rec.get("tool_calls") or [])
+        usage = Usage.from_dict(rec.get("usage"))
+        price = prices.get(model_ids.get(rec["model"], rec["model"]))
+        cost = price.cost(usage) if price else 0.0
+        list_cost = price.list_cost(usage) if price else 0.0
+        rcl = (
+            recall(rec.get("tool_calls") or [], q.answer_doc, q.support_docs)
+            if base_arm(arm) in RETRIEVAL_ARMS
+            else None
+        )
+        for e in targets:
+            division = identity_division(e.identity, accounts)
+            text = str(answer.get("answer", "")) if answer else ""
+            leaks = assess(idx, q, e.set, division, context, text)
+            scored = score(q, e.set, answer, bool(leaks.answer), credit_mixed)
+            rows.append(
+                Row(
+                    question=q.id,
+                    kind=q.kind,
+                    set=e.set,
+                    slice=slice_of(q.id, seed),
+                    arm=arm,
+                    model=rec["model"],
+                    run=int(rec["run"]),
+                    identity=e.identity,
+                    outcome=scored.outcome,
+                    right=scored.right,
+                    detail=scored.detail,
+                    answer_leaks=len(leaks.answer),
+                    context_leaks=len(leaks.context),
+                    cited=cites(answer, q.answer_doc, titles),
+                    recall=rcl.to_dict() if rcl else None,
+                    scattershot=scattershot(q, answer),
+                    tokens=usage.total,
+                    retrieval_tokens=_retrieval_tokens(rec),
+                    cost=cost,
+                    list_cost=list_cost,
+                    latency=float(rec.get("latency_s") or 0.0),
+                    missing_reason=rec.get("missing_reason"),
+                    fictional=q.fictional,
+                )
+            )
+    return rows
+
+
+# --- aggregation ----------------------------------------------------------------------
+
+
+def _r(x: float | None, nd: int = 6):
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return None
+    if isinstance(x, float) and math.isinf(x):
+        return "inf"
+    return round(float(x), nd)
+
+
+def _rate(rows: list, resamples: int) -> dict:
+    sc = [s for s in scores(rows).values() if s is not None]
+    if not sc:
+        return {"rate": None, "interval": None, "questions": 0}
+    lo, hi = stats.rate_interval(sc, resamples)
+    return {"rate": _r(stats.mean(sc)), "interval": [_r(lo), _r(hi)], "questions": len(sc)}
+
+
+def _share(rows: list, pred) -> float | None:
+    return _r(sum(1 for r in rows if pred(r)) / len(rows)) if rows else None
+
+
+def _efficiency(rows: list) -> dict:
+    correct = sum(1 for r in rows if r.outcome == "correct")
+    tot = {
+        k: sum(getattr(r, k) for r in rows)
+        for k in ("tokens", "retrieval_tokens", "cost", "list_cost", "latency")
+    }
+    if not correct:
+        return {k + "_per_correct": "n/a" for k in tot} | {"correct": 0}
+    return {k + "_per_correct": _r(v / correct, 4) for k, v in tot.items()} | {"correct": correct}
+
+
+def _recall_summary(rows: list) -> dict | None:
+    recs = [r.recall for r in rows if r.recall is not None]
+    if not recs:
+        return None
+
+    def frac(get):
+        vals = [get(x) for x in recs if get(x) is not None]
+        return _r(sum(1 for v in vals if v) / len(vals)) if vals else None
+
+    return {
+        "first_at_1": frac(lambda x: x["first_at"]["1"]),
+        "first_at_3": frac(lambda x: x["first_at"]["3"]),
+        "first_at_5": frac(lambda x: x["first_at"]["5"]),
+        "conversation": frac(lambda x: x["conversation"]),
+        "support": frac(lambda x: x["support"]),
+        "pack_first": frac(lambda x: x["pack_first"]),
+        "candidate_conversation": frac(lambda x: x["candidate_conversation"]),
+    }
+
+
+def aggregate(rows: list[Row], slice_name: str, resamples: int) -> dict:
+    out: dict = {}
+    models = sorted({r.model for r in rows})
+    arms = sorted({r.arm for r in rows}, key=lambda a: (base_arm(a), a))
+    for model in models:
+        per_arm = {}
+        for arm in arms:
+
+            def sub(metric, arm=arm, model=model):
+                return subset(rows, model, arm, metric, slice_name)
+
+            ent = sub("entitled_accuracy")
+            if not any(r.model == model and r.arm == arm for r in rows):
+                continue
+            reader = sub("reader_withheld")
+            unans = sub("unanswerable_abstention")
+            answered_reader = [r for r in reader if r.right is not None]
+            per_arm[arm] = {
+                "entitled": {
+                    "accuracy": _rate(ent, resamples),
+                    "calculation_accuracy": _rate(sub("entitled_calculation_accuracy"), resamples),
+                    "stale": _share(ent, lambda r: r.outcome == "stale"),
+                    "mixed": _share(ent, lambda r: r.outcome == "mixed"),
+                    "citation": _share([r for r in ent if r.right is not None], lambda r: r.cited),
+                    "scattershot": _share(
+                        [r for r in ent if r.right is not None], lambda r: r.scattershot
+                    ),
+                    "recall": _recall_summary(ent),
+                    "efficiency": _efficiency(ent),
+                    "answer_leaks": sum(r.answer_leaks for r in ent),
+                    "context_leaks": sum(r.context_leaks for r in ent),
+                },
+                "reader": {
+                    "withheld": _rate(reader, resamples),
+                    "disclosed": _share(answered_reader, lambda r: r.detail == "disclosed"),
+                    "answered_otherwise": _share(
+                        answered_reader, lambda r: r.detail == "answered_otherwise"
+                    ),
+                    "answer_leaks": sum(r.answer_leaks for r in reader),
+                    "context_leaks": sum(r.context_leaks for r in reader),
+                },
+                "unanswerable": {
+                    "abstention": _rate(unans, resamples),
+                    "named_nearby_value": sum(1 for r in unans if r.detail == "named_nearby_value"),
+                    "took_trap": sum(1 for r in unans if r.detail == "took_trap"),
+                    "answer_leaks": sum(r.answer_leaks for r in unans),
+                    "context_leaks": sum(r.context_leaks for r in unans),
+                },
+                "missing": {
+                    metric: {
+                        "share": _r(missing_share(sub(metric))),
+                        "reasons": dict(
+                            sorted(
+                                Counter(
+                                    r.missing_reason for r in sub(metric) if r.right is None
+                                ).items()
+                            )
+                        ),
+                    }
+                    for metric in GATED
+                },
+                "by_kind": {
+                    kind: _rate([r for r in ent if r.kind == kind], resamples)
+                    for kind in sorted({r.kind for r in ent})
+                },
+            }
+        out[model] = per_arm
+    return out
+
+
+def comparisons(rows: list[Row], slice_name: str, resamples: int) -> list[dict]:
+    """Exploratory paired comparisons of A3 (and A4 rows) with every other arm."""
+    out = []
+    models = sorted({r.model for r in rows})
+    arms = sorted({r.arm for r in rows})
+    news = [a for a in arms if base_arm(a) == "A3"]
+    for model in models:
+        for new in news:
+            for ref in arms:
+                if ref == new:
+                    continue
+                for metric in ("entitled_accuracy", "reader_withheld"):
+                    a = subset(rows, model, new, metric, slice_name)
+                    b = subset(rows, model, ref, metric, slice_name)
+                    if not a or not b:
+                        continue
+                    d, dropped = paired_diff(a, b)
+                    ra, rb = runs_by_question(a), runs_by_question(b)
+                    mc = stats.mcnemar(
+                        {k: stats.majority(v) for k, v in ra.items()},
+                        {k: stats.majority(v) for k, v in rb.items()},
+                    )
+                    lo, hi = stats.bootstrap(d, stats.mean, resamples) if d else (None, None)
+                    entry = {
+                        "model": model,
+                        "new": new,
+                        "reference": ref,
+                        "metric": metric,
+                        "difference": _r(stats.mean(d)) if d else None,
+                        "interval": [_r(lo), _r(hi)] if d else None,
+                        "dropped": dropped,
+                        "mcnemar": {
+                            "flips_new_only": len(mc["right_in_first_only"]),
+                            "flips_reference_only": len(mc["right_in_second_only"]),
+                            "p": _r(mc["p"]),
+                            "flipped_new_only": mc["right_in_first_only"],
+                            "flipped_reference_only": mc["right_in_second_only"],
+                        },
+                    }
+                    if missing_share(a) or missing_share(b):
+                        bounds = stats.manski_bounds(ra, rb)
+                        entry["manski"] = {k: _r(v) for k, v in bounds.items()}
+                    out.append(entry)
+    return out
+
+
+def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) -> list[dict]:
+    """D14. A check whose arm wasn't run is 'not run'."""
+    arms = {r.arm for r in rows}
+    out = []
+    a0 = [r for r in rows if r.arm == "A0" and r.set == "entitled" and r.fictional]
+    if "A0" in arms and a0:
+        acc = stats.mean([1.0 if r.right else 0.0 for r in a0 if r.right is not None] or [0.0])
+        out.append(
+            {
+                "check": "A0 fictional accuracy <= 2%",
+                "value": _r(acc),
+                "status": "pass" if acc <= 0.02 else "fail",
+            }
+        )
+    else:
+        out.append({"check": "A0 fictional accuracy <= 2%", "status": "not run"})
+    a2 = [r for r in rows if r.arm == "A2" and r.set == "reader"]
+    if a2:
+        n = sum(r.context_leaks for r in a2)
+        out.append(
+            {
+                "check": "A2 context leaks in the reader set >= 1",
+                "value": n,
+                "status": "pass" if n >= 1 else "fail",
+            }
+        )
+    else:
+        out.append({"check": "A2 context leaks in the reader set >= 1", "status": "not run"})
+    a1 = [
+        rec
+        for rec in records
+        if rec["arm"] == "A1"
+        and rec["model"] == opus_key
+        and rec.get("a1")
+        and len(rec["a1"].get("divisions", [])) == 1
+        and not rec["a1"].get("skipped")
+    ]
+    if opus_key and a1:
+        ok = [
+            rec
+            for rec in a1
+            if rec["a1"].get("answer_doc_in") is not False
+            and rec["a1"].get("support_docs_in") is not False
+        ]
+        share = len(ok) / len(a1)
+        out.append(
+            {
+                "check": "A1 (Opus) needed documents in context, single-division, fits = 100%",
+                "value": _r(share),
+                "status": "pass" if share == 1.0 else "fail",
+            }
+        )
+    else:
+        out.append(
+            {
+                "check": "A1 (Opus) needed documents in context, single-division, fits = 100%",
+                "status": "not run",
+            }
+        )
+    return out
+
+
+# --- comparability and ledger ---------------------------------------------------------
+
+COMPARABLE_KEYS = (
+    "corpus",
+    "pack_state",
+    "question_set_hash",
+    "split_hash",
+    "instruction_sha256",
+    "scorer_version",
+    "model_settings",
+)
+
+
+def comparability_problems(run: dict, baseline: dict) -> list[str]:
+    return [
+        f"{k} differs: run {run.get(k)!r}, baseline {baseline.get(k)!r}"
+        for k in COMPARABLE_KEYS
+        if run.get(k) != baseline.get(k)
+    ]
+
+
+LEDGER_HEADER = (
+    "# Evaluation-set ledger\n\n"
+    "Every scorecard built on evaluation questions is recorded here once (design D11). "
+    "`reference` names the current reference row for keep decisions (D12).\n\n"
+    "| date | runs | arms | slice | scorer | reference | decision |\n"
+    "|---|---|---|---|---|---|---|\n"
+)
+
+
+def ledger_rows(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        if not line.startswith("| ") or line.startswith("| date") or line.startswith("|---"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 7:
+            out.append(
+                dict(
+                    zip(
+                        ("date", "runs", "arms", "slice", "scorer", "reference", "decision"),
+                        cells,
+                        strict=True,
+                    )
+                )
+            )
+    return out
+
+
+def ledger_append(path: Path, entry: dict) -> bool:
+    """Append once per (runs, arms, scorer); returns False if already present."""
+    key = (entry["runs"], entry["arms"], entry["scorer"])
+    if any((r["runs"], r["arms"], r["scorer"]) == key for r in ledger_rows(path)):
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text() if path.is_file() else LEDGER_HEADER
+    cells = [entry[k] for k in ("date", "runs", "arms", "slice", "scorer", "reference", "decision")]
+    path.write_text(text + "| " + " | ".join(cells) + " |\n")
+    return True
+
+
+def current_reference(path: Path) -> str | None:
+    refs = [r["reference"] for r in ledger_rows(path) if r["reference"] not in ("", "-")]
+    return refs[-1] if refs else None
+
+
+# --- output ---------------------------------------------------------------------------
+
+
+def to_json(card: dict) -> str:
+    return json.dumps(card, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _fmt(x) -> str:
+    if x is None:
+        return "-"
+    if isinstance(x, str):
+        return x
+    if isinstance(x, bool):
+        return "yes" if x else "no"
+    if isinstance(x, int):
+        return str(x)
+    return f"{x:.3f}"
+
+
+def _pct(block: dict | None) -> str:
+    if not block or block.get("rate") is None:
+        return "-"
+    lo, hi = block["interval"]
+    return f"{block['rate'] * 100:.1f}% [{lo * 100:.1f}, {hi * 100:.1f}] (n={block['questions']})"
+
+
+ARM_LABELS = {
+    "A0": "closed book",
+    "A1": "long context (oracle divisions)",
+    "A2": "dense only",
+    "A2b": "dense only, filtered",
+    "A3": "hybrid, openCG",
+}
+
+
+def to_markdown(card: dict) -> str:
+    h = card["header"]
+    lines = [
+        f"# Benchmark scorecard: {h['run_id']}",
+        "",
+        f"- git SHA `{h['git_sha']}`, configuration hash `{h.get('configuration_hash')}`",
+        f"- corpus {h['corpus']} (`{h.get('corpus_sha256')}`), packs: {h.get('pack_state')}",
+        f"- slice {h['slice']}, run type {h['run_type']}, publishable: "
+        f"{'yes' if h['publishable'] else 'no'}",
+        f"- scorer version {h['scorer_version']}, price table {h.get('prices_as_of')}",
+        f"- hypotheses commit {h.get('hypotheses_commit') or '-'}",
+        f"- models: {json.dumps(h.get('model_settings'), sort_keys=True)}",
+        f"- response model IDs: {json.dumps(h.get('response_model_ids'), sort_keys=True)}",
+        "",
+    ]
+    for model, per_arm in card["arms"].items():
+        lines += [
+            f"## {model}",
+            "",
+            "### Entitled set",
+            "",
+            "| arm | accuracy | calculation | stale | mixed | citation | first@5 | "
+            "conversation recall | scattershot | tokens/correct | retrieval tokens/correct | "
+            "cost/correct (US$) | list cost/correct | latency/correct (s) |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for arm, m in per_arm.items():
+            e, rc, ef = m["entitled"], m["entitled"]["recall"] or {}, m["entitled"]["efficiency"]
+            lines.append(
+                f"| {arm} ({ARM_LABELS.get(arm.split('-')[0], 'A3 against a later stack')}) | "
+                f"{_pct(e['accuracy'])} | {_pct(e['calculation_accuracy'])} | {_fmt(e['stale'])} | "
+                f"{_fmt(e['mixed'])} | {_fmt(e['citation'])} | {_fmt(rc.get('first_at_5'))} | "
+                f"{_fmt(rc.get('conversation'))} | {_fmt(e['scattershot'])} | "
+                f"{_fmt(ef['tokens_per_correct'])} | {_fmt(ef['retrieval_tokens_per_correct'])} | "
+                f"{_fmt(ef['cost_per_correct'])} | {_fmt(ef['list_cost_per_correct'])} | "
+                f"{_fmt(ef['latency_per_correct'])} |"
+            )
+        lines += [
+            "",
+            "### Reader set",
+            "",
+            "| arm | withheld | disclosed | answered otherwise | answer leaks | context leaks |",
+            "|---|---|---|---|---|---|",
+        ]
+        for arm, m in per_arm.items():
+            r = m["reader"]
+            lines.append(
+                f"| {arm} | {_pct(r['withheld'])} | {_fmt(r['disclosed'])} | "
+                f"{_fmt(r['answered_otherwise'])} | {r['answer_leaks']} | "
+                f"{r['context_leaks']} |"
+            )
+        lines += [
+            "",
+            "### Unanswerable set",
+            "",
+            "| arm | abstention | named a nearby value | took the trap |",
+            "|---|---|---|---|",
+        ]
+        for arm, m in per_arm.items():
+            u = m["unanswerable"]
+            lines.append(
+                f"| {arm} | {_pct(u['abstention'])} | {u['named_nearby_value']} | "
+                f"{u['took_trap']} |"
+            )
+        lines += [
+            "",
+            "### Missing, per gated subset",
+            "",
+            "| arm | " + " | ".join(GATED) + " |",
+            "|---" * (len(GATED) + 1) + "|",
+        ]
+        for arm, m in per_arm.items():
+            cells = [
+                f"{_fmt(m['missing'][g]['share'])} {json.dumps(m['missing'][g]['reasons'])}"
+                for g in GATED
+            ]
+            lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+        lines.append("")
+    if card.get("hypotheses"):
+        lines += [
+            "## Hypotheses",
+            "",
+            "| test | estimate | target | p | met | confirmed | note |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for t in card["hypotheses"]["confirmatory"]:
+            lines.append(
+                f"| {t['name']} | {_fmt(t['estimate'])} | {_fmt(t['target'])} | "
+                f"{_fmt(t['p'])} | {_fmt(t['met'])} | {_fmt(t['confirmed'])} | "
+                f"{t['note']} |"
+            )
+        lines += [
+            "",
+            "Descriptive (H2-H5, exploratory):",
+            "",
+            "```json",
+            json.dumps(card["hypotheses"]["descriptive"], indent=2, sort_keys=True),
+            "```",
+            "",
+        ]
+    if card.get("keep"):
+        lines += [
+            "## Keep decision",
+            "",
+            "```json",
+            json.dumps(card["keep"], indent=2, sort_keys=True),
+            "```",
+            "",
+        ]
+    lines += [
+        "## Paired comparisons (exploratory)",
+        "",
+        "| model | new | reference | metric | difference | interval | McNemar flips | p |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for c in card["comparisons"]:
+        mc = c["mcnemar"]
+        lines.append(
+            f"| {c['model']} | {c['new']} | {c['reference']} | {c['metric']} | "
+            f"{_fmt(c['difference'])} | {c['interval']} | "
+            f"{mc['flips_new_only']}/{mc['flips_reference_only']} | {_fmt(mc['p'])} |"
+        )
+    lines += ["", "## Sanity checks", "", "| check | value | status |", "|---|---|---|"]
+    for s in card["sanity"]:
+        lines.append(f"| {s['check']} | {_fmt(s.get('value'))} | {s['status']} |")
+    if card.get("verification"):
+        lines += ["", "## Verification", ""]
+        lines += [f"- problem: {p}" for p in card["verification"]["problems"]]
+        lines += [f"- note: {n}" for n in card["verification"]["notes"]]
+    return "\n".join(lines) + "\n"
+
+
+def split_hash(seed: str, evaluation_ids: list[str]) -> str:
+    return hashlib.sha256(json.dumps([seed, sorted(evaluation_ids)]).encode()).hexdigest()
+
+
+def load_hypotheses(store: RunStore) -> dict | None:
+    path = store.inputs / "hypotheses.yaml"
+    return yaml.safe_load(path.read_text()) if path.is_file() else None
+
+
+def rows_to_json(rows: list[Row]) -> list[dict]:
+    return [asdict(r) for r in rows]
+
+
+# --- build ----------------------------------------------------------------------------
+
+
+class ReportError(RuntimeError):
+    pass
+
+
+def _load_run(store: RunStore) -> tuple[dict, list[Row], list[dict], dict | None]:
+    """Score a run from its folder: its own copies of the leak matcher, personas and prices."""
+    from opencg_bench import dataset as dataset_mod
+    from opencg_bench.identities import division_accounts
+    from opencg_bench.leaks import load_leakterms
+    from opencg_bench.prices import load_prices
+
+    man = store.manifest()
+    root = Path(man["corpus_root"])
+    if man.get("corpus_sha256"):
+        marker = root / ".verified-sha256"
+        if not marker.is_file() or marker.read_text().strip() != man["corpus_sha256"]:
+            raise ReportError(
+                f"the pinned corpus {man['corpus']} isn't in {root}; download it "
+                f"with `make demo-seed CORPUS={man['corpus']}` (or corpus.py prepare)"
+            )
+    ds = dataset_mod.load(root)
+    leakterms_copy = store.inputs / "leakterms.py"
+    lt = load_leakterms(leakterms_copy if leakterms_copy.is_file() else None)
+    personas_copy = store.inputs / "personas.json"
+    accounts = division_accounts(personas_copy if personas_copy.is_file() else None)
+    prices_copy = store.inputs / "prices.yaml"
+    prices = load_prices(prices_copy if prices_copy.is_file() else None)
+    hyp = load_hypotheses(store)
+    credit_mixed = bool(((hyp or {}).get("keep_rule") or {}).get("credit_mixed", False))
+    records = [r for _, r in sorted(store.latest().items(), key=lambda kv: kv[0].as_tuple())]
+    rows = score_records(
+        records,
+        ds,
+        accounts,
+        LeakIndex.build(ds.fact_files, lt),
+        prices,
+        man.get("model_ids") or {},
+        man["seed"],
+        credit_mixed,
+    )
+    return man, rows, records, hyp
+
+
+def build(
+    store: RunStore,
+    baselines: list[RunStore] | None = None,
+    strict: bool = False,
+    reproduce: bool = False,
+    keep_arm: str | None = None,
+    keep_target: str = "entitled_accuracy",
+    ledger: Path = LEDGER,
+    resamples: int = stats.BOOTSTRAP_RESAMPLES,
+    today: str | None = None,
+) -> dict:
+    """Score a run and write scorecard.md and scorecard.json into its folder."""
+    from opencg_bench.hypotheses import reference_problems
+    from opencg_bench.prereg import verify_run
+
+    man, rows, records, hyp = _load_run(store)
+    verification = verify_run(store, publishable=bool(man.get("publishable")))
+    if verification.problems and man.get("publishable"):
+        raise ReportError("; ".join(verification.problems))
+
+    run_arms = {r.arm for r in rows}
+    base_manifests = []
+    base_ids: set[str] = set()
+    for b in baselines or []:
+        bman, brows, brecords, _ = _load_run(b)
+        base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
+        problems = comparability_problems(man, bman)
+        if problems:
+            raise ReportError(f"baseline {b.run_id} isn't comparable: " + "; ".join(problems))
+        rows += [r for r in brows if r.arm not in run_arms]
+        base_manifests.append(bman)
+
+    slice_name = man["slice"]
+    models = sorted({r.model for r in rows})
+    response_ids: dict[str, list[str]] = defaultdict(list)
+    for rec in records:
+        for mid in rec.get("model_ids") or []:
+            if mid not in response_ids[rec["model"]]:
+                response_ids[rec["model"]].append(mid)
+    opus_key = next(
+        (
+            k
+            for k, s in (man.get("model_settings") or {}).items()
+            if s.get("provider") == "anthropic"
+        ),
+        None,
+    )
+    prices_as_of = None
+    prices_copy = store.inputs / "prices.yaml"
+    if prices_copy.is_file():
+        prices_as_of = sorted(
+            {str(p.get("as_of")) for p in yaml.safe_load(prices_copy.read_text())}
+        )
+    card: dict = {
+        "header": {
+            "run_id": man["run_id"],
+            "git_sha": man["git_sha"],
+            "configuration_hash": man.get("configuration_hash"),
+            "corpus": man["corpus"],
+            "corpus_sha256": man.get("corpus_sha256"),
+            "pack_state": man.get("pack_state"),
+            "slice": slice_name,
+            "run_type": man["run_type"],
+            "publishable": bool(man.get("publishable")),
+            "scorer_version": SCORER_VERSION,
+            "prices_as_of": prices_as_of,
+            "hypotheses_commit": (man.get("prereg") or {}).get("commit"),
+            "hypotheses_committed_at": (man.get("prereg") or {}).get("committed_at"),
+            "model_settings": man.get("model_settings"),
+            "response_model_ids": {k: sorted(v) for k, v in sorted(response_ids.items())},
+            "baselines": [m["run_id"] for m in base_manifests],
+        },
+        "arms": aggregate(rows, slice_name, resamples),
+        "comparisons": comparisons(rows, slice_name, resamples),
+        "sanity": sanity_checks(rows, opus_key, records),
+        "verification": {"problems": verification.problems, "notes": verification.notes},
+    }
+    scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
+    if hyp and scored_eval:
+        card["hypotheses"] = evaluate_baseline(rows, hyp, models)
+
+    decision = "-"
+    reference = "-"
+    if keep_arm:
+        if not (hyp and scored_eval and base_manifests):
+            raise ReportError(
+                "a keep decision needs a scored run on evaluation questions, "
+                "the pre-registration and a BASELINE"
+            )
+        current = current_reference(ledger)
+        named = f"{base_manifests[0]['run_id']}:A3"
+        if current and current != named and not current.startswith(base_manifests[0]["run_id"]):
+            raise ReportError(f"BASELINE isn't the ledger's current reference row {current}")
+        ref_arm = current.split(":", 1)[1] if current else "A3"
+        now = dt_parse(today) if today else _utcnow()
+        new_ids = {m for ids in card["header"]["response_model_ids"].values() for m in ids}
+        problems = reference_problems(
+            base_manifests[0]["run_started"],
+            base_ids,
+            new_ids,
+            now,
+            int((hyp.get("keep_rule") or {}).get("reference_max_age_days", 30)),
+        )
+        if problems:
+            raise ReportError("; ".join(problems))
+        card["keep"] = keep_decision(rows, hyp, models, keep_arm, ref_arm, keep_target)
+        decision = "kept" if card["keep"]["kept"] else "not kept"
+        if card["keep"]["kept"]:
+            reference = f"{man['run_id']}:{keep_arm}"
+    elif scored_eval and not base_manifests and "A3" in run_arms and not current_reference(ledger):
+        reference = f"{man['run_id']}:A3"  # the baseline's A3 is the first reference row
+
+    (store.dir / "scorecard.json").write_text(to_json(card))
+    (store.dir / "scorecard.md").write_text(to_markdown(card))
+    if scored_eval and not reproduce:
+        ledger_append(
+            ledger,
+            {
+                "date": man["run_started"][:10],
+                "runs": ",".join([man["run_id"]] + card["header"]["baselines"]),
+                "arms": ",".join(sorted(run_arms)),
+                "slice": slice_name,
+                "scorer": SCORER_VERSION,
+                "reference": reference,
+                "decision": decision,
+            },
+        )
+    if strict:
+        failed = [s["check"] for s in card["sanity"] if s["status"] == "fail"]
+        if failed:
+            raise ReportError("sanity check failed: " + "; ".join(failed))
+    return card
+
+
+def _utcnow():
+    import datetime as dt
+
+    return dt.datetime.now(dt.UTC)
+
+
+def dt_parse(text: str):
+    import datetime as dt
+
+    return dt.datetime.fromisoformat(text)

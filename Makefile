@@ -164,11 +164,11 @@ BENCH_ARGS = $(if $(ARMS),--arms $(ARMS)) $(if $(MODELS),--models $(MODELS)) \
 bench: ## Run the benchmark by hand: make bench ARMS=A3 MODELS=gemma SLICE=dev LIMIT=20 (see docs/BENCHMARK.md)
 	uv run --project bench --frozen python -m opencg_bench run $(BENCH_ARGS)
 
-bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>] [STRICT=1] [REPRODUCE=1]
+bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>] [KEEP=<A4 arm>] [STRICT=1] [REPRODUCE=1]
 	@test -n "$(RUN)" || { echo "usage: make bench-report RUN=<run-id>" >&2; exit 2; }
 	uv run --project bench --frozen python -m opencg_bench report --run $(RUN) \
 	  $(if $(BASELINE),--baseline $(BASELINE)) $(if $(filter 1,$(STRICT)),--strict) \
-	  $(if $(filter 1,$(REPRODUCE)),--reproduce)
+	  $(if $(filter 1,$(REPRODUCE)),--reproduce) $(if $(KEEP),--keep $(KEEP))
 
 demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
 	./demo/scripts/smoke.sh

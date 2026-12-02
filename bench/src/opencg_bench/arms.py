@@ -60,6 +60,7 @@ class A1Context:
     support_docs_in: bool | None
     divisions: list[str]
     window: int
+    skipped: int = 0
 
     def record(self) -> dict:
         return {
@@ -70,6 +71,7 @@ class A1Context:
             "support_docs_in": self.support_docs_in,
             "divisions": self.divisions,
             "window": self.window,
+            "skipped": self.skipped,
         }
 
 
@@ -107,15 +109,18 @@ def build_a1_context(
     budget = max(0, window - reserve)
     used, parts, included = 0, [], []
     filled: set[tuple[str, int]] = set()
+    skipped = 0
     for d in interleaved:
         body = read(d)
         block = f"Document ID: {d.id}\nTitle: {d.title}\n\n{body}"
         tokens = estimate_doc_tokens(body, chars_per_token)
         if used + tokens > budget:
+            skipped += 1
             continue
         used += tokens
         parts.append(block)
-        included.append(d.id)
+        # pack documents are tagged so they never collide with a corpus ID (D8)
+        included.append(d.id if d.origin == "corpus" else f"pack:{d.id}")
         filled.add((d.division, _cls_key(d.classification)))
     names = {0: "public", 1: "internal", 2: "confidential"}
     empty = [f"{div}/{names[c]}" for div, c in order if (div, c) not in filled]
@@ -129,6 +134,7 @@ def build_a1_context(
         support_docs_in=all(s in inc for s in q.support_docs) if q.support_docs else None,
         divisions=divisions,
         window=window,
+        skipped=skipped,
     )
 
 
