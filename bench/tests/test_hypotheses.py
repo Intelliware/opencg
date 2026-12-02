@@ -70,7 +70,7 @@ def test_h1_met_but_not_confirmed() -> None:
     res = evaluate_baseline(rows, hyp, ["opus"])
     t = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:opus")
     assert t["met"] is True and t["confirmed"] is False
-    assert any("m kept at 6" in n for n in res["notes"])  # one model run: m stays 6
+    assert any("the other 3 enter at p = 1" in n for n in res["notes"])  # m stays 6
 
 
 def test_h6_with_its_target() -> None:
@@ -278,3 +278,49 @@ def test_comparisons_cover_all_four_gated_metrics() -> None:
         rows += arm_rows("A2", "opus", 0.5, n=10, set_=set_, kind=kind)
     metrics = {c["metric"] for c in comparisons(rows, "eval", resamples=50)}
     assert metrics == set(GATED)
+
+
+def _three_model_rows():
+    rows = []
+    for model in ("opus", "gemma", "sonnet"):
+        rows += (
+            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
+        )
+    return rows
+
+
+def test_holm_refuses_more_tests_than_the_pre_registered_m() -> None:
+    import pytest
+    from opencg_bench.hypotheses import _holm_fixed_m
+
+    with pytest.raises(ValueError, match="pre-registered at m = 2"):
+        _holm_fixed_m({"a": 0.01, "b": 0.01, "c": 0.01}, 2, 0.05)
+    # a third model would make six H1 tests (plus H6): nothing is confirmed
+    res = evaluate_baseline(_three_model_rows(), HYP, ["gemma", "opus", "sonnet"])
+    assert not any(t["confirmed"] for t in res["confirmatory"])
+    assert any("more than the pre-registered holm_m = 6" in n for n in res["notes"])
+    # so does an extra pre-registered comparison
+    hyp = {**HYP, "confirmatory": {**HYP["confirmatory"]}}
+    hyp["confirmatory"]["H1"] = {
+        **HYP["confirmatory"]["H1"],
+        "comparisons": [["A3", "A2"], ["A3", "A2b"], ["A3", "A1"]],
+    }
+    res = evaluate_baseline(_three_model_rows(), hyp, ["gemma", "opus"])
+    assert not any(t["confirmed"] for t in res["confirmatory"])
+
+
+def test_holm_pads_a_short_family_to_m_at_p_one() -> None:
+    from opencg_bench.hypotheses import _holm_fixed_m
+
+    # alone, p = 0.02 rejects at 0.05; in a family of 6 its threshold is 0.05/6
+    assert _holm_fixed_m({"a": 0.02}, 1, 0.05) == {"a": True}
+    assert _holm_fixed_m({"a": 0.02}, 6, 0.05)["a"] is False
+    assert _holm_fixed_m({"a": 0.005, "b": float("nan")}, 6, 0.05) == {
+        "a": True,
+        "b": False,
+        **{f"__pad_{i}": False for i in range(4)},
+    }
+    # one model run: its two H1 tests enter a family of 6 and the note says so
+    rows = arm_rows("A3", "opus", 0.9) + arm_rows("A2", "opus", 0.2) + arm_rows("A2b", "opus", 0.2)
+    res = evaluate_baseline(rows, HYP, ["opus"])
+    assert any("the other 3 enter at p = 1" in n for n in res["notes"])
