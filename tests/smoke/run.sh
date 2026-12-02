@@ -92,6 +92,15 @@ kill_ingestion_children() {
   ' >/dev/null 2>&1 || true
 }
 
+# reap_stage_leader: reap the stage's leader once it has exited. Until it is
+# reaped, a zombie leader still counts as a member of its process group (on
+# Linux), so `kill -0 -- -PGID` would keep succeeding after every process died.
+reap_stage_leader() {
+  case "$(ps -o stat= -p "$ACTIVE_PID" 2>/dev/null)" in
+    "" | Z*) wait "$ACTIVE_PID" 2>/dev/null || true ;;
+  esac
+}
+
 # stop_stage: stop the active stage's timer, then its whole process group
 # (TERM, then KILL after a 5 s grace), and wait until the group is gone.
 # Waiting on the stage's subshell alone isn't enough: it dies at once on TERM
@@ -105,12 +114,16 @@ stop_stage() {
   if [ -n "$ACTIVE_PID" ]; then
     local tries=0
     kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+    reap_stage_leader
     while kill -0 -- "-$ACTIVE_PID" >/dev/null 2>&1; do
-      if [ "$tries" -ge 50 ]; then
+      if [ "$tries" -eq 50 ]; then
         kill -KILL -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+      elif [ "$tries" -ge 70 ]; then
+        printf '✗ stage process group %s still running after KILL\n' "$ACTIVE_PID" >&2
         break
       fi
       sleep 0.1
+      reap_stage_leader
       tries=$((tries + 1))
     done
     wait "$ACTIVE_PID" 2>/dev/null || true
@@ -139,7 +152,9 @@ trap 'exit 130' INT TERM
 auth_init
 
 (
-  sleep "$SMOKE_TIMEOUT_SECONDS"
+  # sleep gets no stdout or stderr, so killing this timer leaves nothing that
+  # holds run.sh's output open (a pipe such as `make smoke | tee` would wait).
+  sleep "$SMOKE_TIMEOUT_SECONDS" >/dev/null 2>&1
   printf '\n✗ full smoke exceeded %ss overall deadline\n' "$SMOKE_TIMEOUT_SECONDS" >&2
   kill -TERM "$$"
 ) &
@@ -162,6 +177,9 @@ run_timed() {
   local remaining=$((SMOKE_TIMEOUT_SECONDS - (SECONDS - START_SECONDS)))
   say "$name"
   if [ "$remaining" -le 0 ]; then
+    if [ -n "$hint" ]; then
+      printf '  to resume: %s\n' "$hint" >&2
+    fi
     fail "$name: no time left in the ${SMOKE_TIMEOUT_SECONDS}s overall budget"
   fi
   if [ "$timeout" -gt "$remaining" ]; then
@@ -173,10 +191,12 @@ run_timed() {
   "$@" >"$STAGE_LOG" 2>&1 </dev/null &
   ACTIVE_PID=$!
   set +m
+  # The timer's sleep must not hold run.sh's stdout and stderr open (a pipe
+  # such as `make smoke | tee` would wait for it).
   (
     sleep "$timeout"
     kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
-  ) &
+  ) </dev/null >/dev/null 2>&1 &
   STAGE_TIMER=$!
   local status
   if wait "$ACTIVE_PID"; then
