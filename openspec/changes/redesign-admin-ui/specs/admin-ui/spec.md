@@ -2,7 +2,7 @@
 
 ### Requirement: Semantic design tokens for both themes
 
-The admin UI SHALL define semantic design tokens as CSS variables for surfaces, text, borders, focus ring, accent, the status colours `success`, `warning`, `danger` and `info`, and chart series, plus typography, spacing, radius, elevation and motion. Every colour token MUST have a light and a dark value. Storybook MUST include a Foundations page that renders the tokens from the CSS variables.
+The admin UI SHALL define semantic design tokens as CSS variables for surfaces, text, borders, focus ring, a brand colour, the status colours `success`, `warning`, `danger` and `info`, and chart series, plus typography, spacing, radius, elevation and motion. Every colour token MUST have a light and a dark value. Hover and focus surfaces MUST stay neutral, never the brand colour. Storybook MUST render the tokens from the CSS variables.
 
 #### Scenario: Every colour token has both theme values
 
@@ -11,8 +11,13 @@ The admin UI SHALL define semantic design tokens as CSS variables for surfaces, 
 
 #### Scenario: Foundations page shows the live tokens
 
-- **WHEN** a reviewer opens the Foundations page in Storybook and flips the theme toolbar
+- **WHEN** a reviewer opens the Foundations story in Storybook and flips the theme toolbar
 - **THEN** the colour, type, spacing, radius, elevation and motion samples re-render with the selected theme's values
+
+#### Scenario: Hover stays neutral
+
+- **WHEN** a user hovers an entity row, a ghost button or a menu item in either theme
+- **THEN** its background is the neutral hover surface, not the brand colour
 
 ### Requirement: Colour contrast meets WCAG 2.2 AA in both themes
 
@@ -38,6 +43,12 @@ The admin UI SHALL provide a command palette, opened from every page with `⌘K`
 - **WHEN** a user on `/queries` presses `Ctrl+K`, types `ent` and presses `Enter`
 - **THEN** the palette opens with the search field focused, "Go to Entities" is the active result, and the browser navigates to `/entities`
 
+#### Scenario: Shortcut hints match the platform without a hydration warning
+
+- **WHEN** a page loads on macOS and on another platform
+- **THEN** the palette control shows `⌘K` on macOS and `Ctrl K` elsewhere
+- **AND** the console shows no hydration warning and the hint causes no layout shift
+
 #### Scenario: Escape restores focus
 
 - **WHEN** a user opens the palette from a focused button and presses `Esc`
@@ -55,7 +66,7 @@ The admin UI SHALL provide a command palette, opened from every page with `⌘K`
 
 ### Requirement: Every primary action is in the command palette
 
-Each primary action of the shell and of every page SHALL be a command in the palette, declared in one command registry. In this change those are: go to each of the six pages, search vectors for the typed text, find a concept by the typed text, start a git ingestion run, switch theme to light, dark or system, collapse or expand the sidebar, show keyboard shortcuts, and sign out in `oidc` mode.
+Each primary action of the shell and of every page SHALL be a command in the palette, declared in one command registry. Here: go to each of the six pages and to Help and status, search vectors for the typed text, find a concept by the typed text, start a git ingestion run, switch theme to light, dark or system, collapse or expand the sidebar, show keyboard shortcuts, and sign out in `oidc` mode.
 
 #### Scenario: Registry covers navigation and declared actions
 
@@ -82,11 +93,11 @@ Each primary action of the shell and of every page SHALL be a command in the pal
 
 - **WHEN** the auth mode is `none`
 - **THEN** the palette lists no "Sign out" command
-- **AND** in `oidc` mode it does
+- **AND** in `oidc` mode it does, and running it signs the user out exactly as the user menu's Sign out does
 
 ### Requirement: Documented keyboard shortcuts
 
-The admin UI SHALL provide these shortcuts: `G` then `O`, `G`, `V`, `E`, `Q` or `I` to go to Overview, Graph, Vectors, Entities, Queries or Ingestion; `/` to focus the page's search field; `[` to collapse or expand the sidebar; `?` to open a shortcuts dialog; and `Esc` to close the open overlay. The dialog, palette hints and README MUST list the same shortcuts.
+The admin UI SHALL provide these shortcuts: `G` then `O`, `G`, `V`, `E`, `Q`, `I` or `H` to go to Overview, Graph, Vectors, Entities, Queries, Ingestion or Help; `/` to focus the page's search field; `[` to collapse or expand the sidebar; `?` to open a shortcuts dialog; and `Esc` to close the open overlay. The dialog, the help page, palette hints and `docs/ADMIN_UI.md` MUST list the same shortcuts.
 
 #### Scenario: Go-to sequence navigates
 
@@ -97,16 +108,17 @@ The admin UI SHALL provide these shortcuts: `G` then `O`, `G`, `V`, `E`, `Q` or 
 
 - **WHEN** a user on `/vectors` presses `/`
 - **THEN** the vector search field is focused and no `/` is typed into it
+- **AND** on `/graph` with no `tab` parameter, `/` focuses the map's concept search
 
 #### Scenario: Shortcuts dialog lists every shortcut
 
 - **WHEN** a user presses `?`
 - **THEN** a dialog lists every shortcut in the shortcut map with its keys and effect
 
-#### Scenario: README matches the shortcut map
+#### Scenario: Documentation matches the shortcut map
 
 - **WHEN** the shortcut documentation unit test runs
-- **THEN** the README's keyboard shortcut table lists exactly the shortcuts in the shortcut map
+- **THEN** the keyboard shortcut table in `docs/ADMIN_UI.md` lists exactly the shortcuts in the shortcut map
 
 ### Requirement: Single-key shortcuts are safe and can be turned off
 
@@ -129,13 +141,24 @@ Every route SHALL render one page header inside `main` with exactly one `h1`, a 
 
 #### Scenario: One h1 per route
 
-- **WHEN** each of `/`, `/graph`, `/vectors`, `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` loads
+- **WHEN** each of `/`, `/graph`, `/vectors`, `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]`, `/ingestion` and `/help` loads
 - **THEN** `main` contains exactly one `h1`, at the same font size on every route
 
 #### Scenario: Detail pages show where you are
 
 - **WHEN** a user opens `/entities/<id>`
 - **THEN** the header shows breadcrumbs "Entities › <entity title>", an `h1` with the entity title, and the document title `<entity title> · openCG`
+- **AND** the entity title appears as a heading only once
+
+#### Scenario: One heading per audit record
+
+- **WHEN** a user opens `/queries/<id>`
+- **THEN** exactly one heading named `Audit #<id>` exists, and it is the `h1`
+
+#### Scenario: No skipped heading levels
+
+- **WHEN** axe checks `/entities/<id>` and `/queries/<id>`
+- **THEN** the section headings below the `h1` are `h2`, with no level skipped
 
 ### Requirement: Loading skeletons on every route
 
@@ -146,6 +169,12 @@ Every route SHALL show its page header and a skeleton shaped like its content wh
 - **WHEN** a user clicks the Entities link while the pipeline is slow to answer
 - **THEN** the Entities page header and a table skeleton appear before the data arrives
 
+#### Scenario: Detail pages show a header placeholder
+
+- **WHEN** a user clicks an entity row while the entity read is slow
+- **THEN** the breadcrumb "Entities ›" and a title placeholder of the final header's height appear before the entity data
+- **AND** replacing the placeholder with the title causes no layout shift
+
 #### Scenario: Each overview card loads on its own
 
 - **WHEN** the entity read is slow and the other reads are fast
@@ -153,7 +182,7 @@ Every route SHALL show its page header and a skeleton shaped like its content wh
 
 ### Requirement: Error and not-found states
 
-An uncaught error while rendering a route SHALL show an error state inside the app shell, with a plain-language title, a Retry action that re-renders the route, a link to service-health guidance and a reference ID matching the server log. An unknown path or missing record MUST show a not-found state in the shell with links to Overview and the command palette.
+An uncaught error while rendering a route SHALL show an error state inside the app shell, with a plain-language title, a Retry action that fetches the route's data again, a link to the help page's service status, and a reference ID: the server's error digest, or a generated ID logged to the browser console when there is none. An unknown path or missing record MUST show a not-found state in the shell.
 
 #### Scenario: Pipeline unreachable
 
@@ -163,12 +192,17 @@ An uncaught error while rendering a route SHALL show an error state inside the a
 #### Scenario: Retry recovers
 
 - **WHEN** the pipeline comes back and the user clicks Retry
-- **THEN** the page renders its data without a full browser reload
+- **THEN** the route's server data is fetched again and the page renders it without a full browser reload
 
 #### Scenario: Unknown entity
 
 - **WHEN** a user opens `/entities/does-not-exist`
-- **THEN** the not-found state renders inside the shell with links to Overview and the command palette
+- **THEN** the not-found state renders inside the shell with links to Overview, Help and the command palette
+
+#### Scenario: Client-side error without a digest
+
+- **WHEN** an error thrown in the browser reaches the error boundary
+- **THEN** the error state shows a reference ID, and the same ID is written to the browser console with the error
 
 ### Requirement: No layout shift on load
 
@@ -200,7 +234,7 @@ Every route SHALL be usable from 360 px wide upwards without horizontal page scr
 
 ### Requirement: Quiet motion that respects reduced-motion settings
 
-Transitions and animations SHALL last no more than 200 ms and use the motion tokens. When the user's system asks for reduced motion, every motion token MUST resolve to `0ms` and no element may animate.
+Transitions and animations SHALL last no more than 200 ms and use the motion tokens, including in the vendored dialog, drawer, menu and skeleton primitives. When the user's system asks for reduced motion, every motion token MUST resolve to `0ms` and no element may animate or transition.
 
 #### Scenario: Reduced motion turns animation off
 
@@ -209,8 +243,8 @@ Transitions and animations SHALL last no more than 200 ms and use the motion tok
 
 #### Scenario: Standard motion is short
 
-- **WHEN** the palette opens with motion allowed
-- **THEN** its transition duration is at most 200 ms
+- **WHEN** the palette, the drawer or the user menu opens with motion allowed
+- **THEN** its animation or transition duration is at most 200 ms
 
 ### Requirement: Keyboard and screen-reader access
 
@@ -233,41 +267,52 @@ Every page SHALL start with a "Skip to content" link targeting `main`, use landm
 
 ### Requirement: Automated accessibility checks
 
-The e2e suite SHALL run axe with the WCAG 2.2 A and AA rule sets on every route in the light and dark themes and fail on any `serious` or `critical` violation, reporting lesser ones. Storybook MUST include the accessibility addon so authors see violations per story.
+The e2e suite SHALL run axe with the WCAG 2.2 A and AA rules on every route, the help page, an error state and a not-found page, in both themes. It MUST fail on any `serious` or `critical` violation, except page-body violations on routes awaiting a redesign that are listed in a checked-in exceptions file naming route, rule, element and roadmap item. Storybook MUST include the accessibility addon.
 
 #### Scenario: Every route passes axe in both themes
 
 - **WHEN** `make e2e` runs the accessibility spec
-- **THEN** no route in either theme has a `serious` or `critical` axe violation
+- **THEN** no route in either theme has a `serious` or `critical` axe violation that is not listed in the exceptions file
+
+#### Scenario: Shell, overview and help have no exceptions
+
+- **WHEN** the exceptions file is read
+- **THEN** it lists no entry for `/` or `/help`, the error or not-found states, or any element of the sidebar, user menu, palette, banner or page header
+
+#### Scenario: Exceptions only shrink
+
+- **WHEN** a listed exception no longer occurs on its route
+- **THEN** the accessibility spec fails until the entry is removed from the file
 
 #### Scenario: A violation fails the build
 
 - **WHEN** a change adds an icon-only button without an accessible name
 - **THEN** the accessibility spec fails naming the rule, route, theme and element
 
-### Requirement: User menu with identity, mode and preferences
+#### Scenario: Form fields on unredesigned pages are labelled
 
-The sidebar footer SHALL hold a user menu showing who is using the UI and how: in `oidc` mode the principal and roles with Sign out; in `none` mode "Local mode, not signed in" with no Sign out. The menu MUST also offer the theme choice and the keyboard shortcuts dialog.
+- **WHEN** axe checks `/vectors`, `/entities` and `/graph?tab=concepts`
+- **THEN** the vector query, `top_k`, entity filter, freshness select and concept search fields each have an accessible name
 
-#### Scenario: Signed-in user
+### Requirement: Help and status page
 
-- **WHEN** `alice` with roles `admin` and `reader` opens the user menu in `oidc` mode
-- **THEN** it shows `alice`, both roles, the theme choice, Keyboard shortcuts and Sign out
+The admin UI SHALL serve `/help`, which works without internet access and shows whether the pipeline and ingestion services are answering, how to connect an AI tool over MCP (with the MCP server URL when `OPENCG__MCP__PUBLIC_URL` is set), and every keyboard shortcut. In-app guidance MUST link to this page rather than to repository documents the admin UI cannot serve.
 
-#### Scenario: Local mode
+#### Scenario: Service status
 
-- **WHEN** the auth mode is `none` and a user opens the user menu
-- **THEN** it shows "Local mode, not signed in" and no Sign out
+- **WHEN** ingestion is stopped and a user opens `/help`
+- **THEN** the pipeline shows as answering and ingestion as not answering
 
-### Requirement: Compact unauthenticated-mode banner
+#### Scenario: MCP connection details
 
-In `none` mode the unauthenticated-mode banner SHALL be a single line above the page header, reading "Unauthenticated mode — local use only.", with a "Why?" disclosure that holds the full explanation and the setting to change. It MUST appear on every page and MUST NOT be dismissible.
+- **WHEN** `OPENCG__MCP__PUBLIC_URL` is `http://localhost:8181` and a user opens `/help#connect`
+- **THEN** the page shows that URL with a copy control and steps for Claude Code, Claude Desktop and Cursor
+- **AND** when the setting is unset, the page says where to find the URL instead
 
-#### Scenario: One line, full detail on request
+#### Scenario: Guidance links stay inside the app
 
-- **WHEN** a user in `none` mode opens any route and activates "Why?"
-- **THEN** the banner shows the full explanation naming `OPENCG__AUTH__MODE=oidc`
-- **AND** before that it occupies a single line at desktop width
+- **WHEN** the error state, the not-found state and the getting-started checklist render
+- **THEN** their guidance links point to `/help` or other admin UI routes, and any link to hosted documentation is marked as external
 
 ### Requirement: Storybook coverage for the shell
 
@@ -276,7 +321,7 @@ Every new shell and page-frame component SHALL have a `*.stories.tsx` neighbour 
 #### Scenario: Shell stories build
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** stories exist for the sidebar, user menu, theme menu, command palette, shortcuts dialog, page header, empty state, error state, page skeleton, mode banner and getting-started checklist
+- **THEN** stories exist for the sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status, getting-started checklist and the token foundations
 - **AND** the build exits 0
 
 ## MODIFIED Requirements
@@ -299,9 +344,10 @@ Vendored files under `src/components/ui/**` are exempt from the `*.stories.tsx` 
 
 #### Scenario: No raw palette colours in authored code
 
-- **WHEN** `pnpm --filter @opencg/admin-ui lint` runs on authored code containing `text-emerald-600` or `#10b981`
+- **WHEN** `pnpm --filter @opencg/admin-ui lint` runs on authored `.ts` or `.tsx` code containing `text-emerald-600` or `#10b981`, whether in a `className`, a helper's return string, a status object or a canvas constant
 - **THEN** lint fails naming the file and the class or literal
-- **AND** files under `src/components/ui/` and `*.stories.tsx` are not checked by this rule
+- **AND** strings such as `#run-now`, and `#418` inside a longer string or a comment, are not flagged
+- **AND** files under `src/components/ui/`, `*.stories.tsx` and tests are not checked by this rule
 
 #### Scenario: Charts and the graph canvas follow the theme
 
@@ -358,7 +404,7 @@ The admin UI SHALL present a persistent left sidebar with the openCG logo and na
 
 ### Requirement: Overview dashboard at /
 
-The admin UI home page SHALL be an overview dashboard composed only from existing pipeline read endpoints (no new API surface): stat cards for entity total, queries in the last 100 audits, candidate relationships and supported of configured connectors, each linking to its page; a Tremor chart of recent query activity; top sources; recent queries; and recent ingestion runs. Each card MUST load and fail on its own.
+The admin UI home page SHALL be an overview dashboard composed only from existing pipeline read endpoints (no new API surface): stat cards for entity total, queries in the last 100 audits, candidate relationships and supported of configured connectors, each linking to its page; a Tremor chart of recent query activity; top sources; recent queries; and recent ingestion runs. Each card MUST load and fail on its own, and each endpoint MUST be read at most once per page load.
 
 #### Scenario: Dashboard renders from existing endpoints
 
@@ -368,9 +414,15 @@ The admin UI home page SHALL be an overview dashboard composed only from existin
 
 #### Scenario: Dashboard degrades gracefully
 
-- **WHEN** one of the underlying reads fails
-- **THEN** the affected card renders an error state naming the service it could not reach
+- **WHEN** one of the underlying reads fails, by a refused connection or by an error status such as `502` from a stopped ingestion service
+- **THEN** the affected card renders an error state naming the service it could not reach, not an empty or zero value
 - **AND** the remaining cards render normally
+
+#### Scenario: Sign-in and permission interrupts still apply
+
+- **WHEN** an overview read gets `401` in `oidc` mode
+- **THEN** the browser is sent to sign in and returns to `/`, as on other pages
+- **AND** when a read gets `403`, the permission-denied page renders instead of a card error
 
 #### Scenario: Labels say what is counted
 
@@ -380,10 +432,49 @@ The admin UI home page SHALL be an overview dashboard composed only from existin
 #### Scenario: Getting started on an empty stack
 
 - **WHEN** the catalogue has no entities and no audit rows
-- **THEN** the overview shows a getting-started checklist with "Ingest a repository" (linking to the Run-now form), "Search the catalogue" (linking to `/vectors`) and "Connect an AI tool" (linking to the demo guide), and no `make` command in its text
-- **AND** each step shows as done once its data exists
+- **THEN** the overview shows a two-step getting-started checklist: "Ingest a repository" (linking to the Run-now form) and "Connect an AI tool and ask it a question" (linking to `/help#connect`), plus an untracked suggestion to try a vector search, and no `make` command in its text
+- **AND** the first step shows as done once an entity exists, and the second once an audit row exists
 
 #### Scenario: First search without a terminal
 
-- **WHEN** a new user on an empty stack follows the checklist with a reachable fixture repository
+- **WHEN** a new user on an empty stack follows the checklist with a reachable fixture repository, in a manual walkthrough recorded in the pull request
 - **THEN** they reach a vector search result in four clicks or fewer, plus typing the repository URL and the query
+
+### Requirement: Sign-out and signed-in user display
+
+The sidebar SHALL hold a user menu. In `oidc` mode its trigger is labelled "Signed in as <principal>" and shows the principal and roles, and the menu offers Sign out. In `none` mode the trigger reads "Local mode, not signed in" and there is no Sign out. In both modes the menu offers the theme choice, keyboard shortcuts and help. Sign-out, from the menu or the palette, MUST delete the server-side session and redirect to the IdP's end-session endpoint.
+
+#### Scenario: Sign-out ends the session
+
+- **WHEN** a signed-in user opens the user menu, chooses Sign out and then opens `/ingestion`
+- **THEN** they are sent to sign in again
+
+#### Scenario: Signed-in user
+
+- **WHEN** `alice` with roles `admin` and `reader` opens the user menu in `oidc` mode
+- **THEN** the trigger's accessible name is "Signed in as alice", and the menu shows `alice`, both roles, the theme choice, Keyboard shortcuts, Help and status, and Sign out
+
+#### Scenario: Local mode
+
+- **WHEN** the auth mode is `none` and a user opens the user menu
+- **THEN** it shows "Local mode, not signed in" and no Sign out
+
+#### Scenario: Sign-out follows the identity provider's redirect
+
+- **WHEN** a signed-in user runs Sign out from the command palette
+- **THEN** the browser posts the sign-out form from the admin UI's own origin and follows the redirect to the IdP's end-session endpoint
+
+### Requirement: Unauthenticated-mode banner
+
+In `none` mode, every page SHALL show a persistent banner stating that the UI is unauthenticated and for local use only, and the admin UI MUST log a startup warning. No sign-out control is shown in this mode. The banner MUST be a single line above the page header reading "Unauthenticated mode — local use only.", with a "Why?" disclosure holding the full explanation and the setting to change, and MUST NOT be dismissible.
+
+#### Scenario: Unauthenticated mode is visible
+
+- **WHEN** the auth mode is `none`
+- **THEN** every page shows the unauthenticated-mode banner, and no sign-out control appears in the sidebar, the user menu or the command palette
+
+#### Scenario: One line, full detail on request
+
+- **WHEN** a user in `none` mode opens any route and activates "Why?"
+- **THEN** the banner shows the full explanation naming `OPENCG__AUTH__MODE=oidc`
+- **AND** before that it occupies a single line at desktop width

@@ -218,7 +218,17 @@ Each item has:
 
 **Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
 
-**Scope:** the first of four slices of the redesign. Design tokens for both themes, a slim app shell with the openCG logo, a command palette and keyboard shortcuts, one page frame for every route (header, loading skeleton, error and not-found states), a compact mode banner and user menu, and a rebuilt overview page with a getting-started path. Accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook. Page bodies other than the overview keep their layout until the follow-up slices.
+**Scope:** the first of four slices of the redesign:
+- design tokens for both themes;
+- a slim app shell with the openCG logo, a command palette and keyboard shortcuts;
+- one page frame for every route (header, loading skeleton, error and not-found states);
+- a compact mode banner and user menu;
+- an offline help and status page;
+- a rebuilt overview page with a getting-started path;
+- small label, target-size and overflow fixes on the other pages;
+- accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook.
+
+Page bodies other than the overview keep their layout until the follow-up slices. Accessibility exceptions for those bodies may sit in a checked-in list that the follow-ups empty.
 
 ### redesign-admin-data-pages
 
@@ -230,7 +240,7 @@ Each item has:
 
 **Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens, the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match".
 
-**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status. Each page registers its primary actions in the command palette.
+**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status. Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list.
 
 ### redesign-admin-graph-and-vectors
 
@@ -240,9 +250,9 @@ Each item has:
 - **Depends on:** redesign-admin-ui
 - **Source:** redesign-admin-ui (2026-12-02)
 
-**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's `top_k` field has no label and its model details are a cramped line of text.
+**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's model details are a cramped line of text, and its results are hard to scan.
 
-**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, and a search-first vector page with labelled controls. Each page registers its primary actions in the command palette. The graph behaviour in the `admin-ui` spec stays as it is.
+**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, and a search-first vector page. Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is.
 
 ### add-permission-aware-admin-actions
 
