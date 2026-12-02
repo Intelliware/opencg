@@ -3,29 +3,41 @@
 ## Purpose
 
 Expose retrieval, catalogue administration, vector search, and ingestion controls with full model-call observability.
+
 ## Requirements
+
 ### Requirement: Per-stage token accounting
 
-Every stage that invokes a model SHALL record `model`, `provider`, `tokens_in`, `tokens_out` (when the response carries them), and `latency_ms` on its OTel span AND increment `opencg_tokens_total{stage,model,provider,tenant,direction}`.
+Every stage that invokes a model SHALL record `model`, `provider`, `tokens_in`, `tokens_out` (when the response carries them), `latency_ms` and `cost_usd` on its OTel span AND increment `opencg_tokens_total{stage,model,provider,tenant,direction}` AND increment `opencg_cost_usd_total{provider,model,tenant}` by the cost computed from the configured price table (see the observability capability, "Cost computed wherever tokens are counted").
 
-Text relationship extraction MUST use `stage="graph_extract_text"` and emit an OTel span named `pipeline.graph_extract_text`. Deterministic Graphifyy extraction MUST use `stage="graph_extract_code"` and emit an OTel span named `pipeline.graph_extract_code` with `model="graphifyy"`, `provider="graphifyy"`, and zero tokens; it MUST NOT increment the token counter.
+Text relationship extraction MUST use `stage="graph_extract_text"` and emit an OTel span named `pipeline.graph_extract_text`. Deterministic Graphifyy extraction MUST use `stage="graph_extract_code"` and emit an OTel span named `pipeline.graph_extract_code` with `model="graphifyy"`, `provider="graphifyy"`, and zero tokens; it MUST NOT increment the token counter or the cost counter.
+
+Embedding calls made while ingesting chunks MUST use `stage="ingest_embed"`. The ingestion run MUST count the tokens of every successful embedding call, and the counter increments MUST be visible through the ingestion service's `/metrics` even when the run was started from the CLI.
 
 #### Scenario: Graph extraction token accounting
 
 - **WHEN** the ingestion service runs the extractor on a chunk and the chat model returns a usable response
-- **THEN** an OTel span `pipeline.graph_extract_text` is emitted with `model`, `provider`, `tokens_in`, `tokens_out`, and `latency_ms`
+- **THEN** an OTel span `pipeline.graph_extract_text` is emitted with `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms`, and `cost_usd`
 - **AND** `opencg_tokens_total{stage="graph_extract_text"}` increases by the recorded counts
+- **AND** `opencg_cost_usd_total` increases by the cost the price table gives for those counts
 
 #### Scenario: Code extraction emits a token-zero span
 
 - **WHEN** the ingestion service runs Graphifyy on a code file
 - **THEN** an OTel span `pipeline.graph_extract_code` is emitted with zero token attributes
 - **AND** `opencg_tokens_total{stage="graph_extract_code"}` is not incremented
+- **AND** `opencg_cost_usd_total{provider="graphifyy"}` is not incremented
+
+#### Scenario: Ingestion embedding is counted
+
+- **WHEN** an ingestion run embeds N chunks successfully
+- **THEN** `opencg_tokens_total{stage="ingest_embed",direction="in"}` increases by the sum of those calls' `tokens_in`
 
 #### Scenario: Other stages unchanged
 
 - **WHEN** a `/retrieve` call completes
 - **THEN** the existing token attribution for `hybrid_retrieval` and the vector-search admin endpoint remains as before
+- **AND** each of those increments is paired with a cost increment
 
 ### Requirement: Entity read HTTP endpoints
 
@@ -65,6 +77,8 @@ The pipeline service SHALL expose `POST /search/vector` accepting `{"query": <st
 
 The endpoint MUST NOT return hits whose catalogue entity is tombstoned. It SHALL over-fetch from the vector index (up to `min(2 × top_k, 200)` points), drop tombstoned hits using the catalog store's live-subset lookup, and return at most `top_k` hits. It MUST record the number of dropped hits as the `tombstoned_filtered` attribute of its span.
 
+The endpoint MUST NOT return hits the caller is not entitled to. After the tombstone filter, it MUST submit the remaining hits to the `opencg.entitlement` policy in one request with the caller's identity, drop denied hits, and record their number as the `entitlement_filtered` attribute of its span. When the policy is unavailable it MUST respond `503` with `code = "policy_unavailable"`.
+
 The endpoint MUST NOT write an audit row. It MUST emit an OTel span and increment the token counter as defined in the "Per-stage token accounting" requirement above.
 
 #### Scenario: Vector search end-to-end
@@ -90,11 +104,17 @@ The endpoint MUST NOT write an audit row. It MUST emit an OTel span and incremen
 - **WHEN** a client requests `top_k = 10`, 3 of the first 10 vector hits are tombstoned, and the first 20 vector hits include at least 10 live ones
 - **THEN** the response contains 10 live hits, in score order
 
+#### Scenario: Entitlement filters vector hits
+
+- **WHEN** a principal without the `legal` role searches with a query that matches a `confidential:legal` entity
+- **THEN** no hit carries that `entity_id`
+- **AND** the span's `entitlement_filtered` attribute counts it
+
 ### Requirement: Ingestion control proxies
 
 The pipeline service SHALL proxy three endpoints to the ingestion service over the compose network: `GET /ingestion/connectors`, `POST /ingestion/git/run`, and `GET /ingestion/runs/recent`. Failures from the ingestion service MUST surface as `502 Bad Gateway` with the upstream body included.
 
-The pipeline MUST NOT cache responses; the proxy is a thin pass-through so future cross-cutting concerns (OPA, rate limit) have a single attach point.
+The pipeline MUST NOT cache responses; the proxy is a thin pass-through so cross-cutting concerns (OPA, rate limit) have a single attach point. Each proxied call MUST be authorized as `ingestion.read` or `ingestion.run` before it is forwarded, and in `oidc` mode MUST forward the caller's bearer token so the ingestion service can authenticate and authorize it independently. Upstream `401` and `403` responses MUST be returned to the caller unchanged rather than as `502`.
 
 #### Scenario: Proxy connectors list
 
@@ -112,6 +132,11 @@ The pipeline MUST NOT cache responses; the proxy is a thin pass-through so futur
 
 - **WHEN** the ingestion service returns `500` to a proxied request
 - **THEN** the pipeline returns `502 Bad Gateway` with the upstream body included in the error payload
+
+#### Scenario: Reader cannot start a run
+
+- **WHEN** a principal with roles `["reader"]` calls `POST /ingestion/git/run`
+- **THEN** the pipeline returns `403` without contacting the ingestion service
 
 ### Requirement: Graph read endpoints
 
@@ -142,7 +167,7 @@ All endpoints MUST be read-only (no audit-row write side effects).
 
 ### Requirement: Graph admin write endpoints
 
-The pipeline service SHALL expose graph admin write endpoints. Each MUST be idempotent where the operation is semantically idempotent (re-promoting an already-confirmed edge is a no-op), and every state transition MUST persist a row in `opencg.graph_audit_log`.
+The pipeline service SHALL expose graph admin write endpoints. Each MUST be idempotent where the operation is semantically idempotent (re-promoting an already-confirmed edge is a no-op), and every state transition MUST persist a row in `opencg.graph_audit_log`. The row's `actor` MUST be the principal of the authenticated request (the stub principal in `none` mode), never a value read from configuration in `oidc` mode.
 
 - `POST /graph/concepts/{id}/promote` — `{reason?}` → `state = confirmed`.
 - `POST /graph/concepts/{id}/demote` — `{reason?}` → `state = candidate`.
@@ -159,9 +184,9 @@ The pipeline service SHALL expose graph admin write endpoints. Each MUST be idem
 
 #### Scenario: Promotion writes audit row
 
-- **WHEN** a client calls `POST /graph/concepts/{id}/promote` with `{reason:"reviewed"}`
+- **WHEN** a client authenticated as `alice` calls `POST /graph/concepts/{id}/promote` with `{reason:"reviewed"}`
 - **THEN** the concept's `state` becomes `confirmed`
-- **AND** a `graph_audit_log` row is written with `target_kind="concept"`, `from_state="candidate"`, `to_state="confirmed"`, `actor` derived from the identity stub, `reason="reviewed"`, and `before` / `after` snapshots
+- **AND** a `graph_audit_log` row is written with `target_kind="concept"`, `from_state="candidate"`, `to_state="confirmed"`, `actor="alice"`, `reason="reviewed"`, and `before` / `after` snapshots
 
 #### Scenario: Merging concepts re-points edges
 
@@ -174,6 +199,11 @@ The pipeline service SHALL expose graph admin write endpoints. Each MUST be idem
 
 - **WHEN** an admin calls `POST /graph/vocab` with `{name:"causes"}` and `causes` is already deprecated
 - **THEN** the response is `409 Conflict` with `code="vocab_name_in_use"`
+
+#### Scenario: Stub actor in open mode
+
+- **WHEN** the auth mode is `none` and a client promotes a concept
+- **THEN** the `graph_audit_log` row's `actor` is the configured stub principal
 
 ### Requirement: Graph extraction is invoked during ingestion
 
@@ -199,3 +229,92 @@ Failures MUST raise to the caller AND increment `opencg_extractor_errors_total{r
 - **THEN** `extract_for_chunk` is a no-op that returns an empty result without calling the chat model
 - **AND** no extractor token counter increments
 
+### Requirement: Request identity derivation
+
+The pipeline SHALL derive the identity of every request through one shared dependency. In `oidc` mode it MUST validate the bearer token and map its claims to `IdentityContext`; the `identity` object in a `/retrieve` body MUST be ignored. In `none` mode it MUST use the identity from the request body when present and the configured stub identity otherwise. Stage 1 (identity) MUST record `principal`, `tenant` and `auth_method` on its span.
+
+#### Scenario: Token identity wins over the body
+
+- **WHEN** in `oidc` mode a request authenticated as `bob` posts `/retrieve` with `identity.roles = ["admin","legal"]`
+- **THEN** entitlement is evaluated with `bob`'s token roles, not the body's roles
+
+#### Scenario: Stage span carries identity
+
+- **WHEN** any `/retrieve` call completes
+- **THEN** the `pipeline.identity` span has `principal`, `tenant` and `auth_method` attributes
+
+### Requirement: Entitlement enforcement at assembly
+
+The retrieval path SHALL run an entitle stage (span `pipeline.entitle`) between hybrid retrieval and assemble. It MUST send all candidates to the `opencg.entitlement` policy in one request, remove every denied candidate, and only then apply the token budget, so denied candidates never consume budget. The span MUST record `candidates_in`, `denied`, `policy_revision` and `latency_ms`. The assemble stage MUST NOT contain role or classification rules of its own.
+
+#### Scenario: Principal lacks entitlement
+
+- **WHEN** a retrieved document is classified `confidential:legal` and the principal does not have the `legal` role
+- **THEN** the document is excluded from the response
+- **AND** the audit record contains the document ID, the policy package consulted, the policy revision and the `deny` decision
+
+#### Scenario: Denied candidates do not use the budget
+
+- **WHEN** the top-scored candidate is denied and the remaining candidates fit the budget only without it
+- **THEN** the response includes the remaining allowed candidates up to the budget
+
+#### Scenario: One policy call per request
+
+- **WHEN** a `/retrieve` call produces 40 candidates
+- **THEN** the pipeline sends exactly one request to the OPA entitlement endpoint
+
+### Requirement: API action authorization
+
+Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
+
+#### Scenario: Reader cannot edit the graph
+
+- **WHEN** a principal with roles `["reader"]` calls `POST /graph/edges/{id}/promote`
+- **THEN** the response is `403` with `code = "forbidden"`
+- **AND** the edge's state is unchanged and no `graph_audit_log` row is written
+
+#### Scenario: Unmapped route fails the build
+
+- **WHEN** a contributor adds a pipeline route without an action mapping
+- **THEN** the route-coverage unit test fails and names the route
+
+### Requirement: Default action permissions
+
+The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `search.vector` and every `*.read` action, and MUST grant `admin` every action. Any action the policy does not know MUST be denied.
+
+#### Scenario: Reader can browse
+
+- **WHEN** a principal with roles `["reader"]` calls `GET /graph/concepts`
+- **THEN** the response is `200`
+
+#### Scenario: Admin can tombstone
+
+- **WHEN** a principal with roles `["admin"]` calls `DELETE /entities/{id}` for a current-run entity
+- **THEN** the entity is tombstoned
+
+### Requirement: Entitlement on entity routes
+
+`GET /entities` and `GET /entities/{id}` SHALL apply the same `opencg.entitlement` decision as `/retrieve`: a row the caller may not retrieve MUST NOT be listed, and `GET /entities/{id}` MUST respond `404` for it, exactly as for a missing entity. Policy unavailability MUST respond `503 policy_unavailable`.
+
+#### Scenario: Reader cannot open a confidential entity by id
+
+- **WHEN** a principal with roles `["reader"]` requests `GET /entities/{id}` for a `confidential:legal` entity
+- **THEN** the response is `404` and contains none of the entity's text
+
+### Requirement: Audit routes scoped to the caller's tenant
+
+`GET /audit/recent` SHALL list only retrieval audit rows whose `tenant` is the caller's tenant, and `GET /audit/{id}` MUST respond `404` for a row of another tenant.
+
+#### Scenario: Another tenant's audit row is not found
+
+- **WHEN** a caller in tenant `acme` requests `GET /audit/{id}` for a row written in tenant `default`
+- **THEN** the response is `404`
+
+### Requirement: Readiness requires the current schema
+
+The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`), naming the missing objects and the script to apply.
+
+#### Scenario: Unapplied init script makes the service unready
+
+- **WHEN** an existing volume has `opencg.access_audit_log` but no `opencg.audit_log.auth_method` column
+- **THEN** the pipeline's `/readyz` responds `503` naming `opencg.audit_log.auth_method` and `070_access_audit.sql`

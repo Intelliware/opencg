@@ -83,3 +83,12 @@
 - [x] 9.4 Note in `add-foundation` follow-up tracking which parts of its observability spec are delivered and which are deferred (spans for future stages, alerting) (done 2026-11-27: the Superseded table in `archive/2026-11-27-add-foundation/tasks.md` marks 13.2–13.6 shipped, and moves Loki to roadmap `add-log-aggregation` and alerting to `add-alerting`)
 - [ ] 9.4a Scaffold the follow-up change `add-log-aggregation` (structured JSON logs with `trace_id` and `correlation_id`, Loki in the overlay, trace-to-logs links) and bring it to the owner for approval
 - [ ] 9.5 After merge: `openspec archive add-observability-stack`
+
+## Disposition at archive (2026-12-01)
+
+| Task | Disposition |
+|---|---|
+| 7.3 Red-then-green proof of each new smoke check | Roadmap `add-observability-negative-checks` |
+| 7.5 `observability` as a required check | The ruleset file lists it and the job passes on `main`. Applying it to the live repository is an owner action outside OpenSpec |
+| 9.4a `add-log-aggregation` follow-up | Roadmap `add-log-aggregation` |
+| 9.5 Archive | Done by this archive |

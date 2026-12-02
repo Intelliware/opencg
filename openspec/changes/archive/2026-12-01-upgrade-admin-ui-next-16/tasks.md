@@ -46,3 +46,11 @@
 - [ ] 6.4 After merge, `openspec archive upgrade-admin-ui-next-16`.
 - [x] 6.6 Review fix (2026-11-23): after `add-identity-and-opa` merged into this branch, CI's stack runs in `oidc` mode and the nightly stress run hit the sign-in page. The script now reuses `e2e/.auth/alice.json` (or `STORAGE_STATE`), defaults `BASE_URL` to `localhost` like e2e so the session cookie applies, and names the sign-in redirect when it has no session.
 - [x] 6.5 Owner decided Q2 (nightly stress run, task 2.4) and Q3 (keep Tremor) on 2026-11-12.
+
+## Disposition at archive (2026-12-01)
+
+| Task | Disposition |
+|---|---|
+| 4.7 Fallback if #418 remains | Not needed: 4.3 and 4.5 showed no #418 |
+| 6.3 Closing comment for issue #2 | Not done: issue #2 was closed on 2026-11-24 without it |
+| 6.4 Archive | Done by this archive |
