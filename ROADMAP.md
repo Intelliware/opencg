@@ -233,11 +233,12 @@ Each item has:
 
 ### isolate-smoke-fixtures
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** smoke-testing
 - **Depends on:** none
 - **Source:** add-identity-and-opa verification (2026-11-23)
+- **Owner:** `emphilip`
 
 **Problem:** leftover smoke fixtures with identical text can push the current run's documents out of the top results, so smoke fails intermittently on long-lived stacks.
 
