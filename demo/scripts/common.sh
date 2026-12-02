@@ -14,21 +14,16 @@ KEYCLOAK_ENV_SCRIPT="$ROOT/scripts/keycloak-env.sh"
 source "$KEYCLOAK_ENV_SCRIPT"
 
 # cfg KEY DEFAULT: the shell value, else KEY in .env.keycloak (the bundled
-# Keycloak's secrets, e.g. OPENCG__DEMO__PASSWORD), else the last KEY= line in
-# .env, else DEFAULT. Like the Makefile's env_value, surrounding quotes are
-# stripped from .env values.
+# Keycloak's secrets, e.g. OPENCG__DEMO__PASSWORD), else KEY in .env, else
+# DEFAULT. Both files are read the way Compose reads them (kenv_get: `export`,
+# spaces around `=`, quotes, CRLF and inline ` #` comments; the last one wins).
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
   if [ -z "$value" ]; then
     value="$(kenv_get "$ROOT/.env.keycloak" "$key" || true)"
   fi
-  if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
-    value="$(sed -n "s/^[[:space:]]*${key}=//p" "$ROOT/.env" | tail -n 1)"
-    value="${value%$'\r'}"
-    case "$value" in
-      \"*\") value="${value#\"}"; value="${value%\"}" ;;
-      \'*\') value="${value#\'}"; value="${value%\'}" ;;
-    esac
+  if [ -z "$value" ]; then
+    value="$(kenv_get "$ROOT/.env" "$key" || true)"
   fi
   printf '%s' "${value:-$default}"
 }

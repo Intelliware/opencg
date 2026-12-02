@@ -78,6 +78,28 @@ def test_cfg_reads_the_demo_password_from_the_keycloak_file(tree: Path) -> None:
     assert p.stdout == "kc-demo", p.stderr
 
 
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ("export OPENCG__DEMO__X=exported", "exported"),
+        ("OPENCG__DEMO__X = spaced", "spaced"),
+        ("OPENCG__DEMO__X=val    # inline comment", "val"),
+        ("OPENCG__DEMO__X='quoted'", "quoted"),
+        ("OPENCG__DEMO__X=crlf\r", "crlf"),
+    ],
+)
+def test_cfg_reads_env_like_compose(tree: Path, line: str, value: str) -> None:
+    (tree / ".env").write_text(f"OPENCG__ENVIRONMENT=dev\nOPENCG__DEMO__X=first\n{line}\n")
+    p = run(tree, src(tree) + 'printf "%s" "$(cfg OPENCG__DEMO__X "")"')
+    assert p.stdout == value, p.stderr
+
+
+def test_require_dev_accepts_compose_forms(tree: Path) -> None:
+    (tree / ".env").write_text("export OPENCG__ENVIRONMENT = dev # local stack\n")
+    p = run(tree, src(tree) + "require_dev; echo ok")
+    assert (p.returncode, p.stdout) == (0, "ok\n"), p.stderr
+
+
 def test_cfg_missing_name_under_errexit(tree: Path) -> None:
     # common.sh sets `set -euo pipefail` itself (bash 3.2 on macOS): a name in
     # neither file must give the default, called in a substitution and bare.

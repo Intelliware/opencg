@@ -21,15 +21,16 @@ KEYCLOAK_ENV_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts
 source "$KEYCLOAK_ENV_SCRIPT"
 
 # Read a setting from the environment, else from $ROOT/.env.keycloak (the bundled
-# Keycloak's secrets), else from $ROOT/.env, else a default. Keeps host ports in
-# step with the compose file's OPENCG__*__HOST_PORT values.
+# Keycloak's secrets), else from $ROOT/.env, else a default. Both files are read
+# the way Compose reads them (kenv_get), so host ports stay in step with the
+# compose file's OPENCG__*__HOST_PORT values.
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
   if [ -z "$value" ]; then
     value="$(kenv_get "$ROOT/.env.keycloak" "$key" || true)"
   fi
-  if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
-    value="$(sed -n "s/^${key}=//p" "$ROOT/.env" | tail -n 1)"
+  if [ -z "$value" ]; then
+    value="$(kenv_get "$ROOT/.env" "$key" || true)"
   fi
   printf '%s' "${value:-$default}"
 }
@@ -113,6 +114,7 @@ container_env_names() {
 check_keycloak_secret_isolation() {
   local moved svc names hit status=0
   moved="$(kenv_names "$ROOT/.env.keycloak.example")"
+  [ -n "$moved" ] || { echo "$ROOT/.env.keycloak.example assigns no variables" >&2; return 1; }
   for svc in pipeline ingestion mcp-server admin-ui; do
     names="$(container_env_names "$svc")" || return 1
     hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$names") <(printf '%s\n' "$moved"))"
@@ -120,9 +122,14 @@ check_keycloak_secret_isolation() {
       echo "$svc holds Keycloak-only variables: $(printf '%s' "$hit" | tr '\n' ' ')" >&2
       status=1
     fi
-    if [ "$svc" = admin-ui ] && ! printf '%s\n' "$names" | grep -qx OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET; then
-      echo "admin-ui lacks OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET" >&2
-      status=1
+    if [ "$svc" = admin-ui ]; then
+      case $'\n'"$names"$'\n' in
+        *$'\n'OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET$'\n'*) ;;
+        *)
+          echo "admin-ui lacks OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET" >&2
+          status=1
+          ;;
+      esac
     fi
   done
   names="$(container_env_names postgres)" || return 1

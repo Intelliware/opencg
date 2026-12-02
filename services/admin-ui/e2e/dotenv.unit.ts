@@ -18,6 +18,7 @@ describe("parseEnvFile", () => {
     ['A="dq value"', "dq value"],
     ["A='sq value'", "sq value"],
     ['A="a\\"b"', 'a"b'],
+    ['A="a\\\\b"', "a\\b"],
     ["A=crlf\r", "crlf"],
     ["A=val # comment", "val"],
     ["A=x#y", "x#y"],

@@ -190,9 +190,10 @@ pg_id="$("${compose[@]}" ps -q postgres 2>/dev/null || true)"
 if [ -n "$pg_id" ]; then
 	pg_names="$("$DOCKER" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$pg_id" 2>/dev/null |
 		sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' || true)"
-	if ! printf '%s\n' "$pg_names" | grep -qx 'OPENCG__KEYCLOAK__DB_PASSWORD'; then
-		say "recreating Postgres once so it gets the Keycloak database password; its data volume is kept."
-	fi
+	case $'\n'"$pg_names"$'\n' in
+	*$'\n'OPENCG__KEYCLOAK__DB_PASSWORD$'\n'*) ;;
+	*) say "recreating Postgres once so it gets the Keycloak database password; its data volume is kept." ;;
+	esac
 fi
 "${compose[@]}" up -d --wait postgres
 "${compose[@]}" exec -T postgres bash -s <"$ROOT/infra/postgres/init/015_keycloak_db.sh"

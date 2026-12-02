@@ -5,6 +5,7 @@ Docker, and every file is a throwaway with dummy values."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -74,6 +75,36 @@ def test_cfg_reads_shell_then_keycloak_file_then_env(root: Path) -> None:
     assert p.stdout == "env|kc|kc only|d", p.stderr
     p = bash(root, LIB + 'printf "%s" "$(cfg BOTH d)"', env={"BOTH": "shell"})
     assert p.stdout == "shell"
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ("export OPENCG__X__HOST_PORT=8001", "8001"),
+        ("OPENCG__X__HOST_PORT = 8002", "8002"),
+        ("OPENCG__X__HOST_PORT=8003    # moved off 8000", "8003"),
+        ('OPENCG__X__HOST_PORT="8004"', "8004"),
+        ("OPENCG__X__HOST_PORT=8005\r", "8005"),
+    ],
+)
+def test_cfg_reads_env_like_compose(root: Path, line: str, value: str) -> None:
+    (root / ".env").write_text(f"OPENCG__X__HOST_PORT=1\n{line}\n")
+    p = bash(root, LIB + 'printf "%s" "$(cfg OPENCG__X__HOST_PORT d)"')
+    assert p.stdout == value, p.stderr
+
+
+def test_cfg_reads_every_env_example_line_as_written(root: Path) -> None:
+    # Each active line in .env.example is a plain NAME=value, so reading .env
+    # like Compose gives the same values the old `sed s/^NAME=//` reader did.
+    lines = [
+        x for x in (REPO / ".env.example").read_text().splitlines() if re.match(r"[A-Z_]+=", x)
+    ]
+    expected = {k: v for k, _, v in (x.partition("=") for x in lines)}
+    shutil.copy(REPO / ".env.example", root / ".env")
+    script = LIB + 'for k in "$@"; do printf "%s=%s\\n" "$k" "$(cfg "$k" "")"; done'
+    p = bash(root, script, args=tuple(expected))
+    assert p.returncode == 0, p.stderr
+    assert dict(x.split("=", 1) for x in p.stdout.splitlines()) == expected
 
 
 def test_cfg_missing_name_under_errexit(root: Path) -> None:
@@ -251,6 +282,13 @@ def isolation(root: Path, **overrides: str):
 def test_isolation_passes_on_a_correct_split(root: Path) -> None:
     p = isolation(root)
     assert p.returncode == 0, p.stderr
+
+
+def test_isolation_refuses_an_empty_example(root: Path) -> None:
+    (root / ".env.keycloak.example").write_text("# no assignments\n")
+    p = isolation(root)
+    assert p.returncode == 1
+    assert ".env.keycloak.example assigns no variables" in p.stderr
 
 
 def test_isolation_catches_a_leak_in_a_service(root: Path) -> None:
