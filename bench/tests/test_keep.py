@@ -375,3 +375,16 @@ async def test_a_keep_decision_reproduces_later(tmp_path, ds) -> None:
     assert report.ledger_rows(ledger) == rows
     with pytest.raises(report.ReportError, match="45 days old"):
         keep(today="2020-02-15T00:00:00+00:00")  # an explicit date still applies the rule
+
+
+@pytest.mark.parametrize(("run_slice", "base_slice"), [("all", "eval"), ("dev", "eval")])
+async def test_a_baseline_must_cover_the_runs_slice(tmp_path, ds, run_slice, base_slice) -> None:
+    base = make_runner(tmp_path, ds, run_id="base")
+    opts = Options(**OPTS, slice=base_slice)
+    await start(base, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await base.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    new = await _a4(tmp_path, ds, slice=run_slice)
+    with pytest.raises(report.ReportError, match="baseline 'eval' doesn't cover it"):
+        report.build(
+            new.store, [base.store], ledger=tmp_path / "L.md", resamples=50, corpus_dir=ds.root
+        )
