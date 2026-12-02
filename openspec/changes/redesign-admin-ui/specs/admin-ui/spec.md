@@ -66,18 +66,19 @@ The admin UI SHALL provide a command palette, opened from every page with `⌘K`
 
 ### Requirement: Every primary action is in the command palette
 
-Each primary action of the shell and of every page SHALL be a command in the palette, declared in one command registry. Here: go to each of the six pages and to Help and status, search vectors for the typed text, find a concept by the typed text, start a git ingestion run, switch theme to light, dark or system, collapse or expand the sidebar, show keyboard shortcuts, and sign out in `oidc` mode.
+The palette SHALL offer, from one command registry: go to each of the six pages and to Help and status, search vectors for the typed text, find a concept by the typed text, start a git ingestion run, switch theme to light, dark or system, collapse or expand the sidebar, show keyboard shortcuts, and sign out in `oidc` mode. Page actions such as tombstone, promote and merge are added by the follow-up page redesigns.
 
 #### Scenario: Registry covers navigation and declared actions
 
 - **WHEN** the command registry unit test runs
 - **THEN** every sidebar navigation item and every action listed in this requirement has a command
-- **AND** the test fails naming any page action declared without a command
+- **AND** the test fails naming any listed action without a command
 
 #### Scenario: Hand-off commands carry the typed text
 
 - **WHEN** a user types `fee schedule` in the palette and runs "Search vectors for “fee schedule”"
 - **THEN** the browser opens `/vectors?q=fee%20schedule` and the vector search runs for that text without another click
+- **AND** exactly one vector search request is sent, also under React's development double rendering
 
 #### Scenario: Find a concept by name
 
@@ -172,8 +173,8 @@ Every route SHALL show its page header and a skeleton shaped like its content wh
 #### Scenario: Detail pages show a header placeholder
 
 - **WHEN** a user clicks an entity row while the entity read is slow
-- **THEN** the breadcrumb "Entities ›" and a title placeholder of the final header's height appear before the entity data
-- **AND** replacing the placeholder with the title causes no layout shift
+- **THEN** the breadcrumb "Entities ›" and a two-line title placeholder appear before the entity data
+- **AND** a title of one or two lines replaces it without moving the content below, because longer titles are clamped to two lines
 
 #### Scenario: Each overview card loads on its own
 
@@ -203,15 +204,22 @@ An uncaught error while rendering a route SHALL show an error state inside the a
 
 - **WHEN** an error thrown in the browser reaches the error boundary
 - **THEN** the error state shows a reference ID, and the same ID is written to the browser console with the error
+- **AND** the ID is generated after render, so rendering the boundary never differs between server and client
 
 ### Requirement: No layout shift on load
 
-Pages SHALL load without visible layout shift. The cumulative layout shift score, excluding shifts within 500 ms of user input, MUST stay below 0.01 for every route in both themes at desktop (1440 × 900) and phone (360 × 740) viewports, measured after the page settles.
+Pages SHALL load without visible layout shift, with a target cumulative layout shift below 0.01 (excluding shifts within 500 ms of user input) on every route, in both themes, at 1440 × 900 and 360 × 740, measured after the page settles. The e2e suite MUST fail at 0.1 or more, and MUST report every score and flag any route at 0.01 or more.
 
-#### Scenario: Every route stays still while it loads
+#### Scenario: Every route stays within the gate
 
 - **WHEN** the layout e2e test loads each route in each theme at each viewport
-- **THEN** the measured cumulative layout shift is below 0.01
+- **THEN** every measured cumulative layout shift is below 0.1
+- **AND** the report lists every score and flags each one at 0.01 or more as missing the target
+
+#### Scenario: Detail titles don't move the page
+
+- **WHEN** `/entities/<id>` loads for an entity whose title wraps to three or more lines at 360 px
+- **THEN** the title shows at most two lines, the full title remains the `h1`'s text, and the content below the header does not move
 
 #### Scenario: Font loading does not move text
 
@@ -234,17 +242,23 @@ Every route SHALL be usable from 360 px wide upwards without horizontal page scr
 
 ### Requirement: Quiet motion that respects reduced-motion settings
 
-Transitions and animations SHALL last no more than 200 ms and use the motion tokens, including in the vendored dialog, drawer, menu and skeleton primitives. When the user's system asks for reduced motion, every motion token MUST resolve to `0ms` and no element may animate or transition.
+Enter, exit and interactive CSS transitions and animations SHALL last no more than 200 ms and use the motion tokens, including in the vendored dialog, drawer, menu and select primitives. The loading shimmer MUST cycle no faster than once every 1.5 s. Under reduced motion, every motion token MUST resolve to `0ms` and no CSS or Web Animations may run.
 
-#### Scenario: Reduced motion turns animation off
+#### Scenario: Reduced motion turns animation off without breaking dismissal
 
-- **WHEN** a route is loaded with `prefers-reduced-motion: reduce` and the palette and drawer are opened
-- **THEN** every motion token resolves to `0ms` and no running animations are reported by the browser
+- **WHEN** a route is loaded with `prefers-reduced-motion: reduce`, and the palette, the drawer and the user menu are each opened and then closed with `Esc`
+- **THEN** every motion token resolves to `0ms`, the browser reports no running CSS or Web Animations while each is open, and each is removed from the page after `Esc`
 
 #### Scenario: Standard motion is short
 
-- **WHEN** the palette, the drawer or the user menu opens with motion allowed
-- **THEN** its animation or transition duration is at most 200 ms
+- **WHEN** the palette, the drawer or the user menu opens and closes with motion allowed
+- **THEN** each enter and exit animation or transition lasts at most 200 ms
+
+#### Scenario: Loading shimmer does not flash
+
+- **WHEN** a skeleton is shown with motion allowed
+- **THEN** its shimmer cycle lasts at least 1.5 s
+- **AND** under reduced motion it does not animate
 
 ### Requirement: Keyboard and screen-reader access
 
@@ -267,7 +281,7 @@ Every page SHALL start with a "Skip to content" link targeting `main`, use landm
 
 ### Requirement: Automated accessibility checks
 
-The e2e suite SHALL run axe with the WCAG 2.2 A and AA rules on every route, the help page, an error state and a not-found page, in both themes. It MUST fail on any `serious` or `critical` violation, except page-body violations on routes awaiting a redesign that are listed in a checked-in exceptions file naming route, rule, element and roadmap item. Storybook MUST include the accessibility addon.
+The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, the help page, an error state, a not-found page, and the open palette, user menu and shortcuts dialog. It MUST fail on any `serious` or `critical` violation, except page-body violations on routes awaiting a redesign listed in a checked-in exceptions file naming route, rule, element and roadmap item.
 
 #### Scenario: Every route passes axe in both themes
 
@@ -277,7 +291,18 @@ The e2e suite SHALL run axe with the WCAG 2.2 A and AA rules on every route, the
 #### Scenario: Shell, overview and help have no exceptions
 
 - **WHEN** the exceptions file is read
-- **THEN** it lists no entry for `/` or `/help`, the error or not-found states, or any element of the sidebar, user menu, palette, banner or page header
+- **THEN** it lists no entry for `/` or `/help`, the error or not-found states, the shortcuts dialog, or any element of the sidebar, user menu, palette, banner or page header
+
+#### Scenario: Open surfaces are checked
+
+- **WHEN** the accessibility spec opens the palette with a typed query, the user menu and the shortcuts dialog in each theme
+- **THEN** axe reports no `serious` or `critical` violation in any of them
+
+#### Scenario: The error state is checked through a test-only route
+
+- **WHEN** the e2e suite opens `/e2e-fault` on a stack started with the e2e overlay
+- **THEN** the error state renders inside the shell and axe reports no `serious` or `critical` violation
+- **AND** on any stack without `OPENCG__ADMIN_UI__TEST_ROUTES=1`, or with `OPENCG__ENVIRONMENT=production`, `/e2e-fault` answers with the not-found page
 
 #### Scenario: Exceptions only shrink
 
@@ -321,7 +346,7 @@ Every new shell and page-frame component SHALL have a `*.stories.tsx` neighbour 
 #### Scenario: Shell stories build
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** stories exist for the sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status, getting-started checklist and the token foundations
+- **THEN** stories exist for the app shell, the sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status, getting-started checklist and the token foundations
 - **AND** the build exits 0
 
 ## MODIFIED Requirements
@@ -394,8 +419,13 @@ The admin UI SHALL present a persistent left sidebar with the openCG logo and na
 
 #### Scenario: Collapsed rail keeps names and survives reload
 
-- **WHEN** an operator presses `[` and then reloads the page
-- **THEN** the sidebar is still an icon rail, each link keeps its page name as its accessible name and tooltip, and the page logs no hydration warning
+- **WHEN** an operator at 1440 px wide presses `[` and then reloads the page
+- **THEN** the sidebar is still an icon rail, each link keeps its page name as its accessible name and tooltip, the content starts beside the 52 px rail with no gap, and the page logs no hydration warning
+
+#### Scenario: Collapse does not apply to the phone drawer
+
+- **WHEN** an operator who collapsed the sidebar on a desktop opens the admin UI at 360 px wide and opens the menu
+- **THEN** the drawer shows every link with its label, and the content uses the full width
 
 #### Scenario: Product identity
 
@@ -434,6 +464,12 @@ The admin UI home page SHALL be an overview dashboard composed only from existin
 - **WHEN** the catalogue has no entities and no audit rows
 - **THEN** the overview shows a two-step getting-started checklist: "Ingest a repository" (linking to the Run-now form) and "Connect an AI tool and ask it a question" (linking to `/help#connect`), plus an untracked suggestion to try a vector search, and no `make` command in its text
 - **AND** the first step shows as done once an entity exists, and the second once an audit row exists
+- **AND** the checklist takes the place of the activity chart and recent-queries panel, in the same space, so it moves nothing above or below it
+
+#### Scenario: Checklist leaves once both steps are done
+
+- **WHEN** the catalogue has at least one entity and at least one audit row, as on the seeded e2e stack
+- **THEN** the overview shows no getting-started checklist, and the activity chart and recent-queries panel are in its place
 
 #### Scenario: First search without a terminal
 
@@ -466,7 +502,7 @@ The sidebar SHALL hold a user menu. In `oidc` mode its trigger is labelled "Sign
 
 ### Requirement: Unauthenticated-mode banner
 
-In `none` mode, every page SHALL show a persistent banner stating that the UI is unauthenticated and for local use only, and the admin UI MUST log a startup warning. No sign-out control is shown in this mode. The banner MUST be a single line above the page header reading "Unauthenticated mode — local use only.", with a "Why?" disclosure holding the full explanation and the setting to change, and MUST NOT be dismissible.
+In `none` mode, every page SHALL show a persistent banner stating that the UI is unauthenticated and for local use only, and the admin UI MUST log a startup warning. No sign-out control is shown in this mode. The banner MUST be a single line above the page header reading "Unauthenticated mode — local use only.", with a "Why?" disclosure that names the setting to change and links to the help page, and MUST NOT be dismissible.
 
 #### Scenario: Unauthenticated mode is visible
 
@@ -476,5 +512,5 @@ In `none` mode, every page SHALL show a persistent banner stating that the UI is
 #### Scenario: One line, full detail on request
 
 - **WHEN** a user in `none` mode opens any route and activates "Why?"
-- **THEN** the banner shows the full explanation naming `OPENCG__AUTH__MODE=oidc`
+- **THEN** the banner shows the full explanation naming `OPENCG__AUTH__MODE=oidc`, with a link to `/help` and no path into the repository's `docs/`
 - **AND** before that it occupies a single line at desktop width

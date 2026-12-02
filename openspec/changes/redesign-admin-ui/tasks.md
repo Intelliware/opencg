@@ -1,12 +1,16 @@
 ## 0. Roadmap
 
-- [x] 0.1 Add `redesign-admin-ui` to the Now band of `ROADMAP.md` as `proposed`, with Owner `emphilip`, and add the `ready` follow-ups `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` after the benchmark programme items. Remove the `top_k` label from `redesign-admin-graph-and-vectors`' Problem, because it lands here. Verify with `make check-roadmap`
+- [x] 0.1 Add `redesign-admin-ui` to the Now band of `ROADMAP.md` as `proposed`, with Owner `emphilip`, and add the `ready` follow-ups `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` after the benchmark programme items. Remove the `top_k` label from `redesign-admin-graph-and-vectors`' Problem, because it lands here. Give that item the `tokens_in` and "candidate edges" copy, and give `redesign-admin-data-pages` the "RIP" badge copy. Verify with `make check-roadmap`
 - [ ] 0.2 On the owner's approval, set the item to `in-progress`, and record the answers to design.md's Open Questions (brand colour, logo source, product name) in design.md. Verify with `make check-roadmap`
 
 ## 1. Dependencies and font
 
 - [ ] 1.1 Add `cmdk`, `@fontsource-variable/inter` and `@radix-ui/react-tooltip` to `dependencies`, and `@axe-core/playwright` and `@storybook/addon-a11y` (the same 8.6.x as Storybook) to `devDependencies`, pinned exactly after checking advisories. Verify that `pnpm install --frozen-lockfile` succeeds and the `dependency-review` check is green
-- [ ] 1.2 In `layout.tsx`, load the single Fontsource Latin `wght` `.woff2` through `next/font/local` with `variable: "--font-sans"` and the generated fallback, and point Tailwind's `fontFamily.sans` at `var(--font-sans)`. Verify that `next build` succeeds with the network off and the page's computed font is Inter
+- [ ] 1.2 In `layout.tsx`, load the single Fontsource Latin `wght` `.woff2` through `next/font/local` with `weight: "100 900"`, `variable: "--font-sans"` and the generated fallback. Put `inter.variable` on `<html>`, and point Tailwind's `fontFamily.sans` at `var(--font-sans)`. Verify that:
+  - `next build` (Turbopack) resolves the relative, pnpm-symlinked `src` path, or else switch to the `src/fonts/` copy in design D2;
+  - it builds with the network off;
+  - the emitted `@font-face` has a `font-weight: 100 900` range;
+  - the page's computed font is Inter.
 - [ ] 1.3 In `.storybook/preview.tsx`, import `@fontsource-variable/inter/wght.css`, set `--font-sans: "Inter Variable"`, and wrap stories in `TooltipProvider` (also added in `layout.tsx`). Verify that `build-storybook` exits 0 and a story renders in Inter
 
 ## 2. Design tokens, motion and themes
@@ -19,20 +23,21 @@
   - Pass `colors={["chart-1"]}` in `src/app/page.tsx`, `StatCard.tsx` and `BreakdownCard.stories.tsx`.
 
   Verify in Storybook that the chart's bars carry `fill-chart-1` and change colour with the theme
-- [ ] 2.3 Motion:
-  - map Tailwind's `transitionDuration` and `animationDuration` defaults to the motion tokens;
-  - change `sheet.tsx`'s `duration-500` and `duration-300` to the base token;
-  - check that `dialog.tsx`, `dropdown-menu.tsx` and `skeleton.tsx` resolve to 200 ms or less;
+- [ ] 2.3 Motion (design D3):
+  - map Tailwind's `transitionDuration` default and the `duration-*` classes to the motion tokens;
+  - change `sheet.tsx`'s `duration-500` and `duration-300`, and `dialog.tsx:41`'s literal `duration-200`, to the tokens;
+  - check that the enter and exit animations in `dialog.tsx`, `dropdown-menu.tsx` and `select.tsx:78` resolve to 200 ms or less;
+  - give `skeleton.tsx` an `animate-shimmer` keyframe at 1.6 s, replacing `animate-pulse`;
   - add the `@media (prefers-reduced-motion: reduce)` rule (`animation: none !important; transition-duration: 0ms !important`) to `globals.css`.
 
   Verified by 7.4
 - [ ] 2.4 Add `src/lib/tokens.test.ts` (with a small HSL-to-contrast helper) that checks every used token pair against WCAG 2.2 AA in both themes, including `--fg-dimmed` and the neutral `--accent` hover surface behind text. Tune values until it passes. Verify that `pnpm --filter @opencg/admin-ui test` is green, and that the test fails when a muted-text value is darkened on purpose
 - [ ] 2.5 Add the ESLint rule from design D3, which checks string `Literal` and `TemplateElement` nodes in authored `.ts` and `.tsx` (excluding `src/components/ui/**`, stories and tests), with a vitest over must-match and must-not-match fixtures (`#run-now`, `#418` in a longer string).
-  - Replace every current hit with tokens: `EntityRow`, `QueryRow`, `ConnectorCard`, `StatCard`, `PermissionDenied`, `UnauthenticatedBanner`, `VectorExplorer`, `RunNowPanel`, `EntityDetailView`, `IngestionRunRow`, `ConceptDetail` and `AuditRecordView`.
+  - Replace every current hit with tokens: 30 lines in 17 files, all but `GraphExplorer.tsx`'s six handled here: `EntityRow`, `QueryRow`, `ConnectorCard`, `StatCard`, `PermissionDenied`, `UnauthenticatedBanner`, `VectorExplorer`, `RunNowPanel`, `EntityDetailView`, `IngestionRunRow`, `ConceptDetail`, `AuditRecordView`, `EntityDetail.tsx:177`, `CostValue.tsx:11`, `TokenBar.tsx:28` and `ConceptRow.tsx:19-22`. `GraphExplorer.tsx` is in 2.6.
   - Replace `opacity-55` and `opacity-70` on dimmed rows with `--fg-dimmed`.
 
   Verify that `pnpm lint` is green and the existing vitest suites pass
-- [ ] 2.6 Make the graph map read its node, edge, label and ring colours from tokens with `getComputedStyle`, replacing `COLORS`, and redraw on theme change. When there is an initial focus, reserve the `lg:w-80` detail column from the first render, with a panel skeleton. Verify by hand on `/graph` in both themes, by the unchanged `graph.spec.ts`, and by the layout gate (7.2)
+- [ ] 2.6 Make the graph map read its node, edge, label and ring colours from tokens with `getComputedStyle`, replacing `COLORS`, and redraw on theme change. When there is an initial focus, reserve the `lg:w-80` detail column from the first render, with a panel skeleton. Under reduced motion, call `zoomToFit` with a 0 ms duration. Verify by hand on `/graph` in both themes, by the unchanged `graph.spec.ts`, and by the layout gate (7.2)
 - [ ] 2.7 Add `ThemeMenu` (Light, Dark, System radio group) as a standalone component with stories for each choice. The existing `ThemeToggle` stays in the sidebar until 3.3 replaces it. Verify with `build-storybook` and a vitest that each choice calls `setTheme`
 - [ ] 2.8 Add `src/components/Foundations.stories.tsx` (title "Foundations/Tokens"), rendering the swatches and scales from the CSS variables through the existing `WithTheme` decorator. Verify that it appears in `build-storybook` and re-renders when you flip the theme toolbar
 
@@ -40,15 +45,25 @@
 
 - [ ] 3.1 Copy `docs/assets/opencg-mark-white.png` to `public/brand/`, and exempt `brand/` in `src/proxy.ts`'s matcher. Verify with a new `proxy.test.ts` case that `/brand/opencg-mark-white.png` passes without a session
 - [ ] 3.2 Rebuild `Sidebar`:
-  - the mark on a dark tile and "openCG";
+  - a non-link brand header, with the mark as an `<img>` with explicit `width` and `height` on a dark tile, and "openCG";
   - the "Search or jump to… ⌘K" control;
-  - grouped links in today's order, with `aria-current` and shortcut tooltips;
-  - a collapse control.
+  - grouped links in today's order, with `aria-current`, and shortcut hints in a tooltip outside the link text;
+  - a collapse control shown at 768 px and wider only;
+  - the desktop container stays an `<aside>`.
 
-  Keep the link names unchanged. Verify with `Sidebar.stories.tsx` (expanded, collapsed, signed in, local mode) and `Sidebar.test.tsx` (order and `aria-current`)
-- [ ] 3.3 Persist the collapsed state in the `opencg_sidebar` cookie, read in `layout.tsx` on the server. Verify with a vitest of the cookie parse, and that a collapsed reload logs no hydration warning in e2e (4.7)
+  Keep the link names unchanged. Verify with `Sidebar.stories.tsx` (expanded, collapsed, signed in, local mode) and `Sidebar.test.tsx`: order, `aria-current`, and `getAllByRole("link")` returning exactly the six page names
+- [ ] 3.3 Add `AppShell` (client), with `AppShell.stories.tsx` (expanded, collapsed, phone, `none`, `oidc`).
+  - `layout.tsx` reads the `opencg_sidebar` cookie, the session and the mode, and passes `initialCollapsed`, `user` and `open`.
+  - `AppShell` owns the collapsed state and sets the content offset (224 px, 52 px, or 0 below 768 px).
+  - It renders the sidebar, the phone top bar and drawer (always labelled), `ModeBanner`, `<main id="main" tabIndex={-1}>`, the shortcut handler, the palette, the shortcuts dialog and `#signout-form`.
+  - Remove `md:ml-56` from `layout.tsx`.
+
+  Verify with:
+  - a vitest of the cookie parse and the offsets;
+  - an e2e check that a collapsed reload at 1440 px has no gap and no hydration warning;
+  - an e2e check that the drawer at 360 px is labelled after a desktop collapse (4.7, 7.3).
 - [ ] 3.4 Add `UserMenu` (design D4):
-  - **Trigger:** "Signed in as <principal>" in `oidc` mode, or "Local mode, not signed in".
+  - **Trigger:** `UserBadge`, kept with its stories and test, which shows "Signed in as <principal>" in `oidc` mode; or "Local mode, not signed in".
   - **Items:** principal and roles, `ThemeMenu`, Keyboard shortcuts, Help and status, and Sign out (`oidc` only), which calls `requestSubmit()` on a single hidden `<form id="signout-form" method="post" action="/api/auth/signout">` rendered by the shell.
   - Remove `ThemeToggle`.
   - Write stories for both modes.
@@ -61,8 +76,8 @@
   - `navigation.spec.ts`'s theme test uses the menu and adds the "return to system" case.
 
   Verify that `make e2e` passes in `oidc` mode and with `OPENCG_TEST_AUTH_MODE=none`
-- [ ] 3.6 Replace `UnauthenticatedBanner` with `ModeBanner`: one line, the same lead text, a "Why?" disclosure, `role="status"`. Add stories, and update its test. Verify that the `none`-mode banner e2e passes
-- [ ] 3.7 Add the skip link and `main` focus target in `layout.tsx`, and the phone top bar (menu, mark, palette button) with the drawer. Verify with a vitest render and the phone gate (7.3)
+- [ ] 3.6 Replace `UnauthenticatedBanner` with `ModeBanner`: one line, the same lead text, `role="status"`, and a "Why?" disclosure that names `OPENCG__AUTH__MODE=oidc` and links to `/help`, with no `docs/` path. Add stories, and update its test. Verify that the `none`-mode banner e2e passes
+- [ ] 3.7 Add the skip link as the first focusable element, and fill in the phone top bar (menu, mark, palette button) inside `AppShell`. Verify with a vitest render (the skip link focuses `main`) and the phone gate (7.3)
 
 ## 4. Command palette and keyboard shortcuts
 
@@ -75,16 +90,16 @@
   Verify with vitest for sequences, field suppression, IME and the off switch
 - [ ] 4.2 Add the `data-platform` inline script to `layout.tsx`, and `Kbd`, which renders both modifier labels in equal-width boxes and shows one through CSS. Add `Kbd` stories for both platforms. Verify with a vitest that the server render is identical whatever the platform
 - [ ] 4.3 Add `src/lib/commands.ts`, the registry of every command in design D5, filtered by auth mode. Add a vitest asserting that every nav item, Help, and every action in the spec's "Every primary action" requirement has a command, and that `none` mode has no Sign out
-- [ ] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), lazily loaded on first open, with groups, hand-off commands from the typed text, `Kbd` hints and focus return. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
+- [ ] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), imported statically by `AppShell` with its contents unmounted until opened (design D5), with groups, hand-off commands from the typed text, `Kbd` hints and focus return. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
 - [ ] 4.5 Add `ShortcutsDialog`, generated from the map, with the single-key toggle, and stories. Verify with vitest that it lists every map entry
 - [ ] 4.6 Hand-off targets:
-  - `/vectors` reads `q`, fills the field and runs the search once;
+  - `vectors/page.tsx` reads `q` and passes `initialQuery`. `VectorExplorer` runs it once through a ref-guarded effect with an `AbortController`, setting state only in the request's continuation. A vitest under `StrictMode` asserts one `POST`, and lint stays green;
   - `/ingestion#run-now` focuses the repository field;
   - `data-page-search` goes on the vector query input, the map's `ConceptSearch` input and the Concepts tab's search.
 
   Verified by 4.7
 - [ ] 4.7 Add `e2e/keyboard.spec.ts`, verified with `make e2e`. It checks:
-  - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request when it opens; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
+  - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request of any kind when it opens and filters, chunks included; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
   - **shortcuts:** each `G` sequence, including `G H`; `/` on `/vectors` and on `/graph` (map tab); `?`; `[`, with a collapsed reload and no hydration warning;
   - **safety:** typing `ge` in a field doesn't navigate; the off switch survives a reload.
 
@@ -93,28 +108,34 @@
 - [ ] 5.1 Add `PageHeader` (breadcrumbs, one `h1`, description, actions) with stories.
   - Use it on every route with today's heading text, and set `metadata.title` or `generateMetadata` to "`<title>` · openCG".
   - **Detail pages** (design D7):
-    - `AuditRecordView` drops its `h2`, and its outcome badge moves to the header's actions;
-    - `EntityDetail` drops its `h2` title, shows `source_uri` as the description only when it differs from the title, and moves the tombstone badge to the actions;
-    - both promote their section `h3`s to `h2`;
+    - `AuditRecordView` drops its `h2`, its outcome badge moves to the header's actions, and its four section labels (`div`s at lines 78, 83, 88 and 96) become `h2`s;
+    - `EntityDetail` drops its `h2` title and promotes its four `h3`s to `h2`;
+    - the entity header's description is "`<source>` · `<classification>`", and the `source_uri` `Pair` stays, so `entities.spec.ts:38,44` are unchanged;
+    - the entity `h1` wraps and is clamped to two lines visually;
+    - the tombstone badge is rendered by the server page in the header's actions;
     - add a `showTitle` prop, defaulting to `true`, for standalone use.
   - Update `navigation.spec.ts` (the entity detail check finds the `h1`), `queries.spec.ts:33,70` (still one "Audit #N" heading), and `EntityDetail.test.tsx` and `AuditRecordView.test.tsx`.
 
   Verify with vitest and `make e2e`
-- [ ] 5.2 Add `PageSkeleton` variants (table, canvas, detail, header placeholder) with stories, and a `loading.tsx` in each route segment: `graph`, `vectors`, `entities`, `entities/[id]`, `queries`, `queries/[id]`, `ingestion` and `help`. **Don't add a root `src/app/loading.tsx`.** List pages render their real header; `[id]` segments render the static breadcrumb parent and an `h1`-height title placeholder. Shimmer is off under reduced motion. Verify by throttling the pipeline on your own stack (header or placeholder, then skeleton, before the data), and with the layout gate (7.2)
+- [ ] 5.2 Add `PageSkeleton` variants (table, canvas, detail, header placeholder) with stories, and a `loading.tsx` in each route segment: `graph`, `vectors`, `entities`, `entities/[id]`, `queries`, `queries/[id]`, `ingestion` and `help`. **Don't add a root `src/app/loading.tsx`.** List pages render their real header; `[id]` segments render the static breadcrumb parent and a two-line title placeholder. Shimmer is off under reduced motion. Verify by throttling the pipeline on your own stack (header or placeholder, then skeleton, before the data), and with the layout gate (7.2)
 - [ ] 5.3 Add `ErrorState` and `EmptyState`, each with stories (default, with action, long text).
-  - Add the root and segment `error.tsx`. Retry runs `startTransition(() => { router.refresh(); reset(); })`. "Check service status" links to `/help`. The reference ID is `error.digest`, or a generated ID logged with the error to the console.
+  - Add the root and segment `error.tsx`. Retry runs `startTransition(() => { router.refresh(); reset(); })`. "Check service status" links to `/help`.
+  - The reference ID is `error.digest`, or, with no digest, an ID from `crypto.randomUUID()` generated in a `useEffect` (never during render) and logged with the error to the console.
+  - Add the test-only `src/app/e2e-fault/page.tsx`, which throws only when `OPENCG__ADMIN_UI__TEST_ROUTES=1` and `OPENCG__ENVIRONMENT` isn't `production`, and otherwise calls `notFound()`. Set the flag in `infra/compose/docker-compose.e2e.yml`. Make sure `make e2e`'s setup recreates the admin UI with the overlay, and that teardown restores it.
+  - Add vitest for both branches of the fault route, and a `proxy.test.ts` case showing that `/e2e-fault` still needs a session in `oidc` mode.
   - Add `not-found.tsx` (Overview, Help and palette links), and restyle `forbidden.tsx` into the frame.
 
-  Verify with vitest renders (with and without a digest), an e2e for `/entities/does-not-exist`, and this check on your own local stack, never the shared one: `docker compose stop pipeline` shows the error state, and Retry recovers after a restart without a reload. Note the result in the pull request
-- [ ] 5.4 Add `/help` (design D9a) with `ServiceStatus`, the `#connect` section and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass `OPENCG__MCP__PUBLIC_URL` to the admin UI in `infra/compose/docker-compose.yml`. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with a vitest of the unset case
+  Verify with vitest renders (with and without a digest, and no randomness during render), an e2e that `/e2e-fault` shows the error state in the shell, an e2e for `/entities/does-not-exist`, and this check on your own local stack, never the shared one: `docker compose stop pipeline` shows the error state, and Retry recovers after a restart without a reload. Note the result in the pull request
+- [ ] 5.4 Add `/help` (design D9a) with `ServiceStatus`, the `#connect` section and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass the admin UI `OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}` in `infra/compose/docker-compose.yml`, the MCP server's own expression. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with a vitest of the unset case
 - [ ] 5.5 Small fixes on the pages this slice doesn't redesign (design D10):
   - labels for the vector query and `top_k`, the entity filters and freshness select, and the Concepts search;
   - 24 × 24 px or larger close buttons in `dialog.tsx` and `sheet.tsx`;
   - a visible focus ring on `FilterChipBar`;
-  - overflow containment for `AuditRecordView`'s grid, `CandidateEdgeRow`, the graph tab bar, the vocabulary form, the `VectorExplorer` form and metadata line, and the wide entity, query, ingestion-run and vocabulary lists.
+  - overflow containment for `AuditRecordView`'s grid, `CandidateEdgeRow`, the graph tab bar, the vocabulary form, the `VectorExplorer` form and metadata line, the vector page's status header (`vectors/page.tsx:12`, moved into the page header's description), the run form (`RunNowPanel.tsx:59`, stacked below 640 px), and the wide entity, query, ingestion-run and vocabulary lists;
+  - the queries empty state (`queries/page.tsx:19`): an `EmptyState` linking to `/ingestion#run-now` and `/help#connect` instead of `make ingest-git`.
 
   Verify with the gates in 7.1 and 7.3
-- [ ] 5.6 Checkpoint: run the full `make hydration-stress` (7 × 30) against the production image now that the frame and segment `loading.tsx` files exist. If a segment reproduces a stuck navigation, remove that segment's `loading.tsx` and record it in design.md's Risks. Verify that it exits 0, and attach the JSON summary to the pull request
+- [ ] 5.6 Checkpoint: run the full `make hydration-stress` (7 × 30) against the production image now that the frame and segment `loading.tsx` files exist. If a segment reproduces a stuck navigation, replace its `loading.tsx` with the in-page `Suspense` fallback (design D7: same header and skeleton), rerun, and record it in design.md's Risks. Verify that it exits 0, and attach the JSON summary to the pull request
 
 ## 6. Overview page
 
@@ -122,23 +143,31 @@
   - `cache()`-wrapped helpers that return `{ ok: true, data } | { ok: false, service, status }`, mapping non-OK statuses and refused connections to `ok: false`;
   - reads still go through `pageRead()`, and any `catch` calls `unstable_rethrow(error)` first.
 
-  Split the overview into per-card async server components, each in its own `Suspense` boundary with a skeleton that reserves its final height. Verify with vitest that:
+  Split the overview into per-card async server components, each in its own `Suspense` boundary with a skeleton that reserves its final height. Recent queries (5 rows) and recent runs (3 rows) use fixed single-line, truncated rows at every width. Verify with vitest that:
   - a 502 or a refused connection renders only that card's `ErrorState`;
   - a 401 throws the sign-in redirect and a 403 throws `forbidden()`;
   - two cards sharing an endpoint make one request.
 - [ ] 6.2 Apply the honest labels and card links (design D8), and add the Recent queries (5) and Recent ingestion runs (3) panels from the shared reads, with a reserved `min-height`. Format timestamps in server components only. Verify with an e2e overview spec: the cards link to their pages, the panels list current-run rows, and there's no hydration warning under `Pacific/Auckland`
-- [ ] 6.3 Add `GettingStarted`, with two server-tracked steps (entities > 0; an audit row exists) and an untracked "try a vector search" link. Links go to `/ingestion#run-now`, `/help#connect` and `/vectors`, with no `make` text. Add stories (0, 1 and 2 of 2 done) and vitest for the completion rules. Verify by hand on an empty stack started as a separate compose project, never the shared stack: count the clicks from the overview to the first vector result (four or fewer), and note it in the pull request
+- [ ] 6.3 Add `GettingStarted`, with two server-tracked steps (entities > 0; an audit row exists) and an untracked "try a vector search" link. It renders in the activity chart and recent-queries slot at the same fixed height, inside that slot's `Suspense` boundary, and is absent once both steps are done. Links go to `/ingestion#run-now`, `/help#connect` and `/vectors`, with no `make` text. Add stories (0 and 1 of 2 done, and the slot once complete) and vitest for the completion and visibility rules. Assert in the overview e2e that the seeded stack shows no checklist. Verify by hand on an empty stack started as a separate compose project, never the shared stack: count the clicks from the overview to the first vector result (four or fewer), and note it in the pull request
 
 ## 7. Cross-route quality gates (integration)
 
-- [ ] 7.1 Add `e2e/a11y.spec.ts` and `e2e/a11y-exceptions.ts`. Axe runs with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa` on all eight routes, `/help`, an error state and a not-found page, in light and dark.
+- [ ] 7.1 Add `e2e/a11y.spec.ts` and `e2e/a11y-exceptions.ts`. Axe runs with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`, in light and dark, on:
+  - all eight routes and `/help`;
+  - `/e2e-fault` (the error state) and a not-found page;
+  - the open palette with a typed query, the open user menu and the open shortcuts dialog.
   - It fails on `serious` or `critical` violations not listed in the exceptions file, and on listed entries that no longer occur.
   - The exceptions file may hold entries only for page bodies on routes owned by `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors`, each with a reason in the pull request.
 
   Verify with `make e2e` in `oidc` and `none` modes
-- [ ] 7.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. The cumulative score must be below 0.01 after settling. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, or bring the threshold to the owner (design Risks)
+- [ ] 7.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. It fails at 0.1 or more, prints every score, and flags each one at 0.01 or more. Include an entity whose title wraps to three lines at 360 px. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, and list any flagged routes with their causes in the pull request
 - [ ] 7.3 In the same spec at 360 × 740: no horizontal page scroll on any route, and the drawer opens, navigates and closes. Verify with `make e2e`
-- [ ] 7.4 Add a reduced-motion e2e: with `reducedMotion: "reduce"`, the motion tokens are `0ms` and `document.getAnimations()` is empty after the palette, drawer and user menu open. With motion allowed, each one's animation or transition is 200 ms or less. Verify with `make e2e`
+- [ ] 7.4 Add a reduced-motion e2e, verified with `make e2e`. With `reducedMotion: "reduce"`:
+  - the motion tokens are `0ms`;
+  - the palette, the drawer (at 360 px) and the user menu each open with `document.getAnimations()` empty, close with `Esc`, and are gone from the DOM;
+  - the skeleton doesn't animate.
+
+  With motion allowed, each one's enter and exit lasts 200 ms or less, and the skeleton's shimmer cycle lasts at least 1.5 s.
 - [ ] 7.5 Enable `@storybook/addon-a11y` in `.storybook/main.ts`, and check that every new story shows no violations in both themes. Verify that `pnpm --filter @opencg/admin-ui build-storybook` exits 0 with no new warnings
 
 ## 8. Documentation
@@ -147,15 +176,16 @@
   - Add its row to the README's Documentation table.
   - Replace the README's Admin UI closing paragraph with one sentence on `⌘K` / `Ctrl+K` and `?`, and the link.
   - Point the shortcut documentation vitest at `docs/ADMIN_UI.md`.
+  - Add `/help` to the admin UI pages line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`. Add a project-conventions bullet: colours come from tokens, and lint rejects raw palette classes and hex.
 
-  Verify with `make check-docs` and vitest
+  Verify with `make check-docs`, `make check-agent-guides` and vitest
 
 ## 9. Verification
 
-- [ ] 9.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout. Compare first-load JS per route with `main`, and explain any growth over 10% in the pull request
+- [ ] 9.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout. Compare `.next/diagnostics/route-bundle-stats.json` with the same file built from `main` (Next 16 no longer prints per-route First Load JS), and explain any route's growth over 10% in the pull request
 - [ ] 9.2 `make smoke` and `make e2e` pass against a live stack in the default `oidc` test mode and with `OPENCG_TEST_AUTH_MODE=none`
 - [ ] 9.3 The full `make hydration-stress` (7 browsers × 30 cycles) exits 0 against the production admin UI image again: no hydration or console errors, and no stuck sidebar or row navigations
-- [ ] 9.4 `make check-docs`, `make check-roadmap` and `openspec validate redesign-admin-ui --strict` pass
+- [ ] 9.4 `make check-docs`, `make check-roadmap`, `make check-agent-guides` and `openspec validate redesign-admin-ui --strict` pass
 - [ ] 9.5 The owner walks through the shell, palette, shortcuts, overview and help page in both themes and at phone width, and accepts it, or the findings are fixed or moved to a follow-up item
 
 ## Workflow follow-up

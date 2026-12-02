@@ -16,7 +16,7 @@ The admin UI works, but it does not feel finished, and a first-time user or an o
 **An operator**
 
 7. **No keyboard path.** There's no command palette, no shortcuts and no skip link. Sidebar links don't set `aria-current`. Filter chips remove their focus outline, so focus is invisible.
-8. **Two colour systems.** 27 lines of authored code use raw palette classes (`text-emerald-600`, `bg-amber-50`…) or hex values (the graph canvas), and Tremor has its own hard-coded indigo palette in `tailwind.config.ts`. The themes drift, and no one has checked contrast.
+8. **Two colour systems.** 30 lines in 17 authored files use raw palette classes (`text-emerald-600`, `bg-amber-50`…) or hex values (the graph canvas), and Tremor has its own hard-coded indigo palette in `tailwind.config.ts`. The themes drift, and no one has checked contrast.
 9. **Role feedback comes after failure.** The sidebar lists raw role names, and a reader only learns that Tombstone or Run now is not allowed by clicking it. The theme toggle has no "system" option once a choice is made.
 10. **The overview misleads.** "Recent queries" is the length of a 100-row page, so it never passes 100. "Top sources" counts only the first 200 entities.
 11. **The unauthenticated banner** is a four-line amber block at the top of every page in `none` mode.
@@ -33,7 +33,7 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
   - typography, spacing, radius, elevation and motion.
 
   The shadcn names keep their meaning: `--accent` stays the neutral hover surface. Tailwind, Tremor and the graph canvas read the tokens. Raw palette classes and hex colours leave authored code, enforced by lint. A Storybook "Foundations" story shows the tokens.
-- **Calm, dense look, after Linear.** Neutral surfaces, one brand colour, hairline borders, low elevation, Inter Variable at 13–14 px, and quiet motion of 200 ms or less (none under reduced motion). The vendored primitives' longer animations are shortened to fit. No Linear logo, name, illustration or screen is copied.
+- **Calm, dense look, after Linear.** Neutral surfaces, one brand colour, hairline borders, low elevation, Inter Variable at 13–14 px, and quiet motion: enter, exit and interactive transitions of 200 ms or less, a slow 1.6 s loading shimmer (a fast one would flash), and no motion under reduced-motion settings. The vendored primitives' longer animations are shortened to fit. No Linear logo, name, illustration or screen is copied.
 - **App shell.** A slim sidebar with the openCG logo, the six pages in today's order with shortcut hints, a collapse-to-icons control (`[`), and a footer user menu. Below 768 px the sidebar becomes a drawer. Add a skip link and `aria-current`.
 - **User menu.** Shows the principal, roles and auth mode, the theme (Light, Dark, System), keyboard shortcuts, Help and status, and Sign out.
   - Its trigger keeps the accessible name "Signed in as <principal>".
@@ -43,7 +43,7 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
   - switch theme, collapse the sidebar, show shortcuts, sign out;
   - the hand-off actions, which carry the typed text: search vectors for it, find a concept by name, and start a git ingestion run.
 
-  Every primary action of the shell and overview is in it; the follow-up slices add their pages' actions.
+  Every primary action of the shell and overview is in it. It's imported with the app, so the first `⌘K` makes no network request. The follow-up slices add their pages' actions (tombstone, promote, merge…).
 - **Keyboard shortcuts.** `G` then a letter goes to a page, `/` focuses the page's search, `?` lists every shortcut, and `Esc` closes. Single-key shortcuts never fire while you type, and can be turned off. The `?` dialog, the Help page and `docs/ADMIN_UI.md` list them all; the README has a short summary.
 - **Help and status page (`/help`).** Everything here works with no internet access, for air-gapped deployments, so the UI links to it instead of to files it can't serve:
   - whether the pipeline and ingestion answer, from existing read endpoints;
@@ -67,11 +67,12 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
   - labels for the vector, `top_k`, entity filter and concept search fields;
   - close buttons of at least 24 px, and a visible focus ring on filter chips;
   - token colours instead of opacity for dimmed rows;
-  - overflow containment for wide grids, tabs and forms.
+  - overflow containment for wide grids, tabs, the vector page's status line and forms such as Run now;
+  - the queries empty state's `make ingest-git` copy replaced with links to Run now and `/help`.
 - **Measurable quality gates:**
-  - **Accessibility:** axe finds no serious or critical violations in either theme. The gate is strict on the shell, the overview, `/help` and the error and not-found pages. Elsewhere, a page-body violation that needs a redesign may be listed in a checked-in exceptions file naming its route, rule and follow-up roadmap item. That file may only shrink, and each follow-up slice must empty its routes.
+  - **Accessibility:** axe finds no serious or critical violations in either theme. The gate is strict on the shell, the overview, `/help`, the error and not-found pages, and the open palette, user menu and shortcuts dialog. The error state is reached through a test-only route that only the e2e overlay switches on. Elsewhere, a page-body violation that needs a redesign may be listed in a checked-in exceptions file naming its route, rule and follow-up roadmap item. That file may only shrink, and each follow-up slice must empty its routes.
   - **Contrast:** WCAG 2.2 AA in both themes.
-  - **Layout shift:** cumulative layout shift below 0.01 on every route.
+  - **Layout shift:** a target of a cumulative score below 0.01 on every route, reported per route. The build fails at 0.1, the Core Web Vitals "good" limit, so CI jitter that no user would see doesn't block merges.
   - **Phone width:** no horizontal page scroll at 360 px on every route.
   - **Keyboard:** the shell and palette work with the keyboard alone, and single-key shortcuts can be turned off (WCAG 2.1.4).
 - **Dependencies:**
@@ -111,10 +112,12 @@ None.
     - The app gets `error.tsx`, `not-found.tsx` and a restyled `forbidden.tsx`.
     - `src/lib/api.ts` gains shared, status-reporting read helpers for the overview.
   - **Vendored primitives:** `src/components/ui/` gets motion and target-size fixes (sheet, dialog, dropdown menu, skeleton).
-  - **New shared components in `src/components/`, each with stories:** `Sidebar` (rebuilt), `UserMenu`, `ThemeMenu`, `CommandPalette`, `ShortcutsDialog`, `Kbd`, `PageHeader`, `EmptyState`, `ErrorState`, `PageSkeleton`, `ModeBanner` (replacing `UnauthenticatedBanner`), `GettingStarted` and `ServiceStatus`.
+  - **New shared components in `src/components/`, each with stories:** `AppShell` (the client shell that owns the collapsed state and content offset), `Sidebar` (rebuilt), `UserMenu` (with `UserBadge` as its trigger), `ThemeMenu`, `CommandPalette`, `ShortcutsDialog`, `Kbd`, `PageHeader`, `EmptyState`, `ErrorState`, `PageSkeleton`, `ModeBanner` (replacing `UnauthenticatedBanner`), `GettingStarted` and `ServiceStatus`.
   - **Restyled to tokens,** with the small fixes above and no behaviour change: the existing components, including `AuditRecordView` and `EntityDetail` (heading levels).
   - **New `/help` route.** The vectors page reads a `q` parameter, and `/ingestion#run-now` focuses the repository field.
-  - **Configuration:** `infra/compose/docker-compose.yml` passes the optional `OPENCG__MCP__PUBLIC_URL` to the admin UI.
+  - **Configuration:**
+    - `infra/compose/docker-compose.yml` passes the admin UI the MCP server's own defaulted `OPENCG__MCP__PUBLIC_URL`;
+    - `infra/compose/docker-compose.e2e.yml` sets `OPENCG__ADMIN_UI__TEST_ROUTES=1`, which switches on a test-only `/e2e-fault` route. Outside that overlay, and in production, it answers 404.
   - **Pipeline, ingestion, MCP server and wire types:** unchanged.
 - **Tests:**
   - **New e2e specs:** the shell, the palette, shortcuts, accessibility (axe), layout shift, a phone viewport and `/help`.
@@ -125,10 +128,13 @@ None.
   - **vitest:** the shortcut, palette, token, overview-read and lint-rule logic.
   - **Storybook:** a11y on every story.
   - **`make hydration-stress`:** runs after the page frame lands and again at the end.
-- **Docs:** a new `docs/ADMIN_UI.md` (pages, palette, shortcuts, themes, help page), with a row in the README's Documentation table. The README's Admin UI section gets a short summary and the link. `docs/STYLE.md` rules apply.
+- **Docs:** a new `docs/ADMIN_UI.md` (pages, palette, shortcuts, themes, help page), with a row in the README's Documentation table. The README's Admin UI section gets a short summary and the link. `AGENTS.md` and its three mirrors list `/help` among the admin UI pages. `docs/STYLE.md` rules apply.
 - **Dependencies:** three runtime packages and two dev-only packages (see `design.md`, D2).
 - **Roadmap neighbours:**
-  - `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors` restyle the remaining page bodies on this system, register their actions in the palette, and empty their routes from the accessibility exceptions file. This change edits the `redesign-admin-graph-and-vectors` item, because the `top_k` label now lands here;
+  - `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors` restyle the remaining page bodies on this system, register their actions in the palette, and empty their routes from the accessibility exceptions file. This change edits both items:
+    - the `top_k` label now lands here;
+    - the plain-language copy for the "RIP" badge goes to `redesign-admin-data-pages`;
+    - the copy for `tokens_in` and "candidate edges" goes to `redesign-admin-graph-and-vectors`;
   - `add-permission-aware-admin-actions` adds allowed-action data, and this change leaves room for it in the user menu and the palette;
   - `add-comparison-demo` shows the audit trail in this UI;
   - `add-identity-and-opa` and `upgrade-admin-ui-next-16` have shipped but are not archived. This change modifies two of `add-identity-and-opa`'s admin-ui requirements (above), keeps its sign-in and permission behaviour, and keeps `upgrade-admin-ui-next-16`'s hydration check, so it is archived after both.
