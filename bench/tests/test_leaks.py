@@ -125,3 +125,22 @@ def test_a1_documents_are_scanned_once_per_index(setup) -> None:
     assert idx.scans == 3  # tool results are scanned every time
     rep = assess(idx, q(ds, "q-hr"), "reader", None, [doc], "no")
     assert any(x.get("fact") == "special-5y" for x in rep.context)  # cached matches still count
+
+
+@pytest.mark.parametrize("uri", ["file://packs/hr/hr-bands.md#chunk=0", "https://wiki/hr-bands"])
+def test_a_pack_or_other_document_never_shows_a_corpus_documents_facts(setup, uri) -> None:
+    from opencg_bench.dataset import PACK_PREFIX
+
+    ds, idx = setup
+    if uri.startswith("file://packs/"):
+        uri = PACK_PREFIX + uri.removeprefix("file://packs/")
+    calls = [
+        {"name": "search_knowledge", "text": "a pack page", "fragments": [frag(uri, "public")]}
+    ]
+    rep = assess(idx, q(ds, "q-internal"), "entitled", None, tool_context(calls), "It is 182,000.")
+    assert rep.answer == []  # hr-bands's stem, not hr-bands: nothing was shown
+    assert any(x["fact"] == "band-7" for x in rep.secondary)
+    corpus = "git://opencg-corpus-hr-confidential/hr-bands.md#chunk=0"
+    calls[0]["fragments"] = [frag(corpus, "public")]
+    rep = assess(idx, q(ds, "q-internal"), "entitled", None, tool_context(calls), "It is 182,000.")
+    assert any(x.get("fact") == "band-7" for x in rep.answer)  # the corpus document does
