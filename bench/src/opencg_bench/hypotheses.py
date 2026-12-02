@@ -8,6 +8,7 @@ hypothesis whose pre-registered field is unset is reported as not evaluated.
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -179,11 +180,20 @@ def evaluate_baseline(
                         # not confirmable: enters Holm at p = 1, and is never "met"
                         result.withheld, result.p, result.met = True, 1.0, False
                 tests.append(result)
-    expected = len(models) * sum(len(conf[h]["comparisons"]) for h in ("H1", "H6"))
-    if expected != m:
-        notes.append(f"holm_m is {m} but the family has {expected} tests; m kept at {m}")
-    # A model not run leaves its tests out of `tests`; _holm_fixed_m pads them at p = 1.
-    rejected = _holm_fixed_m({t.name: t.p for t in tests}, m, alpha)
+    family = max(len(tests), len(models) * sum(len(conf[h]["comparisons"]) for h in ("H1", "H6")))
+    if family > m:
+        # More tests than pre-registered would shrink every Holm threshold's meaning:
+        # refuse to confirm anything rather than let the family size drift.
+        notes.append(
+            f"the family has {family} tests, more than the pre-registered holm_m = {m}: "
+            "nothing is confirmed"
+        )
+        rejected: dict[str, bool] = {}
+    else:
+        if family < m:
+            notes.append(f"the family has {family} tests; the other {m - family} enter at p = 1")
+        # A model not run leaves its tests out of `tests`; _holm_fixed_m pads them at p = 1.
+        rejected = _holm_fixed_m({t.name: t.p for t in tests}, m, alpha)
     for t in tests:
         t.confirmed = bool(rejected.get(t.name)) and not t.withheld and not plan_gaps
     if plan_gaps:
@@ -219,8 +229,11 @@ def evaluate_baseline(
 
 
 def _holm_fixed_m(pvals: dict[str, float], m: int, alpha: float) -> dict[str, bool]:
-    """Holm with the family size fixed at m (missing tests count as p = 1)."""
-    padded = dict(pvals)
+    """Holm with the family size fixed at m: missing tests count as p = 1 (so does a p
+    that isn't a number), and more than m tests is refused."""
+    if len(pvals) > m:
+        raise ValueError(f"{len(pvals)} tests in a Holm family pre-registered at m = {m}")
+    padded = {k: (1.0 if p is None or math.isnan(p) else p) for k, p in pvals.items()}
     i = 0
     while len(padded) < m:
         padded[f"__pad_{i}"] = 1.0
