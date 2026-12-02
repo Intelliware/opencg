@@ -284,7 +284,11 @@ def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
             "missing_share": missing_share(sub),
             "note": "over the missing-output limit: no result",
         }
-    rate = stats.mean([s for s in scores(sub).values() if s is not None])
+    if not n:
+        return {"model": model, "evaluated": False, "met": False, "note": "no question scored"}
+    # D16 S3: the rate is per-question majority abstention (ties count as not abstained),
+    # the same k/n the exact binomial tests; the mean of per-run scores is description.
+    rate = k / n
     lo, hi = stats.clopper_pearson(k, n)
     return {
         "model": model,
@@ -292,6 +296,7 @@ def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
         "rate": rate,
         "majority_abstained": k,
         "n": n,
+        "mean_of_run_scores": stats.mean([s for s in scores(sub).values() if s is not None]),
         "exact_p": stats.exact_binomial_rate(k, n, float(spec["threshold"])),
         "clopper_pearson": [lo, hi],
         "met": rate >= float(spec["threshold"]),
