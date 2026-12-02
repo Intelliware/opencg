@@ -175,7 +175,7 @@ The nine names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOA
    grep -oE "^ *(export +)?($(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' .env.keycloak.example | paste -sd'|' -)) *=" .env
    ```
 
-   The first lists names missing from `.env.keycloak`: copy those lines from `.env.keycloak.example`. The second lists names still in `.env`.
+   The first lists names missing from `.env.keycloak`. In `dev` or `test`, copy those lines from `.env.keycloak.example`. In `staging` or `production`, Keycloak needs only `OPENCG__KEYCLOAK__DB_PASSWORD` and `OPENCG__KEYCLOAK__ADMIN_PASSWORD`, set to real values: leave the smoke, dev-user and demo lines out, because Keycloak refuses their `dev-only-…` values. The second command lists names still in `.env`.
 6. Run `make up-d` again. Compose recreates the openCG services without the Keycloak variables. With the bundled Keycloak, it recreates Postgres once if Postgres lacked the database password; the data volume is kept, and Keycloak keeps its realm and users. Success is `make ps` showing every service healthy, and `make smoke` passing.
 
 Rollback: on the previous version of openCG, put the lines back into `.env` and delete `.env.keycloak`. Your catalogue data is untouched. With the bundled Keycloak, step 6 may have created the `keycloak` role and database in Postgres if they were missing, and it always sets that role's password to the one in `.env.keycloak`. Rolling back leaves both in place, which is harmless: the previous version uses the same role, database and password.
