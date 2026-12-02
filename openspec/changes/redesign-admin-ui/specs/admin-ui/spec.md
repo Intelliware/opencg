@@ -181,11 +181,6 @@ Every route SHALL show its page header and a skeleton shaped like its content wh
 - **THEN** the breadcrumb "Entities ›" and a two-line title placeholder appear before the entity data
 - **AND** a title of one or two lines replaces it without moving the content below, because longer titles are clamped to two lines
 
-#### Scenario: Each overview card loads on its own
-
-- **WHEN** the entity read is slow and the other reads are fast
-- **THEN** the other overview cards render their data while the entity card still shows its skeleton
-
 ### Requirement: Error and not-found states
 
 An uncaught error while rendering a route SHALL show an error state inside the app shell, with a plain-language title, a Retry action that fetches the route's data again, a link to the help page's service status, and a reference ID: the server's error digest, or a generated ID logged to the browser console when there is none. An unknown path or missing record MUST show a not-found state in the shell.
@@ -293,10 +288,11 @@ The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, t
 - **WHEN** `make e2e` runs the accessibility spec
 - **THEN** no route in either theme has a `serious` or `critical` axe violation that is not listed in the exceptions file
 
-#### Scenario: Shell, overview and help have no exceptions
+#### Scenario: Shell and help have no exceptions
 
 - **WHEN** the exceptions file is read
-- **THEN** it lists no entry for `/` or `/help`, the error or not-found states, the shortcuts dialog, or any element of the sidebar, user menu, palette, banner or page header
+- **THEN** it lists no entry for `/help`, the error or not-found states, the shortcuts dialog, or any element of the sidebar, user menu, palette, banner or page header
+- **AND** each entry names the follow-up item that redesigns its page body: `redesign-admin-overview` for `/`, `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors` for the others
 
 #### Scenario: Open surfaces are checked
 
@@ -341,7 +337,7 @@ The admin UI SHALL serve `/help`, which works without internet access and shows 
 
 #### Scenario: Guidance links stay inside the app
 
-- **WHEN** the error state, the not-found state and the getting-started checklist render
+- **WHEN** the error state and the not-found state render
 - **THEN** their guidance links point to `/help` or other admin UI routes, and any link to hosted documentation is marked as external
 
 ### Requirement: Storybook coverage for the shell
@@ -351,7 +347,7 @@ Every new shell and page-frame component SHALL have a `*.stories.tsx` neighbour 
 #### Scenario: Shell stories build
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** stories exist for the app shell, the sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status, getting-started checklist and the token foundations
+- **THEN** stories exist for the app shell, the sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status and the token foundations
 - **AND** the build exits 0
 
 ## MODIFIED Requirements
@@ -382,7 +378,7 @@ Vendored files under `src/components/ui/**` are exempt from the `*.stories.tsx` 
 #### Scenario: Charts and the graph canvas follow the theme
 
 - **WHEN** a user switches from the light to the dark theme on `/` and on `/graph`
-- **THEN** the overview chart and the map's nodes, edges and labels redraw with the dark theme's token colours without a reload
+- **THEN** the overview's existing chart and the map's nodes, edges and labels redraw with the dark theme's token colours without a reload
 
 ### Requirement: Dark and light themes with a persistent toggle
 
@@ -436,55 +432,6 @@ The admin UI SHALL present a persistent left sidebar with the openCG logo and na
 
 - **WHEN** any route renders
 - **THEN** the sidebar shows the openCG logo and the name "openCG"
-
-### Requirement: Overview dashboard at /
-
-The admin UI home page SHALL be an overview dashboard composed only from existing pipeline read endpoints (no new API surface): stat cards for entity total, queries in the last 100 audits, candidate relationships and supported of configured connectors, each linking to its page; a Tremor chart of recent query activity; top sources; recent queries; and recent ingestion runs. Each card MUST load and fail on its own, and each endpoint MUST be read at most once per page load.
-
-#### Scenario: Dashboard renders from existing endpoints
-
-- **WHEN** an operator opens `/` with the stack running
-- **THEN** the page issues reads only to existing endpoints (audit, entities, graph edges, ingestion connectors and runs) via the existing proxy pattern
-- **AND** stat cards, the activity chart, top sources, recent queries and recent runs render with live values
-
-#### Scenario: Dashboard degrades gracefully
-
-- **WHEN** one of the underlying reads fails, by a refused connection or by an error status such as `502` from a stopped ingestion service
-- **THEN** the affected card renders an error state naming the service it could not reach, not an empty or zero value
-- **AND** the remaining cards render normally
-
-#### Scenario: Sign-in and permission interrupts still apply
-
-- **WHEN** an overview read gets `401` in `oidc` mode
-- **THEN** the browser is sent to sign in and returns to `/`, as on other pages
-- **AND** when a read gets `403`, the permission-denied page renders instead of a card error
-
-#### Scenario: Labels say what is counted
-
-- **WHEN** the overview renders
-- **THEN** the query card is labelled as covering the last 100 audited queries, the connector card reads "<supported> of <configured>", and top sources says it counts the latest 200 entities
-
-#### Scenario: Getting started on an empty stack
-
-- **WHEN** the catalogue has no entities and no audit rows
-- **THEN** the overview shows a two-step getting-started checklist: "Ingest a repository" (linking to the Run-now form) and "Connect an AI tool and ask it a question" (linking to `/help#connect`), plus an untracked suggestion to try a vector search, and no `make` command in its text
-- **AND** the first step shows as done once an entity exists
-- **AND** the checklist occupies the activity chart's card, at the same size and place, so it moves nothing above or below it
-
-#### Scenario: Checklist leaves once an AI tool has asked a question
-
-- **WHEN** at least one audit row exists, as on the seeded e2e stack
-- **THEN** the overview shows no getting-started checklist, and the activity chart is in its place
-
-#### Scenario: A failed entity read doesn't hold up the query panels
-
-- **WHEN** the `/entities` read fails or is slow and `/audit/recent` succeeds
-- **THEN** the activity slot, the Queries card and recent queries render their data, and only the Entities card, top sources and the checklist's first-step tick show a loading or error state
-
-#### Scenario: First search without a terminal
-
-- **WHEN** a new user on an empty stack follows the checklist with a reachable fixture repository, in a manual walkthrough recorded in the pull request
-- **THEN** they reach a vector search result in four clicks or fewer, plus typing the repository URL and the query
 
 ### Requirement: Sign-out and signed-in user display
 

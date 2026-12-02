@@ -22,7 +22,7 @@ The admin UI works, but it does not feel finished, and a first-time user or an o
 11. **The unauthenticated banner** is a four-line amber block at the top of every page in `none` mode.
 12. **Narrow screens.** The lists use fixed-pixel grid columns, so they crush or overflow below tablet width.
 
-The work is Size L, so the roadmap splits it into four slices. This change is the first: the design system, app shell, command palette, page frame, overview and a help page. The rest are `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions`.
+The work is Size L, so the roadmap splits it into five slices. This change is the first: the design system, app shell, command palette, page frame and a help page. The rest are `redesign-admin-overview`, `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions`. The owner split the overview rebuild out at approval (2026-12-02), so problem 10 and the overview half of problem 4 belong to `redesign-admin-overview`.
 
 The item sits in Now but outside the benchmark programme. It changes no retrieval, ingestion or graph behaviour, so it neither blocks the programme nor waits for it. `add-comparison-demo` and `docs/DEMO.md` show audit trails in this UI, so a finished UI also helps the programme's demo.
 
@@ -43,7 +43,7 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
   - switch theme, collapse the sidebar, show shortcuts, sign out;
   - the hand-off actions, which carry the typed text: search vectors for it, find a concept by name, and start a git ingestion run.
 
-  Every primary action of the shell and overview is in it. It's imported with the app, so the first `⌘K` makes no network request. The follow-up slices add their pages' actions (tombstone, promote, merge…).
+  Every primary action of the shell is in it. It's imported with the app, so the first `⌘K` makes no network request. The follow-up slices add their pages' actions (tombstone, promote, merge…).
 - **Keyboard shortcuts.** `G` then a letter goes to a page, `/` focuses the page's search, `?` lists every shortcut, and `Esc` closes. Single-key shortcuts never fire while you type, and can be turned off. The `?` dialog, the Help page and `docs/ADMIN_UI.md` list them all; the README has a short summary.
 - **Help and status page (`/help`).** Everything here works with no internet access, for air-gapped deployments, so the UI links to it instead of to files it can't serve:
   - whether the pipeline and ingestion answer, from existing read endpoints;
@@ -57,12 +57,7 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
 
   Heading text stays the same. On the detail pages, `AuditRecordView` and `EntityDetail` give their title to the header and promote their section headings, so each page keeps one `h1` and no skipped levels.
 - **Compact mode banner.** In `none` mode it is a one-line persistent bar with a "Why?" disclosure, still on every page.
-- **Overview rebuilt:**
-  - Stat cards link to their pages and are labelled for what they count ("Queries · last 100 audited").
-  - Each card loads and fails on its own, including when a service answers with an error status. Sign-in and permission redirects still work.
-  - Reads are shared, so there are no duplicate requests.
-  - On an empty stack, a two-step getting-started checklist (ingest a repository; connect an AI tool and ask it a question) tracks real data and links inside the UI. A vector search is offered but not tracked, because it writes no audit row.
-  - The page still uses only existing pipeline read endpoints.
+- **The overview joins the page frame only.** It gets the page header, a loading skeleton around its existing body, and the chart's token colour. Its rebuild (cards, labels, reads, getting-started checklist) is `redesign-admin-overview`.
 - **Small accessibility and width fixes on pages this slice doesn't redesign,** so the gates below can hold everywhere:
   - labels for the vector, `top_k`, entity filter and concept search fields;
   - close buttons of at least 24 px, and a visible focus ring on filter chips;
@@ -70,7 +65,7 @@ The item sits in Now but outside the benchmark programme. It changes no retrieva
   - overflow containment for wide grids, tabs, the vector page's status line and forms such as Run now;
   - the queries empty state's `make ingest-git` copy replaced with links to Run now and `/help`.
 - **Measurable quality gates:**
-  - **Accessibility:** axe finds no serious or critical violations in either theme. The gate is strict on the shell, the overview, `/help`, the error and not-found pages, and the open palette, user menu and shortcuts dialog. The error state is reached through a test-only route that only the e2e overlay switches on. Elsewhere, a page-body violation that needs a redesign may be listed in a checked-in exceptions file naming its route, rule and follow-up roadmap item. That file may only shrink, and each follow-up slice must empty its routes.
+  - **Accessibility:** axe finds no serious or critical violations in either theme. The gate is strict on the shell, `/help`, the error and not-found pages, and the open palette, user menu and shortcuts dialog. The error state is reached through a test-only route that only the e2e overlay switches on. Elsewhere, a page-body violation that needs a redesign may be listed in a checked-in exceptions file naming its route, rule and follow-up roadmap item. That file may only shrink, and each follow-up slice must empty its routes.
   - **Contrast:** WCAG 2.2 AA in both themes.
   - **Layout shift:** a target of a cumulative score below 0.01 on every route, reported per route. The build fails at 0.1, the Core Web Vitals "good" limit, so CI jitter that no user would see doesn't block merges.
   - **Phone width:** no horizontal page scroll at 360 px on every route.
@@ -92,7 +87,7 @@ None.
 ### Modified Capabilities
 
 - `admin-ui`:
-  - modifies the "Design system and styling conventions", "Dark and light themes with a persistent toggle", "App shell with sidebar navigation" and "Overview dashboard at /" requirements;
+  - modifies the "Design system and styling conventions", "Dark and light themes with a persistent toggle" and "App shell with sidebar navigation" requirements. "Overview dashboard at /" is left to `redesign-admin-overview`;
   - modifies "Existing pages and components restyled without behavioural change", narrowing it to the endpoints and URL parameters that stay fixed, and naming the tests this slice may change;
   - modifies "Sign-out and signed-in user display" and "Unauthenticated-mode banner", from the in-flight `add-identity-and-opa`, and "End-to-end browser test suite" (adding `/help`), as `upgrade-admin-ui-next-16` left it. So this change is archived after both (OpenSpec refuses the archive otherwise), and the roadmap item depends on them;
   - adds:
@@ -111,9 +106,9 @@ None.
   - **Changed:** `src/app/globals.css`, `tailwind.config.ts`, `src/app/layout.tsx` and `src/proxy.ts` (it serves the logo without a session).
     - Each route segment gets a `loading.tsx`. There's no root `src/app/loading.tsx`; see the design's Risks.
     - The app gets `error.tsx`, `not-found.tsx` and a restyled `forbidden.tsx`.
-    - `src/lib/api.ts` gains shared, status-reporting read helpers for the overview.
+    - `src/lib/api.ts` gains a `serviceStatus()` helper for `/help`, and `cache()` on `getEntity` and `getAudit`.
   - **Vendored primitives:** `src/components/ui/` gets motion and target-size fixes (sheet, dialog, dropdown menu, skeleton).
-  - **New shared components in `src/components/`, each with stories:** `AppShell` (the client shell that owns the collapsed state and content offset), `Sidebar` (rebuilt), `UserMenu` (with `UserBadge` as its trigger), `ThemeMenu`, `CommandPalette`, `ShortcutsDialog`, `Kbd`, `PageHeader`, `EmptyState`, `ErrorState`, `PageSkeleton`, `ModeBanner` (replacing `UnauthenticatedBanner`), `GettingStarted` and `ServiceStatus`.
+  - **New shared components in `src/components/`, each with stories:** `AppShell` (the client shell that owns the collapsed state and content offset), `Sidebar` (rebuilt), `UserMenu` (with `UserBadge` as its trigger), `ThemeMenu`, `CommandPalette`, `ShortcutsDialog`, `Kbd`, `PageHeader`, `EmptyState`, `ErrorState`, `PageSkeleton`, `ModeBanner` (replacing `UnauthenticatedBanner`) and `ServiceStatus`.
   - **Restyled to tokens,** with the small fixes above and no behaviour change: the existing components, including `AuditRecordView` and `EntityDetail` (heading levels).
   - **New `/help` route.** The vectors page reads a `q` parameter and runs that first search on the server. "Start a git ingestion run" focuses the repository field, whether you come from another page or are already on `/ingestion`.
   - **Configuration:**
@@ -127,12 +122,13 @@ None.
     - `auth.spec.ts` and `Sidebar.test.tsx` open the user menu before checking for Sign out, in both modes. `auth.spec.ts` and `global-setup.ts` find the user by the menu button's "Signed in as <principal>" label, which moves there from `UserBadge`'s `div` (`UserBadge.test.tsx` follows);
     - `scripts/hydration-stress.cjs` adds `/help` and runs half its browsers with the sidebar collapsed;
     - `navigation.spec.ts`, `queries.spec.ts` and `EntityDetail.test.tsx` expect the detail pages' new heading levels.
-  - **vitest:** the shortcut, palette, token, overview-read and lint-rule logic.
+  - **vitest:** the shortcut, palette, token, service-status and lint-rule logic.
   - **Storybook:** a11y on every story.
   - **`make hydration-stress`:** runs after the page frame lands and again at the end.
 - **Docs:** a new `docs/ADMIN_UI.md` (pages, palette, shortcuts, themes, help page), with a row in the README's Documentation table. The README's Admin UI section gets a short summary and the link. `AGENTS.md` and its three mirrors list `/help` among the admin UI pages. `docs/STYLE.md` rules apply.
 - **Dependencies:** three runtime packages and two dev-only packages (see `design.md`, D2).
 - **Roadmap neighbours:**
+  - `redesign-admin-overview` (new, split out at approval) rebuilds the overview on this frame;
   - `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors` restyle the remaining page bodies on this system, register their actions in the palette, and empty their routes from the accessibility exceptions file. This change edits both items:
     - the `top_k` label now lands here;
     - the plain-language copy for the "RIP" badge goes to `redesign-admin-data-pages`;

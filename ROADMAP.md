@@ -209,7 +209,7 @@ Each item has:
 
 ### redesign-admin-ui
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** admin-ui
 - **Depends on:** add-identity-and-opa, upgrade-admin-ui-next-16
@@ -218,17 +218,36 @@ Each item has:
 
 **Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
 
-**Scope:** the first of four slices of the redesign:
+**Scope:** the first of five slices of the redesign:
 - design tokens for both themes;
 - a slim app shell with the openCG logo, a command palette and keyboard shortcuts;
 - one page frame for every route (header, loading skeleton, error and not-found states);
 - a compact mode banner and user menu;
 - an offline help and status page;
-- a rebuilt overview page with a getting-started path;
 - small label, target-size and overflow fixes on the other pages;
 - accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook.
 
-Page bodies other than the overview keep their layout until the follow-up slices. Accessibility exceptions for those bodies may sit in a checked-in list that the follow-ups empty.
+Page bodies keep their layout until the follow-up slices; the overview only gets the page header and a loading skeleton. Accessibility exceptions for those bodies may sit in a checked-in list that the follow-ups empty.
+
+### redesign-admin-overview
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui review (2026-12-02)
+
+**Problem:** the overview misleads and doesn't help a newcomer. "Recent queries" is the length of a 100-row page, so it never passes 100, and "Top sources" counts only the first 200 entities. Every read turns a failed service into an empty list, so a stopped ingestion service shows zero connectors, not an error. On an empty stack the page is four zeros, and its empty state points to `make ingest-git` instead of the Run-now form.
+
+**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only:
+- a fixed card grid that doesn't shift as cards load;
+- status-reporting reads that are shared per request and keep sign-in and permission redirects;
+- honest labels and card links;
+- recent queries and recent ingestion runs panels;
+- per-card loading and error states, with an `ErrorState` card variant;
+- a getting-started checklist that tracks real data: ingest a repository, then connect an AI tool and ask it a question.
+
+It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/` from the accessibility exceptions list.
 
 ### redesign-admin-data-pages
 

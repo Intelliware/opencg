@@ -126,7 +126,7 @@ An ESLint rule (`no-restricted-syntax`) checks every string `Literal` and `Templ
 
 A vitest suite computes WCAG contrast for every token pair the UI uses, in both themes: text 4.5:1, large text and UI boundaries 3:1, the focus ring 3:1 against its neighbours. Axe only sees what's on screen; this test covers states and themes axe never renders.
 
-`--brand` stays at today's indigo hue until the owner picks a brand colour (Open Questions). The token names don't change when it does.
+`--brand` stays at today's indigo hue, as the owner decided (Decisions by the owner, 1). The token names stay the same if the colour ever changes.
 
 ### D4. The app shell
 
@@ -147,7 +147,7 @@ BEFORE (1440 px, none mode)
 │ Admin    ☾ │  (click a link: nothing happens until data loads)│
 └────────────┴──────────────────────────────────────────────────┘
 
-AFTER (1440 px, none mode)
+AFTER (1440 px, none mode; the overview body shown is the one `redesign-admin-overview` builds)
 ┌──────────────────┬────────────────────────────────────────────────┐
 │ [mark] openCG    │ ⚠ Unauthenticated mode — local use only. Why? ›│
 │ ⌕ Search…     ⌘K ├────────────────────────────────────────────────┤
@@ -232,7 +232,7 @@ AFTER (360 px)
 
 - **Static import, not lazy loading.** The reviewers differed: one asked for a static import, the other for keeping lazy loading and narrowing the test to API requests. We import `CommandPalette` statically.
   - **Why:** a lazily loaded palette fetches a JavaScript chunk on the first `⌘K`. That's a visible delay on a slow link, and a failure if the admin UI's origin hiccups mid-session. The palette is the keyboard user's main way around, so it should work the first time from what's already loaded.
-  - **The cost:** `cmdk` adds a few kB gzipped to the shared first-load bundle (measured in task 9.1 against the 10% budget).
+  - **The cost:** `cmdk` adds a few kB gzipped to the shared first-load bundle (measured in task 8.1 against the 10% budget).
   - **No hydration risk:** the dialog's contents aren't mounted until it opens.
   - So the spec can keep its strict promise: opening and filtering the palette makes no network request at all.
 
@@ -260,7 +260,7 @@ Its commands are static, which keeps it instant and safe in both auth modes.
 - **Already on `/ingestion`,** a push to the same path doesn't remount the panel or fire `hashchange`, so the command focuses `#run-now-repo-url` directly and replaces the hash.
 - `e2e/keyboard.spec.ts` covers both, plus the shortcuts-dialog focus.
 
-**Scope of "every primary action".** In this slice the registry holds the shell's and the overview's actions and the hand-offs listed above. Page actions such as tombstone, promote and merge are added by `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors`, each with its own spec delta.
+**Scope of "every primary action".** In this slice the registry holds the shell's actions, navigation to every page, and the hand-offs listed above. Page actions such as tombstone, promote and merge are added by `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors`, each with its own spec delta.
 
 **The vector hand-off runs its first search on the server.** The reviewers offered two ways to fix the first design's client effect. Under `reactStrictMode: true` (`next.config.mjs:3`), its ref latch plus an aborting cleanup sent no search at all, and it ignored a second hand-off while already on `/vectors`. One reviewer suggested a keyed client effect; the other, a server search. We search on the server.
 - **How it works:**
@@ -340,83 +340,40 @@ The open palette:
 - **A `loading.tsx` in each route segment** (`graph/`, `vectors/`, `entities/`, `entities/[id]/`, `queries/`, `queries/[id]/`, `ingestion/`, `help/`).
   - **List pages** render the real `PageHeader` (their titles are static) and a `PageSkeleton` shaped like the body: a table with N rows, a canvas.
   - **Detail pages** (`[id]/loading.tsx`) get no route params and their title comes from the read, so they render a header skeleton: the static breadcrumb parent ("Entities ›" or "Queries ›"), and an `h1`-height title placeholder and description line at the final header's height.
-  - **No root `src/app/loading.tsx`.** It wraps every route. In `upgrade-admin-ui-next-16`'s investigation (its design, Context table), it made 3 of 30 row clicks to `/queries/<id>` hang on Next 15.5, and it was never stress-tested on 16. The overview streams per card instead (D8).
+  - **No root `src/app/loading.tsx`.** It wraps every route. In `upgrade-admin-ui-next-16`'s investigation (its design, Context table), it made 3 of 30 row clicks to `/queries/<id>` hang on Next 15.5, and it was never stress-tested on 16. The overview wraps its body in its own `Suspense` instead (D8).
   - **`make hydration-stress` runs as soon as the page frame lands** (task 5.6), not only at the end.
   - **Fallback for a hanging segment:** if a segment reproduces a stuck navigation, it replaces its `loading.tsx` with an in-page `<Suspense>` boundary. The page renders the same header and wraps its data-dependent body in `Suspense`, with the same skeleton as the fallback. The loading requirement and its immediate-feedback scenario still hold, because the header and skeleton stream first. Only the route-level boundary goes.
   - Skeleton blocks have the final element's height, so swapping in content doesn't move anything. That's what keeps layout shift under the 0.01 target.
   - Shimmer is off under reduced motion.
 - **One root `src/app/error.tsx`:** an `ErrorState` with "Couldn't load this page", Retry, "Check service status" and a reference ID.
   - No route has its own `layout.tsx`, so per-segment `error.tsx` files would add nothing: the root boundary already renders inside the shell.
-  - `ErrorState` has two variants. **`page`** (the boundary, the not-found page) renders an `h1`, because it replaces the page. **`card`** (an overview card) renders an `h3` under the page's own `h1` "Overview", so a page never has two `h1`s.
+  - `ErrorState` here has one variant, `page`, which renders an `h1` because it replaces the page; the boundary and the not-found page use it. `redesign-admin-overview` adds a `card` variant (an `h3`) for overview cards.
   - **Retry has to re-fetch.** A bare `reset()` only re-renders the client boundary with the cached failed server payload, so it doesn't recover from a Server Component error. Retry runs `startTransition(() => { router.refresh(); reset(); })`.
   - **Service status** links to `/help`, not to `docs/`, because the admin UI image ships no `docs/` (see `services/admin-ui/Dockerfile`), and GitHub links break in air-gapped deployments.
   - **The reference ID** is `error.digest`, which matches the server log line.
     - When there's no digest (a client-side error), the boundary generates a short ID with `crypto.randomUUID()` in a `useEffect`, never during render, and logs it with the error to the browser console. Until the effect runs, a fixed-width placeholder holds the space.
     - Nothing random is computed during render, so the server and client renders of the boundary can't differ. A reviewer suggested `useId()`, but that's a per-render tree position like `«r1»`, the same in every session, so it can't identify an incident.
     - The effect's ID is unique, and still hydration-safe.
-  - Next hides server error messages in production, so the boundary can't name the failing service. Where a page catches a failure itself (the overview cards, D8), the message does name the service.
+  - Next hides server error messages in production, so the boundary can't name the failing service. Where a page catches a failure itself, the message does name the service: `/help`'s service status here (D9a), and the overview cards later.
   - Turning silent `[]` returns into "could not load" states on the list pages is `redesign-admin-data-pages`.
 - **`not-found.tsx`:** "We couldn't find that page", with links to Overview, Help and the palette. `forbidden.tsx` moves into the same frame and keeps `PermissionDenied`.
-- **`EmptyState`:** an icon, a title, one sentence and a primary action. It's the pattern the follow-up slices use, and the overview uses it now.
+- **`EmptyState`:** an icon, a title, one sentence and a primary action. It's the pattern the follow-up slices use; the queries empty state uses it now (D10).
 
-### D8. The overview page
+### D8. The overview page moves to `redesign-admin-overview`
 
-```text
-EMPTY STACK (no audit rows yet)                         1440 px; at 360 px every card stacks, same heights
-┌ Overview ─────────────────────────────────────────────────────────────┐
-│ What's in your catalogue and how it's being used.                     │
-│ ┌Entities ─┐┌Queries ──┐┌Candidates┐┌Connectors┐   row 1: 96 px          │
-│ │ 0      › ││ 0      › ││ 0      › ││ 1 of 4 › │                        │
-│ └──────────┘└──────────┘└──────────┘└──────────┘                        │
-│ ┌ Get started ──────────── 0 of 2 ┐┌ Top sources ───────────┐ row 2:    │
-│ │ ○ Ingest a repository         › ││ Nothing ingested yet.  │ 280 px    │
-│ │ ○ Connect an AI tool and ask  › ││ Ingest a repository ›  │           │
-│ │   it a question                 ││                        │           │
-│ │ Meanwhile: try a vector search› ││                        │           │
-│ └─────────────────────────────────┘└────────────────────────┘           │
-│ ┌ Recent queries ─────────────────┐┌ Recent runs ───────────┐ row 3:    │
-│ │ No queries yet. Connect an AI   ││ No runs yet.           │ 5 / 3     │
-│ │ tool ›                          ││                        │ rows high │
-│ └─────────────────────────────────┘└────────────────────────┘           │
-└───────────────────────────────────────────────────────────────────────┘
-SEEDED: the "Get started" card is the "Query activity" chart, same size, same place.
-```
+Decided by the owner, 2026-12-02: the overview rebuild is its own roadmap item, `redesign-admin-overview`, which depends on this change. It covers:
+- the fixed card grid;
+- status-reporting, shared overview reads;
+- honest labels and card links;
+- the recent queries and recent runs panels;
+- the getting-started checklist;
+- per-card loading and errors.
 
-- **Grid:** three rows inside the page's `main`.
-  - Row 1 is the four stat cards, 96 px high.
-  - Row 2 is two 280 px cards: the **activity slot** (the query-activity chart, or the checklist) on the left, top sources on the right.
-  - Row 3 is recent queries (5 single-line rows) and recent runs (3 single-line rows). Each card's height is fixed by its row count, in its skeleton and loaded states alike.
-  - At 360 px the cards stack in that order, at the same heights. Every card is a fixed-size box whether it's loading, loaded, empty or failed, so no card resolving can move another.
-- **Cards:** each card is its own async server component inside a `Suspense` boundary with its own skeleton. A failed read renders that card's `ErrorState` ("Couldn't reach ingestion"), and the other cards render normally. That's today's "degrades gracefully" behaviour, applied to every card.
-- **Reads that report failure.** Today every list read in `src/lib/api.ts` turns a non-OK answer into `[]` or `{ items: [], total: 0 }`: `listRecentAudits`, `listEntities`, `listConnectors`, `listRecentRuns` and `listGraphEdges`. So a `try/catch` around them would never see a 502 from a stopped ingestion service.
-  - The overview gets its own read helpers in `src/lib/overview-reads.ts`, each returning `{ ok: true, data } | { ok: false, service, status }`. They map a non-OK status or a refused connection to `ok: false`, and the existing functions keep their behaviour for the other pages.
-  - Each helper is wrapped in React's `cache()`, so the stat card, the chart and "Recent queries" share one `/audit/recent` read per request, and the entity card and top sources share one `/entities` read. There are no duplicate requests.
-  - **Auth interrupts still work, by catching only what's ours to catch.** The helpers follow `runGit`'s pattern (`src/lib/api.ts:188-197`).
-    - Inside the callback passed to `pageRead()`, they catch a refused connection, a timeout or a JSON parse failure, and map a non-OK status (other than 401 and 403) to `{ ok: false, service, status }`.
-    - A `PipelineAuthError` (401 or 403) is rethrown from inside the callback, so `pageRead()` handles it outside any catch of ours: the sign-in redirect, `forbidden()`, and its two fail-loud errors for misconfiguration. Those are a pipeline 401 while the UI runs in `none` mode, and a fresh session's token being rejected (`src/lib/auth/interrupts.ts:17-27`).
-    - Any other error is rethrown too, so it reaches the route's error boundary instead of becoming "Couldn't reach …".
-  - vitest covers:
-    - a 502 and a refused connection (card error);
-    - a 401 (redirect thrown) and a 403 (`forbidden` thrown);
-    - a 401 on a session under 30 s old, and a 401 in `none` mode (both plain `Error`s reach the boundary);
-    - two cards that share an endpoint making one request.
-- **No shift as cards resolve.** The stat row and the chart have fixed heights.
-  - Recent queries and recent runs show a fixed number of single-line rows (5 and 3), truncated with an ellipsis at every width, including 360 px. Their loaded height equals the skeleton's.
-  - Top sources shows at most five single-line rows in a fixed-height box.
-- **Where the checklist goes, and what it waits for.**
-  - It lives only in the activity slot (row 2, left). It's never above the stat row, and it never replaces recent queries, which shows its own empty state ("No queries yet. Connect an AI tool ›") on an empty stack.
-  - The slot's `Suspense` boundary waits only for the shared `/audit/recent` read.
-    - With audit rows, it renders the chart.
-    - With none, it renders the checklist.
-    - So a slow or failed `/entities` read never holds up the slot, the stat row's Queries card or recent queries. They render while the Entities card is still a skeleton, as the loading requirement says.
-  - The checklist's first step ("Ingest a repository") shows its done or not-done tick in a fixed-size nested `Suspense` that waits on `/entities`. If that read fails, the tick reads "Couldn't check" and the rest of the checklist is unaffected.
-  - The checklist card is designed for the slot's 280 px: a heading with "0 of 2", two step rows with one line of explanation each, and the vector-search suggestion. There's no dead space to fill.
-- **Getting started:** shown while there are no audit rows (no AI tool has asked openCG anything yet), and gone from then on. It has two steps, both tracked from server data:
-  1. **Ingest a repository:** done when entities > 0. Links to `/ingestion#run-now`.
-  2. **Connect an AI tool and ask it a question:** done when an audit row exists, which also removes the checklist. Only `POST /retrieve`, which MCP tools call, writes audit rows. Links to `/help#connect`.
-
-  A vector search isn't a tracked step, because `POST /search/vector` writes no audit row (`src/app/vectors/page.tsx` and `docs/OPERATIONS.md`, "Vector search"), so the step could never complete. It's offered as "Meanwhile: try a vector search". There's no `make` command and no link into `docs/` in the UI copy.
-- **First-run measure:** from an empty stack, a new user reaches a vector-search result in four clicks or fewer without opening a terminal. The e2e stack is always seeded (smoke runs first), so this is a manual walkthrough on an empty stack in a separate compose project, recorded in the pull request (task 6.3), not an automated test.
+In this slice the overview page only joins the page frame:
+- **Header:** it gets `PageHeader` ("Overview", with today's description).
+- **Loading:** its existing body is wrapped in one `<Suspense>` with a skeleton of the current stat row and two cards, so it meets the loading requirement without a root `loading.tsx` (D7).
+- **Tokens:** its Tremor chart moves to the `chart-1` token colour (D3).
+- **Body:** cards, labels, reads and the `make ingest-git` empty-state text stay as they are until `redesign-admin-overview`.
 
 ### D9. Mode and identity display
 
@@ -429,9 +386,9 @@ SEEDED: the "Get started" card is the "Query activity" chart, same size, same pl
 
 ### D9a. Help and status page (`/help`)
 
-The UI's guidance has to work where the admin UI runs. That can be an air-gapped deployment, and the image ships no `docs/`. So the error states, the getting-started checklist and the user menu link to an in-app page rather than to files. It's a server component built only from existing reads:
+The UI's guidance has to work where the admin UI runs. That can be an air-gapped deployment, and the image ships no `docs/`. So the error states and the user menu link to an in-app page rather than to files. It's a server component built only from existing reads:
 
-- **Service status:** the pipeline's `/readyz` (as `getReadyz` does today), and ingestion through `/ingestion/connectors`. Each shows "Answering" or "Not answering", using the same result-returning reads as the overview. A vitest renders `/help` with a failing ingestion read and a healthy pipeline read, and checks both labels; no compose service is stopped.
+- **Service status:** the pipeline's `/readyz` and ingestion's `/ingestion/connectors`. A small `serviceStatus()` helper in `src/lib/api.ts`, following `runGit`'s pattern (`src/lib/api.ts:188-197`), returns "Answering" or "Not answering" for each. It catches refused connections, timeouts and non-OK statuses, and rethrows `PipelineAuthError` so `pageRead()` still handles 401 and 403. `redesign-admin-overview` builds its card reads on the same pattern. A vitest renders `/help` with a failing ingestion read and a healthy pipeline read, and checks both labels; no compose service is stopped.
 - **Connect an AI tool** (`#connect`):
   - The MCP endpoint, with a copy button. `OPENCG__MCP__PUBLIC_URL` is the server's base URL, but Streamable HTTP clients connect to `<base>/mcp` (`docs/MCP.md:10`). So `/help` strips any trailing `/` and shows and copies `<base>/mcp`, for example `http://localhost:8181/mcp`.
     - Compose passes the admin UI the same defaulted expression the MCP server uses (`docker-compose.yml:268`): `${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}`. So it's set on default and CI stacks, although `.env.example:39` leaves the variable commented out.
@@ -441,7 +398,7 @@ The UI's guidance has to work where the admin UI runs. That can be an air-gapped
 - **Keyboard shortcuts:** rendered from the shortcut map.
 - **Optional external links:** the hosted `docs/DEMO.md#3-connect-an-ai-tool` and `docs/OPERATIONS.md#running-stack`. Both anchors were checked against today's headings, and they're marked as external.
 
-It's reached from the user menu, the palette (`G H`), the error states and the checklist. It isn't in the main navigation, so the six links and their order don't change.
+It's reached from the user menu, the palette (`G H`) and the error states. It isn't in the main navigation, so the six links and their order don't change.
 
 ### D9b. Hydration-safe dates and platform labels
 
@@ -457,7 +414,7 @@ It's reached from the user menu, the palette (`G H`), the error states and the c
 
 | Gate | Where | Pass condition |
 |---|---|---|
-| Axe on WCAG 2.2 A and AA rules (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) | `e2e/a11y.spec.ts`, in light and dark: every route and `/help`; the error state (from the test-only fault route, below); a not-found page; and three open surfaces (the palette with a typed query, the user menu, the shortcuts dialog) | No `serious` or `critical` violations outside `e2e/a11y-exceptions.ts` (below), which may not list the shell, overview, help, error, not-found or open surfaces; others reported in the test output |
+| Axe on WCAG 2.2 A and AA rules (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) | `e2e/a11y.spec.ts`, in light and dark: every route and `/help`; the error state (from the test-only fault route, below); a not-found page; and three open surfaces (the palette with a typed query, the user menu, the shortcuts dialog) | No `serious` or `critical` violations outside `e2e/a11y-exceptions.ts` (below), which may not list the shell, help, error, not-found or open surfaces; others reported in the test output |
 | Token contrast | vitest `tokens.test.ts` | Every used pair meets its ratio in both themes |
 | Layout shift | `e2e/layout.spec.ts`: a `PerformanceObserver` (`layout-shift`, buffered, excluding input-driven shifts) on every route, in both themes, at desktop and 360 px | **Fails** at 0.1 or more on any route. **Target** below 0.01: every score is printed, and any route at 0.01 or more is listed as a warning in the report and in the pull request |
 | Phone width | the same spec at 360 × 740 | `scrollWidth <= clientWidth` on the page; the drawer opens and navigates |
@@ -471,7 +428,6 @@ It's reached from the user menu, the palette (`G H`), the error states and the c
   - skeletons of final height;
   - a two-line detail title slot;
   - fixed panel heights;
-  - the checklist slot;
   - a reserved map column;
   - an image with explicit dimensions;
   - a metric-matched font fallback.
@@ -513,7 +469,7 @@ It's reached from the user menu, the palette (`G H`), the error states and the c
     - long entity titles wrap within the `h1`;
   - the queries empty state (`queries/page.tsx:19`) loses its `make ingest-git` copy: an `EmptyState` links to `/ingestion#run-now` and `/help#connect`.
 - **Phone width and layout shift** are strict on every route. With the fixes above, no route needs an exception.
-- **Axe** is strict on the shell landmarks (every route), the overview, `/help`, the error state and the not-found page.
+- **Axe** is strict on the shell landmarks (every route), `/help`, the error state and the not-found page. The overview's page body is not redesigned here, so any `/` entry in the exceptions file names `redesign-admin-overview`.
   - On the other routes, a `serious` or `critical` violation inside the page body whose fix needs that page's redesign may be listed in `e2e/a11y-exceptions.ts`, as `{ route, rule, target, roadmapItem }`.
   - The spec fails on any violation not listed, and on any listed entry that no longer occurs, so the file only shrinks.
   - `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors` must empty their routes' entries before they ship.
@@ -536,13 +492,14 @@ It isn't part of the benchmark programme and adds no benchmark rows. It's kept w
 - every gate in D10 passes in CI, with the exceptions file as described, and layout-shift warnings over the 0.01 target are listed with their causes;
 - the palette coverage test passes;
 - `make e2e`, `make smoke` and the full `make hydration-stress` (7 × 30) are green, after the page frame lands and again at the end;
-- the owner accepts a walkthrough of the shell, palette, overview and help page in both themes and at phone width.
+- the owner accepts a walkthrough of the shell, palette, shortcuts, page frame and help page in both themes and at phone width.
 
 ### Slices
 
 ```mermaid
 flowchart LR
-  A["redesign-admin-ui<br/>tokens · shell · palette · page frame · overview · help"] --> B["redesign-admin-data-pages<br/>entities · queries · ingestion"]
+  A["redesign-admin-ui<br/>tokens · shell · palette · page frame · help"] --> B["redesign-admin-data-pages<br/>entities · queries · ingestion"]
+  A --> O["redesign-admin-overview<br/>overview cards · getting started"]
   A --> C["redesign-admin-graph-and-vectors<br/>graph · vectors"]
   A --> D["add-permission-aware-admin-actions<br/>allowed actions from OPA"]
   E["add-identity-and-opa (shipped)"] --> D
@@ -556,24 +513,24 @@ flowchart LR
 - **[The test-only fault route ships in the image]** → It answers 404 unless both the test flag is set and the environment isn't `production`, and only the e2e overlay sets the flag. A vitest guards both conditions.
 - **[The map's detail panel shifts the toolbar]** `GraphExplorer.tsx:296` mounts `<aside className="lg:w-80">` only after the detail fetch resolves, which narrows the canvas column by 320 px. → At `lg` (1024 px) and wider, when there's an initial focus, the 320 px column is reserved from the first render, with a panel skeleton. Below `lg` the panel stays in normal flow under the canvas (`w-full`), where appearing moves nothing above it, and reserving 320 px would break the 360 px width gate.
 - **[The layout-shift target is flaky on chart pages]** → The build fails only at 0.1; 0.01 is a reported target (D10). Tremor renders charts after mount, so the skeletons reserve their final heights and the chart containers have fixed heights. Fonts load through `next/font/local` with metric-matched fallbacks. Measure after `networkidle` plus one animation frame. Routes over the 0.01 target are reported with their cause, and the hard gate isn't loosened beyond 0.1 without the owner.
-- **[Tremor's class names change in a later 3.x]** → The flat `chart-N` colours rely on Tremor's shade-less path for non-base colours (3.18.7). A Storybook story and the overview e2e check that a chart's bars carry a `fill-chart-1` class. If an upgrade breaks that, the fallback is to point Tailwind's `indigo` shades at the chart tokens for this app only.
+- **[Tremor's class names change in a later 3.x]** → The flat `chart-N` colours rely on Tremor's shade-less path for non-base colours (3.18.7). A Storybook story checks that a chart's bars carry a `fill-chart-1` class. If an upgrade breaks that, the fallback is to point Tailwind's `indigo` shades at the chart tokens for this app only.
 - **[Single-key shortcuts clash with assistive technology or browser keys]** (screen-reader browse mode, Firefox's `/` quick find) → They never fire in fields, they can be turned off (WCAG 2.1.4), and `/` only takes effect on pages that declare a search field.
 - **[A Linear-like look reads as copying]** → We use only general patterns (palette, sidebar, density). We take no Linear assets, screens, icons or copy, and the accent and logo are openCG's.
 - **[Bundle weight]** → `cmdk` is imported statically (D5) and adds a few kB gzipped, and Inter is one Latin variable file. Next 16's `next build` no longer prints per-route "First Load JS". It writes `.next/diagnostics/route-bundle-stats.json` instead, so compare that file against `main` and say in the pull request if any route grows by more than 10%.
-- **[Scope creep into page bodies]** → Non-overview pages get tokens, the frame and the small fixes listed in D10 only. Anything more goes to the follow-up slices, through the accessibility exceptions file if it blocks a gate.
+- **[Scope creep into page bodies]** → Page bodies, the overview's included, get tokens, the frame and the small fixes listed in D10 only. Anything more goes to the follow-up slices, through the accessibility exceptions file if it blocks a gate.
 - **[Characters outside Latin render in the fallback font]** → This affects only text such as names in other scripts in catalogue data, which is acceptable for an admin tool. If it matters, Latin Extended becomes a second `next/font/local` family later.
 
 ## Migration Plan
 
 There is no data or API change. One optional setting, `OPENCG__MCP__PUBLIC_URL`, is now passed to the admin UI; without it, `/help` explains where to find the MCP URL. The new cookie (`opencg_sidebar`) and `localStorage` keys (`opencg.shortcuts`, and the existing `theme`) are optional, and their absence means the defaults. Roll back by reverting the pull request. Operators see the new UI on the next admin UI image.
 
-## Open Questions
+## Decisions by the owner
 
-Questions 1–5 don't change the specs or the task list; the token names, logo slot and palette stay the same whatever the answers. Question 6 would move the overview requirement and its tasks into a new change; the other requirements stay as written.
+The open questions were settled at approval. Decided by the owner, 2026-12-02:
 
-1. **Brand colour.** Keep today's indigo, or use an openCG or Electric Mind colour? Only the `--brand*` values change.
-2. **Logo.** Is there a vector (SVG) source for the openCG mark? The repository has only PNGs (`docs/assets/opencg-logo.png`, a dark tile, and `docs/assets/opencg-mark-white.png`). Until there is one, the sidebar uses the white mark, copied to `public/brand/`, on a dark tile in both themes.
-3. **Other reference products** besides Linear (for example Vercel's dashboard or Raycast) whose details the owner likes, for the follow-up slices.
-4. **Density.** One density for now. Does the owner want a "comfortable" option later?
-5. **Layout-shift gate.** The build fails at 0.1 and reports against a 0.01 target (D10). Once CI has a baseline, should the hard gate move toward 0.01? The spec's target doesn't change either way.
-6. **Slice size.** The roadmap item is Size M (under a week). Three review rounds have grown it: tokens, shell, palette, shortcuts, page frame on nine routes, `/help`, the overview rebuild, small fixes on five pages, and four CI gates. That's more than a week. On approval, the owner chooses between relabelling it L and keeping one change, or moving the overview rebuild and Getting Started (D8, tasks 6.x) into a new `redesign-admin-overview` item. The recommendation is to split.
+1. **Brand colour:** keep today's indigo. The `--brand*` tokens keep the current hue (`243 75% 59%` light, `234 89% 74%` dark), tuned only as far as the contrast test needs.
+2. **Logo:** ship the PNG. The sidebar shows `public/brand/opencg-mark-white.png` on a dark tile in both themes, until an SVG of the mark exists.
+3. **Other reference products:** none for now. Linear stays the only reference for this slice; Vercel's dashboard and Raycast are worth considering when the follow-up slices are designed.
+4. **Density:** compact only, with no density toggle. Add a "comfortable" option only if users ask.
+5. **Layout-shift gate:** the build fails at 0.1 and reports against the 0.01 target (D10). After two weeks of CI scores, tighten the hard gate to 0.05, and to 0.01 only if it holds steady. Each tightening is a small follow-up change to the gate.
+6. **Slice size:** split. The overview rebuild and getting-started checklist move to the new `redesign-admin-overview` roadmap item (D8), which depends on this change. This change stays Size M.
