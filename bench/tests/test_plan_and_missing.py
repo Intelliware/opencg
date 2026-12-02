@@ -597,3 +597,25 @@ async def test_git_notes_are_printed_beside_the_card_never_on_it(tmp_path, ds, c
         "commit, older than the run, the same file"
     ]
     assert "isn't available" not in (runner.store.dir / "scorecard.md").read_text()
+
+
+def test_cli_refuses_an_unknown_model_cleanly(capsys) -> None:
+    from opencg_bench import cli
+
+    assert cli.main(["run", "--models", "gemma,gpt-x"]) == 2
+    err = capsys.readouterr().err
+    assert "unknown model(s) gpt-x" in err and "Traceback" not in err
+
+
+async def test_a_resumed_session_estimates_only_what_is_left(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    keys = plan(ds, ACCOUNTS, opts, SEED)
+    assert runner.session_estimate.conversations == man["estimate"]["conversations"] == len(keys)
+    await runner.execute(keys[:2], False)
+    resumed = make_runner(tmp_path, ds)
+    again = Options(**{**opts.__dict__, "resume": "r1"})
+    man2 = await start(resumed, again, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert man2["estimate"]["conversations"] == len(keys)  # the manifest keeps the original
+    assert resumed.session_estimate.conversations == len(keys) - 2

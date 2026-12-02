@@ -31,7 +31,7 @@ from opencg_bench.arms import (
 from opencg_bench.dataset import Dataset, evaluations, slice_of
 from opencg_bench.preflight import PreflightError, ProbeResult, run_checks, run_type
 from opencg_bench.prereg import Prereg, PreregError, resolve_at_run_start
-from opencg_bench.prices import CostGateError, check_cost_gate, estimate
+from opencg_bench.prices import CostGateError, Estimate, check_cost_gate, estimate
 from opencg_bench.providers import ModelClient
 from opencg_bench.results import Key, RunStore
 from opencg_bench.settings import DEMO, load_yaml
@@ -162,6 +162,8 @@ class Runner:
     prepare: Callable[[], Awaitable[None]] | None = None
     # The live pack state from the preflight ("all" or "none"); A1 follows it (D2).
     pack_state: str = "all"
+    # This session's estimate, set by start(): on RESUME, only the conversations left.
+    session_estimate: Estimate | None = None
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
@@ -350,6 +352,7 @@ async def start(
         runner.model_ids,
         int(runner.cfg.get("concurrency", 8)),
     )
+    runner.session_estimate = est
     max_usd = opts.max_usd if opts.max_usd is not None else float(runner.cfg.get("max_usd", 50))
     check_cost_gate(est, max_usd, opts.confirmed)
     if runner.prepare is not None:
