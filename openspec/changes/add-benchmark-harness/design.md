@@ -333,7 +333,7 @@ Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-s
 ### D12. Keep decisions: mechanics
 
 - **Reference row.** Each later change is compared with the **reference row**: the most recently kept row, starting with the baseline's A3. It is the same run for both models. The ledger records it, and `bench-report` refuses a keep decision whose `BASELINE` isn't the ledger's current reference.
-- **Fresh comparison.** If the reference row's runs are more than 30 days old, or a response model ID (or recorded digest) differs from the new row's, the reference row is re-run on its own stack first. That re-run becomes the reference row.
+- **Fresh comparison.** If the reference row's runs are more than 30 days old, or a response model ID (or recorded digest) differs from the new row's, the reference row is re-run on its own stack first. That re-run becomes the reference row: `bench-report REFRESH_REFERENCE=1` records it in the ledger if it is complete, publishable and within the 5% rule on every gated subset, the same test the baseline's A3 meets before it becomes the first reference row.
 - **Decision.** The tests, margins and multi-model rule are in D16. A change that meets the rule is recorded as kept in the ledger, and becomes the new reference row.
 
 ### D13. Corpus additions, and the corpus smoke check
