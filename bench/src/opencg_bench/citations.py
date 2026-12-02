@@ -46,7 +46,7 @@ def cites(answer: dict | None, answer_doc: str | None, titles: dict[str, str]) -
     if not answer or not answer_doc:
         return False
     for c in answer.get("citations") or []:
-        if c.startswith(PACK_PREFIX):
+        if c.strip().startswith(PACK_PREFIX):
             continue  # a pack document never stands for a corpus document
         if doc_id(c, titles) == answer_doc:
             return True

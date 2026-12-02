@@ -193,3 +193,21 @@ def test_values_must_be_a_list(tmp_path: Path) -> None:
 
 def test_the_mini_corpus_still_validates(tmp_path: Path) -> None:
     assert dataset.validate(_with(tmp_path), NO_MINIMUMS) == []
+
+
+@pytest.mark.parametrize("tol", [True, False, -0.01, float("nan"), "loose"])
+def test_a_tolerance_must_be_a_non_negative_number(tmp_path, tol) -> None:
+    qs = [dict(q) for q in QUESTIONS]
+    calc = next(i for i, q in enumerate(qs) if q["kind"] == "calculation")
+    qs[calc] = {**qs[calc], "expect": {**qs[calc]["expect"], "tolerance": tol}}
+    ds = dataset.load(build(tmp_path / "c", qs))
+    assert any("tolerance must be" in p for p in dataset.validate(ds, {}))
+
+
+@pytest.mark.parametrize("tol", [0, 0.001, "exact"])
+def test_valid_tolerances(tmp_path, tol) -> None:
+    qs = [dict(q) for q in QUESTIONS]
+    calc = next(i for i, q in enumerate(qs) if q["kind"] == "calculation")
+    qs[calc] = {**qs[calc], "expect": {**qs[calc]["expect"], "tolerance": tol}}
+    ds = dataset.load(build(tmp_path / "c", qs))
+    assert not any("tolerance" in p for p in dataset.validate(ds, {}))
