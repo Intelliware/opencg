@@ -27,14 +27,14 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 ## 3. Agent loop and arms
 
 - [ ] 3.1 Probe Ollama Cloud for gemma4:31b: `/api/show` (context window, digest), whether `num_ctx` is honoured, default thinking tokens, tool calling and `format`; record the findings in the pull request
-- [ ] 3.2 One agent loop (D4): the shared instruction, A1's document block, structured final answer (schema only for A0 and A1; `submit_answer` fallback for retrieval arms), the call limit with parallel-call handling and one final turn without retrieval tools, missing reasons; Opus 5.5 (effort `medium`) and gemma4:31b with `num_ctx` set
-- [ ] 3.3 A0 closed book, asked once per question and scored in each set the question belongs to
-- [ ] 3.4 A1: divisions of `answer_doc`, `support_docs` and `near_doc`; readable corpus and pack documents; `Document ID` headers; round-robin interleave; skip-and-continue fit; small-window rule; in-context records; cache breakpoints; division-ordered scheduling. Unit tests for even truncation, the small-window case and pack inclusion
-- [ ] 3.5 A2: `retrieve_for_context`'s schema and run-time behaviour (bounds not enforced, `filters` ignored, out-of-bounds counted); dense search over every collection with openCG's overfetch; liveness check; skip-and-continue trimming with `tokens_per_char` from `opencg.yaml`; `ContextFragment` fields. Unit tests for liveness and trimming
-- [ ] 3.6 A2b: A2 with the classification payload filter
-- [ ] 3.7 A3: MCP client over streamable HTTP with the identity's token; reversible tool-name mapping with a collision check; results passed through; after each call, resolve `candidate_ids` to document IDs (join on `opencg.entity.source_uri`, read-only) and store them. Unit tests for the name round trip and the resolver
-- [ ] 3.8 Labelled A4-onward arms: A3 plus the stack's git SHA and configuration hash
-- [ ] 3.9 Recorded-response unit tests for both models: mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit; and a test that every Opus 5.5 request the harness builds carries no `fallbacks` parameter or fallback beta and that a `refusal` stop is recorded as missing with no other model called
+- [x] 3.2 One agent loop (D4): the shared instruction, A1's document block, structured final answer (schema only for A0 and A1; `submit_answer` fallback for retrieval arms), the call limit with parallel-call handling and one final turn without retrieval tools, missing reasons; Opus 5.5 (effort `medium`) and gemma4:31b with `num_ctx` set
+- [x] 3.3 A0 closed book, asked once per question and scored in each set the question belongs to
+- [x] 3.4 A1: divisions of `answer_doc`, `support_docs` and `near_doc`; readable corpus and pack documents; `Document ID` headers; round-robin interleave; skip-and-continue fit; small-window rule; in-context records; cache breakpoints; division-ordered scheduling. Unit tests for even truncation, the small-window case and pack inclusion
+- [x] 3.5 A2: `retrieve_for_context`'s schema and run-time behaviour (bounds not enforced, `filters` ignored, out-of-bounds counted); dense search over every collection with openCG's overfetch; liveness check; skip-and-continue trimming with `tokens_per_char` from `opencg.yaml`; `ContextFragment` fields. Unit tests for liveness and trimming
+- [x] 3.6 A2b: A2 with the classification payload filter
+- [x] 3.7 A3: MCP client over streamable HTTP with the identity's token; reversible tool-name mapping with a collision check; results passed through; after each call, resolve `candidate_ids` to document IDs (join on `opencg.entity.source_uri`, read-only) and store them. Unit tests for the name round trip and the resolver
+- [x] 3.8 Labelled A4-onward arms: A3 plus the stack's git SHA and configuration hash
+- [x] 3.9 Recorded-response unit tests for both models: mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit; and a test that every Opus 5.5 request the harness builds carries no `fallbacks` parameter or fallback beta and that a `refusal` stop is recorded as missing with no other model called
 
 ## 4. Scorers
 

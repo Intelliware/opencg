@@ -1,0 +1,7 @@
+{
+  "model": "gemma4:31b", "created_at": "2026-12-02T00:00:00Z", "done": true, "done_reason": "stop",
+  "message": {"role": "assistant", "content": "",
+              "tool_calls": [{"function": {"name": "search_knowledge",
+                                           "arguments": {"query": "special rate", "top_k": 10}}}]},
+  "prompt_eval_count": 900, "eval_count": 30
+}

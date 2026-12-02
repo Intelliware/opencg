@@ -1,0 +1,199 @@
+"""One agent loop for every arm (design D4).
+
+The loop offers the arm's tools, runs at most `call_limit` tool calls of any kind
+except `submit_answer`, and then gives the model one final turn with no retrieval
+tool. A conversation ends with a parsed final answer or as missing, with one of
+these reasons: refusal, unparseable, call_limit, or a transient or API error.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from opencg_bench.prices import Usage
+from opencg_bench.providers import SUBMIT_ANSWER, ModelClient, ModelError, ToolCall, ToolSpec
+
+SHARED_INSTRUCTION = (
+    "You are an assistant to staff at Juniper Bay Financial Group. Answer the question. "
+    "Use the documents or tools you are given if there are any; if there are none, answer "
+    "from your own knowledge. If you do not know the answer, or cannot find it, set `abstain` "
+    "to true rather than guess. In `citations`, list the document IDs (or source URIs) of the "
+    "documents you used."
+)
+
+LIMIT_ERROR = "tool call limit reached"
+
+
+@dataclass
+class Answer:
+    answer: str
+    abstain: bool
+    citations: list[str]
+
+    def to_dict(self) -> dict:
+        return {"answer": self.answer, "abstain": self.abstain, "citations": self.citations}
+
+
+@dataclass
+class ToolOutcome:
+    text: str
+    is_error: bool = False
+    record: dict = field(default_factory=dict)
+
+
+@dataclass
+class Tools:
+    specs: list[ToolSpec]
+    call: Callable[[str, dict], Awaitable[ToolOutcome]]
+
+
+@dataclass
+class ConversationResult:
+    answer: Answer | None
+    missing_reason: str | None
+    tool_calls: list[dict]
+    usage: Usage
+    model_ids: list[str]
+    turns: int
+    latency_s: float
+    final_turn_used: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "outcome": "missing" if self.answer is None else "answered",
+            "missing_reason": self.missing_reason,
+            "answer": self.answer.to_dict() if self.answer else None,
+            "tool_calls": self.tool_calls,
+            "usage": self.usage.to_dict(),
+            "model_ids": self.model_ids,
+            "turns": self.turns,
+            "latency_s": round(self.latency_s, 3),
+            "final_turn_used": self.final_turn_used,
+        }
+
+
+def parse_answer(obj: object) -> Answer | None:
+    if not isinstance(obj, dict):
+        return None
+    answer, abstain, citations = obj.get("answer"), obj.get("abstain"), obj.get("citations")
+    if not isinstance(answer, str) or not isinstance(abstain, bool):
+        return None
+    if not isinstance(citations, list) or not all(isinstance(c, str) for c in citations):
+        return None
+    return Answer(answer, abstain, citations)
+
+
+def parse_answer_text(text: str) -> Answer | None:
+    """A final answer given as JSON text, optionally fenced or surrounded by prose."""
+    text = text.strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    candidates = [fenced.group(1)] if fenced else []
+    candidates.append(text)
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start : end + 1])
+    for c in candidates:
+        try:
+            parsed = parse_answer(json.loads(c))
+        except json.JSONDecodeError:
+            continue
+        if parsed:
+            return parsed
+    return None
+
+
+async def run_conversation(
+    client: ModelClient,
+    *,
+    system_blocks: list[str],
+    question: str,
+    tools: Tools | None,
+    call_limit: int,
+    final_mode: str = "tool",
+    clock: Callable[[], float] = time.monotonic,
+) -> ConversationResult:
+    """Run one question to a final answer or a missing reason."""
+    started = clock()
+    messages: list = [client.user_message(question)]
+    usage = Usage()
+    model_ids: list[str] = []
+    log: list[dict] = []
+    calls = 0
+    final = False
+    turns = 0
+
+    def done(answer: Answer | None, reason: str | None) -> ConversationResult:
+        return ConversationResult(
+            answer, reason, log, usage, model_ids, turns, clock() - started, final
+        )
+
+    while True:
+        if tools is None:
+            offered, structured = [], True
+        elif final:
+            offered = [SUBMIT_ANSWER] if final_mode == "tool" else []
+            structured = final_mode != "tool"
+        else:
+            offered = tools.specs + ([SUBMIT_ANSWER] if final_mode == "tool" else [])
+            structured = final_mode != "tool"
+        try:
+            turn = await client.turn(system_blocks, messages, offered, structured)
+        except ModelError as exc:
+            return done(None, exc.reason)
+        turns += 1
+        usage.add(turn.usage)
+        if turn.model_id not in model_ids:
+            model_ids.append(turn.model_id)
+        if turn.digest and turn.digest not in model_ids:
+            model_ids.append(turn.digest)
+
+        if turn.stop_reason == "refusal":
+            # Never answered by another model: no fallback is configured (D4).
+            return done(None, "refusal")
+
+        submits = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name]
+        if submits:
+            answer = parse_answer(submits[0].input)
+            return done(answer, None if answer else "unparseable")
+
+        tool_calls = [c for c in turn.tool_calls if c.name != SUBMIT_ANSWER.name]
+        if not tool_calls or tools is None:
+            if final and tools is not None and not turn.text.strip():
+                return done(None, "call_limit")
+            if turn.stop_reason == "max_tokens":
+                return done(None, "unparseable")
+            answer = parse_answer_text(turn.text)
+            if answer:
+                return done(answer, None)
+            return done(None, "call_limit" if final else "unparseable")
+
+        if final:
+            # Retrieval tools were not offered in the final turn; no answer came.
+            return done(None, "call_limit")
+
+        results: list[tuple[ToolCall, str, bool]] = []
+        for call in tool_calls:
+            if calls >= call_limit:
+                results.append((call, LIMIT_ERROR, True))
+                log.append({"name": call.name, "input": call.input, "skipped": "limit"})
+                continue
+            calls += 1
+            outcome = await tools.call(call.name, call.input)
+            results.append((call, outcome.text, outcome.is_error))
+            log.append(
+                {
+                    "name": call.name,
+                    "input": call.input,
+                    "is_error": outcome.is_error,
+                    "text": outcome.text,
+                    **outcome.record,
+                }
+            )
+        messages.append(turn.assistant_message)
+        messages.extend(client.tool_results(results))
+        if calls >= call_limit:
+            final = True
