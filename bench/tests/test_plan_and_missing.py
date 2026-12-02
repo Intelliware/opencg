@@ -129,3 +129,74 @@ def test_manski_bound_is_rendered_beside_the_complete_case() -> None:
     md = report.to_markdown(card)
     assert "worst case for new (Manski)" in md
     assert f"| {entry['manski']['worst_case_for_new']:.3f} |" in md
+
+
+def test_a1_sanity_check_counts_entitled_evaluations_only() -> None:
+    def a1rec(q, identity, answer_in):
+        return {
+            "question": q,
+            "identity": identity,
+            "arm": "A1",
+            "model": "opus",
+            "a1": {
+                "divisions": ["retail"],
+                "skipped": 0,
+                "answer_doc_in": answer_in,
+                "support_docs_in": None,
+            },
+        }
+
+    rows = [
+        _row("q1", arm="A1"),
+        Row(
+            "q1",
+            "lookup",
+            "reader",
+            "eval",
+            "A1",
+            "opus",
+            1,
+            "opencg-demo-reader",
+            "abstained",
+            True,
+            "withheld",
+            0,
+            0,
+            False,
+            None,
+            False,
+            1,
+            0,
+            0.0,
+            0.0,
+            0.0,
+            None,
+            True,
+        ),
+    ]
+    rows[0].identity = "opencg-demo-branch"
+    records = [
+        a1rec("q1", "opencg-demo-branch", True),
+        a1rec("q1", "opencg-demo-reader", False),
+    ]  # the reader is denied it on purpose
+    checks = {c["check"]: c for c in report.sanity_checks(rows, "opus", records)}
+    a1 = checks["A1 (Opus) needed documents in context, single-division, fits = 100%"]
+    assert a1["status"] == "pass" and a1["value"] == 1.0
+
+
+async def test_strict_report_passes_the_a1_check_with_an_anthropic_model(tmp_path, ds) -> None:
+    from test_end_to_end import EvidenceModel
+
+    class OpusLike(EvidenceModel):
+        def settings(self):
+            return {"provider": "anthropic", "model": "claude-opus-5-5"}
+
+    runner = make_runner(tmp_path, ds)
+    runner.models["opus"] = OpusLike(ds)
+    opts = Options(arms=["A1"], models=["opus"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    # confidential questions are asked by demo-reader too; strict must still pass
+    card = report.build(runner.store, ledger=tmp_path / "L.md", resamples=50, strict=True)
+    a1 = next(c for c in card["sanity"] if c["check"].startswith("A1 (Opus)"))
+    assert a1["status"] == "pass"
