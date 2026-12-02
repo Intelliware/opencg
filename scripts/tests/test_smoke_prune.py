@@ -52,7 +52,8 @@ class Stub:
                 if delay:
                     time.sleep(delay)
                 status, payload = respond(self.command, self.path, body)
-                data = json.dumps(payload).encode()
+                # bytes go out as-is (to send a body that isn't JSON)
+                data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 self.send_response(status)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(data)))
@@ -317,3 +318,99 @@ def test_qdrant_error_fails(make_stub):
     result = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a"])
     assert result.returncode == 1
     assert "HTTP 500" in result.stderr
+
+
+# --- errors become clean failures (no tracebacks) -----------------------------
+
+
+def _garbage_server() -> tuple[str, threading.Thread]:
+    """A server that answers every connection with a line that isn't HTTP."""
+    import socket
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+
+    def serve():
+        for _ in range(2):  # the first try and the retry-free failure
+            conn, _ = listener.accept()
+            conn.recv(65536)
+            conn.sendall(b"NOT-HTTP garbage\r\n\r\n")
+            conn.close()
+        listener.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return f"http://127.0.0.1:{listener.getsockname()[1]}", thread
+
+
+def test_malformed_http_response_fails_cleanly():
+    base, _ = _garbage_server()
+    result = run_prune(
+        "tombstone", "--base", base, "--kind", "entities", "--timeout", "5", ids=["a"]
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "prune.py tombstone:" in result.stderr
+
+
+def test_bad_port_fails_cleanly():
+    result = run_prune(
+        "tombstone", "--base", "http://127.0.0.1:notaport", "--kind", "entities", ids=["a"]
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "bad base URL" in result.stderr
+
+
+def test_missing_header_file_fails_cleanly(make_stub, tmp_path):
+    stub = make_stub(ok)
+    missing = tmp_path / "no-such-header"
+    result = run_prune(
+        "tombstone",
+        "--base",
+        stub.base,
+        "--kind",
+        "entities",
+        "--header-file",
+        str(missing),
+        ids=["a"],
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "cannot read header file" in result.stderr
+    assert stub.requests == []
+
+
+@pytest.mark.parametrize(
+    "lookup_payload",
+    [None, {"status": "ok"}, {"result": [{"no_id": 1}]}, {"result": "not a list"}],
+    ids=["not-json", "no-result", "no-id", "wrong-type"],
+)
+def test_unexpected_qdrant_lookup_fails_cleanly(make_stub, lookup_payload):
+    def respond(method, path, body):
+        if method == "GET":
+            return 200, {"result": {}}
+        return 200, lookup_payload if lookup_payload is not None else b"not json {"
+
+    stub = make_stub(respond)
+    result = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a"])
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "points lookup" in result.stderr
+    assert not any("/points/delete" in p for _, p, _, _ in stub.requests)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["qdrant", "--base", "http://x", "--collection", "c", "--batch", "0"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--batch", "-5"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--timeout", "0"],
+        ["tombstone", "--base", "http://x", "--kind", "entities", "--timeout", "-1"],
+    ],
+)
+def test_non_positive_batch_or_timeout_is_refused(args):
+    result = run_prune(*args, ids=["a"])
+    assert result.returncode == 2
+    assert "must be greater than 0" in result.stderr

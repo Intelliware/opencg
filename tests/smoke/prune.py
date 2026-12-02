@@ -42,12 +42,16 @@ def _on_sigterm(signum, frame):
 
 class Client:
     def __init__(self, base: str, *, timeout: float, headers: dict[str, str] | None = None):
-        parsed = urllib.parse.urlsplit(base)
+        try:
+            parsed = urllib.parse.urlsplit(base)
+            port = parsed.port  # raises ValueError for a bad port
+        except ValueError as exc:
+            raise CallFailed(f"bad base URL {base!r}: {exc}") from None
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise CallFailed(f"bad base URL {base!r}")
         self._scheme = parsed.scheme
         self._host = parsed.hostname
-        self._port = parsed.port
+        self._port = port
         self._prefix = parsed.path.rstrip("/")
         self._timeout = timeout
         self._headers = dict(headers or {})
@@ -78,7 +82,8 @@ class Client:
                 self.close()
                 if attempt == 2:
                     raise CallFailed(f"{method} {path}: {exc!r}") from None
-            except OSError as exc:  # timeouts, refused connections
+            except (OSError, http.client.HTTPException) as exc:
+                # timeouts, refused connections, malformed or truncated responses
                 self.close()
                 raise CallFailed(f"{method} {path}: {exc!r}") from None
         raise AssertionError("unreachable")
@@ -88,11 +93,15 @@ def read_header_file(path: str | None) -> dict[str, str]:
     headers: dict[str, str] = {}
     if not path:
         return headers
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            name, sep, value = line.strip().partition(":")
-            if sep and name:
-                headers[name.strip()] = value.strip()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                name, sep, value = line.strip().partition(":")
+                if sep and name:
+                    headers[name.strip()] = value.strip()
+    except OSError as exc:
+        # The message names the file, never its contents (it holds a token).
+        raise CallFailed(f"cannot read header file: {exc.strerror}") from None
     return headers
 
 
@@ -135,7 +144,12 @@ def qdrant(args, ids: list[str]) -> int:
             )
             if status != 200:
                 raise CallFailed(f"points lookup: HTTP {status} {payload[:200]!r}")
-            existing = [point["id"] for point in json.loads(payload)["result"]]
+            try:
+                existing = [point["id"] for point in json.loads(payload)["result"]]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise CallFailed(
+                    f"points lookup: unexpected response {payload[:200]!r} ({exc!r})"
+                ) from None
             if not existing:
                 continue
             status, payload = client.request(
@@ -149,6 +163,20 @@ def qdrant(args, ids: list[str]) -> int:
     return deleted
 
 
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"must be greater than 0, got {text}")
+    return value
+
+
+def positive_float(text: str) -> float:
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError(f"must be greater than 0, got {text}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _on_sigterm)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -160,16 +188,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     tomb.add_argument("--header-file")
     tomb.add_argument("--reason", default="smoke: prune earlier runs")
-    tomb.add_argument("--timeout", type=float, default=30)
+    tomb.add_argument("--timeout", type=positive_float, default=30)
     qd = sub.add_parser("qdrant")
     qd.add_argument("--base", required=True)
     qd.add_argument("--collection", required=True)
-    qd.add_argument("--batch", type=int, default=500)
-    qd.add_argument("--timeout", type=float, default=30)
+    qd.add_argument("--batch", type=positive_int, default=500)
+    qd.add_argument("--timeout", type=positive_float, default=30)
     args = parser.parse_args(argv)
 
-    ids = read_ids(sys.stdin)
     try:
+        ids = read_ids(sys.stdin)
         count = tombstone(args, ids) if args.command == "tombstone" else qdrant(args, ids)
     except CallFailed as exc:
         print(f"prune.py {args.command}: {exc}", file=sys.stderr)
