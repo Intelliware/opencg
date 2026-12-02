@@ -72,11 +72,12 @@ Each item has:
 
 ### add-benchmark-harness
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** new: benchmark
 - **Depends on:** add-demo-corpus
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** nothing measures whether openCG answers better than a frontier model alone or plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
 
@@ -84,7 +85,7 @@ Each item has:
 - A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand or nightly with keys, never in pull-request CI. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
 - Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leak terms (the corpus checker's regex), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
 - Every question asked as the entitled persona and as `demo-reader`. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
-- Corpus additions, in the corpus repository: about 60 unanswerable questions near real topics, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
+- Corpus additions, in the corpus repository: expected values or phrases on every question, for judge-free scoring; about 60 unanswerable questions near real topics, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
 - Ships with the published baseline scorecard of openCG as it is today.
 
 ### improve-retrieval-basics
