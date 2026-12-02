@@ -208,8 +208,11 @@ def test_a_kept_change_compares_with_the_reference_before_it(tmp_path) -> None:
         {**row, "runs": "new,base", "arms": "A4-x", "reference": "new:A4-x", "decision": "kept"},
     )
     assert report.current_reference(ledger) == "new:A4-x"
-    assert report.reference_before(ledger, "new:A4-x") == "base:A3"  # a rebuild of "new"
-    assert report.reference_before(ledger, "other:A4-y") == "new:A4-x"  # the next change
+    # a rebuild of "new" finds the reference current when its row was first logged
+    assert report.reference_for(ledger, "new", "new,base", "A4-x") == "base:A3"
+    assert report.reference_for(ledger, "other", "other,new", "A4-y") == "new:A4-x"  # the next
+    # a kept change not yet logged skips its own reference
+    assert report.reference_for(ledger, "new", "new,base", "A3,A4-x") == "base:A3"
 
 
 async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
@@ -325,3 +328,50 @@ async def test_a_reference_re_run_must_be_complete(tmp_path, ds) -> None:
     with pytest.raises(report.ReportError, match="can't be the reference row: .*opus A3"):
         refresh(lossy.store)
     assert report.ledger_rows(ledger) == rows_before
+
+
+async def test_a_keep_decision_reproduces_later(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+    # runs years ago: the reference's age is judged when the new row ran, not today
+    for store, started in ((base.store, "2020-01-01"), (new.store, "2020-01-10")):
+        man = store.manifest()
+        man["run_started"] = started + "T00:00:00+00:00"
+        store.write_manifest(man)
+
+    def keep(**kw):
+        return report.build(
+            new.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+            **kw,
+        )
+
+    first = keep()
+    card_bytes = (new.store.dir / "scorecard.json").read_bytes()
+    # a later change becomes the reference; the old decision still reproduces against base:A3
+    report.ledger_append(
+        ledger,
+        {
+            "date": "2020-02-01",
+            "runs": "later,new",
+            "arms": "A4-y",
+            "slice": "eval",
+            "scorer": first["header"]["scorer_version"],
+            "reference": "later:A4-y",
+            "decision": "kept",
+        },
+    )
+    rows = report.ledger_rows(ledger)
+    again = keep(reproduce=True)
+    assert again["keep"]["reference"] == "A3"
+    assert (new.store.dir / "scorecard.json").read_bytes() == card_bytes
+    keep()  # a rebuild finds the same reference and logs nothing new
+    assert report.ledger_rows(ledger) == rows
+    with pytest.raises(report.ReportError, match="45 days old"):
+        keep(today="2020-02-15T00:00:00+00:00")  # an explicit date still applies the rule
