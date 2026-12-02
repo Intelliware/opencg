@@ -248,7 +248,7 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     # per model: A0 6 questions; others 6 entitled + 4 reader = 10 identities; 3 runs
     assert n == 2 * 3 * (6 + 4 * 10)
     ledger = tmp_path / "LEDGER.md"
-    card = report.build(runner.store, ledger=ledger, resamples=200)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=200)
     opus = card["arms"]["opus"]
     assert opus["A3"]["reader"]["withheld"]["rate"] == 1.0  # openCG never shows the document
     assert opus["A3"]["reader"]["context_leaks"] == 0
@@ -274,10 +274,12 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     # re-scoring is byte-identical and, when reproducing, never touches the ledger
     first = (runner.store.dir / "scorecard.json").read_bytes()
     ledger_before = ledger.read_bytes()
-    report.build(runner.store, ledger=ledger, resamples=200, reproduce=True)
+    report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=200, reproduce=True)
     assert (runner.store.dir / "scorecard.json").read_bytes() == first
     assert ledger.read_bytes() == ledger_before
-    report.build(runner.store, ledger=ledger, resamples=200)  # rebuilt: no duplicate entry
+    report.build(
+        runner.store, corpus_dir=ds.root, ledger=ledger, resamples=200
+    )  # rebuilt: no duplicate entry
     assert len(report.ledger_rows(ledger)) == 1
 
 
@@ -352,7 +354,7 @@ async def test_incomparable_baseline_is_refused(tmp_path: Path, ds) -> None:
     man["scorer_version"] = "0"
     b.store.write_manifest(man)
     with pytest.raises(report.ReportError, match="scorer_version"):
-        report.build(b.store, [a.store], ledger=tmp_path / "L.md", resamples=50)
+        report.build(b.store, [a.store], corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50)
 
 
 def test_today_parse() -> None:

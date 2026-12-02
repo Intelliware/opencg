@@ -27,7 +27,7 @@ async def test_a_stopped_sweep_counts_unstarted_conversations_as_missing(tmp_pat
     keys = plan(ds, ACCOUNTS, opts, SEED)
     await runner.execute(keys[: len(keys) // 2], False)  # stopped half-way
     ledger = tmp_path / "LEDGER.md"
-    card = report.build(runner.store, ledger=ledger, resamples=50)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
     reasons = card["arms"]["opus"]["A3"]["missing"]["entitled_accuracy"]["reasons"]
     gemma_a3 = card["arms"]["gemma"]["A3"]["missing"]["entitled_accuracy"]
     assert reasons.get("not_run") or gemma_a3["reasons"].get("not_run")
@@ -42,7 +42,7 @@ async def test_a_limited_run_is_partial_never_publishable_and_decides_nothing(tm
     assert man["publishable"] is False
     await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
     ledger = tmp_path / "LEDGER.md"
-    card = report.build(runner.store, ledger=ledger, resamples=50)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
     assert "LIMIT=1" in card["plan_gaps"]
     assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
     assert any("nothing is confirmed" in n for n in card["hypotheses"]["notes"])
@@ -197,6 +197,37 @@ async def test_strict_report_passes_the_a1_check_with_an_anthropic_model(tmp_pat
     await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
     await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
     # confidential questions are asked by demo-reader too; strict must still pass
-    card = report.build(runner.store, ledger=tmp_path / "L.md", resamples=50, strict=True)
+    card = report.build(
+        runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50, strict=True
+    )
     a1 = next(c for c in card["sanity"] if c["check"].startswith("A1 (Opus)"))
     assert a1["status"] == "pass"
+
+
+async def test_manifests_carry_no_host_path(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert "corpus_root" not in man
+    assert str(ds.root) not in runner.store.manifest_path.read_text()
+
+
+def test_pinned_corpus_is_found_by_name_and_version(tmp_path, monkeypatch) -> None:
+    from opencg_bench import settings
+
+    monkeypatch.setattr(settings, "CORPUS_CACHE", tmp_path / "cache")
+    root = tmp_path / "cache" / "juniper-bay-1.1.0"
+    root.mkdir(parents=True)
+    (root / ".verified-sha256").write_text("abc\n")
+    man = {"corpus": "juniper-bay@1.1.0", "corpus_sha256": "abc"}
+    assert report.corpus_root(man) == root
+    with pytest.raises(report.ReportError, match="only for unpinned runs"):
+        report.corpus_root(man, tmp_path)
+    with pytest.raises(report.ReportError, match="isn't downloaded and verified"):
+        report.corpus_root({"corpus": "juniper-bay@9.9.9", "corpus_sha256": "abc"})
+
+
+def test_unpinned_corpus_needs_its_directory(tmp_path) -> None:
+    with pytest.raises(report.ReportError, match="CORPUS_DIR"):
+        report.corpus_root({"corpus": "local", "corpus_sha256": None})
+    assert report.corpus_root({"corpus": "local", "corpus_sha256": None}, tmp_path) == tmp_path

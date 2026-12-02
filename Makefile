@@ -169,7 +169,8 @@ bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>]
 	@test -n "$(RUN)" || { echo "usage: make bench-report RUN=<run-id>" >&2; exit 2; }
 	uv run --project bench --frozen python -m opencg_bench report --run $(RUN) \
 	  $(if $(BASELINE),--baseline $(BASELINE)) $(if $(filter 1,$(STRICT)),--strict) \
-	  $(if $(filter 1,$(REPRODUCE)),--reproduce) $(if $(KEEP),--keep $(KEEP))
+	  $(if $(filter 1,$(REPRODUCE)),--reproduce) $(if $(KEEP),--keep $(KEEP)) \
+	  $(if $(CORPUS_DIR),--corpus-dir $(CORPUS_DIR))
 
 demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
 	./demo/scripts/smoke.sh

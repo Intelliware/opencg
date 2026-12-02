@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from opencg_bench import SCORER_VERSION
+from opencg_bench import SCORER_VERSION, settings
 from opencg_bench.agent import SHARED_INSTRUCTION, Tools, run_conversation
 from opencg_bench.arms import (
     DenseSearch,
@@ -97,7 +97,7 @@ def resolve_corpus(spec: str | None, corpus_dir: str | None) -> CorpusRef:
     pinned = manifest[name]["versions"].get(version)
     if pinned is None:
         raise RunError(f"{name}@{version} is not pinned in demo/corpora.json")
-    root = DEMO / ".corpus" / f"{name}-{version}"
+    root = settings.CORPUS_CACHE / f"{name}-{version}"
     marker = root / ".verified-sha256"
     if not marker.is_file() or marker.read_text().strip() != pinned["sha256"]:
         raise RunError(
@@ -338,7 +338,6 @@ async def start(
         "model_settings": {k: c.settings() for k, c in sorted(runner.models.items())},
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
-        "corpus_root": str(runner.corpus.root),
         "pack_state": pf.pack_state,
         "configuration_hash": runner.stack.configuration_hash(digest),
         "embedding_digest": digest,

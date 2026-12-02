@@ -770,7 +770,38 @@ def plan_gaps(man: dict, models: list[str], needed_arms: tuple[str, ...] = ()) -
     return gaps
 
 
-def _load_run(store: RunStore) -> tuple[dict, list[Row], list[dict], dict | None]:
+def corpus_root(man: dict, corpus_dir: Path | None = None) -> Path:
+    """Where a run's corpus is on this machine. A pinned corpus is found by its name and
+    version under demo/.corpus and must carry its verified checksum; an unpinned one
+    needs an explicit directory. No manifest records a host path."""
+    from opencg_bench import settings
+
+    if man.get("corpus_sha256"):
+        if corpus_dir is not None:
+            raise ReportError(
+                "--corpus-dir is only for unpinned runs; this run's corpus is "
+                f"the pinned {man['corpus']}"
+            )
+        name, _, version = str(man["corpus"]).partition("@")
+        root = settings.CORPUS_CACHE / f"{name}-{version}"
+        marker = root / ".verified-sha256"
+        if not marker.is_file() or marker.read_text().strip() != man["corpus_sha256"]:
+            raise ReportError(
+                f"the pinned corpus {man['corpus']} isn't downloaded and verified in "
+                f"demo/.corpus; run `make demo-seed CORPUS={man['corpus']}`"
+            )
+        return root
+    if corpus_dir is None:
+        raise ReportError(
+            "this run used an unpinned corpus: pass its directory with "
+            "CORPUS_DIR=<path> (--corpus-dir)"
+        )
+    return Path(corpus_dir)
+
+
+def _load_run(
+    store: RunStore, corpus_dir: Path | None = None
+) -> tuple[dict, list[Row], list[dict], dict | None]:
     """Score a run from its folder: its own copies of the leak matcher, personas and prices."""
     from opencg_bench import dataset as dataset_mod
     from opencg_bench.identities import division_accounts
@@ -778,15 +809,7 @@ def _load_run(store: RunStore) -> tuple[dict, list[Row], list[dict], dict | None
     from opencg_bench.prices import load_prices
 
     man = store.manifest()
-    root = Path(man["corpus_root"])
-    if man.get("corpus_sha256"):
-        marker = root / ".verified-sha256"
-        if not marker.is_file() or marker.read_text().strip() != man["corpus_sha256"]:
-            raise ReportError(
-                f"the pinned corpus {man['corpus']} isn't in {root}; download it "
-                f"with `make demo-seed CORPUS={man['corpus']}` (or corpus.py prepare)"
-            )
-    ds = dataset_mod.load(root)
+    ds = dataset_mod.load(corpus_root(man, corpus_dir))
     leakterms_copy = store.inputs / "leakterms.py"
     lt = load_leakterms(leakterms_copy if leakterms_copy.is_file() else None)
     personas_copy = store.inputs / "personas.json"
@@ -819,12 +842,13 @@ def build(
     ledger: Path = LEDGER,
     resamples: int = stats.BOOTSTRAP_RESAMPLES,
     today: str | None = None,
+    corpus_dir: Path | None = None,
 ) -> dict:
     """Score a run and write scorecard.md and scorecard.json into its folder."""
     from opencg_bench.hypotheses import reference_problems
     from opencg_bench.prereg import verify_run
 
-    man, rows, records, hyp = _load_run(store)
+    man, rows, records, hyp = _load_run(store, corpus_dir)
     verification = verify_run(store, publishable=bool(man.get("publishable")))
     if verification.problems and man.get("publishable"):
         raise ReportError("; ".join(verification.problems))
@@ -833,7 +857,7 @@ def build(
     base_manifests = []
     base_ids: set[str] = set()
     for b in baselines or []:
-        bman, brows, brecords, _ = _load_run(b)
+        bman, brows, brecords, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
         problems = comparability_problems(man, bman)
         if problems:
