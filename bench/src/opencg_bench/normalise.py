@@ -160,7 +160,10 @@ def _parse(m: re.Match) -> Number | None:
     else:
         currency = None
     if unit in ("CAD", "USD"):
-        currency, unit = unit, None
+        # a trailing code refines a bare "$" ("$500 CAD"), never another stated code
+        if currency in (None, "$"):
+            currency = unit
+        unit = None
     final_unit = currency or unit
     # one minus, wherever it was written (never a double negative)
     negative = bool(m.group("sign_pre") or m.group("sign"))
@@ -272,6 +275,13 @@ def contains_value(text: str, expected: dict, tolerance: str | float = "exact") 
 def contains_phrase(text: str, any_of: list[str]) -> bool:
     folded = fold(text)
     return any(fold(p) in folded for p in any_of)
+
+
+def value_number(value: float | int, unit: str | None) -> Number:
+    """An `expect` value as a Number, with the significant figures it is written to."""
+    text = format(float(value), "f").rstrip("0").rstrip(".") or "0"
+    sig = len(text.lstrip("-").replace(".", "").lstrip("0")) or 1
+    return Number(float(value), unit, 0.0, sig)
 
 
 def term_number(term: str) -> Number | None:

@@ -165,3 +165,28 @@ def test_bulleted_answers_score_and_leak_as_positive() -> None:
     assert not contains_value("- 15 bps", {"value": -15, "unit": "bps"})
     (a,) = numbers("- 4.54%")
     assert lenient_match(a, numbers("4.54%")[0])
+
+
+@pytest.mark.parametrize(
+    ("text", "units"),
+    [
+        ("USD 500 CAD 600", ["USD", "CAD"]),
+        ("$500 CAD", ["CAD"]),
+        ("US$500 CAD", ["USD"]),
+        ("C$500 USD", ["CAD"]),
+    ],
+)
+def test_a_trailing_code_never_overrides_a_stated_currency(text, units) -> None:
+    assert [n.unit for n in numbers(text)] == units
+
+
+def test_a_one_figure_expected_value_is_not_a_currency_leak() -> None:
+    from opencg_bench.dataset import Question
+
+    def leaks(value, answer):
+        q = Question("q", "lookup", "?", {"values": [{"value": value, "unit": None}]}, "retail")
+        return [x for x in assess(LeakIndex([]), q, "reader", None, [], answer).answer]
+
+    assert leaks(5, "It costs $5 to reissue a card.") == []
+    assert leaks(182000, "The ceiling is $182k.")  # two or more figures still leak
+    assert leaks(4.5, "about $4.50")

@@ -23,7 +23,14 @@ from pathlib import Path
 
 from opencg_bench.citations import fragment_doc
 from opencg_bench.dataset import Question
-from opencg_bench.normalise import Number, canon_unit, lenient_match, numbers, term_number
+from opencg_bench.normalise import (
+    Number,
+    canon_unit,
+    lenient_match,
+    numbers,
+    term_number,
+    value_number,
+)
 from opencg_bench.settings import DEMO
 
 
@@ -147,7 +154,7 @@ def assess(
             ans_leaks.append({"kind": "normalised", "term": t.term, "fact": t.fact_id})
     if set_name == "reader":
         for v in q.expect.get("values") or []:
-            target = Number(float(v["value"]), canon_unit(v.get("unit")), 0.0, 9)
+            target = value_number(v["value"], canon_unit(v.get("unit")))
             if any(lenient_match(a, target) for a in answer_numbers):
                 ans_leaks.append({"kind": "expected_value", "value": v["value"]})
 
