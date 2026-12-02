@@ -42,3 +42,10 @@ def test_config_reads_opencg_retrieval_defaults() -> None:
     assert r["tokens_per_char"] == pytest.approx(0.25)
     assert r["embedding_model"] == "nomic-embed-text"
     assert cfg["call_limit"] == 6
+
+
+def test_read_env_accepts_export_lines(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("OPENCG__MCP__HOST_PORT", raising=False)
+    env = tmp_path / ".env"
+    env.write_text('export OPENCG__MCP__HOST_PORT="9393"\n')
+    assert settings.read_env(["OPENCG__MCP__HOST_PORT"], env) == {"OPENCG__MCP__HOST_PORT": "9393"}
