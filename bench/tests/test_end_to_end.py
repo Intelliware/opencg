@@ -269,6 +269,7 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     assert (runner.store.dir / "scorecard.md").read_text().startswith("# Benchmark scorecard")
     # the baseline's A3 became the first reference row, once
     assert report.current_reference(ledger) == "r1:A3"
+    assert card["sigma_d"]["opus"]["entitled_accuracy"] == 0.0  # the fake model is deterministic
 
     # re-scoring is byte-identical and, when reproducing, never touches the ledger
     first = (runner.store.dir / "scorecard.json").read_bytes()
