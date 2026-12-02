@@ -41,7 +41,35 @@ Each fixture copy MUST carry a token derived from its ID, made only of lowercase
 
 ### Requirement: Earlier-run selection
 
-Before it creates its fixture, each full smoke run SHALL prune earlier fixture prefixes in the configured tenant. A fixture prefix MUST be pruned only when it starts with `git://opencg-smoke-`, it belongs to no copy the current run keeps, it still has a live entity or a non-tombstoned chat-stub concept, and either its fixture directory no longer exists in the ingestion container or the newest `updated_at` among its entities is older than a configurable maximum age (default 7200 seconds).
+Before it creates its fixture, each full smoke run SHALL prune every fixture prefix that starts with `git://opencg-smoke-`, is in the configured tenant, belongs to no fixture ID the run keeps, has prune work left and is finished. The prune MUST NOT touch anything outside the selected prefixes.
+
+#### Scenario: Kept IDs are left alone
+
+- **WHEN** the prune runs with a fixture ID to keep whose directory is missing
+- **THEN** that ID's prefix is not selected, and its entities, concepts, edges and Qdrant points are unchanged
+
+#### Scenario: Data outside smoke prefixes is untouched
+
+- **WHEN** the prune runs on a stack that also holds demo packs, the demo corpus, a user's own ingested repositories or another tenant's data
+- **THEN** no entity, concept, edge or Qdrant point outside the selected `git://opencg-smoke-` prefixes in the configured tenant is tombstoned or deleted
+
+### Requirement: Prune work
+
+A fixture prefix SHALL count as having prune work while it has a live entity, a non-tombstoned chat-stub concept named after its ID, or a non-tombstoned edge with either endpoint at one of those concepts.
+
+#### Scenario: Fully pruned prefixes are not selected again
+
+- **WHEN** a prefix has no live entity, no non-tombstoned chat-stub concept and no non-tombstoned edge at one of its chat-stub concepts
+- **THEN** the prune does not select it, whatever its age or directory
+
+#### Scenario: A left-over edge is still work
+
+- **WHEN** a prefix's entities and chat-stub concepts are tombstoned but an edge with an endpoint at one of those concepts is not
+- **THEN** the prune selects the prefix and tombstones that edge
+
+### Requirement: Finished prefixes
+
+A fixture prefix SHALL count as finished when its directory no longer exists in the ingestion container, or when the newest `updated_at` among its entities is older than a configurable maximum age (default 7200 seconds). If the directories can't be listed, the prune MUST stop before changing anything.
 
 #### Scenario: A prefix with its directory is left alone
 
@@ -54,19 +82,14 @@ Before it creates its fixture, each full smoke run SHALL prune earlier fixture p
 - **THEN** that prefix is pruned
 - **AND** its directory is removed from the ingestion container
 
-#### Scenario: Data outside smoke prefixes is untouched
+#### Scenario: A failed directory listing stops the prune
 
-- **WHEN** the prune runs on a stack that also holds demo packs, the demo corpus, a user's own ingested repositories or another tenant's data
-- **THEN** no entity, concept, edge or Qdrant point outside the selected `git://opencg-smoke-` prefixes in the configured tenant is tombstoned or deleted
+- **WHEN** the prune cannot list fixture directories in the ingestion container
+- **THEN** it exits non-zero without tombstoning or deleting anything
 
-#### Scenario: Fully pruned prefixes are not selected again
+### Requirement: Audited prune order
 
-- **WHEN** a prefix has no live entity and no non-tombstoned chat-stub concept
-- **THEN** the prune does not select it, whatever its age or directory
-
-### Requirement: Audited earlier-run pruning
-
-For each selected prefix the smoke SHALL tombstone, through the pipeline API so each tombstone is audited, the chat stub's two concepts named after the prefix's ID, every non-tombstoned edge ending at them, and the prefix's live entities, in that order. It SHALL delete the prefix's chunk points that exist in the Qdrant git collection, waiting for the deletion to apply. It MUST NOT tombstone Graphifyy concepts or edges, or concepts whose names don't contain the prefix's ID.
+For each selected prefix the smoke SHALL, in this order, tombstone through the pipeline API the non-tombstoned edges with either endpoint at its chat-stub concepts, then tombstone those concepts, then delete its chunk points that exist in the Qdrant git collection, waiting for the deletion to apply, and last tombstone its live entities through the pipeline API.
 
 #### Scenario: A finished earlier run is pruned
 
@@ -76,12 +99,6 @@ For each selected prefix the smoke SHALL tombstone, through the pipeline API so 
 - **AND** `graph_audit_log` has a tombstone row for each pruned concept and edge
 - **AND** the Qdrant git collection holds no point with that run's entity IDs
 - **AND** the smoke prints the number of prefixes, entities, concepts, edges and points pruned
-
-#### Scenario: Shared code concepts survive
-
-- **WHEN** the prune removes earlier runs and the current run then ingests its fixture
-- **THEN** the Graphifyy concepts for `context_tools.py`, `select_context` and `assemble_context` are not tombstoned
-- **AND** the current run's code-graph assertions pass
 
 #### Scenario: Missing collection
 
@@ -93,15 +110,19 @@ For each selected prefix the smoke SHALL tombstone, through the pipeline API so 
 - **WHEN** the full smoke runs on a stack that already holds the fixtures of at least 30 earlier runs
 - **THEN** every current-run retrieval, vector search and review-queue assertion passes
 
-### Requirement: Bounded, resumable pruning
+### Requirement: Run-unique graph objects only
 
-The prune SHALL run as its own smoke stage whose deadline is capped at the overall smoke budget remaining. Every HTTP call it makes MUST have a timeout. It MUST skip what is already tombstoned or deleted, and tombstone entities last, so a later prune finishes a partial one. A failed call MUST fail the stage, and the failure message MUST name the command that resumes it.
+The prune SHALL tombstone only the chat stub's two concepts named after a selected prefix's ID (`Smoke catalogue <id>` and `Context windows <id>`) and the edges with an endpoint at them. It MUST NOT tombstone Graphifyy concepts or edges.
 
-#### Scenario: The prune is idempotent
+#### Scenario: Shared code concepts survive
 
-- **WHEN** the prune runs twice in a row with no fixture ingested in between
-- **THEN** the second prune selects no prefix, tombstones nothing and deletes no point
-- **AND** it exits zero
+- **WHEN** the prune removes earlier runs and the current run then ingests its fixture
+- **THEN** the Graphifyy concepts for `context_tools.py`, `select_context()` and `assemble_context()` are not tombstoned
+- **AND** the current run's code-graph assertions pass
+
+### Requirement: Bounded prune stage
+
+The prune SHALL run as its own smoke stage whose deadline is capped at the overall smoke budget remaining, and the stage MUST fail at once when none remains. Every HTTP call it makes MUST have a timeout, and any failed call MUST fail the stage. On the stage deadline or an interrupt, the runner MUST stop every process the stage started before it exits.
 
 #### Scenario: Pruning failure stops the smoke
 
@@ -109,12 +130,33 @@ The prune SHALL run as its own smoke stage whose deadline is capped at the overa
 - **THEN** the smoke exits non-zero naming the prune stage, its elapsed time and `tests/smoke/fixture.sh prune`
 - **AND** a later prune continues from what is left
 
+#### Scenario: A timed-out prune sends nothing after the runner exits
+
+- **WHEN** the prune stage reaches its deadline while the prune helper is sending requests
+- **THEN** the helper process has exited by the time the runner exits
+- **AND** the pipeline receives no prune request after that
+
+### Requirement: Resumable prune
+
+The prune SHALL skip what is already tombstoned or deleted, so a later prune finishes a partial one. A failed prune stage MUST name the command that resumes it.
+
+#### Scenario: The prune is idempotent
+
+- **WHEN** the prune runs twice in a row with no fixture ingested in between
+- **THEN** the second prune selects no prefix, tombstones nothing and deletes no point
+- **AND** it exits zero
+
 ### Requirement: Pruning shared with the e2e suite
 
-The prune SHALL be available as `tests/smoke/fixture.sh prune`, without a deadline, managing its own service-account tokens. The admin UI e2e global setup MUST run it before it creates its fixture.
+The prune SHALL be available as `tests/smoke/fixture.sh prune`, without a deadline. It MUST use the auth mode the running pipeline reports, sending service-account tokens only in `oidc` mode. The admin UI e2e global setup MUST run it before it creates its fixture.
+
+#### Scenario: Standalone prune on an open-mode stack
+
+- **WHEN** `tests/smoke/fixture.sh prune` runs, with `OPENCG_TEST_AUTH_MODE` unset, against a stack whose pipeline runs in `none` mode and has no Keycloak
+- **THEN** it prunes without requesting a token and exits zero
 
 #### Scenario: e2e prunes before it builds its fixture
 
 - **WHEN** the admin UI e2e suite starts on a stack holding a finished smoke run's fixtures
 - **THEN** that run's prefixes are pruned before the e2e fixture is created
-- **AND** the e2e review-queue and entity-list lookups find the e2e run's candidates and entities
+- **AND** the e2e review-queue lookups and the admin UI's candidate tab show the e2e run's candidates
