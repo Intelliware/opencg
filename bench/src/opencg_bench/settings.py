@@ -17,6 +17,8 @@ import yaml
 BENCH = Path(__file__).resolve().parents[2]
 ROOT = BENCH.parent
 DEMO = ROOT / "demo"
+# Pinned corpus releases, downloaded and verified by `make demo-seed CORPUS=...`.
+CORPUS_CACHE = DEMO / ".corpus"
 
 
 def read_env(keys: list[str], dotenv: Path | None = None) -> dict[str, str]:

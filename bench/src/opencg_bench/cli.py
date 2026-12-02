@@ -13,6 +13,7 @@ import datetime as dt
 import os
 import sys
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 
@@ -176,7 +177,15 @@ async def _run(args: argparse.Namespace) -> int:
 def _report(args: argparse.Namespace) -> int:
     store = RunStore(args.run)
     baselines = [RunStore(b) for b in args.baseline.split(",")] if args.baseline else []
-    card = build(store, baselines, strict=args.strict, reproduce=args.reproduce, keep_arm=args.keep)
+    corpus_dir = args.corpus_dir or os.environ.get("CORPUS_DIR") or None
+    card = build(
+        store,
+        baselines,
+        strict=args.strict,
+        reproduce=args.reproduce,
+        keep_arm=args.keep,
+        corpus_dir=Path(corpus_dir) if corpus_dir else None,
+    )
     print(f"✓ {store.dir / 'scorecard.md'}")
     for s in card["sanity"]:
         print(f"  {s['status']:>7}  {s['check']}")
@@ -203,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--strict", action="store_true")
     rep.add_argument("--reproduce", action="store_true")
     rep.add_argument("--keep", help="an A4-onward arm to decide on against the reference row")
+    rep.add_argument("--corpus-dir", help="the corpus checkout of an unpinned run")
     args = p.parse_args(argv)
     try:
         if args.cmd == "run":
