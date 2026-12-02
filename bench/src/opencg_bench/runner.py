@@ -155,6 +155,8 @@ class Runner:
     tokens: object  # identities.TokenCache
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
     resolve_prereg: Callable[[dt.datetime], Prereg] = resolve_at_run_start
+    window_sources: dict[str, str] = field(default_factory=dict)
+    digests: dict[str, str | None] = field(default_factory=dict)
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
@@ -380,6 +382,8 @@ async def start(
             "hours": round(est.hours, 2),
         },
         "windows": runner.windows,
+        "window_sources": runner.window_sources,
+        "model_digests": runner.digests,
     }
     runner.store.write_manifest(manifest)
     return manifest

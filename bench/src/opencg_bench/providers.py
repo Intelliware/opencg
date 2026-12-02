@@ -294,6 +294,7 @@ class OllamaClient:
         num_ctx: int | None,
         retries: int = 2,
         backoff_seconds: float = 2.0,
+        digest: str | None = None,
     ) -> None:
         self._http = http
         self._base = base_url.rstrip("/")
@@ -303,12 +304,14 @@ class OllamaClient:
         self._retries = retries
         self._backoff = backoff_seconds
         self._ids = 0
+        self.digest = digest  # from /api/show; recorded on every turn (drift checks)
 
     def settings(self) -> dict:
         return {
             "provider": self.provider,
             "model": self.model,
             "num_ctx": self.num_ctx,
+            "digest": self.digest,
             "sampling": "model defaults",
         }
 
@@ -387,6 +390,7 @@ class OllamaClient:
                 "content": msg.get("content") or "",
                 **({"tool_calls": msg["tool_calls"]} if msg.get("tool_calls") else {}),
             },
+            digest=self.digest,
         )
 
 
