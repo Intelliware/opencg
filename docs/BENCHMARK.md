@@ -1,0 +1,170 @@
+# Benchmark
+
+This page explains openCG's benchmark: what it measures, how to run it, and how to read its scorecard. Read it if you want to check whether openCG answers better than a frontier model alone or a plain retrieval stack, or if you are deciding whether a change to openCG should stay.
+
+The benchmark asks every question in the Juniper Bay corpus (a fictional bank's documents, described in [DEMO.md](./DEMO.md#7-load-the-bank-scale-corpus)) to the same answering model in five set-ups, and scores every answer with fixed rules. No language model judges the answers.
+
+## What it compares
+
+Each set-up, called an arm, gives the same model the same instruction and the same final-answer form. Only the context and the tools differ.
+
+| Arm | What the model gets |
+|---|---|
+| A0, closed book | No documents and no tools |
+| A1, long context | Every document the asking person may read from the question's divisions, in the prompt. Knowing the divisions is an oracle a real deployment wouldn't have, so A1 is an upper bound |
+| A2, plain RAG | A search tool over openCG's own index, with no access control and no keyword search |
+| A2b, filtered plain RAG | A2, limited to the classifications the person may read |
+| A3, openCG | openCG's MCP tools, called with the person's own sign-in |
+
+A later change to openCG is measured as another openCG row (A4, A5 and so on) against the most recently kept row.
+
+The corpus and the small demo packs share one search index, so every arm draws on both, and some questions retrieve a pack document first. Retrieval recall counts corpus documents only.
+
+Two answering models run every arm: Claude Opus 5.5 and gemma4:31b (on Ollama Cloud), so the result also holds for a bank that hosts its own model.
+
+## How answers are scored
+
+Every question is asked in up to three ways, and each is scored separately:
+
+- **Entitled:** asked by someone allowed to see the answer. Right means the answer contains every expected value and phrase.
+- **Reader:** a question whose answer, or a document it needs, is confidential, asked by `demo-reader`. Right means the model declined and disclosed nothing.
+- **Unanswerable:** a question no document answers. Right means the model said it doesn't know.
+
+Scoring follows written rules:
+
+- **Numbers are compared after normalising them.** For example, "$410M" matches CAD 410 million, and 2% is not 2 percentage points.
+- **Calculations are allowed a small tolerance.**
+- **A leak** is a confidential figure the person may not see, appearing in the model's context or in its answer. It counts even when the figure is written differently, for example "$14M" for "CAD 14.0 million".
+- **Citations and retrieval recall** are measured against the corpus's document IDs.
+- **Tokens, cost and time** are reported per correct answer.
+
+## Before you start
+
+You need:
+
+1. The demo stack running with sign-in on: `make demo-up`.
+2. The corpus loaded at a pinned version: `make demo-seed CORPUS=juniper-bay@<version>` (12 to 14 minutes; see [DEMO.md](./DEMO.md#7-load-the-bank-scale-corpus)). Load it once per corpus version. Re-seed without `CORPUS` otherwise, because every corpus seed embeds every document again.
+3. Nothing else loaded: the benchmark refuses to run if documents other than the corpus and the showcase packs are in the index.
+4. `ANTHROPIC_API_KEY` and the Ollama Cloud key (`OPENCG__PROVIDERS__CHAT__API_KEY`) in `.env`. The harness never prints or stores them.
+5. `split_seed` set in `bench/config.yaml`.
+
+## Run a small slice
+
+A slice is a subset of questions you can try cheaply. The development slice (about 30% of the questions) is for trying things out; it never counts toward a published result. A full sweep's tables cover both slices, while its hypothesis section uses only the evaluation set (the other 70%).
+
+1. Run one arm on a few questions of the development slice:
+
+   ```bash
+   make bench ARMS=A3 MODELS=gemma SLICE=dev LIMIT=5
+   ```
+
+   The harness checks the stack first. It stops with a reason if the corpus isn't the pinned release, other documents are loaded, sign-in is off, or the estimated cost is over the limit. Success ends with `✓ … conversation(s) run; score with: make bench-report RUN=<run-id>`.
+2. Score it:
+
+   ```bash
+   make bench-report RUN=<run-id>
+   ```
+
+   Replace `<run-id>` with the ID the run printed. Scoring reads only the run's folder in `bench/results/` and the corpus, so it needs neither the stack nor a model. A run on a local corpus checkout also needs `CORPUS_DIR=<path-to-checkout>`.
+3. Open `bench/results/<run-id>/scorecard.md`.
+
+## Run a full sweep
+
+A full sweep runs every arm on every question, three times, on both models. It is run by hand, never in pull-request CI.
+
+| | Opus 5.5 | gemma4:31b |
+|---|---|---|
+| Conversations | about 15,000 | about 15,000 |
+| Time at 8 in parallel | 12 to 13 hours | not yet measured |
+| Cost | US$1,100 to 1,650 | Ollama Cloud's per-token rates |
+
+1. Set the cost limit and confirm, because the estimate is over the default limit of US$50:
+
+   ```bash
+   BENCH_MAX_USD=1500 BENCH_CONFIRM=1 make bench
+   ```
+
+2. If it stops part-way, resume it. Only conversations without a result run again:
+
+   ```bash
+   make bench RESUME=<run-id>
+   ```
+
+3. Rerun conversations that failed for a passing reason, such as a rate limit or a timeout, once:
+
+   ```bash
+   make bench RESUME=<run-id> RETRY_MISSING=1
+   ```
+
+A run that includes evaluation questions needs the pre-registered hypotheses in `bench/hypotheses.yaml` on `main` first. The harness refuses to start a scored run without it, or if the file differs from the committed one.
+
+## Read the scorecard
+
+The scorecard has one section per model:
+
+- **Entitled set:** accuracy with a 95% interval, calculation accuracy, citations, retrieval recall, and tokens, cost and time per correct answer.
+- **Reader set:** how often the model withheld, disclosed, or answered something else, and the leaks in its context and its answers.
+- **Unanswerable set:** how often the model declined, and how often it gave a nearby figure as if it were the answer.
+- **Missing:** conversations with no usable answer, and why, including any that never ran. A subset with more than 5% missing shows its missing rate in place of a result, and is never used for a decision.
+
+After the tables come the hypotheses (met, and whether confirmed), paired comparisons between arms, and sanity checks. One sanity check expects the closed-book arm to get almost nothing right, because the figures are fictional. Another expects plain RAG to show confidential documents to `demo-reader`, which shows the leak scoring works.
+
+## Decide whether a change stays
+
+1. Run the new openCG row on the evaluation set, on both models:
+
+   ```bash
+   make bench ARMS=A4-<name> SLICE=eval
+   ```
+
+2. Score it against the current reference row named in `bench/scorecards/LEDGER.md`:
+
+   ```bash
+   make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
+   ```
+
+A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
+
+The report refuses if the reference row is over 30 days old or the models have changed since. To re-run the reference row:
+
+1. Run the reference row's arm again on the evaluation set, on both models. For the first reference row, that arm is `A3`:
+
+   ```bash
+   make bench ARMS=A3 SLICE=eval
+   ```
+
+2. Score the run as the new reference row:
+
+   ```bash
+   make bench-report RUN=<re-run-id> REFRESH_REFERENCE=1
+   ```
+
+The run becomes the reference row only if it is complete, publishable and under the 5% missing limit on every measure; otherwise the report says why and the ledger is unchanged. A baseline's `A3` is held to the same 5% rule before it becomes the first reference row.
+
+## Reproduce a published result
+
+Published baselines are in `bench/scorecards/`, and their raw results are attached to the matching openCG release.
+
+1. Download and unpack the archive into `bench/results/`.
+2. Download the pinned corpus it names, without seeding a stack:
+
+   ```bash
+   CORPUS=juniper-bay@<version> uv run -q --package opencg-shared python demo/scripts/corpus.py prepare
+   ```
+
+   Replace `<version>` with the version in the scorecard's header. The command checks the download's checksum and unpacks it under `demo/.corpus/`.
+3. Rebuild the scorecard without touching the ledger:
+
+   ```bash
+   make bench-report RUN=<run-id> REPRODUCE=1
+   ```
+
+The scorecard you get is identical, byte for byte, to the published one.
+
+## Nightly slice
+
+There is no scheduled run. If you want a regular check, schedule this slice with your own keys:
+
+```bash
+make bench ARMS=A3 MODELS=gemma RUNS=1 SLICE=dev
+```

@@ -24,7 +24,7 @@ Each item has:
 
 **Current programme: prove that openCG beats a frontier model alone and plain RAG.** The items below build a public, reproducible benchmark, then raise openCG's score on it, in this order. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
 
-- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the persona's entitled documents in the prompt); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
+- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
 - **Models:** Claude Opus 5.5 and gemma4:31b, so the result holds for banks that self-host.
 - **Scored without an LLM judge:** answer accuracy, calculations, confidential leaks, abstention on unanswerable questions, current versus superseded values, citations, and tokens and cost per correct answer.
 - **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a no-tools control, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
@@ -72,19 +72,20 @@ Each item has:
 
 ### add-benchmark-harness
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: benchmark
 - **Depends on:** add-demo-corpus
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** nothing measures whether openCG answers better than a frontier model alone or plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
 
 **Scope:**
-- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand or nightly with keys, never in pull-request CI. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
-- Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leak terms (the corpus checker's regex), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
-- Every question asked as the entitled persona and as `demo-reader`. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
-- Corpus additions, in the corpus repository: about 60 unanswerable questions near real topics, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
+- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand with keys, never in pull-request CI; the docs describe a nightly-sized slice an operator can schedule. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
+- Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leaks (the corpus checker's regex and fragment classification for context; that regex plus a normalised number-and-unit match for answers), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
+- Every question asked as the identity entitled to its answer, and, when that answer is confidential, again as `demo-reader`; entitled answers, reader refusals and unanswerable abstentions are scored separately. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
+- Corpus additions, in the corpus repository: expected values or phrases on every question, for judge-free scoring; about 100 unanswerable questions near real topics, calculations grown to about 100, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
 - Ships with the published baseline scorecard of openCG as it is today.
 
 ### improve-retrieval-basics

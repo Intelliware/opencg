@@ -157,6 +157,8 @@ The packs show the persona split with a few dozen documents. The Juniper Bay cor
 
 **Working on the corpus.** `make demo-seed CORPUS_DIR=<path-to-corpus-checkout>` loads a local checkout instead of a release. There is no checksum, so the seed says the result is not reproducible.
 
+**Benchmark.** With the corpus loaded, you can measure openCG against a model alone and plain retrieval. See [BENCHMARK.md](./BENCHMARK.md).
+
 ## Known limitations
 
 - **The graph isn't filtered by entitlement yet** ([`add-graph-entitlement`](../ROADMAP.md#add-graph-entitlement)). `/graph` shows `demo-reader` the concepts extracted from confidential documents, though not the documents themselves. Don't show the graph as `demo-reader` until that ships.
