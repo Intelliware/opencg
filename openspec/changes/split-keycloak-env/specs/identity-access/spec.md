@@ -14,7 +14,7 @@ The Keycloak admin and database passwords, the smoke service-account secrets, an
 
 - **WHEN** the stack starts with `.env.keycloak` present
 - **THEN** the `postgres` container's environment contains `OPENCG__KEYCLOAK__DB_PASSWORD`
-- **AND** it contains no other variable from `.env.keycloak`
+- **AND** it contains no other name listed in `.env.keycloak.example`
 
 #### Scenario: Shared admin UI client secret
 
@@ -100,7 +100,7 @@ Before the tooling starts the bundled Keycloak, it SHALL give the Postgres conta
 
 ### Requirement: Keycloak secrets left in the shared env file are refused by the tooling
 
-Every command that starts the stack SHALL exit non-zero, in every environment and auth mode, when `.env` has an active assignment (`NAME=` or `export NAME=`, empty values included) of a variable named in `.env.keycloak.example`. Commented lines MUST be ignored. The message MUST name each variable, MUST NOT print its value, and MUST point to the migration section of `docs/OPERATIONS.md`.
+Every repository command that starts the stack (the `make` targets, the smoke runner and the demo smoke) SHALL exit non-zero, in every environment and auth mode, when `.env` has an active assignment (`NAME=` or `export NAME=`, empty values included) of a variable named in `.env.keycloak.example`. Commented lines MUST be ignored. The message MUST name each variable, MUST NOT print its value, and MUST point to the migration section of `docs/OPERATIONS.md`.
 
 #### Scenario: Leftover line refused
 
@@ -212,12 +212,17 @@ User passwords and client secrets for the dev realm SHALL come from `.env.keyclo
 
 ### Requirement: Development-only values refused outside dev and test
 
-Every openCG service and the bundled Keycloak SHALL exit non-zero at startup when `OPENCG__ENVIRONMENT` is not `dev` or `test` (unset counts as `production`) and any `OPENCG__*` or `KC_*` variable in its own environment holds a value starting `dev-only-`, the publicly known values `.env.example` and `.env.keycloak.example` ship. The message MUST name each such variable and both example files, and MUST NOT print its value.
+When `OPENCG__ENVIRONMENT` is not `dev` or `test` (unset counts as `production`), every openCG service SHALL exit non-zero at startup if an `OPENCG__*` or `KC_*` variable in its environment, other than a name listed in `.env.keycloak.example`, starts `dev-only-`. The bundled Keycloak SHALL do so for every such variable. The message MUST name each variable and both example files, and MUST NOT print values.
 
 #### Scenario: Copied example secrets refused in production
 
 - **WHEN** the bundled Keycloak starts with `OPENCG__ENVIRONMENT=production` and `KC_BOOTSTRAP_ADMIN_PASSWORD=dev-only-keycloak-admin`
 - **THEN** it exits non-zero naming `KC_BOOTSTRAP_ADMIN_PASSWORD`, before importing the realm
+
+#### Scenario: Moved names left to the migration check
+
+- **WHEN** the admin UI starts with `OPENCG__ENVIRONMENT=production` and `OPENCG__KEYCLOAK__DB_PASSWORD=dev-only-keycloak-db`
+- **THEN** no `dev-only-` message names `OPENCG__KEYCLOAK__DB_PASSWORD`; the migration message does
 
 #### Scenario: Example secrets allowed in dev
 
