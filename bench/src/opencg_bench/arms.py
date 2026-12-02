@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -23,9 +24,22 @@ from opencg_bench.providers import ToolSpec
 RETRIEVAL_TOOL_NAMES = ("search_knowledge", "opencg__retrieve_for_context")
 
 
+BASE_ARMS = ("A0", "A1", "A2", "A2b", "A3")
+_LATER_ARM = re.compile(r"^A(?:[4-9]|[1-9]\d+)(?:-[A-Za-z0-9_.-]+)?$")
+
+
+def is_valid_arm(arm: str) -> bool:
+    """A0, A1, A2, A2b, A3, or A4 onward with an optional label (A4, A5-rerank, A12-x)."""
+    return arm in BASE_ARMS or bool(_LATER_ARM.match(arm))
+
+
 def base_arm(arm: str) -> str:
-    """A4 onward is A3 against a later stack."""
-    return "A3" if arm.startswith("A4") else arm
+    """A4 onward is A3 against a later stack; anything unknown is refused."""
+    if arm in BASE_ARMS:
+        return arm
+    if _LATER_ARM.match(arm):
+        return "A3"
+    raise ValueError(f"unknown arm {arm!r}: use A0, A1, A2, A2b, A3, or A4 onward (A4-<label>)")
 
 
 # --- A1 -------------------------------------------------------------------------------
@@ -195,7 +209,24 @@ class DenseSearch:
     live: Live
     tokens_per_char: float
     allowed_classes: list[str] | None = None  # A2b's filter; None for A2
+    default_top_k: int = 20  # opencg.yaml retrieval.default_top_k
+    default_token_budget: int = 4000  # opencg.yaml retrieval.default_token_budget
     out_of_bounds: int = field(default=0)
+
+    @staticmethod
+    def _int_arg(args: dict, key: str, default: int) -> int | str:
+        """openCG's handling: absent or 0 takes the default (`req.top_k or default`); null or
+        a non-integer is rejected by its request model. Returns the value or an error."""
+        if key not in args:
+            return default
+        value = args[key]
+        if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+            value = int(value)  # the request model coerces numeric strings
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if value is None or isinstance(value, bool) or not isinstance(value, int):
+            return f"{key} must be an integer"
+        return value or default
 
     def is_out_of_bounds(self, top_k: int, token_budget: int) -> bool:
         return not (1 <= top_k <= 200) or token_budget < 100
@@ -209,8 +240,12 @@ class DenseSearch:
                 "message": "query is required and must be a non-empty string",
             }
             return ToolOutcome(json.dumps(body), True, {"fragments": []})
-        top_k = int(args.get("top_k", 20))
-        budget = int(args.get("token_budget", 4000))
+        top_k = self._int_arg(args, "top_k", self.default_top_k)
+        budget = self._int_arg(args, "token_budget", self.default_token_budget)
+        for problem in (top_k, budget):
+            if isinstance(problem, str):
+                body = {"code": "invalid_arguments", "message": problem}
+                return ToolOutcome(json.dumps(body), True, {"fragments": []})
         oob = self.is_out_of_bounds(top_k, budget)
         if oob:
             self.out_of_bounds += 1

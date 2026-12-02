@@ -50,17 +50,24 @@ class OllamaEmbed:
 
 
 class QdrantSearch:
-    """Dense search over every collection, as `VectorIndex.search(sources=None)` does."""
+    """Dense search over the collections `VectorIndex.search(sources=None)` reaches: every
+    name mapped through the collection prefix (`name` if it has the prefix, else
+    `prefix + name`), skipping any that doesn't exist, then merged by score."""
 
-    def __init__(self, http: httpx.AsyncClient, base_url: str) -> None:
-        self._http, self._base = http, base_url.rstrip("/")
+    def __init__(self, http: httpx.AsyncClient, base_url: str, prefix: str = "default__") -> None:
+        self._http, self._base, self._prefix = http, base_url.rstrip("/"), prefix
 
     async def __call__(
         self, vector: list[float], limit: int, allowed_classes: list[str] | None
     ) -> list[Hit]:
         resp = await self._http.get(f"{self._base}/collections", timeout=30)
         resp.raise_for_status()
-        names = [c["name"] for c in resp.json()["result"]["collections"]]
+        existing = [c["name"] for c in resp.json()["result"]["collections"]]
+        names = []
+        for name in existing:
+            coll = name if name.startswith(self._prefix) else f"{self._prefix}{name}"
+            if coll in existing and coll not in names:
+                names.append(coll)
         body: dict = {"query": vector, "limit": limit, "with_payload": True}
         if allowed_classes is not None:
             body["filter"] = {

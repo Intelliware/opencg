@@ -284,6 +284,14 @@ async def start(
     A resumed run keeps its own options, inputs, pre-registration and publishable flag:
     it must match them exactly, and the stack must be the same one (D10).
     """
+    from opencg_bench.arms import is_valid_arm
+
+    unknown = [a for a in opts.arms if not is_valid_arm(a)]
+    if unknown:
+        raise RunError(
+            f"unknown arm(s) {', '.join(unknown)}: use A0, A1, A2, A2b, A3, "
+            "or A4 onward (A4-<label>)"
+        )
     previous = None
     if opts.resume:
         if not runner.store.manifest_path.is_file():

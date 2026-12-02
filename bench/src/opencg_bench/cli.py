@@ -47,7 +47,9 @@ class LiveStack:
         self.ep, self.http, self.tokens, self.cfg = ep, http, tokens, cfg
         self.catalogue = Catalogue(ep.postgres_dsn)
         self.embed = OllamaEmbed(http, ep.ollama_url, cfg["retrieval"]["embedding_model"])
-        self.search = QdrantSearch(http, ep.qdrant_url)
+        self.search = QdrantSearch(
+            http, ep.qdrant_url, cfg["retrieval"].get("collection_prefix", "default__")
+        )
 
     async def universe(self):
         return await self.catalogue.universe()
@@ -70,6 +72,8 @@ class LiveStack:
             self.catalogue.live,
             float(self.cfg["retrieval"]["tokens_per_char"]),
             allowed_classes,
+            default_top_k=int(self.cfg["retrieval"]["default_top_k"]),
+            default_token_budget=int(self.cfg["retrieval"]["default_token_budget"]),
         )
 
     @contextlib.asynccontextmanager
