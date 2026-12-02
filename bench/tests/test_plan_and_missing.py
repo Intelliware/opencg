@@ -404,3 +404,21 @@ def test_secondary_review_lists_matches_for_a_person() -> None:
             "term": "13 bps",
         }
     ]
+
+
+async def test_a_waived_full_plan_run_confirms_nothing(tmp_path, ds) -> None:
+    from opencg_bench import dataset as dataset_mod
+    from test_end_to_end import FakeStack
+
+    stray = dataset_mod.expected_universe(ds) | {("git://anthropic-cookbook/x.md", "internal", "h")}
+    runner = make_runner(tmp_path, ds, FakeStack(ds, live=stray))
+    opts = Options(**OPTS, slice="all", unpinned_ok=True)
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert man["publishable"] is False and man["waived"]
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    ledger = tmp_path / "LEDGER.md"
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
+    assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
+    assert any("waived preflight checks" in g for g in card["plan_gaps"])
+    (row,) = report.ledger_rows(ledger)
+    assert row["decision"] == "unpublishable: no decision" and row["reference"] == "-"

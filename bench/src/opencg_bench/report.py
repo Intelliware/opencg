@@ -1035,6 +1035,15 @@ def build(
     never_ran = sum(1 for rec in records if rec.get("missing_reason") == NOT_RUN)
     if never_ran:
         gaps.append(f"{never_ran} planned conversation(s) never ran (resume the run)")
+    # An unpublishable or unverified run never confirms, keeps or becomes the reference.
+    unpublishable = []
+    if man.get("waived"):
+        unpublishable.append("waived preflight checks: " + "; ".join(man["waived"]))
+    if not man.get("publishable") and not gaps and not unpublishable:
+        unpublishable.append("the run is not publishable")
+    if verification.problems:
+        unpublishable.append("verification problems: " + "; ".join(verification.problems))
+    gaps += unpublishable
     response_ids: dict[str, list[str]] = defaultdict(list)
     for rec in records:
         for mid in rec.get("model_ids") or []:
@@ -1167,7 +1176,10 @@ def build(
         and not current_reference(ledger)
     ):
         reference = f"{man['run_id']}:A3"  # the baseline's A3 is the first reference row
-    if gaps:
+    # Every look at evaluation questions is logged (D11), with why it decided nothing.
+    if unpublishable:
+        decision = "unpublishable: no decision"
+    elif gaps:
         decision = "partial plan: no decision"
 
     (store.dir / "scorecard.json").write_text(to_json(card))
