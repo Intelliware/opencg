@@ -1,15 +1,15 @@
+import { cookies } from "next/headers";
 import localFont from "next/font/local";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-import { Sidebar } from "@/components/Sidebar";
+import { AppShell } from "@/components/AppShell";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { UnauthenticatedBanner } from "@/components/UnauthenticatedBanner";
 import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { authMode } from "@/lib/auth/config";
 import { currentSession } from "@/lib/auth/request";
+import { SIDEBAR_COOKIE, isCollapsedCookie } from "@/lib/shell";
 
 // Self-hosted so the image builds with no network. Fontsource splits Latin and
 // Latin Extended by unicode-range, which next/font/local cannot express per
@@ -35,18 +35,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const session = open ? null : await currentSession();
   // Only display fields cross to the client; tokens stay on the server.
   const user = session ? { principal: session.principal, roles: session.roles } : null;
+  // Read on the server so the first paint already has the right width: a
+  // localStorage read would happen after hydration and mismatch the markup.
+  const collapsed = isCollapsedCookie((await cookies()).get(SIDEBAR_COOKIE)?.value);
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          <TooltipProvider>
-            <Sidebar user={user} />
-            <main className="mx-auto max-w-6xl px-6 py-6 md:ml-56">
-              {open ? <UnauthenticatedBanner /> : null}
-              {children}
-            </main>
-            <Toaster />
-          </TooltipProvider>
+          <AppShell user={user} open={open} initialCollapsed={collapsed}>
+            {children}
+          </AppShell>
+          <Toaster />
         </ThemeProvider>
       </body>
     </html>

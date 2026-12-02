@@ -234,7 +234,13 @@ AFTER (360 px)
     - `UserBadge.test.tsx` asserts the visible text, not a label.
 - **Below 768 px:** a 48 px top bar (menu button, mark, palette button) and the sidebar as a Radix sheet drawer, as today.
 - **Content:** a 1280 px maximum width with 24 px gutters (16 px below 768 px). Wide tables scroll inside their own container, never the page.
-- **Skip link:** "Skip to content" is the first focusable element and moves focus to `<main id="main" tabIndex={-1}>`.
+- **Skip link:** "Skip to content" is the first focusable element and moves focus to `<main id="main" tabIndex={-1}>`. It handles its own click rather than leaving the jump to the browser, which moves focus to a `tabindex="-1"` fragment target in Chrome but not everywhere, and which would leave `#main` in the history.
+
+Three things settled while the shell was built:
+
+- **`src/lib/nav.ts` is the one list of pages.** The six items, their icons, their groups and the second key of their `G` chord live there, and the sidebar reads it. D6's shortcut map and D5's command registry read the same file, so a seventh page cannot reach one of the three and miss the others.
+- **The `⌘K` hint in the sidebar is a literal until D6's `Kbd` exists.** It is the same text on the server and the client, so it cannot mismatch on hydration; it is simply wrong for a Windows or Linux user until task 4.2 replaces it.
+- **The user menu's and the banner's links to `/help` are not prefetched.** Each is one choice among several that a reader rarely takes, so the request would usually be wasted. It also keeps the e2e suite's "no failed requests" check honest between this slice and D9a, which is what creates the page.
 
 ### D5. The command palette: a static registry, no network
 

@@ -1,30 +1,98 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
-vi.mock("@/components/ThemeToggle", () => ({ ThemeToggle: () => null }));
+let pathname = "/";
+vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
+vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme: vi.fn() }) }));
 
-import { Sidebar } from "./Sidebar";
+import { Sidebar, type SidebarProps } from "./Sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
-describe("Sidebar", () => {
-  it("renders nav links in the configured order with Graph second", () => {
-    render(<Sidebar />);
-    const labels = screen.getAllByRole("link").map((link) => link.textContent?.trim());
-    expect(labels).toEqual(["Overview", "Graph", "Vectors", "Entities", "Queries", "Ingestion"]);
-    expect(labels[1]).toBe("Graph");
+const PAGES = ["Overview", "Graph", "Vectors", "Entities", "Queries", "Ingestion"];
+
+function show(props: SidebarProps = {}) {
+  return render(
+    <TooltipProvider>
+      <Sidebar {...props} />
+    </TooltipProvider>,
+  );
+}
+
+const linkNames = () => screen.getAllByRole("link").map((link) => link.textContent?.trim());
+
+describe("Sidebar navigation", () => {
+  it("renders exactly the six pages, in the order the spec fixes", () => {
+    show();
+    expect(linkNames()).toEqual(PAGES);
   });
 
-  it("shows no user and no sign-out in none mode", () => {
-    render(<Sidebar />);
-    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
-    expect(screen.queryByLabelText(/Signed in as/)).toBeNull();
+  it("groups them under Explore and Operate without adding a link", () => {
+    show();
+    expect(screen.getByRole("list", { name: "Explore" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Operate" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(PAGES.length);
   });
 
-  it("shows the signed-in principal and a sign-out form in oidc mode", () => {
-    render(<Sidebar user={{ principal: "alice", roles: ["admin"] }} />);
-    expect(screen.getByLabelText("Signed in as alice")).toBeInTheDocument();
-    const button = screen.getByRole("button", { name: "Sign out" });
-    expect(button.closest("form")).toHaveAttribute("action", "/api/auth/signout");
-    expect(button.closest("form")).toHaveAttribute("method", "post");
+  it.each([
+    ["/entities", "Entities"],
+    ["/entities/abc", "Entities"],
+    ["/graph", "Graph"],
+    ["/", "Overview"],
+  ])("marks the item for %s as the current page", (path, active) => {
+    pathname = path;
+    show();
+    for (const name of PAGES) {
+      const link = screen.getByRole("link", { name });
+      if (name === active) expect(link).toHaveAttribute("aria-current", "page");
+      else expect(link).not.toHaveAttribute("aria-current");
+    }
+    pathname = "/";
+  });
+
+  it("keeps the page name as the accessible name in the rail", () => {
+    show({ collapsed: true });
+    expect(linkNames()).toEqual(PAGES);
+  });
+});
+
+describe("Sidebar controls", () => {
+  it("offers the palette, named the same whether or not it is a rail", () => {
+    const { unmount } = show();
+    expect(screen.getByRole("button", { name: "Search or jump to…" })).toBeInTheDocument();
+    unmount();
+    show({ collapsed: true });
+    expect(screen.getByRole("button", { name: "Search or jump to…" })).toBeInTheDocument();
+  });
+
+  it("names the collapse control for what pressing it does", () => {
+    const { unmount } = show({ onToggleCollapse: vi.fn() });
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+    unmount();
+    show({ collapsed: true, onToggleCollapse: vi.fn() });
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
+  });
+
+  it("hides the collapse control where collapsing does not apply", () => {
+    show({ variant: "drawer" });
+    expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
+  });
+
+  it("shows labels in the drawer whatever the collapse cookie said", () => {
+    show({ variant: "drawer", collapsed: true });
+    expect(screen.getByRole("link", { name: "Overview" }).textContent).toBe("Overview");
+    expect(document.querySelector("aside")).toBeNull();
+  });
+});
+
+describe("Sidebar footer", () => {
+  it("shows no signed-in user in none mode", () => {
+    show();
+    expect(screen.getByRole("button", { name: "Local mode, not signed in" })).toBeInTheDocument();
+    expect(screen.queryByText(/Signed in as/)).toBeNull();
+  });
+
+  it("names the user menu for the signed-in principal in oidc mode", () => {
+    show({ user: { principal: "alice", roles: ["admin"] } });
+    expect(screen.getByRole("button", { name: "Signed in as alice" })).toBeInTheDocument();
   });
 });

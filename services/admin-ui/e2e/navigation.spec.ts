@@ -1,5 +1,6 @@
 import { ADMIN_URL } from "./env";
 import { expect, test, watchPage } from "./fixtures";
+import { openUserMenu, userMenuTrigger } from "./shell";
 
 const SIDEBAR = [
   { name: "Overview", path: "/", heading: "Overview" },
@@ -65,18 +66,29 @@ test("sidebar navigation reaches each page", async ({ page }) => {
   }
 });
 
-test("the theme toggle persists across reloads", async ({ page }) => {
+test("the theme choice persists across reloads and can be handed back to the system", async ({ page }) => {
   await page.goto("/");
   const html = page.locator("html");
-  const toggle = page.getByRole("button", { name: "Toggle theme" }).filter({ visible: true });
-  await expect(toggle).toBeEnabled();
-  const wasDark = ((await html.getAttribute("class")) ?? "").includes("dark");
+  const choose = async (name: string) => {
+    await openUserMenu(page);
+    await page.getByRole("menuitemradio", { name }).click();
+  };
 
-  await toggle.click();
-  if (wasDark) await expect(html).not.toHaveClass(/\bdark\b/);
-  else await expect(html).toHaveClass(/\bdark\b/);
-
+  await choose("Dark");
+  await expect(html).toHaveClass(/\bdark\b/);
   await page.reload();
-  if (wasDark) await expect(html).not.toHaveClass(/\bdark\b/);
-  else await expect(html).toHaveClass(/\bdark\b/);
+  await expect(html).toHaveClass(/\bdark\b/);
+
+  await choose("Light");
+  await expect(html).not.toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(html).not.toHaveClass(/\bdark\b/);
+
+  // System is a choice, not the absence of one: it must survive a reload too.
+  await choose("System");
+  await page.reload();
+  await expect(userMenuTrigger(page)).toBeEnabled();
+  await openUserMenu(page);
+  await expect(page.getByRole("menuitemradio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
 });

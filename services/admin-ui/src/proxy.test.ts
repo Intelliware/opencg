@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_COOKIE, createSession } from "@/lib/auth/session";
 import { MemoryStore, setSessionStoreForTests } from "@/lib/auth/store";
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 
 vi.mock("@/lib/auth/oidc", () => ({
   refreshTokens: vi.fn(async () => {
@@ -131,5 +131,27 @@ describe("admin UI proxy: cross-origin writes", () => {
     vi.stubEnv("OPENCG__AUTH__MODE", "");
     const res = await proxy(write("/api/proxy/entities", { "sec-fetch-site": "cross-site" }, "GET"));
     expect(passedThrough(res)).toBe(true);
+  });
+});
+
+// The matcher decides whether the proxy runs at all, so calling proxy() cannot
+// test it: these assertions run the pattern Next compiles, by itself.
+describe("the matcher", () => {
+  const matches = (pathname: string) => new RegExp(`^${config.matcher[0]}$`).test(pathname);
+
+  it("skips the public files the sign-in page needs", () => {
+    expect(matches("/brand/opencg-mark-white.png")).toBe(false);
+    expect(matches("/opencg-logo.png")).toBe(false);
+    expect(matches("/favicon.ico")).toBe(false);
+    expect(matches("/_next/static/chunks/main.js")).toBe(false);
+  });
+
+  it("still guards the pages and routes", () => {
+    expect(matches("/")).toBe(true);
+    expect(matches("/help")).toBe(true);
+    expect(matches("/e2e-fault")).toBe(true);
+    expect(matches("/api/proxy/entities")).toBe(true);
+    // Not the exemption: only the brand/ directory is public.
+    expect(matches("/brandish")).toBe(true);
   });
 });

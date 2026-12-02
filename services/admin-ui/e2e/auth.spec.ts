@@ -4,6 +4,7 @@ import { ADMIN_URL, BOB_STATE, OIDC_ISSUER, TEST_AUTH_MODE, USERS } from "./env"
 import { sql } from "./fixture-cli";
 import { expect, test } from "./fixtures";
 import { signInThroughIdp } from "./idp";
+import { openUserMenu, userMenuTrigger } from "./shell";
 
 const SIGNED_OUT = { cookies: [], origins: [] };
 const onIdp = (url: URL) => url.href.startsWith(`${OIDC_ISSUER}/`);
@@ -36,7 +37,8 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
       await expect(page).toHaveURL(`${ADMIN_URL}/graph`);
       await expect(page.getByRole("heading", { name: "Knowledge graph", exact: true })).toBeVisible();
-      await expect(page.getByLabel("Signed in as alice").first()).toBeVisible();
+      await expect(userMenuTrigger(page, "alice")).toHaveCount(1);
+      await expect(userMenuTrigger(page, "alice")).toBeVisible();
       await expect(page.getByText("Unauthenticated mode")).toHaveCount(0);
       expect(await proxiedStatus(page), "proxy routes work with a session").toBe(200);
     });
@@ -54,7 +56,8 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
       await expect(page).toHaveURL(`${ADMIN_URL}/ingestion`);
 
-      await page.getByRole("button", { name: "Sign out" }).filter({ visible: true }).click();
+      await openUserMenu(page, "alice");
+      await page.getByRole("menuitem", { name: "Sign out" }).click();
       // RP-initiated logout at the IdP, back to the admin UI root, which has no
       // session any more and so starts a new sign-in at the IdP.
       await expectIdpLoginPage(page);
@@ -81,7 +84,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
       expect(entityId, "a document from this run").toBeTruthy();
 
       await page.goto(`/entities/${entityId}`);
-      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      await expect(userMenuTrigger(page, "bob")).toHaveCount(1);
       page.once("dialog", (dialog) => dialog.accept());
       await page.getByRole("button", { name: "Tombstone", exact: true }).click();
       await expect(
@@ -100,7 +103,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
   test("an admin action is attributed to the signed-in user", async ({ page, pipeline, run }) => {
     const name = `${run.id.replace(/-/g, "_")}_auth`;
     await page.goto("/graph?tab=vocabulary");
-    await expect(page.getByLabel("Signed in as alice").first()).toBeVisible();
+    await expect(userMenuTrigger(page, "alice")).toHaveCount(1);
     await page.getByLabel("Relationship name").fill(name);
     await page.getByLabel("Relationship description").fill("Added by the e2e auth spec");
     await page.getByRole("button", { name: "Add type" }).click();
@@ -130,8 +133,20 @@ test.describe("in unauthenticated mode", () => {
   test("every page shows the unauthenticated-mode banner and no sign-out", async ({ page }) => {
     for (const path of ["/", "/graph", "/ingestion"]) {
       await page.goto(path);
-      await expect(page.getByRole("status").filter({ hasText: "Unauthenticated mode" })).toBeVisible();
+      const banner = page.getByRole("status").filter({ hasText: "Unauthenticated mode" });
+      await expect(banner).toBeVisible();
+      // One line until asked: the setting to change is behind "Why?".
+      await expect(banner).not.toContainText("OPENCG__AUTH__MODE=oidc");
+      await banner.getByRole("button", { name: "Why?" }).click();
+      await expect(banner).toContainText("OPENCG__AUTH__MODE=oidc");
+      await expect(banner.getByRole("link", { name: "Help and status" })).toHaveAttribute("href", "/help");
+
+      // Opened, so this is a real absence rather than a menu nobody looked in.
+      const menu = await openUserMenu(page);
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Sign out" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
     }
   });
 });

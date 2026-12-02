@@ -1,0 +1,105 @@
+"use client";
+
+import { Menu, Search } from "lucide-react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useState } from "react";
+
+import { BrandMark } from "@/components/BrandMark";
+import { ModeBanner } from "@/components/ModeBanner";
+import { Sidebar } from "@/components/Sidebar";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
+
+export const MAIN_ID = "main";
+
+export interface AppShellProps {
+  children: ReactNode;
+  /** The signed-in user (`oidc` mode), or null in `none` mode. */
+  user?: ShellUser | null;
+  /** `none` mode: shows the mode banner and offers no sign-out. */
+  open?: boolean;
+  /** From the `opencg_sidebar` cookie, which the server layout reads. */
+  initialCollapsed?: boolean;
+}
+
+/**
+ * The frame every route renders inside. It is a client component because the
+ * sidebar's width and the content's offset move together, and the root layout
+ * is a server component that cannot react to a click (design D4).
+ *
+ * Phase 4 mounts the command palette, the shortcuts dialog and the keyboard
+ * handler here. Until then the controls that open them are inert.
+ */
+export function AppShell({ children, user = null, open = false, initialCollapsed = false }: AppShellProps) {
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((was) => {
+      writeCollapsedCookie(!was);
+      return !was;
+    });
+  }, []);
+
+  // Done here rather than left to the browser: a fragment link moves focus in
+  // Chrome but not everywhere, and preventing the default keeps #main out of
+  // the history as well.
+  const skipToContent = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    const main = document.getElementById(MAIN_ID);
+    main?.focus();
+    main?.scrollIntoView();
+  }, []);
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <a
+        href={`#${MAIN_ID}`}
+        onClick={skipToContent}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:border focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-popover-foreground focus:shadow-2 focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        Skip to content
+      </a>
+
+      <Sidebar user={user} collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
+
+      <div className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-card px-2 md:hidden">
+        <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <SheetTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Open navigation">
+              <Menu className="h-5 w-5" />
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="w-64 p-0">
+            {/* The drawer is always named and always shows labels, whatever the
+                collapse cookie says: there is no rail below 768 px. */}
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            <SheetDescription className="sr-only">The admin UI&rsquo;s six pages, and your account.</SheetDescription>
+            <Sidebar variant="drawer" user={user} onNavigate={() => setDrawerOpen(false)} />
+          </SheetContent>
+        </Sheet>
+        <BrandMark size={24} />
+        <span className="flex-1 truncate text-sm font-semibold tracking-tight">openCG</span>
+        <Button variant="ghost" size="icon" aria-label="Search or jump to…">
+          <Search className="h-5 w-5" />
+        </Button>
+      </div>
+
+      <main
+        id={MAIN_ID}
+        tabIndex={-1}
+        style={{ "--shell-offset": shellOffset(collapsed) } as CSSProperties}
+        className="mx-auto max-w-7xl px-4 py-6 focus:outline-none md:ml-[var(--shell-offset)] md:px-6"
+      >
+        {open ? <ModeBanner /> : null}
+        {children}
+      </main>
+
+      {/* One form for the user menu and, from phase 4, the palette: the
+          sign-out route answers with a cross-origin redirect to the IdP that
+          only a real form post can follow (design D4). */}
+      {user ? <form id={SIGNOUT_FORM_ID} method="post" action="/api/auth/signout" className="hidden" /> : null}
+    </TooltipProvider>
+  );
+}

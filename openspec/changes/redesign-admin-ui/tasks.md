@@ -44,8 +44,8 @@
 
 ## 3. App shell
 
-- [ ] 3.1 Copy `docs/assets/opencg-mark-white.png` to `public/brand/`, and exempt `brand/` in `src/proxy.ts`'s matcher. Verify with a `proxy.test.ts` case that tests `config.matcher` directly (`proxy()` calls bypass the matcher): `/brand/opencg-mark-white.png` doesn't match, and `/help` and `/e2e-fault` do
-- [ ] 3.2 Rebuild `Sidebar`:
+- [x] 3.1 Copy `docs/assets/opencg-mark-white.png` to `public/brand/`, and exempt `brand/` in `src/proxy.ts`'s matcher. Verify with a `proxy.test.ts` case that tests `config.matcher` directly (`proxy()` calls bypass the matcher): `/brand/opencg-mark-white.png` doesn't match, and `/help` and `/e2e-fault` do
+- [x] 3.2 Rebuild `Sidebar`:
   - a non-link brand header, with the mark as an `<img>` with explicit `width` and `height` on a dark tile, and "openCG";
   - the "Search or jump to… ⌘K" control;
   - grouped links in today's order, with `aria-current`, and shortcut hints in a tooltip outside the link text;
@@ -53,7 +53,7 @@
   - the desktop container stays an `<aside>`.
 
   Keep the link names unchanged. Verify with `Sidebar.stories.tsx` (expanded, collapsed, signed in, local mode) and `Sidebar.test.tsx`: order, `aria-current`, and `getAllByRole("link")` returning exactly the six page names
-- [ ] 3.3 Add `AppShell` (client), with `AppShell.stories.tsx` (expanded, collapsed, phone, `none`, `oidc`).
+- [x] 3.3 Add `AppShell` (client), with `AppShell.stories.tsx` (expanded, collapsed, phone, `none`, `oidc`).
   - `layout.tsx` reads the `opencg_sidebar` cookie, the session and the mode, and passes `initialCollapsed`, `user` and `open`.
   - `AppShell` owns the collapsed state and sets the content offset (224 px, 52 px, or 0 below 768 px).
   - It renders the sidebar, the phone top bar and drawer (always labelled), `ModeBanner`, `<main id="main" tabIndex={-1}>` and `#signout-form`. The shortcut handler, palette and shortcuts dialog are mounted in phase 4 (4.4, 4.5), once they exist.
@@ -63,7 +63,7 @@
   - a vitest of the cookie parse and the offsets;
   - an e2e check that a collapsed reload at 1440 px has no gap and no hydration warning;
   - an e2e check that the drawer at 360 px is labelled after a desktop collapse (4.7, 6.3).
-- [ ] 3.4 Add `UserMenu` (design D4):
+- [x] 3.4 Add `UserMenu` (design D4):
   - **Trigger:** a `<button>` with `aria-label="Signed in as <principal>"` in `oidc` mode, or "Local mode, not signed in", whose visible content is `UserBadge`.
     - Remove `aria-label` from `UserBadge`'s `div` (it was an axe `aria-prohibited-attr` violation), and update `UserBadge.test.tsx:9` to assert the visible text.
     - Add `UserBadge`'s `compact` mode (avatar only) for the 52 px rail, with a story.
@@ -80,8 +80,8 @@
   - `navigation.spec.ts`'s theme test uses the menu and adds the "return to system" case.
 
   Verify that `make e2e` passes in `oidc` mode and with `OPENCG_TEST_AUTH_MODE=none`
-- [ ] 3.6 Replace `UnauthenticatedBanner` with `ModeBanner`: one line, the same lead text, `role="status"`, and a "Why?" disclosure that names `OPENCG__AUTH__MODE=oidc` and links to `/help`, with no `docs/` path. Add stories, and update its test. Verify that the `none`-mode banner e2e passes
-- [ ] 3.7 Add the skip link as the first focusable element, and fill in the phone top bar (menu, mark, palette button) inside `AppShell`. Verify with a vitest render (the skip link focuses `main`) and the phone gate (6.3)
+- [x] 3.6 Replace `UnauthenticatedBanner` with `ModeBanner`: one line, the same lead text, `role="status"`, and a "Why?" disclosure that names `OPENCG__AUTH__MODE=oidc` and links to `/help`, with no `docs/` path. Add stories, and update its test. Verify that the `none`-mode banner e2e passes
+- [x] 3.7 Add the skip link as the first focusable element, and fill in the phone top bar (menu, mark, palette button) inside `AppShell`. Verify with a vitest render (the skip link focuses `main`) and the phone gate (6.3)
 
 ## 4. Command palette and keyboard shortcuts
 
