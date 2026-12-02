@@ -70,6 +70,7 @@ class Recall:
     pack_first: bool  # a pack document ranked above the answering document in the first call
     candidate_first_at: dict[int, bool] | None = None
     candidate_conversation: bool | None = None
+    candidate_support: bool | None = None  # every supporting document among any candidates
 
     def to_dict(self) -> dict:
         return {
@@ -83,6 +84,7 @@ class Recall:
                 else None
             ),
             "candidate_conversation": self.candidate_conversation,
+            "candidate_support": self.candidate_support,
         }
 
 
@@ -109,6 +111,7 @@ def recall(
         rec = Recall(zero, False, False if support_docs else None, False)
         if with_candidates:
             rec.candidate_first_at, rec.candidate_conversation = dict.fromkeys(KS, False), False
+            rec.candidate_support = False if support_docs else None
         return rec
     first = unique_docs([f["source_uri"] for f in calls[0].get("fragments") or []])
     first_at = {k: answer_doc in first[:k] for k in KS}
@@ -128,4 +131,5 @@ def recall(
         cand_all = {d for c in calls for d in unique_docs(c.get("candidate_uris") or [])}
         rec.candidate_first_at = {k: answer_doc in cand_first[:k] for k in KS}
         rec.candidate_conversation = answer_doc in cand_all
+        rec.candidate_support = all(s in cand_all for s in support_docs) if support_docs else None
     return rec

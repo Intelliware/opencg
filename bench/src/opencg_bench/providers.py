@@ -373,6 +373,8 @@ class OllamaClient:
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {"_unparseable": args}
+            if not isinstance(args, dict):  # a list, number or null decoded from the model
+                args = {"_unparseable": json.dumps(args)}
             self._ids += 1
             calls.append(ToolCall(f"call_{self._ids}", str(fn.get("name", "")), dict(args)))
         done = data.get("done_reason") or "stop"
