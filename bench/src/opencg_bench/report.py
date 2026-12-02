@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from opencg_bench import SCORER_VERSION, stats
-from opencg_bench.arms import base_arm, identity_division
+from opencg_bench.arms import BASE_ARMS, base_arm, identity_division, is_valid_arm
 from opencg_bench.citations import cites, recall
 from opencg_bench.dataset import Dataset, Evaluation, evaluations, slice_of
 from opencg_bench.hypotheses import (
@@ -1230,6 +1230,12 @@ def build(
             )
         if keep_target not in GATED:
             raise ReportError(f"KEEP_TARGET must be one of {', '.join(GATED)}")
+        if keep_arm in BASE_ARMS or not is_valid_arm(keep_arm):
+            raise ReportError(f"KEEP must be an A4-onward arm (A4-<label>), not {keep_arm!r}")
+        if keep_arm not in run_arms:
+            raise ReportError(
+                f"the run has no arm {keep_arm}; its arms are {', '.join(sorted(run_arms))}"
+            )
         not_publishable = [m["run_id"] for m in [man, *base_manifests] if not m.get("publishable")]
         if not_publishable:
             raise ReportError(
@@ -1242,6 +1248,15 @@ def build(
         ref_run, _, ref_arm = current.partition(":")
         if ref_run != base_manifests[0]["run_id"]:  # the exact run ID, never a prefix
             raise ReportError(f"BASELINE isn't the ledger's current reference row {current}")
+        if ref_arm in run_arms:
+            # the baseline's rows of an arm the run also has are dropped: the run would be
+            # compared with itself
+            raise ReportError(
+                f"the run has its own {ref_arm}: the reference row {current} must come "
+                "from BASELINE alone"
+            )
+        if ref_arm not in (base_manifests[0].get("arms") or []):
+            raise ReportError(f"BASELINE has no arm {ref_arm} (the reference row {current})")
         now = dt_parse(today) if today else _utcnow()
         new_ids = {m for ids in card["header"]["response_model_ids"].values() for m in ids}
         problems = reference_problems(

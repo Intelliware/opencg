@@ -210,3 +210,30 @@ def test_a_kept_change_compares_with_the_reference_before_it(tmp_path) -> None:
     assert report.current_reference(ledger) == "new:A4-x"
     assert report.reference_before(ledger, "new:A4-x") == "base:A3"  # a rebuild of "new"
     assert report.reference_before(ledger, "other:A4-y") == "new:A4-x"  # the next change
+
+
+async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+
+    def keep(store, arm):
+        return report.build(
+            store, [base.store], ledger=ledger, resamples=50, corpus_dir=ds.root, keep_arm=arm
+        )
+
+    with pytest.raises(report.ReportError, match="A4-onward arm"):
+        keep(new.store, "A1")  # a baseline arm can never be kept
+    with pytest.raises(report.ReportError, match="no arm A4-typo"):
+        keep(new.store, "A4-typo")
+    rows_before = report.ledger_rows(ledger)
+    both = await _a4(tmp_path, ds, run_id="both", arms=["A3", "A4-x"])
+    with pytest.raises(report.ReportError, match="the run has its own A3"):
+        keep(both.store, "A4-x")  # it would be compared with its own A3, not the baseline's
+    row = {"date": "2026-12-02", "slice": "all", "scorer": "1", "decision": "-"}
+    report.ledger_append(ledger, {**row, "runs": "x", "arms": "A4-z", "reference": "base:A4-z"})
+    with pytest.raises(report.ReportError, match="BASELINE has no arm A4-z"):
+        keep(new.store, "A4-x")
+    assert report.ledger_rows(ledger)[: len(rows_before)] == rows_before
+    assert len(report.ledger_rows(ledger)) == len(rows_before) + 1  # only the row added here
