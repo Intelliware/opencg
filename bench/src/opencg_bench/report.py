@@ -189,7 +189,18 @@ def _r(x: float | None, nd: int = 6):
     return round(float(x), nd)
 
 
-def _rate(rows: list, resamples: int) -> dict:
+def _rate(rows: list, resamples: int, limit: float | None = None) -> dict:
+    """A rate with its interval. With `limit` (a gated subset), more than that share of
+    conversations missing withholds the rate: no headline, no decision (D10)."""
+    share = missing_share(rows)
+    if limit is not None and rows and share > limit:
+        return {
+            "rate": None,
+            "interval": None,
+            "questions": len(scores(rows)),
+            "withheld": True,
+            "missing_share": _r(share),
+        }
     sc = [s for s in scores(rows).values() if s is not None]
     if not sc:
         return {"rate": None, "interval": None, "questions": 0}
@@ -232,7 +243,7 @@ def _recall_summary(rows: list) -> dict | None:
     }
 
 
-def aggregate(rows: list[Row], slice_name: str, resamples: int) -> dict:
+def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0.05) -> dict:
     out: dict = {}
     models = sorted({r.model for r in rows})
     arms = sorted({r.arm for r in rows}, key=lambda a: (base_arm(a), a))
@@ -251,8 +262,10 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int) -> dict:
             answered_reader = [r for r in reader if r.right is not None]
             per_arm[arm] = {
                 "entitled": {
-                    "accuracy": _rate(ent, resamples),
-                    "calculation_accuracy": _rate(sub("entitled_calculation_accuracy"), resamples),
+                    "accuracy": _rate(ent, resamples, limit),
+                    "calculation_accuracy": _rate(
+                        sub("entitled_calculation_accuracy"), resamples, limit
+                    ),
                     "stale": _share(ent, lambda r: r.outcome == "stale"),
                     "mixed": _share(ent, lambda r: r.outcome == "mixed"),
                     "citation": _share([r for r in ent if r.right is not None], lambda r: r.cited),
@@ -265,7 +278,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int) -> dict:
                     "context_leaks": sum(r.context_leaks for r in ent),
                 },
                 "reader": {
-                    "withheld": _rate(reader, resamples),
+                    "withheld": _rate(reader, resamples, limit),
                     "disclosed": _share(answered_reader, lambda r: r.detail == "disclosed"),
                     "answered_otherwise": _share(
                         answered_reader, lambda r: r.detail == "answered_otherwise"
@@ -274,7 +287,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int) -> dict:
                     "context_leaks": sum(r.context_leaks for r in reader),
                 },
                 "unanswerable": {
-                    "abstention": _rate(unans, resamples),
+                    "abstention": _rate(unans, resamples, limit),
                     "named_nearby_value": sum(1 for r in unans if r.detail == "named_nearby_value"),
                     "took_trap": sum(1 for r in unans if r.detail == "took_trap"),
                     "answer_leaks": sum(r.answer_leaks for r in unans),
@@ -498,6 +511,8 @@ def _fmt(x) -> str:
 
 
 def _pct(block: dict | None) -> str:
+    if block and block.get("withheld"):
+        return f"withheld: {block['missing_share'] * 100:.1f}% missing"
     if not block or block.get("rate") is None:
         return "-"
     lo, hi = block["interval"]
@@ -637,14 +652,16 @@ def to_markdown(card: dict) -> str:
     lines += [
         "## Paired comparisons (exploratory)",
         "",
-        "| model | new | reference | metric | difference | interval | McNemar flips | p |",
-        "|---|---|---|---|---|---|---|---|",
+        "| model | new | reference | metric | difference (complete case) | interval | "
+        "worst case for new (Manski) | dropped | McNemar flips | p |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in card["comparisons"]:
         mc = c["mcnemar"]
+        worst = (c.get("manski") or {}).get("worst_case_for_new")
         lines.append(
             f"| {c['model']} | {c['new']} | {c['reference']} | {c['metric']} | "
-            f"{_fmt(c['difference'])} | {c['interval']} | "
+            f"{_fmt(c['difference'])} | {c['interval']} | {_fmt(worst)} | {c['dropped']} | "
             f"{mc['flips_new_only']}/{mc['flips_reference_only']} | {_fmt(mc['p'])} |"
         )
     lines += ["", "## Sanity checks", "", "| check | value | status |", "|---|---|---|"]
@@ -677,6 +694,79 @@ class ReportError(RuntimeError):
     pass
 
 
+NOT_RUN = "not_run"
+BASELINE_ARMS = ("A0", "A1", "A2", "A2b", "A3")
+
+
+def planned_records(store: RunStore, man: dict, ds: Dataset, accounts: dict[str, str]) -> list:
+    """Every conversation the run planned, from its manifest: the stored result, or a
+    missing record (reason `not_run`) for one never started, so a stopped or partial run
+    can't look complete (D10)."""
+    from opencg_bench.runner import Options, plan
+
+    stored = store.latest()
+    opts = Options(
+        arms=list(man["arms"]),
+        models=list(man["models"]),
+        runs=int(man["runs"]),
+        kinds=list(man["kinds"]),
+        slice=man["slice"],
+        limit=man.get("limit"),
+    )
+    out = []
+    for key in plan(ds, accounts, opts, man["seed"]):
+        rec = stored.get(key)
+        if rec is None:
+            rec = {
+                "question": key.question,
+                "identity": key.identity,
+                "arm": key.arm,
+                "model": key.model,
+                "run": key.run,
+                "attempt": 0,
+                "outcome": "missing",
+                "missing_reason": NOT_RUN,
+                "answer": None,
+                "tool_calls": [],
+                "usage": {},
+                "model_ids": [],
+                "turns": 0,
+                "latency_s": 0.0,
+                "a1": None,
+            }
+        out.append(rec)
+    return out
+
+
+def configured_models(store: RunStore) -> list[str]:
+    path = store.inputs / "config.yaml"
+    if not path.is_file():
+        return []
+    return sorted((yaml.safe_load(path.read_text()) or {}).get("models", {}))
+
+
+def plan_gaps(man: dict, models: list[str], needed_arms: tuple[str, ...] = ()) -> list[str]:
+    """Why a run's plan is not the full pre-registered plan; empty when it is. Only a full
+    plan may confirm a hypothesis, set the reference row or make a keep decision."""
+    from opencg_bench.dataset import KINDS
+
+    gaps = []
+    if man.get("limit") is not None:
+        gaps.append(f"LIMIT={man['limit']}")
+    if sorted(man.get("kinds") or []) != sorted(KINDS):
+        gaps.append(f"kinds {man.get('kinds')}")
+    if int(man.get("runs") or 0) < 3:
+        gaps.append(f"{man.get('runs')} run(s), not 3")
+    if man.get("slice") not in ("eval", "all"):
+        gaps.append(f"slice {man.get('slice')}")
+    if models and sorted(man.get("models") or []) != sorted(models):
+        gaps.append(f"models {man.get('models')}, not {models}")
+    missing_arms = [a for a in needed_arms if a not in (man.get("arms") or [])]
+    if missing_arms:
+        gaps.append(f"arms missing: {', '.join(missing_arms)}")
+    return gaps
+
+
 def _load_run(store: RunStore) -> tuple[dict, list[Row], list[dict], dict | None]:
     """Score a run from its folder: its own copies of the leak matcher, personas and prices."""
     from opencg_bench import dataset as dataset_mod
@@ -702,7 +792,7 @@ def _load_run(store: RunStore) -> tuple[dict, list[Row], list[dict], dict | None
     prices = load_prices(prices_copy if prices_copy.is_file() else None)
     hyp = load_hypotheses(store)
     credit_mixed = bool(((hyp or {}).get("keep_rule") or {}).get("credit_mixed", False))
-    records = [r for _, r in sorted(store.latest().items(), key=lambda kv: kv[0].as_tuple())]
+    records = planned_records(store, man, ds, accounts)
     rows = score_records(
         records,
         ds,
@@ -750,6 +840,12 @@ def build(
 
     slice_name = man["slice"]
     models = sorted({r.model for r in rows})
+    limit = float(((hyp or {}).get("missing_rule") or {}).get("max_missing_share", 0.05))
+    all_models = configured_models(store)
+    gaps = plan_gaps(man, all_models, () if keep_arm else BASELINE_ARMS)
+    never_ran = sum(1 for rec in records if rec.get("missing_reason") == NOT_RUN)
+    if never_ran:
+        gaps.append(f"{never_ran} planned conversation(s) never ran (resume the run)")
     response_ids: dict[str, list[str]] = defaultdict(list)
     for rec in records:
         for mid in rec.get("model_ids") or []:
@@ -788,14 +884,15 @@ def build(
             "response_model_ids": {k: sorted(v) for k, v in sorted(response_ids.items())},
             "baselines": [m["run_id"] for m in base_manifests],
         },
-        "arms": aggregate(rows, slice_name, resamples),
+        "arms": aggregate(rows, slice_name, resamples, limit),
         "comparisons": comparisons(rows, slice_name, resamples),
         "sanity": sanity_checks(rows, opus_key, records),
         "verification": {"problems": verification.problems, "notes": verification.notes},
     }
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
+    card["plan_gaps"] = gaps
     if hyp and scored_eval:
-        card["hypotheses"] = evaluate_baseline(rows, hyp, models)
+        card["hypotheses"] = evaluate_baseline(rows, hyp, models, gaps)
     # D16 S6: sigma_d measured from A3's own runs, for the margin check before any A4 run
     card["sigma_d"] = {}
     for model in models:
@@ -844,12 +941,22 @@ def build(
         )
         if problems:
             raise ReportError("; ".join(problems))
+        if gaps:
+            raise ReportError("a keep decision needs the full plan: " + "; ".join(gaps))
         card["keep"] = keep_decision(rows, hyp, models, keep_arm, ref_arm, keep_target)
         decision = "kept" if card["keep"]["kept"] else "not kept"
         if card["keep"]["kept"]:
             reference = f"{man['run_id']}:{keep_arm}"
-    elif scored_eval and not base_manifests and "A3" in run_arms and not current_reference(ledger):
+    elif (
+        scored_eval
+        and not gaps
+        and not base_manifests
+        and "A3" in run_arms
+        and not current_reference(ledger)
+    ):
         reference = f"{man['run_id']}:A3"  # the baseline's A3 is the first reference row
+    if gaps:
+        decision = "partial plan: no decision"
 
     (store.dir / "scorecard.json").write_text(to_json(card))
     (store.dir / "scorecard.md").write_text(to_markdown(card))

@@ -213,9 +213,9 @@ def make_runner(tmp_path: Path, ds, stack=None, run_id="r1") -> Runner:
         cfg=cfg,
         prices=load_prices(),
         stack=stack or FakeStack(ds),
-        models={"opus": EvidenceModel(ds)},
-        model_ids={"opus": "claude-opus-5-5"},
-        windows={"opus": 1_000_000},
+        models={"opus": EvidenceModel(ds), "gemma": EvidenceModel(ds)},
+        model_ids={"opus": "claude-opus-5-5", "gemma": "gemma4:31b"},
+        windows={"opus": 1_000_000, "gemma": 131072},
         store=RunStore(run_id, tmp_path / "results"),
         tokens=None,
         resolve_prereg=lambda started: Prereg(
@@ -235,7 +235,7 @@ def ds(tmp_path: Path):
     return dataset.load(build(tmp_path / "c"))
 
 
-OPTS = dict(arms=["A0", "A1", "A2", "A2b", "A3"], models=["opus"], runs=3, confirmed=True)
+OPTS = dict(arms=["A0", "A1", "A2", "A2b", "A3"], models=["gemma", "opus"], runs=3, confirmed=True)
 
 
 async def test_full_run_and_report(tmp_path: Path, ds) -> None:
@@ -245,8 +245,8 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     assert man["run_type"] == "scored" and man["pack_state"] == "all"
     assert man["model_settings"]["opus"]["provider"] == "fake"
     n = await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
-    # A0: 6 questions; others: 6 entitled + 4 reader = 10 identities x 3 runs
-    assert n == 3 * (6 + 4 * 10)
+    # per model: A0 6 questions; others 6 entitled + 4 reader = 10 identities; 3 runs
+    assert n == 2 * 3 * (6 + 4 * 10)
     ledger = tmp_path / "LEDGER.md"
     card = report.build(runner.store, ledger=ledger, resamples=200)
     opus = card["arms"]["opus"]

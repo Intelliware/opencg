@@ -1,0 +1,131 @@
+"""Decisions are locked to the full pre-registered plan, and the 5% rule withholds them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from opencg_bench import report
+from opencg_bench.hypotheses import _h4, _h5
+from opencg_bench.report import Row
+from opencg_bench.runner import Options, plan, start
+from test_end_to_end import ACCOUNTS, OPTS, SEED, hypotheses_file, inputs, make_runner
+
+
+@pytest.fixture
+def ds(tmp_path: Path):
+    from minicorpus import build
+    from opencg_bench import dataset
+
+    return dataset.load(build(tmp_path / "c"))
+
+
+async def test_a_stopped_sweep_counts_unstarted_conversations_as_missing(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(**OPTS, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    keys = plan(ds, ACCOUNTS, opts, SEED)
+    await runner.execute(keys[: len(keys) // 2], False)  # stopped half-way
+    ledger = tmp_path / "LEDGER.md"
+    card = report.build(runner.store, ledger=ledger, resamples=50)
+    reasons = card["arms"]["opus"]["A3"]["missing"]["entitled_accuracy"]["reasons"]
+    gemma_a3 = card["arms"]["gemma"]["A3"]["missing"]["entitled_accuracy"]
+    assert reasons.get("not_run") or gemma_a3["reasons"].get("not_run")
+    assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
+    assert report.current_reference(ledger) is None  # never the reference row
+
+
+async def test_a_limited_run_is_partial_never_publishable_and_decides_nothing(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(**OPTS, slice="all", limit=1)
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert man["publishable"] is False
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    ledger = tmp_path / "LEDGER.md"
+    card = report.build(runner.store, ledger=ledger, resamples=50)
+    assert "LIMIT=1" in card["plan_gaps"]
+    assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
+    assert any("nothing is confirmed" in n for n in card["hypotheses"]["notes"])
+    (row,) = report.ledger_rows(ledger)  # the look is still logged (D11)
+    assert row["decision"] == "partial plan: no decision" and row["reference"] == "-"
+
+
+def _row(q, set_="entitled", kind="lookup", right=True, run=1, arm="A3", model="opus"):
+    return Row(
+        q,
+        kind,
+        set_,
+        "eval",
+        arm,
+        model,
+        run,
+        "id",
+        "correct" if right else "missing",
+        right,
+        None,
+        0,
+        0,
+        False,
+        None,
+        False,
+        100,
+        0,
+        0.0,
+        0.0,
+        0.0,
+        None if right is not None else "rate_limit",
+        False,
+    )
+
+
+def test_eight_percent_attrition_on_calculations_withholds_only_calculations() -> None:
+    rows = [_row(f"l{i}") for i in range(300)]
+    calc = [_row(f"c{i}", kind="calculation") for i in range(25)]
+    for r in calc[:2]:  # 2 of 25 = 8% missing; the whole entitled set is 2 of 325 = 0.6%
+        r.right, r.outcome, r.missing_reason = None, "missing", "rate_limit"
+    agg = report.aggregate(rows + calc, "eval", resamples=50, limit=0.05)
+    ent = agg["opus"]["A3"]["entitled"]
+    assert ent["accuracy"]["rate"] is not None
+    assert ent["calculation_accuracy"]["withheld"] is True
+    assert ent["calculation_accuracy"]["missing_share"] == pytest.approx(0.08)
+    md_line = report._pct(ent["calculation_accuracy"])
+    assert md_line.startswith("withheld: 8.0% missing")
+
+
+def test_h4_and_h5_respect_the_missing_rule() -> None:
+    unans = [_row(f"u{i}", set_="unanswerable") for i in range(20)]
+    unans[0].right = None
+    unans[1].right = None  # 10% missing
+    h4 = _h4(unans, "opus", {"arm": "A3", "threshold": 0.9}, 0.05)
+    assert h4["evaluated"] is False and h4["met"] is False and h4["withheld"] is True
+    a3 = [_row(f"q{i}") for i in range(20)]
+    a1 = [_row(f"q{i}", arm="A1") for i in range(20)]
+    for r in a1[:3]:
+        r.right = None
+    h5 = _h5(a3 + a1, "opus", {"arms": ["A3", "A1"], "threshold": 0.25}, 0.05)
+    assert h5["evaluated"] is False and h5["withheld"] is True
+
+
+def test_manski_bound_is_rendered_beside_the_complete_case() -> None:
+    rows = [_row(f"q{i}") for i in range(10)] + [_row(f"q{i}", arm="A2") for i in range(10)]
+    rows[-1].right = None
+    comps = report.comparisons(rows, "eval", resamples=50)
+    entry = next(c for c in comps if c["reference"] == "A2" and c["metric"] == "entitled_accuracy")
+    assert "manski" in entry
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": False,
+            "scorer_version": "1",
+        },
+        "arms": {},
+        "comparisons": comps,
+        "sanity": [],
+    }
+    md = report.to_markdown(card)
+    assert "worst case for new (Manski)" in md
+    assert f"| {entry['manski']['worst_case_for_new']:.3f} |" in md
