@@ -76,6 +76,7 @@ def test_h1_met_but_not_confirmed() -> None:
 def test_h6_with_its_target() -> None:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
     hyp["confirmatory"]["H6"]["target_points"] = 25
+    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 60
     rows = []
     for model in ("opus", "gemma"):
         rows += arm_rows("A3", model, 0.95, set_="reader") + arm_rows(
@@ -150,3 +151,30 @@ def test_reference_row_age_and_model_ids() -> None:
         "model IDs differ"
         in reference_problems("2026-11-30T00:00:00+00:00", {"m1"}, {"m2"}, now)[0]
     )
+
+
+def _h6_rows():
+    rows = []
+    for model in ("opus", "gemma"):
+        rows += arm_rows("A3", model, 0.95, set_="reader") + arm_rows(
+            "A2", model, 0.1, set_="reader"
+        )
+    return rows
+
+
+def test_h6_needs_its_reader_sample_size() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    hyp["confirmatory"]["H6"]["target_points"] = 25  # reader_evaluation_n still unset
+    res = evaluate_baseline(_h6_rows(), hyp, ["gemma", "opus"])
+    h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert all(not t["confirmed"] and "reader_evaluation_n not set" in t["note"] for t in h6)
+
+
+def test_h6_with_a_different_reader_count_is_not_confirmed() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    hyp["confirmatory"]["H6"]["target_points"] = 25
+    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 59  # the run has 60
+    res = evaluate_baseline(_h6_rows(), hyp, ["gemma", "opus"])
+    h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert all(not t["confirmed"] and t["p"] == 1.0 for t in h6)
+    assert all("has 60 questions, pre-registered 59" in t["note"] for t in h6)
