@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import math
 import signal
 import sys
 import urllib.parse
@@ -145,7 +146,10 @@ def qdrant(args, ids: list[str]) -> int:
             if status != 200:
                 raise CallFailed(f"points lookup: HTTP {status} {payload[:200]!r}")
             try:
-                existing = [point["id"] for point in json.loads(payload)["result"]]
+                result = json.loads(payload)["result"]
+                if not isinstance(result, list):
+                    raise TypeError(f"result is {type(result).__name__}, not a list")
+                existing = [point["id"] for point in result]
             except (ValueError, KeyError, TypeError) as exc:
                 raise CallFailed(
                     f"points lookup: unexpected response {payload[:200]!r} ({exc!r})"
@@ -172,8 +176,8 @@ def positive_int(text: str) -> int:
 
 def positive_float(text: str) -> float:
     value = float(text)
-    if not value > 0:
-        raise argparse.ArgumentTypeError(f"must be greater than 0, got {text}")
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"must be a finite number greater than 0, got {text}")
     return value
 
 
