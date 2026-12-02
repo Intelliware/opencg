@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set the `split-keycloak-env` item in `ROADMAP.md` to `proposed`, with Owner `emphilip`
-- [x] 0.2 Widen the item's Scope to every Keycloak-only credential (design D1), and set `Depends on: add-identity-and-opa` (archive order)
+- [x] 0.2 Restate the item's Scope (design D1, D3): every Keycloak-only credential moves; Compose substitutes from the new file, Keycloak receives its secrets, Postgres receives only the database password, and no openCG service receives any of them. Set `Depends on: add-identity-and-opa` (archive order)
 - [ ] 0.3 Owner approves the proposal and answers design.md's open questions; set the item to `in-progress`
 
 ## 1. Env files
@@ -10,66 +10,97 @@
 - [ ] 1.2 Remove those lines from `.env.example`. In the bundled Keycloak section, point to `.env.keycloak.example` and keep `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`
 - [ ] 1.3 Add `.env.keycloak` to `.gitignore`. Check that `git check-ignore .env.keycloak` matches and that `.env.keycloak.example` is tracked
 
-## 2. Preflight script, compose and Makefile
+## 2. Preflight script, Postgres, compose and Makefile
 
-- [ ] 2.1 Add `scripts/keycloak-env.sh` (design D4, D5). It reads the moved names from the active assignments in `.env.keycloak.example`, and runs in order:
-  - the leftover check on `.env` (active `NAME=` / `export NAME=` assignments, empty values included; `#` lines ignored; names only);
-  - when told Keycloak is starting, the copy-or-stop step for a missing `.env.keycloak` (`dev`/`test` copy, otherwise stop);
-  - when told Keycloak is starting, the database step: `up -d --wait postgres`, then `015_keycloak_db.sh` through `exec -T -e OPENCG__KEYCLOAK__DB_PASSWORD`, with the value exported from `.env.keycloak` and never printed
-- [ ] 2.2 Tests in `scripts/tests/` for the script: the active-assignment matching (comments, `export`, whitespace, empty values), copy in `dev`/`test`, stop in `production`, name extraction from the example, and no value in any message. Run them with `make test-scripts`
-- [ ] 2.3 `infra/compose/docker-compose.yml`: update the comments on the `keycloak` and `postgres` blocks to say their secrets come from `.env.keycloak` by name. Keep the by-name entries; add no `env_file` for the new file (design D3)
-- [ ] 2.4 `Makefile`: `COMPOSE`, `COMPOSE_OBS` and `DEMO_COMPOSE` gain `$$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')`, evaluated by the recipe's shell, not `$(wildcard …)`
-- [ ] 2.5 `Makefile`: call the script first in `up`, `up-d`, `up-obs`, `e2e`, `e2e-ui` and `ci-stack`, saying Keycloak is starting when `BUNDLED_IDP` is set; in `demo-up` always. `db-apply SQL=015_keycloak_db.sh` runs the script's database step instead of the generic `exec`
-- [ ] 2.6 Check by hand:
+- [ ] 2.1 Add `scripts/keycloak-env.sh` (design D4, D5). It honours `OPENCG_ROOT`, writes everything to stderr, and reads the moved names from the active assignments in `.env.keycloak.example`. Its steps, in order:
+  1. stop cleanly if `.env` is missing, creating nothing;
+  2. the leftover check on `.env`: active `NAME=` / `export NAME=` assignments, empty values included, `#` lines ignored, names only;
+  3. when told Keycloak is starting, copy or stop for a missing `.env.keycloak`: copy in `dev`/`test`, stop otherwise;
+  4. when told Keycloak is starting, the database step:
+     - resolve the password shell first, then `.env.keycloak`, and stop naming it and the example if empty;
+     - announce on stderr if the running `postgres` lacks it (`docker inspect`, names only);
+     - `up -d --wait postgres` with both env files;
+     - `015_keycloak_db.sh` through `exec -T postgres bash -s`, with stdout sent to stderr
+- [ ] 2.2 `infra/postgres/init/015_keycloak_db.sh`: read the password with `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD` inside the SQL heredoc instead of `psql -v kc_password=…` (line 29), so it is on no command line. Check first-volume init and a re-run both work
+- [ ] 2.3 Tests in `scripts/tests/` for the script, run with `make test-scripts`:
+  - active-assignment matching (comments, `export`, whitespace, empty values);
+  - missing `.env`, with nothing created;
+  - `OPENCG_ROOT`;
+  - copy in `dev`/`test`, stop in `production`;
+  - empty password stop;
+  - name extraction from the example;
+  - no output on stdout and no value in any message
+- [ ] 2.4 `infra/compose/docker-compose.yml`: update the comments on the `keycloak` and `postgres` blocks to say their secrets come from `.env.keycloak` by name. Keep the by-name entries; add no `env_file` for the new file (design D3)
+- [ ] 2.5 `Makefile`: `COMPOSE`, `COMPOSE_OBS` and `DEMO_COMPOSE` gain `$$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')`, evaluated by the recipe's shell, not `$(wildcard …)`
+- [ ] 2.6 `Makefile`: call the script first, with the Keycloak-starting flag from the table in design D4:
+  - `up`, `up-d`, `up-obs`: when `BUNDLED_IDP` is set;
+  - `e2e`, `e2e-ui`: when `BUNDLED_IDP` is set or `$${OPENCG_TEST_AUTH_MODE:-oidc}` is not `none`;
+  - `ci-stack`: always;
+  - `demo-up`: always, after its dev check;
+  - `db-apply SQL=015_keycloak_db.sh`: runs the whole script (always starting) instead of the generic `exec`
+- [ ] 2.7 Check by hand:
   - `make up-d` in `none` mode with no `.env.keycloak` starts the stack;
   - `make up-d` with an external issuer and no file starts the stack;
   - the run that creates `.env.keycloak` passes it to compose in the same invocation
 
 ## 3. Service guards
 
-- [ ] 3.1 `packages/shared-py/src/opencg_shared/auth.py`: define the moved-name list next to `DEV_ONLY_PREFIX`, and a new constant naming the OPERATIONS migration section next to `MIGRATION_DOC`. In `startup_checks`, before the `dev-only-` check, raise outside `dev`/`test` when any of them is set, and otherwise `log.warning` once. Names only. The `dev-only-` message names both example files
+- [ ] 3.1 `packages/shared-py/src/opencg_shared/auth.py`:
+  - define the moved-name list next to `DEV_ONLY_PREFIX`;
+  - define a constant for the section `"Moving Keycloak secrets to .env.keycloak"` in `docs/OPERATIONS.md`, next to `MIGRATION_DOC`;
+  - in `startup_checks`, before the `dev-only-` check: raise when any moved variable is non-empty and the environment is not `dev`/`test` (unset counts as `production`); otherwise `log.warning` once. Names only;
+  - the `dev-only-` message names both example files
 - [ ] 3.2 `services/mcp-server/src/config.ts`: the same list, constant and refusal in `loadConfig`, before the `dev-only-` check, whose message names both example files. Export a pure helper that returns the warning text. `services/mcp-server/src/index.ts` logs it once through `log()` (stderr, never stdout)
-- [ ] 3.3 `services/admin-ui/src/lib/auth/config.ts`: the same list, constant and refusal in `startupProblems`, ordered before the `dev-only-` problem, whose message names both example files. Export the same pure warning helper. `services/admin-ui/src/instrumentation-node.ts` logs it once with `console.warn`
+- [ ] 3.3 `services/admin-ui/src/lib/auth/config.ts`:
+  - the same list, constant and problem in `startupProblems`;
+  - exclude the moved names from the `dev-only-` filter (lines 91-99), which still reports the others and names both example files;
+  - export the same pure warning helper, which `services/admin-ui/src/instrumentation-node.ts` logs once with `console.warn`
 - [ ] 3.4 Unit tests in each:
   - `packages/shared-py/tests/test_auth.py`, `services/mcp-server/src/auth.test.ts` (or a `config.test.ts`), `services/admin-ui/src/lib/auth/config.test.ts`;
   - the production refusal names the variable and the migration section, and omits the value;
-  - a variable that is both moved and `dev-only-` gets the migration message, not the `dev-only-` one;
+  - unset `OPENCG__ENVIRONMENT` refuses; an empty value does not;
+  - a moved variable holding `dev-only-…` gets only the migration message. The admin UI test asserts no `dev-only-` problem names it, while `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=dev-only-…` still gets one;
   - the dev warning;
   - the list equals the names in `.env.keycloak.example`
 - [ ] 3.5 `infra/keycloak/entrypoint.sh`:
-  - split the `require` call at line 41, or pass the file name to `require`, so `KC_DB_PASSWORD` and `KC_BOOTSTRAP_ADMIN_PASSWORD` (and the dev/test smoke and dev-user names) point to `.env.keycloak.example`, and `OPENCG__ADMIN_UI__*` to `.env.example`;
+  - change the `require` message (line 32), or pass a file name to `require`, so the names checked at lines 41 and 49-50 point to the right example file: `KC_DB_PASSWORD`, `KC_BOOTSTRAP_ADMIN_PASSWORD` and the smoke and dev-user names to `.env.keycloak.example`, `OPENCG__ADMIN_UI__*` to `.env.example`;
   - the `dev-only-` message at line 65 names both example files. Its logic is unchanged
 
 ## 4. Test, demo and CI tooling
 
 - [ ] 4.1 `tests/smoke/lib.sh`:
   - `cfg` reads the shell, then `.env.keycloak`, then `.env`;
-  - run the preflight script only on commands that start or recreate services (`run.sh`, `fixture.sh up`), not on `SMOKE_DRY_RUN=1`, `fixture.sh restore` or `fixture.sh paths`. It says Keycloak is starting when `OPENCG_TEST_AUTH_MODE` is not `none`;
-  - append `--env-file "$ROOT/.env.keycloak"` to the compose array after the preflight, and only if the file exists;
+  - when sourced, append `--env-file "$ROOT/.env.keycloak"` to `COMPOSE` if the file exists, and run no preflight;
+  - add `smoke_preflight`, which runs the script (Keycloak starting when `OPENCG_TEST_AUTH_MODE` is not `none`) and appends the flag if the file has just been created;
   - the message at line 95 names `.env.keycloak`
-- [ ] 4.2 `tests/smoke/run.sh`: in `oidc` mode, read each container's variable names with `docker inspect` (names only) and check them against the names in `.env.keycloak.example` (design D7):
+- [ ] 4.2 `tests/smoke/run.sh`: call `smoke_preflight` after the `SMOKE_DRY_RUN=1` exit and before any compose `up`. In `oidc` mode, read each container's variable names with `docker inspect` (names only) and check them against `.env.keycloak.example` (design D7):
   - `pipeline`, `ingestion`, `mcp-server` and `admin-ui` hold none;
-  - `postgres` holds `OPENCG__KEYCLOAK__DB_PASSWORD` and no other
-- [ ] 4.3 `tests/smoke/fixture.sh`: the `restore` compose commands (lines 37-41) add `--env-file "$ROOT/.env.keycloak"` only when the file exists
-- [ ] 4.4 `services/admin-ui/e2e/env.ts`: `setting` reads `.env.keycloak` when called, not at import. It reads the shell, then `.env.keycloak`, then `.env`. Messages name `.env.keycloak` in `e2e/idp.ts:25` and `e2e/global-setup.ts:36`
+  - `admin-ui` holds `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`;
+  - `postgres` holds `OPENCG__KEYCLOAK__DB_PASSWORD` and no other moved name
+- [ ] 4.3 `tests/smoke/fixture.sh`: only the `up` branch calls `smoke_preflight`. The `restore` commands (lines 37-41) add `--env-file "$ROOT/.env.keycloak"` only when the file exists. `sql`, `create`, `ingest`, `remove` and `paths` run no preflight and get the flag from `lib.sh`
+- [ ] 4.4 `services/admin-ui/e2e/env.ts`: `setting` reads `.env.keycloak` when called, not at import, in the order shell, `.env.keycloak`, `.env`. Messages and comments name `.env.keycloak` in `e2e/env.ts:57`, `e2e/idp.ts:25` and `e2e/global-setup.ts:36`
 - [ ] 4.5 `demo/scripts/common.sh`:
   - `cfg` reads the shell, then `.env.keycloak`, then `.env`;
-  - run the preflight script (Keycloak always starting) before building the compose array;
-  - add the file to the array when it exists.
+  - when sourced, append the flag to `COMPOSE` if the file exists, and run no preflight;
+  - add `demo_preflight` (Keycloak always starting), which appends the flag if the file has just been created.
 
-  `demo/scripts/seed.sh`: the messages at lines 111 and 322 name `.env.keycloak`
-- [ ] 4.6 `.github/workflows/ci.yml`: do **not** create `.env.keycloak`. The `stack` and `observability` jobs keep copying only `.env.example`, so their `none`-mode start followed by `oidc` smoke exercises the fresh-clone path. `COMPOSE_TEST`, `COMPOSE_OBS_TEST` and the other inline compose commands add `--env-file .env.keycloak` only when the file exists. The log-collection steps run after smoke, when it does
+  `demo/scripts/smoke.sh` calls `demo_preflight` after `require_dev` and before its compose `up` (line 14). `client-token.sh`, `seed.sh`, `reset.sh` and `corpus-smoke.sh` don't call it. In `demo/scripts/seed.sh`, the messages at lines 111 and 322 name `.env.keycloak`
+- [ ] 4.6 `.github/workflows/ci.yml`:
+  - do **not** create `.env.keycloak`. The `stack` and `observability` jobs keep copying only `.env.example`, so their `none`-mode start followed by `oidc` smoke exercises the fresh-clone path;
+  - `COMPOSE_TEST`, `COMPOSE_OBS` and `COMPOSE_OBS_TEST` stay fixed strings;
+  - every step that runs them, and the extra `docker compose … up` at line 209, builds `extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)` and appends `"${extra[@]}"`. That includes `$COMPOSE_OBS up` (line 381) and the `if: failure()` log steps (lines 251-257 and 385-391)
 - [ ] 4.7 Find any remaining compose commands with `grep -rn -- '--env-file'` and apply the same rule: add the file only when it exists
 
 ## 5. Docs and agent guides
 
 - [ ] 5.1 `docs/OPERATIONS.md`, "Using the bundled Keycloak":
   - secrets come from `.env.keycloak`, except the admin UI client secret;
-  - show the two-file `docker compose` command;
+  - show the two-file `docker compose` command, and say that a `dev`/`test` start without the preflight still loads any leftover lines from `.env`;
   - restate the `dev-only-` refusal per process;
-  - a production bundled Keycloak must delete or replace the unused smoke and dev-user lines in `.env.keycloak`
-- [ ] 5.2 `docs/OPERATIONS.md`, "Configuration": `.env` goes into every openCG service and `.env.keycloak` into none of them. Name the minimum Compose version (v2.17) for several `--env-file` flags
-- [ ] 5.3 `docs/OPERATIONS.md`: a short section on moving Keycloak secrets out of `.env`, with the numbered steps from design.md's migration plan. It covers both paths: delete the nine lines in `none` mode or with your own IdP, and move them with the bundled Keycloak. The preflight and service messages link to it. Add troubleshooting rows for the leftover-lines and missing-file messages
+  - a production bundled Keycloak must delete or replace the unused smoke and dev-user lines in `.env.keycloak`;
+  - replace line 78 ("On an existing one, run `make db-apply SQL=015_keycloak_db.sh` once"): the stack now prepares Keycloak's database whenever it starts Keycloak, recreating Postgres once if needed
+- [ ] 5.2 `docs/OPERATIONS.md`, "Configuration": `.env` goes into every openCG service and `.env.keycloak` into none of them. Name the minimum Compose version (v2.17) for several `--env-file` flags. Line 46: `make smoke` and `make e2e` read host ports from `.env` and credentials from `.env.keycloak`
+- [ ] 5.3 `docs/OPERATIONS.md`: add a section with the exact heading **"Moving Keycloak secrets to .env.keycloak"**, matching the constants in 3.1-3.3. It holds the numbered steps from design.md's migration plan, covering both paths: delete the nine lines in `none` mode or with your own IdP, or move them with the bundled Keycloak. Add troubleshooting rows for the leftover-lines, missing-file and empty-password messages. In "Migrating from the stopgaps" (line 143), drop `SQL=015_keycloak_db.sh` or say it is now automatic
 - [ ] 5.4 `docs/OPERATIONS.md:456`: replace the raw compose command for `060_audit_cost.sql` with `make db-apply SQL=060_audit_cost.sql`
 - [ ] 5.5 `docs/DEMO.md`: the persona password (line 37) and troubleshooting rows point to `.env.keycloak`
 - [ ] 5.6 `SECURITY.md`: the bundled Keycloak and default-credentials rows name `.env.keycloak.example`
@@ -80,15 +111,17 @@
 ## 6. Verify
 
 - [ ] 6.1 `make test`, `make test-scripts` and `make lint`
-- [ ] 6.2 Fresh clone, `cp .env.example .env` only, `make up-d` (`none` mode, no `.env.keycloak`), then `make smoke`, `make e2e` and `make demo-smoke`: all pass in `oidc` mode, including the container checks from 4.2
-- [ ] 6.3 `OPENCG_TEST_AUTH_MODE=none make e2e` with no `.env.keycloak`: passes and its restore succeeds
-- [ ] 6.4 An existing checkout whose `.env` came from the old `.env.example`:
+- [ ] 6.2 Fresh clone, `cp .env.example .env` only, `make up-d` (`none` mode, no `.env.keycloak`), then `make smoke`, `make e2e`, `make demo-up` and `make demo-smoke`: all pass in `oidc` mode, including the container checks from 4.2
+- [ ] 6.3 `make demo-corpus-smoke` on a seeded corpus: `client-token.sh` still prints only the token
+- [ ] 6.4 `OPENCG_TEST_AUTH_MODE=none make e2e` with no `.env.keycloak`: passes, and its restore succeeds
+- [ ] 6.5 An existing checkout whose `.env` came from the old `.env.example`:
   - `make up-d` stops and lists the nine lines;
   - after deleting them (`none` mode) it starts;
   - after moving them (bundled Keycloak) Keycloak returns with its realm and data
-- [ ] 6.5 `OPENCG__ENVIRONMENT=production` with a moved variable injected into the pipeline: the pipeline refuses to start with the migration message, naming the variable only
-- [ ] 6.6 `make secrets-scan` and the pre-push secret grep in AGENTS.md
-- [ ] 6.7 `openspec validate split-keycloak-env --strict`, `make check-roadmap`
+- [ ] 6.6 `OPENCG__ENVIRONMENT=production` with a moved variable injected into the pipeline: the pipeline refuses to start with the migration message, naming the variable only
+- [ ] 6.7 The one-time Postgres recreation on a running `none`-mode stack: the pipeline and ingestion recover without a restart of their own. If they don't, the preflight also restarts them (design Risks)
+- [ ] 6.8 `make secrets-scan` and the pre-push secret grep in AGENTS.md
+- [ ] 6.9 `openspec validate split-keycloak-env --strict`, `make check-roadmap`
 
 ## 7. Finish
 

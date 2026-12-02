@@ -230,7 +230,7 @@ Each item has:
 
 **Problem:** Keycloak's admin and database secrets sit in the shared `.env` that every service loads.
 
-**Scope:** move them into their own env file that only the Keycloak service reads, along with the other Keycloak-only credentials no openCG service uses: the smoke service-account secrets and the dev and demo user passwords. Update `.env.example`, OPERATIONS and the dev-only guards.
+**Scope:** move them into their own env file, along with the other Keycloak-only credentials no openCG service uses: the smoke service-account secrets and the dev and demo user passwords. Compose substitutes from the new file; Keycloak receives its secrets, Postgres receives only the Keycloak database password, and no openCG service receives any of them. Update `.env.example`, OPERATIONS and the dev-only guards.
 
 ### isolate-service-env
 

@@ -2,7 +2,7 @@
 
 ### Requirement: Keycloak secrets in their own env file
 
-The Keycloak admin and database passwords, the smoke service-account secrets, and the dev and demo user passwords SHALL be read from a gitignored `.env.keycloak` at the repository root, not from `.env`. The pipeline, ingestion, MCP server and admin UI containers MUST NOT receive any of them. Postgres MUST receive only the Keycloak database password. The admin UI client secret SHALL stay in `.env`, and Keycloak SHALL receive it by name.
+The Keycloak admin and database passwords, the smoke service-account secrets, and the dev and demo user passwords SHALL be read from a gitignored `.env.keycloak` at the repository root, not from `.env`. The pipeline, ingestion, MCP server and admin UI containers MUST NOT receive any of them. Of the variables in `.env.keycloak`, Postgres MUST receive only the Keycloak database password. The admin UI client secret SHALL stay in `.env`, and Keycloak SHALL receive it by name.
 
 #### Scenario: openCG services carry no Keycloak secrets
 
@@ -18,8 +18,10 @@ The Keycloak admin and database passwords, the smoke service-account secrets, an
 
 #### Scenario: Shared admin UI client secret
 
-- **WHEN** `.env` sets `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` and the stack starts with the bundled Keycloak
-- **THEN** the admin UI signs a user in through the `opencg-admin-ui` client
+- **WHEN** the stack starts with the bundled Keycloak from `.env.example` and `.env.keycloak.example` copies
+- **THEN** `.env` has an active `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` assignment and `.env.keycloak` has none
+- **AND** the `admin-ui` container's environment contains `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`
+- **AND** a user signs in to the admin UI through the `opencg-admin-ui` client
 
 ### Requirement: Keycloak env file needed only for the bundled Keycloak
 
@@ -42,7 +44,7 @@ Starting the stack without the bundled Keycloak, in `none` mode or with an exter
 
 ### Requirement: Missing Keycloak env file when the bundled Keycloak starts
 
-When a command is about to start the bundled Keycloak and `.env.keycloak` is missing, the tooling SHALL copy `.env.keycloak.example` to `.env.keycloak` and say so if `OPENCG__ENVIRONMENT` is `dev` or `test`. Otherwise it MUST exit non-zero before starting any container, naming `.env.keycloak.example`. This SHALL hold for `make up*`, `make smoke*`, `make e2e*`, `make ci-stack` and every demo command.
+When a command is about to start the bundled Keycloak and `.env.keycloak` is missing, the tooling SHALL copy `.env.keycloak.example` to `.env.keycloak` and say so if `OPENCG__ENVIRONMENT` is `dev` or `test`. Otherwise it MUST exit non-zero before starting any container, naming `.env.keycloak.example`. This SHALL hold for `make up*`, `make smoke*`, `make e2e*`, `make ci-stack`, `make demo-up` and `make demo-smoke`. Demo commands MUST still refuse to run outside `dev` before this step.
 
 #### Scenario: Dev stack creates the file from the example
 
@@ -54,6 +56,17 @@ When a command is about to start the bundled Keycloak and `.env.keycloak` is mis
 - **WHEN** `.env` is in `none` mode with `OPENCG__ENVIRONMENT=dev`, there is no `.env.keycloak`, and an operator runs `make demo-up`
 - **THEN** `.env.keycloak` is created from the example and the demo stack starts with Keycloak
 
+#### Scenario: E2E from open mode outside dev and test
+
+- **WHEN** `.env` is in `none` mode with `OPENCG__ENVIRONMENT=production`, there is no `.env.keycloak`, and an operator runs `make e2e`
+- **THEN** the command exits non-zero naming `.env.keycloak.example` before starting any container
+
+#### Scenario: Demo outside dev touches nothing
+
+- **WHEN** `OPENCG__ENVIRONMENT=test`, there is no `.env.keycloak`, and an operator runs `make demo-up` or `./demo/scripts/smoke.sh`
+- **THEN** it exits non-zero with the dev-only demo message
+- **AND** no `.env.keycloak` is created and no container is started or changed
+
 #### Scenario: Missing file outside dev and test stops the stack
 
 - **WHEN** an operator runs `make up-d` with `OPENCG__ENVIRONMENT=production`, the bundled issuer and no `.env.keycloak`
@@ -62,17 +75,28 @@ When a command is about to start the bundled Keycloak and `.env.keycloak` is mis
 
 ### Requirement: Keycloak database prepared before Keycloak starts
 
-Before the tooling starts the bundled Keycloak, it SHALL make sure Keycloak's database and role exist with the password from `.env.keycloak`, even when the Postgres volume was created without that password. It MUST pass the password to Postgres without putting it on a command line or printing it.
+Before the tooling starts the bundled Keycloak, it SHALL give the Postgres container the Keycloak database password (shell first, then `.env.keycloak`) and make sure Keycloak's database and role exist with it, even when the Postgres volume or container was created without it. An empty password MUST stop the command. The password MUST NOT appear on any command line or in any output.
 
 #### Scenario: Fresh clone from open mode to OIDC smoke
 
 - **WHEN** a fresh clone runs `cp .env.example .env`, `make up-d` in `none` mode, then `make smoke` in `oidc` mode
 - **THEN** the `keycloak` database and role exist before Keycloak starts, Keycloak becomes healthy, and smoke passes
+- **AND** the `postgres` container's environment contains `OPENCG__KEYCLOAK__DB_PASSWORD`, and its data volume is the same one
+
+#### Scenario: Empty database password stops the command
+
+- **WHEN** `.env.keycloak` has `OPENCG__KEYCLOAK__DB_PASSWORD=` and the shell does not set it, and an operator runs `make up-d` with the bundled issuer
+- **THEN** it exits non-zero naming `OPENCG__KEYCLOAK__DB_PASSWORD` and `.env.keycloak.example` before starting Keycloak
+
+#### Scenario: Preflight output never reaches stdout
+
+- **WHEN** `demo/scripts/smoke.sh` or `tests/smoke/fixture.sh up` runs the preflight and it copies the example or sets up the database
+- **THEN** every line it and the database script print goes to stderr
 
 #### Scenario: Applying the Keycloak database script by hand
 
 - **WHEN** an operator runs `make db-apply SQL=015_keycloak_db.sh` on a Postgres container created before `.env.keycloak` existed
-- **THEN** the script creates the role and database with the password from `.env.keycloak` instead of skipping them
+- **THEN** it runs the same checks as any command that starts Keycloak, gives Postgres the password, and creates the role and database instead of skipping them
 
 ### Requirement: Keycloak secrets left in the shared env file are refused by the tooling
 
@@ -96,13 +120,29 @@ Every command that starts the stack SHALL exit non-zero, in every environment an
 
 ### Requirement: Keycloak secrets in a service's environment are refused outside dev and test
 
-Every openCG service SHALL exit non-zero at startup when a variable named in `.env.keycloak.example` is set in its environment and `OPENCG__ENVIRONMENT` is not `dev` or `test`, and SHALL log one warning in `dev` and `test`. This check MUST run before the `dev-only-` check. Messages MUST name each variable, MUST NOT print its value, and MUST point to the migration section of `docs/OPERATIONS.md`.
+Every openCG service SHALL exit non-zero at startup when a variable named in `.env.keycloak.example` is set to a non-empty value in its environment and `OPENCG__ENVIRONMENT` is not `dev` or `test` (unset counts as `production`), and SHALL log one warning in `dev` and `test`. Such a variable MUST be reported only with this message, never also as a `dev-only-` value. Messages MUST name each variable, MUST NOT print its value, and MUST point to the migration section.
 
 #### Scenario: Service refuses a leftover secret in production
 
 - **WHEN** the pipeline starts with `OPENCG__ENVIRONMENT=production` and `OPENCG__KEYCLOAK__DB_PASSWORD=dev-only-keycloak-db` in its environment
 - **THEN** it exits non-zero naming `OPENCG__KEYCLOAK__DB_PASSWORD` and pointing to the migration section, without its value
 - **AND** the message is not the `dev-only-` message
+
+#### Scenario: Admin UI reports a moved dev-only value once
+
+- **WHEN** the admin UI starts with `OPENCG__ENVIRONMENT=production`, `OPENCG__KEYCLOAK__DB_PASSWORD=dev-only-keycloak-db` and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=dev-only-admin-ui-secret`
+- **THEN** it exits non-zero with the migration message naming `OPENCG__KEYCLOAK__DB_PASSWORD`
+- **AND** a `dev-only-` message naming `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only
+
+#### Scenario: Unset environment counts as production
+
+- **WHEN** the pipeline starts without `OPENCG__ENVIRONMENT` and with `OPENCG__SMOKE__CLIENT_SECRET` set
+- **THEN** it exits non-zero naming `OPENCG__SMOKE__CLIENT_SECRET`
+
+#### Scenario: Empty value is not a leftover
+
+- **WHEN** the pipeline starts with `OPENCG__ENVIRONMENT=production` and `OPENCG__KEYCLOAK__ADMIN_PASSWORD` set to an empty value
+- **THEN** this check does not stop it
 
 #### Scenario: Service warns in dev
 
@@ -117,7 +157,7 @@ Every openCG service SHALL exit non-zero at startup when a variable named in `.e
 
 ### Requirement: Smoke checks which containers hold Keycloak secrets
 
-In `oidc` mode, smoke SHALL fail when the `pipeline`, `ingestion`, `mcp-server` or `admin-ui` container has a variable named in `.env.keycloak.example`, or when the `postgres` container lacks `OPENCG__KEYCLOAK__DB_PASSWORD` or has any other such variable. It MUST read variable names only and MUST NOT print values.
+In `oidc` mode, smoke SHALL fail when the `pipeline`, `ingestion`, `mcp-server` or `admin-ui` container has a variable named in `.env.keycloak.example`, when `admin-ui` lacks `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`, or when `postgres` lacks `OPENCG__KEYCLOAK__DB_PASSWORD` or has another such variable. It MUST read names only and MUST NOT print values.
 
 #### Scenario: Smoke passes on a correct split
 
