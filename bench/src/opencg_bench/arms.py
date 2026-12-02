@@ -101,13 +101,17 @@ def build_a1_context(
     reserve: int,
     chars_per_token: float = 3.5,
     read: Callable[[Doc], str] = lambda d: d.path.read_text(encoding="utf-8"),
+    include_packs: bool = True,
 ) -> A1Context:
     """The documents for A1, interleaved round-robin across (division, classification)
-    groups in a fixed order, added while they fit (skip and continue), D3."""
+    groups in a fixed order, added while they fit (skip and continue), D3.
+
+    `include_packs` follows the live pack state: on a corpus-only stack the packs aren't
+    in the index, so A1 mustn't see them either (one document universe, D2)."""
     divisions = question_divisions(ds, q)
     candidates = [
         d
-        for d in list(ds.docs.values()) + ds.pack_docs
+        for d in list(ds.docs.values()) + (ds.pack_docs if include_packs else [])
         if d.division in divisions and readable(d, identity_division)
     ]
     groups: dict[tuple[str, int], list[Doc]] = {}

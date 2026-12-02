@@ -253,3 +253,27 @@ async def test_mcp_stub_errors_pass_through() -> None:
 
 def test_a4_is_a3_against_a_later_stack() -> None:
     assert arms.base_arm("A4-rerank") == "A3" and arms.base_arm("A2b") == "A2b"
+
+
+def test_a1_leaves_packs_out_on_a_corpus_only_stack(ds) -> None:
+    with_packs = arms.build_a1_context(ds, q(ds, "q-lookup"), "retail", 1_000_000, 0)
+    corpus_only = arms.build_a1_context(
+        ds, q(ds, "q-lookup"), "retail", 1_000_000, 0, include_packs=False
+    )
+    assert any(i.startswith("pack:") for i in with_packs.included)
+    assert not any(i.startswith("pack:") for i in corpus_only.included)
+
+
+async def test_runner_follows_the_live_pack_state(tmp_path: Path) -> None:
+    from opencg_bench.runner import Options, plan, start
+    from test_end_to_end import ACCOUNTS, SEED, FakeStack, hypotheses_file, inputs, make_runner
+
+    ds = dataset.load(build(tmp_path / "c"))
+    stack = FakeStack(ds, live=dataset.expected_universe(ds, include_packs=False))
+    runner = make_runner(tmp_path, ds, stack)
+    opts = Options(arms=["A1"], models=["opus"], runs=1, confirmed=True, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    assert man["pack_state"] == "none" and runner.pack_state == "none"
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    for rec in runner.store.records():
+        assert not any(i.startswith("pack:") for i in rec["a1"]["included"])

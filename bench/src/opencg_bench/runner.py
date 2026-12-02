@@ -160,6 +160,8 @@ class Runner:
     # Called after the cost gate and before the preflight: model setup (metadata calls)
     # and the one-time secret reads, which shouldn't happen for a run the gate stops.
     prepare: Callable[[], Awaitable[None]] | None = None
+    # The live pack state from the preflight ("all" or "none"); A1 follows it (D2).
+    pack_state: str = "all"
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
@@ -192,6 +194,7 @@ class Runner:
                     division,
                     self.windows[key.model],
                     int(self.cfg.get("a1_reserve_tokens", 16000)),
+                    include_packs=self.pack_state != "none",
                 )
                 system = [SHARED_INSTRUCTION, ctx.text]
                 a1_record = ctx.record()
@@ -389,7 +392,9 @@ async def start(
         except ToolNameCollision as exc:
             raise RunError(f"the MCP server's tool names can't be mapped: {exc}") from exc
     if previous is not None:
+        runner.pack_state = pf.pack_state
         return _resume(runner, previous, pf, digest, input_files, started)
+    runner.pack_state = pf.pack_state
     runner.store.create()
     inputs = runner.store.copy_inputs(input_files)
     from opencg_bench.manifest import head_sha
