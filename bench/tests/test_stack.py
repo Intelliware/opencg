@@ -1,0 +1,135 @@
+"""The live stack readers, against faked HTTP (respx) and a faked database and MCP session."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import respx
+from opencg_bench import stack
+from opencg_bench.stack import Catalogue, McpSession, OllamaEmbed
+
+
+@respx.mock
+async def test_ollama_embed_and_its_legacy_fallback() -> None:
+    respx.post("http://o.test/api/embed").respond(
+        200, json={"embeddings": [[0.1, 0.2]], "prompt_eval_count": 7}
+    )
+    async with httpx.AsyncClient() as http:
+        vec, tokens = await OllamaEmbed(http, "http://o.test", "nomic-embed-text")("q")
+    assert vec == [0.1, 0.2] and tokens == 7
+    sent = json.loads(respx.calls[0].request.content)
+    assert sent == {"model": "nomic-embed-text", "input": "q"}
+
+
+@respx.mock
+async def test_ollama_embed_falls_back_to_the_legacy_route() -> None:
+    respx.post("http://o.test/api/embed").respond(404)
+    respx.post("http://o.test/api/embeddings").respond(200, json={"embedding": [0.3]})
+    async with httpx.AsyncClient() as http:
+        vec, tokens = await OllamaEmbed(http, "http://o.test", "nomic-embed-text")("q")
+    assert vec == [0.3] and tokens == 0
+
+
+@respx.mock
+async def test_embedding_digest_from_tags() -> None:
+    respx.get("http://o.test/api/tags").respond(
+        200,
+        json={
+            "models": [
+                {"name": "other:latest", "digest": "x"},
+                {"name": "nomic-embed-text:latest", "digest": "sha256:emb"},
+            ]
+        },
+    )
+    async with httpx.AsyncClient() as http:
+        assert await OllamaEmbed(http, "http://o.test", "nomic-embed-text").digest() == "sha256:emb"
+
+
+class Recording(Catalogue):
+    def __init__(self, rows):
+        super().__init__("postgresql://unused")
+        self.rows, self.sql = rows, []
+
+    async def _fetch(self, sql, params):
+        self.sql.append((sql, params))
+        return self.rows
+
+
+async def test_catalogue_queries_are_read_only_and_tenant_scoped() -> None:
+    cat = Recording([("e1",)])
+    assert await cat.live([]) == set()  # no query for nothing
+    assert await cat.live(["e1", "e2"]) == {"e1"}
+    sql, params = cat.sql[-1]
+    assert "tombstoned_at IS NULL" in sql and params == ("default", ["e1", "e2"])
+    cat.rows = [("git://opencg-corpus-x/a.md", "internal", "h")]
+    assert await cat.universe() == {("git://opencg-corpus-x/a.md", "internal", "h")}
+    assert "parent_entity_id IS NULL" in cat.sql[-1][0]
+    cat.rows = [("git://c/a.md#chunk=0",), ("git://c/b.md#chunk=1",)]
+    assert await cat.candidate_uris("cid") == ["git://c/a.md#chunk=0", "git://c/b.md#chunk=1"]
+    sql = cat.sql[-1][0]
+    assert "unnest(a.candidate_ids) WITH ORDINALITY" in sql and cat.sql[-1][1] == ("cid",)
+    assert all(s.lstrip().upper().startswith("SELECT") for s, _ in cat.sql)
+
+
+class FakeSession:
+    def __init__(self, result):
+        self.result = result
+
+    async def list_tools(self):
+        class T:
+            name, description, inputSchema = "opencg/x", "d", {"type": "object"}
+
+        return SimpleNamespace(tools=[T()])
+
+    async def call_tool(self, name, args):
+        return self.result
+
+
+async def test_mcp_session_wrapper() -> None:
+    class Text:
+        text = '{"fragments": []}'
+
+    s = McpSession(FakeSession(SimpleNamespace(content=[Text()], isError=False)))
+    assert await s.list_tools() == [
+        {"name": "opencg/x", "description": "d", "inputSchema": {"type": "object"}}
+    ]
+    assert await s.call_tool("opencg/x", {}) == ('{"fragments": []}', False)
+
+
+@respx.mock
+async def test_access_control_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    respx.post("http://m.test/mcp").respond(
+        401, headers={"www-authenticate": 'Bearer resource_metadata="http://m.test/.well-known"'}
+    )
+    seen = []
+
+    @contextlib.asynccontextmanager
+    async def fake_session(url, headers):
+        seen.append(headers["Authorization"])
+
+        class S:
+            async def call_tool(self, name, args):
+                cls = "confidential:retail" if headers["Authorization"] == "Bearer e" else "public"
+                return json.dumps(
+                    {"fragments": [{"source_uri": "u", "classification": cls}]}
+                ), False
+
+        yield S()
+
+    monkeypatch.setattr(stack, "mcp_session", fake_session)
+    async with httpx.AsyncClient() as http:
+        probe = await stack.probe_access_control(
+            http,
+            "http://m.test/mcp",
+            {"Authorization": "Bearer e"},
+            {"Authorization": "Bearer r"},
+            "q",
+        )
+    assert probe.unauthenticated_status == 401 and "resource_metadata" in probe.www_authenticate
+    assert probe.entitled_classifications == ["confidential:retail"]
+    assert probe.reader_classifications == ["public"]
+    assert seen == ["Bearer e", "Bearer r"]
