@@ -134,49 +134,64 @@ def _unit_after(rest: str) -> tuple[str | None, int]:
     return None, 0
 
 
+def _parse(m: re.Match) -> Number | None:
+    """The number one token match states, or None for a number word with no unit."""
+    raw = m.group("num")
+    word = raw.lower() in WORDS
+    scale_word = (m.group("scale") or "").lower()
+    unit, _ = _unit_after(m.group("rest") or "")
+    pre = (m.group("pre") or "").upper()
+    if word and not (scale_word or unit):
+        return None  # "one" is a word unless a unit or scale word follows
+    if word:
+        mantissa, decimals, sig = float(WORDS[raw.lower()]), 0, len(str(WORDS[raw.lower()]))
+    else:
+        digits = raw.replace(",", "")
+        mantissa = float(digits)
+        decimals = len(digits.split(".")[1]) if "." in digits else 0
+        sig = len(digits.replace(".", "").lstrip("0")) or 1
+    scale = SCALES.get(scale_word, 1.0)
+    if pre in ("CAD", "C$"):
+        currency = "CAD"
+    elif pre in ("USD", "US$"):
+        currency = "USD"
+    elif pre == "$":
+        currency = "$"
+    else:
+        currency = None
+    if unit in ("CAD", "USD"):
+        currency, unit = unit, None
+    final_unit = currency or unit
+    # one minus, wherever it was written (never a double negative)
+    negative = bool(m.group("sign_pre") or m.group("sign"))
+    if negative and not word:
+        mantissa = -mantissa
+    value = mantissa * scale
+    is_year = (
+        final_unit is None
+        and not scale_word
+        and decimals == 0
+        and 1900 <= value <= 2100
+        and "," not in raw
+    )
+    return Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year)
+
+
 def numbers(text: str) -> list[Number]:
-    out: list[Number] = []
-    for m in _TOKEN.finditer(_strip_noise(text)):
-        raw = m.group("num")
-        word = raw.lower() in WORDS
-        scale_word = (m.group("scale") or "").lower()
-        unit, _ = _unit_after(m.group("rest") or "")
-        pre = (m.group("pre") or "").upper()
-        if word and not (scale_word or unit):
-            continue  # "one" is a word unless a unit or scale word follows
-        if word:
-            mantissa, decimals, sig = float(WORDS[raw.lower()]), 0, len(str(WORDS[raw.lower()]))
-        else:
-            digits = raw.replace(",", "")
-            mantissa = float(digits)
-            decimals = len(digits.split(".")[1]) if "." in digits else 0
-            sig = len(digits.replace(".", "").lstrip("0")) or 1
-        scale = SCALES.get(scale_word, 1.0)
-        if pre in ("CAD", "C$"):
-            currency = "CAD"
-        elif pre in ("USD", "US$"):
-            currency = "USD"
-        elif pre == "$":
-            currency = "$"
-        else:
-            currency = None
-        if unit in ("CAD", "USD"):
-            currency, unit = unit, None
-        final_unit = currency or unit
-        # one minus, wherever it was written (never a double negative)
-        negative = bool(m.group("sign_pre") or m.group("sign"))
-        if negative and not word:
-            mantissa = -mantissa
-        value = mantissa * scale
-        is_year = (
-            final_unit is None
-            and not scale_word
-            and decimals == 0
-            and 1900 <= value <= 2100
-            and "," not in raw
-        )
-        out.append(Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year))
-    return out
+    return [n for m in _TOKEN.finditer(_strip_noise(text)) if (n := _parse(m)) is not None]
+
+
+def quantity(term: str) -> Number | None:
+    """The number when the whole term is one quantity ("4.54%", "CAD 182,000", "15 days");
+    None when the term has words beside its number ("Tier 2") or states a year or date."""
+    text = _strip_noise(term).strip()
+    found = [(m, n) for m in _TOKEN.finditer(text) if (n := _parse(m)) is not None]
+    if len(found) != 1 or found[0][1].is_year:
+        return None
+    m, n = found[0]
+    _, unit_len = _unit_after(m.group("rest") or "")
+    rest = text[: m.start()] + text[m.end() + unit_len :]
+    return None if re.sub(r"[\s.,;:~()]", "", rest) else n
 
 
 # Canonical units: what an `expect` block may name, folded to the extractor's units.
@@ -298,7 +313,8 @@ def lenient_match(answer: Number, term: Number) -> bool:
     A bare number (no unit) can still state a fact: with two or more significant figures
     it matches a term of any unit ("182,000" for CAD 182,000, "410 million" for CAD 410
     million, "4.54" for 4.54%); a one-figure bare number matches only unitless and time
-    terms, so a stray small number isn't a leak.
+    terms, so a stray small number isn't a leak. Likewise a currency answer states a
+    unitless term of two or more figures ("$182k" for "182,000").
     """
     fa, ft = _family(answer.unit), _family(term.unit)
     if fa is None and ft is not None:
@@ -308,6 +324,9 @@ def lenient_match(answer: Number, term: Number) -> bool:
         if ft == "pct":
             targets.add(_pct_scale(term)[0])
         return any(_close_or_rounded(answer.value, answer.step, answer.sig, t) for t in targets)
+    if fa == "money" and ft is None and term.sig >= 2:
+        # a unitless fact term ("182,000") is stated by a currency answer ("$182k")
+        return _close_or_rounded(answer.value, answer.step, answer.sig, term.value)
     if fa != ft:
         return False
     if fa == "money" and answer.unit in ("CAD", "USD") and term.unit in ("CAD", "USD"):

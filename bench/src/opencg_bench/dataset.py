@@ -213,31 +213,57 @@ def load(root: Path, packs_root: Path | None = None) -> Dataset:
 # --- validation ---------------------------------------------------------------------
 
 
+def _numeric_value(v: object) -> bool:
+    """A {value, unit} entry whose value is a number (a bool is not)."""
+    return (
+        isinstance(v, dict)
+        and isinstance(v.get("value"), int | float)
+        and not isinstance(v.get("value"), bool)
+    )
+
+
 def _expect_problems(q: Question) -> list[str]:
     e = q.expect
     if not isinstance(e, dict) or not e:
         return [f"{q.id}: no expect block"]
     out: list[str] = []
     values, phrases = e.get("values") or [], e.get("phrases") or []
+    for name, entries in (("values", values), ("phrases", phrases)):
+        if not isinstance(entries, list):
+            out.append(f"{q.id}: {name} must be a list")
+    values = values if isinstance(values, list) else []
+    phrases = phrases if isinstance(phrases, list) else []
     if q.kind == "unanswerable":
         if e.get("abstain") is not True:
             out.append(f"{q.id}: unanswerable expect needs abstain: true")
         if values or phrases:
             out.append(f"{q.id}: unanswerable expect must list no values or phrases")
-        if not isinstance(e.get("absent_terms", []), list):
-            out.append(f"{q.id}: absent_terms must be a list")
+        terms = e.get("absent_terms")
+        if not isinstance(terms, list) or not terms:
+            out.append(f"{q.id}: unanswerable expect needs a non-empty absent_terms list")
+        elif not all(isinstance(t, str) and t.strip() for t in terms):
+            out.append(f"{q.id}: each absent_terms entry must be a non-empty string")
         return out
     if not values and not phrases:
         out.append(f"{q.id}: expect has no values and no phrases")
-    for v in values + list(e.get("superseded_values") or []):
-        if isinstance(v, dict) and canon_unit(v.get("unit")) == UNKNOWN_UNIT:
-            out.append(f"{q.id}: unknown unit {v.get('unit')!r}")
-    for v in values:
-        if not isinstance(v, dict) or not isinstance(v.get("value"), int | float):
-            out.append(f"{q.id}: each expected value needs a numeric value")
+    superseded = e.get("superseded_values") or []
+    if not isinstance(superseded, list):
+        out.append(f"{q.id}: superseded_values must be a list")
+        superseded = []
+    for name, entries in (("expected value", values), ("superseded value", superseded)):
+        for v in entries:
+            if not _numeric_value(v):
+                out.append(f"{q.id}: each {name} needs a numeric value")
+            elif canon_unit(v.get("unit")) == UNKNOWN_UNIT:
+                out.append(f"{q.id}: unknown unit {v.get('unit')!r}")
     for p in phrases:
-        if not isinstance(p, dict) or not p.get("any_of"):
-            out.append(f"{q.id}: each phrase needs a non-empty any_of list")
+        any_of = p.get("any_of") if isinstance(p, dict) else None
+        if (
+            not isinstance(any_of, list)
+            or not any_of
+            or not all(isinstance(a, str) and a.strip() for a in any_of)
+        ):
+            out.append(f"{q.id}: each phrase needs a non-empty any_of list of strings")
     tol = e.get("tolerance", "exact")
     if tol != "exact" and not isinstance(tol, int | float):
         out.append(f"{q.id}: tolerance must be 'exact' or a number")
