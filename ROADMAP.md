@@ -109,42 +109,6 @@ Each item has:
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
-### add-identity-and-opa
-
-- **Status:** in-progress
-- **Size:** L
-- **Capabilities:** new: identity-access, entitlement-audit, mcp-server, admin-ui, retrieval-pipeline
-- **Depends on:** none
-- **Source:** add-foundation 2.6, 4.3, 5.2, 5.7, 12.1
-
-**Problem:** shipped to `main` in PR #4; the change is not archived yet.
-
-**Scope:** archive it. Its deferred follow-ups are the `split-keycloak-env`, `restrict-dynamic-client-registration` and `add-graph-entitlement` items.
-
-### add-observability-stack
-
-- **Status:** in-progress
-- **Size:** L
-- **Capabilities:** new: observability, retrieval-pipeline, mcp-server, ingestion, admin-ui
-- **Depends on:** none
-- **Source:** add-foundation 13.2–13.6
-
-**Problem:** shipped to `main` in PR #4; the change is not archived yet.
-
-**Scope:** archive it, after its remaining owner step: apply the `observability` required check to the live ruleset. Its deferred follow-ups are the `add-log-aggregation` and `add-observability-negative-checks` items.
-
-### upgrade-admin-ui-next-16
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** admin-ui
-- **Depends on:** none
-- **Source:** issue #2
-
-**Problem:** shipped to `main` in PR #4; the change is not archived yet.
-
-**Scope:** post the issue #2 closing summary, then archive it.
-
 ## Next
 
 ### add-connector-framework
