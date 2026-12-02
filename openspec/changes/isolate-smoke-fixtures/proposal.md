@@ -2,24 +2,25 @@
 
 Roadmap item `isolate-smoke-fixtures` (Now band, Size S, from the `add-identity-and-opa` verification on 2026-11-23). Leftover smoke fixtures with identical text can push the current run's documents out of the top results, so `make smoke` fails intermittently on long-lived stacks.
 
-Every smoke run ingests the same committed fixture under a new `git://opencg-smoke-<run-id>/` prefix and only removes the fixture directory on exit; the catalogue rows, Qdrant points, concepts and candidate edges stay. The run then asks for the fixed text `amber-context protocol` and asserts that a current-run fragment comes back:
+Every smoke and e2e run ingests the same committed fixture under new `git://opencg-smoke-<id>/` prefixes and only removes the fixture directories on exit; the catalogue rows, Qdrant points, concepts and candidate edges stay. The run then asks for the fixed text `amber-context protocol` and asserts that a current-run fragment comes back:
 
-- **Dense leg:** `/retrieve` and `/search/vector` fetch `2 × top_k` points from Qdrant and only then drop tombstoned ones (tombstoning never touches Qdrant). After a few dozen runs, identical older chunks fill that window and the current run's chunk is cut before it can rank.
+- **Dense leg:** `/retrieve` and `/search/vector` fetch `2 × top_k` points from Qdrant and only then drop tombstoned ones (tombstoning never touches Qdrant). After enough runs, identical older chunks fill that window and the current run's chunk is cut before it can rank.
 - **Lexical leg:** the query has no run-specific word, so every older copy matches it equally.
-- **Review queue:** the smoke looks for its candidate edge in `/graph/edges?state=candidate&limit=200`, ordered by confidence. Older runs' edges, with the stub's identical confidence, eventually push it past 200.
+- **e2e lookups:** the review queue is ordered by confidence, then newest first, and read 200 at a time. Smoke's own 0.99 candidate edge is the newest at the top confidence, so it is safe. But e2e's 0.9 `derived_from` candidate falls behind every older 0.99 and 0.9 candidate left by earlier runs, and e2e's `/entities?limit=200` lookup crowds the same way.
 
-CI builds a fresh stack for each job, so the `stack` check stays green; the failures hit developers and the verification of every proposal that runs `make smoke` against a stack it has used before. This change is outside the benchmark programme's measured rows, but it is in the Now band because every Now item's workflow ends in `make smoke && make e2e`, and a flaky smoke slows all of them.
+CI builds a fresh stack for each job, so the `stack` check stays green. The failures hit developers, and the verification of every proposal that runs `make smoke && make e2e` against a stack it has used before. This change is outside the benchmark programme's measured rows, but it is in the Now band because every Now item's workflow ends in those two commands.
 
 ## What Changes
 
-- **Run-unique query text and content.** Each run derives a single-word run token from its run ID (lowercase letters and digits only, so the text search keeps it as one word). `fixture_create` stamps the token into the README paragraph that holds `amber-context protocol` and into the code file's module docstring, so every chunk carries it. Every smoke query that expects current-run content adds the token: `/retrieve`, `/search/vector`, the post-tombstone check and the MCP calls, including the `smoke-obs` traced call.
-- **Prune earlier runs at the start of a run.** A new stage, before the fixture is built, finds every smoke run other than the current one whose fixture directory is gone from the ingestion container (or that is older than a maximum age), and for each:
-  1. tombstones its live entities through `DELETE /entities/{id}`, audited like any other tombstone;
-  2. tombstones its graph edges and concepts through the graph API, but only those with no evidence or relationship outside the runs being pruned;
-  3. deletes its entities' points from the Qdrant git collection, by entity ID, including points of entities tombstoned earlier (the smoke's own tombstone check leaves one per run).
+- **Run-unique query text and content.** Each fixture copy gets a single-word token derived from its ID (lowercase letters and digits only, so the text search keeps it as one word). `fixture_create` stamps it into every README paragraph and into each function's docstring in the code file, because code is chunked per function and a module docstring reaches no chunk. The confidential:legal copy's token replaces its separate legal phrase. Every smoke query that asserts on a copy's content adds that copy's token. A unit test proves every chunk carries the token.
+- **Prune earlier copies at the start of a run.** A new smoke stage, before the fixture is built, selects earlier `git://opencg-smoke-` prefixes in the configured tenant that still have something live and whose fixture directory is gone (or that are older than a maximum age). For each it:
+  1. tombstones, through the pipeline API, the chat stub's two concepts named after that copy and the edges ending at them; shared Graphifyy code concepts are never touched, because the graph writers can't bring a tombstoned shared concept back;
+  2. deletes the copy's chunk points that exist in the Qdrant git collection, waiting for the delete to apply;
+  3. tombstones the copy's live entities through the pipeline API, last, so a stopped prune is picked up again;
+  4. removes any directory left behind.
 
-  The stage reports what it pruned, has its own deadline, and is safe to rerun. A run that is still going (smoke and e2e running side by side) keeps its fixture directory and is never pruned.
-- **One helper for both suites.** The token and the prune live in `tests/smoke/lib.sh`; `tests/smoke/fixture.sh` gains `prune` and `token` commands; the admin UI e2e global setup calls `fixture.sh prune` before it creates its fixture, because e2e copies use the same prefix and accumulate the same way.
+  Every tombstone is audited. A small standard-library Python helper makes the per-ID calls over one kept-alive connection. The stage reports counts, has a deadline capped at the remaining smoke budget, and prints the command that resumes it.
+- **Shared with e2e.** `tests/smoke/fixture.sh prune` runs the same prune without a deadline, and the admin UI e2e global setup calls it before it creates its fixture. The settings and helpers it needs move from `run.sh` into `lib.sh`.
 - **Spec fix-up.** The `Repeated runs are isolated` scenario still names the pre-rename `git://hive-mind-smoke-<run-id>/` prefix; the modified requirement uses `git://opencg-smoke-<run-id>/`.
 
 ## Capabilities
@@ -30,19 +31,22 @@ None.
 
 ### Modified Capabilities
 
-- `smoke-testing`: the fixture requirement gains run-unique content and queries; new requirements cover selecting, pruning (audited, bounded and resumable) and sharing the prune of earlier runs at the start of a run.
+- `smoke-testing`: the fixture requirement gains a token in every chunk and in every current-run query. New requirements cover which earlier prefixes are selected, how they are pruned (audited, run-unique graph objects only), the bounded and resumable stage, and sharing the prune with e2e.
 
 ## Impact
 
 - **Code:**
-  - `tests/smoke/lib.sh`: `fixture_token`, the token stamp in `fixture_create`, `fixture_prune`;
-  - `tests/smoke/fixtures/knowledge-repo/README.md` and `context_tools.py`: a `SMOKE_RUN_TOKEN` placeholder;
-  - `tests/smoke/run.sh`: the prune stage and the token in every current-run query;
-  - `tests/smoke/fixture.sh`: `prune` and `token` commands;
-  - `services/admin-ui/e2e/global-setup.ts`: call `prune` before `create`. The e2e specs that assert on current-run content already put the run ID in their queries and stay unchanged; their `limit=200` entity and edge lookups gain from the prune.
-- **Stacks:** the first run on a long-lived stack prunes its whole backlog (possibly thousands of API calls), then each run prunes only the run before it. Pruning writes tombstone rows to `access_audit_log` and `graph_audit_log`.
-- **Not affected:** the demo smoke (`make demo-smoke`, `make demo-corpus-smoke`): the packs and corpus use fixed source URIs per folder, so re-seeding updates the same entities instead of adding copies, and `make demo-reset` already tombstones them. CI's jobs, which start from an empty stack. Product behaviour: no API, schema or retrieval change.
+  - `tests/smoke/lib.sh`: `fixture_token`, the token stamp in `fixture_create` and `fixture_add_phrase`, `fixture_prune`, plus `PIPELINE_URL`, `QDRANT_URL` and `psql_value` moved from `run.sh`;
+  - new `tests/smoke/prune.py`;
+  - `tests/smoke/fixtures/knowledge-repo/README.md` and `context_tools.py`: `SMOKE_RUN_TOKEN` placeholders;
+  - `tests/smoke/run.sh`: the prune stage, the token in every current-run query, and `run_timed` capped at the remaining budget with a resume hint;
+  - `tests/smoke/fixture.sh`: a `prune` command;
+  - `services/admin-ui/e2e/global-setup.ts`: call `prune` before `create`. The e2e specs stay unchanged;
+  - unit tests for the token and for chunking the stamped fixture;
+  - one line each in `docs/OPERATIONS.md` and `CONTRIBUTING.md`.
+- **Stacks:** the first run on a long-lived stack prunes its whole backlog, or asks for one `fixture.sh prune`; after that each run prunes only the run before it. Pruning writes tombstone rows to `access_audit_log` and `graph_audit_log`.
+- **Not affected:** the demo smoke (`make demo-smoke`, `make demo-corpus-smoke`): the packs and corpus use fixed source URIs per folder, so re-seeding updates entities in place, and `make demo-reset` tombstones them. Also unaffected: CI's jobs, which start from an empty stack, and product behaviour (no API, schema or retrieval change). Smoke and e2e still must not run at the same time: each already recreates the ingestion container the other uses.
 - **Roadmap neighbours:**
-  - `tombstone-deleted-git-files` tombstones files deleted from a repository that is re-ingested; smoke runs are separate repositories, so it would not clean them up, and this change does not pre-empt it;
-  - `improve-retrieval-basics` changes the lexical text-search configuration; the run token is letters and digits, so it stays one word under either configuration;
+  - `tombstone-deleted-git-files` tombstones files deleted from a repository that is re-ingested; each smoke copy is a separate repository, so it wouldn't clean them up, and this change doesn't pre-empt it;
+  - `improve-retrieval-basics` changes the lexical text-search configuration; the token is letters and digits, so it stays one word under either configuration;
   - `add-benchmark-harness` benefits indirectly: a benchmark stack that also ran `make smoke` no longer carries an ever-growing set of smoke documents.
