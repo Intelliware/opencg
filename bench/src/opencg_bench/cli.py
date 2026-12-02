@@ -95,7 +95,7 @@ class LiveStack:
 async def _run(args: argparse.Namespace) -> int:
     import anthropic
 
-    from opencg_bench.providers import AnthropicClient, OllamaClient, ollama_show
+    from opencg_bench.models import ModelSetupError, setup_models
 
     cfg = load_config()
     previous = None
@@ -134,27 +134,14 @@ async def _run(args: argparse.Namespace) -> int:
         dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + head_sha()[:8]
     )
     async with httpx.AsyncClient() as http:
-        clients, model_ids, windows = {}, {}, {}
-        for key in model_keys:
-            m = cfg["models"][key]
-            model_ids[key] = m["model"]
-            if m["provider"] == "anthropic":
-                if "ANTHROPIC_API_KEY" not in keys:
-                    print("✗ ANTHROPIC_API_KEY is not set", file=sys.stderr)
-                    return 2
-                sdk = anthropic.AsyncAnthropic(api_key=keys["ANTHROPIC_API_KEY"])
-                clients[key] = AnthropicClient(sdk, m["model"], m["effort"], int(m["max_tokens"]))
-                windows[key] = int(m.get("context_window") or 1_000_000)
-            else:
-                api_key = keys.get("OPENCG__PROVIDERS__CHAT__API_KEY") or keys.get(
-                    "OPENCG__OLLAMA__API_KEY"
-                )
-                num_ctx = m.get("num_ctx")
-                if not num_ctx:
-                    info = await ollama_show(http, m["base_url"], api_key, m["model"])
-                    num_ctx = info.context_window
-                clients[key] = OllamaClient(http, m["base_url"], api_key, m["model"], num_ctx)
-                windows[key] = int(num_ctx or 131072)
+        try:
+            setup = await setup_models(
+                cfg, model_keys, keys, http, lambda k: anthropic.AsyncAnthropic(api_key=k)
+            )
+        except ModelSetupError as exc:
+            print(f"✗ {exc}", file=sys.stderr)
+            return 2
+        clients, model_ids, windows = setup.clients, setup.model_ids, setup.windows
         needed = set(accounts.values()) | {READER}
         secrets = load_secrets(needed)  # once, serially, through kcadm (D14)
         tokens = TokenCache(ep.token_url, secrets, http)
@@ -172,6 +159,8 @@ async def _run(args: argparse.Namespace) -> int:
             windows,
             RunStore(run_id),
             tokens,
+            window_sources=setup.window_sources,
+            digests=setup.digests,
         )
         if previous is not None:
             restored = {k: previous[k] for k in ("arms", "runs", "kinds", "slice", "limit")}
