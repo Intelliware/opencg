@@ -123,7 +123,7 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
    make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
    ```
 
-A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything.
+A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
 
 The report refuses if the reference row is over 30 days old or the models have changed since. To re-run the reference row:
 

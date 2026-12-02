@@ -388,3 +388,42 @@ async def test_a_baseline_must_cover_the_runs_slice(tmp_path, ds, run_slice, bas
         report.build(
             new.store, [base.store], ledger=tmp_path / "L.md", resamples=50, corpus_dir=ds.root
         )
+
+
+async def test_a_keep_over_the_missing_limit_logs_no_decision(tmp_path, ds, monkeypatch) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+    _make_missing(new.store, "A4-x", "gemma")
+
+    def keep():
+        return report.build(
+            new.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+        )
+
+    card = keep()
+    gemma = next(m for m in card["keep"]["per_model"] if m["model"] == "gemma")
+    withheld = [c for c in gemma["checks"] if c.get("withheld")]
+    assert withheld and all(c["passed"] is None for c in withheld)
+    # the mini corpus has no evaluation calculation question: that guard fails outright,
+    # so here the change is "not kept"; with nothing failed, the ledger records no decision
+    real = report.keep_decision
+
+    def no_failures(*args, **kw):
+        res = real(*args, **kw)
+        for m in res["per_model"]:
+            m["checks"] = [c for c in m["checks"] if c["passed"] is not False]
+        res["kept"] = None
+        return res
+
+    monkeypatch.setattr(report, "keep_decision", no_failures)
+    keep()
+    row = report.ledger_rows(ledger)[-1]
+    assert row["decision"].startswith("withheld: no decision") and row["reference"] == "-"
+    assert report.current_reference(ledger) == "base:A3"

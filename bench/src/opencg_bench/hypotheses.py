@@ -384,7 +384,11 @@ def keep_decision(
     ref_arm: str,
     target_metric: str = "entitled_accuracy",
 ) -> dict:
-    """Every condition must hold on both models (intersection-union)."""
+    """Every condition must hold on both models (intersection-union).
+
+    A check over the missing limit is withheld (`passed` None): it decides nothing (D10).
+    One that fails outright still means "not kept"; otherwise a withheld check leaves the
+    change with no decision (`kept` None), never "not kept"."""
     rule = hyp["keep_rule"]
     alpha = float(rule.get("alpha", 0.05))
     limit = float(hyp.get("missing_rule", {}).get("max_missing_share", 0.05))
@@ -408,14 +412,14 @@ def keep_decision(
         )
         d, _ = paired_diff(new_t, ref_t)
         gain = stats.paired_t_test(d, 0.0)
-        held = withheld(new_t, limit) or withheld(ref_t, limit) or not new_t or not ref_t
+        held = _held(new_t, ref_t, limit)
         checks.append(
             {
                 "check": f"gain:{target_metric}",
                 "p": gain.p,
                 "mean": gain.mean,
                 "n": gain.n,
-                "passed": (not held) and gain.p < alpha,
+                "passed": False if not (new_t and ref_t) else None if held else gain.p < alpha,
                 "withheld": held,
                 "manski": manski(new_t, ref_t),
             }
@@ -435,7 +439,7 @@ def keep_decision(
             )
             d, _ = paired_diff(n_rows, r_rows)
             t = stats.paired_t_test(d, -margins[metric])
-            held = withheld(n_rows, limit) or withheld(r_rows, limit) or not n_rows or not r_rows
+            held = _held(n_rows, r_rows, limit)
             checks.append(
                 {
                     "check": f"non_inferior:{metric}",
@@ -443,21 +447,34 @@ def keep_decision(
                     "p": t.p,
                     "mean": t.mean,
                     "n": t.n,
-                    "passed": (not held) and t.p < alpha,
+                    "passed": False if not (n_rows and r_rows) else None if held else t.p < alpha,
                     "withheld": held,
                     "manski": manski(n_rows, r_rows),
                 }
             )
-        per_model.append(
-            {"model": model, "checks": checks, "passed": all(c["passed"] for c in checks)}
-        )
+        per_model.append({"model": model, "checks": checks, "passed": _all_of(checks)})
     return {
         "new": new_arm,
         "reference": ref_arm,
         "target_metric": target_metric,
         "per_model": per_model,
-        "kept": bool(per_model) and all(m["passed"] for m in per_model),
+        "kept": _all_of(per_model) if per_model else False,
     }
+
+
+def _held(new_rows: list, ref_rows: list, limit: float) -> bool:
+    """Withheld by the 5% rule; an empty subset (nothing ran) fails instead."""
+    return bool(new_rows and ref_rows) and (withheld(new_rows, limit) or withheld(ref_rows, limit))
+
+
+def _all_of(items: list[dict]) -> bool | None:
+    """Intersection-union over `passed`: False if any failed outright, else None (no
+    decision) if any was withheld by the 5% rule, else True."""
+    if any(i["passed"] is False for i in items):
+        return False
+    if any(i["passed"] is None for i in items):
+        return None
+    return True
 
 
 def reference_problems(
