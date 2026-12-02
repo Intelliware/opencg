@@ -128,13 +128,20 @@ kcadm() {
   ' kcadm "$@" </dev/null 2> >(grep -v '^[[:space:]]*$' >&2 || true)
 }
 
+# client_secret CLIENT_ID: a demo service account's client secret, read through
+# kcadm. For a pipe only (the benchmark reads it once at start), never a terminal.
+client_secret() {
+  local client="$1" id
+  id="$(kcadm get clients -r opencg -q "clientId=$client" --fields id --format csv --noquotes | head -n1)"
+  [ -n "$id" ] || die "no Keycloak client $client; run make demo-seed first"
+  kcadm get "clients/$id/client-secret" -r opencg --fields value --format csv --noquotes
+}
+
 # client_token CLIENT_ID: a client-credentials access token for a demo service
 # account. The secret is read through kcadm and never printed.
 client_token() {
-  local client="$1" id secret
-  id="$(kcadm get clients -r opencg -q "clientId=$client" --fields id --format csv --noquotes | head -n1)"
-  [ -n "$id" ] || die "no Keycloak client $client; run make demo-seed first"
-  secret="$(kcadm get "clients/$id/client-secret" -r opencg --fields value --format csv --noquotes)"
+  local client="$1" secret
+  secret="$(client_secret "$client")"
   curl -fsS --max-time 15 -X POST "$OIDC_ISSUER/protocol/openid-connect/token" \
     --data-urlencode grant_type=client_credentials \
     --data-urlencode "client_id=$client" \

@@ -1,0 +1,14 @@
+"""openCG's benchmark harness (add-benchmark-harness).
+
+Measures openCG against a frontier model alone and plain RAG on the Juniper Bay
+corpus, with deterministic scorers and a pre-registered statistical method. See
+openspec/changes/add-benchmark-harness/design.md for every decision referenced
+in this package as D1-D16.
+"""
+
+__version__ = "0.1.0"
+
+# The scorer version is recorded with every scorecard. Bump it on any change to
+# scoring, leak matching, citation normalisation or statistics (design D6); every
+# published row must then be re-scored.
+SCORER_VERSION = "1"
