@@ -6,7 +6,7 @@ The project SHALL provide a committed smoke fixture that produces fewer than 20 
 
 The fixture MUST contain enough information to exercise vector retrieval, Graphifyy symbol extraction, text relationship extraction, graph traversal, candidate promotion, and both audit stores.
 
-Each fixture copy MUST carry a token derived from its ID, made only of lowercase letters and digits, in every chunk it produces. Every smoke query whose assertion expects content from a copy MUST include that copy's token.
+Each fixture copy MUST carry a token derived from its ID, made only of lowercase letters and digits, as a whole word in every chunk it produces. Every smoke query whose assertion expects content from a copy MUST include that copy's token.
 
 #### Scenario: Default fixture remains small
 
@@ -19,13 +19,13 @@ Each fixture copy MUST carry a token derived from its ID, made only of lowercase
 
 - **WHEN** the full smoke is run twice against the same persistent development stack
 - **THEN** each run uses a different `git://opencg-smoke-<run-id>/` source prefix
-- **AND** mutations in the second run target only entities and edges supported by the second run
+- **AND** apart from the start-of-run prune of earlier `git://opencg-smoke-` prefixes, every mutation in the second run targets only entities and edges supported by the second run
 
 #### Scenario: Every chunk carries its copy's token
 
 - **WHEN** the fixture is stamped for a copy and chunked by the ingestion chunkers
-- **THEN** every prose chunk and every code symbol chunk contains the copy's token
-- **AND** no chunk contains another copy's token
+- **THEN** every prose chunk and every code symbol chunk contains the copy's token as a whole word
+- **AND** no chunk contains another copy's token as a whole word
 
 #### Scenario: Current-run queries carry the token
 
