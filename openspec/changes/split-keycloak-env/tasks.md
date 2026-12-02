@@ -29,7 +29,7 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 2. Preflight script, Postgres, compose and Makefile
 
-- [ ] 2.1 Add `scripts/keycloak-env.sh` (design D4, D5). It honours `OPENCG_ROOT`, starts with `exec >&2` so everything (including `docker compose up` and `015_keycloak_db.sh`) goes to stderr, and reads the moved names from the active assignments in `.env.keycloak.example`. Its steps, in order:
+- [x] 2.1 Add `scripts/keycloak-env.sh` (design D4, D5). It honours `OPENCG_ROOT`, starts with `exec >&2` so everything (including `docker compose up` and `015_keycloak_db.sh`) goes to stderr, and reads the moved names from the active assignments in `.env.keycloak.example`. Its steps, in order:
   1. stop cleanly if `.env` is missing, creating nothing;
   2. the leftover check on `.env`: active `NAME=` / `export NAME=` assignments, empty values included, `#` lines ignored, names only;
   3. when told Keycloak is starting, copy or stop for a missing `.env.keycloak`: copy in `dev`/`test`, stop otherwise;
@@ -40,8 +40,8 @@ Run these before writing the code that relies on each one (design.md, "To verify
      - `015_keycloak_db.sh` through `exec -T postgres bash -s`.
 
   Before passing two env files it stops below Compose v2.17.0, which would silently use only the last one (design, phase 0b finding 4). It also provides the shared active-assignment parser, following Compose's rules from phase 0b finding 2 (design D6): an active-assignment parser shared with the preflight: `NAME=` or `export NAME=` with optional leading whitespace, `#` lines ignored, one layer of matching `"` or `'` quotes and a trailing `\r` stripped, last assignment wins.
-- [ ] 2.2 `infra/postgres/init/015_keycloak_db.sh`: read the password with `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD` inside the SQL heredoc instead of `psql -v kc_password=…` (line 29), so it is on no command line. Check first-volume init and a re-run both work
-- [ ] 2.3 Tests in `scripts/tests/` for the script, run with `make test-scripts`:
+- [x] 2.2 `infra/postgres/init/015_keycloak_db.sh`: read the password with `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD` inside the SQL heredoc instead of `psql -v kc_password=…` (line 29), so it is on no command line. Check first-volume init and a re-run both work
+- [x] 2.3 Tests in `scripts/tests/` for the script, run with `make test-scripts`:
   - active-assignment matching (comments, `export`, whitespace, empty values);
   - missing `.env`, with nothing created;
   - `OPENCG_ROOT`;
@@ -51,15 +51,15 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - the Compose version check;
   - name extraction from the example;
   - no output on stdout and no value in any message
-- [ ] 2.4 `infra/compose/docker-compose.yml`: update the comments on the `keycloak` and `postgres` blocks to say their secrets come from `.env.keycloak` by name. Keep the by-name entries; add no `env_file` for the new file (design D3)
-- [ ] 2.5 `Makefile`: `COMPOSE`, `COMPOSE_OBS` and `DEMO_COMPOSE` gain `$$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')`, evaluated by the recipe's shell, not `$(wildcard …)`
-- [ ] 2.6 `Makefile`: call the script first, with the Keycloak-starting flag from the table in design D4:
+- [x] 2.4 `infra/compose/docker-compose.yml`: update the comments on the `keycloak` and `postgres` blocks to say their secrets come from `.env.keycloak` by name. Keep the by-name entries; add no `env_file` for the new file (design D3)
+- [x] 2.5 `Makefile`: `COMPOSE`, `COMPOSE_OBS` and `DEMO_COMPOSE` gain `$$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')`, evaluated by the recipe's shell, not `$(wildcard …)`
+- [x] 2.6 `Makefile`: call the script first, with the Keycloak-starting flag from the table in design D4:
   - `up`, `up-d`, `up-obs`: when `BUNDLED_IDP` is set. In `up-obs`, after `check-grafana-exposure.sh`;
   - `e2e`, `e2e-ui`: when `BUNDLED_IDP` is set or `$${OPENCG_TEST_AUTH_MODE:-oidc}` is not `none`;
   - `ci-stack`: always;
   - `demo-up`: always, after its dev check and, with `OBS=1`, after `check-grafana-exposure.sh`, so no read-only guard runs after a side effect;
   - `db-apply SQL=015_keycloak_db.sh`: runs the whole script (always starting) instead of the generic `exec`
-- [ ] 2.7 Check by hand:
+- [x] 2.7 Check (done by running the real Makefile with stub `docker` and `pnpm` in `scripts/tests/test_keycloak_env.py`; the live-stack run is part of 6.2 and 6.5):
   - `make up-d` in `none` mode with no `.env.keycloak` starts the stack;
   - `make up-d` with an external issuer and no file starts the stack;
   - the run that creates `.env.keycloak` passes it to compose in the same invocation

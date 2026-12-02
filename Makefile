@@ -1,9 +1,14 @@
 SHELL := /bin/bash
-COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env
+# The bundled Keycloak's secrets live in .env.keycloak (split-keycloak-env).
+# Compose reads it, when it exists, only to fill in variables. The test runs in
+# the recipe's shell, not at parse time, so a run that has just created the file
+# (scripts/keycloak-env.sh) passes it on.
+KC_ENV_FILE := $$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')
+COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env $(KC_ENV_FILE)
 # OPTIONAL observability overlay (Prometheus, Tempo, Grafana): only `make up-obs`
 # and `make smoke-obs` apply it. See docs/OPERATIONS.md § Observability.
 COMPOSE_OBS := docker compose -f infra/compose/docker-compose.yml \
-	-f infra/compose/docker-compose.observability.yml --env-file .env
+	-f infra/compose/docker-compose.observability.yml --env-file .env $(KC_ENV_FILE)
 # Pinned so local runs and CI validate with the same OpenSpec and gitleaks.
 OPENSPEC := npx -y @fission-ai/openspec@1.4.1
 GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
@@ -22,6 +27,13 @@ KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)
 BUNDLED_ISSUER := $(strip $(findstring //localhost:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //127.0.0.1:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //keycloak:,$(OIDC_ISSUER)))
 BUNDLED_IDP := $(if $(filter oidc,$(AUTH_MODE)),$(if $(OIDC_ISSUER),$(BUNDLED_ISSUER),yes))
 PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
+# Preflight before anything starts the stack: refuses Keycloak secrets left in
+# .env and, with --keycloak, creates .env.keycloak (dev/test) and Keycloak's
+# database. See scripts/keycloak-env.sh.
+KEYCLOAK_ENV := ./scripts/keycloak-env.sh
+KEYCLOAK_FLAG := $(if $(BUNDLED_IDP),--keycloak)
+# e2e and e2e-ui start Keycloak themselves unless OPENCG_TEST_AUTH_MODE=none.
+E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TEST_AUTH_MODE),oidc))),--keycloak)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
@@ -36,13 +48,16 @@ bootstrap: ## Install JS + Python deps (incl. dev tools: pytest, ruff, Playwrigh
 	pnpm --filter @opencg/admin-ui exec playwright install chromium
 
 up: ## Start the dev stack (foreground)
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up
 
 up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode)
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
 up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~700 MB more RAM)
 	@./scripts/check-grafana-exposure.sh
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE_OBS) $(PROFILES) up -d --wait
 
 # The observability overlay's files are passed too, so its containers and
@@ -63,11 +78,14 @@ ps: ## List services
 # Init scripts run only when the Postgres volume is first created. This applies
 # one of them (all are re-runnable) to an existing volume, as the superuser the
 # image created. .sh scripts run in the container's shell with its environment.
+# 015_keycloak_db.sh goes through scripts/keycloak-env.sh, which first gives
+# Postgres the Keycloak database password from .env.keycloak.
 db-apply: ## Apply an init script to an existing Postgres volume: `make db-apply SQL=070_access_audit.sql`
 	@test -n "$(SQL)" || { echo "usage: make db-apply SQL=<file in infra/postgres/init>" >&2; exit 2; }
 	@f="infra/postgres/init/$(notdir $(SQL))"; test -f "$$f" || { echo "no such init script: $$f" >&2; exit 2; }; \
 	echo "applying $$f"; \
 	case "$$f" in \
+	  */015_keycloak_db.sh) $(KEYCLOAK_ENV) --keycloak ;; \
 	  *.sql) $(COMPOSE) --profile dev exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < "$$f" ;; \
 	  *.sh)  $(COMPOSE) --profile dev exec -T postgres bash -s < "$$f" ;; \
 	  *) echo "unsupported init script type: $$f" >&2; exit 2 ;; \
@@ -120,6 +138,7 @@ smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo,
 	SMOKE_OBS=1 ./tests/smoke/run.sh
 
 e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST_AUTH_MODE=oidc (default) or none
+	@$(KEYCLOAK_ENV) $(E2E_KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d --wait --no-recreate
 	pnpm --filter @opencg/admin-ui e2e
 
@@ -129,12 +148,13 @@ e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST
 DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \
 	$(if $(OBS),-f infra/compose/docker-compose.observability.yml) \
-	--env-file .env --profile dev --profile idp
+	--env-file .env $(KC_ENV_FILE) --profile dev --profile idp
 PACK ?= all
 
 demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
 	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
+	@$(KEYCLOAK_ENV) --keycloak
 	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json
 	@mkdir -p demo/.corpus
 	$(DEMO_COMPOSE) up -d --wait
@@ -156,6 +176,7 @@ hydration-stress: ## Admin UI hydration stress check (needs a seeded stack; BROW
 		pnpm --filter @opencg/admin-ui exec node scripts/hydration-stress.cjs
 
 e2e-ui: ## Playwright UI mode; leaves the e2e overlay applied between runs
+	@$(KEYCLOAK_ENV) $(E2E_KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d --wait --no-recreate
 	E2E_KEEP_OVERLAY=1 pnpm --filter @opencg/admin-ui e2e:ui
 
@@ -198,6 +219,7 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 ci-static: lint typecheck test opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
+	@$(KEYCLOAK_ENV) --keycloak
 	$(COMPOSE) $(PROFILES) up -d --wait
 	$(MAKE) smoke
 	$(MAKE) e2e
