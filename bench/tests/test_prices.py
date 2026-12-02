@@ -111,3 +111,44 @@ def test_fallback_cache_writes_are_one_hour_writes() -> None:
     )
     usage = parse_anthropic_response(msg).usage
     assert usage.cache_write_1h == 900 and usage.cache_write_5m == 0
+
+
+def _tiered() -> Price:
+    return Price(
+        "x",
+        "m",
+        1.0,
+        2.0,
+        0.1,
+        {"5m": 1.25, "1h": 2.0},
+        tiers=[{"above_input_tokens": 200_000, "input_usd_per_m": 2.0, "output_usd_per_m": 3.0}],
+    )
+
+
+def test_a_conversation_is_priced_request_by_request() -> None:
+    from opencg_bench.report import conversation_cost
+
+    turns = [Usage(input=150_000), Usage(input=150_000)]  # each under the tier; 300k summed
+    total = Usage()
+    for u in turns:
+        total.add(u)
+    rec = {"turn_usage": [u.to_dict() for u in turns]}
+    cost, list_cost = conversation_cost(_tiered(), rec, total)
+    assert cost == pytest.approx(0.3) and list_cost == pytest.approx(0.3)  # base rate, not 0.6
+    # a tiered price with only the total recorded can't be priced
+    assert conversation_cost(_tiered(), {}, total) == (None, None)
+    flat = load_prices()["gemma4:31b"]
+    assert conversation_cost(flat, {}, total)[0] == pytest.approx(flat.cost(total))
+
+
+def test_an_unpriced_model_has_no_cost_never_zero() -> None:
+    from opencg_bench.report import _efficiency, conversation_cost
+    from test_hypotheses import row
+
+    assert conversation_cost(None, {}, Usage(input=10)) == (None, None)
+    priced, unpriced = row("q1", "A3", "opus", 1), row("q2", "A3", "opus", 1)
+    priced.cost, priced.list_cost = 1.0, 2.0
+    unpriced.cost = unpriced.list_cost = None
+    eff = _efficiency([priced, unpriced])
+    assert eff["cost_per_correct"] is None and eff["list_cost_per_correct"] is None
+    assert eff["tokens_per_correct"] == 100

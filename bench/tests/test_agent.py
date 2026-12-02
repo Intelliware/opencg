@@ -110,3 +110,12 @@ def test_parse_answer_text_handles_fences_and_prose() -> None:
     prose = 'Sure. {"answer": "y", "abstain": true, "citations": []} Done.'
     assert parse_answer_text(prose).abstain is True
     assert parse_answer_text("no json here") is None
+
+
+async def test_each_turns_usage_is_recorded() -> None:
+    c = ScriptedClient([turn(calls=[("search_knowledge", {"query": "x"})]), answer_turn("ok")])
+    res = await run(c, tools())
+    rec = res.to_dict()
+    assert len(rec["turn_usage"]) == 2
+    total = sum(u["input"] + u["output"] for u in rec["turn_usage"])
+    assert total == rec["usage"]["input"] + rec["usage"]["output"]

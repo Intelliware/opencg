@@ -127,6 +127,9 @@ class ConversationResult:
     turns: int
     latency_s: float
     final_turn_used: bool = False
+    # each model request's usage: long-context price tiers apply per request, not to the
+    # conversation's total
+    turn_usage: list[Usage] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -135,6 +138,7 @@ class ConversationResult:
             "answer": self.answer.to_dict() if self.answer else None,
             "tool_calls": self.tool_calls,
             "usage": self.usage.to_dict(),
+            "turn_usage": [u.to_dict() for u in self.turn_usage],
             "model_ids": self.model_ids,
             "turns": self.turns,
             "latency_s": round(self.latency_s, 3),
@@ -186,6 +190,7 @@ async def run_conversation(
     started = clock()
     messages: list = [client.user_message(question)]
     usage = Usage()
+    turn_usage: list[Usage] = []
     model_ids: list[str] = []
     log: list[dict] = []
     calls = 0
@@ -194,7 +199,7 @@ async def run_conversation(
 
     def done(answer: Answer | None, reason: str | None) -> ConversationResult:
         return ConversationResult(
-            answer, reason, log, usage, model_ids, turns, clock() - started, final
+            answer, reason, log, usage, model_ids, turns, clock() - started, final, turn_usage
         )
 
     while True:
@@ -212,6 +217,7 @@ async def run_conversation(
             return done(None, exc.reason)
         turns += 1
         usage.add(turn.usage)
+        turn_usage.append(turn.usage)
         if turn.model_id not in model_ids:
             model_ids.append(turn.model_id)
         if turn.digest and turn.digest not in model_ids:
