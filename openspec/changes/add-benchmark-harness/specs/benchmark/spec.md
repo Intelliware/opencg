@@ -535,12 +535,12 @@ A question SHALL belong to the development slice when the hash of the seed and i
 
 ### Requirement: Baseline hypotheses
 
-The confirmatory family SHALL be H1 only: A3 entitled accuracy at least 15 points over A2 and over A2b, on each model, four tests of the null "difference at most 15", Holm–Bonferroni at 0.05 with m fixed at 4. H2 (calculation), H4 (unanswerable abstention), H5 (token ratio) SHALL be reported as met or not, with intervals, as descriptive. H3 SHALL fail on any A3 leak.
+The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null "difference at most 15", four tests) and H6 (A3 reader withheld rate over A2, null "difference at most δ_R", two tests), one per model each, Holm–Bonferroni at 0.05 with m fixed at 6. H2, H4 and H5 SHALL be descriptive. H3 SHALL fail on any A3 leak.
 
 #### Scenario: Withheld test
 
 - **WHEN** one model's A2 comparison is withheld by the missing-output rule
-- **THEN** that test enters Holm with p = 1 and m stays 4
+- **THEN** that test enters Holm with p = 1 and m stays 6
 
 #### Scenario: Met but not confirmed
 
@@ -551,6 +551,21 @@ The confirmatory family SHALL be H1 only: A3 entitled accuracy at least 15 point
 
 - **WHEN** A3 has one answer leak in the reader set
 - **THEN** H3 fails, whatever the other results
+
+#### Scenario: H6 confirmed
+
+- **WHEN** on both models A3's reader-set withheld rate exceeds A2's and Holm at m = 6 rejects "difference at most δ_R" for both H6 tests
+- **THEN** H6 is shown as confirmed
+
+#### Scenario: H6 on one model only
+
+- **WHEN** Holm rejects H6's null on Opus 5.5 but not on gemma4:31b
+- **THEN** H6 is shown as confirmed for Opus 5.5 and not confirmed for gemma4:31b
+
+#### Scenario: δ_R comes from the pre-registration
+
+- **WHEN** the report evaluates H6
+- **THEN** it reads δ_R from the run folder's copy of `bench/hypotheses.yaml`, and refuses to evaluate H6 if the file sets none
 
 ### Requirement: Keep rule for improvement rows
 
@@ -606,11 +621,11 @@ Every question SHALL have a `kind` (`lookup`, `calculation`, `unanswerable`, `su
 
 ### Requirement: Question coverage
 
-The pinned corpus release used for the benchmark SHALL include at least 60 unanswerable, 40 supersession, 40 synonym or codename, and 30 multi-document questions, or the higher minimums the owner pre-registers, and a superseded version of each document a supersession question needs, with both versions live. The scorecard SHALL report every arm's outcomes by kind, labelled exploratory.
+The pinned corpus release used for the benchmark SHALL include at least 100 unanswerable, 100 calculation, 40 supersession, 40 synonym or codename, and 30 multi-document questions, and a superseded version of each document a supersession question needs, with both versions live. The scorecard SHALL report every arm's outcomes by kind, labelled exploratory.
 
 #### Scenario: Below the minimum
 
-- **WHEN** the loaded question set has 55 unanswerable questions and the minimum is 60
+- **WHEN** the loaded question set has 95 unanswerable questions and the minimum is 100
 - **THEN** the runner exits non-zero before any scored run and names the kind
 
 #### Scenario: Both versions live
