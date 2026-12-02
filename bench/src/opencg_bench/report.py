@@ -563,16 +563,41 @@ def ledger_rows(path: Path) -> list[dict]:
     return out
 
 
+SUPERSEDES = "; supersedes the earlier row"
+
+
 def ledger_append(path: Path, entry: dict) -> bool:
-    """Append once per (runs, arms, scorer); returns False if already present."""
+    """Log a look at the evaluation set (D11). Returns False if nothing was written.
+
+    Rows are keyed by (runs, arms, scorer). A rebuild with the same decision and reference
+    as the latest row for its key is a no-op. One that differs (a stopped run, finished
+    and re-scored, now deciding or becoming the reference) is appended as a new row that
+    says it supersedes the earlier one; the earlier row stays, so every look is visible.
+    """
     key = (entry["runs"], entry["arms"], entry["scorer"])
-    if any((r["runs"], r["arms"], r["scorer"]) == key for r in ledger_rows(path)):
-        return False
+    same = [r for r in ledger_rows(path) if (r["runs"], r["arms"], r["scorer"]) == key]
+    if same:
+        latest = same[-1]
+        if (latest["decision"].split(SUPERSEDES)[0], latest["reference"]) == (
+            entry["decision"],
+            entry["reference"],
+        ):
+            return False
+        entry = {**entry, "decision": entry["decision"] + SUPERSEDES}
     path.parent.mkdir(parents=True, exist_ok=True)
     text = path.read_text() if path.is_file() else LEDGER_HEADER
     cells = [entry[k] for k in ("date", "runs", "arms", "slice", "scorer", "reference", "decision")]
     path.write_text(text + "| " + " | ".join(cells) + " |\n")
     return True
+
+
+def reference_before(path: Path, own: str) -> str | None:
+    """The reference row a keep decision compares with. If the ledger's latest reference is
+    the row being decided (`own`, a kept change being rebuilt), the one before it."""
+    refs = [r["reference"] for r in ledger_rows(path) if r["reference"] not in ("", "-")]
+    while refs and refs[-1] == own:
+        refs.pop()
+    return refs[-1] if refs else None
 
 
 def current_reference(path: Path) -> str | None:
@@ -1164,7 +1189,7 @@ def build(
                 "a keep decision needs publishable runs; not publishable: "
                 + ", ".join(not_publishable)
             )
-        current = current_reference(ledger)
+        current = reference_before(ledger, f"{man['run_id']}:{keep_arm}")
         if not current:
             raise ReportError("the ledger has no reference row yet (the baseline sets it)")
         ref_run, _, ref_arm = current.partition(":")
@@ -1195,7 +1220,8 @@ def build(
         and man.get("publishable")
         and not base_manifests
         and "A3" in run_arms
-        and not current_reference(ledger)
+        # the first reference row, or this run's own (a rebuild keeps it)
+        and current_reference(ledger) in (None, f"{man['run_id']}:A3")
     ):
         reference = f"{man['run_id']}:A3"  # the baseline's A3 is the first reference row
     # Every look at evaluation questions is logged (D11), with why it decided nothing.

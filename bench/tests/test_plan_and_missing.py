@@ -422,3 +422,22 @@ async def test_a_waived_full_plan_run_confirms_nothing(tmp_path, ds) -> None:
     assert any("waived preflight checks" in g for g in card["plan_gaps"])
     (row,) = report.ledger_rows(ledger)
     assert row["decision"] == "unpublishable: no decision" and row["reference"] == "-"
+
+
+async def test_a_finished_run_supersedes_its_partial_ledger_row(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(**OPTS, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    keys = plan(ds, ACCOUNTS, opts, SEED)
+    await runner.execute(keys[: len(keys) // 2], False)  # stopped half-way
+    ledger = tmp_path / "LEDGER.md"
+    report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
+    assert [r["decision"] for r in report.ledger_rows(ledger)] == ["partial plan: no decision"]
+    await runner.execute(keys, False)  # finished
+    report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
+    rows = report.ledger_rows(ledger)
+    assert len(rows) == 2 and rows[0]["decision"] == "partial plan: no decision"
+    assert rows[1]["reference"] == "r1:A3" and rows[1]["decision"].endswith(report.SUPERSEDES)
+    assert report.current_reference(ledger) == "r1:A3"
+    report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
+    assert len(report.ledger_rows(ledger)) == 2  # an identical rebuild is a no-op
