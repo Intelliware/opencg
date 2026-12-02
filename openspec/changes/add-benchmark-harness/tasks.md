@@ -3,8 +3,9 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 ## 0. Roadmap and owner decisions
 
 - [x] 0.1 Set `add-benchmark-harness` in `ROADMAP.md` to `proposed`, with Owner; edit its Scope for the `expect` block, who asks what, the two leak matchers, and the nightly slice (proposal, Deviations)
-- [ ] 0.2 On approval, set it to `in-progress`; record the owner's answers to open questions 1–4 and 6–8 (corpus minimums and margin option, A1 summary wording, budget, nightly, stub tools, effort) and fix the split seed
+- [x] 0.2 On approval, set it to `in-progress`; record the owner's decisions (design, Owner decisions: corpus option (a), A1 summary wording, budget, split, nightly, stub tools, effort, H6, statistician review)
 - [ ] 0.3 Confirm `add-demo-corpus` has shipped, including its `v1.0.0` corpus release
+- [ ] 0.4 Fix the split seed and record it, before any calibration run
 
 ## 1. Package, plumbing and CI
 
@@ -48,7 +49,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 - [ ] 5.1 Question-clustered percentile bootstrap for intervals; paired one-sided t-tests with inclusive nulls and the zero-variance rule; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
 - [ ] 5.2 Missing-output rule per gated subset and the Manski bound in the stated direction (D16 S7); tests
-- [ ] 5.3 H1 with Holm at m = 4 (withheld tests at p = 1); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
+- [ ] 5.3 H1 and H6 with Holm at m = 6 (withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
 - [ ] 5.4 Keep rule on both models, the margin table, the reference row from the ledger, the 30-day and model-ID rule; tests, including gain on one model only and a stale reference row (D12, D16 S5)
 - [ ] 5.5 Pre-registration at run start (resolve from `origin/main`) and offline verification from the run folder; refusal of a publishable re-score with a changed leak matcher, personas file or scorer version; tests with a temporary git repository (D11)
 - [ ] 5.6 Sanity checks with thresholds and `STRICT=1` (D14)
@@ -58,26 +59,26 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 ## 6. Corpus authoring (Intelliware/juniper-bay-corpus)
 
 - [ ] 6.1 Generate `expect.values` from every answer's numbers; review all 345 by hand; add `phrases` wherever a key fact isn't a number; set `kind: lookup` where missing; tag `fictional`; extend `checks/check.py` for `expect` shape per kind, one division per question, and a `source` on every confidential fact
-- [ ] 6.2 Unanswerable questions (at least the pre-registered minimum) with `near_doc` and `expect: {abstain: true, absent_terms}`; check `absent_terms` appear in `near_doc`; a second reviewer confirms each has no answer
-- [ ] 6.3 Superseded document versions (both live; `superseded_by` and `supersedes` in front matter) and their supersession questions, worded for the current value, with `superseded_values`; superseded confidential values registered as facts; synonym and codename questions; multi-document questions; calculations, if open question 1 grows them
+- [ ] 6.2 Unanswerable questions (at least 100) with `near_doc` and `expect: {abstain: true, absent_terms}`; check `absent_terms` appear in `near_doc`; a second reviewer confirms each has no answer
+- [ ] 6.3 Superseded document versions (both live; `superseded_by` and `supersedes` in front matter) and their supersession questions, worded for the current value, with `superseded_values`; superseded confidential values registered as facts; synonym and codename questions; multi-document questions; about 48 new calculation questions, for at least 100, each combining a methodology with its confidential parameter schedule
 
 ## 7. Calibration and the corpus tag
 
 - [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm and both models; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
 - [ ] 7.2 Two-sided calibration audit on both models: 40 right and 40 not-right outcomes per model, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request
-- [ ] 7.3 Owner decides open question 5 (`mixed`) from the audit
+- [ ] 7.3 Owner confirms or changes the `mixed` decision (not right by default) from the audit
 - [ ] 7.4 Lock the scorer version
 - [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
 
 ## 8. Statistical review and pre-registration
 
-- [ ] 8.1 A statistician reviews D16 (tests, margins, keep rule) and the planning values; changes land in this change's design and spec first
-- [ ] 8.2 Generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, H1 family, descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
+- [ ] 8.1 **Gate: human statistician review.** A statistician reviews D16 (the tests, the H1 and H6 confirmatory family with Holm m = 6, the margins, the keep rule and the planning values) and sets H6's δ_R and the reader-set sample size, starting from the recommended 25 points. Any changes land in this change's design and spec first. **Nothing that depends on the hypotheses runs before this task is ticked:** not 8.2 or 8.3, and no scored run (any run that includes evaluation questions), baseline (9.2) or margin check (9.3). Calibration runs on the development slice (7.1) are allowed before it.
+- [ ] 8.2 After 8.1: generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, the confirmatory family of H1's four tests and H6's two with Holm m = 6 and the statistician's δ_R, descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
 - [ ] 8.3 Rebase the harness branch onto `main`, so `hypotheses_commit` is an ancestor of every scored run
 
 ## 9. Baseline and publication
 
-- [ ] 9.1 Owner approves the baseline budget
+- [x] 9.1 Owner approves the baseline budget: up to US$1,500 on Opus (approved 2026-12-02), with 16 conversations in parallel if rate limits allow
 - [ ] 9.2 Full baseline on the pinned `v1.1.0`, `SLICE=all`: A0, A1, A2, A2b and A3, both models, three runs; `RETRY_MISSING=1` once for transient failures if needed
 - [ ] 9.3 Estimate σ̂_d from A3's runs (D16 S6); if above the planning value, recompute the margins and land them on `main` before any A4 run
 - [ ] 9.4 Commit `bench/scorecards/<date>-baseline.md` and `.json` and the ledger entry (the baseline's A3 as the first reference row); attach the raw results archive and its checksum to an openCG release; reproduce it offline on a clean checkout and confirm it matches

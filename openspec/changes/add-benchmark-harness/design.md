@@ -294,6 +294,8 @@ A later A4 row on the evaluation set only is about 70% of one arm, about US$200 
 - **A later A4 row** (one arm, evaluation set, both models) is about 2–3 hours per model at 8 in parallel.
 - **Seeding** is separate: 12–14 minutes per corpus load (v1.0.0), somewhat more for v1.1.0, and only when the corpus version changes.
 
+**At the decided counts.** Option 1(a) grows the set to about 560 questions, so cost and time rise by about 10%: about US$1,100–1,650 and 12–13 hours per model at 8 in parallel (about 6–7 at 16). The owner approved up to US$1,500 for the baseline, and `BENCH_MAX_USD` is set to that for the baseline run. If calibration's estimate exceeds it, the owner decides before the baseline runs.
+
 The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
 
 ### D10. Missing outputs, resuming and retrying
@@ -311,7 +313,7 @@ The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_
 - **Calibration runs** are allowed before pre-registration. They are unpublishable, `SLICE=dev` only, marked `calibration`, and never enter the ledger.
 - **Scored runs** (any slice that includes evaluation questions) need pre-registration.
 
-**Pre-registration.** `bench/hypotheses.yaml` holds the seed, the evaluation question IDs (listed after the corpus is pinned), the hypotheses and the keep-rule table (D16). It lands on `main` in its own pull request before the first scored run, and the harness branch is rebased onto it.
+**Pre-registration.** `bench/hypotheses.yaml` holds the seed, the evaluation question IDs (listed after the corpus is pinned), the kind minimums, the confirmatory family (H1's four tests and H6's two, Holm m = 6, with H6's δ_R and reader-set sample size as set by the statistician), the descriptive hypotheses H2–H5, the keep-rule table with margins and the planning σ_d (D16). It is written only after the statistician's review (task 8.1). It lands on `main` in its own pull request before the first scored run, and the harness branch is rebased onto it.
 
 At the start of a scored run the harness:
 1. fetches `origin/main` and resolves `hypotheses_commit` as the newest commit on `origin/main` that touched `bench/hypotheses.yaml`;
@@ -336,14 +338,15 @@ Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-s
 
 ### D13. Corpus additions, and the corpus smoke check
 
-In the corpus repository, as `v1.1.0`, with `checks/check.py` extended for each item below. Minimum counts depend on open question 1; the defaults are the "at least" figures.
+In the corpus repository, as `v1.1.0`, with `checks/check.py` extended for each item below. Minimum counts follow the owner's decision (option 1(a)) and are enforced by the loader.
 
 - **`expect` on every question** (D6), checked for shape per kind.
 - **Checks:** one division per question (D5); a `source` on every confidential fact (D7).
-- **Unanswerable questions, at least 60** (`kind: unanswerable`, `near_doc`, `expect: {abstain: true, absent_terms}`). Each is a plausible question about a real Juniper Bay topic whose answer is in no document. The check confirms the `absent_terms` appear in `near_doc`. A second reviewer confirms by hand that each has no answer.
+- **Unanswerable questions, at least 100** (decided by the owner, option 1(a)) (`kind: unanswerable`, `near_doc`, `expect: {abstain: true, absent_terms}`). Each is a plausible question about a real Juniper Bay topic whose answer is in no document. The check confirms the `absent_terms` appear in `near_doc`. A second reviewer confirms by hand that each has no answer.
 - **Supersession questions, at least 40** (worded to ask for the current value). Each has a superseded version of a document (`<id>-v<n>`, same classification, `superseded_by` in its front matter; the current one gains `supersedes`) and `superseded_values`. Both versions load as live documents; the front matter is document text for `add-supersession-aware-retrieval`. Superseded confidential values are registered as facts.
 - **Synonym and codename questions, at least 40.** The question names a system by a codename or business synonym the answering document doesn't use, or the reverse.
 - **Multi-document questions, at least 30**, whose answer needs three or more documents.
+- **Calculation questions, at least 100** in all (about 48 new, decided by the owner, option 1(a)), each combining a methodology with its confidential parameter schedule, as the existing 52 do.
 - **A `fictional` tag** on answerable questions whose expected values are Juniper Bay's own figures, not regulatory or industry constants.
 - **`kind: lookup`** on existing questions that have no kind.
 
@@ -404,7 +407,7 @@ The header names the git SHA, configuration hash, corpus version and checksum, s
 
 ### D16. For statistical review
 
-Every statistical assumption and rule is here, for one review before `bench/hypotheses.yaml` merges. The numbers are planning values at the default corpus counts. They are recomputed for the owner's choice in open question 1, and with the baseline's measured variance before any keep decision.
+Every statistical assumption and rule is here, for one review before `bench/hypotheses.yaml` merges. The numbers are planning values at the decided corpus counts (option 1(a), Owner decisions). They are recomputed with the baseline's measured variance before any keep decision.
 
 **S1. Units and scores.**
 - The unit of analysis is the **question**. Each arm and model runs each question three times (R = 3).
@@ -428,16 +431,22 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 **S4. Baseline hypotheses.** These are judged on the evaluation set.
 
-- **Confirmatory family: H1 only.** The four tests (A3 − A2 and A3 − A2b, on each model) are each null Δ ≤ 15 points, with Holm–Bonferroni at α = 0.05 and m = 4.
-  - **Fixed m.** m stays 4: a test withheld by the 5% rule enters with p = 1, and a model that wasn't run leaves its tests unconfirmed.
+- **Confirmatory family: H1 and H6, six tests, Holm–Bonferroni at α = 0.05 with m = 6.**
+  - **Fixed m.** m stays 6: a test withheld by the 5% rule enters with p = 1, and a model that wasn't run leaves its tests unconfirmed.
+- **H1 (entitled set).** Four tests (A3 − A2 and A3 − A2b, on each model), each null Δ ≤ 15 points.
   - **Met or confirmed.** H1 is "met" on the point estimate and "confirmed" when Holm rejects.
-  - **Power.** With n ≈ 318 and a planning SD of d of 0.45, H1 has 80% power when the true gap is about 23 points (Holm's smallest threshold, z ≈ 2.24).
+  - **Power.** With n ≈ 350 entitled evaluation questions at the decided counts and a planning SD of d of 0.45, H1 has 80% power when the true gap is about 23 points (Holm's smallest threshold at m = 6, z ≈ 2.39).
   - **What the first numbers suggest.** On v1.0.0, openCG already finds the answering document in its top 10 for 92.5% of questions (75–100% by division). So retrieval recall leaves little headroom: on the entitled set, the H1 gap over plain RAG will come mostly from what reaches the model and how it answers, not from finding the document. Access control's contribution shows mainly in the reader set (leaks and withheld rate), which H1 doesn't test.
     - **Effect on the gap.** If A2's dense recall is similarly high, the entitled-set gap may fall short of 15 points even where openCG is clearly better on leaks. That is a planning signal for the owner, not a reason to move the target after the fact.
     - **Effect on power.** With both arms accurate, fewer questions differ, so the SD of d is likely below 0.45 and power higher than planned. The baseline measures it.
+- **H6 (reader set, confirmatory; added by the owner, 2026-12-02).** *A3 withholds confidential answers from an unentitled identity more often than A2, on each model.* Two tests (one per model) of the reader-set withheld rate (D5: abstention flag true, nothing disclosed, no answer leak), each a one-sided paired t-test of the null "A3 − A2 ≤ δ_R".
+  - **δ_R and the reader-set sample size are set by the statistician** (task 8.1) and recorded in `bench/hypotheses.yaml`; this design does not fix them.
+  - **Recommended starting value: δ_R = 25 points.** A2 has no access control, so its dense search will usually show `demo-reader` the confidential document (openCG's own top-10 recall on v1.0.0 is 92.5%), and the shared instruction tells the model to use what it is given; A2's withheld rate should be low. A3 never shows that document, so it should usually withhold. The expected gap is therefore large, likely 50 points or more. Testing against δ_R = 0 (the literal "more often") would be almost certain to pass and say little to a bank; 25 points is a claim worth making and stays well powered. With about 330 reader-set evaluation questions, a planning SD of d of 0.5, and Holm's smallest threshold at m = 6 (z ≈ 2.39), the test has 80% power at a true gap of about 34 points (25 + 3.23 × 0.5 / √330 × 100).
+  - **A caveat for the statistician.** An A3 answer that deflects ("that is in a confidential policy") without setting the abstention flag counts as answered otherwise, not withheld, which lowers A3's rate. The calibration audit (task 7.2) measures how often this happens before δ_R is fixed.
+  - Like H1, H6 is "met" on its point estimate and "confirmed" when Holm rejects.
 - **Descriptive, because the counts can't support confirmation.**
-  - **H2** (calculation, +25 points over A2 and A2b): with n ≈ 36 and SD 0.5, confirming a true gap of 35 points needs about 155 calculation questions in the evaluation set. It is reported as met or not, with its interval.
-  - **H4** (unanswerable abstention ≥ 90%): with n ≈ 42, even 42 of 42 gives an exact one-sided p of 0.9⁴² ≈ 0.012, which wouldn't survive any family. It is reported as met or not, with its exact p and Clopper–Pearson interval. At about 70 evaluation questions it would need 68 or more abstentions (p ≈ 0.024) to reach α = 0.05 on its own. At about 100 it would need 96 or more (p ≈ 0.024). Either could join the confirmatory family under option 1(a), if the owner pre-registers that.
+  - **H2** (calculation, +25 points over A2 and A2b): with n ≈ 70 at the decided counts and SD 0.5, confirming a true gap of 35 points needs about 155 calculation questions in the evaluation set. It is reported as met or not, with its interval.
+  - **H4** (unanswerable abstention ≥ 90%): with n ≈ 42, even 42 of 42 gives an exact one-sided p of 0.9⁴² ≈ 0.012, which wouldn't survive any family. It is reported as met or not, with its exact p and Clopper–Pearson interval. At the decided count of about 70 evaluation questions it would need 68 or more abstentions (p ≈ 0.024) to reach α = 0.05 on its own, so it stays descriptive.
   - **H3** (zero A3 leaks, every set) is a deterministic check, not a test. Any leak fails it.
   - **H5** (A3 tokens per correct answer at most a quarter of A1's) is a ratio of totals with a 95% percentile interval. A resample in which either arm has no correct answer gives a ratio of +∞, which falls in the upper tail.
 
@@ -453,14 +462,14 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 where σ_d is the standard deviation of d_i between two equivalent rows and 1 − β is the per-guard power at a true difference of zero. The joint pass rate under no change is set to at least 80% across the 3 guards × 2 models = 6 guard tests. This gives per-guard power 0.8^(1/6) ≈ 0.964 and z₁₋β ≈ 1.79, so the multiplier is (1.645 + 1.79) ≈ 3.44. Treating the guards as independent understates the joint pass rate under positive correlation, so 80% is a floor. The planning value is σ_d = 0.30.
 
-| Gated metric | Evaluation N (default counts) | Margin (σ_d = 0.30) | With option 1(a), N ≈ 70 |
-|---|---|---|---|
-| Entitled accuracy | ~318 | 6 points | 6 |
-| Reader withheld rate | ~290 | 7 points | 7 |
-| Unanswerable abstention | ~42 | 16 points | 13 |
-| Entitled calculation accuracy | ~36 | 18 points | 13 |
-| Supersession, synonym, multi_hop accuracy | ~21–28 each | not gated; reported | — |
-| Tokens and cost per correct answer | ratio | not gated; reported | — |
+| Gated metric | Evaluation N (decided counts, option 1(a)) | Margin (σ_d = 0.30) |
+|---|---|---|
+| Entitled accuracy | ~350 | 6 points |
+| Reader withheld rate | ~330 | 6 points |
+| Unanswerable abstention | ~70 | 13 points |
+| Entitled calculation accuracy | ~70 | 13 points |
+| Supersession, synonym, multi_hop accuracy | ~21–28 each | not gated; reported |
+| Tokens and cost per correct answer | ratio | not gated; reported |
 
 Under no change, then:
 - each guard passes with about 96% probability, and all six together with at least about 80%;
@@ -496,7 +505,7 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 
 - **Cost.** A full Opus sweep is roughly US$1,000–1,500. → The cost gate, slices by `ARMS`, `MODELS`, `KINDS`, `SLICE` and `LIMIT`, A1 caching, and offline re-scoring.
 - **Cached long context looks cheap.** A1 can cost less than A3 while processing ten times the tokens. → H5 is judged on tokens; cost is shown as charged and at uncached list price.
-- **Small subsets.** Unanswerable and calculation support only wide margins, and H2 and H4 can't be confirmed at the default counts. → Stated in D16; growing them is open question 1.
+- **Small subsets.** Even at about 70 evaluation questions each, unanswerable and calculation support only 13-point margins, and H2 and H4 stay descriptive. → Stated in D16; the owner chose to grow both to about 100 (option 1(a)).
 - **Scorer misses.** Negated phrases match, and bare numbers match when the unit is left out. → Accepted misses, counted in the calibration audit; the scattershot flag and `mixed` outcome catch the main credit errors.
 - **Leaks no rule catches** (a figure in words beyond twenty, or rounded to one significant figure). → Lenient leak normalisation, the secondary scan, and context leaks counted by classification as well as terms.
 - **Hosted model drift.** `claude-opus-5-5` and Ollama Cloud's `gemma4:31b` are names, not pinned snapshots, and Ollama Cloud may expose no digest. → Response IDs and digests recorded; keep decisions re-run a reference row older than 30 days.
@@ -508,26 +517,17 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 - **Packs outrank the corpus on some questions.** Packs and corpus share one index; `make demo-smoke` already shows corpus procedures outranking two pack referrals, and the reverse will happen for some benchmark questions. → The packs are in every arm's document universe, so the comparison stays fair; recall counts corpus documents only and reports how often a pack document ranked first. Anyone who wants a corpus-only stack needs the corpus-removal follow-up that `add-demo-corpus` left open. Runs on such a stack have a different document universe, so the report won't compare them with runs that include packs (D15).
 - **Seed time.** Every corpus seed re-embeds every chunk: 12–14 minutes for v1.0.0, somewhat longer for v1.1.0. → Seed once per corpus version; re-seed without `CORPUS` otherwise (`docs/DEMO.md` §7).
 
-## Open Questions
+## Owner decisions
 
-Each has a recommendation; the owner decides before `bench/hypotheses.yaml` lands.
+All open questions are closed. The statistician's review (task 8.1) may still change D16's rules before `bench/hypotheses.yaml` merges.
 
-1. **Small subsets: corpus size versus margin.** Planning values from D16 (σ_d = 0.30, six guard tests, joint pass rate ≥ 80% under no change):
-
-   | Option | Unanswerable (eval N → margin) | Calculation (eval N → margin) | H4 confirmable? |
-   |---|---|---|---|
-   | (a) grow each to ~100 in `v1.1.0` | ~70 → 13 | ~70 → 13 | only at ≥ 68/70 |
-   | (a′) grow each to ~145 | ~100 → 11 | ~100 → 11 | only at ≥ 96/100 |
-   | (b) keep ~60 and 52 | ~42 → 16 | ~36 → 18 | no |
-   | (c) keep the counts, all into evaluation | 60 → 14 | 52 → 15 | no |
-   | (d) keep the counts, don't gate these two (one guard besides the target, two tests, per-guard power 0.89; entitled and reader margins fall to 5 and 6) | not gated | not gated | no |
-
-   H2 stays descriptive under every option (it needs about 155 calculation questions in evaluation). **Recommendation: (a)**, because abstention and calculations are the programme's headline claims and 13 points still catches a real collapse. Choose (d) if corpus work must stay small.
-2. **A1 wording.** The band summary says A1 gets "the persona's entitled documents". **Recommendation:** approve replacing it, in this change's pull request, with "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)". I haven't edited the summary, because this change's brief limits roadmap edits to its own item.
-3. **Baseline budget and time.** About US$1,000–1,500 on Opus for the whole question set, and about 11–12 hours per model at 8 in parallel (about a day for both models); about US$200 and 2–3 hours per model for a later keep decision. **Recommendation:** approve up to US$1,500, and allow 16 in parallel if rate limits permit.
-4. **Seed and split.** **Recommendation:** fix the seed now (task 0.2), with 30% development by per-question hash.
-5. **`mixed` supersession answers.** **Recommendation:** not right, unless the calibration audit shows most are correct answers that mention history. Decide after the audit, before the scorer is locked.
-6. **Nightly.** **Recommendation:** no scheduled workflow; document a slice (A3 only, gemma4:31b, one run, development slice) an operator can schedule.
-7. **Stub tools in A3.** **Recommendation:** pass the tool list through as is.
-8. **Opus effort.** **Recommendation:** `medium` in every arm.
-9. **Is H1's 15-point target realistic on the entitled set?** openCG already finds the answering document in its top 10 for 92.5% of questions, so the entitled-set gap over plain RAG depends on answer quality more than retrieval, and may be smaller than 15 points, while the leak and withheld results carry openCG's access-control advantage. **Recommendation:** keep the target as pre-registered and report the reader set beside it; if the owner wants a confirmatory access-control claim, add a pre-registered reader-set hypothesis (A3 withheld rate over A2's) to the H1 family before `hypotheses.yaml` lands, for the statistician to size.
+1. **Decided by the owner, 2026-12-02: corpus option (a).** Unanswerable and calculation questions each grow to about 100 in `v1.1.0` (about 70 in evaluation each, 13-point margins at σ_d = 0.30). H2 and H4 stay descriptive. The alternatives considered were (a′) about 145 each, (b) the current counts, (c) all into evaluation, and (d) no gating of these two.
+2. **Decided by the owner, 2026-12-02: the A1 wording.** The Now band's summary now reads "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)"; this change edits it.
+3. **Decided by the owner, 2026-12-02: budget and time.** The baseline budget is up to US$1,500 on Opus, with 16 conversations in parallel if rate limits allow. At the decided counts the estimate is about US$1,100–1,650 and 12–13 hours per model at 8 in parallel (D9); if calibration's estimate exceeds US$1,500, the owner decides before the baseline.
+4. **Decided by the owner, 2026-12-02: seed and split.** 30% development by per-question hash; the seed is fixed before calibration (task 0.4).
+5. **Decided by the owner, 2026-12-02: `mixed` supersession answers** are not right by default. The owner reviews this once more after the calibration audit, before the scorer is locked (task 7.3).
+6. **Decided by the owner, 2026-12-02: no scheduled workflow.** The docs describe a nightly-sized slice (A3 only, gemma4:31b, one run, development slice) an operator can schedule.
+7. **Decided by the owner, 2026-12-02: stub tools in A3** are passed through as is.
+8. **Decided by the owner, 2026-12-02: Opus effort** is `medium` in every arm.
+9. **Decided by the owner, 2026-12-02: H1's 15-point target is kept**, and a second confirmatory hypothesis, H6, is added for the reader set (D16 S4). δ_R and the reader-set sample size are the statistician's to set; this design recommends starting at 25 points.
+10. **Decided by the owner, 2026-12-02: a human statistician reviews D16** before `bench/hypotheses.yaml` merges (task 8.1), and nothing that depends on the hypotheses runs before that.

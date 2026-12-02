@@ -35,7 +35,8 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **recall:** first-call and whole-conversation recall of corpus documents only (pack documents never match), from fragments and from openCG's audit candidates resolved at run time.
 - **Method**, after NVIDIA's auto-ontology-eval, with every statistical choice collected in one design section (D16) for a statistician to review before `bench/hypotheses.yaml` merges:
   - three runs per arm and model; a question-clustered bootstrap for intervals; one-sided paired t-tests (and an exact binomial for a single-arm rate) for decisions; McNemar's test and the flipped questions as description;
-  - one confirmatory family, H1 (A3 at least 15 points over A2 and over A2b, on each model; Holm, m = 4); H2, H4 and H5 descriptive, because their counts can't support confirmation; H3 (zero leaks) a hard check;
+  - one confirmatory family of six tests under Holm (m = 6): H1, A3 at least 15 points over A2 and over A2b on entitled accuracy, on each model; and H6, A3 withholds confidential answers from `demo-reader` more often than A2, on each model, by a margin δ_R the statistician sets (recommended start: 25 points). H2, H4 and H5 are descriptive, because their counts can't support confirmation; H3 (zero leaks) is a hard check;
+  - a human statistician reviews the statistics before `bench/hypotheses.yaml` merges, and nothing that depends on the hypotheses runs before that;
   - a keep rule that must hold on both models: a gain on the target metric, no leaks, and non-inferiority on the other gated metrics at margins sized with stated α and power;
   - no decision on any gated subset with more than 5% missing, with a worst-case bound shown; only transient failures retried;
   - a development slice (30%, by per-question hash) for calibration and later iteration, and a locked evaluation set with a ledger;
@@ -44,18 +45,17 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - an `expect` block on every question, shaped by kind;
   - a `fictional` tag on questions whose figures are Juniper Bay's own;
   - checks that every question's confidential documents come from one division, and that every fact names its source document;
-  - at least 60 unanswerable questions;
+  - at least 100 unanswerable questions, and calculations grown from 52 to at least 100;
   - at least 40 supersession questions, with superseded document versions loaded as live documents;
   - at least 40 synonym and codename questions;
   - at least 30 questions needing three or more documents;
-  - higher minimums for unanswerable and calculation questions if the owner picks that option (open question 1).
 - **`make demo-corpus-smoke` handles the new kinds:** every question is still leak-checked, and the hit rate counts only questions with an answering document. `demo/scripts/leakterms.py` carries each fact's source document.
 - **CI:** the `static` job runs the harness's offline unit tests, and, as its own step, a check that fails if any workflow runs the benchmark or seeds or checks the bulk corpus.
 - **A published baseline scorecard** of openCG as it is today: `bench/scorecards/<date>-baseline.md` and `.json`, the raw results attached to a release, and `docs/BENCHMARK.md`.
 
 ## Deviations from the roadmap
 
-- **A1 is narrowed.** The Now summary says A1 gets "the persona's entitled documents". All of them come to about 1.4 million tokens, over any context window, so A1 uses the documents of the question's divisions (design D3). The summary line is not edited in this change; the owner is asked to approve the wording (open question 2).
+- **A1 is narrowed.** The Now summary says A1 gets "the persona's entitled documents". All of them come to about 1.4 million tokens, over any context window, so A1 uses the documents of the question's divisions (design D3). The owner approved the new wording on 2026-12-02, and this change edits the summary line to match.
 - **Who asks what.** The item says every question is asked "as the entitled persona and as `demo-reader`". A question with no confidential document is asked once, because both identities are entitled to it; unanswerable questions are asked as their division's account; the reader set covers questions with a confidential document only. The item's Scope is edited to say so.
 - **No scheduled run.** The item says "by hand or nightly with keys". This change ships no schedule; the docs describe a nightly-sized slice an operator can schedule. The item's Scope is edited to say so.
 - **Expected values.** The item's corpus additions gain an `expect` block on every existing question, which judge-free scoring needs.
@@ -93,7 +93,7 @@ No service capability changes. The harness reads openCG through its MCP tools, Q
 - **Dependencies:** `anthropic`, `mcp`, `httpx`, `psycopg[binary]` and `pyyaml`, with `pytest`, `pytest-asyncio` and `respx` for development, in `bench/uv.lock` only; the `dependency-review` check reviews it.
 - **Other repository:** the corpus additions and the `v1.1.0` release in `Intelliware/juniper-bay-corpus`.
 - **Seed time:** ingestion re-embeds every chunk on every run. Loading v1.0.0 took 12–14 minutes, every re-seed with `CORPUS` set takes as long, and v1.1.0 adds documents, so it will take somewhat longer. Seed once per corpus version, and re-seed without `CORPUS` otherwise (`docs/DEMO.md` §7).
-- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200. Time is about 11–12 hours per model at eight conversations in parallel, dominated by model calls (design D9). Tokens come straight from Keycloak's token endpoint, cached per account; fetching them through `kcadm`, as the corpus smoke check does (27 minutes for about 700 retrievals), would add about 2 seconds per retrieval. gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
+- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200. Time is about 11–12 hours per model at eight conversations in parallel, dominated by model calls (design D9). At the owner's decided counts (about 560 questions) both rise by about 10%, to about US$1,100–1,650 and 12–13 hours per model; the owner approved up to US$1,500, with 16 in parallel if rate limits allow, and decides again if calibration's estimate exceeds it. Tokens come straight from Keycloak's token endpoint, cached per account; fetching them through `kcadm`, as the corpus smoke check does (27 minutes for about 700 retrievals), would add about 2 seconds per retrieval. gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
 - **Roadmap neighbours:**
   - `add-demo-corpus` must ship first, including its `v1.0.0` corpus release; this change publishes `v1.1.0` and patches its smoke check;
   - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12 and D16;
