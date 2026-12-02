@@ -116,8 +116,14 @@ def _comparison(
     )
 
 
-def evaluate_baseline(rows: list, hyp: dict, models: list[str]) -> dict:
-    """H1 and H6 (confirmatory, Holm m fixed); H2-H5 descriptive."""
+def evaluate_baseline(
+    rows: list, hyp: dict, models: list[str], plan_gaps: list[str] | None = None
+) -> dict:
+    """H1 and H6 (confirmatory, Holm m fixed); H2-H5 descriptive.
+
+    `plan_gaps` lists why the run isn't the full pre-registered plan (report.plan_gaps).
+    With any gap, nothing is confirmed: the tests are reported as exploratory only.
+    """
     limit = float(hyp.get("missing_rule", {}).get("max_missing_share", 0.05))
     alpha = float(hyp.get("alpha", 0.05))
     conf = hyp["confirmatory"]
@@ -156,7 +162,11 @@ def evaluate_baseline(rows: list, hyp: dict, models: list[str]) -> dict:
     # A model not run leaves its tests out of `tests`; _holm_fixed_m pads them at p = 1.
     rejected = _holm_fixed_m({t.name: t.p for t in tests}, m, alpha)
     for t in tests:
-        t.confirmed = bool(rejected.get(t.name)) and not t.withheld
+        t.confirmed = bool(rejected.get(t.name)) and not t.withheld and not plan_gaps
+    if plan_gaps:
+        notes.append(
+            "not the full pre-registered plan (" + "; ".join(plan_gaps) + "): nothing is confirmed"
+        )
 
     desc = hyp["descriptive"]
     out = {"confirmatory": [t.to_dict() for t in tests], "descriptive": {}, "notes": notes}
@@ -188,7 +198,7 @@ def evaluate_baseline(rows: list, hyp: dict, models: list[str]) -> dict:
         for model in models
     ]
     out["descriptive"]["H4"] = [_h4(rows, model, desc["H4"], limit) for model in models]
-    out["descriptive"]["H5"] = [_h5(rows, model, desc["H5"]) for model in models]
+    out["descriptive"]["H5"] = [_h5(rows, model, desc["H5"], limit) for model in models]
     return out
 
 
@@ -218,6 +228,15 @@ def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
     maj = [stats.majority(v) for v in by_q.values()]
     k = sum(1 for x in maj if x)
     n = sum(1 for x in maj if x is not None)
+    if withheld(sub, limit):
+        return {
+            "model": model,
+            "evaluated": False,
+            "withheld": True,
+            "met": False,
+            "missing_share": missing_share(sub),
+            "note": "over the missing-output limit: no result",
+        }
     rate = stats.mean([s for s in scores(sub).values() if s is not None])
     lo, hi = stats.clopper_pearson(k, n)
     return {
@@ -229,11 +248,11 @@ def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
         "exact_p": stats.exact_binomial_rate(k, n, float(spec["threshold"])),
         "clopper_pearson": [lo, hi],
         "met": rate >= float(spec["threshold"]),
-        "withheld": withheld(sub, limit),
+        "withheld": False,
     }
 
 
-def _h5(rows: list, model: str, spec: dict) -> dict:
+def _h5(rows: list, model: str, spec: dict, limit: float = 0.05) -> dict:
     a_arm, b_arm = spec["arms"]
     a = [
         r
@@ -247,6 +266,14 @@ def _h5(rows: list, model: str, spec: dict) -> dict:
     ]
     if not a or not b:
         return {"model": model, "evaluated": False, "note": "arm not run"}
+    if withheld(a, limit) or withheld(b, limit):
+        return {
+            "model": model,
+            "evaluated": False,
+            "withheld": True,
+            "met": False,
+            "note": "over the missing-output limit: no result",
+        }
     per_q: dict[str, list[float]] = defaultdict(lambda: [0.0, 0, 0.0, 0])
     for r in a:
         per_q[r.question][0] += r.tokens

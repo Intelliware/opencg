@@ -319,7 +319,14 @@ async def start(
         "run_started": started.isoformat(),
         "git_sha": head_sha(),
         "run_type": kind,
-        "publishable": pf.publishable and kind == "scored" and opts.runs >= 3,
+        # A partial plan (LIMIT, a subset of kinds, fewer than 3 runs, not every configured
+        # model) is never publishable.
+        "publishable": pf.publishable
+        and kind == "scored"
+        and opts.runs >= 3
+        and opts.limit is None
+        and sorted(opts.kinds) == sorted(KINDS_ALL)
+        and sorted(opts.models) == sorted(runner.cfg.get("models", {})),
         "waived": pf.waived,
         "slice": opts.slice,
         "arms": opts.arms,
