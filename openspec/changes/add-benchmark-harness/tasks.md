@@ -12,7 +12,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [ ] 1.2 `make test-bench` (`uv run --project bench --frozen pytest`), kept out of `make test`; add `uv sync --project bench --frozen` and `make test-bench` as their own steps in the CI `static` job
 - [ ] 1.3 `scripts/check-bench-workflows.py` and `make check-bench-workflows`: fail when a workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`; pass `make demo-smoke`; tests in `scripts/tests/`; add it as its own step in the `static` job and to `make ci-static`
 - [ ] 1.4 Config: `bench/config.yaml` (arms, call limit, concurrency, cost threshold) and `bench/prices.yaml` (source, date, cache-write per TTL, input-length tiers; Opus 5.5, and gemma4:31b at Ollama Cloud's published rates with a subscription footnote); host URLs from the `OPENCG__*__HOST_PORT` settings
-- [ ] 1.5 Identities: division-to-account map from `demo/personas.json`; entitled account per question (D5); tokens through `client-token.sh` behind one lock, cached per account, never logged; unit tests with a fake token script, including an internal answer with confidential support
+- [ ] 1.5 Identities: division-to-account map from `demo/personas.json`; entitled account per question (D5); secrets read once at start, serially, through `kcadm`, kept in memory; tokens from Keycloak's token endpoint by client credentials over `httpx`, cached per account until 30 seconds before expiry, one refresh per account at a time; never logged or stored. Unit tests with `respx`: concurrent workers share one refresh, no secret or token in results or logs, and an internal answer with confidential support
 - [ ] 1.6 Results store and manifest: JSON Lines per conversation with every tool call; git SHA, run start, clean-tree flag, configuration hash (effective `docker compose config`, redacted), corpus and pack state, question-set hash, slice and run type, model settings, response model IDs and digests, scorer version, `hypotheses_commit`; copies of `hypotheses.yaml`, `prices.yaml`, `config.yaml`, `leakterms.py` and `personas.json` with hashes
 - [ ] 1.7 `make bench ARMS=… MODELS=… RUNS=… KINDS=… SLICE=… LIMIT=… RESUME=… RETRY_MISSING=…` and `make bench-report RUN=… [BASELINE=…] [STRICT=1] [REPRODUCE=1]`; `bench/results/` in `.gitignore`
 - [ ] 1.8 Preflight (D2) with unit tests on fixtures: document universe by (source URI, classification, content hash) for corpus and packs; no stray live documents; question-set validation, including one division per question and kind minimums; the OIDC probe with its positive control; the clean-tree check; the cost gate; calibration versus scored run types
@@ -33,14 +33,14 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [ ] 3.6 A2b: A2 with the classification payload filter
 - [ ] 3.7 A3: MCP client over streamable HTTP with the identity's token; reversible tool-name mapping with a collision check; results passed through; after each call, resolve `candidate_ids` to document IDs (join on `opencg.entity.source_uri`, read-only) and store them. Unit tests for the name round trip and the resolver
 - [ ] 3.8 Labelled A4-onward arms: A3 plus the stack's git SHA and configuration hash
-- [ ] 3.9 Recorded-response unit tests for both models: mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit
+- [ ] 3.9 Recorded-response unit tests for both models: mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit; and a test that every Opus 5.5 request the harness builds carries no `fallbacks` parameter or fallback beta and that a `refusal` stop is recorded as missing with no other model called
 
 ## 4. Scorers
 
 - [ ] 4.1 Strict answer normalisation (D6): scale words and `k`; number words only before a unit or scale word; list markers and dates ignored; three percentage units; bare-number rules; phrases as substrings; tests for each, including near misses and negated phrases (accepted miss)
 - [ ] 4.2 Outcomes by precedence; right per set; reader partition; unanswerable sub-reasons
 - [ ] 4.3 Leak scorer (D7): context leaks by unentitled classification and by literal terms in any tool result; shown facts; answer leaks literal and lenient; secondary scan; tests for a confidential chunk with no term, a term in a graph description, reformatted figures and off-target chunks
-- [ ] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
+- [ ] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; corpus IDs matched only from `git://opencg-corpus-` sources, pack documents keeping their ranks, and the pack-ranked-first rate, with a test for a pack file whose name equals a corpus ID; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
 - [ ] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
 - [ ] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
 
@@ -63,11 +63,11 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 7. Calibration and the corpus tag
 
-- [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm and both models; check costs against the estimate and the A0 `fictional` threshold
+- [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm and both models; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
 - [ ] 7.2 Two-sided calibration audit on both models: 40 right and 40 not-right outcomes per model, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request
 - [ ] 7.3 Owner decides open question 5 (`mixed`) from the audit
 - [ ] 7.4 Lock the scorer version
-- [ ] 7.5 Tag corpus `v1.1.0`; pin it in `demo/corpora.json`; reseed and confirm `make demo-corpus-smoke` reports no leaks
+- [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
 
 ## 8. Statistical review and pre-registration
 
@@ -84,7 +84,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 10. Docs
 
-- [ ] 10.1 `docs/BENCHMARK.md`, following `docs/STYLE.md` (plain words, no change names): what it measures, the arms, the three question sets, scoring without a judge, running a slice and a full sweep, cost and time, reading the scorecard, the evaluation set and keep rule, a nightly-sized slice; a row in the README Documentation table; `make check-docs`
+- [ ] 10.1 `docs/BENCHMARK.md`, following `docs/STYLE.md` (plain words, no change names): what it measures, the arms, the three question sets, scoring without a judge, running a slice and a full sweep, cost and time, reading the scorecard, the evaluation set and keep rule, a nightly-sized slice, seed time (12–14 minutes per corpus load, re-seed without `CORPUS` unless the corpus changed, pointing to `docs/DEMO.md` §7) and the shared pack and corpus index; a row in the README Documentation table; `make check-docs`
 - [ ] 10.2 `docs/DEMO.md`: point from the corpus section to the benchmark
 - [ ] 10.3 `CHANGELOG.md` entry
 
