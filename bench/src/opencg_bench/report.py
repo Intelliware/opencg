@@ -144,7 +144,12 @@ def score_records(
         cost = price.cost(usage) if price else 0.0
         list_cost = price.list_cost(usage) if price else 0.0
         rcl = (
-            recall(rec.get("tool_calls") or [], q.answer_doc, q.support_docs)
+            recall(
+                rec.get("tool_calls") or [],
+                q.answer_doc,
+                q.support_docs,
+                with_candidates=base_arm(arm) == "A3",
+            )
             if base_arm(arm) in RETRIEVAL_ARMS
             else None
         )
@@ -229,7 +234,8 @@ def _efficiency(rows: list) -> dict:
 
 
 def _recall_summary(rows: list) -> dict | None:
-    recs = [r.recall for r in rows if r.recall is not None]
+    # conversations with a result; a missing one never showed the model anything
+    recs = [r.recall for r in rows if r.recall is not None and r.right is not None]
     if not recs:
         return None
 
@@ -244,6 +250,9 @@ def _recall_summary(rows: list) -> dict | None:
         "conversation": frac(lambda x: x["conversation"]),
         "support": frac(lambda x: x["support"]),
         "pack_first": frac(lambda x: x["pack_first"]),
+        "candidate_first_at_1": frac(lambda x: (x["candidate_first_at"] or {}).get("1")),
+        "candidate_first_at_3": frac(lambda x: (x["candidate_first_at"] or {}).get("3")),
+        "candidate_first_at_5": frac(lambda x: (x["candidate_first_at"] or {}).get("5")),
         "candidate_conversation": frac(lambda x: x["candidate_conversation"]),
     }
 

@@ -94,15 +94,22 @@ def _retrieval_calls(tool_calls: list[dict]) -> list[dict]:
 
 
 def recall(
-    tool_calls: list[dict], answer_doc: str | None, support_docs: tuple[str, ...]
+    tool_calls: list[dict],
+    answer_doc: str | None,
+    support_docs: tuple[str, ...],
+    with_candidates: bool = False,
 ) -> Recall | None:
-    """Recall for a retrieval-arm conversation; zero when it made no retrieval call (D8)."""
+    """Recall for a retrieval-arm conversation; zero when it made no retrieval call (D8).
+    `with_candidates` (A3 and later) scores audit-candidate recall too, zero without a call."""
     if not answer_doc:
         return None
     calls = _retrieval_calls(tool_calls)
     if not calls:
         zero = dict.fromkeys(KS, False)
-        return Recall(zero, False, False if support_docs else None, False)
+        rec = Recall(zero, False, False if support_docs else None, False)
+        if with_candidates:
+            rec.candidate_first_at, rec.candidate_conversation = dict.fromkeys(KS, False), False
+        return rec
     first = unique_docs([f["source_uri"] for f in calls[0].get("fragments") or []])
     first_at = {k: answer_doc in first[:k] for k in KS}
     seen = {
@@ -116,7 +123,7 @@ def recall(
         all(s in seen for s in support_docs) if support_docs else None,
         pack_first,
     )
-    if any("candidate_uris" in c for c in calls):
+    if with_candidates or any("candidate_uris" in c for c in calls):
         cand_first = unique_docs(calls[0].get("candidate_uris") or [])
         cand_all = {d for c in calls for d in unique_docs(c.get("candidate_uris") or [])}
         rec.candidate_first_at = {k: answer_doc in cand_first[:k] for k in KS}

@@ -79,3 +79,19 @@ def test_support_documents() -> None:
     c2 = call("search_knowledge", [f"{C}s2.md"])
     assert recall([c1, c2], "d", ("s1", "s2")).support is True
     assert recall([c1], "d", ("s1", "s2")).support is False
+
+
+def test_a3_without_a_retrieval_call_scores_zero_candidate_recall() -> None:
+    r = recall([{"name": "opencg__search", "text": "stub"}], "d", (), with_candidates=True)
+    assert r.candidate_first_at == {1: False, 3: False, 5: False}
+    assert r.candidate_conversation is False
+
+
+def test_candidate_first_call_recall_at_k() -> None:
+    c = call(
+        "opencg__retrieve_for_context",
+        [f"{C}x.md"],
+        candidate_uris=[f"{C}a.md", f"{C}b.md", f"{C}d.md#chunk=1"],
+    )
+    r = recall([c], "d", (), with_candidates=True)
+    assert r.candidate_first_at == {1: False, 3: True, 5: True}

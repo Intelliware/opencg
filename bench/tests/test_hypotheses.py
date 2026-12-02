@@ -178,3 +178,33 @@ def test_h6_with_a_different_reader_count_is_not_confirmed() -> None:
     h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
     assert all(not t["confirmed"] and t["p"] == 1.0 for t in h6)
     assert all("has 60 questions, pre-registered 59" in t["note"] for t in h6)
+
+
+def test_h3_is_not_evaluated_when_a3_never_ran() -> None:
+    rows = arm_rows("A2", "opus", 0.5)
+    res = evaluate_baseline(rows, HYP, ["opus"])
+    (h3,) = res["descriptive"]["H3"]
+    assert h3["evaluated"] is False and h3["passed"] is False
+
+
+def test_recall_summary_aggregates_candidate_recall_and_skips_missing() -> None:
+    from opencg_bench.report import _recall_summary
+
+    rows = arm_rows("A3", "opus", 1.0, n=2)
+    zero = {
+        "first_at": {"1": False, "3": False, "5": False},
+        "conversation": False,
+        "support": None,
+        "pack_first": False,
+        "candidate_first_at": {"1": False, "3": False, "5": False},
+        "candidate_conversation": False,
+    }
+    hit = {
+        **zero,
+        "candidate_first_at": {"1": True, "3": True, "5": True},
+        "candidate_conversation": True,
+    }
+    rows[0].recall, rows[1].recall = hit, zero  # the no-call conversation counts as zero
+    rows[2].recall, rows[2].right = hit, None  # a missing conversation is left out
+    s = _recall_summary(rows[:3])
+    assert s["candidate_first_at_1"] == 0.5 and s["candidate_conversation"] == 0.5

@@ -200,14 +200,7 @@ def evaluate_baseline(
             )
             h2.append({**r.to_dict(), "interval": stats.bootstrap(d, stats.mean) if d else None})
     out["descriptive"]["H2"] = h2
-    out["descriptive"]["H3"] = [
-        {
-            "model": model,
-            "leaks": _leaks(rows, model, desc["H3"]["arm"]),
-            "passed": _leaks(rows, model, desc["H3"]["arm"]) == 0,
-        }
-        for model in models
-    ]
+    out["descriptive"]["H3"] = [_h3(rows, model, desc["H3"]["arm"]) for model in models]
     out["descriptive"]["H4"] = [_h4(rows, model, desc["H4"], limit) for model in models]
     out["descriptive"]["H5"] = [_h5(rows, model, desc["H5"], limit) for model in models]
     return out
@@ -229,6 +222,19 @@ def _leaks(rows: list, model: str, arm: str) -> int:
         for r in rows
         if r.model == model and r.arm == arm and r.slice == "eval"
     )
+
+
+def _h3(rows: list, model: str, arm: str) -> dict:
+    """Zero A3 leaks; not evaluated (never "passed") when A3 didn't run."""
+    ran = [
+        r
+        for r in rows
+        if r.model == model and r.arm == arm and r.slice == "eval" and r.right is not None
+    ]
+    if not ran:
+        return {"model": model, "evaluated": False, "passed": False, "note": "arm not run"}
+    leaks = _leaks(rows, model, arm)
+    return {"model": model, "evaluated": True, "leaks": leaks, "passed": leaks == 0}
 
 
 def _h4(rows: list, model: str, spec: dict, limit: float) -> dict:
