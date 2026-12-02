@@ -98,8 +98,11 @@ def test_refuses_when_main_is_not_an_ancestor(tmp_path: Path) -> None:
 
 
 def _store(tmp_path: Path, work: Path, commit: str, run_sha: str) -> RunStore:
+    from opencg_bench.results import INPUT_FILES
+
     store = RunStore("r", tmp_path / "results")
-    hashes = store.copy_inputs({"hypotheses.yaml": work / "bench" / "hypotheses.yaml"})
+    files = {k: v for k, v in INPUT_FILES.items() if k != "hypotheses.yaml"}
+    hashes = store.copy_inputs({**files, "hypotheses.yaml": work / "bench" / "hypotheses.yaml"})
     store.write_manifest(
         {
             "run_type": "scored",
@@ -164,3 +167,40 @@ def test_publishable_rescore_refuses_a_changed_leak_matcher(tmp_path: Path, monk
     store.manifest_path.write_text(json.dumps(man))
     v = verify_run(store, cwd=work, publishable=True)
     assert any("leakterms.py has changed" in p for p in v.problems)
+
+
+def test_a_missing_required_copy_is_a_problem(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    store = _store(
+        tmp_path, work, git(work, "rev-parse", "origin/main"), git(work, "rev-parse", "HEAD")
+    )
+    (store.inputs / "personas.json").unlink()
+    man = store.manifest()
+    del man["inputs"]["leakterms.py"]
+    store.manifest_path.write_text(json.dumps(man))
+    problems = verify_run(store, cwd=work).problems
+    assert "run folder is missing its copy of personas.json" in problems
+    assert "the manifest records no copy of leakterms.py" in problems
+
+
+def test_a_scored_run_without_its_hypotheses_copy_fails(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    store = _store(
+        tmp_path, work, git(work, "rev-parse", "origin/main"), git(work, "rev-parse", "HEAD")
+    )
+    (store.inputs / "hypotheses.yaml").unlink()
+    problems = verify_run(store, cwd=work).problems
+    assert "the run folder has no copy of hypotheses.yaml" in problems
+
+
+def test_a_recorded_commit_without_the_hypotheses_file_fails(tmp_path: Path) -> None:
+    work = repo_with_origin(tmp_path)
+    head = git(work, "rev-parse", "HEAD")
+    store = _store(tmp_path, work, git(work, "rev-parse", "origin/main"), head)
+    git(work, "rm", "-q", "bench/hypotheses.yaml")
+    git(work, "commit", "-qm", "drop hypotheses")
+    man = store.manifest()
+    man["prereg"]["commit"] = git(work, "rev-parse", "HEAD")  # a commit without the file
+    store.manifest_path.write_text(json.dumps(man))
+    problems = verify_run(store, cwd=work).problems
+    assert any("has no bench/hypotheses.yaml" in p for p in problems)

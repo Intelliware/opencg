@@ -102,7 +102,14 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
     """Offline checks of a run folder (D11). With git available, re-check the commit."""
     v = Verification()
     man = store.manifest()
-    for name, want in (man.get("inputs") or {}).items():
+    recorded = man.get("inputs") or {}
+    # Every run copies these; a scored run's pre-registration too. A missing copy fails.
+    required = {"prices.yaml", "config.yaml", "leakterms.py", "personas.json"}
+    if man.get("run_type") == "scored":
+        required.add("hypotheses.yaml")
+    for name in sorted(required - set(recorded)):
+        v.problems.append(f"the manifest records no copy of {name}")
+    for name, want in recorded.items():
         path = store.inputs / name
         if not path.is_file():
             v.problems.append(f"run folder is missing its copy of {name}")
@@ -114,11 +121,15 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
             v.problems.append("a scored run has no pre-registration record")
         else:
             copy = store.inputs / "hypotheses.yaml"
-            if copy.is_file() and sha256_file(copy) != pre["blob_sha256"]:
+            if not copy.is_file():
+                v.problems.append("the run folder has no copy of hypotheses.yaml")
+            elif sha256_file(copy) != pre["blob_sha256"]:
                 v.problems.append("the run's hypotheses.yaml doesn't match the recorded commit")
             if _git(cwd, "cat-file", "-e", pre["commit"], check=False).returncode == 0:
                 blob = _blob(cwd, pre["commit"], HYPOTHESES)
-                if blob is not None and sha256_bytes(blob) != pre["blob_sha256"]:
+                if blob is None:
+                    v.problems.append(f"the recorded hypotheses commit has no {HYPOTHESES}")
+                elif sha256_bytes(blob) != pre["blob_sha256"]:
                     v.problems.append("the hypotheses commit's file doesn't match the record")
                 started = dt.datetime.fromisoformat(man["run_started"])
                 if commit_time(cwd, pre["commit"]) >= started:
