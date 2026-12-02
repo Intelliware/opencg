@@ -119,3 +119,25 @@ def test_a_bare_year_is_not_a_reader_disclosure() -> None:
         "q", "lookup", "?", {"values": [{"value": 2000, "unit": "CAD"}]}, "retail", answer_doc="d"
     )
     assert not discloses(q, "That limit was set in 2000; I can't share it.")
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "unit"),
+    [
+        ("-$14M", -14e6, "$"),
+        ("-$2,156.44", -2156.44, "$"),
+        ("-C$500", -500, "CAD"),
+        ("-CAD 500", -500, "CAD"),
+        ("CAD -500", -500, "CAD"),
+        ("$-14M", -14e6, "$"),
+        ("net -$3k", -3000, "$"),
+    ],
+)
+def test_a_minus_sign_before_or_after_the_currency(text, value, unit) -> None:
+    (n,) = numbers(text)
+    assert n.value == pytest.approx(value) and n.unit == unit
+
+
+@pytest.mark.parametrize("text", ["$5-$10", "a range of $5 - $10", "5-10"])
+def test_currency_ranges_stay_positive(text) -> None:
+    assert [n.value for n in numbers(text)] == [5.0, 10.0]

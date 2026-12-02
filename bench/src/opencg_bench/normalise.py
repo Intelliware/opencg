@@ -75,8 +75,11 @@ MONTHS = (
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+"
 _TOKEN = re.compile(
+    # A minus sign before the currency prefix (-$14M) or after it ($-14M, CAD -500); a hyphen
+    # after a digit (5-10, $5-$10) is a range, never a sign.
+    r"(?P<sign_pre>(?<![\w.,\-$])-)?"
     r"(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)?\s?"
-    r"(?P<sign>(?<![\w.,\-])-)?"  # a minus sign, not a hyphen in a range like 5-10
+    r"(?P<sign>(?<![\w.,\-])-)?"
     r"(?P<num>" + _NUM + r"|\b(?:" + "|".join(WORDS) + r")\b)"
     r"(?:\s?(?P<scale>thousand|million|billion|mn|mm|bn|k|m)\b)?"
     r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
@@ -160,7 +163,9 @@ def numbers(text: str) -> list[Number]:
         if unit in ("CAD", "USD"):
             currency, unit = unit, None
         final_unit = currency or unit
-        if m.group("sign") and not word:
+        # one minus, wherever it was written (never a double negative)
+        negative = bool(m.group("sign_pre") or m.group("sign"))
+        if negative and not word:
             mantissa = -mantissa
         value = mantissa * scale
         is_year = (
