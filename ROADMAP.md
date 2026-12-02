@@ -221,8 +221,8 @@ Each item has:
 
 ### split-keycloak-env
 
-- **Status:** proposed
-- **Size:** S
+- **Status:** in-progress
+- **Size:** M
 - **Capabilities:** identity-access
 - **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.8

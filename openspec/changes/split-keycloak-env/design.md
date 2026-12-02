@@ -211,10 +211,21 @@ This item is in the Now band but is not a benchmark row. The band summary measur
 
 Rollback: revert the change, then paste the lines back into `.env`.
 
-## Open questions
+## Decisions recorded at approval
 
-1. **Scope widening (D1).** Is moving the smoke, dev-user and demo credentials as well as the admin and database passwords acceptable? The roadmap item's Scope is edited in this pull request to say so.
-2. **Refusing in `dev` (D5).** The preflight refuses leftover lines in every environment and mode. That interrupts every existing checkout once, including `none`-mode ones made from `.env.example`. A warning-only option for `dev` is easy if you prefer it.
-3. **Automatic copy in `dev` and `test` (D4).** Is copying `.env.keycloak.example` automatically when the bundled Keycloak starts in `dev` or `test` acceptable, or should the quickstart and DEMO gain an explicit `cp .env.keycloak.example .env.keycloak` step?
-4. **Postgres restart (D4 step 4.2).** Is a one-time, announced Postgres recreation on the first switch to the bundled Keycloak acceptable? The alternative is passing the password only to the setup step, which leaves Postgres's configuration out of step with the spec.
-5. **Size.** The item is sized S, but the design now covers a preflight script with a database step and a shared parser, guard changes in three services and the Keycloak entrypoint, smoke, e2e, demo and CI wiring, and six docs. That is closer to M (under a week). Should the item be re-sized, or split, for example into the move plus the services' guards, and then the preflight and tooling?
+Decided by the owner, 2026-12-02, accepting each recommendation in the open questions of the reviewed design:
+
+1. **Scope widening (D1).** Decided by the owner, 2026-12-02: all nine Keycloak-only secrets move to `.env.keycloak`, including the smoke, dev-user and demo credentials. The roadmap item's Scope already says so.
+2. **Refusing in `dev` (D5).** Decided by the owner, 2026-12-02: the preflight refuses leftover lines in `.env` in every environment and mode, not only outside `dev`. It fires once per checkout and names the lines to move.
+3. **Automatic copy in `dev` and `test` (D4).** Decided by the owner, 2026-12-02: the stack copies `.env.keycloak.example` to `.env.keycloak` by itself when the bundled Keycloak starts in `dev` or `test`, so the README quickstart stays one copy step. Other environments still stop.
+4. **Postgres restart (D4 step 4.2).** Decided by the owner, 2026-12-02: a one-time, announced Postgres recreation on the first switch to the bundled Keycloak is accepted. If task 6.7 shows the pipeline or ingestion don't recover on their own, the preflight restarts them too.
+5. **Size and shape.** Decided by the owner, 2026-12-02: the item is re-sized to M and the change is kept whole, not split. A split would leave fresh clones broken in between. The file move alone takes the Keycloak database password out of `.env`, so a fresh `none`-mode Postgres volume gets no Keycloak database until the preflight's database step lands with it.
+
+## To verify in the first implementation phase
+
+These assumptions are in the design but have not been run. Tasks 0b.1-0b.4 check each one before the code that relies on it is written:
+
+- **`\getenv` in `psql` 16** inside the quoted SQL heredoc of `015_keycloak_db.sh`, so the password stays off every command line (D4; task 0b.1, then 2.2).
+- **Compose's env-file parsing and precedence:** it accepts `export NAME=`, strips one layer of quotes, and lets a set-but-empty shell variable win over the env file. The shared parser and the password resolution assume all three (D4, D6; task 0b.2, then 2.3).
+- **Recovery from the Postgres restart:** the pipeline and ingestion reconnect after the one-time recreation without a restart of their own, and the data volume survives (D4 step 4.2; task 0b.3, then 6.7).
+- **Compose v2.17 minimum:** several `--env-file` flags need Compose v2.17 or later, and the flag must come before the subcommand (D3, D4; task 0b.4, then 4.6 and 5.2).

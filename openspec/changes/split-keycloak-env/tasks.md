@@ -2,7 +2,24 @@
 
 - [x] 0.1 Set the `split-keycloak-env` item in `ROADMAP.md` to `proposed`, with Owner `emphilip`
 - [x] 0.2 Restate the item's Scope (design D1, D3): every Keycloak-only credential moves; Compose substitutes from the new file, Keycloak receives its secrets, Postgres receives only the database password, and no openCG service receives any of them. Set `Depends on: add-identity-and-opa` (archive order)
-- [ ] 0.3 Owner approves the proposal and answers design.md's open questions; set the item to `in-progress`
+- [x] 0.3 Owner approves the proposal and answers design.md's open questions; set the item to `in-progress` (approved 2026-12-02; decisions recorded in design.md)
+- [x] 0.4 Re-size the item to M and keep the change whole (design.md, decision 5)
+
+## 0b. Verify assumptions (first implementation phase)
+
+Run these before writing the code that relies on each one (design.md, "To verify in the first implementation phase"). If one fails, update design.md and the affected tasks first.
+
+- [ ] 0b.1 In the stack's Postgres 16 container, run a throwaway copy of the `015_keycloak_db.sh` heredoc using `\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD`. Check that it creates and updates the role, and that the password is not on `psql`'s command line (`ps` inside the container). Feeds task 2.2
+- [ ] 0b.2 With the installed Compose, check `docker compose --env-file <file> config` against a throwaway env file using dummy values:
+  - `export NAME=value`;
+  - `NAME="value"` and `NAME='value'`;
+  - a CRLF line;
+  - a repeated name;
+  - a set-but-empty shell variable against a non-empty file value.
+
+  Record the results as the parser's test cases in task 2.3
+- [ ] 0b.3 On a running `none`-mode stack, record the Postgres volume name and one catalogue row. Recreate Postgres with the Keycloak database password added. Check the volume and row survive, and whether the pipeline and ingestion serve requests again without a restart. Feeds task 6.7 and decides whether the preflight restarts them
+- [ ] 0b.4 Confirm the minimum Compose version that accepts several `--env-file` flags, and that Compose rejects `--env-file` after a subcommand. Feeds tasks 4.6 and 5.2
 
 ## 1. Env files
 
