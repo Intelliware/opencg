@@ -471,3 +471,28 @@ async def test_repeated_arms_or_models_are_refused(tmp_path, ds) -> None:
         await start(runner, Options(arms=["A3", "A3"], models=["opus"]), SEED)
     with pytest.raises(RunError, match="repeated model"):
         await start(runner, Options(arms=["A3"], models=["opus", "opus"]), SEED)
+
+
+def test_h4_met_follows_the_majority_rate_the_binomial_tests() -> None:
+    from test_hypotheses import row
+
+    # every question abstains in two of three runs: majority 10/10, mean of runs 2/3
+    rows = [
+        row(f"u{i}", "A3", "opus", run, "unanswerable", right=run != 3)
+        for i in range(10)
+        for run in (1, 2, 3)
+    ]
+    h4 = _h4(rows, "opus", {"arm": "A3", "threshold": 0.9}, 0.05)
+    assert h4["majority_abstained"] == 10 and h4["n"] == 10
+    assert h4["rate"] == 1.0 and h4["met"] is True
+    assert h4["mean_of_run_scores"] == pytest.approx(2 / 3)
+    assert h4["exact_p"] == pytest.approx(0.9**10)
+    # one abstention in three: majority 0/10, mean 1/3; never met
+    rows = [
+        row(f"u{i}", "A3", "opus", run, "unanswerable", right=run == 1)
+        for i in range(10)
+        for run in (1, 2, 3)
+    ]
+    h4 = _h4(rows, "opus", {"arm": "A3", "threshold": 0.3}, 0.05)
+    assert h4["rate"] == 0.0 and h4["met"] is False
+    assert h4["mean_of_run_scores"] == pytest.approx(1 / 3)
