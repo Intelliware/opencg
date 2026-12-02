@@ -101,15 +101,33 @@ reap_stage_leader() {
   esac
 }
 
+# stop_timer PID: stop a timer that runs as its own process group, its sleep
+# included. A child forked at the instant the first TERM is sent can miss that
+# signal and outlive its parent, so the TERM is repeated until the group is
+# empty (KILL after 2 s). The timer itself is reaped first, so only real
+# stragglers keep the loop going.
+stop_timer() {
+  local pid=$1 tries=0
+  kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+  wait "$pid" 2>/dev/null || true
+  while kill -0 -- "-$pid" >/dev/null 2>&1; do
+    if [ "$tries" -ge 20 ]; then
+      kill -KILL -- "-$pid" >/dev/null 2>&1 || true
+      break
+    fi
+    kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+}
+
 # stop_stage: stop the active stage's timer, then its whole process group
 # (TERM, then KILL after a 5 s grace), and wait until the group is gone.
 # Waiting on the stage's subshell alone isn't enough: it dies at once on TERM
 # while its children (prune.py, docker compose exec) may not.
 stop_stage() {
   if [ -n "$STAGE_TIMER" ]; then
-    # The timer is its own process group: signal the group, so its sleep goes too.
-    kill -TERM -- "-$STAGE_TIMER" >/dev/null 2>&1 || true
-    wait "$STAGE_TIMER" 2>/dev/null || true
+    stop_timer "$STAGE_TIMER"
     STAGE_TIMER=""
   fi
   if [ -n "$ACTIVE_PID" ]; then
@@ -140,7 +158,7 @@ cleanup() {
   fixture_remove "$LEGAL_RUN_ID"
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
-    kill -TERM -- "-$OVERALL_TIMER" >/dev/null 2>&1 || true
+    stop_timer "$OVERALL_TIMER"
   fi
   if [ -n "$STAGE_LOG" ]; then
     rm -f "$STAGE_LOG"

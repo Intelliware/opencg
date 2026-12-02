@@ -30,7 +30,7 @@ def _definitions() -> str:
         match = re.search(rf"^{name}\(\) \{{.*\}}$", text, flags=re.M)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
-    for name in ("reap_stage_leader", "stop_stage", "run_timed"):
+    for name in ("stop_timer", "reap_stage_leader", "stop_stage", "run_timed"):
         match = re.search(rf"^{name}\(\) \{{\n.*?\n\}}$", text, flags=re.M | re.S)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
@@ -182,6 +182,22 @@ def test_no_timer_sleep_is_left_behind(tmp_path):
     if leftover.stdout.strip():  # don't leak it past the test
         subprocess.run(["pkill", "-f", f"^sleep {deadline}$"], check=False)
     assert leftover.stdout.strip() == "", f"orphaned timer sleep: {leftover.stdout}"
+
+
+def test_instant_stages_leave_no_timer_sleep(tmp_path):
+    # A stage that ends at once races its timer's fork of `sleep`: a group TERM
+    # sent during the fork can miss the new child. Many instant stages make
+    # that race likely; none may leave its timer's sleep behind.
+    deadline = 1000 + random.randrange(9000)
+    body = f"for n in $(seq 1 40); do run_timed quick {deadline} true >/dev/null; done"
+    result = run(harness(tmp_path, body), budget=deadline + 100, timeout=120)
+    assert result.returncode == 0, result.stderr
+    leftover = subprocess.run(
+        ["pgrep", "-f", f"^sleep {deadline}$"], capture_output=True, text=True, check=False
+    )
+    if leftover.stdout.strip():  # don't leak them past the test
+        subprocess.run(["pkill", "-f", f"^sleep {deadline}$"], check=False)
+    assert leftover.stdout.strip() == "", f"orphaned timer sleeps: {leftover.stdout.split()}"
 
 
 def test_each_stage_log_is_removed_before_the_next(tmp_path):
