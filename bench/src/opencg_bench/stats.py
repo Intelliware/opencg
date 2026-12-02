@@ -153,18 +153,16 @@ class TTest:
 def paired_t_test(d: Sequence[float], delta0: float) -> TTest:
     """One-sided paired t-test of H0: mean(d) <= delta0 against mean(d) > delta0.
 
-    The null includes its boundary, so a tie never rejects. With zero variance the
-    test rejects only when the common value is strictly beyond the boundary.
+    The null includes its boundary, so a tie never rejects. With zero variance (every
+    d_i equal, which one difference trivially is) the test rejects only when the common
+    value is strictly beyond the boundary (D16 S3).
     """
     n = len(d)
     if n == 0:
         return TTest(0, 0.0, 0.0, None, 1.0)
     mean = sum(d) / n
-    if n == 1:
-        return TTest(1, mean, 0.0, None, 1.0)
-    var = sum((x - mean) ** 2 for x in d) / (n - 1)
-    sd = math.sqrt(var)
-    if sd == 0.0 or sd < 1e-15:
+    sd = math.sqrt(sum((x - mean) ** 2 for x in d) / (n - 1)) if n > 1 else 0.0
+    if sd < 1e-15:
         return TTest(n, mean, 0.0, None, 0.0 if mean > delta0 + 1e-12 else 1.0)
     t = (mean - delta0) / (sd / math.sqrt(n))
     return TTest(n, mean, sd, t, t_sf(t, n - 1))
