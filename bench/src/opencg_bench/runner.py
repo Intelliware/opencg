@@ -11,7 +11,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -157,6 +157,9 @@ class Runner:
     resolve_prereg: Callable[[dt.datetime], Prereg] = resolve_at_run_start
     window_sources: dict[str, str] = field(default_factory=dict)
     digests: dict[str, str | None] = field(default_factory=dict)
+    # Called after the cost gate and before the preflight: model setup (metadata calls)
+    # and the one-time secret reads, which shouldn't happen for a run the gate stops.
+    prepare: Callable[[], Awaitable[None]] | None = None
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
@@ -237,18 +240,20 @@ class Runner:
         done = self.store.latest()
         todo = self.store.todo(keys, retry_missing)
 
-        def order(k: Key):
-            q = next(x for x in self.ds.questions if x.id == k.question)
+        questions = {q.id: q for q in self.ds.questions}
+
+        def prefix(k: Key) -> tuple:
+            """The prompt-cache prefix group: A1's documents depend on the question's
+            divisions and the identity, and are the same in every run."""
             return (
                 k.model,
                 k.arm,
-                k.run,
-                tuple(question_divisions(self.ds, q)),
+                tuple(question_divisions(self.ds, questions[k.question])),
                 k.identity,
-                k.question,
             )
 
-        todo.sort(key=order)  # A1: grouped by division and identity for prompt caching
+        # Same prefix together, runs adjacent, so the one-hour cache stays warm (D9).
+        todo.sort(key=lambda k: (*prefix(k), k.run, k.question))
         sem = asyncio.Semaphore(int(self.cfg.get("concurrency", 8)))
 
         async def one(k: Key) -> None:
@@ -256,10 +261,25 @@ class Runner:
                 attempt = int(done[k].get("attempt", 1)) + 1 if k in done else 1
                 self.store.append(await self._conversation(k, attempt))
 
+        async def a1_group(keys: list[Key]) -> None:
+            # Warm the cache with one conversation before releasing the rest, so parallel
+            # workers read the new prefix instead of each paying a cache write.
+            await one(keys[0])
+            async with asyncio.TaskGroup() as group:
+                for k in keys[1:]:
+                    group.create_task(one(k))
+
+        groups: dict[tuple, list[Key]] = {}
+        for k in todo:
+            if base_arm(k.arm) == "A1":
+                groups.setdefault(prefix(k), []).append(k)
         # A non-transient error fails the run: the task group cancels the rest.
         async with asyncio.TaskGroup() as tg:
+            for keys in groups.values():
+                tg.create_task(a1_group(keys))
             for k in todo:
-                tg.create_task(one(k))
+                if base_arm(k.arm) != "A1":
+                    tg.create_task(one(k))
         return len(todo)
 
 
@@ -322,6 +342,8 @@ async def start(
     )
     max_usd = opts.max_usd if opts.max_usd is not None else float(runner.cfg.get("max_usd", 50))
     check_cost_gate(est, max_usd, opts.confirmed)
+    if runner.prepare is not None:
+        await runner.prepare()
 
     kind = run_type(opts.slice)
     started = runner.now()

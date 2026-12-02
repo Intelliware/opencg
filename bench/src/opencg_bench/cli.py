@@ -99,7 +99,7 @@ class LiveStack:
 async def _run(args: argparse.Namespace) -> int:
     import anthropic
 
-    from opencg_bench.models import ModelSetupError, setup_models
+    from opencg_bench.models import ModelSetupError, check_keys, setup_models
 
     cfg = load_config()
     previous = None
@@ -137,17 +137,14 @@ async def _run(args: argparse.Namespace) -> int:
     run_id = args.resume or (
         dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + head_sha()[:8]
     )
+    try:
+        check_keys(cfg, model_keys, keys)  # a missing key fails here, with no network call
+    except ModelSetupError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 2
+    model_ids = {k: cfg["models"][k]["model"] for k in model_keys}
     async with httpx.AsyncClient() as http:
-        try:
-            setup = await setup_models(
-                cfg, model_keys, keys, http, lambda k: anthropic.AsyncAnthropic(api_key=k)
-            )
-        except ModelSetupError as exc:
-            print(f"✗ {exc}", file=sys.stderr)
-            return 2
-        clients, model_ids, windows = setup.clients, setup.model_ids, setup.windows
-        needed = set(accounts.values()) | {READER}
-        secrets = load_secrets(needed)  # once, serially, through kcadm (D14)
+        secrets: dict[str, str] = {}
         tokens = TokenCache(ep.token_url, secrets, http)
         if args.concurrency:
             cfg["concurrency"] = args.concurrency
@@ -158,14 +155,25 @@ async def _run(args: argparse.Namespace) -> int:
             cfg,
             load_prices(),
             LiveStack(ep, http, tokens, cfg),
-            clients,
+            {},
             model_ids,
-            windows,
+            {},
             RunStore(run_id),
             tokens,
-            window_sources=setup.window_sources,
-            digests=setup.digests,
         )
+
+        async def prepare() -> None:
+            # After the cost gate (D9, D14): model metadata, then the one-time secret reads.
+            setup = await setup_models(
+                cfg, model_keys, keys, http, lambda k: anthropic.AsyncAnthropic(api_key=k)
+            )
+            runner.models.update(setup.clients)
+            runner.windows.update(setup.windows)
+            runner.window_sources.update(setup.window_sources)
+            runner.digests.update(setup.digests)
+            secrets.update(load_secrets(set(accounts.values()) | {READER}))  # serially, kcadm
+
+        runner.prepare = prepare
         if previous is not None:
             restored = {k: previous[k] for k in ("arms", "runs", "kinds", "slice", "limit")}
         else:
@@ -258,11 +266,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"✗ {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
+        from opencg_bench.identities import SecretError
+        from opencg_bench.models import ModelSetupError
         from opencg_bench.preflight import PreflightError
         from opencg_bench.prereg import PreregError
         from opencg_bench.prices import CostGateError
 
-        if isinstance(exc, PreflightError | PreregError | CostGateError):
+        if isinstance(
+            exc, PreflightError | PreregError | CostGateError | ModelSetupError | SecretError
+        ):
             print(f"✗ {exc}", file=sys.stderr)
             return 1
         raise
