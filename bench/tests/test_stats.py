@@ -116,6 +116,9 @@ def test_sigma_d_from_runs() -> None:
     runs = {f"q{i}": [True, True, False] for i in range(10)}
     assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(2 / 9))
     assert stats.sigma_d_from_runs({"q": [True, True, True]}) == 0.0
+    # no question with three scored runs (RUNS=1 or 2): no estimate, never a zero
+    assert stats.sigma_d_from_runs({"q": [True, False]}) is None
+    assert stats.sigma_d_from_runs({}) is None
 
 
 def test_norm_ppf() -> None:

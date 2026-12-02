@@ -333,11 +333,14 @@ def margin_points(
     return math.ceil(z * sigma_d / math.sqrt(n) * 100 - 1e-9)
 
 
-def sigma_d_from_runs(run_indicators: dict[str, list[bool]], runs_expected: int = 3) -> float:
+def sigma_d_from_runs(
+    run_indicators: dict[str, list[bool]], runs_expected: int = 3
+) -> float | None:
     """S6: sigma_d^2 = (2/3) * mean of each question's run-indicator sample variance.
 
     The 2/3 factor is for the difference of two three-run means, so only questions with
-    exactly `runs_expected` (3) non-missing runs count."""
+    exactly `runs_expected` (3) non-missing runs count. With none (a one- or two-run
+    run), there is no estimate: None, never a zero that reads as no variance."""
     variances = []
     for runs in run_indicators.values():
         vals = [1.0 if r else 0.0 for r in runs]
@@ -345,5 +348,5 @@ def sigma_d_from_runs(run_indicators: dict[str, list[bool]], runs_expected: int 
             m = mean(vals)
             variances.append(sum((v - m) ** 2 for v in vals) / (len(vals) - 1))
     if not variances:
-        return 0.0
+        return None
     return math.sqrt((2.0 / 3.0) * mean(variances))
