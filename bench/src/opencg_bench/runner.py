@@ -261,24 +261,27 @@ class Runner:
                 attempt = int(done[k].get("attempt", 1)) + 1 if k in done else 1
                 self.store.append(await self._conversation(k, attempt))
 
-        async def a1_group(keys: list[Key]) -> None:
-            # Warm the cache with one conversation before releasing the rest, so parallel
-            # workers read the new prefix instead of each paying a cache write.
-            await one(keys[0])
-            async with asyncio.TaskGroup() as group:
-                for k in keys[1:]:
-                    group.create_task(one(k))
-
         groups: dict[tuple, list[Key]] = {}
+        others: list[Key] = []
         for k in todo:
             if base_arm(k.arm) == "A1":
                 groups.setdefault(prefix(k), []).append(k)
-        # A non-transient error fails the run: the task group cancels the rest.
+            else:
+                others.append(k)
+
+        # Phase 1: everything but A1, in parallel. A non-transient error fails the run: the
+        # task group cancels the rest.
         async with asyncio.TaskGroup() as tg:
-            for keys in groups.values():
-                tg.create_task(a1_group(keys))
-            for k in todo:
-                if base_arm(k.arm) != "A1":
+            for k in others:
+                tg.create_task(one(k))
+
+        # Phase 2: A1, one prompt-cache prefix at a time, so no other work can push a warm
+        # prefix's conversations past the cache's one-hour lifetime (D9). Each group is
+        # warmed by one conversation, then drained in parallel before the next starts.
+        for keys in groups.values():
+            await one(keys[0])
+            async with asyncio.TaskGroup() as tg:
+                for k in keys[1:]:
                     tg.create_task(one(k))
         return len(todo)
 
