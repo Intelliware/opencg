@@ -6,7 +6,7 @@ The project SHALL provide a committed smoke fixture that produces fewer than 20 
 
 The fixture MUST contain enough information to exercise vector retrieval, Graphifyy symbol extraction, text relationship extraction, graph traversal, candidate promotion, and both audit stores.
 
-Each run MUST stamp a run token into the fixture's prose and code before ingesting it. The run token MUST be derived from the run ID, MUST consist only of lowercase letters and digits, and MUST differ between runs. Every smoke query whose assertion expects current-run content MUST include the run token.
+Each fixture copy MUST carry a token derived from its ID, made only of lowercase letters and digits, in every chunk it produces. Every smoke query whose assertion expects content from a copy MUST include that copy's token.
 
 #### Scenario: Default fixture remains small
 
@@ -21,60 +21,72 @@ Each run MUST stamp a run token into the fixture's prose and code before ingesti
 - **THEN** each run uses a different `git://opencg-smoke-<run-id>/` source prefix
 - **AND** mutations in the second run target only entities and edges supported by the second run
 
-#### Scenario: Every chunk carries the run token
+#### Scenario: Every chunk carries its copy's token
 
-- **WHEN** a smoke run ingests its fixture
-- **THEN** every chunk under the run's source prefix contains the run's token
-- **AND** no chunk of another run contains it
+- **WHEN** the fixture is stamped for a copy and chunked by the ingestion chunkers
+- **THEN** every prose chunk and every code symbol chunk contains the copy's token
+- **AND** no chunk contains another copy's token
 
-#### Scenario: Current-run queries carry the run token
+#### Scenario: Current-run queries carry the token
 
-- **WHEN** the smoke calls `/retrieve`, `/search/vector` or the MCP `retrieve_for_context` tool and asserts that a current-run fragment or hit is returned
-- **THEN** the query text includes the current run's token
+- **WHEN** the smoke calls `/retrieve`, `/search/vector` or the MCP `retrieve_for_context` tool and asserts that a fragment or hit from the main copy or the confidential:legal copy is returned or withheld
+- **THEN** the query text includes the token of the copy the assertion targets
 
 #### Scenario: Older copies do not match the lexical leg
 
-- **WHEN** the catalogue holds live copies of the fixture from earlier runs and the smoke retrieves with its run-token query
-- **THEN** the lexical leg's full-text match ranks only current-run entities above zero
+- **WHEN** the catalogue holds live copies of the fixture from earlier runs and the smoke retrieves with its token query
+- **THEN** the lexical leg's full-text match ranks only the targeted copy's entities above zero
 
 ## ADDED Requirements
 
 ### Requirement: Earlier-run selection
 
-Before it creates its fixture, each full smoke run SHALL prune the fixtures of earlier smoke runs. A run MUST be pruned only when its source prefix starts with `git://opencg-smoke-`, it is not the current run, and either its fixture directory no longer exists in the ingestion container or its newest entity is older than a configurable maximum age (default 7200 seconds).
+Before it creates its fixture, each full smoke run SHALL prune earlier fixture prefixes in the configured tenant. A fixture prefix MUST be pruned only when it starts with `git://opencg-smoke-`, it belongs to no copy the current run keeps, it still has a live entity or a non-tombstoned chat-stub concept, and either its fixture directory no longer exists in the ingestion container or the newest `updated_at` among its entities is older than a configurable maximum age (default 7200 seconds).
 
-#### Scenario: A running run is left alone
+#### Scenario: A prefix with its directory is left alone
 
-- **WHEN** a smoke run starts while another smoke or e2e run is in progress against the same stack and that run's fixture directory exists and is younger than the maximum age
-- **THEN** the other run's entities, concepts, edges and Qdrant points are unchanged
+- **WHEN** the prune runs while an earlier fixture prefix's directory exists in the ingestion container and its newest entity is younger than the maximum age
+- **THEN** that prefix's entities, concepts, edges and Qdrant points are unchanged
 
-#### Scenario: A run abandoned with its directory is pruned after the maximum age
+#### Scenario: A prefix abandoned with its directory is pruned after the maximum age
 
-- **WHEN** a smoke run starts and an earlier run's fixture directory still exists but its newest entity is older than the maximum age
-- **THEN** that run is pruned
+- **WHEN** the prune runs and an earlier prefix's directory still exists but its newest entity `updated_at` is older than the maximum age
+- **THEN** that prefix is pruned
+- **AND** its directory is removed from the ingestion container
 
 #### Scenario: Data outside smoke prefixes is untouched
 
-- **WHEN** a smoke run starts on a stack that also holds demo packs, the demo corpus or a user's own ingested repositories
-- **THEN** no entity, concept, edge or Qdrant point whose source URI does not start with `git://opencg-smoke-` is tombstoned or deleted
+- **WHEN** the prune runs on a stack that also holds demo packs, the demo corpus, a user's own ingested repositories or another tenant's data
+- **THEN** no entity, concept, edge or Qdrant point outside the selected `git://opencg-smoke-` prefixes in the configured tenant is tombstoned or deleted
+
+#### Scenario: Fully pruned prefixes are not selected again
+
+- **WHEN** a prefix has no live entity and no non-tombstoned chat-stub concept
+- **THEN** the prune does not select it, whatever its age or directory
 
 ### Requirement: Audited earlier-run pruning
 
-For each pruned run, the smoke SHALL tombstone its live entities, its relationship edges and its concepts through the pipeline API, so every tombstone is audited, and SHALL delete the points of all its entities, live or tombstoned, from the Qdrant git collection. An edge MUST be tombstoned only when all its evidence comes from pruned runs; a concept only when its source entity belongs to a pruned run and no relationship with evidence outside the pruned runs uses it.
+For each selected prefix the smoke SHALL tombstone, through the pipeline API so each tombstone is audited, the chat stub's two concepts named after the prefix's ID, every non-tombstoned edge ending at them, and the prefix's live entities, in that order. It SHALL delete the prefix's chunk points that exist in the Qdrant git collection, waiting for the deletion to apply. It MUST NOT tombstone Graphifyy concepts or edges, or concepts whose names don't contain the prefix's ID.
 
 #### Scenario: A finished earlier run is pruned
 
-- **WHEN** a smoke run starts on a stack holding live entities, concepts, candidate edges and Qdrant points from an earlier run whose fixture directory is gone
-- **THEN** the earlier run's entities, concepts and edges are tombstoned
+- **WHEN** a smoke run starts on a stack holding live entities, stub concepts, candidate edges and Qdrant points from an earlier run whose directories are gone
+- **THEN** that run's entities, stub concepts and stub edges are tombstoned
 - **AND** in `oidc` mode, `access_audit_log` has an `entity.tombstone` allow row for each pruned entity, with the smoke service account as principal
 - **AND** `graph_audit_log` has a tombstone row for each pruned concept and edge
-- **AND** the Qdrant git collection holds no point with an earlier-run entity ID
-- **AND** the smoke prints the number of runs, entities, concepts, edges and points pruned
+- **AND** the Qdrant git collection holds no point with that run's entity IDs
+- **AND** the smoke prints the number of prefixes, entities, concepts, edges and points pruned
 
-#### Scenario: Shared graph objects are kept
+#### Scenario: Shared code concepts survive
 
-- **WHEN** a concept or edge from a pruned run also has evidence from an entity outside the pruned runs
-- **THEN** it is not tombstoned
+- **WHEN** the prune removes earlier runs and the current run then ingests its fixture
+- **THEN** the Graphifyy concepts for `context_tools.py`, `select_context` and `assemble_context` are not tombstoned
+- **AND** the current run's code-graph assertions pass
+
+#### Scenario: Missing collection
+
+- **WHEN** the prune runs and the Qdrant git collection does not exist
+- **THEN** it deletes no point and does not fail
 
 #### Scenario: Repeated runs on a long-lived stack stay green
 
@@ -83,25 +95,26 @@ For each pruned run, the smoke SHALL tombstone its live entities, its relationsh
 
 ### Requirement: Bounded, resumable pruning
 
-The prune SHALL run as its own smoke stage with a deadline within the overall smoke budget. It MUST skip what is already tombstoned or deleted, so it is safe to run again after a partial run, and any failed call MUST fail the stage.
+The prune SHALL run as its own smoke stage whose deadline is capped at the overall smoke budget remaining. Every HTTP call it makes MUST have a timeout. It MUST skip what is already tombstoned or deleted, and tombstone entities last, so a later prune finishes a partial one. A failed call MUST fail the stage, and the failure message MUST name the command that resumes it.
 
 #### Scenario: The prune is idempotent
 
-- **WHEN** the prune runs twice in a row with no smoke run in between
-- **THEN** the second prune tombstones nothing and deletes no point
+- **WHEN** the prune runs twice in a row with no fixture ingested in between
+- **THEN** the second prune selects no prefix, tombstones nothing and deletes no point
 - **AND** it exits zero
 
 #### Scenario: Pruning failure stops the smoke
 
-- **WHEN** a tombstone or Qdrant delete call fails, or the prune stage exceeds its deadline
-- **THEN** the smoke exits non-zero naming the prune stage and its elapsed time
+- **WHEN** a tombstone or Qdrant call fails, or the prune stage exceeds its deadline
+- **THEN** the smoke exits non-zero naming the prune stage, its elapsed time and `tests/smoke/fixture.sh prune`
 - **AND** a later prune continues from what is left
 
 ### Requirement: Pruning shared with the e2e suite
 
-The prune SHALL be available as `tests/smoke/fixture.sh prune`, without a deadline. The admin UI e2e global setup MUST run it before it creates its fixture.
+The prune SHALL be available as `tests/smoke/fixture.sh prune`, without a deadline, managing its own service-account tokens. The admin UI e2e global setup MUST run it before it creates its fixture.
 
 #### Scenario: e2e prunes before it builds its fixture
 
 - **WHEN** the admin UI e2e suite starts on a stack holding a finished smoke run's fixtures
-- **THEN** that run is pruned before the e2e fixture is created
+- **THEN** that run's prefixes are pruned before the e2e fixture is created
+- **AND** the e2e review-queue and entity-list lookups find the e2e run's candidates and entities
