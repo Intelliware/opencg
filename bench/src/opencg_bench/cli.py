@@ -121,6 +121,18 @@ async def _run(args: argparse.Namespace) -> int:
     if not seed:
         print("✗ bench/config.yaml has no split_seed yet (task 0.4)", file=sys.stderr)
         return 2
+    if previous is not None:
+        model_keys = list(previous["models"])
+    else:
+        model_keys = args.models.split(",") if args.models else list(cfg["models"])
+    unknown = [k for k in model_keys if k not in cfg["models"]]
+    if unknown:
+        print(
+            f"✗ unknown model(s) {', '.join(unknown)}: bench/config.yaml has "
+            f"{', '.join(cfg['models'])}",
+            file=sys.stderr,
+        )
+        return 2
     corpus_spec = args.corpus or os.environ.get("CORPUS")
     corpus_dir = os.environ.get("CORPUS_DIR")
     if previous is not None:
@@ -131,10 +143,6 @@ async def _run(args: argparse.Namespace) -> int:
     accounts = division_accounts()
     keys = read_env(KEY_NAMES)
     ep = endpoints()
-    if previous is not None:
-        model_keys = list(previous["models"])
-    else:
-        model_keys = args.models.split(",") if args.models else list(cfg["models"])
     run_id = args.resume or (
         dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + head_sha()[:8]
     )
@@ -196,11 +204,12 @@ async def _run(args: argparse.Namespace) -> int:
         )
         from opencg_bench.runner import plan
 
-        manifest = await start(runner, opts, str(seed), BENCH / "hypotheses.yaml")
-        est = manifest["estimate"]
+        await start(runner, opts, str(seed), BENCH / "hypotheses.yaml")
+        est = runner.session_estimate  # on RESUME, only what is left to run
+        assert est is not None
         print(
-            f"• run {run_id}: {est['conversations']} conversations, about US${est['usd']}, "
-            f"about {est['hours']} h"
+            f"• run {run_id}: {est.conversations} conversations, about US${est.usd:.2f}, "
+            f"about {est.hours:.2f} h"
         )
         done = await runner.execute(plan(ds, accounts, opts, str(seed)), opts.retry_missing)
     print(f"✓ {done} conversation(s) run; score with: make bench-report RUN={run_id}")
