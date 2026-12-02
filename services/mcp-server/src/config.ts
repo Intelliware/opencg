@@ -156,13 +156,14 @@ export function keycloakOnlyMessage(names: string[], environment: string): strin
 }
 
 /**
- * The startup warning for dev and test, or null. `loadConfig` refuses the same
- * variables outside dev and test, so it only returns there when there is nothing to say.
+ * The startup warning for Keycloak-only secrets in dev and test, or null.
+ * `loadConfig` refuses them outside dev and test. Names only, never values.
  */
 export function keycloakOnlyWarning(env: Env = process.env): string | null {
+  const environment = withDefault(env, "OPENCG__ENVIRONMENT", "production");
+  if (environment !== "dev" && environment !== "test") return null;
   const names = keycloakOnlyVariables(env);
-  if (names.length === 0) return null;
-  return keycloakOnlyMessage(names, withDefault(env, "OPENCG__ENVIRONMENT", "production"));
+  return names.length > 0 ? keycloakOnlyMessage(names, environment) : null;
 }
 
 export function loadConfig(env: Env = process.env): McpConfig {

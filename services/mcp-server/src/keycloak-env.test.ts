@@ -71,6 +71,13 @@ describe("Keycloak-only secrets", () => {
     expect(keycloakOnlyWarning({ OPENCG__ENVIRONMENT: "dev" })).toBeNull();
   });
 
+  it("returns no warning outside dev and test, where loadConfig refuses instead", () => {
+    for (const environment of ["staging", "production", undefined]) {
+      const env = { OPENCG__ENVIRONMENT: environment, OPENCG__IDP__BOB_PASSWORD: "dev-only-bob" };
+      expect(keycloakOnlyWarning(env)).toBeNull();
+    }
+  });
+
   it("names both example files in the dev-only message", () => {
     const msg = message({ OPENCG__ENVIRONMENT: "production", OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET: "dev-only-x" });
     expect(msg).toMatch(/\.env\.example/);
