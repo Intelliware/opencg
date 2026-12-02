@@ -133,10 +133,14 @@ def evaluate_baseline(
     for hname in ("H1", "H6"):
         spec = conf[hname]
         target = spec.get("target_points")
+        # H6's reader-set sample size is the statistician's to set; unset, H6 isn't evaluated.
+        unset = "target not set (statistician)" if target is None else None
+        if hname == "H6" and unset is None and spec.get("reader_evaluation_n") is None:
+            unset = "reader_evaluation_n not set (statistician)"
         for model in models:
             for new, ref in spec["comparisons"]:
                 name = f"{hname}:{new}-{ref}:{model}"
-                if target is None:
+                if unset:
                     tests.append(
                         TestResult(
                             name,
@@ -147,15 +151,22 @@ def evaluate_baseline(
                             1.0,
                             True,
                             False,
-                            note="target not set (statistician)",
+                            note=unset,
                         )
                     )
                     continue
-                tests.append(
-                    _comparison(
-                        rows, model, spec["metric"], new, ref, float(target) / 100, limit, name
-                    )
+                result = _comparison(
+                    rows, model, spec["metric"], new, ref, float(target) / 100, limit, name
                 )
+                if hname == "H6":
+                    n = len(scores(subset(rows, model, new, spec["metric"])))
+                    if n != int(spec["reader_evaluation_n"]):
+                        result.note = (result.note + "; " if result.note else "") + (
+                            f"reader evaluation set has {n} questions, pre-registered "
+                            f"{spec['reader_evaluation_n']}: not confirmable"
+                        )
+                        result.withheld, result.p = True, 1.0  # enters Holm at p = 1
+                tests.append(result)
     expected = len(models) * sum(len(conf[h]["comparisons"]) for h in ("H1", "H6"))
     if expected != m:
         notes.append(f"holm_m is {m} but the family has {expected} tests; m kept at {m}")
