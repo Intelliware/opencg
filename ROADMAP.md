@@ -207,6 +207,55 @@ Each item has:
 
 **Scope:** configure an external MCP server for structured data. Return a routing hint, or forward the question, when coverage shows a data question. Identity is propagated; nothing is forwarded without configuration. Shown as a joint demo with auto-ontology, not a contest: SQL accuracy is its lane.
 
+### redesign-admin-ui
+
+- **Status:** proposed
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** none
+- **Source:** owner request (2026-12-02): "make sure the UI for the admin is modern, sleek, and intuitive to use"; Linear as the look-and-feel reference
+- **Owner:** `emphilip`
+
+**Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
+
+**Scope:** the first of four slices of the redesign. Design tokens for both themes, a slim app shell with the openCG logo, a command palette and keyboard shortcuts, one page frame for every route (header, loading skeleton, error and not-found states), a compact mode banner and user menu, and a rebuilt overview page with a getting-started path. Accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook. Page bodies other than the overview keep their layout until the follow-up slices.
+
+### redesign-admin-data-pages
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens, the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match".
+
+**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status. Each page registers its primary actions in the command palette.
+
+### redesign-admin-graph-and-vectors
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's `top_k` field has no label and its model details are a cramped line of text.
+
+**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, and a search-first vector page with labelled controls. Each page registers its primary actions in the command palette. The graph behaviour in the `admin-ui` spec stays as it is.
+
+### add-permission-aware-admin-actions
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui, identity-access, entitlement-audit
+- **Depends on:** redesign-admin-ui, add-identity-and-opa
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the admin UI cannot tell which actions the signed-in user may take, so a reader sees Tombstone, Promote, Run now and Add type and only learns on click, from a 403. Mirroring the role table in the UI would drift from the OPA policy.
+
+**Scope:** a pipeline route that returns the actions the caller is allowed, decided by OPA (with a `ROUTE_ACTIONS` entry and tests). The admin UI disables the actions a user can't take, with the reason and the role that allows it, in pages and the command palette, and shows "Your access" in the user menu. The pipeline stays the authority: a 403 is still handled. Applies to whichever pages have been redesigned when it lands.
+
 ### restrict-dynamic-client-registration
 
 - **Status:** ready
