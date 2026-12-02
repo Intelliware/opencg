@@ -268,7 +268,27 @@ async def start(
     hypotheses_path: Path | None = None,
     input_files: dict[str, Path] | None = None,
 ) -> dict:
-    """Plan, gate, preflight, pre-register, write the manifest. Returns the manifest."""
+    """Plan, gate, preflight, pre-register, write the manifest. Returns the manifest.
+
+    A resumed run keeps its own options, inputs, pre-registration and publishable flag:
+    it must match them exactly, and the stack must be the same one (D10).
+    """
+    previous = None
+    if opts.resume:
+        if not runner.store.manifest_path.is_file():
+            raise RunError(f"there is no run {runner.store.run_id} to resume")
+        previous = runner.store.manifest()
+        conflicts = [
+            f"{k}: {getattr(opts, k)!r}, the run has {previous.get(k)!r}"
+            for k in RESUME_OPTIONS
+            if getattr(opts, k) != previous.get(k)
+        ]
+        if str(seed) != str(previous.get("seed")):
+            conflicts.append(f"seed: {seed!r}, the run has {previous.get('seed')!r}")
+        if conflicts:
+            raise RunError(
+                "a resumed run keeps its own options; these differ: " + "; ".join(conflicts)
+            )
     keys = plan(runner.ds, runner.accounts, opts, seed)
     counts: dict[tuple[str, str], int] = {}
     pending = runner.store.todo(keys, opts.retry_missing) if opts.resume else keys
@@ -289,7 +309,8 @@ async def start(
     prereg = None
     minimums: dict | None = {}  # calibration runs while the corpus is still being written
     if kind == "scored":
-        prereg = runner.resolve_prereg(started)
+        if previous is None:  # a resumed run keeps the pre-registration it started with
+            prereg = runner.resolve_prereg(started)
         hyp = load_yaml(hypotheses_path) if hypotheses_path and hypotheses_path.is_file() else {}
         if str(hyp.get("seed")) != str(seed):
             raise PreregError("bench/hypotheses.yaml's seed differs from config split_seed")
@@ -308,6 +329,8 @@ async def start(
         minimums=minimums,
     )
     digest = await runner.stack.embedding_digest()
+    if previous is not None:
+        return _resume(runner, previous, pf, digest, input_files, started)
     runner.store.create()
     inputs = runner.store.copy_inputs(input_files)
     from opencg_bench.manifest import head_sha
@@ -355,13 +378,50 @@ async def start(
         },
         "windows": runner.windows,
     }
-    if opts.resume and runner.store.manifest_path.is_file():
-        previous = runner.store.manifest()
-        for k in ("run_started", "git_sha", "prereg", "seed", "split_hash"):
-            manifest[k] = previous.get(k, manifest[k])
-        manifest["resumed_at"] = started.isoformat()
     runner.store.write_manifest(manifest)
     return manifest
+
+
+RESUME_OPTIONS = ("arms", "models", "runs", "kinds", "slice", "limit")
+
+
+def _resume(
+    runner: Runner,
+    previous: dict,
+    pf,
+    digest: str,
+    input_files: dict[str, Path] | None,
+    started: dt.datetime,
+) -> dict:
+    """Check that a resumed run meets the same stack and inputs; touch only resumed_at."""
+    from opencg_bench.results import INPUT_FILES, sha256_file
+
+    files = input_files or INPUT_FILES
+    current = {
+        "configuration_hash": runner.stack.configuration_hash(digest),
+        "corpus": runner.corpus.label,
+        "corpus_sha256": runner.corpus.sha256,
+        "pack_state": pf.pack_state,
+        "model_settings": {k: c.settings() for k, c in sorted(runner.models.items())},
+        "scorer_version": SCORER_VERSION,
+        "question_set_hash": runner.ds.question_set_hash(),
+        "instruction_sha256": instruction_sha256(),
+        "inputs": {name: sha256_file(p) for name, p in files.items() if p.is_file()},
+    }
+    differ = [k for k, v in current.items() if previous.get(k) != v]
+    if previous.get("publishable") and not pf.publishable:
+        differ.append("publishable (the preflight now waives a check)")
+    if differ:
+        raise RunError(
+            "can't resume: the stack or inputs changed since the run started: " + ", ".join(differ)
+        )
+    resumed = previous.get("resumed_at") or []
+    previous["resumed_at"] = [
+        *([resumed] if isinstance(resumed, str) else resumed),
+        started.isoformat(),
+    ]
+    runner.store.write_manifest(previous)
+    return previous
 
 
 __all__ = [
