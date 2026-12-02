@@ -66,17 +66,17 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 3. Service guards
 
-- [ ] 3.1 `packages/shared-py/src/opencg_shared/auth.py`:
+- [x] 3.1 `packages/shared-py/src/opencg_shared/auth.py`:
   - define the moved-name list next to `DEV_ONLY_PREFIX`;
   - define a constant for the section `"Moving Keycloak secrets to .env.keycloak"` in `docs/OPERATIONS.md`, next to `MIGRATION_DOC`;
   - in `startup_checks`, before the `dev-only-` check: raise when any moved variable is non-empty and the environment is not `dev`/`test` (unset counts as `production`); otherwise `log.warning` once. Names only;
   - the `dev-only-` scan skips the moved names, and its message names both example files
-- [ ] 3.2 `services/mcp-server/src/config.ts`: the same list, constant and refusal in `loadConfig`, before the `dev-only-` check, which skips the moved names and whose message names both example files. Export a pure helper that returns the warning text. `services/mcp-server/src/index.ts` logs it once through `log()` (stderr, never stdout)
-- [ ] 3.3 `services/admin-ui/src/lib/auth/config.ts`:
+- [x] 3.2 `services/mcp-server/src/config.ts`: the same list, constant and refusal in `loadConfig`, before the `dev-only-` check, which skips the moved names and whose message names both example files. Export a pure helper that returns the warning text. `services/mcp-server/src/index.ts` logs it once through `log()` (stderr, never stdout)
+- [x] 3.3 `services/admin-ui/src/lib/auth/config.ts`:
   - the same list, constant and problem in `startupProblems`;
   - exclude the moved names from the `dev-only-` filter (lines 91-99), which still reports the others and names both example files;
   - export the same pure warning helper, which `services/admin-ui/src/instrumentation-node.ts` logs once with `console.warn`
-- [ ] 3.4 Unit tests in each:
+- [x] 3.4 Unit tests in each:
   - `packages/shared-py/tests/test_auth.py`, `services/mcp-server/src/auth.test.ts` (or a `config.test.ts`), `services/admin-ui/src/lib/auth/config.test.ts`;
   - the production refusal names the variable and the migration section, and omits the value;
   - unset `OPENCG__ENVIRONMENT` refuses; an empty value does not;
@@ -84,10 +84,10 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - the dev warning;
   - the `dev-only-` message names both `.env.example` and `.env.keycloak.example`;
   - the list equals the names in `.env.keycloak.example`
-- [ ] 3.5 `infra/keycloak/entrypoint.sh`:
+- [x] 3.5 `infra/keycloak/entrypoint.sh`:
   - change the `require` message (line 32), or pass a file name to `require`, so the names checked at lines 41 and 49-50 point to the right example file: `KC_DB_PASSWORD`, `KC_BOOTSTRAP_ADMIN_PASSWORD` and the smoke and dev-user names to `.env.keycloak.example`, `OPENCG__ADMIN_UI__*` to `.env.example`;
   - the `dev-only-` message at line 65 names both example files. Its logic is unchanged;
-  - a test in `scripts/tests/` runs the script with a missing variable and checks the `require` message names the right example file. It fails before any file is touched (line 41 runs before line 43). Task 6.10 checks the `dev-only-` message on a real container
+  - a test in `scripts/tests/` runs the script with a missing variable and checks the `require` message names the right example file. It fails before any file is touched (line 41 runs before line 43). Task 6.10 checks the `dev-only-` message on a real container. (Done: `scripts/tests/test_keycloak_entrypoint.py` covers the common `require` calls. The dev/test `require` runs after the import directory is created, so it and the `dev-only-` message were checked in a throwaway container of the pinned Keycloak image that stops before `kc.sh`.)
 
 ## 4. Test, demo and CI tooling
 

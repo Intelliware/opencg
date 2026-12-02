@@ -100,16 +100,69 @@ export function parseApiKeys(raw: string, source = "OPENCG__AUTH__API_KEYS_FILE"
 
 export const DEV_ONLY_PREFIX = "dev-only-";
 
-/** openCG/Keycloak variables still holding a `dev-only-*` value from .env.example. */
+/**
+ * The bundled Keycloak's secrets (split-keycloak-env). They live in `.env.keycloak`,
+ * which no openCG service receives; one in this service's environment means `.env`
+ * still holds it. Must equal the names in `.env.keycloak.example` (a test checks).
+ */
+export const KEYCLOAK_ONLY_VARIABLES: readonly string[] = [
+  "OPENCG__DEMO__PASSWORD",
+  "OPENCG__IDP__ALICE_PASSWORD",
+  "OPENCG__IDP__BOB_PASSWORD",
+  "OPENCG__IDP__CAROL_PASSWORD",
+  "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
+  "OPENCG__KEYCLOAK__DB_PASSWORD",
+  "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+  "OPENCG__SMOKE_READER__CLIENT_SECRET",
+  "OPENCG__SMOKE__CLIENT_SECRET",
+];
+export const KEYCLOAK_ENV_MIGRATION_DOC =
+  "docs/OPERATIONS.md, section 'Moving Keycloak secrets to .env.keycloak'";
+
+/**
+ * openCG/Keycloak variables still holding a published `dev-only-*` value. The
+ * Keycloak-only variables are left to `keycloakOnlyVariables`.
+ */
 export function devOnlyVariables(env: Env): string[] {
   return Object.entries(env)
     .filter(
       ([k, v]) =>
         (k.startsWith("OPENCG__") || k.startsWith("KC_")) &&
+        !KEYCLOAK_ONLY_VARIABLES.includes(k) &&
         (v ?? "").trim().startsWith(DEV_ONLY_PREFIX),
     )
     .map(([k]) => k)
     .sort();
+}
+
+/** Bundled-Keycloak secrets set (non-empty) in this service's environment. */
+export function keycloakOnlyVariables(env: Env): string[] {
+  return KEYCLOAK_ONLY_VARIABLES.filter((k) => (env[k] ?? "").trim().length > 0).sort();
+}
+
+/** The refusal or warning text for Keycloak-only variables. Names only, never values. */
+export function keycloakOnlyMessage(names: string[], environment: string): string {
+  const action =
+    environment === "dev" || environment === "test"
+      ? "Allowed only because OPENCG__ENVIRONMENT is dev or test"
+      : "Refusing to start";
+  return (
+    `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
+    `Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env into every ` +
+    `service). Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
+    `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
+  );
+}
+
+/**
+ * The startup warning for dev and test, or null. `loadConfig` refuses the same
+ * variables outside dev and test, so it only returns there when there is nothing to say.
+ */
+export function keycloakOnlyWarning(env: Env = process.env): string | null {
+  const names = keycloakOnlyVariables(env);
+  if (names.length === 0) return null;
+  return keycloakOnlyMessage(names, withDefault(env, "OPENCG__ENVIRONMENT", "production"));
 }
 
 export function loadConfig(env: Env = process.env): McpConfig {
@@ -135,15 +188,23 @@ export function loadConfig(env: Env = process.env): McpConfig {
   }
   const environment = rawEnv as Environment;
 
-  // Review fix: `.env.example` ships publicly known `dev-only-*` values; refuse them
-  // outside dev and test. Names only, never the values.
+  // split-keycloak-env: the bundled Keycloak's secrets belong in .env.keycloak. Before
+  // the dev-only check, so a moved variable gets the migration message. Dev and test
+  // only warn (keycloakOnlyWarning, logged by index.ts).
+  if (environment !== "dev" && environment !== "test") {
+    const moved = keycloakOnlyVariables(env);
+    if (moved.length > 0) throw new ConfigError(keycloakOnlyMessage(moved, environment));
+  }
+
+  // Review fix: `.env.example` and `.env.keycloak.example` ship publicly known
+  // `dev-only-*` values; refuse them outside dev and test. Names only, never the values.
   if (environment !== "dev" && environment !== "test") {
     const leaked = devOnlyVariables(env);
     if (leaked.length > 0) {
       throw new ConfigError(
         `${leaked.join(", ")} still set to the publicly known "${DEV_ONLY_PREFIX}*" value from ` +
-          `.env.example, but OPENCG__ENVIRONMENT=${environment}. Set real secrets, or ` +
-          `OPENCG__ENVIRONMENT=dev for local use.`,
+          `.env.example or .env.keycloak.example, but OPENCG__ENVIRONMENT=${environment}. ` +
+          `Set real secrets, or OPENCG__ENVIRONMENT=dev for local use.`,
       );
     }
   }
