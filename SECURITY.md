@@ -27,13 +27,13 @@ These are known, deliberate stopgaps. Reports that only restate them are welcome
 | Area | Current behaviour | Planned replacement |
 |---|---|---|
 | **`none` auth mode (the default)** | Every request runs as the stub identity set in the environment (`OPENCG__IDENTITY__*`, default `local-dev` / `admin,reader` / `default`), and the admin UI shows an "Unauthenticated mode" banner. Services refuse to start in this mode unless `OPENCG__BIND_ADDRESS` is a loopback address. OPA policy still applies. | Use `OPENCG__AUTH__MODE=oidc` with your identity provider for anything shared (see `docs/OPERATIONS.md`). |
-| **Bundled Keycloak** | For local, smoke, e2e and CI use. `.env.example` ships public `dev-only-…` passwords and client secrets, and dev users are imported in `dev`/`test`. | Change every value before Keycloak is reachable from a network, or use your own IdP. |
+| **Bundled Keycloak** | For local, smoke, e2e and CI use. `.env.keycloak.example` ships public `dev-only-…` passwords and client secrets, and dev users are imported in `dev`/`test`. Its secrets live in `.env.keycloak`, which reaches Keycloak and (the database password only) Postgres, never an openCG service. | Change every value in `.env.keycloak` before Keycloak is reachable from a network, or use your own IdP. |
 | **API keys** | Named static keys (`ock_…`) and the legacy `OPENCG__MCP__HTTP_TOKEN` are accepted **only** when `OPENCG__ENVIRONMENT=dev`; outside `dev` the services refuse to start if any are configured. | Client-credentials tokens from your IdP. |
 | **Entitlement scope** | OPA decides retrieval candidates and every API action. Graph concepts and edges have no per-item entitlement (graph reads need only `graph.read`). Source-system permissions are not inherited. | Follow-up changes. |
 | **Multi-tenancy** | Single tenant per deployment; `tenant` comes from configuration or one token claim. | Planned: [`add-multi-tenancy`](./ROADMAP.md#add-multi-tenancy). |
 | **Ingestion URL guard** | "Run now" accepts `https`, `ssh`, `git` and `user@host:path` URLs that resolve to public addresses, plus local paths under `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. DNS is checked when the URL is submitted, so DNS rebinding between the check and the clone is not covered. The ingestion CLI is operator-driven and unrestricted. | Network-level egress policy. |
 | **Transport security** | Services speak plain HTTP inside the compose network and on loopback. | Terminate TLS at a reverse proxy before exposing anything. |
-| **Default credentials** | `.env.example` ships the Postgres password `opencg` and the dev-only Keycloak values. | Change them in `.env` before any shared use. |
+| **Default credentials** | `.env.example` ships the Postgres password `opencg`, and `.env.keycloak.example` the dev-only Keycloak values. | Change them in `.env` and `.env.keycloak` before any shared use. |
 
 ## Dependency advisories
 

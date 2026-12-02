@@ -116,20 +116,20 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 5. Docs and agent guides
 
-- [ ] 5.1 `docs/OPERATIONS.md`, "Using the bundled Keycloak":
+- [x] 5.1 `docs/OPERATIONS.md`, "Using the bundled Keycloak":
   - secrets come from `.env.keycloak`, except the admin UI client secret;
   - show the two-file `docker compose` command, and say that a `dev`/`test` start without the preflight still loads any leftover lines from `.env`;
   - restate the `dev-only-` refusal per process;
   - a production bundled Keycloak must delete or replace the unused smoke and dev-user lines in `.env.keycloak`;
   - replace line 78 ("On an existing one, run `make db-apply SQL=015_keycloak_db.sh` once"): the stack now prepares Keycloak's database whenever it starts Keycloak, recreating Postgres once if needed
-- [ ] 5.2 `docs/OPERATIONS.md`, "Configuration": `.env` goes into every openCG service and `.env.keycloak` into none of them. Name the minimum Compose version (v2.17) for several `--env-file` flags. Line 46: `make smoke` and `make e2e` read host ports from `.env` and credentials from `.env.keycloak`
-- [ ] 5.3 `docs/OPERATIONS.md`: add a section with the exact heading **"Moving Keycloak secrets to .env.keycloak"**, matching the constants in 3.1-3.3. It holds the numbered steps from design.md's migration plan, covering both paths: delete the nine lines in `none` mode or with your own IdP, or move them with the bundled Keycloak. Add troubleshooting rows for the leftover-lines, missing-file and empty-password messages. In "Migrating from the stopgaps" (line 143), drop `SQL=015_keycloak_db.sh` or say it is now automatic
-- [ ] 5.4 `docs/OPERATIONS.md:456`: replace the raw compose command for `060_audit_cost.sql` with `make db-apply SQL=060_audit_cost.sql`
-- [ ] 5.5 `docs/DEMO.md`: the persona password (line 37) and troubleshooting rows point to `.env.keycloak`. The prerequisites (lines 13-14) name Compose v2.17 and say `make demo-up` creates `.env.keycloak` from the example in `dev`
-- [ ] 5.6 `SECURITY.md`: the bundled Keycloak and default-credentials rows name `.env.keycloak.example`
-- [ ] 5.7 `AGENTS.md` `## Secrets` and its three mirrors (`CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`): `.env.keycloak` is gitignored too, never commit it, and never open either file. Run `make check-agent-guides`
-- [ ] 5.8 `CHANGELOG.md`: an Unreleased entry, marked breaking for **every** existing checkout, with both migration paths and the link
-- [ ] 5.9 `make check-docs`
+- [x] 5.2 `docs/OPERATIONS.md`, "Configuration": `.env` goes into every openCG service and `.env.keycloak` into none of them. Name the minimum Compose version (v2.17) for several `--env-file` flags. Line 46: `make smoke` and `make e2e` read host ports from `.env` and credentials from `.env.keycloak`
+- [x] 5.3 `docs/OPERATIONS.md`: add a section with the exact heading **"Moving Keycloak secrets to .env.keycloak"**, matching the constants in 3.1-3.3. It holds the numbered steps from design.md's migration plan, covering both paths: delete the nine lines in `none` mode or with your own IdP, or move them with the bundled Keycloak. Add troubleshooting rows for the leftover-lines, missing-file and empty-password messages. In "Migrating from the stopgaps" (line 143), drop `SQL=015_keycloak_db.sh` or say it is now automatic
+- [x] 5.4 `docs/OPERATIONS.md:456`: replace the raw compose command for `060_audit_cost.sql` with `make db-apply SQL=060_audit_cost.sql`
+- [x] 5.5 `docs/DEMO.md`: the persona password (line 37) and troubleshooting rows point to `.env.keycloak`. The prerequisites (lines 13-14) name Compose v2.17 and say `make demo-up` creates `.env.keycloak` from the example in `dev`
+- [x] 5.6 `SECURITY.md`: the bundled Keycloak and default-credentials rows name `.env.keycloak.example`
+- [x] 5.7 `AGENTS.md` `## Secrets` and its three mirrors (`CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`): `.env.keycloak` is gitignored too, never commit it, and never open either file. Run `make check-agent-guides`. (Also `CONTRIBUTING.md`: never commit `.env.keycloak`.)
+- [x] 5.8 `CHANGELOG.md`: an Unreleased entry, marked breaking for **every** existing checkout, with both migration paths and the link
+- [x] 5.9 `make check-docs`
 
 ## 6. Verify
 

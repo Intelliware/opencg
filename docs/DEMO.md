@@ -10,8 +10,8 @@ This guide runs openCG's showcase on a laptop. It uses three synthetic content p
 
 ## 1. Prerequisites
 
-- Docker with Compose v2, about 8 GB of free memory, `make`, `python3` and `curl`.
-- A fresh clone with `cp .env.example .env`. The example's defaults are what the demo expects, including `OPENCG__ENVIRONMENT=dev`.
+- Docker with Compose v2.17 or later, about 8 GB of free memory, `make`, `python3` and `curl`.
+- A fresh clone with `cp .env.example .env`. The example's defaults are what the demo expects, including `OPENCG__ENVIRONMENT=dev`. `make demo-up` creates `.env.keycloak`, the bundled Keycloak's secrets, from `.env.keycloak.example` the first time it runs.
 - **Optional:** an Ollama Cloud API key in `OPENCG__PROVIDERS__CHAT__API_KEY`. It powers knowledge-graph extraction. Without it, documents still ingest and every persona demo works, but the graph shows no extracted concepts. Seeding all three packs once costs well under US$1 at the published rates, and the admin UI shows the exact figure.
 - **One AI tool:** Claude Code, Claude Desktop or Cursor.
 
@@ -34,7 +34,7 @@ make demo-seed            # personas + all packs; or PACK=wealth|payments|retail
 | `demo-branch` | reader, retail | Retail's confidential documents |
 | `demo-compliance` | reader and every domain role | Everything, including every division of the bulk corpus (step 7) |
 
-Every persona's password is the value of `OPENCG__DEMO__PASSWORD` in `.env`. Each pack's documents are ingested by folder: `public`, `internal`, and `confidential` as `confidential:<pack>`. The shared group standards are ingested as `internal`.
+Every persona's password is the value of `OPENCG__DEMO__PASSWORD` in `.env.keycloak`. Each pack's documents are ingested by folder: `public`, `internal`, and `confidential` as `confidential:<pack>`. The shared group standards are ingested as `internal`.
 
 ## 3. Connect an AI tool
 
@@ -171,7 +171,8 @@ These division and pack names are confidential domains only on the demo stack. `
 | Symptom | Fix |
 |---|---|
 | `demo tooling runs only with OPENCG__ENVIRONMENT=dev` | Set `OPENCG__ENVIRONMENT=dev` in `.env` |
-| `OPENCG__DEMO__PASSWORD is not set` | Copy the line from `.env.example` into `.env` |
+| `OPENCG__DEMO__PASSWORD is not set` | Copy the line from `.env.keycloak.example` into `.env.keycloak` |
+| `keycloak-env: … still assigned in .env` | Your `.env` predates the Keycloak env file. Follow [Moving Keycloak secrets to .env.keycloak](./OPERATIONS.md#moving-keycloak-secrets-to-envkeycloak) |
 | Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It recreates OPA with the demo policy data, and adds the demo roles to the `opencg` token scope |
 | `OPA has not loaded the demo confidential domains` | The stack started without the demo policy data. Run `make demo-up`, then seed again |
 | Tool sign-in fails or loops | Check `http://localhost:8380` is reachable and `OPENCG__KEYCLOAK__PUBLIC_URL` matches it; use a persona API key meanwhile |
