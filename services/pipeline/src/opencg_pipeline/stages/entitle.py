@@ -8,7 +8,7 @@ closed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from opencg_shared import IdentityContext
 from opencg_shared.authz import EntitlementResult, OpaClient, PolicyUnavailable
@@ -18,9 +18,12 @@ from opencg_pipeline.stages.hybrid_retrieval import Candidate
 
 @dataclass(frozen=True)
 class EntitleOutcome:
-    allowed: list[Candidate]
+    allowed: list[Candidate]  # at most top_k, in fused order
     denied: list[dict]  # candidate_decisions entries for denied candidates
     result: EntitlementResult
+    overflow: list[dict] = field(default_factory=list)  # allowed beyond top_k
+    requested: int = 0  # candidates sent to OPA
+    short: int = 0  # top_k minus allowed kept, floored at zero
 
 
 async def run(
@@ -31,11 +34,19 @@ async def run(
     tool: str,
     correlation_id: str,
     candidates: list[Candidate],
+    top_k: int | None = None,
 ) -> EntitleOutcome:
+    """Decide every candidate in one OPA call; keep the first `top_k` allowed.
+
+    `top_k=None` keeps every allowed candidate (no backfill cut).
+    """
     if not candidates:
         # Nothing to decide: no OPA call, so an empty search still answers while OPA is down.
         return EntitleOutcome(
-            allowed=[], denied=[], result=EntitlementResult({}, "opencg.entitlement", "")
+            allowed=[],
+            denied=[],
+            result=EntitlementResult({}, "opencg.entitlement", ""),
+            short=top_k or 0,
         )
     result = await opa.entitle(
         identity=identity,
@@ -70,4 +81,18 @@ async def run(
                     "policy_revision": result.revision,
                 }
             )
-    return EntitleOutcome(allowed=allowed, denied=denied, result=result)
+    overflow: list[dict] = []
+    if top_k is not None and len(allowed) > top_k:
+        overflow = [
+            {"entity_id": c.entity_id, "decision": "drop", "reason": "beyond_top_k"}
+            for c in allowed[top_k:]
+        ]
+        allowed = allowed[:top_k]
+    return EntitleOutcome(
+        allowed=allowed,
+        denied=denied,
+        result=result,
+        overflow=overflow,
+        requested=len(candidates),
+        short=max(0, top_k - len(allowed)) if top_k is not None else 0,
+    )

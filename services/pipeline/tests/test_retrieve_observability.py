@@ -68,7 +68,7 @@ class _Embeddings:
 
 
 class _Catalog:
-    async def lexical_search(self, *, tenant: str, query: str, limit: int):
+    async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return []
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
@@ -76,7 +76,7 @@ class _Catalog:
 
 
 class _Vector:
-    async def search(self, *, sources: Any, vector: list[float], limit: int):
+    async def search(self, *, sources: Any, vector: list[float], limit: int, **_kwargs):
         return []
 
 

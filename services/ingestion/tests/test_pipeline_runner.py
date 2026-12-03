@@ -337,3 +337,82 @@ async def test_classification_reaches_catalogue_and_vector_payload(monkeypatch):
     await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, classification="confidential:legal")
     assert classes and set(classes) == {"confidential:legal"}  # parent and chunk rows
     assert payloads and {p["classification"] for p in payloads} == {"confidential:legal"}
+
+
+# --- embedded text and profile (improve-retrieval-basics, design D3) ---------
+
+
+def test_embedding_input_fills_the_profile_template():
+    cfg = openCGConfig()
+    assert (
+        pipeline_runner.embedding_input(cfg, title="NSF Fee", heading_path="Fees > NSF", text="x")
+        == "search_document: NSF Fee\nFees > NSF\n\nx"
+    )
+    assert (
+        pipeline_runner.embedding_input(cfg, title="NSF Fee", heading_path="", text="x")
+        == "search_document: NSF Fee\n\nx"
+    )
+    assert pipeline_runner.embedding_input(cfg, title="", heading_path="", text="x") == (
+        "search_document: x"
+    )
+
+
+def test_embedding_input_off_is_the_raw_chunk():
+    cfg = openCGConfig()
+    cfg.retrieval.basics.document_profile = False
+    assert pipeline_runner.embedding_input(cfg, title="T", heading_path="H", text="x") == "x"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_on", [True, False])
+async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch, profile_on):
+    embedded: list[str] = []
+    payloads: list[dict] = []
+    bodies: list[str] = []
+
+    class _RecordingEmbeddings(_Embeddings):
+        async def embed(self, text: str) -> EmbeddingResult:
+            embedded.append(text)
+            return await super().embed(text)
+
+    class _RecordingVector(_Vector):
+        async def upsert(self, *, entity_id: str, **kwargs) -> None:
+            payloads.append(kwargs["payload"])
+
+    class _RecordingCatalog(_Catalog):
+        async def insert_entity(self, **kwargs) -> None:
+            bodies.append(kwargs["body"])
+
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", _RecordingCatalog)
+    monkeypatch.setattr(pipeline_runner, "VectorIndex", _RecordingVector)
+    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _RecordingEmbeddings)
+    monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
+    monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
+    monkeypatch.setattr(
+        pipeline_runner,
+        "chunk_text",
+        lambda text: [Chunk(index=0, text="the fee is ten", metadata={"heading_path": "Fees"})],
+    )
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    cfg.retrieval.basics.document_profile = profile_on
+    doc = GitDocument(
+        entity_id="parent",
+        title="NSF Fee Procedure",
+        body="the fee is ten",
+        source="git",
+        source_uri="git://repo/nsf.md",
+        source_revision="abc",
+        content_hash="hash",
+        metadata={"path": "nsf.md"},
+    )
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+
+    if profile_on:
+        assert embedded == ["search_document: NSF Fee Procedure\nFees\n\nthe fee is ten"]
+        assert payloads[0]["embed_profile"] == "nomic-v1"
+    else:
+        assert embedded == ["the fee is ten"]
+        assert "embed_profile" not in payloads[0]
+    assert payloads[0]["text"] == "the fee is ten"
+    assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text

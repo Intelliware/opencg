@@ -1,21 +1,34 @@
 """Stage 3 (thin MVP): hybrid retrieval = dense (Qdrant) + lexical (Postgres FTS),
 fused with Reciprocal Rank Fusion.
 
-In the thin MVP we skip Stage 2 (intent classification) and Stage 5 (rerank +
-compress); the assemble stage handles the token budget directly.
+There is no intent classification or rerank yet. With entitlement backfill
+(improve-retrieval-basics, design D5) this stage returns more than top_k fused
+candidates and the entitle stage keeps the first top_k allowed ones.
 """
 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from opencg_pipeline.providers import OllamaEmbeddings
 from opencg_pipeline.storage.catalog import CatalogHit, CatalogStore
 from opencg_pipeline.storage.vector import VectorHit, VectorIndex
 from opencg_pipeline.util import reciprocal_rank_fusion
 
-__all__ = ["Candidate", "drop_tombstoned", "overfetch_limit", "reciprocal_rank_fusion", "run"]
+__all__ = [
+    "FILTER_KEYS",
+    "Candidate",
+    "InvalidFilters",
+    "RetrievalOptions",
+    "candidate_limit",
+    "count_profile_mismatch",
+    "drop_tombstoned",
+    "overfetch_limit",
+    "parse_filters",
+    "reciprocal_rank_fusion",
+    "run",
+]
 
 _OVERFETCH_CAP = 200
 
@@ -50,6 +63,59 @@ class Candidate:
     via: list[str]
 
 
+@dataclass(frozen=True)
+class RetrievalOptions:
+    """The improve-retrieval-basics switches and settings that shape one search."""
+
+    chunks_only: bool = True
+    english_fts: bool = True
+    query_prefix: str = ""
+    profile_name: str | None = None
+    filters: dict[str, list[str]] = field(default_factory=dict)
+
+
+FILTER_KEYS = ("source", "classification")
+
+
+class InvalidFilters(ValueError):
+    """`filters` named an unknown key or a value that isn't a string or list of strings."""
+
+
+def parse_filters(filters: dict | None) -> dict[str, list[str]]:
+    """Validate `filters` (design D6): each known key maps to a non-empty list of strings."""
+    parsed: dict[str, list[str]] = {}
+    for key, value in (filters or {}).items():
+        if key not in FILTER_KEYS:
+            raise InvalidFilters(
+                f"unknown filter {key!r}; supported filters: {', '.join(FILTER_KEYS)}"
+            )
+        values = [value] if isinstance(value, str) else value
+        if (
+            not isinstance(values, list)
+            or not values
+            or not all(isinstance(v, str) and v for v in values)
+        ):
+            raise InvalidFilters(
+                f"filter {key!r} must be a non-empty string or a non-empty list of strings"
+            )
+        parsed[key] = values
+    return parsed
+
+
+def candidate_limit(top_k: int, *, backfill: bool, overfetch: int) -> int:
+    """How many fused candidates to return: extra ones let entitlement backfill."""
+    if not backfill:
+        return top_k
+    return max(top_k, min(top_k * overfetch, _OVERFETCH_CAP))
+
+
+def count_profile_mismatch(hits: list[VectorHit], profile_name: str | None) -> int:
+    """Dense hits whose vector was embedded under another profile (or none recorded)."""
+    if not profile_name:
+        return 0
+    return sum(1 for h in hits if h.payload.get("embed_profile") != profile_name)
+
+
 async def run(
     *,
     tenant: str,
@@ -58,22 +124,38 @@ async def run(
     catalog: CatalogStore,
     vector: VectorIndex,
     embeddings: OllamaEmbeddings,
+    limit: int | None = None,
+    options: RetrievalOptions | None = None,
 ) -> tuple[list[Candidate], dict]:
     """Returns (candidates, telemetry).
 
-    telemetry includes per-leg latencies, model usage, vector_collection hit list.
+    Each leg fetches `limit` (default `top_k`) results, and up to `limit` fused
+    candidates are returned; the entitle stage cuts them to `top_k` allowed.
+    telemetry includes per-leg counts, model usage and the profile mismatch count.
     """
+    opts = options or RetrievalOptions()
+    n = limit or top_k
+    vector_filters = dict(opts.filters) or None
 
     # Dense leg: embed query, search Qdrant. Lexical leg: Postgres FTS+trgm.
     # Both run in parallel.
     async def dense_leg() -> tuple[list[VectorHit], int, int, str, str, float | None]:
-        emb = await embeddings.embed(query)
-        hits = await vector.search(sources=None, vector=emb.vector, limit=overfetch_limit(top_k))
-        kept, dropped = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=top_k)
+        emb = await embeddings.embed(f"{opts.query_prefix}{query}")
+        hits = await vector.search(
+            sources=None, vector=emb.vector, limit=overfetch_limit(n), filters=vector_filters
+        )
+        kept, dropped = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=n)
         return kept, dropped, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
 
     async def lexical_leg() -> list[CatalogHit]:
-        return await catalog.lexical_search(tenant=tenant, query=query, limit=top_k)
+        return await catalog.lexical_search(
+            tenant=tenant,
+            query=query,
+            limit=n,
+            chunks_only=opts.chunks_only,
+            english=opts.english_fts,
+            filters=opts.filters or None,
+        )
 
     (
         (dense_hits, tombstoned_filtered, embed_tokens_in, embed_model, embed_provider, embed_cost),
@@ -116,13 +198,14 @@ async def run(
             via=["lexical"],
         )
 
-    candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:top_k]
+    candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:n]
 
     telemetry = {
         "dense_count": len(dense_hits),
         "lexical_count": len(lexical_hits),
         "fused_count": len(candidates),
         "tombstoned_filtered": tombstoned_filtered,
+        "profile_mismatch": count_profile_mismatch(dense_hits, opts.profile_name),
         "embed_tokens_in": embed_tokens_in,
         "embed_model": embed_model,
         "embed_provider": embed_provider,

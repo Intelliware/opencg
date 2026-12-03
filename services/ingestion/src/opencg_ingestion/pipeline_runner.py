@@ -49,6 +49,29 @@ class IngestionSummary:
         yield self.chunks
 
 
+def embedding_input(cfg: openCGConfig, *, title: str, heading_path: str, text: str) -> str:
+    """The text embedded for one chunk (improve-retrieval-basics, design D3).
+
+    With `retrieval.basics.document_profile` on: the profile's document prefix and
+    template, filled with the title, heading path and chunk text, leaving out
+    template lines that come out empty. Off: the raw chunk text, as before. The
+    stored text is always the raw chunk.
+    """
+    if not cfg.retrieval.basics.document_profile:
+        return text
+    profile = cfg.embeddings.profile
+    values = {"title": title or "", "heading_path": heading_path or "", "text": text}
+    lines: list[str] = []
+    for line in profile.document_template.split("\n"):
+        if "{" in line:
+            filled = line.format(**values)
+            if filled.strip():
+                lines.append(filled)
+        elif lines:  # a literal separator line, never leading
+            lines.append(line)
+    return profile.document_prefix + "\n".join(lines)
+
+
 async def ingest_documents(
     docs: Iterable[GitDocument],
     *,
@@ -177,7 +200,14 @@ async def ingest_documents(
                     metadata=meta,
                 )
                 try:
-                    emb = await embeddings.embed(ch.text)
+                    emb = await embeddings.embed(
+                        embedding_input(
+                            cfg,
+                            title=doc.title,
+                            heading_path=ch.metadata.get("heading_path", ""),
+                            text=ch.text,
+                        )
+                    )
                 except httpx.HTTPError as exc:
                     log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
                     continue
@@ -200,6 +230,8 @@ async def ingest_documents(
                     "classification": classification,
                     "chunk_index": ch_index,
                 }
+                if cfg.retrieval.basics.document_profile:
+                    payload["embed_profile"] = cfg.embeddings.profile.name
                 if ch.metadata.get("symbol_id"):
                     payload["symbol_id"] = ch.metadata["symbol_id"]
                 await vector.upsert(

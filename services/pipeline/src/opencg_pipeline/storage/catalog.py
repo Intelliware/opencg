@@ -258,32 +258,37 @@ class CatalogStore:
             )
         return [dict(row) for row in rows]
 
-    async def lexical_search(self, *, tenant: str, query: str, limit: int) -> list[CatalogHit]:
-        """Postgres FTS + trigram fallback. The BM25-ish leg of hybrid retrieval."""
-        pool = self._require_pool()
-        sql = """
-        WITH q AS (
-          SELECT plainto_tsquery('simple', $2) AS tsq
-        )
-        SELECT entity_id::text, source, source_uri, title, body,
-               classification,
-               ts_rank_cd(
-                 to_tsvector('simple', coalesce(title,'') || ' ' || body),
-                 (SELECT tsq FROM q)
-               ) AS rank
-        FROM opencg.entity
-        WHERE tenant = $1
-          AND tombstoned_at IS NULL
-          AND (
-            to_tsvector('simple', coalesce(title,'') || ' ' || body) @@ (SELECT tsq FROM q)
-            OR body % $2
-            OR coalesce(title,'') % $2
-          )
-        ORDER BY rank DESC
-        LIMIT $3
+    async def lexical_search(
+        self,
+        *,
+        tenant: str,
+        query: str,
+        limit: int,
+        chunks_only: bool = True,
+        english: bool = True,
+        filters: dict[str, list[str]] | None = None,
+    ) -> list[CatalogHit]:
+        """The keyword leg of hybrid retrieval: Postgres full-text search plus trigrams.
+
+        - `chunks_only` leaves out whole-document rows (`parent_entity_id IS NULL`),
+          whose chunks are indexed in their own right; the dense leg only ever
+          returns chunks.
+        - `english` matches ANY of the query's English lexemes against the stored,
+          title-weighted `search_tsv` column (080_retrieval_fts.sql) and ranks with
+          ts_rank_cd. Off, it is the original 'simple' configuration, all terms.
+        - `filters` maps `source` / `classification` to allowed values.
         """
+        pool = self._require_pool()
+        sql, args = lexical_search_sql(
+            tenant=tenant,
+            query=query,
+            limit=limit,
+            chunks_only=chunks_only,
+            english=english,
+            filters=filters,
+        )
         async with pool.acquire() as conn:
-            rows = await conn.fetch(sql, tenant, query, limit)
+            rows = await conn.fetch(sql, *args)
         return [
             CatalogHit(
                 entity_id=r["entity_id"],
@@ -296,3 +301,53 @@ class CatalogStore:
             )
             for r in rows
         ]
+
+
+# Any of the query's English lexemes. Each lexeme is quoted and the query is
+# parsed with 'simple' so the already-stemmed lexemes are used as they are.
+# A query with no lexemes (only stop words) gives NULL: no full-text match, and
+# the trigram fallback still runs.
+_ANY_TERM_TSQUERY = """
+SELECT CASE WHEN count(*) = 0 THEN NULL
+            ELSE to_tsquery('simple', string_agg(quote_literal(lexeme), ' | '))
+       END
+FROM unnest(tsvector_to_array(to_tsvector('english', $2))) AS lexeme
+"""
+
+_SIMPLE_VECTOR = "to_tsvector('simple', coalesce(title,'') || ' ' || body)"
+
+
+def lexical_search_sql(
+    *,
+    tenant: str,
+    query: str,
+    limit: int,
+    chunks_only: bool,
+    english: bool,
+    filters: dict[str, list[str]] | None,
+) -> tuple[str, list[Any]]:
+    """The keyword-leg SQL and its arguments (split out so tests can check it)."""
+    if english:
+        tsq, vector = _ANY_TERM_TSQUERY, "search_tsv"
+    else:
+        tsq, vector = "SELECT plainto_tsquery('simple', $2)", _SIMPLE_VECTOR
+    args: list[Any] = [tenant, query, limit]
+    where = ["tenant = $1", "tombstoned_at IS NULL"]
+    if chunks_only:
+        where.append("parent_entity_id IS NOT NULL")
+    for column in ("source", "classification"):
+        values = (filters or {}).get(column)
+        if values:
+            args.append(list(values))
+            where.append(f"{column} = ANY(${len(args)}::text[])")
+    where.append(f"({vector} @@ (SELECT tsq FROM q) OR body % $2 OR coalesce(title,'') % $2)")
+    sql = (
+        f"WITH q(tsq) AS ({tsq.strip()})\n"
+        "SELECT entity_id::text, source, source_uri, title, body, classification,\n"
+        f"       ts_rank_cd({vector}, (SELECT tsq FROM q)) AS rank\n"
+        "FROM opencg.entity\n"
+        "WHERE " + "\n  AND ".join(where) + "\n"
+        "ORDER BY rank DESC NULLS LAST\n"
+        "LIMIT $3"
+    )
+    return sql, args

@@ -123,3 +123,41 @@ describe("handleMcpHttp", () => {
     expect(await res.body.text()).toContain("serverInfo");
   });
 });
+
+describe("toolResult (improve-retrieval-basics D7)", () => {
+  it("keeps usage out of retrieve_for_context's text and puts it in _meta", async () => {
+    const { toolResult } = await import("./server.js");
+    const usage = { total_tokens_in: 3, total_tokens_out: 0, total_latency_ms: 9, by_stage: [] };
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [{ entity_id: "e1", text: "t" }],
+      usage,
+      final_context_hash: "h",
+    });
+    expect(Object.keys(JSON.parse(result.content[0]!.text)).sort()).toEqual([
+      "correlation_id",
+      "fragments",
+    ]);
+    expect(result._meta).toEqual({ "opencg/usage": usage, "opencg/final_context_hash": "h" });
+  });
+
+  it("leaves other tools' results whole", async () => {
+    const { toolResult } = await import("./server.js");
+    const result = toolResult("opencg/traverse_graph", { nodes: [], edges: [] });
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ nodes: [], edges: [] });
+    expect(result._meta).toBeUndefined();
+  });
+
+  it("maps validation and pipeline 422 errors to invalid_arguments", async () => {
+    const { toolErrorCode } = await import("./server.js");
+    const { ToolValidationError } = await import("./tools.js");
+    const { PipelineRequestError } = await import("./pipeline-client.js");
+    expect(toolErrorCode(new ToolValidationError("x"))).toBe("invalid_arguments");
+    expect(
+      toolErrorCode(
+        new PipelineRequestError(422, JSON.stringify({ detail: { code: "invalid_arguments" } })),
+      ),
+    ).toBe("invalid_arguments");
+    expect(toolErrorCode(new PipelineRequestError(422, "{}"))).toBe("error");
+  });
+});

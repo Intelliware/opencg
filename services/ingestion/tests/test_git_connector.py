@@ -77,7 +77,7 @@ def test_walk_repo_document_shape(fake_repo: Path):
     assert readme.source == "git"
     assert readme.source_revision == "abc"
     assert readme.source_uri.startswith("git://x/")
-    assert readme.title == "README.md"
+    assert readme.title == "hi"  # the first level-1 heading (improve-retrieval-basics D4)
     assert readme.content_hash  # populated
     assert "world" in readme.body
 
@@ -125,3 +125,39 @@ def test_walk_repo_honours_graphifyignore(tmp_path: Path):
     paths = [d.metadata["path"] for d in docs]
     assert "src/app.py" in paths
     assert all("vendor" not in p for p in paths)
+
+
+# --- document title (improve-retrieval-basics, design D4) ---------------------
+
+from opencg_ingestion.connectors.git import document_title  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('---\ntitle: "NSF Fee Procedure"\nid: nsf\n---\n\n# Other\n', "NSF Fee Procedure"),
+        ("---\nid: nsf\n---\n\n# From the heading\n", "From the heading"),
+        ("```\n# not a title\n```\n\n# Real title\n", "Real title"),
+        ("## Only a level-2 heading\n", "procedures/nsf.md"),
+        ("no headings at all", "procedures/nsf.md"),
+        ("---\ntitle: [unclosed\n---\n# Heading after bad YAML\n", "Heading after bad YAML"),
+    ],
+)
+def test_document_title(text, expected):
+    assert document_title(text, "procedures/nsf.md") == expected
+
+
+def test_non_markdown_keeps_the_path_as_title(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "notes.txt").write_text("# looks like a heading\n")
+    (repo / "guide.md").write_text("---\ntitle: The Guide\n---\nbody\n")
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="abc"
+        )
+    }
+    assert docs["notes.txt"].title == "notes.txt"
+    assert docs["guide.md"].title == "The Guide"
+    assert docs["guide.md"].source_uri == "git://x/guide.md"

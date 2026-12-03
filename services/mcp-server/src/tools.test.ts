@@ -148,3 +148,41 @@ describe("traverse_graph", () => {
     ).rejects.toThrow(/concept_id/);
   });
 });
+
+describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("declares only source and classification", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const filters = (tool.inputSchema.properties as any).filters;
+    expect(Object.keys(filters.properties).sort()).toEqual(["classification", "source"]);
+    expect(filters.additionalProperties).toBe(false);
+  });
+
+  it("forwards valid filters", async () => {
+    const pipeline = new FakePipeline();
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q", filters: { classification: ["public", "internal"], source: "git" } },
+      ctx(pipeline),
+    );
+    expect(pipeline.lastRequest.filters).toEqual({
+      classification: ["public", "internal"],
+      source: "git",
+    });
+  });
+
+  it.each([[{ owner: "x" }], [{ source: 3 }], [{ classification: [] }], [["source"]]])(
+    "rejects %j without calling the pipeline",
+    async (filters) => {
+      const pipeline = new FakePipeline();
+      await expect(
+        callTool("opencg/retrieve_for_context", { query: "q", filters }, ctx(pipeline)),
+      ).rejects.toMatchObject({ code: "invalid_arguments" });
+      expect(pipeline.lastRequest).toBeNull();
+    },
+  );
+});

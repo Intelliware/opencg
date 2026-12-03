@@ -278,3 +278,47 @@ async def test_live_entity_ids_returns_untombstoned_subset():
 async def test_live_entity_ids_empty_input_skips_the_database():
     store = CatalogStore("postgresql://unused")
     assert await store.live_entity_ids(tenant="default", entity_ids=[]) == set()
+
+
+# --- keyword leg SQL (improve-retrieval-basics, design D1, D2, D6) ------------
+
+from opencg_pipeline.storage.catalog import lexical_search_sql  # noqa: E402
+
+
+def _lex(**overrides):
+    kwargs = {
+        "tenant": "default",
+        "query": "mortgage rates",
+        "limit": 30,
+        "chunks_only": True,
+        "english": True,
+        "filters": None,
+    } | overrides
+    return lexical_search_sql(**kwargs)
+
+
+def test_lexical_sql_default_is_chunks_only_any_term_english():
+    sql, args = _lex()
+    assert args == ["default", "mortgage rates", 30]
+    assert "parent_entity_id IS NOT NULL" in sql
+    assert "search_tsv @@" in sql
+    assert "ts_rank_cd(search_tsv" in sql
+    assert "to_tsvector('english', $2)" in sql
+    assert "string_agg(quote_literal(lexeme), ' | ')" in sql
+    assert "'simple', coalesce(title" not in sql
+    assert "body % $2" in sql  # trigram fallback kept
+
+
+def test_lexical_sql_switches_off_restore_the_old_query():
+    sql, _ = _lex(chunks_only=False, english=False)
+    assert "parent_entity_id" not in sql
+    assert "search_tsv" not in sql
+    assert "plainto_tsquery('simple', $2)" in sql
+    assert "to_tsvector('simple', coalesce(title,'') || ' ' || body)" in sql
+
+
+def test_lexical_sql_filters_bind_as_text_arrays():
+    sql, args = _lex(filters={"source": ["git"], "classification": ["public", "internal"]})
+    assert args[3:] == [["git"], ["public", "internal"]]
+    assert "source = ANY($4::text[])" in sql
+    assert "classification = ANY($5::text[])" in sql

@@ -155,6 +155,24 @@ test_batch_decides_each_candidate_and_echoes_package_and_revision if {
 	}
 }
 
+# The largest batch the pipeline sends: top_k x overfetch, capped at 200
+# (improve-retrieval-basics, design D5). Every candidate gets its own decision.
+test_two_hundred_candidates_decided_in_one_batch if {
+	cands := [candidate(sprintf("e%d", [i]), cls) |
+		some i in numbers.range(0, 199)
+		cls := ["internal", "confidential:legal"][i % 2]
+	]
+	result := entitlement.decisions with input as {
+		"principal": principal(["reader"]),
+		"request": {"tool": "retrieve_for_context", "correlation_id": "c-200"},
+		"candidates": cands,
+	}
+	count(result.decisions) == 200
+	count([id | some id, d in result.decisions; d.allow]) == 100
+	result.decisions.e0.allow
+	not result.decisions.e1.allow
+}
+
 test_no_candidates_gives_empty_decisions if {
 	result := entitlement.decisions with input as {"principal": principal(["reader"]), "candidates": []}
 	result.decisions == {}

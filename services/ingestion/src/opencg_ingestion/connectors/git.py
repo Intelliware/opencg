@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import subprocess
 import tempfile
 import uuid
@@ -20,6 +21,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
 from graphify import collect_files
 
 log = logging.getLogger(__name__)
@@ -106,6 +108,43 @@ def _discover_files(repo_path: Path) -> list[Path]:
     return merged
 
 
+MARKDOWN_EXTS = {".md", ".markdown"}
+_FENCE_LINE = re.compile(r"^[ \t]{0,3}(```|~~~)")
+_H1 = re.compile(r"^#[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+def document_title(text: str, fallback: str) -> str:
+    """A Markdown document's title (improve-retrieval-basics, design D4).
+
+    The YAML front-matter `title`, else the first level-1 heading outside fenced
+    code, else `fallback` (the relative path). Source URIs never use it.
+    """
+    body = text
+    if text.startswith("---\n"):
+        end = text.find("\n---", 4)
+        if end != -1:
+            try:
+                meta = yaml.safe_load(text[4:end])
+            except yaml.YAMLError:
+                meta = None
+            if isinstance(meta, dict):
+                title = meta.get("title")
+                if isinstance(title, str) and title.strip():
+                    return title.strip()
+            body = text[end + 4 :]
+    fence: str | None = None
+    for line in body.splitlines():
+        m = _FENCE_LINE.match(line)
+        if m:
+            fence = m.group(1) if fence is None else (None if fence == m.group(1) else fence)
+            continue
+        if fence is None:
+            h1 = _H1.match(line)
+            if h1:
+                return h1.group(1)
+    return fallback
+
+
 def walk_repo(
     *, tenant: str, repo_url: str, repo_path: Path, revision: str
 ) -> Iterator[GitDocument]:
@@ -142,7 +181,7 @@ def walk_repo(
         source_uri = f"git://{repo_name}/{rel}"
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
-            title=rel,
+            title=document_title(text, rel) if path.suffix.lower() in MARKDOWN_EXTS else rel,
             body=text,
             source="git",
             source_uri=source_uri,
