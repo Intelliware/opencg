@@ -181,6 +181,7 @@ Rows 2 need a re-ingest only for `document_profile`. That gives each fix's contr
 - **Re-embedding cost.** Every operator must re-ingest to pick up the profile. → `profile_mismatch` makes a half-migrated index visible, and `docs/OPERATIONS.md` gives the steps.
 - **Bigger OPA requests.** Three times the candidates per call. → Still one call. The OPA test suite gets a 200-candidate case for latency.
 - **Front matter still embedded.** The first chunk of a corpus document carries its YAML, which now also sits under a title line. → Out of scope (`add-document-links`). The ablation shows whether the title helps despite it.
+- **Generic leak terms meet public pack text.** Better ranking puts more pack documents in a reader's top 10. On v1.0.0 one public pack document contains the corpus leak term "4 business days", so `make demo-corpus-smoke` reports a leak with no confidential fragment involved. The harness counts any leak term in a tool result as a context leak (its D7), so the same match would fail the keep rule's "no leaks". → Fix the term in the corpus's fact data (a corpus patch release), or scope literal leak-term matching to corpus fragments. The owner decides before the evaluation run.
 - **Ablation on a small slice.** The development slice is about 30% of questions, so a single run's per-switch difference is noisy. → The screening drops only clear harms; the evaluation run decides.
 
 ## Open Questions
