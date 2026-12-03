@@ -95,7 +95,7 @@ When `retrieval.basics.lexical_chunks_only` or `retrieval.basics.english_fts` is
 
 ### Requirement: Query embedding profile
 
-When `retrieval.basics.query_prefix` is on, the dense leg SHALL embed `embeddings.profile.query_prefix` followed by the query. It SHALL count dense hits whose payload `embed_profile` is missing or differs from `embeddings.profile.name`, record the count as the span attribute `profile_mismatch`, and increment `opencg_retrieval_profile_mismatch_total` by it. A non-zero count MUST NOT fail the request.
+When `retrieval.basics.query_prefix` is on, the dense leg SHALL embed `embeddings.profile.query_prefix` followed by the query, and the admin vector search endpoint SHALL embed its query the same way. Whatever the switch, the dense leg SHALL count dense hits whose payload `embed_profile` is missing or differs from `embeddings.profile.name`, record the count as the span attribute `profile_mismatch`, and increment `opencg_retrieval_profile_mismatch_total` by it. A non-zero count MUST NOT fail the request.
 
 #### Scenario: Prefixed query
 

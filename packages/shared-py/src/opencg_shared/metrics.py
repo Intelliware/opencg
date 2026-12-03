@@ -15,6 +15,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
+  opencg_retrieval_profile_mismatch_total{tenant}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -133,6 +134,19 @@ EXTRACTOR_ERRORS = Counter(
     labelnames=("reason",),
     registry=REGISTRY,
 )
+
+
+PROFILE_MISMATCH = Counter(
+    "opencg_retrieval_profile_mismatch_total",
+    "Dense hits embedded under a different embedding profile than the query's.",
+    labelnames=("tenant",),
+    registry=REGISTRY,
+)
+
+
+def record_profile_mismatch(tenant: str, count: int) -> None:
+    if count > 0:
+        PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
 
 
 def record_request(tool: str, outcome: str) -> None:

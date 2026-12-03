@@ -29,7 +29,7 @@ from opencg_shared import (
 )
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, PolicyUnavailable
-from opencg_shared.metrics import observe_stage
+from opencg_shared.metrics import observe_stage, record_profile_mismatch
 from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
 from opentelemetry import trace
 from starlette.routing import Route
@@ -176,18 +176,43 @@ def jsonable_errors(exc: RequestValidationError) -> list:
 
 @app.post("/retrieve", response_model=RetrievalResponse)
 async def retrieve(req: RetrievalRequest, request: Request) -> RetrievalResponse:
+    # Validate filters before any model call or audit row (improve-retrieval-basics D6).
     try:
-        return await _retrieve(req, request)
+        filters = hybrid_retrieval.parse_filters(req.filters)
+    except hybrid_retrieval.InvalidFilters as exc:
+        record_request(tool=req.tool, outcome="rejected")
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_arguments", "message": str(exc)}
+        ) from None
+    try:
+        return await _retrieve(req, request, filters)
     except Exception:
         record_request(tool=req.tool, outcome="error")
         raise
+
+
+_profile_mismatch_warned: set[str] = set()
+
+
+def _warn_profile_mismatch(count: int, profile: str) -> None:
+    """Log once per process: the index holds vectors from another embedding profile."""
+    if profile not in _profile_mismatch_warned:
+        _profile_mismatch_warned.add(profile)
+        log.warning(
+            "%d dense hits were embedded under a profile other than %r; re-ingest every "
+            "source to finish the migration (docs/OPERATIONS.md)",
+            count,
+            profile,
+        )
 
 
 def _elapsed_ms(t0: float) -> int:
     return int((time.perf_counter() - t0) * 1000)
 
 
-async def _retrieve(req: RetrievalRequest, request: Request) -> RetrievalResponse:
+async def _retrieve(
+    req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
+) -> RetrievalResponse:
     cfg: openCGConfig = app.state.cfg
     tracer: trace.Tracer = app.state.tracer
     catalog: CatalogStore = app.state.catalog
@@ -236,22 +261,41 @@ async def _retrieve(req: RetrievalRequest, request: Request) -> RetrievalRespons
         # ----- Stage 3: hybrid retrieval -------------------------------------------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.hybrid_retrieval", cid) as span:
+            basics = cfg.retrieval.basics
+            profile = cfg.embeddings.profile
+            top_k = req.top_k or cfg.retrieval.default_top_k
             candidates, retr_tel = await hybrid_retrieval.run(
                 tenant=ident.tenant,
                 query=req.query,
-                top_k=req.top_k or cfg.retrieval.default_top_k,
+                top_k=top_k,
                 catalog=catalog,
                 vector=vector,
                 embeddings=embeddings,
+                limit=hybrid_retrieval.candidate_limit(
+                    top_k,
+                    backfill=basics.entitle_backfill,
+                    overfetch=cfg.retrieval.entitle_overfetch,
+                ),
+                options=hybrid_retrieval.RetrievalOptions(
+                    chunks_only=basics.lexical_chunks_only,
+                    english_fts=basics.english_fts,
+                    query_prefix=profile.query_prefix if basics.query_prefix else "",
+                    profile_name=profile.name,
+                    filters=filters,
+                ),
             )
             span.set_attribute("dense_count", retr_tel["dense_count"])
             span.set_attribute("lexical_count", retr_tel["lexical_count"])
             span.set_attribute("fused_count", retr_tel["fused_count"])
             span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
+            span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
             span.set_attribute("model", retr_tel["embed_model"])
             span.set_attribute("provider", retr_tel["embed_provider"])
             span.set_attribute("tokens_in", retr_tel["embed_tokens_in"])
         observe_stage("hybrid_retrieval", time.perf_counter() - t0)
+        if retr_tel["profile_mismatch"]:
+            record_profile_mismatch(ident.tenant, retr_tel["profile_mismatch"])
+            _warn_profile_mismatch(retr_tel["profile_mismatch"], cfg.embeddings.profile.name)
         embed_cost = record_stage_tokens(
             stage="hybrid_retrieval",
             tenant=ident.tenant,
@@ -282,6 +326,7 @@ async def _retrieve(req: RetrievalRequest, request: Request) -> RetrievalRespons
                     tool=req.tool,
                     correlation_id=cid,
                     candidates=candidates,
+                    top_k=top_k if basics.entitle_backfill else None,
                 )
             except PolicyUnavailable as exc:
                 log.warning("entitlement unavailable: %s", exc)
@@ -292,6 +337,9 @@ async def _retrieve(req: RetrievalRequest, request: Request) -> RetrievalRespons
                 raise _policy_unavailable() from None
             span.set_attribute("candidates_in", len(candidates))
             span.set_attribute("denied", len(ent.denied))
+            span.set_attribute("requested", ent.requested)
+            span.set_attribute("allowed", len(ent.allowed))
+            span.set_attribute("short", ent.short)
             span.set_attribute("policy_revision", ent.result.revision)
             span.set_attribute("latency_ms", _elapsed_ms(t0))
         observe_stage("entitle", time.perf_counter() - t0)
@@ -311,7 +359,7 @@ async def _retrieve(req: RetrievalRequest, request: Request) -> RetrievalRespons
         observe_stage("assemble", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
         # Every candidate, in retrieval order: deny (policy), drop (budget) or include.
-        by_id = {d["entity_id"]: d for d in [*ent.denied, *budget_decisions]}
+        by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
         # ----- Stage 7: build response + write audit -------------------------------

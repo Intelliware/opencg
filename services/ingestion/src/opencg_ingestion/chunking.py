@@ -10,6 +10,7 @@ back without re-parsing.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,61 @@ class Chunk:
 # ---------------------------------------------------------------------------
 
 
+_HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^[ \t]{0,3}(```|~~~)")
+
+
+class _HeadingTracker:
+    """Markdown ATX headings (levels 1-4) in force, ignoring fenced code and front matter."""
+
+    def __init__(self) -> None:
+        self._stack: list[tuple[int, str]] = []
+        self._fence: str | None = None
+        self._front_matter = False
+
+    def path(self) -> str:
+        return " > ".join(title for _, title in self._stack)
+
+    def feed(self, line: str) -> bool:
+        """Update with one line; True when the line was a heading."""
+        if self._front_matter:
+            if line.strip() == "---":
+                self._front_matter = False
+            return False
+        fence = _FENCE.match(line)
+        if fence:
+            marker = fence.group(1)
+            if self._fence is None:
+                self._fence = marker
+            elif self._fence == marker:
+                self._fence = None
+            return False
+        if self._fence is not None:
+            return False
+        m = _HEADING.match(line)
+        if not m:
+            return False
+        level = len(m.group(1))
+        self._stack = [(lv, t) for lv, t in self._stack if lv < level]
+        self._stack.append((level, m.group(2)))
+        return True
+
+    def start_front_matter(self) -> None:
+        self._front_matter = True
+
+    def paragraph(self, text: str) -> str:
+        """Feed a paragraph; return the path in force at its start.
+
+        Headings on the paragraph's leading lines count as its start, so a chunk
+        that opens with `## Services` is under `Services`.
+        """
+        start: str | None = None
+        for line in text.splitlines():
+            if not self.feed(line) and start is None:
+                start = self.path()
+        return self.path() if start is None else start
+
+
 def chunk_text(
     text: str,
     *,
@@ -47,39 +103,57 @@ def chunk_text(
     """Split text into ~target_chars windows with `overlap_chars` overlap.
 
     Splits on paragraph boundaries (blank lines) when possible to avoid
-    breaking sentences mid-thought; falls back to hard slicing.
+    breaking sentences mid-thought; falls back to hard slicing. Each chunk's
+    metadata carries `heading_path`, the Markdown headings in force at its start
+    (improve-retrieval-basics, design D4), when there are any.
     """
     text = text.strip()
     if not text:
         return []
+    headings = _HeadingTracker()
+    if text.startswith("---\n"):
+        headings.start_front_matter()
+        text_for_headings = text[4:]
+    else:
+        text_for_headings = text
     if len(text) <= target_chars:
-        return [Chunk(index=0, text=text)]
+        first = headings.paragraph(text_for_headings.split("\n\n", 1)[0])
+        return [Chunk(index=0, text=text, metadata=_heading_meta(first))]
 
     def hard_slice(s: str) -> list[str]:
         step = max(1, target_chars - overlap_chars)
         return [s[i : i + target_chars] for i in range(0, len(s), step)]
 
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    chunks: list[str] = []
+    chunks: list[tuple[str, str]] = []  # (text, heading path at its start)
     buf = ""
-    for p in paragraphs:
+    buf_path = ""
+    for index, p in enumerate(paragraphs):
+        fed = p[4:] if index == 0 and text.startswith("---\n") else p
+        path = headings.paragraph(fed)
         if len(p) > target_chars:
             if buf:
-                chunks.append(buf)
+                chunks.append((buf, buf_path))
                 buf = ""
-            chunks.extend(hard_slice(p))
+            chunks.extend((piece, path) for piece in hard_slice(p))
             continue
         if not buf:
-            buf = p
+            buf, buf_path = p, path
         elif len(buf) + 2 + len(p) <= target_chars:
             buf = f"{buf}\n\n{p}"
         else:
-            chunks.append(buf)
-            buf = p
+            chunks.append((buf, buf_path))
+            buf, buf_path = p, path
     if buf:
-        chunks.append(buf)
+        chunks.append((buf, buf_path))
 
-    return [Chunk(index=i, text=c) for i, c in enumerate(chunks)]
+    return [
+        Chunk(index=i, text=c, metadata=_heading_meta(path)) for i, (c, path) in enumerate(chunks)
+    ]
+
+
+def _heading_meta(path: str) -> dict[str, Any]:
+    return {"heading_path": path} if path else {}
 
 
 # ---------------------------------------------------------------------------

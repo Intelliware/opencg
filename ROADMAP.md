@@ -89,7 +89,7 @@ Each item has:
 
 ### improve-retrieval-basics
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, ingestion, mcp-server
 - **Depends on:** add-benchmark-harness
