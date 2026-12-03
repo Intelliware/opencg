@@ -15,6 +15,7 @@ import {
   isInitializeRequest,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import type { RetrievalResponse } from "@opencg/shared";
 import type { AuthFailureReason, AuthResult, Authenticator, Caller } from "./auth.js";
 import { type Outcome, recordToolCall } from "./metrics.js";
 import { PipelineRequestError } from "./pipeline-client.js";
@@ -72,16 +73,37 @@ export function toolErrorCode(err: unknown): string {
   if (
     err instanceof NotImplementedInMvpError ||
     err instanceof ConceptNotFoundError ||
-    err instanceof UnauthenticatedError
+    err instanceof UnauthenticatedError ||
+    err instanceof ToolValidationError
   ) {
     return err.code;
   }
   if (err instanceof PipelineRequestError) {
+    if (err.statusCode === 422 && err.errorCode === "invalid_arguments") return "invalid_arguments";
     if (err.statusCode === 401) return "unauthenticated";
     if (err.statusCode === 403) return "forbidden";
     if (err.statusCode === 503 && err.errorCode === "policy_unavailable") return "policy_unavailable";
   }
   return "error";
+}
+
+/**
+ * The MCP result for a successful call. `retrieve_for_context` gives the model
+ * only `correlation_id` and `fragments`; usage and the context hash go to
+ * `_meta`, which clients don't show the model (improve-retrieval-basics D7).
+ */
+export function toolResult(
+  name: string,
+  result: unknown,
+): { content: { type: "text"; text: string }[]; _meta?: Record<string, unknown> } {
+  if (name === "opencg/retrieve_for_context" && result && typeof result === "object") {
+    const { correlation_id, fragments, usage, final_context_hash } = result as RetrievalResponse;
+    return {
+      content: [{ type: "text", text: JSON.stringify({ correlation_id, fragments }, null, 2) }],
+      _meta: { "opencg/usage": usage, "opencg/final_context_hash": final_context_hash },
+    };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
 }
 
 const CORRELATION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -177,7 +199,7 @@ export function buildMcpServer(ctx: McpServerContext): Server {
         callCtx,
         authFailure,
       );
-      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      return toolResult(req.params.name, result);
     } catch (err) {
       const code = toolErrorCode(err);
       const message = err instanceof Error ? err.message : String(err);

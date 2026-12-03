@@ -1,49 +1,49 @@
 ## 0. Roadmap
 
 - [x] 0.1 Set `improve-retrieval-basics` in `ROADMAP.md` to `proposed`, with Owner, and edit its Scope: one evaluation-set keep decision with per-fix development-slice rows, `filters` and usage tested rather than screened, and the document title (proposal, Deviations)
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress`
 - [ ] 0.3 Before implementing, rebase onto `main` once `add-identity-and-opa` is archived (#11), `add-demo-corpus` is merged, and `add-benchmark-harness` has published its baseline
 
 ## 1. Configuration and switches
 
-- [ ] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `embeddings.profile` (`name`, `query_prefix`, `document_prefix`, `document_template`, default `nomic-v1`), `retrieval.entitle_overfetch` (default 3), and `retrieval.basics.*` (five switches, default on). Unit tests for defaults and the environment overrides
-- [ ] 1.2 Add the profile name and the switches to whatever the harness hashes as configuration (its D15), so every row records them
+- [x] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `embeddings.profile` (`name`, `query_prefix`, `document_prefix`, `document_template`, default `nomic-v1`), `retrieval.entitle_overfetch` (default 3), and `retrieval.basics.*` (five switches, default on). Unit tests for defaults and the environment overrides
+- [ ] 1.2 Add the profile name and the switches to whatever the harness hashes as configuration (its D15), so every row records them. **Waiting on `add-benchmark-harness`:** the hash lives on its branch; done when this change is rebased onto it
 
 ## 2. Keyword leg (D1, D2)
 
-- [ ] 2.1 `infra/postgres/init/080_retrieval_fts.sql`: the `search_tsv` generated column and its GIN index, idempotent. Add `("opencg", "entity", "search_tsv")` to `storage/schema.py` with a readiness test
-- [ ] 2.2 `CatalogStore.lexical_search`: chunk rows only, any-term English tsquery, `ts_rank_cd` on `search_tsv`, the trigram fallback, and the two switches. Fake-pool tests record the SQL for each switch combination
-- [ ] 2.3 A live test against the dev Postgres: stemmed match, any-term match, and no parent row returned
+- [x] 2.1 `infra/postgres/init/080_retrieval_fts.sql`: the `search_tsv` generated column and its GIN index, idempotent. Add `("opencg", "entity", "search_tsv")` to `storage/schema.py` with a readiness test
+- [x] 2.2 `CatalogStore.lexical_search`: chunk rows only, any-term English tsquery, `ts_rank_cd` on `search_tsv`, the trigram fallback, and the two switches. Fake-pool tests record the SQL for each switch combination
+- [x] 2.3 A live test against the dev Postgres: stemmed match, any-term match, and no parent row returned. On the corpus, "What is the NSF fee for a returned cheque?" returned one whole-file row with the old query and five chunks with the new one; "mortgage rates" returned a file and its own chunk 0 side by side with the old query, chunks only with the new one; a stop-word-only query returns nothing from full-text search (trigrams still run)
 
 ## 3. Embedding profile, title and heading path (D3, D4)
 
-- [ ] 3.1 `chunk_text`: `heading_path` metadata, fenced code ignored. Tests for nesting, level reset, code fences, and no headings
-- [ ] 3.2 Git connector: the title from front matter, then the first `# ` heading, then the path. Chunk titles use it. Tests for each case, and that source URIs are unchanged
-- [ ] 3.3 Ingestion: embed the prefixed template; store raw text; add `embed_profile` to the payload; honour `document_profile`. Tests on the embedded input and payload
-- [ ] 3.4 Pipeline: prefix the query; count `profile_mismatch` into the span attribute and `opencg_retrieval_profile_mismatch_total` (defined in `opencg_shared/metrics.py`); warn once per process. Tests for both
-- [ ] 3.5 Token accounting is unchanged: `ingest_embed` and `hybrid_retrieval` counters still increment, with the prefixed input's token counts
+- [x] 3.1 `chunk_text`: `heading_path` metadata, fenced code ignored. Tests for nesting, level reset, code fences, and no headings
+- [x] 3.2 Git connector: the title from front matter, then the first `# ` heading, then the path. Chunk titles use it. Tests for each case, and that source URIs are unchanged
+- [x] 3.3 Ingestion: embed the prefixed template; store raw text; add `embed_profile` to the payload; honour `document_profile`. Tests on the embedded input and payload
+- [x] 3.4 Pipeline: prefix the query; count `profile_mismatch` into the span attribute and `opencg_retrieval_profile_mismatch_total` (defined in `opencg_shared/metrics.py`); warn once per process. Tests for both
+- [x] 3.5 Token accounting is unchanged: `ingest_embed` and `hybrid_retrieval` counters still increment, with the prefixed input's token counts
 
 ## 4. Entitlement backfill (D5)
 
-- [ ] 4.1 Hybrid stage: overfetch both legs to `min(top_k × entitle_overfetch, 200)` and return that many fused candidates when `entitle_backfill` is on
-- [ ] 4.2 Entitle stage: keep the first `top_k` allowed, record `beyond_top_k` drops, and add `requested`, `allowed` and `short` to the span. Tests: backfill, short, overflow audited, one OPA call
-- [ ] 4.3 OPA policy test with a 200-candidate input; record its latency in the pull request
+- [x] 4.1 Hybrid stage: overfetch both legs to `min(top_k × entitle_overfetch, 200)` and return that many fused candidates when `entitle_backfill` is on
+- [x] 4.2 Entitle stage: keep the first `top_k` allowed, record `beyond_top_k` drops, and add `requested`, `allowed` and `short` to the span. Tests: backfill, short, overflow audited, one OPA call
+- [x] 4.3 OPA policy test with a 200-candidate input; record its latency in the pull request. `test_two_hundred_candidates_decided_in_one_batch`: about 3.3 ms per evaluation (`opa test --bench`, OPA 1.21.4)
 
 ## 5. Filters (D6)
 
-- [ ] 5.1 Pipeline: validate `filters` (422 `invalid_arguments` before any embedding call); apply them to both legs. Tests for each key, lists, unknown keys and wrong types, and that a filter can't widen access
-- [ ] 5.2 MCP server: declare the two keys in `tools.ts` with no additional properties; map the pipeline's 422 to `invalid_arguments`. Tests
+- [x] 5.1 Pipeline: validate `filters` (422 `invalid_arguments` before any embedding call); apply them to both legs. Tests for each key, lists, unknown keys and wrong types, and that a filter can't widen access
+- [x] 5.2 MCP server: declare the two keys in `tools.ts` with no additional properties; map the pipeline's 422 to `invalid_arguments`. Tests
 
 ## 6. Usage out of the tool text (D7)
 
-- [ ] 6.1 `server.ts`: text content is `{correlation_id, fragments}`; usage and the context hash go to `_meta`. Update the MCP tests that parse the text
-- [ ] 6.2 Check that `tests/smoke`, `demo/scripts` and the harness's A3 parser read only `correlation_id` and `fragments` from the text. Update any that read `usage`
+- [x] 6.1 `server.ts`: text content is `{correlation_id, fragments}`; usage and the context hash go to `_meta`. Update the MCP tests that parse the text
+- [x] 6.2 Check that `tests/smoke`, `demo/scripts` and the harness's A3 parser read only `correlation_id` and `fragments` from the text. Update any that read `usage`. None read `usage`: the smoke and demo scripts call `/retrieve` directly, and the harness's A3 parser (`bench/src/opencg_bench/arms.py`, on the `add-benchmark-harness` branch) reads `fragments` and `correlation_id` only
 
 ## 7. Smoke, docs and operations
 
 - [ ] 7.1 Smoke: a restricted persona gets `top_k` fragments where enough allowed documents exist; the `/readyz` check names `080_retrieval_fts.sql` on an old volume (unit-level if a live old volume is impractical)
-- [ ] 7.2 `docs/MCP.md` (usage in `_meta`, the `filters` keys), `docs/OPERATIONS.md` (apply the init script; re-ingest to change the embedding profile; what `profile_mismatch` means), `docs/ARCHITECTURE.md` (retrieval stages). Run `make check-docs`
-- [ ] 7.3 `CHANGELOG.md` entry
+- [x] 7.2 `docs/MCP.md` (usage in `_meta`, the `filters` keys), `docs/OPERATIONS.md` (apply the init script; re-ingest to change the embedding profile; what `profile_mismatch` means), `docs/ARCHITECTURE.md` (retrieval stages). Run `make check-docs`
+- [x] 7.3 `CHANGELOG.md` entry
 
 ## 8. Measure (design, Measurement)
 

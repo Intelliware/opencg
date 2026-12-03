@@ -167,6 +167,9 @@ A single `opencg.yaml` file is the source of truth. Environment variables overri
 | `OPENCG__PROVIDERS__CHAT__API_KEY` | empty | Secret bearer token for the chat endpoint. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
+| `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
+| `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
+| `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
 
 ## Extraction model
 
@@ -324,6 +327,18 @@ curl -X DELETE http://localhost:8000/entities/<entity_id>
 
 Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. Qdrant points are not deleted: every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
 
+## Changing the embedding profile
+
+The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `DOCUMENT_PROFILE` switch, means re-embedding everything.
+
+1. Change `embeddings.profile` in `opencg.yaml`, or its `OPENCG__EMBEDDINGS__PROFILE__*` variables, and restart the pipeline and ingestion services.
+2. Re-ingest every source with the same commands you first used. Entity IDs are stable, so re-ingesting creates no duplicates. For the demo, run `make demo-seed`, with `CORPUS=…` if the corpus is loaded.
+3. Run a few retrievals and check the `pipeline.hybrid_retrieval` span's `profile_mismatch` attribute, or `opencg_retrieval_profile_mismatch_total`. Both count search hits embedded under another profile, and are zero once every source is re-embedded.
+
+Until then, retrieval works but ranks worse. The pipeline logs one warning naming the current profile.
+
+**Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
+
 ## Swapping the embedding model
 
 The vector dimension is per-collection in Qdrant. If you change `embedding_model`, you must also change `qdrant.vector_size` in `opencg.yaml` to match the new model's output dim — and either recreate the Qdrant collections or stand up a fresh tenant.
@@ -435,6 +450,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
+| `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 

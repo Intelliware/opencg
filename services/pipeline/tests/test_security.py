@@ -76,7 +76,7 @@ class _Catalog:
     def __init__(self, hits: list[CatalogHit]) -> None:
         self.hits = hits
 
-    async def lexical_search(self, *, tenant: str, query: str, limit: int):
+    async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return self.hits
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
@@ -198,6 +198,58 @@ def test_denied_candidates_do_not_use_budget_and_one_policy_call():
     assert decisions["secret"]["policy_revision"] == "rev-test"
     assert decisions["secret"]["policy_package"] == "opencg.entitlement"
     assert decisions["a"]["decision"] == "include"
+
+
+def _body_k(top_k: int, **kwargs: Any) -> dict[str, Any]:
+    return {**_body(**kwargs), "top_k": top_k}
+
+
+def test_denied_candidates_are_backfilled_with_one_policy_call():
+    # top_k = 2; the two best candidates are denied, three allowed ones follow.
+    hits = [
+        _hit("s1", "confidential:legal", score=5.0),
+        _hit("s2", "confidential:legal", score=4.0),
+        _hit("a", "internal", score=3.0),
+        _hit("b", "internal", score=2.0),
+        _hit("c", "internal", score=1.0),
+    ]
+    opa = FakeOpa(deny_classifications={"confidential:legal"})
+    client, audit = _retrieval_client(hits=hits, opa=opa)
+    resp = client.post("/retrieve", json=_body_k(2))
+    assert resp.status_code == 200
+    assert [f["entity_id"] for f in resp.json()["fragments"]] == ["a", "b"]
+    assert len(opa.entitle_calls) == 1
+    decisions = {d["entity_id"]: d for d in audit.rows[-1]["candidate_decisions"]}
+    assert decisions["s1"]["decision"] == "deny"
+    assert decisions["c"] == {"entity_id": "c", "decision": "drop", "reason": "beyond_top_k"}
+    assert audit.rows[-1]["candidate_ids"] == ["s1", "s2", "a", "b", "c"]
+
+
+def test_backfill_off_keeps_the_old_cut():
+    hits = [
+        _hit("s1", "confidential:legal", score=5.0),
+        _hit("s2", "confidential:legal", score=4.0),
+        _hit("a", "internal", score=3.0),
+    ]
+    client, audit = _retrieval_client(
+        hits=hits, opa=FakeOpa(deny_classifications={"confidential:legal"})
+    )
+    client.app.state.cfg.retrieval.basics.entitle_backfill = False
+    resp = client.post("/retrieve", json=_body_k(2))
+    # The lexical fake ignores the limit, so the fused cut to top_k = 2 is what drops "a".
+    assert resp.json()["fragments"] == []
+    assert audit.rows[-1]["candidate_ids"] == ["s1", "s2"]
+
+
+@pytest.mark.parametrize("filters", [{"owner": "x"}, {"source": 3}])
+def test_bad_filters_are_rejected_before_retrieval(filters):
+    opa = FakeOpa()
+    client, audit = _retrieval_client(hits=[_hit("a", "internal")], opa=opa)
+    resp = client.post("/retrieve", json={**_body(), "filters": filters})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "invalid_arguments"
+    assert audit.rows == []
+    assert opa.entitle_calls == []
 
 
 def test_budget_drop_and_deny_are_distinguishable():

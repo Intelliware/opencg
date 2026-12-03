@@ -98,10 +98,46 @@ class ProvidersCfg(BaseModel):
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
 
+class RetrievalBasicsCfg(BaseModel):
+    """One switch per retrieval fix (improve-retrieval-basics, design D8).
+
+    Each exists so the benchmark can run a fix as its own ablation row; all
+    default on. `document_profile` is read at ingest time, so changing it needs
+    a re-ingest.
+    """
+
+    lexical_chunks_only: bool = True
+    english_fts: bool = True
+    query_prefix: bool = True
+    document_profile: bool = True
+    entitle_backfill: bool = True
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
     tokens_per_char: float = 0.25
+    # Hybrid retrieval returns up to top_k x this many candidates so the entitle
+    # stage can backfill denied ones (capped at 200).
+    entitle_overfetch: int = Field(default=3, ge=1)
+    basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+
+
+class EmbeddingProfileCfg(BaseModel):
+    """How text is wrapped before it is embedded (design D3).
+
+    `name` is stored on every vector, so retrieval can spot vectors embedded
+    under another profile. Change any field and re-ingest every source.
+    """
+
+    name: str = "nomic-v1"
+    query_prefix: str = "search_query: "
+    document_prefix: str = "search_document: "
+    document_template: str = "{title}\n{heading_path}\n\n{text}"
+
+
+class EmbeddingsCfg(BaseModel):
+    profile: EmbeddingProfileCfg = Field(default_factory=EmbeddingProfileCfg)
 
 
 class AuditCfg(BaseModel):
@@ -157,6 +193,7 @@ class openCGConfig(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     providers: ProvidersCfg = Field(default_factory=ProvidersCfg)
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     audit: AuditCfg = Field(default_factory=AuditCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)

@@ -130,3 +130,53 @@ def test_extractor_version_recorded_on_chunks(tmp_path):
     assert versions
     for v in versions:
         assert v and v.startswith("graphifyy/")
+
+
+# --- heading paths (improve-retrieval-basics, design D4) ---------------------
+
+
+def _paths(text: str, **kwargs) -> list[str]:
+    return [c.metadata.get("heading_path", "") for c in chunk_text(text, **kwargs)]
+
+
+def _filler(ch: str) -> str:
+    return " ".join([ch] * 150)  # ~300 chars
+
+
+def test_nested_headings_give_the_path():
+    text = f"# Policy\n\n## Limits\n\n### Wire transfers\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Limits > Wire transfers"
+
+
+def test_a_heading_resets_deeper_levels():
+    text = (
+        f"# Policy\n\n## Limits\n\n### Wire transfers\n\n{_filler('a')}\n\n"
+        f"## Exceptions\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Exceptions"
+
+
+def test_chunk_starting_with_a_heading_is_under_it():
+    text = f"# Policy\n\n{_filler('a')}\n\n## Services\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Services"
+
+
+def test_heading_like_lines_in_code_fences_and_front_matter_are_ignored():
+    text = (
+        "---\ntitle: X\n# yaml comment\n---\n\n# Policy\n\n"
+        f"```\n# shell comment\n```\n\n{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_no_headings_means_no_heading_path():
+    assert chunk_text("plain words only")[0].metadata == {}
+    assert all(p == "" for p in _paths(f"{_filler('a')}\n\n{_filler('b')}", target_chars=320))
+
+
+def test_chunk_text_is_unchanged_by_heading_tracking():
+    text = f"# T\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert [c.text for c in chunk_text(text, target_chars=320, overlap_chars=0)] == [
+        f"# T\n\n{_filler('a')}",
+        _filler("b"),
+    ]
