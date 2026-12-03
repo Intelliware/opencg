@@ -41,19 +41,22 @@
 
 ## 7. Smoke, docs and operations
 
-- [ ] 7.1 Smoke: a restricted persona gets `top_k` fragments where enough allowed documents exist; the `/readyz` check names `080_retrieval_fts.sql` on an old volume (unit-level if a live old volume is impractical)
+- [x] 7.1 Smoke: a restricted persona gets `top_k` fragments where enough allowed documents exist; the `/readyz` check names `080_retrieval_fts.sql` on an old volume (unit-level if a live old volume is impractical). `make smoke` (oidc): "backfill: 2 allowed fragments from 6 candidates"; the readiness case is a unit test (`test_missing_search_column_names_080`)
 - [x] 7.2 `docs/MCP.md` (usage in `_meta`, the `filters` keys), `docs/OPERATIONS.md` (apply the init script; re-ingest to change the embedding profile; what `profile_mismatch` means), `docs/ARCHITECTURE.md` (retrieval stages). Run `make check-docs`
 - [x] 7.3 `CHANGELOG.md` entry
 
 ## 8. Measure (design, Measurement)
 
-- [ ] 8.1 Re-seed the demo stack with the corpus pinned by the baseline, with all switches on; confirm `profile_mismatch = 0` and `make demo-corpus-smoke` has zero leaks. Record its hit rate beside 92.5%
+- [ ] 8.1 Re-seed the demo stack with the corpus pinned by the baseline, with all switches on; confirm `profile_mismatch = 0` and `make demo-corpus-smoke` has zero leaks. Record its hit rate beside 92.5%. **Run on v1.0.0 (2026-12-03):**
+  - re-seed: packs and corpus in 9m48s; counts match. 53 of 4,396 vectors carry no profile, all from tombstoned or old smoke fixtures, so live retrieval saw no mismatch (no warning logged);
+  - coverage: the answering document is in the top 10 for **331/345 (95.9%)**, up from 319/345 (92.5%); per division 87.0–100%;
+  - **one leak-term hit, a false positive:** for `sops-pmt-05`, the term "4 business days" (fact `dispute-intake-credit-thresholds`, `confidential:payments`) matched the **public** retail pack document `chequing-and-savings-account-disclosures.md` ("Cheques are normally available within 4 business days"). No confidential fragment reached `demo-reader`. The pack document now ranks in the reader's top 10, where before it didn't. Open: fix the generic term in the corpus's fact data, or scope the leak-term check to corpus fragments (design, Risks). Left open until the owner decides
 - [ ] 8.2 Development-slice ablation: all on (twice, for noise), each switch off in turn (five rows), and the reference build; A3 on gemma4:31b, one run each. Turn off any switch that leaks or clearly harms first-call recall@5, and record why
 - [ ] 8.3 Evaluation-set keep decision: A3 on both models, three runs, against the reference row under the harness's keep rule. Record the scorecard and ledger entry; the pull request states kept or not kept
 - [ ] 8.4 If not kept, stop and bring the scorecard to the owner before any further change
 
 ## 9. Verify and ship
 
-- [ ] 9.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green
+- [ ] 9.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green. Green on 2026-12-03: `ci-static`, `test-scripts` (74), `opa-test` (35/35), `smoke` (oidc), `e2e` (23 passed, 1 skipped); unit suites pipeline 154, ingestion 113, shared 78, MCP 75. Not yet run: `demo-smoke` on a pack-only stack (the dev stack has the corpus loaded)
 - [ ] 9.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request
 - [ ] 9.3 After merge: `openspec archive improve-retrieval-basics` (after `add-identity-and-opa` is archived), and delete the roadmap item in the same pull request. Propose the clean-up that removes the `retrieval.basics` switches
