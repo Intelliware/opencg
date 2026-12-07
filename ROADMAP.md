@@ -79,10 +79,12 @@ Each item has:
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
 
-**Problem:** nothing measures whether openCG answers better than a frontier model alone or plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
+**Problem:** nothing measures whether openCG answers better than the same model with no documents, with long context, or with plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
+
+This item runs gemma4:31b only, so it can't show the programme's "beats a frontier model alone": the owner decided on 2026-12-07 not to use an Anthropic API key for now. `add-frontier-model-benchmark` brings a frontier model back.
 
 **Scope:**
-- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand with keys, never in pull-request CI; the docs describe a nightly-sized slice an operator can schedule. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
+- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand with keys, never in pull-request CI; the docs describe a nightly-sized slice an operator can schedule. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop. The pre-registered plan, the baseline and the confirmatory hypotheses use gemma4:31b on Ollama Cloud only; a Claude Opus 5.5 client stays for exploratory runs outside the plan, which never confirm a hypothesis or keep a change.
 - Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leaks (the corpus checker's regex and fragment classification for context; that regex plus a normalised number-and-unit match for answers), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
 - Every question asked as the identity entitled to its answer, and, when that answer is confidential, again as `demo-reader`; entitled answers, reader refusals and unanswerable abstentions are scored separately. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
 - Corpus additions, in the corpus repository: expected values or phrases on every question, for judge-free scoring; about 100 unanswerable questions near real topics, calculations grown to about 100, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
@@ -535,3 +537,15 @@ Each item has:
 **Problem:** there is no architecture narrative and no guide for adding a connector or a model provider.
 
 **Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
+
+### add-frontier-model-benchmark
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** benchmark
+- **Depends on:** add-benchmark-harness
+- **Source:** owner decision (2026-12-07)
+
+**Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not that openCG beats a frontier model used alone, which is the Now programme's claim.
+
+**Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.
