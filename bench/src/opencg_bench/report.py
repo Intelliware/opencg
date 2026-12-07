@@ -1036,7 +1036,7 @@ def to_markdown(card: dict) -> str:
             "",
             "Compare with the planning value in the pre-registration before any A4 run "
             "(margins are recomputed if it is higher, never lowered). `null` means no "
-            "estimate: no question had three scored runs.",
+            "estimate: no question had two or more scored runs.",
             "",
             "```json",
             json.dumps(card["sigma_d"], indent=2, sort_keys=True, allow_nan=False),

@@ -139,10 +139,10 @@ def test_sigma_d_on_a_slice_all_card_uses_eval_runs_only() -> None:
     )
 
 
-def test_sigma_d_without_three_run_questions_is_no_estimate() -> None:
+def test_sigma_d_without_two_run_questions_is_no_estimate() -> None:
     from test_plan_and_missing import _row
 
-    rows = [_row(f"q{i}", run=k, right=bool(k % 2)) for i in range(5) for k in (1, 2)]
+    rows = [_row(f"q{i}", run=1, right=bool(i % 2)) for i in range(5)]  # RUNS=1
     _, sigma = report.measured_sigma_d(rows, ["opus"], "eval")
     assert sigma["opus"]["entitled_accuracy"] is None
     card = {
@@ -161,7 +161,7 @@ def test_sigma_d_without_three_run_questions_is_no_estimate() -> None:
         "sigma_d": sigma,
     }
     md = report.to_markdown(card)
-    assert '"entitled_accuracy": null' in md and "no question had three scored runs" in md
+    assert '"entitled_accuracy": null' in md and "no question had two or more scored runs" in md
 
 
 def test_stale_and_mixed_shares_are_over_answered_conversations() -> None:

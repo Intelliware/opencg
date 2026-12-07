@@ -336,17 +336,21 @@ def margin_points(
 def sigma_d_from_runs(
     run_indicators: dict[str, list[bool]], runs_expected: int = 3
 ) -> float | None:
-    """S6: sigma_d^2 = (2/3) * mean of each question's run-indicator sample variance.
+    """S6 with C1: sigma_d^2 = mean over questions of v_i * (1/r_i + 1/R).
 
-    The 2/3 factor is for the difference of two three-run means, so only questions with
-    exactly `runs_expected` (3) non-missing runs count. With none (a one- or two-run
-    run), there is no estimate: None, never a zero that reads as no variance."""
-    variances = []
+    v_i is a question's sample variance over its r_i non-missing runs, unbiased for
+    p_i(1 - p_i); a mean of r_i runs then has variance p_i(1 - p_i)/r_i, and the equivalent
+    reference row's R = `runs_expected` (3). With every run present this is (2/3) mean(v_i).
+    A question with fewer than two runs gives no v_i and is left out; with none at all
+    there is no estimate: None, never a zero that reads as no variance."""
+    terms = []
     for runs in run_indicators.values():
         vals = [1.0 if r else 0.0 for r in runs]
-        if len(vals) == runs_expected:
+        r = len(vals)
+        if r >= 2:
             m = mean(vals)
-            variances.append(sum((v - m) ** 2 for v in vals) / (len(vals) - 1))
-    if not variances:
+            v = sum((x - m) ** 2 for x in vals) / (r - 1)
+            terms.append(v * (1.0 / r + 1.0 / runs_expected))
+    if not terms:
         return None
-    return math.sqrt((2.0 / 3.0) * mean(variances))
+    return math.sqrt(mean(terms))

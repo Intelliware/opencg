@@ -116,8 +116,12 @@ def test_sigma_d_from_runs() -> None:
     runs = {f"q{i}": [True, True, False] for i in range(10)}
     assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(2 / 9))
     assert stats.sigma_d_from_runs({"q": [True, True, True]}) == 0.0
-    # no question with three scored runs (RUNS=1 or 2): no estimate, never a zero
-    assert stats.sigma_d_from_runs({"q": [True, False]}) is None
+    # C1: two runs still estimate p(1 - p), with a mean of variance p(1 - p)/2
+    assert stats.sigma_d_from_runs({"q": [True, False]}) == pytest.approx(
+        math.sqrt(0.5 * (1 / 2 + 1 / 3))
+    )
+    # no question with two or more scored runs (RUNS=1): no estimate, never a zero
+    assert stats.sigma_d_from_runs({"q": [True]}) is None
     assert stats.sigma_d_from_runs({}) is None
 
 
@@ -127,9 +131,11 @@ def test_norm_ppf() -> None:
     assert stats.norm_ppf(0.01) == pytest.approx(-2.326347874, abs=1e-8)
 
 
-def test_sigma_d_counts_only_questions_with_three_runs() -> None:
-    runs = {"q1": [True, True, False], "q2": [True, False]}  # q2 lost a run
-    assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(2 / 9))
+def test_sigma_d_weights_a_question_that_lost_a_run() -> None:
+    # C1: v_i * (1/r_i + 1/3); q2 lost a run, q3 two, and q3 is left out
+    runs = {"q1": [True, True, False], "q2": [True, False], "q3": [True]}
+    expected = ((1 / 3) * (2 / 3) + 0.5 * (1 / 2 + 1 / 3)) / 2
+    assert stats.sigma_d_from_runs(runs) == pytest.approx(math.sqrt(expected))
 
 
 def _exact_sf(k, n, p):
