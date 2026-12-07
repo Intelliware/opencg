@@ -689,6 +689,46 @@ def current_reference(path: Path) -> str | None:
     return refs[-1] if refs else None
 
 
+def _model_ids_by_model(records) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = defaultdict(set)
+    for rec in records:
+        out[rec["model"]] |= set(rec.get("model_ids") or [])
+    return out
+
+
+def stale_reasons(
+    store: RunStore, reference: str, man: dict, records: list[dict], hyp: dict | None
+) -> list[str]:
+    """Why the reference row must be re-run (D12); empty when it needn't be. Stale means its
+    runs are over the age limit at this run's start, or a model both runs used answered
+    under different response IDs or digests (model drift). The reference row's run folder
+    must sit beside this run's, and the two runs must be comparable."""
+    ref_run = reference.partition(":")[0]
+    ref_store = RunStore(ref_run, store.dir.parent)
+    if not ref_store.manifest_path.is_file():
+        raise ReportError(
+            f"the reference row's run {ref_run} isn't in {store.dir.parent}: its manifest "
+            "and results show whether it is stale"
+        )
+    ref_man = ref_store.manifest()
+    problems = comparability_problems(man, ref_man)
+    if problems:
+        raise ReportError(
+            f"the re-run isn't comparable with the reference row {reference}: "
+            + "; ".join(problems)
+        )
+    limit = int(((hyp or {}).get("keep_rule") or {}).get("reference_max_age_days", 30))
+    age = (dt_parse(man["run_started"]) - dt_parse(ref_man["run_started"])).days
+    reasons = []
+    if age > limit:
+        reasons.append(f"{age} days old at the re-run's start (limit {limit})")
+    old, new = _model_ids_by_model(ref_store.latest().values()), _model_ids_by_model(records)
+    drifted = sorted(m for m in old.keys() & new.keys() if old[m] != new[m])
+    if drifted:
+        reasons.append("model IDs changed for " + ", ".join(drifted))
+    return reasons
+
+
 def reference_arm_problems(rows: list[Row], arm: str, models: list[str], limit: float) -> list:
     """Why an arm can't be the reference row: on any model, a gated evaluation subset over
     the missing limit (D10, D12). Empty when it can. Planned conversations that never ran
@@ -938,6 +978,11 @@ def to_markdown(card: dict) -> str:
                     f"{_fmt(c.get('p'))} | "
                     f"{'withheld (5% rule)' if c.get('withheld') else _fmt(c['passed'])} |"
                 )
+        lines.append("")
+    if card.get("reference_refresh"):
+        rr = card["reference_refresh"]
+        lines += ["## Reference row", "", f"Replaces the stale reference row {rr['replaces']}:", ""]
+        lines += [f"- {r}" for r in rr["reasons"]]
         lines.append("")
     if card.get("reference_problems"):
         lines += ["## Reference row", "", "Not the reference row:", ""]
@@ -1205,6 +1250,13 @@ def build(
             raise ReportError(
                 f"the reference row is {replaced}: its re-run needs the arm {refresh_arm}"
             )
+        refresh_reasons = stale_reasons(store, replaced, man, records, hyp)
+        if not refresh_reasons:
+            raise ReportError(
+                f"the reference row {replaced} is not stale (within the age limit at this "
+                "run's start, and the same model IDs): REFRESH_REFERENCE is only for a stale "
+                "reference row (D12)"
+            )
     base_manifests = []
     base_ids: set[str] = set()
     all_models = configured_models(store)
@@ -1387,7 +1439,8 @@ def build(
         if problems:
             raise ReportError("the re-run can't be the reference row: " + "; ".join(problems))
         reference = f"{man['run_id']}:{refresh_arm}"
-        decision = f"re-run of the reference row {replaced}"
+        decision = f"re-run of the stale reference row {replaced}: " + "; ".join(refresh_reasons)
+        card["reference_refresh"] = {"replaces": replaced, "reasons": refresh_reasons}
     elif (
         scored_eval
         and not gaps

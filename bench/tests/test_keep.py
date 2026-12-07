@@ -270,25 +270,39 @@ async def test_a_baseline_over_the_missing_limit_is_not_the_reference(tmp_path, 
     assert "## Reference row" in (base.store.dir / "scorecard.md").read_text()
 
 
-async def test_a_reference_re_run_becomes_the_reference_row(tmp_path, ds) -> None:
+def _started(store, day: str) -> None:
+    man = store.manifest()
+    man["run_started"] = day + "T00:00:00+00:00"
+    store.write_manifest(man)
+
+
+async def test_a_stale_reference_re_run_becomes_the_reference_row(tmp_path, ds) -> None:
     ledger = tmp_path / "LEDGER.md"
     rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-02-15")
     with pytest.raises(report.ReportError, match="no reference row to re-run"):
         report.build(
             rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
         )
     base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")  # 45 days before the re-run
     report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
     assert report.current_reference(ledger) == "base:A3"
     # without the flag, a re-run is a partial plan of the baseline and changes nothing
     report.build(rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
     assert report.current_reference(ledger) == "base:A3"
-    report.build(
+    card = report.build(
         rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
     )
     assert report.current_reference(ledger) == "rerun:A3"
-    assert report.ledger_rows(ledger)[-1]["decision"].startswith(
-        "re-run of the reference row base:A3"
+    # it supersedes the "partial plan" row the build without the flag logged
+    assert report.ledger_rows(ledger)[-1]["decision"] == (
+        "re-run of the stale reference row base:A3: 45 days old at the re-run's start "
+        "(limit 30); supersedes the earlier row"
+    )
+    assert card["reference_refresh"]["replaces"] == "base:A3"
+    assert (
+        "Replaces the stale reference row base:A3" in (rerun.store.dir / "scorecard.md").read_text()
     )
     n = len(report.ledger_rows(ledger))
     report.build(
@@ -306,9 +320,64 @@ async def test_a_reference_re_run_becomes_the_reference_row(tmp_path, ds) -> Non
         )
 
 
+async def test_a_fresh_reference_row_is_not_re_run(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rows_before = report.ledger_rows(ledger)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-01-31")  # 30 days: within the limit, same model IDs
+    with pytest.raises(report.ReportError, match="base:A3 is not stale"):
+        report.build(
+            rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+    assert report.ledger_rows(ledger) == rows_before
+
+
+async def test_model_drift_makes_the_reference_row_stale(tmp_path, ds) -> None:
+    import json
+
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-01-05")  # recent, but gemma now answers as another build
+    lines = []
+    for line in rerun.store.conversations.read_text().splitlines():
+        rec = json.loads(line)
+        if rec["model"] == "gemma":
+            rec["model_ids"] = ["fake-2"]
+        lines.append(json.dumps(rec))
+    rerun.store.conversations.write_text("\n".join(lines) + "\n")
+    report.build(
+        rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+    )
+    assert report.ledger_rows(ledger)[-1]["decision"] == (
+        "re-run of the stale reference row base:A3: model IDs changed for gemma"
+    )
+
+
+async def test_the_reference_rows_run_must_be_present(tmp_path, ds) -> None:
+    import shutil
+
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    shutil.rmtree(base.store.dir)
+    with pytest.raises(report.ReportError, match="run base isn't in"):
+        report.build(
+            rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+
+
 async def test_a_reference_re_run_must_be_complete(tmp_path, ds) -> None:
     ledger = tmp_path / "LEDGER.md"
     base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
     report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
     rows_before = report.ledger_rows(ledger)
 

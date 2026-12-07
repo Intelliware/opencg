@@ -591,6 +591,16 @@ An A4-onward row SHALL be kept only when, on the evaluation set and on both mode
 - **WHEN** the named baseline is not the ledger's current reference row
 - **THEN** the report refuses the keep decision and names the reference row
 
+#### Scenario: Re-running a stale reference row
+
+- **WHEN** the reference row's runs are 45 days old at the start of a complete re-run of its arm, and the operator records the re-run as the new reference
+- **THEN** the re-run becomes the reference row, and its ledger entry names the row it replaces and why it was stale
+
+#### Scenario: A fresh reference row is not replaced
+
+- **WHEN** the reference row is 10 days old with the same model IDs, and the operator records a re-run as the new reference
+- **THEN** the report refuses, says the reference row is not stale, and leaves the ledger unchanged
+
 ### Requirement: Gated metrics and margins
 
 The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) times the paired standard deviation over the square root of its evaluation count, rounded up to a whole point, with per-guard power set so all guard tests on both models pass together at least 80% of the time under no change. Margins are never lowered after the baseline.
