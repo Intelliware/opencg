@@ -110,3 +110,27 @@ def test_rows_carry_clusters_and_the_scorecard_reports_g_and_the_design_effect()
     }
     md = report.to_markdown(card)
     assert "### Clusters, per gated subset" in md and "G=3 of n=6" in md
+
+
+def test_the_margin_check_uses_sigma_d_and_the_design_effect() -> None:
+    import yaml
+    from opencg_bench.settings import BENCH
+    from test_plan_and_missing import _row
+
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    # 100 questions in pairs about one document: each pair right or wrong together
+    rows = []
+    for i in range(100):
+        for k in (1, 2, 3):
+            r = _row(f"q{i:03d}", run=k, model="gemma", right=(i // 2) % 2 == 0)
+            r.cluster = f"doc{i // 2}"
+            rows.append(r)
+    check = report.margin_check(rows, hyp, ["gemma"], 1, "eval")["gemma"]["entitled_accuracy"]
+    assert check["questions"] == 100 and check["clusters"] == 50
+    assert check["sigma_d"] == 0.0  # the runs agree: the planning value is used
+    deff = check["design_effect"]
+    assert deff > 1.1
+    expected = stats.margin_points(0.30 * math.sqrt(deff), 100, 3, 0.80, 0.05)
+    assert check["required_margin_points"] == expected
+    assert expected > stats.margin_points(0.30, 100, 3, 0.80, 0.05)  # clusters raise it
+    assert check["registered_margin_points"] == 5 and check["raise"] is True

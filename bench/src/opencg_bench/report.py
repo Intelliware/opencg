@@ -536,6 +536,52 @@ def measured_sigma_d(rows: list[Row], models: list[str], slice_name: str) -> tup
     return sigma_slice, out
 
 
+def margin_check(
+    rows: list[Row], hyp: dict, models: list[str], plan_size: int, slice_name: str
+) -> dict:
+    """D16 S5-S6 with review R3 and C2: each gated metric's margin as the baseline's own A3
+    runs require it, beside the pre-registered one. The margin uses the larger of the
+    metric's sigma_d and the planning value, scaled by sqrt(design effect) when that is
+    over 1.1; a required margin above the registered one must land on main before any
+    A4 run. Margins are never lowered, so a smaller one changes nothing."""
+    rule = hyp.get("keep_rule") or {}
+    registered = rule.get("margins_points") or {}
+    planning = float(rule.get("sigma_d", 0.30))
+    joint = float(rule.get("joint_pass_under_no_change", 0.80))
+    guard_alpha = float(rule.get("guard_alpha", rule.get("alpha", 0.05)))
+    guard_tests = (len(GATED) - 1) * max(1, plan_size)
+    sigma_slice = "eval" if slice_name == "all" else slice_name
+    out: dict = {}
+    for model in models:
+        a3 = [r for r in rows if r.model == model and r.arm == "A3" and r.slice == sigma_slice]
+        per_metric = {}
+        for metric in GATED:
+            set_name, kind = METRICS[metric]
+            sub = [r for r in a3 if r.set == set_name and (kind is None or r.kind == kind)]
+            runs = runs_by_question([r for r in sub if r.right is not None])
+            if not runs or metric not in registered:
+                continue
+            sigma = stats.sigma_d_from_runs({q: [bool(x) for x in v] for q, v in runs.items()})
+            summary = cluster_summary(sub)
+            deff = summary["design_effect"]
+            scale = math.sqrt(deff) if deff is not None and deff > 1.1 else 1.0
+            used = max(sigma or 0.0, planning) * scale
+            n = summary["questions"]
+            required = stats.margin_points(used, n, guard_tests, joint, guard_alpha) if n else None
+            per_metric[metric] = {
+                "sigma_d": _r(sigma),
+                "questions": n,
+                "clusters": summary["clusters"],
+                "design_effect": deff,
+                "required_margin_points": required,
+                "registered_margin_points": registered[metric],
+                "raise": required is not None and required > float(registered[metric]),
+            }
+        if per_metric:
+            out[model] = per_metric
+    return out
+
+
 A1_CHECK = "needed documents in context, single-division, fits = 100%"
 
 
@@ -1088,6 +1134,28 @@ def to_markdown(card: dict) -> str:
             "```",
             "",
         ]
+    if card.get("margin_check"):
+        lines += [
+            "## Margin check (before any A4 run)",
+            "",
+            "Each gated metric's margin as the baseline's own runs require it: the larger "
+            "of its sigma_d and the planning value, scaled by the square root of the design "
+            "effect when that is over 1.1. A required margin above the registered one is "
+            "raised on `main` before any A4 run; margins are never lowered.",
+            "",
+            "| model | metric | sigma_d | n | clusters | design effect | required | "
+            "registered | raise |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for model, per_metric in card["margin_check"].items():
+            for metric, c in per_metric.items():
+                lines.append(
+                    f"| {model} | {metric} | {_fmt(c['sigma_d'])} | {c['questions']} | "
+                    f"{c['clusters']} | {_fmt(c['design_effect'])} | "
+                    f"{_fmt(c['required_margin_points'])} | "
+                    f"{_fmt(c['registered_margin_points'])} | {_fmt(c['raise'])} |"
+                )
+        lines.append("")
     lines += [
         "## Paired comparisons (exploratory)",
         "",
@@ -1457,6 +1525,10 @@ def build(
             # the confirmatory family is the plan's models only; others are exploratory
             card["hypotheses"] = evaluate_baseline(rows, hyp, all_models or models, gaps)
     card["sigma_d_slice"], card["sigma_d"] = measured_sigma_d(rows, models, slice_name)
+    if hyp:
+        card["margin_check"] = margin_check(
+            rows, hyp, models, len(all_models or models), slice_name
+        )
 
     decision = "-"
     reference = "-"

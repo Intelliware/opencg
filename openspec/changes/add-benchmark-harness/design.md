@@ -496,6 +496,7 @@ Under no change, then:
 
 **S6. Measured variance before any keep decision.** After the baseline, σ_d is estimated from A3's own runs, **separately for each gated metric**, over that metric's subset and its own right indicator: correct for the entitled set and its calculations, withheld for the reader set, abstained for unanswerable (statistical review C2). For each question, v_i is the sample variance of its r_i non-missing run indicators; then σ̂_d² = mean over questions of v_i · (1/r_i + 1/3) is the variance of the difference between a mean of r_i runs and an independent three-run mean of the same system (review C1). With every run present this is (2/3) · mean(v_i); a question with fewer than two runs gives no v_i and is left out, and with none there is no estimate.
 - If a metric's σ̂_d exceeds the planning value, that metric's margin is recomputed with it and landed on `main` before any A4 run. Margins are never lowered.
+- **Clusters (review R3).** The margin formula assumes independent questions. If a gated subset's estimated design effect exceeds 1.1, its margin is scaled by √(design effect). The scorecard's margin check shows, per gated metric, σ̂_d, n, G, the design effect, the margin the baseline's own runs require (from the larger of σ̂_d and the planning value) and the registered one, and flags any that must rise.
 - **Limit:** a code change can move individual questions systematically, which this within-system estimate doesn't capture. The planning value of 0.30 is meant to cover that.
 
 **S7. Missing data.**

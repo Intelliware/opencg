@@ -656,12 +656,12 @@ A complete re-run of the reference row's arm SHALL replace the reference row onl
 
 ### Requirement: Gated metrics and margins
 
-The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) times the paired standard deviation over the square root of its evaluation count, rounded up to a whole point, with per-guard power set so all guard tests on the plan's models (three on gemma4:31b) pass together at least 80% of the time under no change. Margins are never lowered after the baseline.
+The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) × σ_d × √(design effect, if over 1.1) / √(evaluation count), rounded up to a whole point, with per-guard power set so all guard tests on the plan's models (three) pass together at least 80% of the time under no change. Margins are never lowered.
 
 #### Scenario: Margins recomputed from the baseline
 
-- **WHEN** the baseline's measured paired standard deviation exceeds the planning value
-- **THEN** the margins are recomputed with it and landed on `main` before any A4 run
+- **WHEN** the baseline's measured paired standard deviation for a gated metric exceeds the planning value, or that subset's design effect exceeds 1.1
+- **THEN** the scorecard shows the larger margin that metric needs, scaled by the square root of the design effect, and it is landed on `main` before any A4 run
 
 #### Scenario: Margin table on the scorecard
 

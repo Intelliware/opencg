@@ -82,7 +82,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 - [x] 9.1 Owner approves the baseline budget: up to US$1,500 on Opus (approved 2026-12-02), with 16 conversations in parallel if rate limits allow; since 2026-12-07 the baseline runs on gemma4:31b only, estimated at about US$100 at Ollama Cloud's per-token rates, inside that approval
 - [ ] 9.2 Full baseline on the pinned `v1.1.0`, `SLICE=all`: A0, A1, A2, A2b and A3, gemma4:31b, three runs; `RETRY_MISSING=1` once for transient failures if needed
-- [ ] 9.3 Estimate σ̂_d from A3's runs (D16 S6); if above the planning value, recompute the margins and land them on `main` before any A4 run
+- [ ] 9.3 Estimate σ̂_d from A3's runs per gated metric, and each subset's design effect (D16 S6, review R3, C1, C2); read the scorecard's margin check, and land any margin it raises on `main` before any A4 run
 - [ ] 9.4 Commit `bench/scorecards/<date>-baseline.md` and `.json` and the ledger entry (the baseline's A3 as the first reference row); attach the raw results archive and its checksum to an openCG release; reproduce it offline on a clean checkout and confirm it matches
 
 ## 10. Docs
