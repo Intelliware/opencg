@@ -490,7 +490,12 @@ Every conversation SHALL record the answering model's uncached, cache-read, cach
 
 ### Requirement: Statistical method
 
-Each arm and model SHALL be run three times for a published scorecard, scoring each question as the mean of right over its non-missing runs. Intervals SHALL come from a question-clustered percentile bootstrap. Decision p-values SHALL come from one-sided paired t-tests on per-question differences, or an exact binomial test for a single-arm rate, with nulls that include their boundary. McNemar's test SHALL be reported as description only.
+Each arm and model SHALL be run three times for a published scorecard, scoring each question as the mean of right over its non-missing runs. Questions sharing an answering document SHALL form one cluster: intervals come from a cluster bootstrap, and decision p-values from one-sided paired t-tests with a cluster-robust variance and G − 1 degrees of freedom, or an exact binomial test for a single-arm rate. Nulls include their boundary; McNemar's test is description only.
+
+#### Scenario: Questions about one document
+
+- **WHEN** two evaluation questions share an answering document, or one asks about a superseded version of the other's
+- **THEN** they form one cluster in the bootstrap and the decision test, and the scorecard reports each gated subset's number of clusters and design effect
 
 #### Scenario: Tie at the boundary
 

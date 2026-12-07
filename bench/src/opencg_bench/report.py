@@ -25,7 +25,8 @@ from opencg_bench.hypotheses import (
     evaluate_baseline,
     keep_decision,
     missing_share,
-    paired_diff,
+    paired_diff_clusters,
+    question_clusters,
     runs_by_question,
     scores,
     subset,
@@ -68,6 +69,7 @@ class Row:
     fictional: bool
     secondary: list = field(default_factory=list)  # secondary leak-scan matches, for review
     out_of_bounds: int = 0  # tool calls outside the declared bounds (A2, A2b)
+    cluster: str = ""  # its answering (or near) document's cluster (review R3)
 
 
 # --- scoring ------------------------------------------------------------------------
@@ -221,6 +223,7 @@ def score_records(
                     out_of_bounds=sum(
                         1 for c in rec.get("tool_calls") or [] if c.get("out_of_bounds")
                     ),
+                    cluster=ds.cluster_of(q),
                 )
             )
     return rows
@@ -249,11 +252,31 @@ def _rate(rows: list, resamples: int, limit: float | None = None) -> dict:
             "withheld": True,
             "missing_share": _r(share),
         }
-    sc = [s for s in scores(rows).values() if s is not None]
-    if not sc:
+    scored = [(q, s) for q, s in scores(rows).items() if s is not None]
+    if not scored:
         return {"rate": None, "interval": None, "questions": 0}
-    lo, hi = stats.rate_interval(sc, resamples)
-    return {"rate": _r(stats.mean(sc)), "interval": [_r(lo), _r(hi)], "questions": len(sc)}
+    cl = question_clusters(rows)
+    sc, clusters = [s for _, s in scored], [cl[q] for q, _ in scored]
+    lo, hi = stats.rate_interval(sc, resamples, clusters)
+    return {
+        "rate": _r(stats.mean(sc)),
+        "interval": [_r(lo), _r(hi)],
+        "questions": len(sc),
+        "clusters": len(set(clusters)),
+        "design_effect": _r(stats.design_effect(sc, clusters), 3),
+    }
+
+
+def cluster_summary(rows: list) -> dict:
+    """G, n and the design effect of one gated subset's per-question scores (review R3)."""
+    scored = [(q, s) for q, s in scores(rows).items() if s is not None]
+    cl = question_clusters(rows)
+    clusters = [cl[q] for q, _ in scored]
+    return {
+        "questions": len(scored),
+        "clusters": len(set(clusters)),
+        "design_effect": _r(stats.design_effect([s for _, s in scored], clusters), 3),
+    }
 
 
 def _share(rows: list, pred) -> float | None:
@@ -413,6 +436,7 @@ def aggregate(rows: list[Row], slice_name: str, resamples: int, limit: float = 0
                     }
                     for metric in GATED
                 },
+                "clusters": {metric: cluster_summary(sub(metric)) for metric in GATED},
                 # each kind under the same 5% rule: an over-limit kind shows no rate
                 "by_kind": {
                     kind: _rate([r for r in ent if r.kind == kind], resamples, limit)
@@ -450,13 +474,17 @@ def comparisons(rows: list[Row], slice_name: str, resamples: int) -> list[dict]:
                     b = subset(rows, model, ref, metric, slice_name)
                     if not a or not b:
                         continue
-                    d, dropped = paired_diff(a, b)
+                    d, clusters, dropped = paired_diff_clusters(a, b)
                     ra, rb = runs_by_question(a), runs_by_question(b)
                     mc = stats.mcnemar(
                         {k: stats.majority(v) for k, v in ra.items()},
                         {k: stats.majority(v) for k, v in rb.items()},
                     )
-                    lo, hi = stats.bootstrap(d, stats.mean, resamples) if d else (None, None)
+                    lo, hi = (
+                        stats.bootstrap(d, stats.mean, resamples, clusters=clusters)
+                        if d
+                        else (None, None)
+                    )
                     entry = {
                         "model": model,
                         "new": new,
@@ -465,6 +493,7 @@ def comparisons(rows: list[Row], slice_name: str, resamples: int) -> list[dict]:
                         "difference": _r(stats.mean(d)) if d else None,
                         "interval": [_r(lo), _r(hi)] if d else None,
                         "dropped": dropped,
+                        "clusters": len(set(clusters)),
                         "mcnemar": {
                             "flips_new_only": len(mc["right_in_first_only"]),
                             "flips_reference_only": len(mc["right_in_second_only"]),
@@ -947,6 +976,22 @@ def to_markdown(card: dict) -> str:
                 f"{_fmt(m['missing'][g]['share'])} {json.dumps(m['missing'][g]['reasons'])}"
                 for g in GATED
             ]
+            lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+        lines += [
+            "",
+            "### Clusters, per gated subset (questions sharing an answering document)",
+            "",
+            "| arm | " + " | ".join(GATED) + " |",
+            "|---" * (len(GATED) + 1) + "|",
+        ]
+        for arm, m in per_arm.items():
+            cells = []
+            for g in GATED:
+                c = (m.get("clusters") or {}).get(g) or {}
+                cells.append(
+                    f"G={c.get('clusters', 0)} of n={c.get('questions', 0)}, "
+                    f"design effect {_fmt(c.get('design_effect'))}"
+                )
             lines.append(f"| {arm} | " + " | ".join(cells) + " |")
         kinds = sorted({k for m in per_arm.values() for k in m["by_kind"]})
         lines += [

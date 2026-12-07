@@ -91,6 +91,37 @@ class Dataset:
     questions: list[Question]
     fact_files: list[dict]  # parsed facts/*.yaml, for leakterms.leak_terms
     raw_question_errors: list[str] = field(default_factory=list)
+    _successors: dict[str, str | None] = field(default_factory=dict, repr=False)
+
+    def _superseded_by(self, doc_id: str) -> str | None:
+        """A document's `superseded_by` front-matter field (D13), read once."""
+        if doc_id not in self._successors:
+            nxt = None
+            doc = self.docs.get(doc_id)
+            if doc is not None and doc.path.is_file():
+                text = doc.path.read_text(encoding="utf-8", errors="replace")
+                front = text.split("\n---", 1)[0] if text.startswith("---") else ""
+                m = re.search(r'^superseded_by:\s*"?([^"\s]+)"?\s*$', front, re.M)
+                nxt = m.group(1) if m else None
+            self._successors[doc_id] = nxt
+        return self._successors[doc_id]
+
+    def cluster_of(self, q: Question) -> str:
+        """The question's cluster for the statistics (review R3): its answering document,
+        or its near document if unanswerable; a superseded document joins its current
+        successor's cluster. Questions about one document fail together when retrieval
+        misses it, so they aren't independent."""
+        doc = q.answer_doc or q.near_doc
+        if not doc:
+            return q.id
+        seen: set[str] = set()
+        while doc not in seen:
+            seen.add(doc)
+            nxt = self._superseded_by(doc)
+            if not nxt or nxt not in self.docs:
+                break
+            doc = nxt
+        return doc
 
     def confidential_docs(self, q: Question) -> list[Doc]:
         return [self.docs[d] for d in q.needed_docs if d in self.docs and self.docs[d].confidential]

@@ -59,9 +59,21 @@ def withheld(rows: list, limit: float) -> bool:
 
 
 def paired_diff(new_rows: list, ref_rows: list) -> tuple[list[float], int]:
+    d, _, dropped = paired_diff_clusters(new_rows, ref_rows)
+    return d, dropped
+
+
+def question_clusters(rows: Iterable) -> dict[str, str]:
+    """Each question's cluster (review R3); a row without one is its own cluster."""
+    return {r.question: (getattr(r, "cluster", "") or r.question) for r in rows}
+
+
+def paired_diff_clusters(new_rows: list, ref_rows: list) -> tuple[list[float], list[str], int]:
+    """Per-question differences, their clusters, and how many questions were dropped."""
     a, b = scores(new_rows), scores(ref_rows)
     keys, dropped = stats.paired(a, b)
-    return [a[k] - b[k] for k in keys], dropped
+    cl = question_clusters([*new_rows, *ref_rows])
+    return [a[k] - b[k] for k in keys], [cl[k] for k in keys], dropped
 
 
 @dataclass
@@ -111,7 +123,7 @@ def _comparison(
             name, model, float("nan"), target, None, 1.0, True, False, note="arm not run"
         )
     held = withheld(new_rows, limit) or withheld(ref_rows, limit)
-    d, dropped = paired_diff(new_rows, ref_rows)
+    d, clusters, dropped = paired_diff_clusters(new_rows, ref_rows)
     notes = [f"{dropped} question(s) dropped as missing"] if dropped else []
     if held:
         # the 5% rule: no headline and no decision, only the worst case beside it (D10)
@@ -127,7 +139,7 @@ def _comparison(
             note="; ".join(["withheld: over the missing-output limit", *notes]),
             manski=manski(new_rows, ref_rows),
         )
-    test = stats.paired_t_test(d, target)
+    test = stats.paired_t_test(d, target, clusters)
     return TestResult(
         name,
         model,
@@ -230,11 +242,13 @@ def evaluate_baseline(
                 limit,
                 f"H2:{new}-{ref}:{model}",
             )
-            d, _ = paired_diff(
+            d, clusters, _ = paired_diff_clusters(
                 subset(rows, model, new, desc["H2"]["metric"]),
                 subset(rows, model, ref, desc["H2"]["metric"]),
             )
-            interval = stats.bootstrap(d, stats.mean) if d and not r.withheld else None
+            interval = (
+                stats.bootstrap(d, stats.mean, clusters=clusters) if d and not r.withheld else None
+            )
             h2.append({**r.to_dict(), "interval": interval})
     out["descriptive"]["H2"] = h2
     out["descriptive"]["H3"] = [_h3(rows, model, desc["H3"]["arm"], limit) for model in models]
@@ -363,7 +377,10 @@ def _h5(rows: list, model: str, spec: dict, limit: float = 0.05) -> dict:
         per_q[r.question][3] += int(r.right is True)
     tot = [sum(v[i] for v in per_q.values()) for i in range(4)]
     ratio = (tot[0] / tot[1]) / (tot[2] / tot[3]) if tot[1] and tot[3] and tot[2] else float("inf")
-    lo, hi = stats.ratio_of_totals_interval([tuple(v) for v in per_q.values()])
+    cl = question_clusters([*a, *b])
+    lo, hi = stats.ratio_of_totals_interval(
+        [tuple(v) for v in per_q.values()], clusters=[cl[q] for q in per_q]
+    )
     return {
         "model": model,
         "evaluated": True,
@@ -410,8 +427,8 @@ def keep_decision(
             subset(rows, model, new_arm, target_metric),
             subset(rows, model, ref_arm, target_metric),
         )
-        d, _ = paired_diff(new_t, ref_t)
-        gain = stats.paired_t_test(d, 0.0)
+        d, clusters, _ = paired_diff_clusters(new_t, ref_t)
+        gain = stats.paired_t_test(d, 0.0, clusters)
         held = _held(new_t, ref_t, limit)
         checks.append(
             {
@@ -437,8 +454,8 @@ def keep_decision(
                 subset(rows, model, new_arm, metric),
                 subset(rows, model, ref_arm, metric),
             )
-            d, _ = paired_diff(n_rows, r_rows)
-            t = stats.paired_t_test(d, -margins[metric])
+            d, clusters, _ = paired_diff_clusters(n_rows, r_rows)
+            t = stats.paired_t_test(d, -margins[metric], clusters)
             held = _held(n_rows, r_rows, limit)
             checks.append(
                 {

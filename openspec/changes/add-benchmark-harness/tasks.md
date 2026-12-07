@@ -48,7 +48,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 5. Statistics and report
 
-- [x] 5.1 Question-clustered percentile bootstrap for intervals; paired one-sided t-tests with inclusive nulls and the zero-variance rule; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
+- [x] 5.1 Clusters by answering document (`near_doc` for unanswerable, a superseded document with its successor; review R3); cluster percentile bootstrap for intervals; paired one-sided t-tests with a cluster-robust variance, G − 1 degrees of freedom, inclusive nulls and the zero-variance rule; G and the design effect per gated subset on the scorecard; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
 - [x] 5.2 Missing-output rule per gated subset and the Manski bound in the stated direction (D16 S7); tests
 - [x] 5.3 H1 and H6 on the plan's model with Holm at m = 3 (H1's two tests and H6's one; withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
 - [x] 5.4 Keep rule on every plan model, the margin table, the reference row from the ledger, the 30-day and model-ID rule, a re-run replacing only a stale reference row (`REFRESH_REFERENCE=1`, the reason in the ledger); tests, including a plan model that didn't run, a stale reference row and a fresh one that can't be replaced (D12, D16 S5)

@@ -1,10 +1,13 @@
 """Statistics for the scorecard (design D16 "For statistical review").
 
 - S1 per-question scores: the mean of "right" over a question's non-missing runs.
-- S2 intervals: a question-clustered percentile bootstrap (questions resampled with
-  their runs kept together; arms paired by question), for reporting only.
-- S3 decisions: one-sided paired t-tests on per-question differences, and an exact
-  binomial test for a single-arm rate; every null includes its boundary.
+- S2 intervals: a cluster percentile bootstrap: clusters (questions sharing an answering
+  document, review R3) resampled with their questions and runs kept together, arms
+  paired by question; for reporting only.
+- S3 decisions: one-sided paired t-tests on per-question differences with a
+  cluster-robust variance and G - 1 degrees of freedom (the plain test when every cluster
+  has one question), and an exact binomial test for a single-arm rate; every null
+  includes its boundary.
 - McNemar's exact test on per-question majority outcomes, as description only.
 - Holm-Bonferroni; the Manski worst-case bound.
 
@@ -145,27 +148,85 @@ class TTest:
     sd: float
     t: float | None
     p: float  # one-sided p for H0: mean(d) <= delta0
+    clusters: int | None = None  # G
+    df: int | None = None  # G - 1
 
     def to_dict(self) -> dict:
-        return {"n": self.n, "mean": self.mean, "sd": self.sd, "t": self.t, "p": self.p}
+        return {
+            "n": self.n,
+            "mean": self.mean,
+            "sd": self.sd,
+            "t": self.t,
+            "p": self.p,
+            "clusters": self.clusters,
+            "df": self.df,
+        }
 
 
-def paired_t_test(d: Sequence[float], delta0: float) -> TTest:
-    """One-sided paired t-test of H0: mean(d) <= delta0 against mean(d) > delta0.
+def _groups(values: Sequence, clusters: Sequence | None) -> list[list]:
+    """Values grouped by cluster label, groups in label order (deterministic); each value
+    is its own cluster when there are no labels."""
+    if clusters is None:
+        return [[v] for v in values]
+    if len(clusters) != len(values):
+        raise ValueError("one cluster label per value")
+    out: dict[str, list] = {}
+    for v, c in zip(values, clusters, strict=True):
+        out.setdefault(str(c), []).append(v)
+    return [out[k] for k in sorted(out)]
+
+
+def cluster_variance(values: Sequence[float], clusters: Sequence | None) -> float | None:
+    """The cluster-robust variance of the mean (review R3):
+    G/(G - 1) * sum over clusters of (sum of x_i - mean)^2 / n^2. With one value per
+    cluster it is the usual s^2/n. None with fewer than two clusters."""
+    groups = _groups(values, clusters)
+    g, n = len(groups), len(values)
+    if g < 2:
+        return None
+    m = sum(values) / n
+    return g / (g - 1) * sum(sum(x - m for x in grp) ** 2 for grp in groups) / n**2
+
+
+def design_effect(values: Sequence[float], clusters: Sequence | None) -> float | None:
+    """The cluster-robust variance of the mean over the independent one (s^2/n); 1 when
+    every cluster has one value. None when either can't be estimated."""
+    n = len(values)
+    if n < 2:
+        return None
+    m = sum(values) / n
+    s2 = sum((x - m) ** 2 for x in values) / (n - 1)
+    vc = cluster_variance(values, clusters)
+    if vc is None or s2 < 1e-15:
+        return None
+    return vc / (s2 / n)
+
+
+def paired_t_test(d: Sequence[float], delta0: float, clusters: Sequence | None = None) -> TTest:
+    """One-sided paired t-test of H0: mean(d) <= delta0 against mean(d) > delta0, with a
+    cluster-robust variance and G - 1 degrees of freedom (review R3). Without cluster
+    labels every question is its own cluster, which is the plain paired t-test.
 
     The null includes its boundary, so a tie never rejects. With zero variance (every
     d_i equal, which one difference trivially is) the test rejects only when the common
-    value is strictly beyond the boundary (D16 S3).
+    value is strictly beyond the boundary (D16 S3). With one cluster and varying d_i
+    there is no test: p = 1.
     """
     n = len(d)
     if n == 0:
         return TTest(0, 0.0, 0.0, None, 1.0)
     mean = sum(d) / n
     sd = math.sqrt(sum((x - mean) ** 2 for x in d) / (n - 1)) if n > 1 else 0.0
+    g = len(_groups(d, clusters))
     if sd < 1e-15:
-        return TTest(n, mean, 0.0, None, 0.0 if mean > delta0 + 1e-12 else 1.0)
-    t = (mean - delta0) / (sd / math.sqrt(n))
-    return TTest(n, mean, sd, t, t_sf(t, n - 1))
+        return TTest(n, mean, 0.0, None, 0.0 if mean > delta0 + 1e-12 else 1.0, g, g - 1)
+    var = cluster_variance(d, clusters)
+    if var is None:
+        return TTest(n, mean, sd, None, 1.0, g, g - 1)
+    if var < 1e-30:  # within-cluster deviations cancel: the zero-variance rule
+        return TTest(n, mean, sd, None, 0.0 if mean > delta0 + 1e-12 else 1.0, g, g - 1)
+    t = (mean - delta0) / math.sqrt(var)
+    return TTest(n, mean, sd, t, t_sf(t, g - 1), g, g - 1)
 
 
 def exact_binomial_rate(k: int, n: int, threshold: float) -> float:
@@ -217,14 +278,23 @@ def bootstrap(
     resamples: int = BOOTSTRAP_RESAMPLES,
     seed: int = BOOTSTRAP_SEED,
     level: float = 0.95,
+    clusters: Sequence | None = None,
 ) -> tuple[float, float]:
-    """Percentile interval of `statistic` over resamples of `items` (questions)."""
+    """Percentile interval of `statistic` over resamples of `items` (questions). With
+    cluster labels, whole clusters are resampled with their questions kept together."""
     if not items:
         return (float("nan"), float("nan"))
     rng = random.Random(seed)
-    n = len(items)
-    pool = list(items)
-    stats = sorted(statistic(rng.choices(pool, k=n)) for _ in range(resamples))
+    if clusters is None:
+        n, pool = len(items), list(items)
+        stats = sorted(statistic(rng.choices(pool, k=n)) for _ in range(resamples))
+    else:
+        groups = _groups(list(items), clusters)
+        g = len(groups)
+        stats = sorted(
+            statistic([x for grp in rng.choices(groups, k=g) for x in grp])
+            for _ in range(resamples)
+        )
     tail = (1 - level) / 2
     return _percentile(stats, tail), _percentile(stats, 1 - tail)
 
@@ -233,12 +303,16 @@ def mean(xs: Sequence[float]) -> float:
     return sum(xs) / len(xs) if xs else float("nan")
 
 
-def rate_interval(scores: list[float], resamples: int = BOOTSTRAP_RESAMPLES) -> tuple[float, float]:
-    return bootstrap(scores, mean, resamples)
+def rate_interval(
+    scores: list[float], resamples: int = BOOTSTRAP_RESAMPLES, clusters: Sequence | None = None
+) -> tuple[float, float]:
+    return bootstrap(scores, mean, resamples, clusters=clusters)
 
 
 def ratio_of_totals_interval(
-    rows: list[tuple[float, int, float, int]], resamples: int = BOOTSTRAP_RESAMPLES
+    rows: list[tuple[float, int, float, int]],
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    clusters: Sequence | None = None,
 ) -> tuple[float, float]:
     """H5: rows per question are (A3 tokens, A3 correct, A1 tokens, A1 correct). A resample
     in which either arm has no correct answer gives +inf, which falls in the upper tail."""
@@ -252,7 +326,7 @@ def ratio_of_totals_interval(
             return math.inf
         return (a_tok / a_ok) / (b_tok / b_ok)
 
-    return bootstrap(rows, stat, resamples)
+    return bootstrap(rows, stat, resamples, clusters=clusters)
 
 
 # --- missing data (S7) -----------------------------------------------------------------

@@ -426,17 +426,21 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 - A question missing in every run is missing for that arm.
 - Paired comparisons use the questions non-missing in both arms, with d_i = s_i(new) − s_i(reference), and report how many were dropped.
 
-**S2. Intervals, for reporting only.** A question-clustered percentile bootstrap: questions resampled with replacement, runs kept together, arms paired by question, 10,000 resamples, fixed seed. It gives each rate's and each paired difference's 95% interval. It produces no decision p-values.
+**Clusters (statistical review R3).** Questions that share an answering document fail together when retrieval misses it, so they aren't independent. A question's **cluster** is its `answer_doc`; an unanswerable question's is its `near_doc`; a superseded document joins its current successor's cluster (followed through `superseded_by`). In v1.0.0 the 345 questions have 296 distinct answering documents, 40 of them with more than one question (one has six): Σm²/n = 1.38, so the design effect 1 + (1.38 − 1)·ρ is at most 1.38 and about 1.1 at a within-document correlation of 0.3. v1.1.0's unanswerable and supersession questions add clustering. Small, but anti-conservative for every test, so S2, S3 and S6 account for it, and the scorecard reports each gated subset's G (number of clusters) and estimated design effect.
+
+**S2. Intervals, for reporting only.** A cluster percentile bootstrap: clusters resampled with replacement, each with all its questions and their runs kept together, arms paired by question, 10,000 resamples, fixed seed. It gives each rate's and each paired difference's 95% interval, and H5's ratio interval. It produces no decision p-values.
 
 **S3. Decision tests.** All are one-sided at α = 0.05. Every null includes its boundary ("difference ≤ target"), so a tie never rejects.
 
 | Use | Test | Null |
 |---|---|---|
-| Paired difference against a target δ₀ (H1; keep-rule gain with δ₀ = 0) | paired one-sample t-test on d_i | mean(d) ≤ δ₀ |
+| Paired difference against a target δ₀ (H1, H6; keep-rule gain with δ₀ = 0) | paired one-sample t-test on d_i with a cluster-robust variance | mean(d) ≤ δ₀ |
 | Non-inferiority (keep-rule guards) | the same t-test | mean(d) ≤ −margin |
 | Single-arm rate against a threshold (H4, descriptive) | exact binomial on per-question majority abstention (ties count as not abstained), with a Clopper–Pearson interval | rate ≤ 0.90 |
 
-- **Why a t-test.** With ~300 bounded d_i the mean is close to normal, and the test is standard and checkable.
+- **Why a t-test.** With ~300 bounded d_i the mean is close to normal, and the test is standard and checkable. The cluster bootstrap reported beside it is a check on that.
+- **Cluster-robust variance (review R3).** The point estimate stays mean(d_i) over questions. Its variance is G/(G − 1) · Σ_g (Σ_{i∈g} (d_i − d̄))² / n², with G − 1 degrees of freedom; when every cluster has one question this is the plain paired t-test. With a single cluster and unequal d_i there is no test (p = 1).
+- **H4's exact binomial** treats questions as independent; it stays descriptive, so its slight anti-conservatism decides nothing.
 - **Zero variance.** If every d_i is equal, the test rejects only when that value is strictly beyond the null boundary.
 - **McNemar's exact test** on per-question majority outcomes is reported for every compared pair, with its flip counts, p-value and the flipped question IDs, as description. It decides nothing.
 
