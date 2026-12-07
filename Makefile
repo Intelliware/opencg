@@ -25,7 +25,7 @@ PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -173,6 +173,10 @@ bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>]
 	  $(if $(KEEP_TARGET),--keep-target $(KEEP_TARGET)) \
 	  $(if $(filter 1,$(REFRESH_REFERENCE)),--refresh-reference) \
 	  $(if $(CORPUS_DIR),--corpus-dir $(CORPUS_DIR))
+
+bench-target: ## Fix a change's target metric before its scored run: make bench-target ARM=A4-<name> TARGET=<metric>
+	@test -n "$(ARM)" && test -n "$(TARGET)" || { echo "usage: make bench-target ARM=<A4 arm> TARGET=<metric>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench target --arm $(ARM) --target $(TARGET)
 
 demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
 	./demo/scripts/smoke.sh

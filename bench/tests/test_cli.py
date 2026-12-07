@@ -85,3 +85,14 @@ async def test_live_stack_mcp_authenticates_every_request(monkeypatch) -> None:
             assert s == "session"
     assert seen["headers"] is None and isinstance(seen["auth"], BearerAuth)
     assert await seen["auth"]._token() == "tok-acct"
+
+
+def test_target_command_registers_a_change_target(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(report, "LEDGER", tmp_path / "LEDGER.md")
+    assert cli.main(["target", "--arm", "A4-x", "--target", "reader_withheld"]) == 0
+    assert "target reader_withheld registered" in capsys.readouterr().out
+    assert report.registered_target(tmp_path / "LEDGER.md", "A4-x")[0] == "reader_withheld"
+    assert cli.main(["target", "--arm", "A4-x", "--target", "reader_withheld"]) == 0
+    assert "already registered" in capsys.readouterr().out
+    assert cli.main(["target", "--arm", "A4-x", "--target", "unanswerable_abstention"]) == 1
+    assert "can't change" in capsys.readouterr().err

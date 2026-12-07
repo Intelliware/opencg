@@ -339,7 +339,7 @@ At the start of a scored run the harness:
 
 Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-scoring an older run.
 
-**Ledger.** Every scorecard built on evaluation questions is recorded in `bench/scorecards/LEDGER.md`, with the run IDs, arms, slice, scorer version, the reference rows and the keep decision. Entries are keyed by (run IDs, arms, scorer version), so rebuilding a scorecard never adds a duplicate; `bench-report REPRODUCE=1` never writes to it.
+**Ledger.** Every scorecard built on evaluation questions is recorded in `bench/scorecards/LEDGER.md`, with the run IDs, arms, slice, scorer version, the reference rows and the keep decision. Entries are keyed by (run IDs, arms, scorer version), so rebuilding a scorecard never adds a duplicate; `bench-report REPRODUCE=1` never writes to it. A change's target metric is also recorded here before its first scored run, as a row with no run IDs (D16 S5).
 
 ### D12. Keep decisions: mechanics
 
@@ -469,8 +469,10 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 **S5. Keep rule (A4 onward).** It is judged on the evaluation set against the reference row (D12), and **every condition must hold on every model in the pre-registered plan** (gemma4:31b alone): an intersection–union rule, so no multiplicity adjustment is needed.
 
-1. **Gain:** on the change's target metric (entitled accuracy unless its proposal names another gated metric), a paired t-test of mean(d) ≤ 0 rejected at unadjusted **α = 0.01** (statistical review R2; it was 0.05). With n ≈ 350 and σ_d = 0.30 it has 80% power at a true gain of about 5.1 points (4.0 at 0.05).
+1. **Gain:** on the change's target metric, a paired t-test of mean(d) ≤ 0 rejected at unadjusted **α = 0.01** (statistical review R2; it was 0.05). With n ≈ 350 and σ_d = 0.30 it has 80% power at a true gain of about 5.1 points (4.0 at 0.05).
 2. **No leaks:** zero answer and context leaks in every set.
+
+**The target is fixed before the run (statistical review R4).** A change's target metric comes from its proposal, entitled accuracy unless the proposal names another gated metric, and is recorded in the ledger before its first scored run (`make bench-target ARM=A4-<name> TARGET=<metric>`, a timestamped row that never changes). `bench-report` refuses a keep decision whose target differs from the registered one, was registered after the run started, or isn't entitled accuracy when none was registered. *Why:* chosen after the run is seen, the four gated metrics would be four chances at a gain, and the effective α up to four times higher.
 3. **Guards:** on each of the other three gated metrics, a paired t-test of mean(d) ≤ −margin rejected at α = 0.05.
 
 **Gated metrics and margins.** For each guard,

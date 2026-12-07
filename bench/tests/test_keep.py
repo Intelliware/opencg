@@ -65,17 +65,13 @@ async def test_keep_target_is_passed_through(tmp_path, ds) -> None:
     ledger = tmp_path / "LEDGER.md"
     base = await _baseline(tmp_path, ds)
     report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    report.register_target(ledger, "A4-x", "unanswerable_abstention")  # before the run
     new = await _a4(tmp_path, ds)
     card = report.build(
-        new.store,
-        [base.store],
-        ledger=ledger,
-        resamples=50,
-        corpus_dir=ds.root,
-        keep_arm="A4-x",
-        keep_target="unanswerable_abstention",
-    )
+        new.store, [base.store], ledger=ledger, resamples=50, corpus_dir=ds.root, keep_arm="A4-x"
+    )  # the registered target, without naming it again
     assert card["keep"]["target_metric"] == "unanswerable_abstention"
+    assert card["keep"]["target_registered"]
     with pytest.raises(report.ReportError, match="KEEP_TARGET"):
         report.build(
             new.store,
@@ -630,3 +626,56 @@ async def test_an_unpublishable_or_opus_re_run_never_becomes_the_reference(tmp_p
             refresh_reference=True,
             keep_arm="A4-x",
         )
+
+
+async def test_a_keep_target_is_fixed_in_the_ledger_before_the_run(tmp_path, ds) -> None:
+    import datetime as dt
+
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+
+    def keep(target=None):
+        return report.build(
+            new.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+            keep_target=target,
+        )
+
+    # nothing registered: entitled accuracy, and only that
+    assert keep()["keep"]["target_metric"] == "entitled_accuracy"
+    with pytest.raises(report.ReportError, match="must be registered in the ledger before"):
+        keep("reader_withheld")
+    # registered only after the run started: refused
+    report.register_target(ledger, "A4-x", "reader_withheld")
+    with pytest.raises(report.ReportError, match="after its run started"):
+        keep()
+    # registered before the run (here, a fresh ledger row dated 2020): it must match
+    kept = [x for x in ledger.read_text().splitlines() if "| target " not in x]
+    ledger.write_text("\n".join(kept) + "\n")
+    early = dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
+    report.register_target(ledger, "A4-x", "reader_withheld", now=early)
+    assert keep()["keep"]["target_metric"] == "reader_withheld"
+    with pytest.raises(report.ReportError, match="registers reader_withheld as A4-x's target"):
+        keep("entitled_accuracy")
+
+
+def test_a_registered_target_never_changes(tmp_path) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    assert report.register_target(ledger, "A4-x", "reader_withheld") is True
+    assert report.register_target(ledger, "A4-x", "reader_withheld") is False  # no duplicate
+    with pytest.raises(report.ReportError, match="already registered as reader_withheld"):
+        report.register_target(ledger, "A4-x", "unanswerable_abstention")
+    with pytest.raises(report.ReportError, match="A4-onward arm"):
+        report.register_target(ledger, "A3", "reader_withheld")
+    with pytest.raises(report.ReportError, match="must be one of"):
+        report.register_target(ledger, "A4-y", "accuracy")
+    (row,) = report.ledger_rows(ledger)
+    assert row["runs"] == "-" and row["arms"] == "A4-x" and row["reference"] == "-"
+    assert report.current_reference(ledger) is None  # a target row is never a reference
+    assert report.registered_target(ledger, "A4-x")[0] == "reader_withheld"

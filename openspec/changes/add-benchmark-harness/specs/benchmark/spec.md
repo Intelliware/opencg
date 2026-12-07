@@ -645,6 +645,20 @@ An A4-onward row SHALL be kept only when, on the evaluation set and on every mod
 - **WHEN** the named baseline is not the ledger's current reference row
 - **THEN** the report refuses the keep decision and names the reference row
 
+### Requirement: Target metric fixed before the run
+
+A change's target metric SHALL be recorded in the ledger before its first scored run, taken from its proposal, and MUST NOT change once recorded; with none recorded it is entitled accuracy. The report MUST refuse a keep decision whose target differs from the recorded one or was recorded after the run started.
+
+#### Scenario: Target chosen after the run
+
+- **WHEN** a change's run shows a gain on the reader withheld rate, and no target was recorded for it before the run
+- **THEN** the report refuses a keep decision on the reader withheld rate and judges the change on entitled accuracy only
+
+#### Scenario: A recorded target
+
+- **WHEN** a change's proposal names unanswerable abstention and it is recorded in the ledger before the run
+- **THEN** the keep decision tests the gain on unanswerable abstention, and refuses any other target
+
 ### Requirement: Reference row re-runs
 
 A complete re-run of the reference row's arm SHALL replace the reference row only when that row is stale: over 30 days old at the re-run's start, or with a model that answered under different response IDs or digests. The ledger entry MUST name the row replaced and why it was stale.

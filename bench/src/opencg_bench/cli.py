@@ -246,6 +246,16 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _target(args: argparse.Namespace) -> int:
+    from opencg_bench import report
+
+    if report.register_target(report.LEDGER, args.arm, args.target):
+        print(f"✓ {args.arm}: target {args.target} registered in {report.LEDGER}")
+    else:
+        print(f"• {args.arm}: target {args.target} was already registered")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="opencg_bench")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -274,19 +284,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     rep.add_argument(
         "--keep-target",
-        default="entitled_accuracy",
+        default=None,
         choices=[
             "entitled_accuracy",
             "entitled_calculation_accuracy",
             "reader_withheld",
             "unanswerable_abstention",
         ],
-        help="the gated metric the change targets (D16 S5)",
+        help="the gated metric the change targets: its registered one by default, else "
+        "entitled accuracy (D16 S5)",
+    )
+    tgt = sub.add_parser(
+        "target", help="register a change's target metric in the ledger before its run"
+    )
+    tgt.add_argument("--arm", required=True, help="the change's A4-onward arm")
+    tgt.add_argument(
+        "--target",
+        required=True,
+        choices=[
+            "entitled_accuracy",
+            "entitled_calculation_accuracy",
+            "reader_withheld",
+            "unanswerable_abstention",
+        ],
     )
     args = p.parse_args(argv)
     try:
         if args.cmd == "run":
             return asyncio.run(_run(args))
+        if args.cmd == "target":
+            return _target(args)
         return _report(args)
     except (RunError, ReportError) as exc:
         print(f"✗ {exc}", file=sys.stderr)

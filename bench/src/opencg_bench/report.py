@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -790,6 +791,53 @@ def reference_for(path: Path, own_run: str, runs: str, arms: str) -> str | None:
     return refs[-1] if refs else None
 
 
+DEFAULT_TARGET = "entitled_accuracy"
+_TARGET = re.compile(r"^target (\S+), registered (\S+)$")
+
+
+def registered_target(path: Path, arm: str) -> tuple[str, str] | None:
+    """The target metric registered for a change's arm before its run (review R4), and
+    when: (metric, ISO time). None if the change registered none."""
+    for r in ledger_rows(path):
+        m = _TARGET.match(r["decision"]) if r["runs"] == "-" and r["arms"] == arm else None
+        if m:
+            return m.group(1), m.group(2)
+    return None
+
+
+def register_target(path: Path, arm: str, metric: str, now=None) -> bool:
+    """Record a change's target metric in the ledger before its first scored run (review
+    R4), taken from its proposal. Returns False if the same target is already there; a
+    different one is refused, since a change's target never moves."""
+    import datetime as dt
+
+    if arm in BASE_ARMS or not is_valid_arm(arm):
+        raise ReportError(f"a target is registered for an A4-onward arm (A4-<label>), not {arm!r}")
+    if metric not in GATED:
+        raise ReportError(f"the target must be one of {', '.join(GATED)}")
+    existing = registered_target(path, arm)
+    if existing:
+        if existing[0] == metric:
+            return False
+        raise ReportError(
+            f"{arm}'s target is already registered as {existing[0]} ({existing[1]}): "
+            "a change's target can't change"
+        )
+    when = now or dt.datetime.now(dt.UTC)
+    return ledger_append(
+        path,
+        {
+            "date": when.date().isoformat(),
+            "runs": "-",
+            "arms": arm,
+            "slice": "eval",
+            "scorer": SCORER_VERSION,
+            "reference": "-",
+            "decision": f"target {metric}, registered {when.isoformat()}",
+        },
+    )
+
+
 def current_reference(path: Path) -> str | None:
     refs = [r["reference"] for r in ledger_rows(path) if r["reference"] not in ("", "-")]
     return refs[-1] if refs else None
@@ -1377,7 +1425,7 @@ def build(
     strict: bool = False,
     reproduce: bool = False,
     keep_arm: str | None = None,
-    keep_target: str = "entitled_accuracy",
+    keep_target: str | None = None,
     ledger: Path = LEDGER,
     resamples: int = stats.BOOTSTRAP_RESAMPLES,
     today: str | None = None,
@@ -1538,10 +1586,28 @@ def build(
                 "a keep decision needs a scored run on evaluation questions, "
                 "the pre-registration and a BASELINE"
             )
-        if keep_target not in GATED:
+        if keep_target is not None and keep_target not in GATED:
             raise ReportError(f"KEEP_TARGET must be one of {', '.join(GATED)}")
         if keep_arm in BASE_ARMS or not is_valid_arm(keep_arm):
             raise ReportError(f"KEEP must be an A4-onward arm (A4-<label>), not {keep_arm!r}")
+        # review R4: the target was fixed in the ledger before the run, or is the default
+        registered = registered_target(ledger, keep_arm)
+        keep_target = keep_target or (registered[0] if registered else DEFAULT_TARGET)
+        if registered is None and keep_target != DEFAULT_TARGET:
+            raise ReportError(
+                f"KEEP_TARGET {keep_target} must be registered in the ledger before the run: "
+                f"make bench-target ARM={keep_arm} TARGET={keep_target}"
+            )
+        if registered and keep_target != registered[0]:
+            raise ReportError(
+                f"the ledger registers {registered[0]} as {keep_arm}'s target, "
+                f"not {keep_target}"
+            )
+        if registered and dt_parse(registered[1]) >= dt_parse(man["run_started"]):
+            raise ReportError(
+                f"{keep_arm}'s target was registered at {registered[1]}, after its run "
+                f"started at {man['run_started']}"
+            )
         if keep_arm not in run_arms:
             raise ReportError(
                 f"the run has no arm {keep_arm}; its arms are {', '.join(sorted(run_arms))}"
@@ -1585,6 +1651,7 @@ def build(
         card["keep"] = keep_decision(
             rows, hyp, all_models or models, keep_arm, ref_arm, keep_target
         )
+        card["keep"]["target_registered"] = registered[1] if registered else None
         decision = KEEP_DECISIONS[card["keep"]["kept"]]
         if card["keep"]["kept"]:
             reference = f"{man['run_id']}:{keep_arm}"

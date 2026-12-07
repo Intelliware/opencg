@@ -121,19 +121,26 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
 
 ## Decide whether a change stays
 
-1. Run the new openCG row on the evaluation set:
+1. Record the change's target measure in the ledger before you run it. Take it from the change's proposal; leave this step out if the target is entitled accuracy:
+
+   ```bash
+   make bench-target ARM=A4-<name> TARGET=<metric>
+   ```
+
+   Replace `<metric>` with `reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`. The target can't change afterwards.
+2. Run the new openCG row on the evaluation set:
 
    ```bash
    make bench ARMS=A4-<name> SLICE=eval
    ```
 
-2. Score it against the current reference row named in `bench/scorecards/LEDGER.md`:
+3. Score it against the current reference row named in `bench/scorecards/LEDGER.md`:
 
    ```bash
    make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
    ```
 
-A change is kept only when it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs, or a model other than gemma4:31b never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
+A change is kept only when it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is the one you recorded before the run, or entitled accuracy if you recorded none; the report refuses any other, so a target can't be picked after seeing the results. A change that does nothing passes about 1% of the time. Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs, or a model other than gemma4:31b never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
 
 The report refuses if the reference row is over 30 days old or the models have changed since. Only then can you replace it with a re-run. To re-run the reference row:
 
