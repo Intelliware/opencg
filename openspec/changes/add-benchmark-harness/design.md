@@ -420,6 +420,8 @@ The header names the git SHA, configuration hash, corpus version and checksum, s
 
 Every statistical assumption and rule is here, for one review before `bench/hypotheses.yaml` merges. The numbers are planning values at the decided corpus counts (option 1(a), Owner decisions). They are recomputed with the baseline's measured variance before any keep decision.
 
+**Statistical review.** An AI review (Claude) of this section was run at the owner's request on 2026-12-07; it is in `statistical-review.md`. It found the planning numbers correct and recommended four changes (R1–R4) and three clarifications (C1–C3), all applied below: H6's δ_R and sample size (S4), the gain test at α = 0.01 (S5), clustering by answering document (Clusters, S2, S3, S6), the target metric fixed before each run (S5), σ̂_d with missing runs and per gated metric (S6), and "met, not confirmed" (S4). Owner decision 10 asks for a human statistician, so task 8.1 stays open until the owner accepts this review in its place or passes it to the human reviewer (open question 2).
+
 **S1. Units and scores.**
 - The unit of analysis is the **question**. Each arm and model runs each question three times (R = 3).
 - A question's score s_i is the mean of the right indicator (D5) over its non-missing runs: 0, ⅓, ⅔ or 1 (or 0, ½, 1 with one run missing).
@@ -542,7 +544,7 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 
 ## Owner decisions
 
-The decisions below are closed; the open questions after them aren't. The statistician's review (task 8.1) may still change D16's rules before `bench/hypotheses.yaml` merges.
+The decisions below are closed; the open questions after them aren't. The statistician's review (task 8.1) may still change D16's rules before `bench/hypotheses.yaml` merges; the AI review's recommendations are already applied (D16, Statistical review).
 
 1. **Decided by the owner, 2026-12-02: corpus option (a).** Unanswerable and calculation questions each grow to about 100 in `v1.1.0` (about 70 in evaluation each, 13-point margins at σ_d = 0.30, 12 points on one model since decision 11). H2 and H4 stay descriptive. The alternatives considered were (a′) about 145 each, (b) the current counts, (c) all into evaluation, and (d) no gating of these two.
 2. **Decided by the owner, 2026-12-02: the A1 wording.** The Now band's summary now reads "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)"; this change edits it.
@@ -552,7 +554,7 @@ The decisions below are closed; the open questions after them aren't. The statis
 6. **Decided by the owner, 2026-12-02: no scheduled workflow.** The docs describe a nightly-sized slice (A3 only, gemma4:31b, one run, development slice) an operator can schedule.
 7. **Decided by the owner, 2026-12-02: stub tools in A3** are passed through as is.
 8. **Decided by the owner, 2026-12-02: Opus effort** is `medium` in every arm.
-9. **Decided by the owner, 2026-12-02: H1's 15-point target is kept**, and a second confirmatory hypothesis, H6, is added for the reader set (D16 S4). δ_R and the reader-set sample size are the statistician's to set; this design recommends starting at 25 points.
+9. **Decided by the owner, 2026-12-02: H1's 15-point target is kept**, and a second confirmatory hypothesis, H6, is added for the reader set (D16 S4). δ_R and the reader-set sample size are the statistician's to set; this design recommends starting at 25 points. *The AI statistical review set δ_R = 25 points and the sample size to every reader-set evaluation question, at least 220 (D16 S4); final once task 8.1 is accepted.*
 10. **Decided by the owner, 2026-12-02: a human statistician reviews D16** before `bench/hypotheses.yaml` merges (task 8.1), and nothing that depends on the hypotheses runs before that.
 11. **Decided by the owner, 2026-12-07: gemma4:31b only, for now.** The owner doesn't want to use an Anthropic API key, so the pre-registered plan, the baseline and the confirmatory family use gemma4:31b on Ollama Cloud alone (`plan_models: [gemma]` in `bench/config.yaml`, also the default model set).
     - **Kept:** the Opus 5.5 client and its guards (no refusal fallbacks, the Models API window), selectable with `MODELS=` outside the plan. `ANTHROPIC_API_KEY` is needed only when an Anthropic model is selected. A run that includes Opus is never publishable, confirms no hypothesis, keeps no change and never becomes the reference row.
@@ -567,3 +569,4 @@ The decisions below are closed; the open questions after them aren't. The statis
 ## Open questions
 
 1. **Leak terms in tool output with no source (D7).** Should a `traverse_graph` description, a stub's reply or an error be matched against leak terms? Today it is, as before: such text has no source to call corpus or pack, and with `CORPUS_EXTRACT=1` a graph description can quote a corpus figure. Not matching it would follow "only corpus documents" literally and avoid counting a pack-derived description or an echo of the model's own query. In today's A3 the text is practically unreachable, so the choice changes no current result.
+2. **The AI statistical review and task 8.1.** Owner decision 10 asks for a human statistician to review D16. The review run on 2026-12-07 (`statistical-review.md`) was an AI review; its recommendations are applied, but task 8.1 isn't ticked. Does the owner accept it in place of the human review, or pass it to the human reviewer as a starting point? Until then nothing gated on 8.1 runs: not `bench/hypotheses.yaml`, no scored run, no baseline.
