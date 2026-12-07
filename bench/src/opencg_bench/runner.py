@@ -430,8 +430,8 @@ async def start(
         "runs": opts.runs,
         "kinds": opts.kinds,
         "limit": opts.limit,
-        "model_ids": runner.model_ids,
-        "model_settings": {k: c.settings() for k, c in sorted(runner.models.items())},
+        "model_ids": _selected(runner.model_ids, opts.models),
+        "model_settings": _settings(runner, opts.models),
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
         "pack_state": pf.pack_state,
@@ -449,15 +449,25 @@ async def start(
             "usd": round(est.usd, 2),
             "hours": round(est.hours, 2),
         },
-        "windows": runner.windows,
-        "window_sources": runner.window_sources,
-        "model_digests": runner.digests,
+        "windows": _selected(runner.windows, opts.models),
+        "window_sources": _selected(runner.window_sources, opts.models),
+        "model_digests": _selected(runner.digests, opts.models),
     }
     runner.store.write_manifest(manifest)
     return manifest
 
 
 RESUME_OPTIONS = ("arms", "models", "runs", "kinds", "slice", "limit")
+
+
+def _selected(by_model: dict, models: list[str]) -> dict:
+    """Only the run's own models: a client the runner holds but the run didn't select
+    never reaches the manifest."""
+    return {k: v for k, v in sorted(by_model.items()) if k in models}
+
+
+def _settings(runner: Runner, models: list[str]) -> dict:
+    return {k: c.settings() for k, c in sorted(runner.models.items()) if k in models}
 
 
 def bench_tree() -> str:
@@ -509,14 +519,14 @@ def _resume(
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
         "pack_state": pf.pack_state,
-        "model_settings": {k: c.settings() for k, c in sorted(runner.models.items())},
+        "model_settings": _settings(runner, previous["models"]),
         "scorer_version": SCORER_VERSION,
         "question_set_hash": runner.ds.question_set_hash(),
         "instruction_sha256": instruction_sha256(),
         "inputs": {name: sha256_file(p) for name, p in files.items() if p.is_file()},
         "git_sha": head_sha(),
         "bench_tree": bench_tree(),
-        "windows": runner.windows,
+        "windows": _selected(runner.windows, previous["models"]),
     }
     differ = [k for k, v in current.items() if previous.get(k) != v]
     if previous.get("publishable") and not pf.publishable:

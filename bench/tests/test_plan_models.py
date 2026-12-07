@@ -113,7 +113,8 @@ async def test_a_keep_with_opus_in_the_run_is_refused(tmp_path, ds) -> None:
     both = Options(arms=["A4-x"], models=["gemma", "opus"], runs=3, confirmed=True, slice="eval")
     await start(new, both, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
     await new.execute(plan(ds, ACCOUNTS, both, SEED), False)
-    with pytest.raises(report.ReportError, match="needs publishable runs; not publishable: new"):
+    # its model set differs from the gemma-only baseline's, so it isn't even comparable
+    with pytest.raises(report.ReportError, match="isn't comparable: model_settings differs"):
         report.build(
             new.store,
             [base.store],

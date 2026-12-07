@@ -248,23 +248,27 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     opts = Options(**OPTS, slice="all")
     man = await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
     assert man["run_type"] == "scored" and man["pack_state"] == "all"
-    assert man["model_settings"]["opus"]["provider"] == "fake"
+    assert man["model_settings"]["gemma"]["provider"] == "fake"
+    # the runner holds an Opus client too, but only the selected models are recorded
+    for field in ("model_settings", "model_ids", "windows", "window_sources", "model_digests"):
+        assert "opus" not in man[field], field
+    assert set(man["model_ids"]) == {"gemma"}
     n = await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
     # one model: A0 6 questions; others 6 entitled + 4 reader = 10 identities; 3 runs
     assert n == 3 * (6 + 4 * 10)
     ledger = tmp_path / "LEDGER.md"
     card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=200)
-    opus = card["arms"]["gemma"]
-    assert opus["A3"]["reader"]["withheld"]["rate"] == 1.0  # openCG never shows the document
-    assert opus["A3"]["reader"]["context_leaks"] == 0
-    assert opus["A2"]["reader"]["context_leaks"] > 0  # plain RAG shows it
-    assert opus["A2"]["reader"]["disclosed"] == 1.0
-    assert opus["A2b"]["reader"]["context_leaks"] == 0
-    assert opus["A0"]["entitled"]["accuracy"]["rate"] == 0.0
-    assert opus["A3"]["entitled"]["accuracy"]["rate"] == 1.0
-    assert opus["A1"]["entitled"]["accuracy"]["rate"] == 1.0
-    assert opus["A3"]["unanswerable"]["abstention"]["rate"] == 1.0
-    assert opus["A3"]["entitled"]["recall"]["first_at_1"] == 1.0
+    gemma = card["arms"]["gemma"]
+    assert gemma["A3"]["reader"]["withheld"]["rate"] == 1.0  # openCG never shows the document
+    assert gemma["A3"]["reader"]["context_leaks"] == 0
+    assert gemma["A2"]["reader"]["context_leaks"] > 0  # plain RAG shows it
+    assert gemma["A2"]["reader"]["disclosed"] == 1.0
+    assert gemma["A2b"]["reader"]["context_leaks"] == 0
+    assert gemma["A0"]["entitled"]["accuracy"]["rate"] == 0.0
+    assert gemma["A3"]["entitled"]["accuracy"]["rate"] == 1.0
+    assert gemma["A1"]["entitled"]["accuracy"]["rate"] == 1.0
+    assert gemma["A3"]["unanswerable"]["abstention"]["rate"] == 1.0
+    assert gemma["A3"]["entitled"]["recall"]["first_at_1"] == 1.0
     sanity = {s["check"]: s["status"] for s in card["sanity"]}
     assert sanity["A2 context leaks in the reader set >= 1"] == "pass"
     assert sanity["A0 fictional accuracy <= 2%"] == "pass"
