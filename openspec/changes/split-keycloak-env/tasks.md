@@ -63,6 +63,8 @@ Run these before writing the code that relies on each one (design.md, "To verify
   - `make up-d` in `none` mode with no `.env.keycloak` starts the stack;
   - `make up-d` with an external issuer and no file starts the stack;
   - the run that creates `.env.keycloak` passes it to compose in the same invocation
+- [x] 2.8 `scripts/keycloak-env.sh --move` (design D8; decided by the owner, 2026-12-07): back up `.env` to `.env.bak-keycloak-split` with its permissions; move the active assignments of the moved names, word for word and in order, into a new mode-600 `.env.keycloak`; rewrite `.env` atomically, leaving comments alone; print names only; finish an interrupted run and do nothing after a finished one; refuse, changing nothing, a missing `.env`, a different existing `.env.keycloak` or backup, an unwritable directory and a symlinked `.env`; fall back to the script's own example for an older checkout. The leftover message mentions `--move`
+- [x] 2.9 `scripts/tests/test_keycloak_env_move.py`, on dummy files only: `export`, quoted, CRLF and repeated lines; byte-for-byte contents and modes of `.env`, `.env.keycloak` and the backup; the re-run and the interrupted run; each refusal leaving every file unchanged; a read-only directory; the symlink; the older checkout; no temporary file left, no Docker call, empty stdout and no value in any message
 
 ## 3. Service guards
 
@@ -130,6 +132,7 @@ Run these before writing the code that relies on each one (design.md, "To verify
 - [x] 5.7 `AGENTS.md` `## Secrets` and its three mirrors (`CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`): `.env.keycloak` is gitignored too, never commit it, and never open either file. Run `make check-agent-guides`. (Also `CONTRIBUTING.md`: never commit `.env.keycloak`.)
 - [x] 5.8 `CHANGELOG.md`: an Unreleased entry, marked breaking for **every** existing checkout, with both migration paths and the link
 - [x] 5.9 `make check-docs`
+- [x] 5.10 `docs/OPERATIONS.md`, "Moving Keycloak secrets to .env.keycloak": the bundled-Keycloak step runs `scripts/keycloak-env.sh --move`, with moving by hand as a short fallback; `CHANGELOG.md` names `--move`
 
 ## 6. Verify
 

@@ -118,6 +118,38 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 - **WHEN** `.env` contains `# OPENCG__KEYCLOAK__ADMIN_PASSWORD=old` and no active assignment of a moved variable
 - **THEN** the command proceeds
 
+### Requirement: One command moves the Keycloak secrets out of the shared env file
+
+`scripts/keycloak-env.sh --move` SHALL move the active assignments in `.env` of the variables named in `.env.keycloak.example` into a new `.env.keycloak` (mode 600), word for word, after backing up `.env`. It MUST print names only, never values, and MUST NOT touch any container. A refusal MUST exit non-zero and change no file.
+
+#### Scenario: Operator moves the lines
+
+- **WHEN** `.env` holds `export OPENCG__KEYCLOAK__ADMIN_PASSWORD="…"`, a CRLF-terminated `OPENCG__SMOKE__CLIENT_SECRET` line, two `OPENCG__KEYCLOAK__DB_PASSWORD` lines and a commented-out `# OPENCG__IDP__CAROL_PASSWORD=…`, no `.env.keycloak` exists, and the operator runs `scripts/keycloak-env.sh --move`
+- **THEN** `.env.keycloak` (mode 600) holds exactly those four active lines, byte for byte and in order
+- **AND** `.env` holds every other line, including the commented one, with its permissions unchanged
+- **AND** `.env.bak-keycloak-split` is a byte-for-byte copy of the previous `.env` with the same permissions
+- **AND** stdout is empty, and stderr names the moved variables and the example variables that were not in `.env`, without any value
+
+#### Scenario: Re-run after a move
+
+- **WHEN** the operator runs `--move` again after it succeeded
+- **THEN** it exits 0, says there is nothing to move, and changes no file
+
+#### Scenario: Re-run after an interrupted move
+
+- **WHEN** an earlier `--move` stopped after writing `.env.keycloak` and before rewriting `.env`, and the operator runs it again
+- **THEN** it finishes the move, because `.env.keycloak` holds exactly the lines it would move
+
+#### Scenario: Move refused
+
+- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or the checkout's directory is not writable
+- **THEN** `--move` exits non-zero with a message saying what to do, and every file is as it was
+
+#### Scenario: Symlinked env file
+
+- **WHEN** `.env` is a symlink to another checkout's `.env`
+- **THEN** `--move` exits non-zero and names the command to run against the checkout that holds the file, so `.env.keycloak` is created next to it
+
 ### Requirement: Keycloak secrets in a service's environment are refused outside dev and test
 
 Every openCG service SHALL exit non-zero at startup when a variable named in `.env.keycloak.example` is set to a non-empty value in its environment and `OPENCG__ENVIRONMENT` is not `dev` or `test` (unset counts as `production`), and SHALL log one warning in `dev` and `test`. Such a variable MUST be reported only with this message, never also as a `dev-only-` value. Messages MUST name each variable, MUST NOT print its value, and MUST point to the migration section.

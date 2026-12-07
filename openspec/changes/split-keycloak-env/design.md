@@ -170,6 +170,18 @@ Keycloak becoming healthy, and smoke getting tokens for the three smoke accounts
 - the name extraction;
 - that nothing reaches stdout.
 
+### D8. `--move` does the migration in one command
+
+Added after approval (decision 6). `scripts/keycloak-env.sh --move` does what the migration plan's step 4 asks for on the bundled-Keycloak path, so an operator doesn't cut secrets between files by hand:
+- **What moves:** every active assignment in `.env` of a name in `.env.keycloak.example`, matched by the same rule as the leftover check (D5): `export`, leading whitespace and spaces before `=` included, `#` lines never. Lines move byte for byte and in order, so quoting, a CRLF ending, an inline comment and a repeated name (the last still wins) keep their meaning for Compose.
+- **Files:** `.env` is first copied to `.env.bak-keycloak-split` with its permissions (`.gitignore` already covers `.env.bak*`). `.env.keycloak` is created with mode 600. `.env` is rewritten by a copy with its permissions and an atomic rename, like an editor's save. Temporary files are named `.env.bak-keycloak-split.tmp-*`, so one left by a killed run is gitignored too.
+- **Output:** names only, on stderr: the names moved, the backup's path, and the example's names that `.env` didn't have (copy them in `dev`/`test`; leave the smoke, dev-user and demo lines out in staging or production, D5).
+- **Safe to re-run:** after a success there is nothing to move, so it exits 0 and changes nothing. A run killed after writing `.env.keycloak` leaves a file that holds exactly the lines still in `.env`, and a re-run finishes. A backup identical to `.env` is reused.
+- **Refusals, each changing nothing:** a missing `.env`; an existing `.env.keycloak` with other content (merging two copies of a secret needs a person); an existing backup that differs from `.env` (it may be the only copy of an older `.env`); a directory it can't write to.
+- **A symlinked `.env`** is refused with the command to run against the checkout that holds the file. Worktrees often share one `.env` through a symlink; the moved lines then belong next to that file, and each worktree links `.env.keycloak` the same way.
+- **An older checkout:** when `OPENCG_ROOT` points at a checkout without `.env.keycloak.example`, the names come from the script's own checkout. So the move can run against a main checkout before it has this change.
+- It never runs Docker and never starts the stack. The preflight runs `--move` only when asked; the leftover message mentions it.
+
 ## Measurement
 
 This item is in the Now band but is not a benchmark row. The band summary measures items from `improve-retrieval-basics` on, and this change does not alter retrieval, entitlement or answers. It is kept when:
@@ -206,10 +218,10 @@ This item is in the Now band but is not a benchmark row. The band summary measur
 1. Pull the change.
 2. Run any stack command, such as `make up-d`. If `.env` still has any of the nine lines, it stops and lists them.
 3. **If you don't use the bundled Keycloak** (`none` mode or your own IdP), delete those lines from `.env`. You need no `.env.keycloak`.
-4. **If you use the bundled Keycloak**, cut those lines from `.env` into a new `.env.keycloak`, keeping their values. In `dev` or `test` you can instead delete them and let `make up-d` create `.env.keycloak` from the example, if you never changed the values.
+4. **If you use the bundled Keycloak**, run `scripts/keycloak-env.sh --move` (D8), which moves those lines into a new `.env.keycloak`, keeping their values. In `dev` or `test` you can instead delete them and let `make up-d` create `.env.keycloak` from the example, if you never changed the values.
 5. Run `make up-d`. Compose recreates the openCG services without the moved variables, and recreates Postgres once if it lacked the database password. Keycloak keeps its database and realm.
 
-Rollback: revert the change, then paste the lines back into `.env`.
+Rollback: revert the change, then restore `.env` from `.env.bak-keycloak-split` (or paste the lines back) and delete `.env.keycloak`.
 
 ## Decisions recorded at approval
 
@@ -220,6 +232,7 @@ Decided by the owner, 2026-12-02, accepting each recommendation in the open ques
 3. **Automatic copy in `dev` and `test` (D4).** Decided by the owner, 2026-12-02: the stack copies `.env.keycloak.example` to `.env.keycloak` by itself when the bundled Keycloak starts in `dev` or `test`, so the README quickstart stays one copy step. Other environments still stop.
 4. **Postgres restart (D4 step 4.2).** Decided by the owner, 2026-12-02: a one-time, announced Postgres recreation on the first switch to the bundled Keycloak is accepted. If task 6.7 shows the pipeline or ingestion don't recover on their own, the preflight restarts them too.
 5. **Size and shape.** Decided by the owner, 2026-12-02: the item is re-sized to M and the change is kept whole, not split. A split would leave fresh clones broken in between. The file move alone takes the Keycloak database password out of `.env`, so a fresh `none`-mode Postgres volume gets no Keycloak database until the preflight's database step lands with it.
+6. **`--move` (D8).** Decided by the owner, 2026-12-07: the script gains a tested `--move` mode that performs the bundled-Keycloak migration step: it refuses an existing `.env.keycloak`, backs up `.env` with its permissions, moves the lines word for word into a mode-600 `.env.keycloak`, leaves comments alone, prints names only and is safe to re-run.
 
 ## To verify in the first implementation phase
 
