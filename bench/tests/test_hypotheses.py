@@ -48,46 +48,43 @@ def arm_rows(arm, model, rate, n=60, set_="entitled", kind="lookup", offset=0):
 
 
 def test_h1_confirmed_and_h6_not_evaluated_without_its_target() -> None:
-    rows = []
-    for model in ("opus", "gemma"):
-        rows += (
-            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
-        )
-    res = evaluate_baseline(rows, HYP, ["gemma", "opus"])
+    rows = (
+        arm_rows("A3", "gemma", 0.9) + arm_rows("A2", "gemma", 0.2) + arm_rows("A2b", "gemma", 0.2)
+    )
+    res = evaluate_baseline(rows, HYP, ["gemma"])
     h1 = [t for t in res["confirmatory"] if t["name"].startswith("H1")]
-    assert len(h1) == 4 and all(t["met"] and t["confirmed"] for t in h1)
+    assert len(h1) == 2 and all(t["met"] and t["confirmed"] for t in h1)
     h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
-    assert len(h6) == 2 and all("statistician" in t["note"] and not t["confirmed"] for t in h6)
+    assert len(h6) == 1 and all("statistician" in t["note"] and not t["confirmed"] for t in h6)
+    assert HYP["confirmatory"]["holm_m"] == 3 and not res["notes"]  # the family is exactly m
 
 
 def test_h1_met_but_not_confirmed() -> None:
     hyp = dict(HYP)
     rows = (
-        arm_rows("A3", "opus", 0.37, n=30)
-        + arm_rows("A2", "opus", 0.2, n=30)
-        + arm_rows("A2b", "opus", 0.2, n=30)
+        arm_rows("A3", "gemma", 0.37, n=30)
+        + arm_rows("A2", "gemma", 0.2, n=30)
+        + arm_rows("A2b", "gemma", 0.2, n=30)
     )
-    res = evaluate_baseline(rows, hyp, ["opus"])
-    t = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:opus")
+    res = evaluate_baseline(rows, hyp, ["gemma"])
+    t = next(t for t in res["confirmatory"] if t["name"] == "H1:A3-A2:gemma")
     assert t["met"] is True and t["confirmed"] is False
-    assert any("the other 3 enter at p = 1" in n for n in res["notes"])  # m stays 6
+    assert len(res["confirmatory"]) == 3  # m stays 3
 
 
 def test_h6_with_its_target() -> None:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
     hyp["confirmatory"]["H6"]["target_points"] = 25
     hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 60
-    rows = []
-    for model in ("opus", "gemma"):
-        rows += arm_rows("A3", model, 0.95, set_="reader") + arm_rows(
-            "A2", model, 0.1, set_="reader"
-        )
-        rows += (
-            arm_rows("A3", model, 0.9) + arm_rows("A2", model, 0.2) + arm_rows("A2b", model, 0.2)
-        )
-    res = evaluate_baseline(rows, hyp, ["gemma", "opus"])
+    rows = arm_rows("A3", "gemma", 0.95, set_="reader") + arm_rows(
+        "A2", "gemma", 0.1, set_="reader"
+    )
+    rows += (
+        arm_rows("A3", "gemma", 0.9) + arm_rows("A2", "gemma", 0.2) + arm_rows("A2b", "gemma", 0.2)
+    )
+    res = evaluate_baseline(rows, hyp, ["gemma"])
     h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
-    assert all(t["confirmed"] for t in h6)
+    assert len(h6) == 1 and all(t["confirmed"] for t in h6)
 
 
 def test_withheld_test_enters_holm_at_p_one() -> None:
@@ -295,17 +292,18 @@ def test_holm_refuses_more_tests_than_the_pre_registered_m() -> None:
 
     with pytest.raises(ValueError, match="pre-registered at m = 2"):
         _holm_fixed_m({"a": 0.01, "b": 0.01, "c": 0.01}, 2, 0.05)
-    # a third model would make six H1 tests (plus H6): nothing is confirmed
-    res = evaluate_baseline(_three_model_rows(), HYP, ["gemma", "opus", "sonnet"])
+    # a second model (Opus, outside the plan) would make four H1 tests and two H6:
+    # nothing is confirmed
+    res = evaluate_baseline(_three_model_rows(), HYP, ["gemma", "opus"])
     assert not any(t["confirmed"] for t in res["confirmatory"])
-    assert any("more than the pre-registered holm_m = 6" in n for n in res["notes"])
+    assert any("more than the pre-registered holm_m = 3" in n for n in res["notes"])
     # so does an extra pre-registered comparison
     hyp = {**HYP, "confirmatory": {**HYP["confirmatory"]}}
     hyp["confirmatory"]["H1"] = {
         **HYP["confirmatory"]["H1"],
         "comparisons": [["A3", "A2"], ["A3", "A2b"], ["A3", "A1"]],
     }
-    res = evaluate_baseline(_three_model_rows(), hyp, ["gemma", "opus"])
+    res = evaluate_baseline(_three_model_rows(), hyp, ["gemma"])
     assert not any(t["confirmed"] for t in res["confirmatory"])
 
 
@@ -320,10 +318,13 @@ def test_holm_pads_a_short_family_to_m_at_p_one() -> None:
         "b": False,
         **{f"__pad_{i}": False for i in range(4)},
     }
-    # one model run: its two H1 tests enter a family of 6 and the note says so
-    rows = arm_rows("A3", "opus", 0.9) + arm_rows("A2", "opus", 0.2) + arm_rows("A2b", "opus", 0.2)
-    res = evaluate_baseline(rows, HYP, ["opus"])
-    assert any("the other 3 enter at p = 1" in n for n in res["notes"])
+    # a family pre-registered larger than the plan's tests: the rest enter at p = 1
+    hyp = {**HYP, "confirmatory": {**HYP["confirmatory"], "holm_m": 4}}
+    rows = (
+        arm_rows("A3", "gemma", 0.9) + arm_rows("A2", "gemma", 0.2) + arm_rows("A2b", "gemma", 0.2)
+    )
+    res = evaluate_baseline(rows, hyp, ["gemma"])
+    assert any("the other 1 enter at p = 1" in n for n in res["notes"])
 
 
 def _miss(rows, arm, model, set_, share):

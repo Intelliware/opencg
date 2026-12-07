@@ -30,7 +30,7 @@ async def _baseline(tmp_path, ds, run_id="base"):
 
 async def _a4(tmp_path, ds, run_id="new", **over):
     runner = make_runner(tmp_path, ds, run_id=run_id)
-    kw = dict(arms=["A4-x"], models=["gemma", "opus"], runs=3, confirmed=True, slice="eval")
+    kw = dict(arms=["A4-x"], models=["gemma"], runs=3, confirmed=True, slice="eval")
     kw.update(over)
     opts = Options(**kw)
     await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
@@ -54,9 +54,9 @@ async def test_keep_decision_on_an_eval_run_against_an_all_slice_baseline(tmp_pa
         strict=True,
     )
     assert card["keep"]["reference"] == "A3"
-    assert {m["model"] for m in card["keep"]["per_model"]} == {"gemma", "opus"}
+    assert {m["model"] for m in card["keep"]["per_model"]} == {"gemma"}  # the plan's model
     # the baseline's arms join, filtered to the evaluation slice
-    assert set(card["arms"]["opus"]) >= {"A3", "A4-x"}
+    assert set(card["arms"]["gemma"]) >= {"A3", "A4-x"}
     rows = report.ledger_rows(ledger)
     assert rows[-1]["decision"] in ("kept", "not kept")
 
@@ -393,8 +393,8 @@ async def test_a_reference_re_run_must_be_complete(tmp_path, ds) -> None:
     with pytest.raises(report.ReportError, match="needs the full plan"):
         refresh(partial.store)
     lossy = await _a4(tmp_path, ds, run_id="lossy", arms=["A3"])
-    _make_missing(lossy.store, "A3", "opus")
-    with pytest.raises(report.ReportError, match="can't be the reference row: .*opus A3"):
+    _make_missing(lossy.store, "A3", "gemma")
+    with pytest.raises(report.ReportError, match="can't be the reference row: .*gemma A3"):
         refresh(lossy.store)
     assert report.ledger_rows(ledger) == rows_before
 

@@ -104,6 +104,19 @@ def load_yaml(path: Path) -> Any:
     return yaml.safe_load(path.read_text())
 
 
+def plan_models(cfg: dict) -> list[str]:
+    """The pre-registered plan's model keys, also the default model set. A configuration
+    without `plan_models` (a run folder from before the setting) plans every model."""
+    models = cfg.get("models") or {}
+    plan = list(cfg.get("plan_models") or models)
+    unknown = [m for m in plan if m not in models]
+    if not plan or unknown:
+        raise ValueError(
+            f"plan_models must name models in bench/config.yaml's models: {plan or '[]'}"
+        )
+    return plan
+
+
 def load_config(path: Path | None = None) -> dict:
     """`bench/config.yaml`, with openCG's retrieval defaults read from `opencg.yaml`."""
     cfg = load_yaml(path or BENCH / "config.yaml")

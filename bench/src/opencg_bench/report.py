@@ -1118,10 +1118,14 @@ def planned_records(store: RunStore, man: dict, ds: Dataset, accounts: dict[str,
 
 
 def configured_models(store: RunStore) -> list[str]:
+    """The pre-registered plan's models, from the run folder's copy of bench/config.yaml.
+    Only a run of exactly these confirms, keeps or becomes the reference row."""
+    from opencg_bench.settings import plan_models
+
     path = store.inputs / "config.yaml"
     if not path.is_file():
         return []
-    return sorted((yaml.safe_load(path.read_text()) or {}).get("models", {}))
+    return sorted(plan_models(yaml.safe_load(path.read_text()) or {}))
 
 
 def plan_gaps(man: dict, models: list[str], needed_arms: tuple[str, ...] = ()) -> list[str]:
@@ -1139,7 +1143,11 @@ def plan_gaps(man: dict, models: list[str], needed_arms: tuple[str, ...] = ()) -
     if man.get("slice") not in ("eval", "all"):
         gaps.append(f"slice {man.get('slice')}")
     if models and sorted(man.get("models") or []) != sorted(models):
-        gaps.append(f"models {man.get('models')}, not {models}")
+        outside = sorted(set(man.get("models") or []) - set(models))
+        gaps.append(
+            f"models {man.get('models')}, not the pre-registered plan's {models}"
+            + (f" ({', '.join(outside)} outside the plan)" if outside else "")
+        )
     missing_arms = [a for a in needed_arms if a not in (man.get("arms") or [])]
     if missing_arms:
         gaps.append(f"arms missing: {', '.join(missing_arms)}")
@@ -1366,7 +1374,8 @@ def build(
                 "notes": ["H1 and H6 not evaluated: " + "; ".join(split_problems)],
             }
         else:
-            card["hypotheses"] = evaluate_baseline(rows, hyp, models, gaps)
+            # the confirmatory family is the plan's models only; others are exploratory
+            card["hypotheses"] = evaluate_baseline(rows, hyp, all_models or models, gaps)
     card["sigma_d_slice"], card["sigma_d"] = measured_sigma_d(rows, models, slice_name)
 
     decision = "-"

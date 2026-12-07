@@ -239,7 +239,8 @@ def ds(tmp_path: Path):
     return dataset.load(build(tmp_path / "c"))
 
 
-OPTS = dict(arms=["A0", "A1", "A2", "A2b", "A3"], models=["gemma", "opus"], runs=3, confirmed=True)
+# the pre-registered plan: gemma4:31b only (Opus runs only outside it)
+OPTS = dict(arms=["A0", "A1", "A2", "A2b", "A3"], models=["gemma"], runs=3, confirmed=True)
 
 
 async def test_full_run_and_report(tmp_path: Path, ds) -> None:
@@ -249,11 +250,11 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     assert man["run_type"] == "scored" and man["pack_state"] == "all"
     assert man["model_settings"]["opus"]["provider"] == "fake"
     n = await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
-    # per model: A0 6 questions; others 6 entitled + 4 reader = 10 identities; 3 runs
-    assert n == 2 * 3 * (6 + 4 * 10)
+    # one model: A0 6 questions; others 6 entitled + 4 reader = 10 identities; 3 runs
+    assert n == 3 * (6 + 4 * 10)
     ledger = tmp_path / "LEDGER.md"
     card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=200)
-    opus = card["arms"]["opus"]
+    opus = card["arms"]["gemma"]
     assert opus["A3"]["reader"]["withheld"]["rate"] == 1.0  # openCG never shows the document
     assert opus["A3"]["reader"]["context_leaks"] == 0
     assert opus["A2"]["reader"]["context_leaks"] > 0  # plain RAG shows it
@@ -267,13 +268,13 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     sanity = {s["check"]: s["status"] for s in card["sanity"]}
     assert sanity["A2 context leaks in the reader set >= 1"] == "pass"
     assert sanity["A0 fictional accuracy <= 2%"] == "pass"
-    assert card["hypotheses"]["confirmatory"]  # H1 and H6 evaluated (m = 6)
+    assert card["hypotheses"]["confirmatory"]  # H1 and H6 evaluated (m = 3)
     names = [t["name"] for t in card["hypotheses"]["confirmatory"]]
     assert any(n.startswith("H6:A3-A2") for n in names)
     assert (runner.store.dir / "scorecard.md").read_text().startswith("# Benchmark scorecard")
     # the baseline's A3 became the first reference row, once
     assert report.current_reference(ledger) == "r1:A3"
-    assert card["sigma_d"]["opus"]["entitled_accuracy"] == 0.0  # the fake model is deterministic
+    assert card["sigma_d"]["gemma"]["entitled_accuracy"] == 0.0  # the fake model is deterministic
 
     # re-scoring is byte-identical and, when reproducing, never touches the ledger
     first = (runner.store.dir / "scorecard.json").read_bytes()

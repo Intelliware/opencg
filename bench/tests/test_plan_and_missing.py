@@ -29,9 +29,9 @@ async def test_a_stopped_sweep_counts_unstarted_conversations_as_missing(tmp_pat
     await runner.execute(keys[: len(keys) // 2], False)  # stopped half-way
     ledger = tmp_path / "LEDGER.md"
     card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
-    reasons = card["arms"]["opus"]["A3"]["missing"]["entitled_accuracy"]["reasons"]
-    gemma_a3 = card["arms"]["gemma"]["A3"]["missing"]["entitled_accuracy"]
-    assert reasons.get("not_run") or gemma_a3["reasons"].get("not_run")
+    reasons = card["arms"]["gemma"]["A3"]["missing"]["entitled_accuracy"]["reasons"]
+    a0 = card["arms"]["gemma"]["A0"]["missing"]["entitled_accuracy"]["reasons"]
+    assert reasons.get("not_run") or a0.get("not_run")
     assert not any(t["confirmed"] for t in card["hypotheses"]["confirmatory"])
     assert report.current_reference(ledger) is None  # never the reference row
 
@@ -393,7 +393,7 @@ async def test_scorecard_has_the_review_outputs(tmp_path, ds) -> None:
         "worst case for new (Manski)",
     ):
         assert heading in md
-    assert "out_of_bounds_calls" in card["arms"]["opus"]["A2"]
+    assert "out_of_bounds_calls" in card["arms"]["gemma"]["A2"]
     # gemma's A1 in-context rate is reported without a threshold (D14)
     reported = [c for c in card["sanity"] if c["status"] == "reported"]
     assert any(c["check"].startswith("A1 (gemma)") for c in reported)

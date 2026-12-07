@@ -23,10 +23,12 @@ kind_minimums:
 
 alpha: 0.05
 
-# The confirmatory family: H1's four tests and H6's two, Holm-Bonferroni with m fixed
-# at 6. A test withheld by the missing-output rule enters with p = 1.
+# The confirmatory family, on the pre-registered plan's one model (gemma4:31b; decided by
+# the owner, 2026-12-07): H1's two tests and H6's one, Holm-Bonferroni with m fixed at 3.
+# Comparisons are listed once and run on each plan model. A test withheld by the
+# missing-output rule enters with p = 1.
 confirmatory:
-  holm_m: 6
+  holm_m: 3
   H1:
     metric: entitled_accuracy
     comparisons: [[A3, A2], [A3, A2b]]
@@ -57,16 +59,16 @@ descriptive:
     threshold: 0.25
 
 # The keep rule for A4-onward rows (D12, D16 S5). Margins are planning values at
-# sigma_d = 0.30, six guard tests and an 80% joint pass rate under no change.
+# sigma_d = 0.30, three guard tests (one model) and an 80% joint pass rate under no change.
 keep_rule:
   alpha: 0.05
   joint_pass_under_no_change: 0.80
   sigma_d: 0.30  # STATISTICIAN: confirm; re-estimated after the baseline, never lowered
   margins_points:
-    entitled_accuracy: 6
+    entitled_accuracy: 5
     reader_withheld: 6
-    unanswerable_abstention: 13
-    entitled_calculation_accuracy: 13
+    unanswerable_abstention: 12
+    entitled_calculation_accuracy: 12
   credit_mixed: false  # owner decision; reviewed after calibration (task 7.3)
   reference_max_age_days: 30
 

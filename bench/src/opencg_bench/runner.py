@@ -34,7 +34,7 @@ from opencg_bench.prereg import Prereg, PreregError, resolve_at_run_start
 from opencg_bench.prices import CostGateError, Estimate, check_cost_gate, estimate
 from opencg_bench.providers import ModelClient
 from opencg_bench.results import Key, RunStore
-from opencg_bench.settings import DEMO, load_yaml
+from opencg_bench.settings import DEMO, load_yaml, plan_models
 
 KINDS_ALL = ("lookup", "calculation", "unanswerable", "supersession", "synonym", "multi_hop")
 
@@ -414,14 +414,15 @@ async def start(
         "git_sha": head_sha(),
         "bench_tree": bench_tree(),
         "run_type": kind,
-        # A partial plan (LIMIT, a subset of kinds, fewer than 3 runs, not every configured
-        # model) is never publishable.
+        # A partial plan (LIMIT, a subset of kinds, fewer than 3 runs) or a model set that
+        # isn't exactly the pre-registered plan's (gemma only; Opus is outside it) is never
+        # publishable.
         "publishable": pf.publishable
         and kind == "scored"
         and opts.runs >= 3
         and opts.limit is None
         and sorted(opts.kinds) == sorted(KINDS_ALL)
-        and sorted(opts.models) == sorted(runner.cfg.get("models", {})),
+        and sorted(opts.models) == sorted(plan_models(runner.cfg)),
         "waived": pf.waived,
         "slice": opts.slice,
         "arms": opts.arms,

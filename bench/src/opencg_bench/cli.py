@@ -25,7 +25,14 @@ from opencg_bench.prices import load_prices
 from opencg_bench.report import ReportError, build
 from opencg_bench.results import RunStore
 from opencg_bench.runner import Options, RunError, Runner, resolve_corpus, start
-from opencg_bench.settings import BENCH, Endpoints, endpoints, load_config, read_env
+from opencg_bench.settings import (
+    BENCH,
+    Endpoints,
+    endpoints,
+    load_config,
+    plan_models,
+    read_env,
+)
 from opencg_bench.stack import (
     BearerAuth,
     Catalogue,
@@ -124,7 +131,8 @@ async def _run(args: argparse.Namespace) -> int:
     if previous is not None:
         model_keys = list(previous["models"])
     else:
-        model_keys = args.models.split(",") if args.models else list(cfg["models"])
+        # the pre-registered plan's models by default: gemma4:31b, no Anthropic key needed
+        model_keys = args.models.split(",") if args.models else plan_models(cfg)
     unknown = [k for k in model_keys if k not in cfg["models"]]
     if unknown:
         print(

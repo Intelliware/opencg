@@ -27,7 +27,14 @@ a1_reserve_tokens: 16000
 # with tools (D4).
 retrieval_final_answer: tool
 
+# The pre-registered plan's answering models, and the default when MODELS isn't given
+# (decided by the owner, 2026-12-07: gemma4:31b only). Any other model below runs only
+# when named with MODELS=, outside the plan: such a run is never publishable, never
+# confirms a hypothesis and never becomes the reference row (D16 S4).
+plan_models: [gemma]
+
 models:
+  # Outside the pre-registered plan; needs ANTHROPIC_API_KEY only when selected.
   opus:
     provider: anthropic
     model: claude-opus-5-5

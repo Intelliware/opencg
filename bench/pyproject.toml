@@ -1,7 +1,7 @@
 [project]
 name = "opencg-bench"
 version = "0.1.0"
-description = "openCG's benchmark harness: openCG against a frontier model alone and plain RAG."
+description = "openCG's benchmark harness: openCG against closed book, long context and plain RAG on the same answering model."
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
