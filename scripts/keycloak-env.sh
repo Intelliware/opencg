@@ -123,13 +123,37 @@ die() {
 say() { echo "keycloak-env: $*"; }
 inline() { printf '%s' "$1" | tr '\n' ' ' | sed 's/ *$//'; }
 
-# _kenv_split FILE NAMES MOVED KEPT: copy each line of FILE, byte for byte and in
-# order, to MOVED if it is an active assignment (the rule in _kenv_parse) of one
-# of NAMES (one per line), otherwise to KEPT. Comment lines stay in KEPT.
+# --- --move (design D8) ---------------------------------------------------------
+
+# _kenv_split FILE NAMES: copy each line of FILE, byte for byte and in order, to
+# the file $KENV_MOVED if it is an active assignment (the rule in _kenv_parse) of
+# one of NAMES (one per line), otherwise to $KENV_KEPT; a missing final newline
+# stays missing. Exits 3, printing "NAME LINE", at an assignment whose quoted
+# value doesn't close on its line (Compose reads it as a multi-line value), and
+# 2 if an output can't be written.
 _kenv_split() {
-	LC_ALL=C awk -v names="$(inline "$2")" -v moved="$3" -v kept="$4" '
-	BEGIN { n = split(names, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1 }
+	local noeol=0
+	[ ! -s "$1" ] || [ -z "$(tail -c 1 "$1")" ] || noeol=1
+	KENV_NAMES="$(inline "$2")" KENV_NOEOL="$noeol" LC_ALL=C awk '
+	function unclosed(v, q, i, c) {
+		q = substr(v, 1, 1)
+		if (q == "'\''") return index(substr(v, 2), "'\''") == 0
+		if (q != "\"") return 0
+		for (i = 2; i <= length(v); i++) {
+			c = substr(v, i, 1)
+			if (c == "\\") { i++; continue }
+			if (c == "\"") return 0
+		}
+		return 1
+	}
+	BEGIN {
+		n = split(ENVIRON["KENV_NAMES"], list, " ")
+		for (i = 1; i <= n; i++) want[list[i]] = 1
+		moved = ENVIRON["KENV_MOVED"]; kept = ENVIRON["KENV_KEPT"]
+		printf "" > moved; printf "" > kept
+	}
 	{
+		if (NR > 1) printf "%s\n", prev > dest
 		line = $0
 		sub(/\r$/, "", line)
 		name = ""
@@ -137,17 +161,54 @@ _kenv_split() {
 			sub(/^[ \t]+/, "", line)
 			if (line ~ /^export[ \t]+/) sub(/^export[ \t]+/, "", line)
 			eq = index(line, "=")
-			if (eq > 0) { name = substr(line, 1, eq - 1); sub(/[ \t]+$/, "", name) }
+			if (eq > 0) {
+				name = substr(line, 1, eq - 1); sub(/[ \t]+$/, "", name)
+				value = substr(line, eq + 1); sub(/^[ \t]+/, "", value)
+				if (unclosed(value)) { printf "%s %d\n", name, NR; bad = 1; exit 3 }
+			}
 		}
-		if (name != "" && (name in want)) print > moved
-		else print > kept
-	}' "$1" && touch "$3" "$4"
+		prev = $0
+		dest = (name != "" && (name in want)) ? moved : kept
+	}
+	END {
+		if (bad) exit 3
+		if (NR > 0) printf "%s%s", prev, (ENVIRON["KENV_NOEOL"] == "1" ? "" : "\n") > dest
+		if (close(moved) != 0 || close(kept) != 0) exit 2
+	}' "$1"
 }
 
 TMPS=()
-cleanup_tmps() { [ "${#TMPS[@]}" -eq 0 ] || rm -f "${TMPS[@]}"; }
-# newtmp VAR: a new mode-600 file next to the backup (gitignored by `.env.bak*`,
-# so a file left by a killed run is never committed), removed on exit.
+MOVE_CREATED=() # .env.keycloak and backup, if this run created them
+MOVE_DONE=0     # set once .env has been replaced
+cleanup_tmps() { [ "${#TMPS[@]}" -eq 0 ] || rm -f -- "${TMPS[@]}"; }
+# Undo this run's .env.keycloak and backup, but only while .env still matches the
+# backup: once .env has been replaced they hold the only copy of the moved lines.
+rollback_move() {
+	local i
+	[ "$MOVE_DONE" = 0 ] && [ "${#MOVE_CREATED[@]}" -gt 0 ] || return 0
+	[ -f "$BACKUP" ] && [ ! -L "$BACKUP" ] && cmp -s "$ENV_FILE" "$BACKUP" || return 0
+	for ((i = ${#MOVE_CREATED[@]} - 1; i >= 0; i--)); do rm -f -- "${MOVE_CREATED[$i]}"; done
+	MOVE_CREATED=()
+}
+move_on_exit() {
+	local status=$?
+	trap - EXIT INT TERM HUP
+	rollback_move
+	cleanup_tmps
+	exit "$status"
+}
+# Bash skips the EXIT trap when Ctrl-C kills it, so INT, TERM and HUP clean up
+# here, then re-raise the signal so the caller sees the right status.
+move_on_signal() {
+	trap - EXIT INT TERM HUP
+	rollback_move
+	cleanup_tmps
+	kill -s "$1" "$$"
+	exit "$2"
+}
+
+# newtmp VAR: a new mode-600 file named like the backup (`.env.bak*`), so one left
+# by a run killed with SIGKILL is still gitignored. Removed on exit.
 newtmp() {
 	local t
 	t="$(mktemp "$BACKUP.tmp-XXXXXX" 2>/dev/null)" ||
@@ -156,43 +217,109 @@ newtmp() {
 	printf -v "$1" '%s' "$t"
 }
 
-# --move (design D8): cut the active assignments of the moved names out of .env
-# into a new .env.keycloak (mode 600), word for word and in order, after backing
-# up .env to .env.bak-keycloak-split with its permissions. Prints names only.
-# Safe to re-run: done, it says there is nothing to move; interrupted after
-# .env.keycloak was written, it finishes; every refusal changes nothing.
-move_lines() {
-	local example="$KC_EXAMPLE" names target moved_tmp kept_tmp bak_tmp kc_tmp env_tmp
-	local moved_names missing left resume=0
-	if [ -L "$ENV_FILE" ]; then
-		target="$(readlink "$ENV_FILE")"
-		case "$target" in /*) ;; *) target="$ROOT/$target" ;; esac
-		target="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"
-		die "$ENV_FILE is a symlink to $target. Run --move against the checkout that holds the file, so .env.keycloak sits next to it: OPENCG_ROOT=$(dirname "$target") scripts/keycloak-env.sh --move. Nothing was changed."
+# refuse_symlinked_env: .env is a symlink. Name the checkout that holds the file.
+refuse_symlinked_env() {
+	local target="$ENV_FILE" link dir i=0
+	while [ -L "$target" ] && [ "$i" -lt 40 ]; do
+		link="$(readlink "$target")"
+		case "$link" in /*) target="$link" ;; *) target="$(dirname "$target")/$link" ;; esac
+		i=$((i + 1))
+	done
+	if [ -L "$target" ] || [ ! -f "$target" ]; then
+		die "$ENV_FILE is a symlink that doesn't lead to a regular file (dangling, a loop or not a file). Nothing was changed."
 	fi
+	dir="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" ||
+		die "$ENV_FILE is a symlink to $target, whose directory can't be reached. Nothing was changed."
+	die "$ENV_FILE is a symlink to $dir/$(basename "$target"). Run --move against the checkout that holds the file, so .env.keycloak sits next to it: OPENCG_ROOT=$(printf '%q' "$dir") scripts/keycloak-env.sh --move. Nothing was changed."
+}
+
+# git_guard: refuse unless git ignores .env.keycloak, the backup and its temporary
+# files wherever $ROOT is (or might be) a Git checkout.
+git_guard() {
+	local d repo="" out f common
+	d="$(cd "$ROOT" && pwd -P)"
+	while :; do
+		if [ -e "$d/.git" ]; then repo="$d"; break; fi
+		[ "$d" != / ] || break
+		d="$(dirname "$d")"
+	done
+	if ! command -v git >/dev/null 2>&1; then
+		[ -z "$repo" ] || die "$repo is a Git checkout, but git isn't installed, so --move can't check that .env.keycloak and its backups are ignored. Nothing was changed."
+		return 0
+	fi
+	if ! out="$(git -C "$ROOT" rev-parse --is-inside-work-tree 2>&1)" || [ "$out" != true ]; then
+		[ -n "$repo" ] || return 0
+		die "git can't confirm that $ROOT ignores .env.keycloak and its backups ($(printf '%s\n' "$out" | head -n 1)). Fix that, for example with \`git config --global --add safe.directory\`, then run --move again. Nothing was changed."
+	fi
+	for f in .env.keycloak .env.bak-keycloak-split .env.bak-keycloak-split.tmp-check; do
+		git -C "$ROOT" check-ignore -q -- "$f" 2>/dev/null && continue
+		common="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)"
+		common="$(cd "$ROOT" && cd "$common" 2>/dev/null && pwd -P)" || common=".git"
+		die "git in $ROOT does not ignore $f (or tracks it), so it could be committed. Add \`.env.keycloak\` and \`.env.bak*\` lines to .gitignore, or to $common/info/exclude (it applies to every worktree), then run --move again. Nothing was changed."
+	done
+}
+
+# file_info FILE: "MODE GID LINKS" (GNU stat, else BSD stat).
+file_info() { stat -c '%a %g %h' "$1" 2>/dev/null || stat -f '%Lp %g %l' "$1" 2>/dev/null; }
+
+# --move: cut the active assignments of the moved names out of .env into a new
+# .env.keycloak (mode 600), word for word and in order, after backing up .env to
+# .env.bak-keycloak-split with its mode and group. Prints names only.
+#   - Every check runs before the first write, and every temporary file is
+#     created before it too, so a refusal changes nothing.
+#   - A failure or an INT, TERM or HUP before .env is replaced removes this run's
+#     .env.keycloak and backup again (rollback_move).
+#   - Safe to re-run: done, there is nothing to move; killed (SIGKILL, power loss)
+#     after .env.keycloak was written, it finishes.
+move_lines() {
+	local example="$KC_EXAMPLE" names info status f fi env_mode env_group env_links
+	local moved_tmp kept_tmp bak_tmp kc_tmp env_tmp moved_names missing left resume=0
+
+	[ ! -L "$ENV_FILE" ] || refuse_symlinked_env
+	[ -e "$ENV_FILE" ] || die "$ENV_FILE not found. Run \`cp .env.example .env\` first."
+	[ -f "$ENV_FILE" ] || die "$ENV_FILE is not a regular file. Nothing was changed."
+	[ -O "$ENV_FILE" ] || die "$ENV_FILE belongs to another user. Run --move as its owner, so the rewritten file keeps its owner. Nothing was changed."
+	[ -r "$ENV_FILE" ] || die "$ENV_FILE is not readable. Nothing was changed."
+	for f in "$KC_FILE" "$BACKUP"; do
+		if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+			die "$f is a symlink or not a regular file. --move needs a regular file there, or nothing, so move it aside and run --move again. Nothing was changed."
+		fi
+	done
 	# A checkout older than this change has no example; the names come from the
 	# script's own checkout then.
 	[ -f "$example" ] || example="$SCRIPT_ROOT/.env.keycloak.example"
 	[ -f "$example" ] || die "no .env.keycloak.example in $ROOT or next to this script. Nothing was changed."
 	names="$(kenv_names "$example")"
 	[ -n "$names" ] || die "$example assigns no variables. Nothing was changed."
-	[ -r "$ENV_FILE" ] || die "$ENV_FILE is not readable. Nothing was changed."
 	[ -w "$ROOT" ] || die "$ROOT is not writable, so .env.keycloak and the backup can't be created there. Nothing was changed."
-	# A checkout older than this change doesn't ignore .env.keycloak: a secrets file
-	# that `git add -A` would pick up is never created.
-	if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-		local f
-		for f in .env.keycloak .env.bak-keycloak-split; do
-			git -C "$ROOT" check-ignore -q "$f" 2>/dev/null ||
-				die "git in $ROOT does not ignore $f, so it could be committed. Add a \`$f\` line to .gitignore, or to the repository's .git/info/exclude (it applies to every worktree), then run --move again. Nothing was changed."
-		done
-	fi
-	trap cleanup_tmps EXIT
+	git_guard
+	fi="$(file_info "$ENV_FILE")"
+	read -r env_mode env_group env_links <<<"$fi"
+	case "$env_mode:$env_group:$env_links" in
+	[0-7][0-7][0-7]:[0-9]*:[0-9]* | [0-7][0-7][0-7][0-7]:[0-9]*:[0-9]*) ;;
+	*) die "could not read the mode and group of $ENV_FILE. Nothing was changed." ;;
+	esac
+	# Replacing .env would leave another hard link with the old lines, secrets included.
+	[ "$env_links" = 1 ] || die "$ENV_FILE has $env_links hard links. --move replaces the file, so the other links would keep the Keycloak secrets: make them symlinks first. Nothing was changed."
 
+	trap move_on_exit EXIT
+	trap 'move_on_signal INT 130' INT
+	trap 'move_on_signal TERM 143' TERM
+	trap 'move_on_signal HUP 129' HUP
 	newtmp moved_tmp
 	newtmp kept_tmp
-	_kenv_split "$ENV_FILE" "$names" "$moved_tmp" "$kept_tmp" ||
-		die "could not read $ENV_FILE. Nothing was changed."
+	newtmp bak_tmp
+	newtmp kc_tmp
+	newtmp env_tmp
+
+	status=0
+	info="$(KENV_MOVED="$moved_tmp" KENV_KEPT="$kept_tmp" _kenv_split "$ENV_FILE" "$names")" || status=$?
+	if [ "$status" = 3 ]; then
+		die "line ${info##* } of .env (${info% *}) starts a quoted value that continues on the next line. --move only handles one-line values: move the Keycloak lines by hand (see $MIGRATION). Nothing was changed."
+	fi
+	[ "$status" = 0 ] || die "could not split $ENV_FILE. Nothing was changed."
+	[ $(($(wc -c <"$moved_tmp") + $(wc -c <"$kept_tmp"))) -eq "$(wc -c <"$ENV_FILE")" ] ||
+		die "could not split $ENV_FILE without losing bytes (is the disk full?). Nothing was changed."
 	if [ ! -s "$moved_tmp" ]; then
 		if [ -e "$KC_FILE" ]; then
 			say "nothing to move: .env assigns none of the Keycloak secrets, and .env.keycloak exists."
@@ -204,37 +331,46 @@ move_lines() {
 	moved_names="$(kenv_names "$moved_tmp")"
 
 	# An existing .env.keycloak is only accepted when it holds exactly these lines,
-	# which means an earlier --move stopped before rewriting .env.
-	if [ -e "$KC_FILE" ] || [ -L "$KC_FILE" ]; then
-		if [ -f "$KC_FILE" ] && cmp -s "$moved_tmp" "$KC_FILE"; then
+	# which means an earlier --move was killed before it replaced .env.
+	if [ -e "$KC_FILE" ]; then
+		if [ -O "$KC_FILE" ] && cmp -s "$moved_tmp" "$KC_FILE"; then
 			resume=1
 		else
 			die ".env.keycloak already exists, and .env still assigns $(inline "$moved_names"). Merge them by hand: keep one line per name in .env.keycloak, delete them from .env, then run \`scripts/keycloak-env.sh\` to check. See $MIGRATION. Nothing was changed."
 		fi
 	fi
-
-	if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then
+	if [ -e "$BACKUP" ]; then
 		cmp -s "$ENV_FILE" "$BACKUP" ||
 			die "$BACKUP already exists and differs from .env, so it may be the only copy of an older .env. Move it aside, then run --move again. Nothing was changed."
-	else
-		newtmp bak_tmp
-		{ cp -p "$ENV_FILE" "$bak_tmp" && mv -f "$bak_tmp" "$BACKUP"; } 2>/dev/null ||
+	fi
+
+	# Writes. Each file is written into a mode-600 temporary file, given its mode
+	# and group, and renamed into place; `mv -n` never replaces a file that
+	# appeared meanwhile.
+	if [ ! -e "$BACKUP" ]; then
+		{ cat "$ENV_FILE" >"$bak_tmp" && chgrp "$env_group" "$bak_tmp" && chmod "$env_mode" "$bak_tmp"; } 2>/dev/null &&
+			mv -n "$bak_tmp" "$BACKUP" 2>/dev/null && [ ! -e "$bak_tmp" ] ||
 			die "could not back up .env to $BACKUP. Nothing was changed."
-		cmp -s "$ENV_FILE" "$BACKUP" || die "the backup $BACKUP does not match .env. .env is unchanged."
+		MOVE_CREATED+=("$BACKUP")
+		cmp -s "$ENV_FILE" "$BACKUP" || die "the backup $BACKUP does not match .env. Nothing was changed."
 	fi
-
 	if [ "$resume" = 0 ]; then
-		newtmp kc_tmp
-		{ cat "$moved_tmp" >"$kc_tmp" && chmod 600 "$kc_tmp" && mv -f "$kc_tmp" "$KC_FILE"; } 2>/dev/null ||
-			die "could not create $KC_FILE. .env is unchanged; its backup is $BACKUP."
+		{ cat "$moved_tmp" >"$kc_tmp" && chmod 600 "$kc_tmp"; } 2>/dev/null &&
+			mv -n "$kc_tmp" "$KC_FILE" 2>/dev/null && [ ! -e "$kc_tmp" ] ||
+			die "could not create $KC_FILE. Nothing was changed."
+		MOVE_CREATED+=("$KC_FILE")
+		cmp -s "$moved_tmp" "$KC_FILE" || die "$KC_FILE does not hold the moved lines. Nothing was changed."
 	fi
-	chmod 600 "$KC_FILE" 2>/dev/null || die "could not set $KC_FILE to mode 600."
-
-	# Same inode semantics as an editor's save: a copy with .env's permissions,
-	# the kept lines, then an atomic rename over .env.
-	newtmp env_tmp
-	{ cp -p "$ENV_FILE" "$env_tmp" && cat "$kept_tmp" >"$env_tmp" && mv -f "$env_tmp" "$ENV_FILE"; } 2>/dev/null ||
-		die "could not rewrite $ENV_FILE. .env.keycloak holds the moved lines and $BACKUP the previous .env; run --move again to finish."
+	chmod 600 "$KC_FILE" 2>/dev/null || die "could not set $KC_FILE to mode 600. Nothing was changed."
+	{ cat "$kept_tmp" >"$env_tmp" && chgrp "$env_group" "$env_tmp" && chmod "$env_mode" "$env_tmp"; } 2>/dev/null ||
+		die "could not prepare the new .env. Nothing was changed."
+	if ! mv -f "$env_tmp" "$ENV_FILE" 2>/dev/null; then
+		if [ "$resume" = 1 ]; then
+			die "could not replace $ENV_FILE (check its flags, such as uchg, and the filesystem). .env is unchanged and .env.keycloak still holds the moved lines; fix the cause and run --move again."
+		fi
+		die "could not replace $ENV_FILE (check its flags, such as uchg, and the filesystem). Nothing was changed."
+	fi
+	MOVE_DONE=1
 
 	left="$(LC_ALL=C comm -12 <(kenv_names "$ENV_FILE") <(printf '%s\n' "$names"))"
 	[ -z "$left" ] || die "$(inline "$left") still assigned in .env after the move; restore it from $BACKUP and report this."
@@ -247,6 +383,7 @@ move_lines() {
 	fi
 }
 
+[ "$#" -le 1 ] || die "usage: scripts/keycloak-env.sh [--keycloak | --move]"
 mode=""
 case "${1:-}" in
 "") ;;
@@ -257,12 +394,13 @@ esac
 keycloak=0
 [ "$mode" != keycloak ] || keycloak=1
 
-# 1. .env
-[ -f "$ENV_FILE" ] || die "$ENV_FILE not found. Run \`cp .env.example .env\` first."
 if [ "$mode" = move ]; then
 	move_lines
 	exit 0
 fi
+
+# 1. .env
+[ -f "$ENV_FILE" ] || die "$ENV_FILE not found. Run \`cp .env.example .env\` first."
 [ -f "$KC_EXAMPLE" ] || die "$KC_EXAMPLE not found; this checkout predates the Keycloak env file."
 
 moved="$(kenv_names "$KC_EXAMPLE")"

@@ -126,7 +126,8 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 - **WHEN** `.env` holds `export OPENCG__KEYCLOAK__ADMIN_PASSWORD="…"`, a CRLF-terminated `OPENCG__SMOKE__CLIENT_SECRET` line, two `OPENCG__KEYCLOAK__DB_PASSWORD` lines and a commented-out `# OPENCG__IDP__CAROL_PASSWORD=…`, no `.env.keycloak` exists, and the operator runs `scripts/keycloak-env.sh --move`
 - **THEN** `.env.keycloak` (mode 600) holds exactly those four active lines, byte for byte and in order
-- **AND** `.env` holds every other line, including the commented one, with its permissions unchanged
+- **AND** `.env` holds every other line, including the commented one, with its mode and group unchanged, also when its mode is read-only (400)
+- **AND** a missing final newline stays missing
 - **AND** `.env.bak-keycloak-split` is a byte-for-byte copy of the previous `.env` with the same permissions
 - **AND** stdout is empty, and stderr names the moved variables and the example variables that were not in `.env`, without any value
 
@@ -137,13 +138,19 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 #### Scenario: Re-run after an interrupted move
 
-- **WHEN** an earlier `--move` stopped after writing `.env.keycloak` and before rewriting `.env`, and the operator runs it again
+- **WHEN** an earlier `--move` was killed (for example with SIGKILL) after writing `.env.keycloak` and before replacing `.env`, and the operator runs it again
 - **THEN** it finishes the move, because `.env.keycloak` holds exactly the lines it would move
+
+#### Scenario: Interrupted or failing move
+
+- **WHEN** `--move` receives INT (Ctrl-C), TERM or HUP, or a step fails, before it replaces `.env`
+- **THEN** it removes the `.env.keycloak` and backup it created, leaves no temporary file, and every file is as it was
+- **AND** an interrupted run exits by the same signal
 
 #### Scenario: Move refused
 
-- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or the checkout's directory is not writable, or Git in the checkout does not ignore `.env.keycloak`
-- **THEN** `--move` exits non-zero with a message saying what to do, and every file is as it was
+- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or either of those two paths is a symlink or not a regular file, or `.env` has a quoted value that continues on the next line, or the checkout's directory is not writable, or Git in the checkout does not ignore (or tracks) `.env.keycloak`, the backup or a `.env.bak-keycloak-split.tmp-*` file, or Git can't answer, or an extra argument is given
+- **THEN** `--move` exits non-zero with a message saying what to do, and every file's bytes and mode are as they were
 
 #### Scenario: Symlinked env file
 
