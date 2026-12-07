@@ -384,7 +384,7 @@ def keep_decision(
     ref_arm: str,
     target_metric: str = "entitled_accuracy",
 ) -> dict:
-    """Every condition must hold on both models (intersection-union).
+    """Every condition must hold on every model in the pre-registered plan (intersection-union).
 
     A check over the missing limit is withheld (`passed` None): it decides nothing (D10).
     One that fails outright still means "not kept"; otherwise a withheld check leaves the

@@ -23,8 +23,8 @@ a1_reserve_tokens: 16000
 
 # How retrieval arms get their final answer: "tool" (a strict submit_answer tool,
 # offered alike in A2, A2b and A3) or "structured" (structured outputs alongside
-# tools). "tool" until task 3.1 shows both providers accept structured outputs
-# with tools (D4).
+# tools). "tool" until task 3.1 shows Ollama Cloud accepts structured outputs with
+# tools for gemma4:31b (D4).
 retrieval_final_answer: tool
 
 # The pre-registered plan's answering models, and the default when MODELS isn't given

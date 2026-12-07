@@ -1,7 +1,7 @@
 """openCG's benchmark harness (add-benchmark-harness).
 
-Measures openCG against a frontier model alone and plain RAG on the Juniper Bay
-corpus, with deterministic scorers and a pre-registered statistical method. See
+Measures openCG against closed book, long context and plain RAG on the same
+answering model (gemma4:31b in the pre-registered plan) on the Juniper Bay corpus, with deterministic scorers and a pre-registered statistical method. See
 openspec/changes/add-benchmark-harness/design.md for every decision referenced
 in this package as D1-D16.
 """
