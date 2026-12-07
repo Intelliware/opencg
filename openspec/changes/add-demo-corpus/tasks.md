@@ -50,3 +50,4 @@
 - [x] 7.2 `make ci-static`, `make test-scripts`, `make opa-test`, `make demo-smoke` and `make smoke` are green. CI is unchanged and never downloads the corpus. Locally: lint, typecheck, every test suite (Python 75/131/96, TypeScript 165, scripts 74), OPA 34/34, check-docs, check-roadmap, openspec-validate 17/17 and secrets-scan pass. `demo-smoke` with the corpus loaded: see 3.3
 - [x] 7.3 `openspec validate add-demo-corpus --strict`. Commit, push, open the pull request
 - [ ] 7.4 After merge: `openspec archive add-demo-corpus`, and delete the roadmap item in the same pull request
+- [x] 7.5 Owner decision (2026-12-07): match leak terms only in corpus fragments, so a generic phrase in a public pack document isn't reported as a leak (design D6, Risks). `fragment_leaks` in `corpus.py`, with unit tests for a corpus hit, a pack fragment carrying a leak term, and a confidential pack fragment

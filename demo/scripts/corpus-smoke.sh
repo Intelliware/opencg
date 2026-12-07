@@ -4,7 +4,8 @@
 # Checks a seeded bulk corpus (add-demo-corpus) without calling any model:
 # 1. live corpus documents per folder and classification match the catalogue;
 # 2. every corpus question, retrieved as demo-reader, returns no confidential
-#    fragment and no leak term of a confidential fact (any hit fails);
+#    fragment and no corpus fragment with a leak term of a confidential fact
+#    (any hit fails);
 # 3. every question, retrieved as the persona its domain names, is checked for its
 #    answering document; the hit rate is reported, never failed on.
 # Not run in CI: CI never downloads the corpus.
