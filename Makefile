@@ -19,10 +19,12 @@ OPA_RUN := docker run --rm -v "$(CURDIR)/infra/opa:/policy:ro" -w /policy $(OPA_
 # The bundled Keycloak (compose profile `idp`) starts only when
 # OPENCG__AUTH__MODE=oidc and the issuer is unset or points at it (localhost /
 # 127.0.0.1 on the Keycloak host port, or the `keycloak` service). The shell
-# environment wins over .env, as it does for docker compose itself. .env is read
-# the way Compose reads it (kenv_get in scripts/keycloak-env.sh: `export`, spaces
-# around `=`, one layer of quotes, CRLF, inline ` #` comments, last one wins).
-env_value = $(or $($(1)),$(shell . ./scripts/keycloak-env.sh && kenv_get .env $(1) 2>/dev/null))
+# environment wins over .env, even when empty, as it does for docker compose
+# itself. .env is read the way Compose reads it (kenv_get in
+# scripts/keycloak-env.sh: `export`, spaces around `=`, one layer of quotes, CRLF,
+# inline ` #` comments, last one wins). Use the result only in Make functions:
+# a value can hold quotes or `$(...)`, so never paste it into a recipe's shell.
+env_value = $(if $(filter undefined,$(origin $(1))),$(shell . ./scripts/keycloak-env.sh && kenv_get .env '$(1)' 2>/dev/null),$($(1)))
 AUTH_MODE := $(call env_value,OPENCG__AUTH__MODE)
 OIDC_ISSUER := $(call env_value,OPENCG__AUTH__OIDC__ISSUER)
 KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)
@@ -154,7 +156,8 @@ DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 PACK ?= all
 
 demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
-	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
+	@env="$${OPENCG__ENVIRONMENT-$$(. ./scripts/keycloak-env.sh && kenv_get .env OPENCG__ENVIRONMENT 2>/dev/null)}"; \
+	[ "$$env" = dev ] || { printf '✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got %s)\n' "'$${env:-production}'" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
 	@$(KEYCLOAK_ENV) --keycloak
 	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json

@@ -642,3 +642,53 @@ def test_make_demo_up_accepts_compose_forms_of_dev(make_root: Path) -> None:
     (make_root / ".env").write_text("export OPENCG__ENVIRONMENT=dev # local stack\n")
     p = make(make_root, "demo-up")
     assert p.returncode == 0, p.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("OPENCG__AUTH__MODE", ""), ("OPENCG__ENVIRONMENT", "")],
+)
+def test_env_value_set_but_empty_shell_variable_wins(
+    make_root: Path, name: str, expected: str
+) -> None:
+    # Compose resolves ${OPENCG__AUTH__MODE:-none} from the set-but-empty shell
+    # variable (giving the default), never from .env.
+    (make_root / ".env").write_text("OPENCG__AUTH__MODE=oidc\nOPENCG__ENVIRONMENT=dev\n")
+    assert env_values(make_root, name, env={name: ""}) == {name: expected}
+
+
+def test_make_up_d_with_an_empty_auth_mode_leaves_keycloak_out(make_root: Path) -> None:
+    (make_root / ".env").write_text(BUNDLED)
+    p = make(make_root, "up-d", env={"OPENCG__AUTH__MODE": ""})
+    assert p.returncode == 0, p.stderr
+    assert "--profile idp" not in compose_ups(make_root)[-1]
+    assert not (make_root / ".env.keycloak").exists()
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("OPENCG__ENVIRONMENT='foo\"bar'", 'foo"bar'),
+        ('OPENCG__ENVIRONMENT="$(touch PWNED)"', "$(touch PWNED)"),
+        ("OPENCG__ENVIRONMENT=`touch PWNED`", "`touch PWNED`"),
+        ("OPENCG__ENVIRONMENT=prod # comment", "prod"),
+    ],
+)
+def test_make_demo_up_never_evaluates_the_environment_value(
+    make_root: Path, line: str, shown: str
+) -> None:
+    (make_root / "demo").mkdir()
+    (make_root / ".env").write_text(line + "\n")
+    p = make(make_root, "demo-up")
+    assert p.returncode != 0
+    assert f"demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '{shown}')" in p.stderr
+    assert not (make_root / "PWNED").exists()
+    assert docker_calls(make_root) == []
+
+
+def test_make_demo_up_empty_shell_environment_is_refused(make_root: Path) -> None:
+    (make_root / "demo").mkdir()
+    p = make(make_root, "demo-up", env={"OPENCG__ENVIRONMENT": ""})
+    assert p.returncode != 0
+    assert "(got 'production')" in p.stderr
+    assert docker_calls(make_root) == []
