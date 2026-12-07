@@ -375,3 +375,16 @@ def test_the_keep_table_shows_a_withheld_check() -> None:
     assert "**withheld: no decision**" in md
     line = next(x for x in md.splitlines() if "gemma | non_inferior:reader_withheld" in x)
     assert line.endswith("| withheld (5% rule) |")
+
+
+def test_the_gain_test_is_at_0_01_and_the_guards_at_0_05() -> None:
+    assert HYP["keep_rule"]["gain_alpha"] == 0.01 and HYP["keep_rule"]["guard_alpha"] == 0.05
+    rows = keep_rows(0.53, 0.53)  # a 3-point gain: one-sided p about 0.04
+    res = keep_decision(rows, HYP, ["gemma", "opus"], "A4-x", "A3")
+    gain = res["per_model"][0]["checks"][0]
+    assert 0.01 < gain["p"] < 0.05 and gain["alpha"] == 0.01
+    assert gain["passed"] is False and res["kept"] is False  # not kept at 0.01
+    guards = [c for c in res["per_model"][0]["checks"] if c["check"].startswith("non_inferior")]
+    assert guards and all(c["alpha"] == 0.05 and c["passed"] for c in guards)
+    old = {**HYP, "keep_rule": {**HYP["keep_rule"], "gain_alpha": 0.05}}
+    assert keep_decision(rows, old, ["gemma", "opus"], "A4-x", "A3")["kept"] is True

@@ -430,7 +430,7 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 **S2. Intervals, for reporting only.** A cluster percentile bootstrap: clusters resampled with replacement, each with all its questions and their runs kept together, arms paired by question, 10,000 resamples, fixed seed. It gives each rate's and each paired difference's 95% interval, and H5's ratio interval. It produces no decision p-values.
 
-**S3. Decision tests.** All are one-sided at α = 0.05. Every null includes its boundary ("difference ≤ target"), so a tie never rejects.
+**S3. Decision tests.** All are one-sided, at α = 0.05 except the keep rule's gain test, at α = 0.01 (S5, review R2). Every null includes its boundary ("difference ≤ target"), so a tie never rejects.
 
 | Use | Test | Null |
 |---|---|---|
@@ -468,7 +468,7 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 **S5. Keep rule (A4 onward).** It is judged on the evaluation set against the reference row (D12), and **every condition must hold on every model in the pre-registered plan** (gemma4:31b alone): an intersection–union rule, so no multiplicity adjustment is needed.
 
-1. **Gain:** on the change's target metric (entitled accuracy unless its proposal names another gated metric), a paired t-test of mean(d) ≤ 0 rejected at unadjusted α = 0.05.
+1. **Gain:** on the change's target metric (entitled accuracy unless its proposal names another gated metric), a paired t-test of mean(d) ≤ 0 rejected at unadjusted **α = 0.01** (statistical review R2; it was 0.05). With n ≈ 350 and σ_d = 0.30 it has 80% power at a true gain of about 5.1 points (4.0 at 0.05).
 2. **No leaks:** zero answer and context leaks in every set.
 3. **Guards:** on each of the other three gated metrics, a paired t-test of mean(d) ≤ −margin rejected at α = 0.05.
 
@@ -491,7 +491,7 @@ These are planning values set before the baseline, so the smaller margins don't 
 
 Under no change, then:
 - each guard passes with about 93% probability, and all three together with at least about 80%;
-- the gain test passes with 5% probability on one model (it was about 0.25%, 0.05², when both models had to gain), so a change that does nothing is kept about 4–5% of the time (0.05 × the guards' joint pass rate, at least 80%). This compounds over S8's dozen or so sequential keep decisions: if all twelve candidates were changes that do nothing, the chance of keeping at least one is about 39–46% (1 − 0.96¹² to 1 − 0.95¹²), against about 2–3% when both models had to gain. **For the statistician (task 8.1):** whether to keep the gain test at unadjusted α = 0.05 with one model or tighten it;
+- the gain test passes with 1% probability, so a change that does nothing is kept about 0.8–1% of the time (0.01 × the guards' joint pass rate, at least 80%). Over S8's dozen or so sequential keep decisions, if all twelve candidates were changes that do nothing, the chance of keeping at least one is about 9–11% (1 − 0.992¹² to 1 − 0.99¹²). At α = 0.05 on one model it was 4–5% per decision and 39–46% over twelve, which the review judged too high for a published benchmark, since each kept change also becomes the next reference row. The guards stay at α = 0.05: they protect against harm, and tightening them would block good changes more often;
 - a harmless change that gains passes the guards at least about 80% of the time.
 
 **S6. Measured variance before any keep decision.** After the baseline, σ_d is estimated from A3's own runs, **separately for each gated metric**, over that metric's subset and its own right indicator: correct for the entitled set and its calculations, withheld for the reader set, abstained for unanswerable (statistical review C2). For each question, v_i is the sample variance of its r_i non-missing run indicators; then σ̂_d² = mean over questions of v_i · (1/r_i + 1/3) is the variance of the difference between a mean of r_i runs and an independent three-run mean of the same system (review C1). With every run present this is (2/3) · mean(v_i); a question with fewer than two runs gives no v_i and is left out, and with none there is no estimate.
@@ -504,7 +504,7 @@ Under no change, then:
 - **Worst case.** For a difference new − reference, the Manski bound counts missing conversations in the new arm as not right and missing ones in the reference arm as right. It is shown beside the complete-case difference whenever either arm has missing conversations. It is reported, not used to decide.
 
 **S8. Known biases, stated.**
-- **Adaptive selection.** About a dozen sequential keep-or-drop decisions on one evaluation set inflate it over time. The development slice, the ledger of looks, and comparing with the latest kept row (not the best observed) limit this but don't remove it. `add-public-benchmarks` gives an outside check.
+- **Adaptive selection.** About a dozen sequential keep-or-drop decisions on one evaluation set inflate it over time. The development slice, the ledger of looks, the gain test at α = 0.01, a target metric fixed before each run (S5), and comparing with the latest kept row (not the best observed) limit this but don't remove it. `add-public-benchmarks` gives an outside check; when it lands, or at the next corpus release, the latest reference row and the original baseline are re-run on new questions only, to check that the cumulative gain holds outside the reused evaluation set (the review's non-blocking suggestion).
 - **Oracle routing in A1** makes it an upper bound for long context.
 - **Approximate strata.** The split is a per-question hash, so strata are approximately, not exactly, 30/70.
 
@@ -523,7 +523,7 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 ## Risks / Trade-offs
 
 - **Cost.** A full gemma4:31b sweep is about US$100 at Ollama Cloud's per-token rates; a full Opus sweep, outside the plan, would be about US$1,100–1,650. → The cost gate, slices by `ARMS`, `MODELS`, `KINDS`, `SLICE` and `LIMIT`, A1 caching, and offline re-scoring.
-- **One open model.** The baseline measures openCG on gemma4:31b only, so it can't show that openCG beats a frontier model alone, and gains on an open model may not carry over to a frontier one. A keep decision on one model is also less protected against a lucky gain than one that needed both (D16 S5). → The scorecard and docs say what the benchmark can and can't claim; `add-frontier-model-benchmark` adds a frontier model with its own pre-registration.
+- **One open model.** The baseline measures openCG on gemma4:31b only, so it can't show that openCG beats a frontier model alone, and gains on an open model may not carry over to a frontier one. A keep decision on one model is also less protected against a lucky gain than one that needed both, which is why the gain test is at α = 0.01 (D16 S5). → The scorecard and docs say what the benchmark can and can't claim; `add-frontier-model-benchmark` adds a frontier model with its own pre-registration.
 - **Cached long context looks cheap.** A1 can cost less than A3 while processing ten times the tokens. → H5 is judged on tokens; cost is shown as charged and at uncached list price.
 - **Small subsets.** Even at about 70 evaluation questions each, unanswerable and calculation support only 12-point margins (13 with two models), and H2 and H4 stay descriptive. → Stated in D16; the owner chose to grow both to about 100 (option 1(a)).
 - **Scorer misses.** Negated phrases match, and bare numbers match when the unit is left out. → Accepted misses, counted in the calibration audit; the scattershot flag and `mixed` outcome catch the main credit errors.

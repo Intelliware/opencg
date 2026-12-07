@@ -407,7 +407,9 @@ def keep_decision(
     One that fails outright still means "not kept"; otherwise a withheld check leaves the
     change with no decision (`kept` None), never "not kept"."""
     rule = hyp["keep_rule"]
-    alpha = float(rule.get("alpha", 0.05))
+    # review R2: the gain test at 0.01, the guards at 0.05 (an older file's `alpha` is both)
+    gain_alpha = float(rule.get("gain_alpha", rule.get("alpha", 0.05)))
+    guard_alpha = float(rule.get("guard_alpha", rule.get("alpha", 0.05)))
     limit = float(hyp.get("missing_rule", {}).get("max_missing_share", 0.05))
     margins = {k: float(v) / 100 for k, v in rule["margins_points"].items()}
     per_model = []
@@ -436,7 +438,8 @@ def keep_decision(
                 "p": gain.p,
                 "mean": gain.mean,
                 "n": gain.n,
-                "passed": False if not (new_t and ref_t) else None if held else gain.p < alpha,
+                "passed": False if not (new_t and ref_t) else None if held else gain.p < gain_alpha,
+                "alpha": gain_alpha,
                 "withheld": held,
                 "manski": manski(new_t, ref_t),
             }
@@ -464,7 +467,12 @@ def keep_decision(
                     "p": t.p,
                     "mean": t.mean,
                     "n": t.n,
-                    "passed": False if not (n_rows and r_rows) else None if held else t.p < alpha,
+                    "passed": False
+                    if not (n_rows and r_rows)
+                    else None
+                    if held
+                    else t.p < guard_alpha,
+                    "alpha": guard_alpha,
                     "withheld": held,
                     "manski": manski(n_rows, r_rows),
                 }

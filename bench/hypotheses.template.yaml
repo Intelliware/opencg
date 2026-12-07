@@ -61,7 +61,10 @@ descriptive:
 # The keep rule for A4-onward rows (D12, D16 S5). Margins are planning values at
 # sigma_d = 0.30, three guard tests (one model) and an 80% joint pass rate under no change.
 keep_rule:
-  alpha: 0.05
+  # The gain test at 0.01 (statistical review R2): one model, a dozen sequential keep
+  # decisions; the guards at 0.05, which the margins assume.
+  gain_alpha: 0.01
+  guard_alpha: 0.05
   joint_pass_under_no_change: 0.80
   sigma_d: 0.30  # STATISTICIAN: confirm; re-estimated after the baseline, never lowered
   margins_points:

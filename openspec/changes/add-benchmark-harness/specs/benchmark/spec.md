@@ -618,11 +618,11 @@ The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null 
 
 ### Requirement: Keep rule for improvement rows
 
-An A4-onward row SHALL be kept only when, on the evaluation set and on every model in the pre-registered plan (gemma4:31b) against the reference row: a one-sided paired test of no gain on its target metric rejects at unadjusted 0.05; it has no leak; and each other gated metric passes non-inferiority at its margin. The reference row is the most recently kept row, starting with the baseline's A3, and is re-run first if over 30 days old or its model ID differs.
+An A4-onward row SHALL be kept only when, on the evaluation set and on every model in the pre-registered plan (gemma4:31b) against the reference row: a one-sided paired test of no gain on its target metric rejects at unadjusted 0.01; it has no leak; and each other gated metric passes non-inferiority at its margin. The reference row is the most recently kept row, starting with the baseline's A3, and is re-run first if over 30 days old or its model ID differs.
 
 #### Scenario: No significant gain
 
-- **WHEN** an A4 row's gain on its target metric on gemma4:31b does not reject the null of no gain
+- **WHEN** an A4 row's gain on its target metric on gemma4:31b has a one-sided p of 0.03, which rejects at 0.05 but not at 0.01
 - **THEN** the change does not meet the keep rule
 
 #### Scenario: Regression on a guard
