@@ -358,11 +358,11 @@ In the corpus repository, as `v1.1.0`, with `checks/check.py` extended for each 
 `demo/corpora.json` pins `1.1.0`; `1.0.0` stays loadable.
 
 **`demo/scripts/corpus.py`.** `cmd_smoke` reads `q["answer_doc"]` for every question, and divides the overall hit rate by every question. This change updates it:
-- every question, unanswerable ones included, is still checked for leaks to `demo-reader`;
+- every question, unanswerable ones included, is still checked for leaks to `demo-reader`, through `add-demo-corpus`'s `fragment_leaks`: any confidential fragment fails, and leak terms are matched only in corpus fragments (decided by the owner, 2026-12-07, after a public pack page's "4 business days" matched a payments fact);
 - questions without `answer_doc` are left out of the hit rate, and its denominators (overall and per division) count only questions with an answering document, guarding zero;
 - a unit test in `scripts/tests/test_demo_corpus.py` covers it.
 
-This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage check", so the change carries a delta for it. That delta can be archived only after `add-demo-corpus`.
+This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage check", so the change carries a delta for it. The delta replaces the whole requirement, so it carries `add-demo-corpus`'s current text (leak terms matched only in corpus fragments, with its two scenarios for pack text and confidential pack fragments) as well as this change's unanswerable-question rule. That delta can be archived only after `add-demo-corpus`.
 
 ### D14. Runner operation, CI check and sanity checks
 
