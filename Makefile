@@ -24,7 +24,7 @@ OPA_RUN := docker run --rm -v "$(CURDIR)/infra/opa:/policy:ro" -w /policy $(OPA_
 # scripts/keycloak-env.sh: `export`, spaces around `=`, one layer of quotes, CRLF,
 # inline ` #` comments, last one wins). Use the result only in Make functions:
 # a value can hold quotes or `$(...)`, so never paste it into a recipe's shell.
-env_value = $(if $(filter undefined,$(origin $(1))),$(shell . ./scripts/keycloak-env.sh && kenv_get .env '$(1)' 2>/dev/null),$($(1)))
+env_value = $(if $(filter undefined,$(origin $(1))),$(shell . ./scripts/keycloak-env.sh && kenv_get .env '$(1)' 2>/dev/null),$(value $(1)))
 AUTH_MODE := $(call env_value,OPENCG__AUTH__MODE)
 OIDC_ISSUER := $(call env_value,OPENCG__AUTH__OIDC__ISSUER)
 KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)

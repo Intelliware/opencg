@@ -692,3 +692,28 @@ def test_make_demo_up_empty_shell_environment_is_refused(make_root: Path) -> Non
     assert p.returncode != 0
     assert "(got 'production')" in p.stderr
     assert docker_calls(make_root) == []
+
+
+INFO_PROBE = "include Makefile\n$(info VALUE=[$(call env_value,$(NAME))])\nnoop: ;@:\n"
+
+
+@pytest.mark.parametrize("value", ["a$xb", "$(error boom)", "$(shell touch PWNED)"])
+def test_env_value_never_expands_a_dollar_in_a_shell_value(make_root: Path, value: str) -> None:
+    # Make stores environment variables as recursive ones; $(value) keeps the raw text.
+    (make_root / "info.mk").write_text(INFO_PROBE)
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCG__", "OPENCG_"))}
+    e["OPENCG__AUTH__MODE"] = value
+    p = subprocess.run(
+        ["make", "-s", "-C", str(make_root), "-f", "info.mk", "noop", "NAME=OPENCG__AUTH__MODE"],
+        env=e,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert f"VALUE=[{value}]" in p.stdout
+    assert not (make_root / "PWNED").exists()
+    p = make(make_root, "up-d", env={"OPENCG__AUTH__MODE": value})
+    assert p.returncode == 0, p.stderr
+    assert "--profile idp" not in compose_ups(make_root)[-1]
+    assert not (make_root / "PWNED").exists()
