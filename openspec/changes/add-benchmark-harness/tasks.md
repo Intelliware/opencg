@@ -6,13 +6,14 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 0.2 On approval, set it to `in-progress`; record the owner's decisions (design, Owner decisions: corpus option (a), A1 summary wording, budget, split, nightly, stub tools, effort, H6, statistician review)
 - [ ] 0.3 Confirm `add-demo-corpus` has shipped, including its `v1.0.0` corpus release
 - [x] 0.4 Fix the split seed and record it, before any calibration run
+- [x] 0.5 Record the owner's decisions of 2026-12-07 (design, Owner decisions 11–14): gemma4:31b only in the pre-registered plan, with the recomputed Holm family, margins, counts and cost; what the benchmark can and can't claim; edit this item's Problem and Scope in `ROADMAP.md`, and add `add-frontier-model-benchmark` (Later, `ready`); a reference re-run only for a stale reference row; keep decisions as built; `httpx2` as a direct dependency
 
 ## 1. Package, plumbing and CI
 
 - [ ] 1.1 Create `bench/` as a standalone uv project `opencg-bench` with its own `uv.lock` (`anthropic`, `mcp`, `httpx`, `httpx2`, `psycopg[binary]`, `pyyaml`; development group `pytest`, `pytest-asyncio`, `respx`); add `bench` to `[tool.uv.workspace] exclude`; exclude `bench/` in `.dockerignore`; confirm the root `uv.lock` is unchanged and the pipeline and ingestion images still build
 - [x] 1.2 `make test-bench` (`uv run --project bench --frozen pytest`), kept out of `make test`; add `uv sync --project bench --frozen` and `make test-bench` as their own steps in the CI `static` job
 - [x] 1.3 `scripts/check-bench-workflows.py` and `make check-bench-workflows`: fail when a workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`; pass `make demo-smoke`; tests in `scripts/tests/`; add it as its own step in the `static` job and to `make ci-static`
-- [x] 1.4 Config: `bench/config.yaml` (arms, call limit, concurrency, cost threshold) and `bench/prices.yaml` (source, date, cache-write per TTL, input-length tiers; Opus 5.5, and gemma4:31b at Ollama Cloud's published rates with a subscription footnote); host URLs from the `OPENCG__*__HOST_PORT` settings
+- [x] 1.4 Config: `bench/config.yaml` (arms, call limit, concurrency, cost threshold, the models and the pre-registered `plan_models`, gemma only) and `bench/prices.yaml` (source, date, cache-write per TTL, input-length tiers; Opus 5.5, and gemma4:31b at Ollama Cloud's published rates with a subscription footnote); host URLs from the `OPENCG__*__HOST_PORT` settings
 - [x] 1.5 Identities: division-to-account map from `demo/personas.json`; entitled account per question (D5); secrets read once at start, serially, through `kcadm`, kept in memory; tokens from Keycloak's token endpoint by client credentials over `httpx`, cached per account until 30 seconds before expiry, one refresh per account at a time; never logged or stored. Unit tests with `respx`: concurrent workers share one refresh, no secret or token in results or logs, and an internal answer with confidential support
 - [x] 1.6 Results store and manifest: JSON Lines per conversation with every tool call; git SHA, run start, clean-tree flag, configuration hash (effective `docker compose config`, redacted), corpus and pack state, question-set hash, slice and run type, model settings, response model IDs and digests, scorer version, `hypotheses_commit`; copies of `hypotheses.yaml`, `prices.yaml`, `config.yaml`, `leakterms.py` and `personas.json` with hashes
 - [x] 1.7 `make bench ARMS=… MODELS=… RUNS=… KINDS=… SLICE=… LIMIT=… RESUME=… RETRY_MISSING=…` and `make bench-report RUN=… [BASELINE=…] [KEEP=… [KEEP_TARGET=…]] [REFRESH_REFERENCE=1] [STRICT=1] [REPRODUCE=1]`; `bench/results/` in `.gitignore`
@@ -34,7 +35,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 3.6 A2b: A2 with the classification payload filter
 - [x] 3.7 A3: MCP client over streamable HTTP with the identity's token; reversible tool-name mapping with a collision check; results passed through; after each call, resolve `candidate_ids` to document IDs (join on `opencg.entity.source_uri`, read-only) and store them. Unit tests for the name round trip and the resolver
 - [x] 3.8 Labelled A4-onward arms: A3 plus the stack's git SHA and configuration hash
-- [x] 3.9 Recorded-response unit tests for both models: mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit; and a test that every Opus 5.5 request the harness builds carries no `fallbacks` parameter or fallback beta and that a `refusal` stop is recorded as missing with no other model called
+- [x] 3.9 Recorded-response unit tests for both model clients (gemma4:31b, and Opus 5.5 outside the plan): mapped tool names, final answers, refusals, unparseable output, parallel calls crossing the limit, the final turn, `submit_answer` outside the limit; and a test that every Opus 5.5 request the harness builds carries no `fallbacks` parameter or fallback beta and that a `refusal` stop is recorded as missing with no other model called
 
 ## 4. Scorers
 
@@ -49,12 +50,13 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 - [x] 5.1 Question-clustered percentile bootstrap for intervals; paired one-sided t-tests with inclusive nulls and the zero-variance rule; exact binomial with Clopper–Pearson for H4; McNemar as description; unit tests on fixed data with known answers (D16 S2–S3)
 - [x] 5.2 Missing-output rule per gated subset and the Manski bound in the stated direction (D16 S7); tests
-- [x] 5.3 H1 and H6 with Holm at m = 6 (withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
-- [x] 5.4 Keep rule on both models, the margin table, the reference row from the ledger, the 30-day and model-ID rule, a re-run replacing the reference row (`REFRESH_REFERENCE=1`); tests, including gain on one model only and a stale reference row (D12, D16 S5)
+- [x] 5.3 H1 and H6 on the plan's model with Holm at m = 3 (H1's two tests and H6's one; withheld tests at p = 1; H6's δ_R read from the run folder's `hypotheses.yaml`); H2, H4 and H5 descriptive; H3 deterministic; tests (D16 S4)
+- [x] 5.4 Keep rule on every plan model, the margin table, the reference row from the ledger, the 30-day and model-ID rule, a re-run replacing only a stale reference row (`REFRESH_REFERENCE=1`, the reason in the ledger); tests, including a plan model that didn't run, a stale reference row and a fresh one that can't be replaced (D12, D16 S5)
 - [x] 5.5 Pre-registration at run start (resolve from `origin/main`) and offline verification from the run folder; refusal of a publishable re-score with a changed leak matcher, personas file or scorer version; tests with a temporary git repository (D11)
 - [x] 5.6 Sanity checks with thresholds and `STRICT=1` (D14)
 - [x] 5.7 `BASELINE=` comparisons filtered to the run's slice, with the comparability check (D15)
 - [x] 5.8 `scorecard.md` and `scorecard.json`; idempotent ledger entries, none when `REPRODUCE=1`; a test that reproducing fixed results is byte-identical
+- [x] 5.9 The pre-registered model set: gemma only by default; `ANTHROPIC_API_KEY` only when an Anthropic model is selected; a run with a model outside the plan unpublishable, confirming nothing, keeping nothing and never the reference row; tests
 
 ## 6. Corpus authoring (Intelliware/juniper-bay-corpus)
 
@@ -64,22 +66,22 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 7. Calibration and the corpus tag
 
-- [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm and both models; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
-- [ ] 7.2 Two-sided calibration audit on both models: 40 right and 40 not-right outcomes per model, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request
+- [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm on gemma4:31b; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
+- [ ] 7.2 Two-sided calibration audit on gemma4:31b: 40 right and 40 not-right outcomes, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request
 - [ ] 7.3 Owner confirms or changes the `mixed` decision (not right by default) from the audit
 - [ ] 7.4 Lock the scorer version
 - [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
 
 ## 8. Statistical review and pre-registration
 
-- [ ] 8.1 **Gate: human statistician review.** A statistician reviews D16 (the tests, the H1 and H6 confirmatory family with Holm m = 6, the margins, the keep rule and the planning values) and sets H6's δ_R and the reader-set sample size, starting from the recommended 25 points. Any changes land in this change's design and spec first. **Nothing that depends on the hypotheses runs before this task is ticked:** not 8.2 or 8.3, and no scored run (any run that includes evaluation questions), baseline (9.2) or margin check (9.3). Calibration runs on the development slice (7.1) are allowed before it.
-- [ ] 8.2 After 8.1: generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, the confirmatory family of H1's four tests and H6's two with Holm m = 6 and the statistician's δ_R, descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
+- [ ] 8.1 **Gate: human statistician review.** A statistician reviews D16 (the tests, the H1 and H6 confirmatory family on gemma4:31b with Holm m = 3, the margins, the one-model keep rule and its gain test's α, and the planning values) and sets H6's δ_R and the reader-set sample size, starting from the recommended 25 points. Any changes land in this change's design and spec first. **Nothing that depends on the hypotheses runs before this task is ticked:** not 8.2 or 8.3, and no scored run (any run that includes evaluation questions), baseline (9.2) or margin check (9.3). Calibration runs on the development slice (7.1) are allowed before it.
+- [ ] 8.2 After 8.1: generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, the confirmatory family of H1's two tests and H6's one on gemma4:31b with Holm m = 3 and the statistician's δ_R, descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
 - [ ] 8.3 Rebase the harness branch onto `main`, so `hypotheses_commit` is an ancestor of every scored run
 
 ## 9. Baseline and publication
 
-- [x] 9.1 Owner approves the baseline budget: up to US$1,500 on Opus (approved 2026-12-02), with 16 conversations in parallel if rate limits allow
-- [ ] 9.2 Full baseline on the pinned `v1.1.0`, `SLICE=all`: A0, A1, A2, A2b and A3, both models, three runs; `RETRY_MISSING=1` once for transient failures if needed
+- [x] 9.1 Owner approves the baseline budget: up to US$1,500 on Opus (approved 2026-12-02), with 16 conversations in parallel if rate limits allow; since 2026-12-07 the baseline runs on gemma4:31b only, estimated at about US$100 at Ollama Cloud's per-token rates, inside that approval
+- [ ] 9.2 Full baseline on the pinned `v1.1.0`, `SLICE=all`: A0, A1, A2, A2b and A3, gemma4:31b, three runs; `RETRY_MISSING=1` once for transient failures if needed
 - [ ] 9.3 Estimate σ̂_d from A3's runs (D16 S6); if above the planning value, recompute the margins and land them on `main` before any A4 run
 - [ ] 9.4 Commit `bench/scorecards/<date>-baseline.md` and `.json` and the ledger entry (the baseline's A3 as the first reference row); attach the raw results archive and its checksum to an openCG release; reproduce it offline on a clean checkout and confirm it matches
 

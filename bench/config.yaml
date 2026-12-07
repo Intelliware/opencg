@@ -14,8 +14,8 @@ call_limit: 6
 # Conversations in flight. 16 is approved for the baseline if rate limits allow.
 concurrency: 8
 
-# Above this estimate a run needs BENCH_CONFIRM=1 (D9). The baseline run sets
-# BENCH_MAX_USD=1500, the owner's approved budget.
+# Above this estimate a run needs BENCH_CONFIRM=1 (D9). The gemma4:31b baseline is
+# estimated at about US$100; the owner's approved budget is up to US$1,500.
 max_usd: 50
 
 # A1 keeps this many tokens free for the conversation (D3).

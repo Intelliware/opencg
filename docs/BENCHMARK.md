@@ -1,6 +1,6 @@
 # Benchmark
 
-This page explains openCG's benchmark: what it measures, how to run it, and how to read its scorecard. Read it if you want to check whether openCG answers better than a frontier model alone or a plain retrieval stack, or if you are deciding whether a change to openCG should stay.
+This page explains openCG's benchmark: what it measures, how to run it, and how to read its scorecard. Read it if you want to check whether openCG answers better than the same model with no documents, with long context or with a plain retrieval stack, or if you are deciding whether a change to openCG should stay.
 
 The benchmark asks every question in the Juniper Bay corpus (a fictional bank's documents, described in [DEMO.md](./DEMO.md#7-load-the-bank-scale-corpus)) to the same answering model in five set-ups, and scores every answer with fixed rules. No language model judges the answers.
 
@@ -20,7 +20,15 @@ A later change to openCG is measured as another openCG row (A4, A5 and so on) ag
 
 The corpus and the small demo packs share one search index, so every arm draws on both, and some questions retrieve a pack document first. Retrieval recall counts corpus documents only.
 
-Two answering models run every arm: Claude Opus 5.5 and gemma4:31b (on Ollama Cloud), so the result also holds for a bank that hosts its own model.
+One answering model runs every arm: gemma4:31b, an open model, on Ollama Cloud. A bank can host the same model itself.
+
+## What it can and can't show
+
+Because every arm uses the same open model, the benchmark can show whether openCG beats closed book, long context and plain RAG on that model, and whether it keeps confidential figures from people who may not see them.
+
+It can't show that openCG with an open model beats a frontier model, such as Claude, used on its own. A later version of the benchmark will add a frontier model as a second answering model, with its own pre-registered tests.
+
+The harness still has a Claude Opus 5.5 client. You can run it with `MODELS=gemma,opus`, but such a run is exploratory: it never confirms a hypothesis, keeps a change or becomes the reference row.
 
 ## How answers are scored
 
@@ -45,7 +53,7 @@ You need:
 1. The demo stack running with sign-in on: `make demo-up`.
 2. The corpus loaded at a pinned version: `make demo-seed CORPUS=juniper-bay@<version>` (12 to 14 minutes; see [DEMO.md](./DEMO.md#7-load-the-bank-scale-corpus)). Load it once per corpus version. Re-seed without `CORPUS` otherwise, because every corpus seed embeds every document again.
 3. Nothing else loaded: the benchmark refuses to run if documents other than the corpus and the showcase packs are in the index.
-4. `ANTHROPIC_API_KEY` and the Ollama Cloud key (`OPENCG__PROVIDERS__CHAT__API_KEY`) in `.env`. The harness never prints or stores them.
+4. The Ollama Cloud key (`OPENCG__PROVIDERS__CHAT__API_KEY`) in `.env`. You need `ANTHROPIC_API_KEY` too only if you select Opus with `MODELS=`. The harness never prints or stores keys.
 5. `split_seed` set in `bench/config.yaml`.
 
 ## Run a small slice
@@ -70,18 +78,20 @@ A slice is a subset of questions you can try cheaply. The development slice (abo
 
 ## Run a full sweep
 
-A full sweep runs every arm on every question, three times, on both models. It is run by hand, never in pull-request CI.
+A full sweep runs every arm on every question, three times, on gemma4:31b. It is run by hand, never in pull-request CI.
 
-| | Opus 5.5 | gemma4:31b |
-|---|---|---|
-| Conversations | about 15,000 | about 15,000 |
-| Time at 8 in parallel | 12 to 13 hours | not yet measured |
-| Cost | US$1,100 to 1,650 | Ollama Cloud's per-token rates |
+| | gemma4:31b |
+|---|---|
+| Conversations | about 15,000 |
+| Time at 8 in parallel | about 12 to 13 hours (a planning figure, not yet measured) |
+| Cost | about US$100 at Ollama Cloud's published per-token rates |
+
+Most of the cost is the long-context arm, which sends up to a division's documents with every question. Ollama Cloud also sells subscriptions, so what you pay depends on your plan.
 
 1. Set the cost limit and confirm, because the estimate is over the default limit of US$50:
 
    ```bash
-   BENCH_MAX_USD=1500 BENCH_CONFIRM=1 make bench
+   BENCH_MAX_USD=150 BENCH_CONFIRM=1 make bench
    ```
 
 2. If it stops part-way, resume it. Only conversations without a result run again:
@@ -111,7 +121,7 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
 
 ## Decide whether a change stays
 
-1. Run the new openCG row on the evaluation set, on both models:
+1. Run the new openCG row on the evaluation set:
 
    ```bash
    make bench ARMS=A4-<name> SLICE=eval
@@ -123,11 +133,11 @@ After the tables come the hypotheses (met, and whether confirmed), paired compar
    make bench-report RUN=<new-run-id> BASELINE=<reference-run-id> KEEP=A4-<name>
    ```
 
-A change is kept only when, on both models, it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs or one model never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
+A change is kept only when it gains significantly on its target, adds no leaks, and doesn't lose more than a small, pre-set margin on any other gated measure. The target is entitled accuracy unless you name another with `KEEP_TARGET=` (`reader_withheld`, `unanswerable_abstention` or `entitled_calculation_accuracy`). Both runs must be complete and publishable: a run with `LIMIT`, fewer kinds, fewer than three runs, or a model other than gemma4:31b never decides anything. If a measure has more than 5% of its conversations missing and nothing else has failed, the ledger records no decision rather than "not kept".
 
 The report refuses if the reference row is over 30 days old or the models have changed since. Only then can you replace it with a re-run. To re-run the reference row:
 
-1. Run the reference row's arm again on the evaluation set, on both models. For the first reference row, that arm is `A3`:
+1. Run the reference row's arm again on the evaluation set. For the first reference row, that arm is `A3`:
 
    ```bash
    make bench ARMS=A3 SLICE=eval

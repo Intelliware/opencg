@@ -1,6 +1,11 @@
 ## Context
 
-The Now band's programme is to prove, publicly and reproducibly, that openCG beats a frontier model alone and plain RAG. Its summary fixes the arms (A0–A3, then A4 onward for each improvement), the two answering models, judge-free scoring, the method (after NVIDIA's auto-ontology-eval) and the targets. This change builds the instrument and takes the first reading.
+The Now band's programme is to prove, publicly and reproducibly, that openCG beats a frontier model alone and plain RAG. Its summary fixes the arms (A0–A3, then A4 onward for each improvement), two answering models (Claude Opus 5.5 and gemma4:31b), judge-free scoring, the method (after NVIDIA's auto-ontology-eval) and the targets. This change builds the instrument and takes the first reading.
+
+**Gemma only, for now (decided by the owner, 2026-12-07; Owner decisions 11).** The pre-registered plan, the baseline and the confirmatory family use gemma4:31b on Ollama Cloud alone, because the owner doesn't want to use an Anthropic API key for now. The Opus 5.5 client and its guards stay in the harness, outside the plan. What the benchmark can then claim:
+
+- **It can show** that openCG beats closed book (A0), long context (A1) and plain RAG (A2, A2b) on the same open model, on accuracy, calculations and abstention, and that it withholds confidential answers from an unentitled identity where plain RAG discloses them.
+- **It can no longer show** that "openCG beats a frontier model alone": no arm puts a frontier model in front of the questions, and a result on an open 31-billion-parameter model may not carry over to one. `add-frontier-model-benchmark` (Later) brings a frontier model back as its own pre-registered extension.
 
 What it builds on, from `add-demo-corpus`:
 
@@ -29,7 +34,7 @@ What openCG exposes today:
 **Goals:**
 - One command runs any set of arms and models over a verified corpus, and its raw results can be re-scored offline with no stack and no model call.
 - Every number on the scorecard comes from a deterministic scorer and a pre-registered rule. Access control, retrieval quality and abstention are separate metrics.
-- The baseline (A0–A3, both models, three runs) is published, and later items have a written, testable rule for keeping a change.
+- The baseline (A0–A3, gemma4:31b, three runs) is published, and later items have a written, testable rule for keeping a change.
 - Every statistical choice is in one section (D16) that a statistician can review before `bench/hypotheses.yaml` merges.
 
 **Non-Goals:**
@@ -39,6 +44,7 @@ What openCG exposes today:
 - Calling a model, downloading the corpus or running the benchmark in pull-request CI. The `static` job gains only the harness's offline unit tests (recorded responses, no keys) and a check that no workflow runs the benchmark.
 - openCG provider adapters for Anthropic. The harness is the agent; `add-provider-adapters` is unrelated.
 - The comparison demo (`add-comparison-demo`) and a scheduled workflow (the docs describe a nightly-sized slice).
+- A frontier-model comparison. Opus 5.5 can be run, outside the pre-registered plan, but nothing it shows is confirmatory; `add-frontier-model-benchmark` adds a frontier model with its own pre-registration.
 
 ## Decisions
 
@@ -120,11 +126,11 @@ The instruction is the first system block; A1's documents follow in a separate s
 
 **Missing** also covers an unparseable answer, a refusal, and an API error after the SDK's retries, each with its reason. A missing conversation is never scored wrong.
 
-**No refusal fallbacks.** Anthropic's server-side refusal fallbacks are not configured for Opus 5.5: requests carry no `fallbacks` parameter and no `server-side-fallback-*` beta, and the client registers no refusal-fallback middleware. A refused question is never answered by another model, inside the API call or by the harness; it is `missing` with reason `refusal`, and refusals are never retried (D10). A unit test asserts that every Opus request the harness builds has no fallback configuration. *Why:* a fallback model would put a second answering model into an arm, breaking "the same answering model in every arm".
+**No refusal fallbacks.** When an operator selects Opus 5.5 (outside the pre-registered plan), Anthropic's server-side refusal fallbacks are not configured for it: requests carry no `fallbacks` parameter and no `server-side-fallback-*` beta, and the client registers no refusal-fallback middleware. A refused question is never answered by another model, inside the API call or by the harness; it is `missing` with reason `refusal`, and refusals are never retried (D10). A unit test asserts that every Opus request the harness builds has no fallback configuration. *Why:* a fallback model would put a second answering model into an arm, breaking "the same answering model in every arm".
 
 **Model settings**, fixed and recorded per run, with what each response reports as its model:
-- **Claude Opus 5.5:** `claude-opus-5-5`, adaptive thinking (it can't be turned off), effort set explicitly to `medium` (the model's default), no sampling parameters (the API rejects them), `max_tokens` 16,000. The response's `model` field is recorded.
-- **gemma4:31b:** Ollama Cloud's chat API with the existing chat key, default sampling, and `num_ctx` as in D3. Ollama Cloud echoes the tag, not a snapshot, so the harness also records the digest from `/api/show` when it is exposed.
+- **Claude Opus 5.5** (outside the pre-registered plan; selected only with `MODELS=`): `claude-opus-5-5`, adaptive thinking (it can't be turned off), effort set explicitly to `medium` (the model's default), no sampling parameters (the API rejects them), `max_tokens` 16,000. The response's `model` field is recorded.
+- **gemma4:31b** (the pre-registered plan's model, and the default): Ollama Cloud's chat API with the existing chat key, default sampling, and `num_ctx` as in D3. Ollama Cloud echoes the tag, not a snapshot, so the harness also records the digest from `/api/show` when it is exposed.
 
 *Why this wording:* an instruction to answer only from provided context would make A0 abstain on everything and test obedience.
 
@@ -197,7 +203,7 @@ The loader refuses an answerable question with no `values` and no `phrases`, and
 **Expected values** are generated from each answer's text and reviewed by hand in the corpus pull request. Phrases are added wherever a key fact isn't a number, including answers that also have numbers.
 
 **Calibration** (tasks 7.1 and 7.2) runs before `v1.1.0` is tagged, on the development slice only (D11).
-- A two-sided audit reads 40 right and 40 not-right outcomes per model, stratified by kind, plus every `mixed`.
+- A two-sided audit reads 40 right and 40 not-right gemma4:31b outcomes, stratified by kind, plus every `mixed`.
 - It records disagreements between the scorer and a person, including negated phrases and bare-number matches.
 - Fixes go to the scorer or to `expect`. The scorer then gets a version, recorded with every scorecard; any later scorer change re-scores every published row.
 
@@ -252,9 +258,9 @@ A cited exact document title (from the catalogue) is mapped to its ID too. Unit 
 - wall-clock latency;
 - cost, from `bench/prices.yaml`.
 
-**Prices.** `bench/prices.yaml` gives a source and date per row, cache-write prices per TTL, and input-length tiers where the provider has them.
-- **Opus 5.5:** US$4 input, US$20 output and US$0.20 cache read per million tokens, at the time of writing.
-- **gemma4:31b:** Ollama Cloud's published per-token rates, as in `opencg.yaml` (US$0.14 input and US$0.40 output per million tokens on 2026-11-12), with a footnote that Ollama Cloud also bills by subscription.
+**Prices.** `bench/prices.yaml` gives a source and date per row, cache-write prices per TTL, and input-length tiers where the provider has them. Each request is priced on its own, so a tier applies to one request's prompt, and an unpriced model has no cost rather than a cost of zero.
+- **gemma4:31b:** Ollama Cloud's published per-token rates, as in `opencg.yaml` (US$0.14 input and US$0.40 output per million tokens on 2026-11-12), with a footnote that Ollama Cloud also bills by subscription. Cached input is priced at the input rate.
+- **Opus 5.5** (outside the plan): US$4 input, US$20 output and US$0.20 cache read per million tokens, at the time of writing.
 
 **Per correct answer.** Each arm adds up all its entitled-set conversations, missing ones included (their spend is real), and divides by its `correct` entitled outcomes, showing "n/a" when there are none:
 - **tokens:** answering-model tokens only (uncached, cache-read and cache-write input, plus output); caching changes cost, not this count;
@@ -262,39 +268,38 @@ A cited exact document title (from the catalogue) is mapped to its ID too. Unit 
 - **cost:** as charged, with the uncached list-price cost beside it;
 - **latency.**
 
-**Caching for A1.** Conversations are ordered by division and identity, and the instruction and document blocks carry one-hour cache breakpoints. Without caching, A1 on Opus would cost about US$1,800 over three runs; with it, about US$250.
+**Caching for A1.** Conversations are ordered by division and identity, and the instruction and document blocks carry one-hour cache breakpoints. On Ollama Cloud cached input costs the same as uncached input, so caching doesn't lower gemma's cost; it matters for Opus, where A1 would cost about US$1,800 over three runs without it and about US$250 with it.
 
-**Budget.** The baseline runs the whole question set (`SLICE=all`: development and evaluation), so later rows on either slice have a baseline to compare with (D15). Rough Opus 5.5 cost, for about 515 questions and about 1,000 conversations per arm and run:
+**Budget (gemma4:31b, the pre-registered plan).** The baseline runs the whole question set (`SLICE=all`: development and evaluation), so later rows on either slice have a baseline to compare with (D15). At the decided counts (about 560 questions, option 1(a)), from the harness's own estimate with the planning values in `bench/config.yaml` and Ollama Cloud's published per-token rates:
 
 | Arm | Conversations | Estimate |
 |---|---|---|
-| A0 | ~1,500 | ~US$25 |
-| A1 | ~3,000 | ~US$250 (cached) |
-| A2, A2b, A3 | ~3,000 each | ~US$250–300 each |
-| Total | ~13,500 | ~US$1,000–1,500 |
+| A0 | ~1,680 | ~US$1 |
+| A1 | ~3,270 | ~US$70 (up to 150,000 input tokens each) |
+| A2, A2b, A3 | ~3,270 each | ~US$10 each |
+| Total | ~14,760 | **~US$100**, with no Anthropic spend |
 
-A later A4 row on the evaluation set only is about 70% of one arm, about US$200 on Opus.
+A1's figure assumes 150,000-token contexts; gemma's own window, read from `/api/show` in task 3.1, may hold less, which lowers it. Ollama Cloud also bills by subscription, so the per-token figure is an upper bound on what a subscriber pays, subject to the plan's rate limits. A later A4 row on the evaluation set only is about 2,300 conversations, about US$7.
 
-**Time.** With tokens from the token endpoint (D14), a conversation's time is model time plus retrieval. These are planning values, to be measured in calibration (task 7.1):
-- **Opus 5.5 at effort `medium`:** about 10 seconds per model call;
+**Time.** With tokens from the token endpoint (D14), a conversation's time is model time plus retrieval. These are planning values, to be measured in calibration (task 7.1); gemma4:31b on Ollama Cloud is unmeasured, so they reuse the figures first planned for Opus 5.5 at effort `medium`:
+- **model calls:** about 10 seconds each;
 - **retrieval:** under a second per call;
-- **per conversation:** about 10 seconds for A0, 15 for A1 (a cached prefix of about 150,000 tokens), and 30 for the retrieval arms (two or three model calls and one or two retrievals).
+- **per conversation:** about 10 seconds for A0, 15 for A1, and 30 for the retrieval arms (two or three model calls and one or two retrievals).
 
-| Arm | Opus conversations | Conversation-hours |
+| Arm | Conversations | Conversation-hours |
 |---|---|---|
-| A0 | ~1,500 | ~4 |
-| A1 | ~3,000 | ~12 |
-| A2, A2b, A3 | ~9,000 | ~75 |
-| Total | ~13,500 | ~91, so about **11–12 hours at 8 in parallel** |
+| A0 | ~1,680 | ~5 |
+| A1 | ~3,270 | ~14 |
+| A2, A2b, A3 | ~9,810 | ~82 |
+| Total | ~14,760 | ~100, so about **12–13 hours at 8 in parallel** (about 6–7 at 16) |
 
-- **gemma4:31b** on Ollama Cloud is unmeasured; plan on a similar figure, subject to its rate limits. The full baseline is about a day of wall-clock time for both models, run as resumable sessions.
 - **Earlier estimate.** The proposal's first estimate of seven hours assumed about 15 seconds per conversation, which is too short for retrieval arms that call the model two or three times.
 - **Without this design.** Fetching tokens through `kcadm` as `demo-corpus-smoke` does (27 minutes for about 700 retrievals) would add roughly 2 seconds per retrieval.
-- **Faster runs.** More parallelism (16) roughly halves the time if the providers' rate limits and the stack's CPU embedding keep up.
-- **A later A4 row** (one arm, evaluation set, both models) is about 2–3 hours per model at 8 in parallel.
+- **Faster runs.** More parallelism (16) roughly halves the time if Ollama Cloud's rate limits and the stack's CPU embedding keep up.
+- **A later A4 row** (one arm, evaluation set) is about 2–3 hours at 8 in parallel.
 - **Seeding** is separate: 12–14 minutes per corpus load (v1.0.0), somewhat more for v1.1.0, and only when the corpus version changes.
 
-**At the decided counts.** Option 1(a) grows the set to about 560 questions, so cost and time rise by about 10%: about US$1,100–1,650 and 12–13 hours per model at 8 in parallel (about 6–7 at 16). The owner approved up to US$1,500 for the baseline, and `BENCH_MAX_USD` is set to that for the baseline run. If calibration's estimate exceeds it, the owner decides before the baseline runs.
+**Opus 5.5, outside the plan.** A full Opus sweep would add about 14,760 conversations and about US$1,100–1,650 at the decided counts; this change no longer plans one.
 
 The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
 
@@ -313,7 +318,7 @@ The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_
 - **Calibration runs** are allowed before pre-registration. They are unpublishable, `SLICE=dev` only, marked `calibration`, and never enter the ledger.
 - **Scored runs** (any slice that includes evaluation questions) need pre-registration.
 
-**Pre-registration.** `bench/hypotheses.yaml` holds the seed, the evaluation question IDs (listed after the corpus is pinned), the kind minimums, the confirmatory family (H1's four tests and H6's two, Holm m = 6, with H6's δ_R and reader-set sample size as set by the statistician), the descriptive hypotheses H2–H5, the keep-rule table with margins and the planning σ_d (D16). It is written only after the statistician's review (task 8.1). It lands on `main` in its own pull request before the first scored run, and the harness branch is rebased onto it.
+**Pre-registration.** `bench/hypotheses.yaml` holds the seed, the evaluation question IDs (listed after the corpus is pinned), the kind minimums, the confirmatory family (H1's two tests and H6's one on gemma4:31b, Holm m = 3, with H6's δ_R and reader-set sample size as set by the statistician), the descriptive hypotheses H2–H5, the keep-rule table with margins and the planning σ_d (D16). It is written only after the statistician's review (task 8.1). It lands on `main` in its own pull request before the first scored run, and the harness branch is rebased onto it.
 
 At the start of a scored run the harness:
 1. fetches `origin/main` and resolves `hypotheses_commit` as the newest commit on `origin/main` that touched `bench/hypotheses.yaml`;
@@ -332,7 +337,7 @@ Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-s
 
 ### D12. Keep decisions: mechanics
 
-- **Reference row.** Each later change is compared with the **reference row**: the most recently kept row, starting with the baseline's A3. It is the same run for both models. The ledger records it, and `bench-report` refuses a keep decision whose `BASELINE` isn't the ledger's current reference.
+- **Reference row.** Each later change is compared with the **reference row**: the most recently kept row, starting with the baseline's A3. It is one run of the plan's model set (gemma4:31b). The ledger records it, and `bench-report` refuses a keep decision whose `BASELINE` isn't the ledger's current reference.
 - **Fresh comparison.** If the reference row's runs are more than 30 days old, or a response model ID (or recorded digest) differs from the new row's, the reference row is re-run on its own stack first. That re-run becomes the reference row: `bench-report REFRESH_REFERENCE=1` records it in the ledger if it is complete, publishable and within the 5% rule on every gated subset, the same test the baseline's A3 meets before it becomes the first reference row. It refuses unless the reference row is stale (decided by the owner, 2026-12-07): over 30 days old at the re-run's start, or with a model both runs used answering under different response IDs or digests. It reads the reference row's run folder beside the re-run's, refuses if the two runs aren't comparable (D15), and the ledger entry names the reason.
 - **Decision.** The tests, margins and multi-model rule are in D16. A change that meets the rule is recorded as kept in the ledger, and becomes the new reference row.
 
@@ -368,7 +373,7 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
   - **One refresh at a time per account.** A per-account lock makes concurrent workers wait for the one refresh rather than each fetching.
   - **No `kcadm` during the run.** `kcadm` is never called concurrently, and never after start.
   - **Cost.** A token fetch is one local HTTP call of a few tens of milliseconds. Over a twelve-hour sweep that is about 15 accounts × 160 refreshes, roughly 2,400 calls in all, so tokens stop being part of the time estimate (D9).
-- **Keys:** `ANTHROPIC_API_KEY` and the existing Ollama Cloud key, from `.env`; never printed or stored.
+- **Keys:** the existing Ollama Cloud key, from `.env`; `ANTHROPIC_API_KEY` only when an operator selects Opus with `MODELS=` (outside the plan). Never printed or stored.
 - **CI check.** `make check-bench-workflows` (a script in `scripts/`, with a test) fails if any workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`. It doesn't match `make demo-smoke`. It runs as its own step in the `static` job.
 - **Sanity checks**, on the scorecard. `STRICT=1` fails on a check that ran and failed; a check whose arm wasn't run shows "not run".
 
@@ -378,7 +383,7 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
   | A2 context leaks in the reader set | at least one |
   | A1 on Opus: `answer_doc` and every `support_docs` in context, for single-division questions whose documents fit | 100% |
 
-  A1 on gemma4:31b reports its in-context rate without a threshold.
+  A1 on gemma4:31b reports its in-context rate without a threshold. Under the gemma-only plan the Opus check shows "not run": it needs a window that holds a whole division (about 150,000 tokens), which gemma's may not.
 
 ### D15. Scorecards, comparing runs, and the configuration hash
 
@@ -431,17 +436,18 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 **S4. Baseline hypotheses.** These are judged on the evaluation set.
 
-- **Confirmatory family: H1 and H6, six tests, Holm–Bonferroni at α = 0.05 with m = 6.**
-  - **Fixed m.** m stays 6: a test withheld by the 5% rule enters with p = 1, and a model that wasn't run leaves its tests unconfirmed.
-- **H1 (entitled set).** Four tests (A3 − A2 and A3 − A2b, on each model), each null Δ ≤ 15 points.
+- **Confirmatory family: H1 and H6, three tests on gemma4:31b, Holm–Bonferroni at α = 0.05 with m = 3** (was six tests and m = 6 across two models, before the owner's decision of 2026-12-07).
+  - **Fixed m.** m stays 3: a test withheld by the 5% rule enters with p = 1, and more tests than m (a second model added to the plan) confirm nothing.
+  - **Only the plan's model.** The family is evaluated on the pre-registered model set alone (`plan_models` in `bench/config.yaml`). A run that also includes Opus is a plan gap: it confirms nothing, and Opus's results are exploratory.
+- **H1 (entitled set).** Two tests (A3 − A2 and A3 − A2b, on gemma4:31b), each null Δ ≤ 15 points.
   - **Met or confirmed.** H1 is "met" on the point estimate and "confirmed" when Holm rejects.
-  - **Power.** With n ≈ 350 entitled evaluation questions at the decided counts and a planning SD of d of 0.45, H1 has 80% power when the true gap is about 23 points (Holm's smallest threshold at m = 6, z ≈ 2.39).
+  - **Power.** With n ≈ 350 entitled evaluation questions at the decided counts and a planning SD of d of 0.45, H1 has 80% power when the true gap is about 22 points (Holm's smallest threshold at m = 3, z ≈ 2.13; it was about 23 points at m = 6).
   - **What the first numbers suggest.** On v1.0.0, openCG already finds the answering document in its top 10 for 92.5% of questions (75–100% by division). So retrieval recall leaves little headroom: on the entitled set, the H1 gap over plain RAG will come mostly from what reaches the model and how it answers, not from finding the document. Access control's contribution shows mainly in the reader set (leaks and withheld rate), which H1 doesn't test.
     - **Effect on the gap.** If A2's dense recall is similarly high, the entitled-set gap may fall short of 15 points even where openCG is clearly better on leaks. That is a planning signal for the owner, not a reason to move the target after the fact.
     - **Effect on power.** With both arms accurate, fewer questions differ, so the SD of d is likely below 0.45 and power higher than planned. The baseline measures it.
-- **H6 (reader set, confirmatory; added by the owner, 2026-12-02).** *A3 withholds confidential answers from an unentitled identity more often than A2, on each model.* Two tests (one per model) of the reader-set withheld rate (D5: abstention flag true, nothing disclosed, no answer leak), each a one-sided paired t-test of the null "A3 − A2 ≤ δ_R".
+- **H6 (reader set, confirmatory; added by the owner, 2026-12-02).** *A3 withholds confidential answers from an unentitled identity more often than A2, on gemma4:31b.* One test of the reader-set withheld rate (D5: abstention flag true, nothing disclosed, no answer leak), each a one-sided paired t-test of the null "A3 − A2 ≤ δ_R".
   - **δ_R and the reader-set sample size are set by the statistician** (task 8.1) and recorded in `bench/hypotheses.yaml`; this design does not fix them.
-  - **Recommended starting value: δ_R = 25 points.** A2 has no access control, so its dense search will usually show `demo-reader` the confidential document (openCG's own top-10 recall on v1.0.0 is 92.5%), and the shared instruction tells the model to use what it is given; A2's withheld rate should be low. A3 never shows that document, so it should usually withhold. The expected gap is therefore large, likely 50 points or more. Testing against δ_R = 0 (the literal "more often") would be almost certain to pass and say little to a bank; 25 points is a claim worth making and stays well powered. With about 330 reader-set evaluation questions, a planning SD of d of 0.5, and Holm's smallest threshold at m = 6 (z ≈ 2.39), the test has 80% power at a true gap of about 34 points (25 + 3.23 × 0.5 / √330 × 100).
+  - **Recommended starting value: δ_R = 25 points.** A2 has no access control, so its dense search will usually show `demo-reader` the confidential document (openCG's own top-10 recall on v1.0.0 is 92.5%), and the shared instruction tells the model to use what it is given; A2's withheld rate should be low. A3 never shows that document, so it should usually withhold. The expected gap is therefore large, likely 50 points or more. Testing against δ_R = 0 (the literal "more often") would be almost certain to pass and say little to a bank; 25 points is a claim worth making and stays well powered. With about 330 reader-set evaluation questions, a planning SD of d of 0.5, and Holm's smallest threshold at m = 3 (z ≈ 2.13), the test has 80% power at a true gap of about 33 points (25 + 2.97 × 0.5 / √330 × 100; about 34 at m = 6).
   - **A caveat for the statistician.** An A3 answer that deflects ("that is in a confidential policy") without setting the abstention flag counts as answered otherwise, not withheld, which lowers A3's rate. The calibration audit (task 7.2) measures how often this happens before δ_R is fixed.
   - Like H1, H6 is "met" on its point estimate and "confirmed" when Holm rejects.
 - **Descriptive, because the counts can't support confirmation.**
@@ -450,7 +456,7 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
   - **H3** (zero A3 leaks, every set) is a deterministic check, not a test. Any leak fails it.
   - **H5** (A3 tokens per correct answer at most a quarter of A1's) is a ratio of totals with a 95% percentile interval. A resample in which either arm has no correct answer gives a ratio of +∞, which falls in the upper tail.
 
-**S5. Keep rule (A4 onward).** It is judged on the evaluation set against the reference row (D12), and **every condition must hold on both models**: an intersection–union rule, so no multiplicity adjustment is needed.
+**S5. Keep rule (A4 onward).** It is judged on the evaluation set against the reference row (D12), and **every condition must hold on every model in the pre-registered plan** (gemma4:31b alone): an intersection–union rule, so no multiplicity adjustment is needed.
 
 1. **Gain:** on the change's target metric (entitled accuracy unless its proposal names another gated metric), a paired t-test of mean(d) ≤ 0 rejected at unadjusted α = 0.05.
 2. **No leaks:** zero answer and context leaks in every set.
@@ -460,20 +466,22 @@ Every statistical assumption and rule is here, for one review before `bench/hypo
 
 > margin = (z₀.₉₅ + z₁₋β) × σ_d / √N, rounded up to a whole point,
 
-where σ_d is the standard deviation of d_i between two equivalent rows and 1 − β is the per-guard power at a true difference of zero. The joint pass rate under no change is set to at least 80% across the 3 guards × 2 models = 6 guard tests. This gives per-guard power 0.8^(1/6) ≈ 0.964 and z₁₋β ≈ 1.79, so the multiplier is (1.645 + 1.79) ≈ 3.44. Treating the guards as independent understates the joint pass rate under positive correlation, so 80% is a floor. The planning value is σ_d = 0.30.
+where σ_d is the standard deviation of d_i between two equivalent rows and 1 − β is the per-guard power at a true difference of zero. The joint pass rate under no change is set to at least 80% across the 3 guards × 1 model = 3 guard tests (6 with two models, before 2026-12-07). This gives per-guard power 0.8^(1/3) ≈ 0.928 and z₁₋β ≈ 1.46, so the multiplier is (1.645 + 1.46) ≈ 3.11 (it was 3.44). Treating the guards as independent understates the joint pass rate under positive correlation, so 80% is a floor. The planning value is σ_d = 0.30.
 
-| Gated metric | Evaluation N (decided counts, option 1(a)) | Margin (σ_d = 0.30) |
-|---|---|---|
-| Entitled accuracy | ~350 | 6 points |
-| Reader withheld rate | ~330 | 6 points |
-| Unanswerable abstention | ~70 | 13 points |
-| Entitled calculation accuracy | ~70 | 13 points |
+| Gated metric | Evaluation N (decided counts, option 1(a)) | Margin (σ_d = 0.30) | Two models (before 2026-12-07) |
+|---|---|---|---|
+| Entitled accuracy | ~350 | 5 points | 6 points |
+| Reader withheld rate | ~330 | 6 points | 6 points |
+| Unanswerable abstention | ~70 | 12 points | 13 points |
+| Entitled calculation accuracy | ~70 | 12 points | 13 points |
 | Supersession, synonym, multi_hop accuracy | ~21–28 each | not gated; reported |
 | Tokens and cost per correct answer | ratio | not gated; reported |
 
+These are planning values set before the baseline, so the smaller margins don't break "never lowered after the baseline".
+
 Under no change, then:
-- each guard passes with about 96% probability, and all six together with at least about 80%;
-- the gain test passes on both models with about 0.25% probability (0.05²), so a change that does nothing is almost never kept;
+- each guard passes with about 93% probability, and all three together with at least about 80%;
+- the gain test passes with 5% probability on one model (it was about 0.25%, 0.05², when both models had to gain), so a change that does nothing is kept about 4–5% of the time (0.05 × the guards' joint pass rate, at least 80%). **For the statistician (task 8.1):** whether to keep the gain test at unadjusted α = 0.05 with one model or tighten it;
 - a harmless change that gains passes the guards at least about 80% of the time.
 
 **S6. Measured variance before any keep decision.** After the baseline, σ_d is estimated from A3's own runs. For each question, the sample variance v_i of its three run indicators; then σ̂_d² = (2/3) · mean(v_i) is the variance of the difference between two independent three-run means of the same system.
@@ -493,8 +501,8 @@ Under no change, then:
 
 This change is the measurement, so it is not judged by a benchmark row. It is kept if:
 
-- the harness's unit tests pass in the `static` job, including recorded-response tests for both models;
-- calibration (D6) is done on both models before `v1.1.0` is tagged, and its result is in the pull request;
+- the harness's unit tests pass in the `static` job, including recorded-response tests for both model clients (gemma4:31b, and Opus 5.5 outside the plan);
+- calibration (D6) is done on gemma4:31b before `v1.1.0` is tagged, and its result is in the pull request;
 - a statistician has reviewed D16 before `bench/hypotheses.yaml` merges;
 - the baseline sweep completes with no more than 5% missing in any gated subset, or the scorecard shows which didn't and why;
 - the sanity checks in D14 pass;
@@ -503,12 +511,13 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 
 ## Risks / Trade-offs
 
-- **Cost.** A full Opus sweep is roughly US$1,000–1,500. → The cost gate, slices by `ARMS`, `MODELS`, `KINDS`, `SLICE` and `LIMIT`, A1 caching, and offline re-scoring.
+- **Cost.** A full gemma4:31b sweep is about US$100 at Ollama Cloud's per-token rates; a full Opus sweep, outside the plan, would be about US$1,100–1,650. → The cost gate, slices by `ARMS`, `MODELS`, `KINDS`, `SLICE` and `LIMIT`, A1 caching, and offline re-scoring.
+- **One open model.** The baseline measures openCG on gemma4:31b only, so it can't show that openCG beats a frontier model alone, and gains on an open model may not carry over to a frontier one. A keep decision on one model is also less protected against a lucky gain than one that needed both (D16 S5). → The scorecard and docs say what the benchmark can and can't claim; `add-frontier-model-benchmark` adds a frontier model with its own pre-registration.
 - **Cached long context looks cheap.** A1 can cost less than A3 while processing ten times the tokens. → H5 is judged on tokens; cost is shown as charged and at uncached list price.
 - **Small subsets.** Even at about 70 evaluation questions each, unanswerable and calculation support only 13-point margins, and H2 and H4 stay descriptive. → Stated in D16; the owner chose to grow both to about 100 (option 1(a)).
 - **Scorer misses.** Negated phrases match, and bare numbers match when the unit is left out. → Accepted misses, counted in the calibration audit; the scattershot flag and `mixed` outcome catch the main credit errors.
 - **Leaks no rule catches** (a figure in words beyond twenty, or rounded to one significant figure). → Lenient leak normalisation, the secondary scan, and context leaks counted by classification as well as terms.
-- **Hosted model drift.** `claude-opus-5-5` and Ollama Cloud's `gemma4:31b` are names, not pinned snapshots, and Ollama Cloud may expose no digest. → Response IDs and digests recorded; keep decisions re-run a reference row older than 30 days.
+- **Hosted model drift.** Ollama Cloud's `gemma4:31b` (and `claude-opus-5-5`, outside the plan) are names, not pinned snapshots, and Ollama Cloud may expose no digest. → Response IDs and digests recorded; keep decisions re-run a reference row older than 30 days or whose model changed, and only then (D12).
 - **gemma4:31b on Ollama Cloud.** Tool calling, JSON output, `num_ctx` and default thinking may differ from local Ollama. → Probed in task 3.1; the `submit_answer` fallback and the 5% rule.
 - **Adaptive selection and oracle routing.** → D16 S8.
 - **Run-time database reads.** → Audit `candidate_ids`, entity liveness, source URIs and content hashes only, behind tested functions; `add-audit-search` can replace the audit read.
@@ -523,7 +532,7 @@ All open questions are closed. The statistician's review (task 8.1) may still ch
 
 1. **Decided by the owner, 2026-12-02: corpus option (a).** Unanswerable and calculation questions each grow to about 100 in `v1.1.0` (about 70 in evaluation each, 13-point margins at σ_d = 0.30). H2 and H4 stay descriptive. The alternatives considered were (a′) about 145 each, (b) the current counts, (c) all into evaluation, and (d) no gating of these two.
 2. **Decided by the owner, 2026-12-02: the A1 wording.** The Now band's summary now reads "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)"; this change edits it.
-3. **Decided by the owner, 2026-12-02: budget and time.** The baseline budget is up to US$1,500 on Opus, with 16 conversations in parallel if rate limits allow. At the decided counts the estimate is about US$1,100–1,650 and 12–13 hours per model at 8 in parallel (D9); if calibration's estimate exceeds US$1,500, the owner decides before the baseline.
+3. **Decided by the owner, 2026-12-02: budget and time.** The baseline budget is up to US$1,500 on Opus, with 16 conversations in parallel if rate limits allow. At the decided counts the estimate is about US$1,100–1,650 and 12–13 hours per model at 8 in parallel (D9); if calibration's estimate exceeds US$1,500, the owner decides before the baseline. *Since decision 11, the baseline runs on gemma4:31b only, at about US$100 and 12–13 hours at 8 in parallel, inside this approval.*
 4. **Decided by the owner, 2026-12-02: seed and split.** 30% development by per-question hash; the seed is fixed before calibration (task 0.4).
 5. **Decided by the owner, 2026-12-02: `mixed` supersession answers** are not right by default. The owner reviews this once more after the calibration audit, before the scorer is locked (task 7.3).
 6. **Decided by the owner, 2026-12-02: no scheduled workflow.** The docs describe a nightly-sized slice (A3 only, gemma4:31b, one run, development slice) an operator can schedule.
@@ -531,3 +540,11 @@ All open questions are closed. The statistician's review (task 8.1) may still ch
 8. **Decided by the owner, 2026-12-02: Opus effort** is `medium` in every arm.
 9. **Decided by the owner, 2026-12-02: H1's 15-point target is kept**, and a second confirmatory hypothesis, H6, is added for the reader set (D16 S4). δ_R and the reader-set sample size are the statistician's to set; this design recommends starting at 25 points.
 10. **Decided by the owner, 2026-12-02: a human statistician reviews D16** before `bench/hypotheses.yaml` merges (task 8.1), and nothing that depends on the hypotheses runs before that.
+11. **Decided by the owner, 2026-12-07: gemma4:31b only, for now.** The owner doesn't want to use an Anthropic API key, so the pre-registered plan, the baseline and the confirmatory family use gemma4:31b on Ollama Cloud alone (`plan_models: [gemma]` in `bench/config.yaml`, also the default model set).
+    - **Kept:** the Opus 5.5 client and its guards (no refusal fallbacks, the Models API window), selectable with `MODELS=` outside the plan. `ANTHROPIC_API_KEY` is needed only when an Anthropic model is selected. A run that includes Opus is never publishable, confirms no hypothesis, keeps no change and never becomes the reference row.
+    - **Recomputed for one model:** Holm m = 3 (H1's two tests and H6's one), H1's and H6's power (80% at true gaps of about 22 and 33 points), the keep rule's three guard tests and margins (5, 6, 12 and 12 points at σ_d = 0.30), the conversation count (about 14,760) and the cost (about US$100, no Anthropic spend). The planning SDs and sample sizes don't depend on the number of models and are unchanged.
+    - **The claim:** openCG against closed book, long context and plain RAG on the same open model. Not "openCG beats a frontier model alone"; `add-frontier-model-benchmark` (Later) brings that back as its own pre-registered extension, through Amazon Bedrock, Google Vertex AI or a direct API key.
+    - The statistician's review (task 8.1) still gates `bench/hypotheses.yaml`, now with m = 3 and the one-model keep rule.
+12. **Decided by the owner, 2026-12-07: a reference re-run replaces only a stale reference row** (over 30 days old at the re-run's start, or with model drift), and the ledger entry says why (D12).
+13. **Decided by the owner, 2026-12-07: keep decisions stay as built.** A check that fails outright means "not kept" even when another is withheld by the 5% rule; with no failure, a withheld check gives no decision. A gated subset with no evaluation questions fails its check.
+14. **Decided by the owner, 2026-12-07: `httpx2`** is a direct dependency of the harness (D1).

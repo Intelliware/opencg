@@ -127,9 +127,28 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 - **WHEN** the model's final answer does not match the schema
 - **THEN** the conversation is recorded as missing, not as wrong
 
+### Requirement: Pre-registered model set
+
+The pre-registered plan SHALL use gemma4:31b on Ollama Cloud as its only answering model, and a run with no models named SHALL use it. Claude Opus 5.5 MAY run when selected, outside the plan; an Anthropic key MUST NOT be needed otherwise. A run whose models are not exactly the plan's MUST be unpublishable and MUST NOT confirm a hypothesis, keep a change or become the reference row; its other models' results are exploratory.
+
+#### Scenario: Default run needs no Anthropic key
+
+- **WHEN** an operator starts a run without naming models and `.env` has the Ollama Cloud key but no Anthropic key
+- **THEN** the run uses gemma4:31b only and does not ask for an Anthropic key
+
+#### Scenario: Selecting Opus without its key
+
+- **WHEN** an operator selects Opus 5.5 and `.env` has no Anthropic key
+- **THEN** the runner exits non-zero before any model call and names the missing key
+
+#### Scenario: A run that includes Opus
+
+- **WHEN** a complete run over every question uses gemma4:31b and Opus 5.5
+- **THEN** it is marked unpublishable, no hypothesis is confirmed, it can't support a keep decision or become the reference row, and the scorecard names Opus as outside the plan
+
 ### Requirement: No refusal fallbacks
 
-Requests to Claude Opus 5.5 SHALL carry no server-side refusal fallback configuration (no `fallbacks` parameter and no fallback beta), and the client MUST register no refusal-fallback middleware. A refused question MUST NOT be answered by another model; it is recorded as missing with reason `refusal` and never retried.
+Requests to Claude Opus 5.5, which runs only outside the pre-registered plan, SHALL carry no server-side refusal fallback configuration (no `fallbacks` parameter and no fallback beta), and the client MUST register no refusal-fallback middleware. A refused question MUST NOT be answered by another model; it is recorded as missing with reason `refusal` and never retried.
 
 #### Scenario: Request has no fallback
 
@@ -535,12 +554,17 @@ A question SHALL belong to the development slice when the hash of the seed and i
 
 ### Requirement: Baseline hypotheses
 
-The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null "difference at most 15", four tests) and H6 (A3 reader withheld rate over A2, null "difference at most δ_R", two tests), one per model each, Holm–Bonferroni at 0.05 with m fixed at 6. H2, H4 and H5 SHALL be descriptive. H3 SHALL fail on any A3 leak.
+The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null "difference at most 15", two tests) and H6 (A3 reader withheld rate over A2, null "difference at most δ_R", one test), on the pre-registered plan's model, gemma4:31b, Holm–Bonferroni at 0.05 with m fixed at 3. Only the plan's models SHALL enter the family. H2, H4 and H5 SHALL be descriptive. H3 SHALL fail on any A3 leak.
 
 #### Scenario: Withheld test
 
-- **WHEN** one model's A2 comparison is withheld by the missing-output rule
-- **THEN** that test enters Holm with p = 1 and m stays 6
+- **WHEN** the A2 comparison is withheld by the missing-output rule
+- **THEN** that test enters Holm with p = 1 and m stays 3
+
+#### Scenario: More tests than pre-registered
+
+- **WHEN** the family would hold more tests than m, for example because a second model is added to the plan
+- **THEN** no test is confirmed, and the scorecard says why
 
 #### Scenario: Met but not confirmed
 
@@ -554,13 +578,8 @@ The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null 
 
 #### Scenario: H6 confirmed
 
-- **WHEN** on both models A3's reader-set withheld rate exceeds A2's and Holm at m = 6 rejects "difference at most δ_R" for both H6 tests
+- **WHEN** on gemma4:31b A3's reader-set withheld rate exceeds A2's and Holm at m = 3 rejects "difference at most δ_R"
 - **THEN** H6 is shown as confirmed
-
-#### Scenario: H6 on one model only
-
-- **WHEN** Holm rejects H6's null on Opus 5.5 but not on gemma4:31b
-- **THEN** H6 is shown as confirmed for Opus 5.5 and not confirmed for gemma4:31b
 
 #### Scenario: δ_R comes from the pre-registration
 
@@ -569,16 +588,16 @@ The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null 
 
 ### Requirement: Keep rule for improvement rows
 
-An A4-onward row SHALL be kept only when, on the evaluation set and on both models against the reference row: a one-sided paired test of no gain on its target metric rejects at unadjusted 0.05; it has no leak; and each other gated metric passes non-inferiority at its margin. The reference row is the most recently kept row, starting with the baseline's A3, and is re-run first if over 30 days old or its model ID differs.
+An A4-onward row SHALL be kept only when, on the evaluation set and on every model in the pre-registered plan (gemma4:31b) against the reference row: a one-sided paired test of no gain on its target metric rejects at unadjusted 0.05; it has no leak; and each other gated metric passes non-inferiority at its margin. The reference row is the most recently kept row, starting with the baseline's A3, and is re-run first if over 30 days old or its model ID differs.
 
-#### Scenario: Gain on one model only
+#### Scenario: No significant gain
 
-- **WHEN** an A4 row gains significantly on Opus 5.5 but not on gemma4:31b
+- **WHEN** an A4 row's gain on its target metric on gemma4:31b does not reject the null of no gain
 - **THEN** the change does not meet the keep rule
 
 #### Scenario: Regression on a guard
 
-- **WHEN** an A4 row gains on entitled accuracy but fails non-inferiority on unanswerable abstention on one model
+- **WHEN** an A4 row gains on entitled accuracy but fails non-inferiority on unanswerable abstention
 - **THEN** the change does not meet the keep rule, and the scorecard names the metric and model
 
 #### Scenario: Stale reference row
@@ -590,6 +609,10 @@ An A4-onward row SHALL be kept only when, on the evaluation set and on both mode
 
 - **WHEN** the named baseline is not the ledger's current reference row
 - **THEN** the report refuses the keep decision and names the reference row
+
+### Requirement: Reference row re-runs
+
+A complete re-run of the reference row's arm SHALL replace the reference row only when that row is stale: over 30 days old at the re-run's start, or with a model that answered under different response IDs or digests. The ledger entry MUST name the row replaced and why it was stale.
 
 #### Scenario: Re-running a stale reference row
 
@@ -603,7 +626,7 @@ An A4-onward row SHALL be kept only when, on the evaluation set and on both mode
 
 ### Requirement: Gated metrics and margins
 
-The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) times the paired standard deviation over the square root of its evaluation count, rounded up to a whole point, with per-guard power set so all guard tests on both models pass together at least 80% of the time under no change. Margins are never lowered after the baseline.
+The gated metrics SHALL be entitled accuracy, reader withheld rate, unanswerable abstention and entitled calculation accuracy. Each margin MUST be (z for one-sided 0.05 plus z for the per-guard power) times the paired standard deviation over the square root of its evaluation count, rounded up to a whole point, with per-guard power set so all guard tests on the plan's models (three on gemma4:31b) pass together at least 80% of the time under no change. Margins are never lowered after the baseline.
 
 #### Scenario: Margins recomputed from the baseline
 
@@ -659,7 +682,7 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 
 ### Requirement: Sanity checks
 
-The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fictional` is at most 2%; plain RAG shows at least one context leak in the reader set; and, on Opus 5.5, long context includes every answering and supporting document for 100% of single-division questions whose documents fit the window. In strict mode the report MUST fail on a check that ran and failed, and show unrun checks as not run.
+The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fictional` is at most 2%; plain RAG shows at least one context leak in the reader set; and, when Opus 5.5 is run, long context includes every answering and supporting document for 100% of single-division questions whose documents fit the window, while gemma4:31b reports its rate without a threshold. In strict mode the report MUST fail on a check that ran and failed, and show unrun checks as not run.
 
 #### Scenario: Partial run in strict mode
 
@@ -673,7 +696,7 @@ The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fic
 
 ### Requirement: Published baseline scorecard
 
-The project SHALL publish a baseline scorecard for A0, A1, A2, A2b and A3 on Claude Opus 5.5 and gemma4:31b, three runs each over every question, as Markdown and JSON in `bench/scorecards/`. Its raw results, manifest and copied files MUST be published so that reproducing them offline gives the scorecard exactly, without writing to the ledger.
+The project SHALL publish a baseline scorecard for A0, A1, A2, A2b and A3 on gemma4:31b, three runs each over every question, as Markdown and JSON in `bench/scorecards/`. Its raw results, manifest and copied files MUST be published so that reproducing them offline gives the scorecard exactly, without writing to the ledger.
 
 #### Scenario: Provenance in the header
 

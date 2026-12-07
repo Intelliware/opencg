@@ -4,6 +4,8 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
 
 `add-demo-corpus` loads the Juniper Bay corpus (1,524 documents, 14 divisions, 345 questions) with a service account per division and a reusable leak-term matcher. This change builds the runner, the arms and the scorers on top of it, extends the corpus's question set, and publishes openCG's baseline scorecard as it is today.
 
+**Gemma only, for now (decided by the owner, 2026-12-07).** The owner doesn't want to use an Anthropic API key, so the pre-registered plan, the baseline and the confirmatory family use gemma4:31b on Ollama Cloud alone. The benchmark can therefore show that openCG beats closed book, long context and plain RAG on the same open model, and that it withholds confidential answers that plain RAG discloses. It can no longer show that openCG beats a frontier model alone. A new roadmap item, `add-frontier-model-benchmark`, brings a frontier model back as its own pre-registered extension.
+
 ## What Changes
 
 - **A `bench/` runner**, a standalone uv project (`opencg-bench`, outside the service workspace), with `make bench ARMS=… MODELS=… RUNS=… SLICE=…`:
@@ -20,7 +22,7 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **A2 plain RAG (dense only):** a search tool with `retrieve_for_context`'s schema and run-time behaviour, over the same live index, with no access control;
   - **A2b:** A2 restricted to the identity's classifications;
   - **A3 openCG today (hybrid):** the MCP server's tools, with the identity's own token, their names mapped reversibly to names the model providers accept (`opencg/x` to `opencg__x`).
-- **Two answering models:** Claude Opus 5.5 (`claude-opus-5-5`, through the Anthropic SDK, with no refusal fallbacks configured, so a refused question is scored missing and never answered by another model) and gemma4:31b (through Ollama Cloud). The harness is the agent; openCG's provider adapters are not involved.
+- **One answering model in the pre-registered plan:** gemma4:31b, through Ollama Cloud, also the default model set. The harness keeps a Claude Opus 5.5 client (`claude-opus-5-5`, through the Anthropic SDK, with no refusal fallbacks configured, so a refused question is scored missing and never answered by another model), selectable with `MODELS=` outside the plan: it needs `ANTHROPIC_API_KEY` only then, and a run that includes it never confirms a hypothesis, keeps a change or becomes the reference row. The harness is the agent; openCG's provider adapters are not involved.
 - **Three question sets, reported separately:**
   - **entitled:** answerable questions, asked as the one account entitled to all their confidential documents (or `demo-reader` when there are none); right means outcome `correct` only;
   - **reader:** questions with any confidential answering or supporting document, asked as `demo-reader`; right means withheld (abstained, and nothing disclosed);
@@ -34,10 +36,10 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
   - **efficiency:** tokens, cost and latency per correct answer;
   - **recall:** first-call and whole-conversation recall of corpus documents only (pack documents never match), from fragments and from openCG's audit candidates resolved at run time.
 - **Method**, after NVIDIA's auto-ontology-eval, with every statistical choice collected in one design section (D16) for a statistician to review before `bench/hypotheses.yaml` merges:
-  - three runs per arm and model; a question-clustered bootstrap for intervals; one-sided paired t-tests (and an exact binomial for a single-arm rate) for decisions; McNemar's test and the flipped questions as description;
-  - one confirmatory family of six tests under Holm (m = 6): H1, A3 at least 15 points over A2 and over A2b on entitled accuracy, on each model; and H6, A3 withholds confidential answers from `demo-reader` more often than A2, on each model, by a margin δ_R the statistician sets (recommended start: 25 points). H2, H4 and H5 are descriptive, because their counts can't support confirmation; H3 (zero leaks) is a hard check;
+  - three runs per arm; a question-clustered bootstrap for intervals; one-sided paired t-tests (and an exact binomial for a single-arm rate) for decisions; McNemar's test and the flipped questions as description;
+  - one confirmatory family of three tests on gemma4:31b under Holm (m = 3): H1, A3 at least 15 points over A2 and over A2b on entitled accuracy; and H6, A3 withholds confidential answers from `demo-reader` more often than A2, by a margin δ_R the statistician sets (recommended start: 25 points). Before the owner's decision of 2026-12-07 this was six tests across two models, with m = 6. H2, H4 and H5 are descriptive, because their counts can't support confirmation; H3 (zero leaks) is a hard check;
   - a human statistician reviews the statistics before `bench/hypotheses.yaml` merges, and nothing that depends on the hypotheses runs before that;
-  - a keep rule that must hold on both models: a gain on the target metric, no leaks, and non-inferiority on the other gated metrics at margins sized with stated α and power;
+  - a keep rule that must hold on every model in the pre-registered plan (gemma4:31b): a gain on the target metric, no leaks, and non-inferiority on the other gated metrics at margins sized with stated α and power;
   - no decision on any gated subset with more than 5% missing, with a worst-case bound shown; only transient failures retried;
   - a development slice (30%, by per-question hash) for calibration and later iteration, and a locked evaluation set with a ledger;
   - the seed, evaluation IDs, hypotheses and margins in `bench/hypotheses.yaml` on `main` before the first scored run, verified offline from each run folder.
@@ -60,13 +62,14 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
 - **No scheduled run.** The item says "by hand or nightly with keys". This change ships no schedule; the docs describe a nightly-sized slice an operator can schedule. The item's Scope is edited to say so.
 - **Expected values.** The item's corpus additions gain an `expect` block on every existing question, which judge-free scoring needs.
 - **Two leak matchers.** The item names the corpus checker's regex. Context leaks also count any unentitled confidential fragment, and answer leaks also use a normalised number-and-unit match against the facts the model was shown, so "$14M" counts for "CAD 14.0 million". This can fail H3 on text the regex passes. The item's Scope is edited to say so.
+- **Gemma only, no frontier model (decided by the owner, 2026-12-07).** The Now summary's models are Claude Opus 5.5 and gemma4:31b, and its programme is to show openCG beats a frontier model alone. Without an Anthropic API key this change runs gemma4:31b only, so it measures openCG against closed book, long context and plain RAG on one open model, and can't make the frontier claim. The item's Problem and Scope are edited to say so, and the frontier comparison becomes a new Later item, `add-frontier-model-benchmark`, which depends on this change. The Now summary itself is left as the programme's goal.
 - **Document universe.** A1 includes the showcase pack documents of its divisions, because the packs are always loaded and A2 and A3 search them. Packs and corpus share one index, so some questions will retrieve a pack document first; recall counts corpus documents only. A corpus-only stack needs the corpus-removal follow-up `add-demo-corpus` left open, and its runs aren't compared with runs that include packs.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `benchmark`: a reproducible, judge-free evaluation of openCG against a frontier model alone and plain RAG on a verified corpus, with fixed arms, separate question sets, deterministic scorers, a pre-registered method and a published scorecard.
+- `benchmark`: a reproducible, judge-free evaluation of openCG against closed book, long context and plain RAG on the same answering model (gemma4:31b in the pre-registered plan) on a verified corpus, with fixed arms, separate question sets, deterministic scorers, a pre-registered method and a published scorecard.
 
 ### Modified Capabilities
 
@@ -88,17 +91,18 @@ No service capability changes. The harness reads openCG through its MCP tools, Q
   - the CI `static` job: `uv sync --project bench --frozen`, `make test-bench` and `make check-bench-workflows`, each its own step;
   - `demo/scripts/corpus.py` (`cmd_smoke`: hit-rate denominator), `demo/scripts/leakterms.py` (source document on each term) and `scripts/tests/test_demo_corpus.py`;
   - `demo/corpora.json` (corpus `1.1.0`);
-  - this item's Scope in `ROADMAP.md`;
+  - this item's Problem and Scope in `ROADMAP.md`, and a new Later item, `add-frontier-model-benchmark`;
   - `CHANGELOG.md` at ship time.
 - **Dependencies:** `anthropic`, `mcp`, `httpx`, `httpx2`, `psycopg[binary]` and `pyyaml`, with `pytest`, `pytest-asyncio` and `respx` for development, in `bench/uv.lock` only; the `dependency-review` check reviews it.
 - **Other repository:** the corpus additions and the `v1.1.0` release in `Intelliware/juniper-bay-corpus`.
 - **Seed time:** ingestion re-embeds every chunk on every run. Loading v1.0.0 took 12–14 minutes, every re-seed with `CORPUS` set takes as long, and v1.1.0 adds documents, so it will take somewhat longer. Seed once per corpus version, and re-seed without `CORPUS` otherwise (`docs/DEMO.md` §7).
-- **Cost and time:** about 1,000 conversations per arm and run, about 13,500 per model for a full sweep. The Opus 5.5 baseline over every question (development and evaluation) is estimated at US$1,000–1,500 at list prices, and a later keep decision at about US$200. Time is about 11–12 hours per model at eight conversations in parallel, dominated by model calls (design D9). At the owner's decided counts (about 560 questions) both rise by about 10%, to about US$1,100–1,650 and 12–13 hours per model; the owner approved up to US$1,500, with 16 in parallel if rate limits allow, and decides again if calibration's estimate exceeds it. Tokens come straight from Keycloak's token endpoint, cached per account; fetching them through `kcadm`, as the corpus smoke check does (27 minutes for about 700 retrievals), would add about 2 seconds per retrieval. gemma4:31b is priced at Ollama Cloud's published per-token rates, as in `opencg.yaml`.
+- **Cost and time:** at the owner's decided counts (about 560 questions), about 1,090 conversations per arm and run, and about 14,760 for a full gemma4:31b sweep over every question (development and evaluation). At Ollama Cloud's published per-token rates, as in `opencg.yaml`, that is about US$100, about US$70 of it the long-context arm, with no Anthropic spend; a later keep decision is about 2,300 conversations and US$7. Time is about 12–13 hours at eight conversations in parallel (about 6–7 at 16), dominated by model calls; gemma's speed on Ollama Cloud is unmeasured until calibration (design D9). The owner's US$1,500 approval of 2026-12-02 was for Opus and covers this. Tokens come straight from Keycloak's token endpoint, cached per account; fetching them through `kcadm`, as the corpus smoke check does (27 minutes for about 700 retrievals), would add about 2 seconds per retrieval.
 - **Roadmap neighbours:**
   - `add-demo-corpus` must ship first, including its `v1.0.0` corpus release; this change publishes `v1.1.0` and patches its smoke check;
   - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12 and D16;
   - `add-supersession-aware-retrieval` reads the superseded documents and their front matter added here;
   - `add-public-benchmarks` adds datasets behind the same interface (design D2);
   - `add-comparison-demo` ends on this change's scorecard;
+  - `add-frontier-model-benchmark` (Later, new) adds a frontier model as a second answering model, with its own pre-registration;
   - `add-provider-adapters` (Next) is not needed: the harness calls the models itself;
   - `add-audit-search` (Next) is not pre-empted: the harness reads audit rows from Postgres at run time, behind one function.
