@@ -573,3 +573,60 @@ async def test_a_re_run_never_rewinds_the_reference_to_an_older_run(tmp_path, ds
             old.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
         )
     assert report.current_reference(ledger) == "base:A3"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("scorer_version", "0"), ("corpus", "mini@2"), ("instruction_sha256", "other")],
+)
+async def test_an_incomparable_re_run_is_refused(tmp_path, ds, field, value) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rows_before = report.ledger_rows(ledger)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-02-15")  # stale by age, but not the same benchmark
+    man = base.store.manifest()  # the reference row was scored or run differently
+    man[field] = value
+    base.store.write_manifest(man)
+    with pytest.raises(report.ReportError, match=f"isn't comparable .*{field} differs"):
+        report.build(
+            rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+    assert report.ledger_rows(ledger) == rows_before
+
+
+async def test_an_unpublishable_or_opus_re_run_never_becomes_the_reference(tmp_path, ds):
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rows_before = report.ledger_rows(ledger)
+
+    def refresh(store):
+        return report.build(
+            store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+
+    waived = await _a4(tmp_path, ds, run_id="waived", arms=["A3"])
+    _started(waived.store, "2026-02-15")
+    man = waived.store.manifest()
+    man["publishable"], man["waived"] = False, ["dirty tree"]
+    waived.store.write_manifest(man)
+    with pytest.raises(report.ReportError, match="needs the full plan: .*waived preflight"):
+        refresh(waived.store)
+    both = await _a4(tmp_path, ds, run_id="both", arms=["A3"], models=["gemma", "opus"])
+    _started(both.store, "2026-02-15")
+    with pytest.raises(report.ReportError, match="isn't comparable"):
+        refresh(both.store)  # Opus is outside the plan: never the reference
+    assert report.ledger_rows(ledger) == rows_before
+    with pytest.raises(report.ReportError, match="neither KEEP nor BASELINE"):
+        report.build(
+            waived.store,
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            refresh_reference=True,
+            keep_arm="A4-x",
+        )

@@ -123,3 +123,20 @@ async def test_a_keep_with_opus_in_the_run_is_refused(tmp_path, ds) -> None:
             corpus_dir=ds.root,
             keep_arm="A4-x",
         )
+
+
+async def test_an_opus_only_run_is_exploratory(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(**{**OPTS, "models": ["opus"]}, slice="all")
+    man = await start(runner, opts, SEED, hypotheses_file(tmp_path, delta_r=0), inputs(tmp_path))
+    assert man["publishable"] is False and set(man["model_settings"]) == {"opus"}
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    ledger = tmp_path / "LEDGER.md"
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=ledger, resamples=50)
+    assert any("opus outside the plan" in g for g in card["plan_gaps"])
+    tests = card["hypotheses"]["confirmatory"]
+    # the family is the plan's model, which didn't run: every test withheld, none confirmed
+    assert {t["model"] for t in tests} == {"gemma"}
+    assert all(t["withheld"] and not t["confirmed"] for t in tests)
+    assert set(card["arms"]) == {"opus"}
+    assert report.current_reference(ledger) is None
