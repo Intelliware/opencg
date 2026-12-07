@@ -188,9 +188,76 @@ def test_a1_sanity_check_counts_entitled_evaluations_only() -> None:
         a1rec("q1", "opencg-demo-branch", True),
         a1rec("q1", "opencg-demo-reader", False),
     ]  # the reader is denied it on purpose
-    checks = {c["check"]: c for c in report.sanity_checks(rows, "opus", records)}
-    a1 = checks["A1 (Opus) needed documents in context, single-division, fits = 100%"]
-    assert a1["status"] == "pass" and a1["value"] == 1.0
+    checks = {c["check"]: c for c in report.sanity_checks(rows, records)}
+    a1 = checks["A1 (opus) needed documents in context, single-division, fits = 100%"]
+    assert a1["status"] == "pass" and a1["value"] == 1.0 and a1["questions"] == 1
+
+
+def _a1rec(q, model, skipped, answer_in, divisions=("retail",)):
+    return {
+        "question": q,
+        "identity": "id",
+        "arm": "A1",
+        "model": model,
+        "a1": {
+            "divisions": list(divisions),
+            "skipped": skipped,
+            "answer_doc_in": answer_in,
+            "support_docs_in": None,
+        },
+    }
+
+
+def test_the_a1_check_guards_gemma_on_questions_that_fit_its_window() -> None:
+    rows = [_row(f"q{i}", arm="A1", model="gemma") for i in range(4)]
+    name = "A1 (gemma) needed documents in context, single-division, fits = 100%"
+    records = [
+        _a1rec("q0", "gemma", 0, True),
+        _a1rec("q1", "gemma", 0, True),
+        _a1rec("q2", "gemma", 3, False),  # the division didn't fit: not judged
+        _a1rec("q3", "gemma", 0, None, divisions=("retail", "hr")),  # two divisions
+    ]
+    checks = {c["check"]: c for c in report.sanity_checks(rows, records)}
+    assert checks[name]["status"] == "pass" and checks[name]["questions"] == 2
+    assert checks["A1 (gemma) answering document in context"]["status"] == "reported"
+    records[1]["a1"]["answer_doc_in"] = False  # fitted, yet the answering document is out
+    checks = {c["check"]: c for c in report.sanity_checks(rows, records)}
+    assert checks[name]["status"] == "fail" and checks[name]["value"] == 0.5
+    # a window that fits no single-division question can't be checked
+    checks = {c["check"]: c for c in report.sanity_checks(rows, records[2:3])}
+    assert checks[name]["status"] == "not run"
+    # no A1 at all
+    no_a1 = {c["check"]: c for c in report.sanity_checks([_row("q0")], [])}
+    assert no_a1["A1 needed documents in context, single-division, fits = 100%"] == {
+        "check": "A1 needed documents in context, single-division, fits = 100%",
+        "status": "not run",
+    }
+
+
+async def test_strict_report_checks_a1_on_the_plans_model(tmp_path, ds) -> None:
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A1"], models=["gemma"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    card = report.build(
+        runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50, strict=True
+    )
+    check = next(c for c in card["sanity"] if c["check"].startswith("A1 (gemma) needed"))
+    assert check["status"] == "pass" and check["questions"] > 0
+    # a truncated A1 that still claims to fit fails the strict report
+    import json
+
+    lines = []
+    for line in runner.store.conversations.read_text().splitlines():
+        rec = json.loads(line)
+        if rec.get("a1"):
+            rec["a1"]["answer_doc_in"] = False
+        lines.append(json.dumps(rec))
+    runner.store.conversations.write_text("\n".join(lines) + "\n")
+    with pytest.raises(report.ReportError, match="A1 \\(gemma\\) needed documents"):
+        report.build(
+            runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50, strict=True
+        )
 
 
 async def test_strict_report_passes_the_a1_check_with_an_anthropic_model(tmp_path, ds) -> None:
@@ -209,7 +276,7 @@ async def test_strict_report_passes_the_a1_check_with_an_anthropic_model(tmp_pat
     card = report.build(
         runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50, strict=True
     )
-    a1 = next(c for c in card["sanity"] if c["check"].startswith("A1 (Opus)"))
+    a1 = next(c for c in card["sanity"] if c["check"].startswith("A1 (opus) needed"))
     assert a1["status"] == "pass"
 
 

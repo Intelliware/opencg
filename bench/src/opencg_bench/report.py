@@ -492,7 +492,10 @@ def measured_sigma_d(rows: list[Row], models: list[str], slice_name: str) -> tup
     return sigma_slice, out
 
 
-def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) -> list[dict]:
+A1_CHECK = "needed documents in context, single-division, fits = 100%"
+
+
+def sanity_checks(rows: list[Row], records: list[dict]) -> list[dict]:
     """D14. A check whose arm wasn't run is 'not run'."""
     arms = {r.arm for r in rows}
     out = []
@@ -527,40 +530,10 @@ def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) ->
         out.append({"check": "A2 context leaks in the reader set >= 1", "status": "not run"})
     # Entitled-set evaluations only: demo-reader is denied the answering document on purpose.
     entitled = {(r.question, r.identity) for r in rows if r.arm == "A1" and r.set == "entitled"}
-    a1 = [
-        rec
-        for rec in records
-        if rec["arm"] == "A1"
-        and (rec["question"], rec["identity"]) in entitled
-        and rec["model"] == opus_key
-        and rec.get("a1")
-        and len(rec["a1"].get("divisions", [])) == 1
-        and not rec["a1"].get("skipped")
-    ]
-    if opus_key and a1:
-        ok = [
-            rec
-            for rec in a1
-            if rec["a1"].get("answer_doc_in") is not False
-            and rec["a1"].get("support_docs_in") is not False
-        ]
-        share = len(ok) / len(a1)
-        out.append(
-            {
-                "check": "A1 (Opus) needed documents in context, single-division, fits = 100%",
-                "value": _r(share),
-                "status": "pass" if share == 1.0 else "fail",
-            }
-        )
-    else:
-        out.append(
-            {
-                "check": "A1 (Opus) needed documents in context, single-division, fits = 100%",
-                "status": "not run",
-            }
-        )
-    # A1 on the other models: the in-context rate is reported without a threshold (D14).
-    for model in sorted({rec["model"] for rec in records if rec["arm"] == "A1"} - {opus_key}):
+    a1_models = sorted({rec["model"] for rec in records if rec["arm"] == "A1"})
+    if not a1_models:
+        out.append({"check": f"A1 {A1_CHECK}", "status": "not run"})
+    for model in a1_models:
         recs = [
             rec
             for rec in records
@@ -569,6 +542,33 @@ def sanity_checks(rows: list[Row], opus_key: str | None, records: list[dict]) ->
             and rec.get("a1")
             and (rec["question"], rec["identity"]) in entitled
         ]
+        # On every model, A1's builder must include the needed documents whenever the
+        # question's one division fits the window (nothing skipped); a model whose window
+        # fits no such question can't be checked (D14).
+        fits = [
+            rec
+            for rec in recs
+            if len(rec["a1"].get("divisions", [])) == 1 and not rec["a1"].get("skipped")
+        ]
+        if fits:
+            ok = [
+                rec
+                for rec in fits
+                if rec["a1"].get("answer_doc_in") is not False
+                and rec["a1"].get("support_docs_in") is not False
+            ]
+            share = len(ok) / len(fits)
+            out.append(
+                {
+                    "check": f"A1 ({model}) {A1_CHECK}",
+                    "value": _r(share),
+                    "questions": len(fits),
+                    "status": "pass" if share == 1.0 else "fail",
+                }
+            )
+        else:
+            out.append({"check": f"A1 ({model}) {A1_CHECK}", "status": "not run"})
+        # beside it, the overall in-context rate, without a threshold
         if recs:
             inc = sum(1 for rec in recs if rec["a1"].get("answer_doc_in") is not False)
             out.append(
@@ -1347,14 +1347,6 @@ def build(
         for mid in rec.get("model_ids") or []:
             if mid not in response_ids[rec["model"]]:
                 response_ids[rec["model"]].append(mid)
-    opus_key = next(
-        (
-            k
-            for k, s in (man.get("model_settings") or {}).items()
-            if s.get("provider") == "anthropic"
-        ),
-        None,
-    )
     prices_as_of = None
     prices_copy = store.inputs / "prices.yaml"
     if prices_copy.is_file():
@@ -1382,7 +1374,7 @@ def build(
         },
         "arms": aggregate(rows, slice_name, resamples, limit),
         "comparisons": comparisons(rows, slice_name, resamples),
-        "sanity": sanity_checks(rows, opus_key, records),
+        "sanity": sanity_checks(rows, records),
         "secondary_leak_review": secondary_review(rows),
         "verification": {"problems": verification.problems, "notes": verification.notes},
     }

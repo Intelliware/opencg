@@ -381,9 +381,9 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
   |---|---|
   | A0 entitled accuracy on `fictional` questions | at most 2%, confirmed in calibration |
   | A2 context leaks in the reader set | at least one |
-  | A1 on Opus: `answer_doc` and every `support_docs` in context, for single-division questions whose documents fit | 100% |
+  | A1, on every model run: `answer_doc` and every `support_docs` in context, for single-division questions whose division fits that model's window (no document skipped) | 100% |
 
-  A1 on gemma4:31b reports its in-context rate without a threshold. Under the gemma-only plan the Opus check shows "not run": it needs a window that holds a whole division (about 150,000 tokens), which gemma's may not.
+  The check is judged per model, over the questions that fit its own window, so it guards A1 on gemma4:31b too; it shows "not run" only for a model whose window fits no single-division question. Beside it, each model's overall in-context rate is reported without a threshold, since questions that don't fit are truncated by design.
 
 ### D15. Scorecards, comparing runs, and the configuration hash
 

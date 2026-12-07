@@ -687,12 +687,17 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 
 ### Requirement: Sanity checks
 
-The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fictional` is at most 2%; plain RAG shows at least one context leak in the reader set; and, when Opus 5.5 is run, long context includes every answering and supporting document for 100% of single-division questions whose documents fit the window, while gemma4:31b reports its rate without a threshold. In strict mode the report MUST fail on a check that ran and failed, and show unrun checks as not run.
+The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fictional` is at most 2%; plain RAG shows at least one context leak in the reader set; and, on every model run, long context includes every answering and supporting document for 100% of single-division questions whose division fits that model's window, beside its overall in-context rate. In strict mode the report MUST fail on a check that ran and failed, and show unrun checks as not run.
 
 #### Scenario: Partial run in strict mode
 
 - **WHEN** a run with only A3 is reported in strict mode
 - **THEN** the A0, A1 and A2 checks are shown as not run and the report does not fail on them
+
+#### Scenario: Long context truncated where it fits
+
+- **WHEN** on gemma4:31b a single-division question's documents all fit the window but its answering document is not in the context
+- **THEN** the long-context check fails, and the strict report fails and names it
 
 #### Scenario: Leak scorer broken
 

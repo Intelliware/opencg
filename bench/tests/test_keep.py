@@ -147,9 +147,9 @@ async def test_a_baseline_is_filtered_to_the_reports_slice(tmp_path, ds, monkeyp
     seen = []
     real = report.sanity_checks
 
-    def capture(rows, opus_key, records):
+    def capture(rows, records):
         seen.extend(rows)
-        return real(rows, opus_key, records)
+        return real(rows, records)
 
     monkeypatch.setattr(report, "sanity_checks", capture)
     report.build(

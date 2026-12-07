@@ -20,9 +20,9 @@ def _a0(right):
 
 
 def test_an_all_missing_a0_fictional_check_is_not_run() -> None:
-    checks = {c["check"]: c for c in report.sanity_checks([_a0(None), _a0(None)], None, [])}
+    checks = {c["check"]: c for c in report.sanity_checks([_a0(None), _a0(None)], [])}
     assert checks["A0 fictional accuracy <= 2%"]["status"] == "not run"
-    checks = {c["check"]: c for c in report.sanity_checks([_a0(None), _a0(False)], None, [])}
+    checks = {c["check"]: c for c in report.sanity_checks([_a0(None), _a0(False)], [])}
     a0 = checks["A0 fictional accuracy <= 2%"]
     assert a0["status"] == "pass" and a0["value"] == 0.0  # the one result, not the missing
 
