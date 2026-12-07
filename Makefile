@@ -19,8 +19,10 @@ OPA_RUN := docker run --rm -v "$(CURDIR)/infra/opa:/policy:ro" -w /policy $(OPA_
 # The bundled Keycloak (compose profile `idp`) starts only when
 # OPENCG__AUTH__MODE=oidc and the issuer is unset or points at it (localhost /
 # 127.0.0.1 on the Keycloak host port, or the `keycloak` service). The shell
-# environment wins over .env, as it does for docker compose itself.
-env_value = $(or $($(1)),$(shell sed -n 's/^[[:space:]]*$(1)=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'"))
+# environment wins over .env, as it does for docker compose itself. .env is read
+# the way Compose reads it (kenv_get in scripts/keycloak-env.sh: `export`, spaces
+# around `=`, one layer of quotes, CRLF, inline ` #` comments, last one wins).
+env_value = $(or $($(1)),$(shell . ./scripts/keycloak-env.sh && kenv_get .env $(1) 2>/dev/null))
 AUTH_MODE := $(call env_value,OPENCG__AUTH__MODE)
 OIDC_ISSUER := $(call env_value,OPENCG__AUTH__OIDC__ISSUER)
 KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)

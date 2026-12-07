@@ -556,3 +556,89 @@ def test_make_e2e_in_production_without_the_file_stops_before_compose(make_root:
     assert not (make_root / ".env.keycloak").exists()
     assert compose_ups(make_root) == []
     assert not any(c.startswith("pnpm") for c in docker_calls(make_root))
+
+
+# --- Makefile env_value: .env read the way Compose reads it ---------------------
+
+PROBE = 'include Makefile\nvalue-%:\n\t@printf "%s=%s\\n" "$*" "$(call env_value,$*)"\n'
+OLD_ENV_VALUE = 'sed -n "s/^[[:space:]]*$1=//p" .env 2>/dev/null | tail -n 1 | tr -d "\\"\'"'
+
+
+def env_values(root: Path, *names: str, env: dict[str, str] | None = None) -> dict[str, str]:
+    (root / "probe.mk").write_text(PROBE)
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCG__", "OPENCG_"))}
+    e.update(env or {})
+    p = subprocess.run(
+        ["make", "-s", "-C", str(root), "-f", "probe.mk", *(f"value-{n}" for n in names)],
+        env=e,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return dict(line.split("=", 1) for line in p.stdout.splitlines())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "export OPENCG__AUTH__MODE=oidc",
+        "OPENCG__AUTH__MODE = oidc",
+        "OPENCG__AUTH__MODE=oidc    # bundled Keycloak",
+        'OPENCG__AUTH__MODE="oidc"',
+        "OPENCG__AUTH__MODE='oidc'",
+        "OPENCG__AUTH__MODE=oidc\r",
+        "  OPENCG__AUTH__MODE=oidc",
+    ],
+)
+def test_env_value_reads_env_like_compose(make_root: Path, line: str) -> None:
+    (make_root / ".env").write_text(f"OPENCG__AUTH__MODE=none\n{line}\n")
+    assert env_values(make_root, "OPENCG__AUTH__MODE") == {"OPENCG__AUTH__MODE": "oidc"}
+
+
+def test_env_value_keeps_inner_quotes_and_lets_the_shell_win(make_root: Path) -> None:
+    # The old reader deleted every quote character; Compose strips one outer layer.
+    (make_root / ".env").write_text('OPENCG__X="it\'s"\nOPENCG__AUTH__MODE=oidc\n')
+    assert env_values(make_root, "OPENCG__X") == {"OPENCG__X": "it's"}
+    got = env_values(make_root, "OPENCG__AUTH__MODE", env={"OPENCG__AUTH__MODE": "none"})
+    assert got == {"OPENCG__AUTH__MODE": "none"}
+    (make_root / ".env").unlink()
+    assert env_values(make_root, "OPENCG__AUTH__MODE") == {"OPENCG__AUTH__MODE": ""}
+
+
+def test_env_value_reads_every_env_example_line_as_before(make_root: Path) -> None:
+    shutil.copy(REPO / ".env.example", make_root / ".env")
+    lines = [
+        x for x in (REPO / ".env.example").read_text().splitlines() if x[:1].isupper() and "=" in x
+    ]
+    names = [x.split("=", 1)[0] for x in lines]
+    old = {
+        n: subprocess.run(
+            ["bash", "-c", OLD_ENV_VALUE, "_", n],
+            cwd=make_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.rstrip("\n")
+        for n in names
+    }
+    assert env_values(make_root, *names) == old
+
+
+def test_make_up_d_sees_compose_forms_of_the_bundled_issuer(make_root: Path) -> None:
+    # The old reader took `oidc # bundled` as the mode, so make left out the
+    # bundled Keycloak while Compose started the services in oidc mode.
+    (make_root / ".env").write_text(
+        "OPENCG__ENVIRONMENT=dev\nexport OPENCG__AUTH__MODE = oidc # bundled\n"
+        'OPENCG__AUTH__OIDC__ISSUER="http://localhost:8380/realms/opencg"\n'
+    )
+    p = make(make_root, "up-d")
+    assert p.returncode == 0, p.stderr
+    assert (make_root / ".env.keycloak").exists()
+    assert compose_ups(make_root)[-1].endswith("--profile dev --profile idp up -d")
+
+
+def test_make_demo_up_accepts_compose_forms_of_dev(make_root: Path) -> None:
+    (make_root / "demo").mkdir()
+    (make_root / ".env").write_text("export OPENCG__ENVIRONMENT=dev # local stack\n")
+    p = make(make_root, "demo-up")
+    assert p.returncode == 0, p.stderr
