@@ -46,7 +46,7 @@ What openCG exposes today:
 
 `bench/` is its own uv project, `opencg-bench`, with its own `bench/uv.lock`, run with `uv run --project bench --frozen`. The root `pyproject.toml` lists it under `[tool.uv.workspace] exclude`, and `.dockerignore` excludes `bench/`, so no service Dockerfile, image or the root `uv.lock` changes.
 
-- **Dependencies:** `anthropic`, `mcp`, `httpx`, `psycopg[binary]` (read-only queries at run time), `pyyaml`; for development `pytest`, `pytest-asyncio`, `respx`.
+- **Dependencies:** `anthropic`, `mcp`, `httpx`, `httpx2` (the MCP client's HTTP library, used directly to put a fresh token on every MCP request), `psycopg[binary]` (read-only queries at run time), `pyyaml`; for development `pytest`, `pytest-asyncio`, `respx`.
 - **Shared code:** it imports `demo/scripts/leakterms.py` by path and reads `demo/personas.json`. Both are hashed and copied into every run folder (D11).
 - **CI:** the `static` job gains three steps: `uv sync --project bench --frozen`, `make test-bench`, and `make check-bench-workflows` (D14). `make test-bench` stays out of `make test`.
 

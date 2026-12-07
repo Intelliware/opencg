@@ -9,7 +9,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 1. Package, plumbing and CI
 
-- [ ] 1.1 Create `bench/` as a standalone uv project `opencg-bench` with its own `uv.lock` (`anthropic`, `mcp`, `httpx`, `psycopg[binary]`, `pyyaml`; development group `pytest`, `pytest-asyncio`, `respx`); add `bench` to `[tool.uv.workspace] exclude`; exclude `bench/` in `.dockerignore`; confirm the root `uv.lock` is unchanged and the pipeline and ingestion images still build
+- [ ] 1.1 Create `bench/` as a standalone uv project `opencg-bench` with its own `uv.lock` (`anthropic`, `mcp`, `httpx`, `httpx2`, `psycopg[binary]`, `pyyaml`; development group `pytest`, `pytest-asyncio`, `respx`); add `bench` to `[tool.uv.workspace] exclude`; exclude `bench/` in `.dockerignore`; confirm the root `uv.lock` is unchanged and the pipeline and ingestion images still build
 - [x] 1.2 `make test-bench` (`uv run --project bench --frozen pytest`), kept out of `make test`; add `uv sync --project bench --frozen` and `make test-bench` as their own steps in the CI `static` job
 - [x] 1.3 `scripts/check-bench-workflows.py` and `make check-bench-workflows`: fail when a workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`; pass `make demo-smoke`; tests in `scripts/tests/`; add it as its own step in the `static` job and to `make ci-static`
 - [x] 1.4 Config: `bench/config.yaml` (arms, call limit, concurrency, cost threshold) and `bench/prices.yaml` (source, date, cache-write per TTL, input-length tiers; Opus 5.5, and gemma4:31b at Ollama Cloud's published rates with a subscription footnote); host URLs from the `OPENCG__*__HOST_PORT` settings

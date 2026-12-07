@@ -8,6 +8,7 @@ dependencies = [
   "anthropic>=1.0",
   "mcp>=1.10",
   "httpx>=0.27",
+  "httpx2>=2.17",  # the MCP client's HTTP library; stack.BearerAuth subclasses its Auth
   "psycopg[binary]>=3.2",
   "pyyaml>=6.0",
 ]
