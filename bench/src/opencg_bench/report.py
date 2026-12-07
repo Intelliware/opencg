@@ -594,12 +594,28 @@ COMPARABLE_KEYS = (
 )
 
 
+def _comparable(man: dict, key: str):
+    value = man.get(key)
+    if key == "model_settings" and isinstance(value, dict):
+        # A digest is the model's build, not a setting: a changed digest is model drift,
+        # which makes a reference row stale (D12), not a reason to call runs incomparable.
+        return {m: {k: v for k, v in (s or {}).items() if k != "digest"} for m, s in value.items()}
+    return value
+
+
 def comparability_problems(run: dict, baseline: dict) -> list[str]:
     return [
-        f"{k} differs: run {run.get(k)!r}, baseline {baseline.get(k)!r}"
+        f"{k} differs: run {_comparable(run, k)!r}, baseline {_comparable(baseline, k)!r}"
         for k in COMPARABLE_KEYS
-        if run.get(k) != baseline.get(k)
+        if _comparable(run, k) != _comparable(baseline, k)
     ]
+
+
+def model_digests(man: dict) -> dict[str, str | None]:
+    """Each model's recorded digest: the manifest's `model_digests`, else its settings'."""
+    settings = man.get("model_settings") or {}
+    recorded = man.get("model_digests") or {}
+    return {m: recorded.get(m) or (settings.get(m) or {}).get("digest") for m in settings}
 
 
 LEDGER_HEADER = (
@@ -723,9 +739,14 @@ def stale_reasons(
     if age > limit:
         reasons.append(f"{age} days old at the re-run's start (limit {limit})")
     old, new = _model_ids_by_model(ref_store.latest().values()), _model_ids_by_model(records)
-    drifted = sorted(m for m in old.keys() & new.keys() if old[m] != new[m])
+    old_digest, new_digest = model_digests(ref_man), model_digests(man)
+    drifted = sorted(
+        m
+        for m in old.keys() & new.keys()
+        if old[m] != new[m] or old_digest.get(m) != new_digest.get(m)
+    )
     if drifted:
-        reasons.append("model IDs changed for " + ", ".join(drifted))
+        reasons.append("model drift (response IDs or digest changed) for " + ", ".join(drifted))
     return reasons
 
 
@@ -1272,6 +1293,7 @@ def build(
     for b in baselines or []:
         bman, brows, brecords, _, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
+        base_ids |= {d for d in model_digests(bman).values() if d}
         problems = comparability_problems(man, bman)
         if bman.get("slice") not in ("all", man["slice"]):
             # its rows can't cover the run's questions: a mix, or nothing to compare
@@ -1418,6 +1440,7 @@ def build(
         # the reference's age when the new row ran: a later rebuild gives the same answer
         now = dt_parse(today or man["run_started"])
         new_ids = {m for ids in card["header"]["response_model_ids"].values() for m in ids}
+        new_ids |= {d for d in model_digests(man).values() if d}  # a digest change is drift
         problems = reference_problems(
             base_manifests[0]["run_started"],
             base_ids,

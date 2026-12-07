@@ -680,6 +680,11 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 - **WHEN** the named baseline used a different scorer version
 - **THEN** the report command refuses and names the scorer versions
 
+#### Scenario: A changed digest is drift, not a different setting
+
+- **WHEN** the reference row and a new run differ only in the digest their model reports
+- **THEN** the runs are comparable, a keep decision is refused until the reference row is re-run, and the re-run may replace it as stale
+
 ### Requirement: Sanity checks
 
 The scorecard SHALL show: closed-book entitled accuracy on questions tagged `fictional` is at most 2%; plain RAG shows at least one context leak in the reader set; and, when Opus 5.5 is run, long context includes every answering and supporting document for 100% of single-division questions whose documents fit the window, while gemma4:31b reports its rate without a threshold. In strict mode the report MUST fail on a check that ran and failed, and show unrun checks as not run.

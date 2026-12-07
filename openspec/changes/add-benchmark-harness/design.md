@@ -397,7 +397,7 @@ Answering-model IDs and digests are recorded per response, not hashed.
 
 **Reports.** `make bench-report RUN=<id> [BASELINE=<id>[,<id>]] [STRICT=1] [REPRODUCE=1]` writes `scorecard.md` and `scorecard.json`.
 - **Comparing runs.** With `BASELINE`, the baseline's arms join the comparison, filtered to the run's slice. A run on the evaluation or development slice may be compared with a baseline over `all`.
-- **Comparability.** The comparison is allowed only when these all match: corpus version, the document universe (corpus version and pack state, so a corpus-only stack is never compared with one that has packs), the hash of the full question set, the split definition (seed and evaluation IDs), answering models and settings, shared instruction, and scorer version. Otherwise the report refuses and names the difference.
+- **Comparability.** The comparison is allowed only when these all match: corpus version, the document universe (corpus version and pack state, so a corpus-only stack is never compared with one that has packs), the hash of the full question set, the split definition (seed and evaluation IDs), answering models and settings, shared instruction, and scorer version. Otherwise the report refuses and names the difference. A model's digest is not a setting: a digest that differs between two runs is model drift, which makes a reference row stale (D12), so a keep decision asks for the reference row to be re-run and a re-run may replace it.
 
 **The Markdown**, one section per model:
 - **Entitled set:** per arm and its label, accuracy (rate of `correct`) and interval, calculation accuracy, stale and mixed rates, citation rate, recall, scattershot rate, and tokens, retrieval tokens, cost and latency per correct answer.

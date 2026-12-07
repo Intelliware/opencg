@@ -355,7 +355,8 @@ async def test_model_drift_makes_the_reference_row_stale(tmp_path, ds) -> None:
         rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
     )
     assert report.ledger_rows(ledger)[-1]["decision"] == (
-        "re-run of the stale reference row base:A3: model IDs changed for gemma"
+        "re-run of the stale reference row base:A3: model drift (response IDs or digest "
+        "changed) for gemma"
     )
 
 
@@ -496,3 +497,63 @@ async def test_a_keep_over_the_missing_limit_logs_no_decision(tmp_path, ds, monk
     row = report.ledger_rows(ledger)[-1]
     assert row["decision"].startswith("withheld: no decision") and row["reference"] == "-"
     assert report.current_reference(ledger) == "base:A3"
+
+
+def _set_digest(store, digest: str) -> None:
+    """Ollama Cloud's only drift signal: /api/show reports another digest for the same tag."""
+    man = store.manifest()
+    man["model_settings"]["gemma"]["digest"] = digest
+    man["model_digests"] = {"gemma": digest}
+    store.write_manifest(man)
+
+
+async def test_a_digest_only_change_makes_the_reference_stale_not_incomparable(tmp_path, ds):
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    _set_digest(base.store, "sha256:aaa")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-01-05")  # recent: only the digest differs
+    _set_digest(rerun.store, "sha256:bbb")
+    assert report.comparability_problems(rerun.store.manifest(), base.store.manifest()) == []
+    report.build(
+        rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+    )
+    assert report.current_reference(ledger) == "rerun:A3"
+    assert report.ledger_rows(ledger)[-1]["decision"] == (
+        "re-run of the stale reference row base:A3: model drift (response IDs or digest "
+        "changed) for gemma"
+    )
+
+
+async def test_a_digest_only_change_asks_a_keep_to_re_run_the_reference(tmp_path, ds):
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _set_digest(base.store, "sha256:aaa")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    new = await _a4(tmp_path, ds)
+    _set_digest(new.store, "sha256:bbb")
+    with pytest.raises(report.ReportError, match="re-run the reference row first") as err:
+        report.build(
+            new.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+        )
+    assert "isn't comparable" not in str(err.value)
+    # a setting other than the digest still makes the runs incomparable
+    man = new.store.manifest()
+    man["model_settings"]["gemma"]["num_ctx"] = 4096
+    new.store.write_manifest(man)
+    with pytest.raises(report.ReportError, match="isn't comparable: model_settings differs"):
+        report.build(
+            new.store,
+            [base.store],
+            ledger=ledger,
+            resamples=50,
+            corpus_dir=ds.root,
+            keep_arm="A4-x",
+        )
