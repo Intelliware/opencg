@@ -481,7 +481,7 @@ These are planning values set before the baseline, so the smaller margins don't 
 
 Under no change, then:
 - each guard passes with about 93% probability, and all three together with at least about 80%;
-- the gain test passes with 5% probability on one model (it was about 0.25%, 0.05², when both models had to gain), so a change that does nothing is kept about 4–5% of the time (0.05 × the guards' joint pass rate, at least 80%). **For the statistician (task 8.1):** whether to keep the gain test at unadjusted α = 0.05 with one model or tighten it;
+- the gain test passes with 5% probability on one model (it was about 0.25%, 0.05², when both models had to gain), so a change that does nothing is kept about 4–5% of the time (0.05 × the guards' joint pass rate, at least 80%). This compounds over S8's dozen or so sequential keep decisions: if all twelve candidates were changes that do nothing, the chance of keeping at least one is about 39–46% (1 − 0.96¹² to 1 − 0.95¹²), against about 2–3% when both models had to gain. **For the statistician (task 8.1):** whether to keep the gain test at unadjusted α = 0.05 with one model or tighten it;
 - a harmless change that gains passes the guards at least about 80% of the time.
 
 **S6. Measured variance before any keep decision.** After the baseline, σ_d is estimated from A3's own runs. For each question, the sample variance v_i of its three run indicators; then σ̂_d² = (2/3) · mean(v_i) is the variance of the difference between two independent three-run means of the same system.
