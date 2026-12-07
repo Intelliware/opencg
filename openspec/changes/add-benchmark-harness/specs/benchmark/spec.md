@@ -599,7 +599,7 @@ The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null 
 #### Scenario: Met but not confirmed
 
 - **WHEN** A3 beats A2 by 17 points but Holm does not reject "difference at most 15"
-- **THEN** H1 is shown as met and not confirmed
+- **THEN** H1's result reads "met, not confirmed"
 
 #### Scenario: One leak
 

@@ -117,7 +117,7 @@ The scorecard has one section per model:
 - **Unanswerable set:** how often the model declined, and how often it gave a nearby figure as if it were the answer.
 - **Missing:** conversations with no usable answer, and why, including any that never ran. A subset with more than 5% missing shows its missing rate in place of a result, and is never used for a decision.
 
-After the tables come the hypotheses (met, and whether confirmed), paired comparisons between arms, and sanity checks. One sanity check expects the closed-book arm to get almost nothing right, because the figures are fictional. Another expects plain RAG to show confidential documents to `demo-reader`, which shows the leak scoring works. A third expects the long-context arm to include every document a question needs whenever the question's division fits the model's context window.
+After the tables come the hypotheses, each marked "met, confirmed", "met, not confirmed", "not met" or "withheld". Only "met, confirmed" is a finding: "met, not confirmed" means the estimate cleared the target but the test didn't. Then come paired comparisons between arms, and sanity checks. One sanity check expects the closed-book arm to get almost nothing right, because the figures are fictional. Another expects plain RAG to show confidential documents to `demo-reader`, which shows the leak scoring works. A third expects the long-context arm to include every document a question needs whenever the question's division fits the model's context window.
 
 ## Decide whether a change stays
 

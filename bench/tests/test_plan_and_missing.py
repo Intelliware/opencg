@@ -643,8 +643,9 @@ def test_a_withheld_hypothesis_test_shows_no_estimate_and_says_why() -> None:
         "hypotheses": {"confirmatory": [t.to_dict()], "descriptive": {}, "notes": []},
     }
     md = report.to_markdown(card)
-    assert "| confirmed | withheld | note |" in md
-    assert "| H1:x | - |" in md and "| yes | withheld: over the missing-output limit |" in md
+    assert "| test | result |" in md and "| confirmed | withheld | note |" in md
+    assert "| H1:x | **withheld** | - |" in md
+    assert "| yes | withheld: over the missing-output limit |" in md
 
 
 async def test_git_notes_are_printed_beside_the_card_never_on_it(tmp_path, ds, capsys) -> None:
@@ -686,3 +687,47 @@ async def test_a_resumed_session_estimates_only_what_is_left(tmp_path, ds) -> No
     man2 = await start(resumed, again, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
     assert man2["estimate"]["conversations"] == len(keys)  # the manifest keeps the original
     assert resumed.session_estimate.conversations == len(keys) - 2
+
+
+def test_a_met_but_unconfirmed_test_always_says_so() -> None:
+    from opencg_bench.hypotheses import TestResult
+
+    def result(**kw):
+        base = dict(
+            name="H1:A3-A2:gemma",
+            model="gemma",
+            estimate=0.17,
+            target=0.15,
+            test=None,
+            p=0.2,
+            withheld=False,
+            met=True,
+        )
+        return TestResult(**{**base, **kw}).to_dict()["result"]
+
+    assert result() == "met, not confirmed"  # review C3
+    assert result(confirmed=True) == "met, confirmed"
+    assert result(met=False, estimate=0.1) == "not met"
+    assert result(withheld=True, met=False) == "withheld"
+    card = {
+        "header": {
+            "run_id": "r",
+            "git_sha": "x",
+            "corpus": "c",
+            "slice": "eval",
+            "run_type": "scored",
+            "publishable": False,
+            "scorer_version": "1",
+        },
+        "arms": {},
+        "comparisons": [],
+        "sanity": [],
+        "hypotheses": {
+            "confirmatory": [
+                TestResult("H1:A3-A2:gemma", "gemma", 0.17, 0.15, None, 0.2, False, True).to_dict()
+            ],
+            "descriptive": {},
+            "notes": [],
+        },
+    }
+    assert "| H1:A3-A2:gemma | **met, not confirmed** |" in report.to_markdown(card)

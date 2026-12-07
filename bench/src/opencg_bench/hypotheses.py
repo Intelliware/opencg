@@ -90,9 +90,20 @@ class TestResult:
     note: str = ""
     manski: dict | None = None  # the worst case for the new arm, when either arm has missing
 
+    @property
+    def result(self) -> str:
+        """Review C3: a met test Holm doesn't confirm always reads "met, not confirmed", so
+        it can't be taken for a finding."""
+        if self.withheld:
+            return "withheld"
+        if self.confirmed:
+            return "met, confirmed"
+        return "met, not confirmed" if self.met else "not met"
+
     def to_dict(self) -> dict:
         return {
             "name": self.name,
+            "result": self.result,
             "model": self.model,
             "estimate": self.estimate,
             "target": self.target,
