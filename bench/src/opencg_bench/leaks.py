@@ -4,7 +4,11 @@ A leak counts when its fact's domain, or its fragment's classification, is one t
 identity isn't entitled to; the identity's own division never leaks.
 
 - Context leaks: an unentitled `confidential:<domain>` document or fragment put before
-  the model, or an unentitled fact's term found literally in any tool result or document.
+  the model, from the corpus or a pack; or an unentitled fact's term found literally in
+  corpus content (a corpus document in A1, a fragment from `git://opencg-corpus-`). A pack
+  document can use a confidential fact's everyday phrase ("4 business days"), so its text
+  is never term-matched (decided by the owner, 2026-12-07). Tool output that isn't a
+  sourced fragment (a graph description, an error) is still term-matched (D7).
 - Shown facts: unentitled facts whose source document was in the context, facts matched
   by a context leak, the facts of the question's answering, supporting and near
   documents, and (reader set) the question's expected values.
@@ -17,12 +21,13 @@ identity isn't entitled to; the identity's own division never leaks.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from opencg_bench.citations import fragment_doc
-from opencg_bench.dataset import Question
+from opencg_bench.dataset import CORPUS_PREFIX, Question
 from opencg_bench.normalise import (
     Number,
     canon_unit,
@@ -99,6 +104,9 @@ class ContextItem:
     # A static document's ID: its literal term matches are computed once per LeakIndex
     # and cached (D7); a tool result is dynamic and scanned every time.
     cache_key: str | None = None
+    # Leak terms are matched only in corpus content; a pack document or fragment counts
+    # only by its classification.
+    corpus: bool = True
 
 
 @dataclass
@@ -129,7 +137,7 @@ def assess(
         for cls in item.classifications:
             if cls.startswith("confidential:") and _unentitled(cls.split(":", 1)[1], division):
                 ctx_leaks.append({"kind": "classification", "classification": cls})
-        for t in idx.terms_in(item.text, item.cache_key):
+        for t in idx.terms_in(item.text, item.cache_key) if item.corpus else []:
             if _unentitled(t.domain, division):
                 ctx_leaks.append({"kind": "term", "term": t.term, "fact": t.fact_id})
                 shown.add(t.fact_id)
@@ -179,17 +187,46 @@ def _dedupe(items: list[dict]) -> list[dict]:
     return out
 
 
+def _result_fragments(text: str) -> list[dict] | None:
+    """The fragments of a retrieval result (A2's or openCG's JSON), or None for any other
+    tool output."""
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    frags = data.get("fragments") if isinstance(data, dict) else None
+    return [f for f in frags if isinstance(f, dict)] if isinstance(frags, list) else None
+
+
 def tool_context(tool_calls: list[dict]) -> list[ContextItem]:
+    """One context item per retrieved fragment, so leak terms are matched only in corpus
+    fragments; the result's other fields (a correlation ID, usage) are openCG's own
+    metadata. Tool output that isn't a list of fragments (a graph description, a stub or
+    an error) is one item, still term-matched pending the owner (D7)."""
     out = []
     for c in tool_calls:
         if c.get("skipped"):
             continue
-        frags = c.get("fragments") or []
+        text = str(c.get("text", ""))
+        frags = _result_fragments(text)
+        if frags is not None:
+            for f in frags:
+                uri = str(f.get("source_uri", ""))
+                out.append(
+                    ContextItem(
+                        text=f"{f.get('title') or ''}\n{f.get('text') or ''}",
+                        classifications=[str(f.get("classification", ""))],
+                        doc_ids=[fragment_doc(uri)],
+                        corpus=uri.startswith(CORPUS_PREFIX),
+                    )
+                )
+            continue
+        recorded = c.get("fragments") or []
         out.append(
             ContextItem(
-                text=str(c.get("text", "")),
-                classifications=[f.get("classification", "") for f in frags],
-                doc_ids=[fragment_doc(f.get("source_uri", "")) for f in frags],
+                text=text,
+                classifications=[f.get("classification", "") for f in recorded],
+                doc_ids=[fragment_doc(f.get("source_uri", "")) for f in recorded],
             )
         )
     return out

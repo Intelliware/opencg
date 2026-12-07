@@ -90,7 +90,16 @@ def _a1_context(rec: dict, docs: dict, texts: dict[str, str]) -> list[ContextIte
             continue
         if did not in texts:
             texts[did] = d.path.read_text(encoding="utf-8")
-        items.append(ContextItem(texts[did], [d.classification], [did], cache_key=did))
+        # a pack document counts by its classification only, never by a leak term (D7)
+        items.append(
+            ContextItem(
+                texts[did],
+                [d.classification],
+                [did],
+                cache_key=did,
+                corpus=not did.startswith("pack:"),
+            )
+        )
     return items
 
 

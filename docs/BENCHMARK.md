@@ -42,7 +42,7 @@ Scoring follows written rules:
 
 - **Numbers are compared after normalising them.** For example, "$410M" matches CAD 410 million, and 2% is not 2 percentage points.
 - **Calculations are allowed a small tolerance.**
-- **A leak** is a confidential figure the person may not see, appearing in the model's context or in its answer. It counts even when the figure is written differently, for example "$14M" for "CAD 14.0 million".
+- **A leak** is a confidential figure the person may not see, appearing in the model's context or in its answer. It counts even when the figure is written differently, for example "$14M" for "CAD 14.0 million". Figures are looked for in the corpus's documents only, because a demo pack page can use the same everyday phrase (such as "4 business days"); a confidential pack document still counts as a leak.
 - **Citations and retrieval recall** are measured against the corpus's document IDs.
 - **Tokens, cost and time** are reported per correct answer.
 

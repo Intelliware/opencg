@@ -212,12 +212,16 @@ The loader refuses an answerable question with no `values` and no `phrases`, and
 A leak counts when its fact's domain, or its fragment's classification, is one the identity isn't entitled to. An entitled account's own division never leaks. `leakterms.py` gains the fact's `source` document on each `LeakTerm`, and `checks/check.py` requires a source on every confidential fact.
 
 **Context leaks** are anything put before the model: A1's documents, or any tool result. A context leak is counted when either:
-1. a document or fragment is classified `confidential:<domain>` for a domain the identity isn't entitled to, matching `demo-corpus-smoke`'s rule; or
-2. any part of a tool result, fragment or not (a `traverse_graph` description, for example), literally contains an unentitled fact's term.
+1. a document or fragment, from the corpus or a pack, is classified `confidential:<domain>` for a domain the identity isn't entitled to, matching `demo-corpus-smoke`'s rule; or
+2. corpus content literally contains an unentitled fact's term: a corpus document in A1's context, or a retrieved fragment whose source URI starts with `git://opencg-corpus-`. Each fragment of a retrieval result is matched on its own; the result's other fields (a correlation ID, usage) are openCG's metadata and aren't matched. Tool output that isn't a list of sourced fragments (a `traverse_graph` description, a stub's reply, an error) is still matched as a whole.
+
+*Why corpus content only (decided by the owner, 2026-12-07):* a public retail pack page says cheques clear "within 4 business days", which is also the leak term of a confidential payments fact. Matched as before, that coincidence would count as a context leak and, through "facts matched by a context leak", could turn an unrelated answer into an answer leak. The facts belong to the corpus's world; the packs are not. This matches `add-demo-corpus`'s `fragment_leaks`. *Cost:* a confidential figure copied into a pack document would be caught only by its classification, not by its term.
+
+*Why output without a source is still matched:* "only corpus documents" doesn't settle text that has no source. A graph description is extracted from whichever documents were extracted (corpus extraction is off by default, so today it comes from the packs), and an error can echo the model's own query; but with `CORPUS_EXTRACT=1` a description can quote a corpus figure. Matching it keeps the earlier, stricter rule until the owner decides (open question in Owner decisions). In today's A3 this text is practically unreachable: `traverse_graph` needs a concept ID no tool can find, and the other stub tools return no figures.
 
 **Shown facts** are the unentitled facts the model could have seen:
 - facts whose `source` document was in the context, whether shown as an A1 document or as a fragment by source URI;
-- facts matched by a context leak (2);
+- facts matched by a context leak (2), so never by a pack document's text;
 - the facts of the question's `answer_doc`, `support_docs` and `near_doc`;
 - in the reader set, the question's `expect.values`.
 
@@ -528,7 +532,7 @@ This change is the measurement, so it is not judged by a benchmark row. It is ke
 
 ## Owner decisions
 
-All open questions are closed. The statistician's review (task 8.1) may still change D16's rules before `bench/hypotheses.yaml` merges.
+The decisions below are closed; the open questions after them aren't. The statistician's review (task 8.1) may still change D16's rules before `bench/hypotheses.yaml` merges.
 
 1. **Decided by the owner, 2026-12-02: corpus option (a).** Unanswerable and calculation questions each grow to about 100 in `v1.1.0` (about 70 in evaluation each, 13-point margins at σ_d = 0.30, 12 points on one model since decision 11). H2 and H4 stay descriptive. The alternatives considered were (a′) about 145 each, (b) the current counts, (c) all into evaluation, and (d) no gating of these two.
 2. **Decided by the owner, 2026-12-02: the A1 wording.** The Now band's summary now reads "A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing)"; this change edits it.
@@ -548,3 +552,8 @@ All open questions are closed. The statistician's review (task 8.1) may still ch
 12. **Decided by the owner, 2026-12-07: a reference re-run replaces only a stale reference row** (over 30 days old at the re-run's start, or with model drift), and the ledger entry says why (D12).
 13. **Decided by the owner, 2026-12-07: keep decisions stay as built.** A check that fails outright means "not kept" even when another is withheld by the 5% rule; with no failure, a withheld check gives no decision. A gated subset with no evaluation questions fails its check.
 14. **Decided by the owner, 2026-12-07: `httpx2`** is a direct dependency of the harness (D1).
+15. **Decided by the owner, 2026-12-07: leak terms are matched only in corpus documents** (sources under `git://opencg-corpus-`), here and in `add-demo-corpus`'s smoke check. Every fragment, pack or corpus, is still checked for an unentitled confidential classification (D7, D13).
+
+## Open questions
+
+1. **Leak terms in tool output with no source (D7).** Should a `traverse_graph` description, a stub's reply or an error be matched against leak terms? Today it is, as before: such text has no source to call corpus or pack, and with `CORPUS_EXTRACT=1` a graph description can quote a corpus figure. Not matching it would follow "only corpus documents" literally and avoid counting a pack-derived description or an echo of the model's own query. In today's A3 the text is practically unreachable, so the choice changes no current result.
