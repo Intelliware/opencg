@@ -158,7 +158,10 @@ def build_a1_context(
 
 # --- A2 / A2b -------------------------------------------------------------------------
 
-# `retrieve_for_context`'s input schema (services/mcp-server/src/tools.ts), word for word.
+# `retrieve_for_context`'s input schema in the openCG build this commit sits on
+# (services/mcp-server/src/tools.ts). It is only the offline default: a run reads the live
+# server's schema from `tools/list` at start and gives A2 that one (D3), because later
+# builds change it (a closed `filters` object, for one).
 RETRIEVAL_INPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -171,12 +174,50 @@ RETRIEVAL_INPUT_SCHEMA = {
     "additionalProperties": False,
 }
 
-SEARCH_KNOWLEDGE = ToolSpec(
-    "search_knowledge",
+SEARCH_DESCRIPTION = (
     "Retrieve context fragments from the knowledge catalogue for a natural language query. "
-    "Returns ordered fragments fitting a token budget.",
-    RETRIEVAL_INPUT_SCHEMA,
+    "Returns ordered fragments fitting a token budget."
 )
+SEARCH_KNOWLEDGE = ToolSpec("search_knowledge", SEARCH_DESCRIPTION, RETRIEVAL_INPUT_SCHEMA)
+
+
+def search_knowledge_spec(input_schema: dict | None = None) -> ToolSpec:
+    """A2's tool: the live `retrieve_for_context` input schema, word for word. The
+    description is A2's own, since A2 returns no correlation ID or usage."""
+    return ToolSpec(
+        SEARCH_KNOWLEDGE.name, SEARCH_DESCRIPTION, input_schema or RETRIEVAL_INPUT_SCHEMA
+    )
+
+
+def filter_keys(input_schema: dict | None) -> tuple[str, ...] | None:
+    """The `filters` keys a closed schema declares, which openCG validates and applies; None
+    for an open `filters` object, which openCG ignores (D3)."""
+    props = (input_schema or {}).get("properties") or {}
+    filters = props.get("filters")
+    if not isinstance(filters, dict) or filters.get("additionalProperties", True) is not False:
+        return None
+    return tuple(sorted((filters.get("properties") or {}).keys()))
+
+
+def parse_filters(raw: object, keys: tuple[str, ...]) -> dict[str, list[str]] | str:
+    """openCG's validation of a closed `filters` object (its tool and /retrieve): each
+    declared key takes a non-empty string or a non-empty list of them. Returns the filters
+    as lists, or the error message openCG gives."""
+    if not isinstance(raw, dict):
+        return "filters must be an object"
+    out: dict[str, list[str]] = {}
+    for key, value in raw.items():
+        if key not in keys:
+            return f'unknown filter "{key}"; supported filters: {", ".join(keys)}'
+        values = [value] if isinstance(value, str) else value
+        if (
+            not isinstance(values, list)
+            or not values
+            or not all(isinstance(v, str) and v for v in values)
+        ):
+            return f'filter "{key}" must be a non-empty string or a non-empty list of strings'
+        out[key] = values
+    return out
 
 
 @dataclass
@@ -238,6 +279,9 @@ class DenseSearch:
     default_top_k: int = 20  # opencg.yaml retrieval.default_top_k
     default_token_budget: int = 4000  # opencg.yaml retrieval.default_token_budget
     out_of_bounds: int = field(default=0)
+    # From the live schema (filter_keys): None ignores `filters`, as an open schema's
+    # openCG does; a tuple validates them and narrows the search, as a closed one's does.
+    filter_keys: tuple[str, ...] | None = None
 
     @staticmethod
     def _int_arg(args: dict, key: str, default: int) -> int | str:
@@ -263,6 +307,13 @@ class DenseSearch:
                 "message": "query is required and must be a non-empty string",
             }
             return ToolOutcome(json.dumps(body), True, {"fragments": []})
+        filters: dict[str, list[str]] = {}
+        if self.filter_keys is not None and "filters" in args:
+            parsed = parse_filters(args["filters"], self.filter_keys)
+            if isinstance(parsed, str):  # openCG's tool refuses it before retrieving
+                body = {"code": "invalid_arguments", "message": parsed}
+                return ToolOutcome(json.dumps(body), True, {"fragments": []})
+            filters = parsed
         top_k = self._int_arg(args, "top_k", self.default_top_k)
         budget = self._int_arg(args, "token_budget", self.default_token_budget)
         for problem in (top_k, budget):
@@ -281,7 +332,8 @@ class DenseSearch:
             return ToolOutcome(json.dumps(body), True, {"fragments": [], "out_of_bounds": True})
         vector, embed_tokens = await self.embed(query)
         try:
-            hits = await self.search(vector, overfetch_limit(top_k), self.allowed_classes)
+            extra = {"filters": filters} if filters else {}
+            hits = await self.search(vector, overfetch_limit(top_k), self.allowed_classes, **extra)
         except Exception as exc:  # Qdrant refusing the query is a tool error, as in openCG
             status = getattr(getattr(exc, "response", None), "status_code", None)
             if isinstance(status, int) and 400 <= status < 500:
@@ -316,18 +368,28 @@ class DenseSearch:
             ],
             "retrieval_tokens": embed_tokens,
             "out_of_bounds": oob,
-            "args": {"top_k": top_k, "token_budget": budget},
+            "args": {
+                "top_k": top_k,
+                "token_budget": budget,
+                **({"filters": filters} if filters else {}),
+            },
         }
         return ToolOutcome(json.dumps({"fragments": fragments}, indent=2), False, record)
 
 
-def dense_tools(search: DenseSearch) -> Tools:
+def dense_tools(search: DenseSearch, input_schema: dict | None = None) -> Tools:
+    """A2's tools. With the live server's schema, A2 offers it and treats `filters` the
+    way that build does."""
+    spec = search_knowledge_spec(input_schema)
+    if input_schema is not None:
+        search.filter_keys = filter_keys(input_schema)
+
     async def call(name: str, args: dict) -> ToolOutcome:
-        if name != SEARCH_KNOWLEDGE.name:
+        if name != spec.name:
             return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
         return await search.run(args)
 
-    return Tools([SEARCH_KNOWLEDGE], call)
+    return Tools([spec], call)
 
 
 def a2b_classes(identity_division: str | None) -> list[str]:
@@ -382,7 +444,9 @@ def parse_retrieval_result(text: str) -> dict:
     }
 
 
-McpCall = Callable[[str, dict], Awaitable[tuple[str, bool]]]
+# (text, is_error) or (text, is_error, _meta): later openCG builds put retrieval usage in
+# the result's `_meta` ("opencg/usage"), not in the text the model sees.
+McpCall = Callable[[str, dict], Awaitable[tuple]]
 ResolveCandidates = Callable[[str], Awaitable[list[str]]]
 
 
@@ -407,8 +471,11 @@ def mcp_tools(
         mcp_name = names.get(name)
         if mcp_name is None:
             return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
-        text, is_error = await call_tool(mcp_name, args)
+        text, is_error, *rest = await call_tool(mcp_name, args)
+        meta = rest[0] if rest and isinstance(rest[0], dict) else {}
         record: dict = {"mcp_name": mcp_name}
+        if isinstance(meta.get("opencg/usage"), dict):
+            record["usage"] = meta["opencg/usage"]  # read for retrieval tokens (D9)
         if mcp_name.endswith("retrieve_for_context"):
             record["out_of_bounds"] = retrieval_out_of_bounds(args)
         if mcp_name.endswith("retrieve_for_context") and not is_error:

@@ -204,7 +204,7 @@ A1 SHALL give the corpus and pack documents the identity may read from the divis
 
 ### Requirement: Plain RAG arms
 
-A2 SHALL offer a search tool with openCG's retrieval input schema and run-time behaviour (declared but unenforced bounds, ignored `filters`), dense search over every collection openCG searches, liveness filtering and skip-and-continue trimming. Each fragment MUST carry `entity_id`, `source`, `source_uri`, `title`, `text`, `score`, `tokens` and `classification`. A2b SHALL be A2 restricted to the identity's classifications.
+A2 SHALL offer a search tool with the live openCG server's retrieval input schema, read at the run's start, and that build's run-time behaviour, including its handling of `filters`, with dense search over every collection openCG searches, liveness filtering and skip-and-continue trimming. Each fragment MUST carry `entity_id`, `source`, `source_uri`, `title`, `text`, `score`, `tokens` and `classification`. A2b SHALL be A2 restricted to the identity's classifications.
 
 #### Scenario: Plain RAG ignores access control
 
@@ -215,6 +215,16 @@ A2 SHALL offer a search tool with openCG's retrieval input schema and run-time b
 
 - **WHEN** `demo-reader` runs the same query in A2b
 - **THEN** no returned chunk is classified `confidential:*`
+
+#### Scenario: Open filters are ignored
+
+- **WHEN** the server's schema declares `filters` as an open object and an A2 model passes any filter
+- **THEN** the search runs as if no filter had been given
+
+#### Scenario: Unknown filter on a closed schema
+
+- **WHEN** the server's schema declares a closed `filters` object and an A2 model passes a key it doesn't declare
+- **THEN** the call returns an `invalid_arguments` tool error, nothing is searched, and the conversation continues
 
 #### Scenario: Tombstoned document
 

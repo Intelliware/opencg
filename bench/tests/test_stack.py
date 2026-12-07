@@ -97,7 +97,17 @@ async def test_mcp_session_wrapper() -> None:
     assert await s.list_tools() == [
         {"name": "opencg/x", "description": "d", "inputSchema": {"type": "object"}}
     ]
-    assert await s.call_tool("opencg/x", {}) == ('{"fragments": []}', False)
+    assert await s.call_tool("opencg/x", {}) == ('{"fragments": []}', False, {})
+
+
+async def test_mcp_session_returns_the_results_meta() -> None:
+    class Text:
+        text = '{"correlation_id": "c", "fragments": []}'
+
+    usage = {"total_tokens_in": 10, "total_tokens_out": 5}
+    result = SimpleNamespace(content=[Text()], isError=False, meta={"opencg/usage": usage})
+    text, is_error, meta = await McpSession(FakeSession(result)).call_tool("opencg/x", {})
+    assert meta == {"opencg/usage": usage} and not is_error
 
 
 @respx.mock

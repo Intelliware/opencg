@@ -164,6 +164,9 @@ class Runner:
     pack_state: str = "all"
     # This session's estimate, set by start(): on RESUME, only the conversations left.
     session_estimate: Estimate | None = None
+    # The live server's `retrieve_for_context` input schema, read at start: A2's tool
+    # offers it word for word and treats `filters` as that build does (D3).
+    retrieval_schema: dict | None = None
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
@@ -203,7 +206,7 @@ class Runner:
                 body = await converse()
             elif arm in ("A2", "A2b"):
                 search = self.stack.dense(a2b_classes(division) if arm == "A2b" else None)
-                tools = dense_tools(search)
+                tools = dense_tools(search, self.retrieval_schema)
                 body = await converse()
             elif arm == "A3":
                 async with self.stack.mcp(key.identity) as session:
@@ -386,9 +389,9 @@ async def start(
         minimums=minimums,
     )
     digest = await runner.stack.embedding_digest()
-    if any(base_arm(a) == "A3" for a in opts.arms):
-        # Map the MCP server's tool names once, at start: a collision fails the run here,
-        # not conversation by conversation.
+    if any(base_arm(a) in ("A2", "A2b", "A3") for a in opts.arms):
+        # Read the MCP server's tools once, at start: a name collision fails the run here,
+        # not conversation by conversation, and A2 gets retrieve_for_context's live schema.
         from opencg_bench.arms import ToolNameCollision, map_tool_names
         from opencg_bench.identities import READER
 
@@ -398,6 +401,7 @@ async def start(
             map_tool_names([t["name"] for t in listed])
         except ToolNameCollision as exc:
             raise RunError(f"the MCP server's tool names can't be mapped: {exc}") from exc
+        runner.retrieval_schema = retrieval_schema(listed)
     if previous is not None:
         runner.pack_state = pf.pack_state
         return _resume(runner, previous, pf, digest, input_files, started)
@@ -452,12 +456,23 @@ async def start(
         "windows": _selected(runner.windows, opts.models),
         "window_sources": _selected(runner.window_sources, opts.models),
         "model_digests": _selected(runner.digests, opts.models),
+        "retrieval_schema": runner.retrieval_schema,
     }
     runner.store.write_manifest(manifest)
     return manifest
 
 
 RESUME_OPTIONS = ("arms", "models", "runs", "kinds", "slice", "limit")
+
+
+def retrieval_schema(listed: list[dict]) -> dict:
+    """`retrieve_for_context`'s input schema as the live server advertises it."""
+    for tool in listed:
+        if str(tool.get("name", "")).endswith("retrieve_for_context"):
+            schema = tool.get("inputSchema")
+            if isinstance(schema, dict):
+                return schema
+    raise RunError("the MCP server lists no retrieve_for_context tool with an input schema")
 
 
 def _selected(by_model: dict, models: list[str]) -> dict:
@@ -527,6 +542,7 @@ def _resume(
         "git_sha": head_sha(),
         "bench_tree": bench_tree(),
         "windows": _selected(runner.windows, previous["models"]),
+        "retrieval_schema": runner.retrieval_schema,
     }
     differ = [k for k, v in current.items() if previous.get(k) != v]
     if previous.get("publishable") and not pf.publishable:

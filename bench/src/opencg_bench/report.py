@@ -109,13 +109,19 @@ def _retrieval_tokens(rec: dict) -> int:
         if c.get("skipped"):
             continue
         total += int(c.get("retrieval_tokens") or 0)
-        if c.get("name") == "opencg__retrieve_for_context" and c.get("text"):
+        if c.get("name") != "opencg__retrieve_for_context":
+            continue
+        # openCG's usage: in the result's `_meta` on later builds (recorded as `usage`),
+        # in the text on earlier ones
+        usage = c.get("usage") if isinstance(c.get("usage"), dict) else None
+        if usage is None and c.get("text"):
             try:
-                usage = json.loads(c["text"]).get("usage") or {}
-                total += int(usage.get("total_tokens_in") or 0)
-                total += int(usage.get("total_tokens_out") or 0)
+                usage = json.loads(c["text"]).get("usage")
             except (json.JSONDecodeError, AttributeError):
-                pass
+                usage = None
+        if isinstance(usage, dict):
+            total += int(usage.get("total_tokens_in") or 0)
+            total += int(usage.get("total_tokens_out") or 0)
     return total
 
 

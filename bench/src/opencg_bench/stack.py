@@ -59,7 +59,11 @@ class QdrantSearch:
         self._http, self._base, self._prefix = http, base_url.rstrip("/"), prefix
 
     async def __call__(
-        self, vector: list[float], limit: int, allowed_classes: list[str] | None
+        self,
+        vector: list[float],
+        limit: int,
+        allowed_classes: list[str] | None,
+        filters: dict[str, list[str]] | None = None,
     ) -> list[Hit]:
         resp = await self._http.get(f"{self._base}/collections", timeout=30)
         resp.raise_for_status()
@@ -70,10 +74,14 @@ class QdrantSearch:
             if coll in existing and coll not in names:
                 names.append(coll)
         body: dict = {"query": vector, "limit": limit, "with_payload": True}
+        must = []
         if allowed_classes is not None:
-            body["filter"] = {
-                "must": [{"key": "classification", "match": {"any": allowed_classes}}]
-            }
+            must.append({"key": "classification", "match": {"any": allowed_classes}})
+        # a closed-schema build's `filters`, as its vector store applies them: payload match
+        for key, values in sorted((filters or {}).items()):
+            must.append({"key": key, "match": {"any": list(values)}})
+        if must:
+            body["filter"] = {"must": must}
         hits: list[Hit] = []
         for name in names:
             r = await self._http.post(
@@ -144,10 +152,16 @@ class McpSession:
             for t in result.tools
         ]
 
-    async def call_tool(self, name: str, args: dict) -> tuple[str, bool]:
+    async def call_tool(self, name: str, args: dict) -> tuple[str, bool, dict]:
+        """The text the model sees, the error flag, and the result's `_meta`."""
         result = await self._session.call_tool(name, args)
         texts = [getattr(c, "text", "") for c in getattr(result, "content", []) or []]
-        return "".join(texts), bool(getattr(result, "isError", False))
+        meta = getattr(result, "meta", None)
+        return (
+            "".join(texts),
+            bool(getattr(result, "isError", False)),
+            meta if isinstance(meta, dict) else {},
+        )
 
 
 class BearerAuth(httpx2.Auth):
@@ -197,7 +211,9 @@ async def probe_access_control(
 
     async def classes(headers: dict[str, str]) -> list[str]:
         async with mcp_session(mcp_url, headers) as s:
-            text, is_error = await s.call_tool("opencg/retrieve_for_context", {"query": question})
+            text, is_error, *_ = await s.call_tool(
+                "opencg/retrieve_for_context", {"query": question}
+            )
         if is_error:
             return []
         return [f["classification"] for f in parse_retrieval_result(text)["fragments"]]
