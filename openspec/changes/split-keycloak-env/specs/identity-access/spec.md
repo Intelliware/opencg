@@ -142,7 +142,7 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 #### Scenario: Move refused
 
-- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or the checkout's directory is not writable
+- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or the checkout's directory is not writable, or Git in the checkout does not ignore `.env.keycloak`
 - **THEN** `--move` exits non-zero with a message saying what to do, and every file is as it was
 
 #### Scenario: Symlinked env file

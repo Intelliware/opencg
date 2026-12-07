@@ -178,6 +178,15 @@ move_lines() {
 	[ -n "$names" ] || die "$example assigns no variables. Nothing was changed."
 	[ -r "$ENV_FILE" ] || die "$ENV_FILE is not readable. Nothing was changed."
 	[ -w "$ROOT" ] || die "$ROOT is not writable, so .env.keycloak and the backup can't be created there. Nothing was changed."
+	# A checkout older than this change doesn't ignore .env.keycloak: a secrets file
+	# that `git add -A` would pick up is never created.
+	if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		local f
+		for f in .env.keycloak .env.bak-keycloak-split; do
+			git -C "$ROOT" check-ignore -q "$f" 2>/dev/null ||
+				die "git in $ROOT does not ignore $f, so it could be committed. Add a \`$f\` line to .gitignore, or to the repository's .git/info/exclude (it applies to every worktree), then run --move again. Nothing was changed."
+		done
+	fi
 	trap cleanup_tmps EXIT
 
 	newtmp moved_tmp

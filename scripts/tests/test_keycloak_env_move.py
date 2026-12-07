@@ -209,6 +209,32 @@ def test_a_checkout_without_the_example_uses_the_scripts_own(root: Path) -> None
     assert (root / ".env.keycloak").read_bytes() == MOVED
 
 
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+def test_refuses_when_git_would_not_ignore_the_keycloak_file(root: Path) -> None:
+    # A checkout older than this change: .gitignore covers .env.bak* but not .env.keycloak.
+    git(root, "init", "-q")
+    (root / ".gitignore").write_text(".env\n.env.bak*\n")
+    before = snapshot(root)
+    p = move(root)
+    assert p.returncode == 1
+    assert "does not ignore .env.keycloak, so it could be committed" in p.stderr
+    assert ".git/info/exclude" in p.stderr
+    assert snapshot(root) == before
+
+
+def test_info_exclude_is_enough(root: Path) -> None:
+    git(root, "init", "-q")
+    (root / ".gitignore").write_text(".env\n.env.bak*\n")
+    with (root / ".git" / "info" / "exclude").open("a") as f:
+        f.write(".env.keycloak\n")
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert (root / ".env.keycloak").read_bytes() == MOVED
+
+
 def test_usage_names_move(root: Path) -> None:
     p = move(root, "--bogus")
     assert p.returncode == 1
