@@ -167,7 +167,8 @@ move_lines() {
 	if [ -L "$ENV_FILE" ]; then
 		target="$(readlink "$ENV_FILE")"
 		case "$target" in /*) ;; *) target="$ROOT/$target" ;; esac
-		die "$ENV_FILE is a symlink to $target. Run --move against the checkout that holds the file, so .env.keycloak sits next to it: OPENCG_ROOT=$(cd "$(dirname "$target")" && pwd -P) scripts/keycloak-env.sh --move. Nothing was changed."
+		target="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"
+		die "$ENV_FILE is a symlink to $target. Run --move against the checkout that holds the file, so .env.keycloak sits next to it: OPENCG_ROOT=$(dirname "$target") scripts/keycloak-env.sh --move. Nothing was changed."
 	fi
 	# A checkout older than this change has no example; the names come from the
 	# script's own checkout then.

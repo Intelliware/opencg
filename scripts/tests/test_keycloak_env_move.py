@@ -187,6 +187,7 @@ def test_refuses_a_symlinked_env_and_names_the_real_checkout(root: Path, tmp_pat
     (worktree / ".env").symlink_to(Path("..") / "checkout" / ".env")
     p = move(worktree)
     assert p.returncode == 1
+    assert f"is a symlink to {root.resolve() / '.env'}. Run --move" in p.stderr
     assert f"OPENCG_ROOT={root.resolve()} scripts/keycloak-env.sh --move" in p.stderr
     assert (root / ".env").read_bytes() == ORIGINAL
     assert sorted(x.name for x in worktree.iterdir()) == [".env"]
