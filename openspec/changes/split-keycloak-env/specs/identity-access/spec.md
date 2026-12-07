@@ -140,6 +140,7 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 - **WHEN** an earlier `--move` was killed (for example with SIGKILL) after writing `.env.keycloak` and before replacing `.env`, and the operator runs it again
 - **THEN** it finishes the move, because `.env.keycloak` holds exactly the lines it would move
+- **AND** it removes the temporary copies of `.env` that the killed run left behind
 
 #### Scenario: Interrupted or failing move
 
@@ -149,7 +150,7 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 #### Scenario: Move refused
 
-- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or either of those two paths is a symlink or not a regular file, or `.env` has a quoted value that continues on the next line, or the checkout's directory is not writable, or Git in the checkout does not ignore (or tracks) `.env.keycloak`, the backup or a `.env.bak-keycloak-split.tmp-*` file, or Git can't answer, or an extra argument is given
+- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or either of those two paths is a symlink or not a regular file, or `.env` has a quoted value that continues on the next line, or the checkout's directory is not writable, or Git in the checkout does not ignore (or tracks) `.env.keycloak`, the backup or a `.env.bak-keycloak-split.tmp-*` file, or Git can't answer, or an extra argument is given, or another `--move` is running in the checkout
 - **THEN** `--move` exits non-zero with a message saying what to do, and every file's bytes and mode are as they were
 
 #### Scenario: Symlinked env file

@@ -49,8 +49,10 @@ KEPT = (
 
 # Stubs put ahead of the real tools on PATH; each runs the real tool otherwise.
 SLOW_CMP = """#!/bin/bash
-# The first call (the backup check) signals the test, then waits to be interrupted.
-if [ ! -e "$STUB_MARK" ]; then : > "$STUB_MARK"; sleep "${STUB_SLEEP:-30}"; fi
+# Call 1 checks the backup, call 2 .env.keycloak, call 3 the new .env. At call
+# $STUB_PAUSE_AT it tells the test, then waits to be interrupted.
+n=$(( $(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_COUNT"
+if [ "$n" = "${STUB_PAUSE_AT:-1}" ]; then : > "$STUB_MARK"; sleep "${STUB_SLEEP:-30}"; fi
 exec /usr/bin/cmp "$@"
 """
 FAILING_MV = """#!/bin/bash
@@ -318,14 +320,27 @@ def test_refuses_a_fifo_or_directory_at_the_backup_path_without_hanging(root: Pa
     refused(root, needle="is a symlink or not a regular file")
 
 
-def test_refuses_a_multi_line_quoted_value(root: Path) -> None:
-    (root / ".env").write_bytes(
-        ORIGINAL + b'OPENCG__CERT="dummy-secret-line-1\ndummy-secret-line-2"\n'
-    )
+@pytest.mark.parametrize(
+    "value",
+    [b'"dummy-secret-line-1\ndummy-secret-line-2"', b"'dummy-secret-line-1\ndummy-secret-line-2'"],
+    ids=["double-quoted", "single-quoted"],
+)
+def test_refuses_a_multi_line_quoted_value(root: Path, value: bytes) -> None:
+    (root / ".env").write_bytes(ORIGINAL + b"OPENCG__CERT=" + value + b"\n")
     refused(
         root,
         needle="line 10 of .env (OPENCG__CERT) starts a quoted value that continues on the next line",
     )
+
+
+def test_escaped_quotes_and_malformed_lines_are_not_multi_line(root: Path) -> None:
+    # A backslash-escaped quote doesn't close a double-quoted value; a line whose
+    # text before `=` isn't a name is no assignment, so it stays and is never echoed.
+    extra = b'OPENCG__X="a\\"b" # c\nnot a dummy-secret-name="unclosed\n'
+    (root / ".env").write_bytes(ORIGINAL + extra)
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert (root / ".env").read_bytes() == KEPT + extra
 
 
 def test_refuses_a_read_only_directory(root: Path) -> None:
@@ -341,16 +356,18 @@ def test_refuses_a_read_only_directory(root: Path) -> None:
 
 
 def test_refuses_a_symlinked_env_and_names_the_real_checkout(root: Path, tmp_path: Path) -> None:
-    worktree = tmp_path / "work tree"
+    spaced = tmp_path / "main checkout"
+    root.rename(spaced)
+    worktree = tmp_path / "worktree"
     worktree.mkdir()
-    (worktree / "link2").symlink_to(Path("..") / "checkout" / ".env")
+    (worktree / "link2").symlink_to(Path("..") / "main checkout" / ".env")
     (worktree / ".env").symlink_to("link2")
-    refused(worktree, needle=f"is a symlink to {root.resolve() / '.env'}. Run --move", extra=root)
-    p = move(worktree)
-    assert (
-        f"OPENCG_ROOT={str(root.resolve()).replace(' ', chr(92) + ' ')} scripts/keycloak-env.sh --move"
-        in p.stderr
+    refused(
+        worktree, needle=f"is a symlink to {spaced.resolve() / '.env'}. Run --move", extra=spaced
     )
+    p = move(worktree)
+    quoted = str(spaced.resolve()).replace(" ", "\\ ")
+    assert f"OPENCG_ROOT={quoted} scripts/keycloak-env.sh --move" in p.stderr
 
 
 def test_refuses_a_hard_linked_env(root: Path, tmp_path: Path) -> None:
@@ -379,17 +396,12 @@ def stubbed(tmp_path: Path, name: str, body: str) -> dict[str, str]:
     return {"PATH": f"{bindir}:{os.environ['PATH']}", "STUB_MARK": str(tmp_path / "stub-mark")}
 
 
-@pytest.mark.parametrize(
-    ("sig", "group"),
-    [(signal.SIGINT, True), (signal.SIGTERM, False), (signal.SIGHUP, False)],
-    ids=["ctrl-c-to-the-process-group", "term", "hup"],
-)
-def test_a_signal_mid_move_leaves_env_intact_and_no_temp_file(
-    root: Path, tmp_path: Path, sig: signal.Signals, group: bool
-) -> None:
-    before = snapshot(root)
+def start_paused(root: Path, tmp_path: Path, pause_at: int, sleep: int) -> subprocess.Popen:
+    """Start --move in its own process group; return once it pauses at cmp call PAUSE_AT."""
     extra = stubbed(tmp_path, "cmp", SLOW_CMP)
-    extra["STUB_SLEEP"] = "30" if group else "2"
+    extra.update(
+        STUB_PAUSE_AT=str(pause_at), STUB_SLEEP=str(sleep), STUB_COUNT=str(tmp_path / "cmp-count")
+    )
     p = subprocess.Popen(
         ["bash", str(SCRIPT), "--move"],
         env=environment(root, extra),
@@ -398,15 +410,37 @@ def test_a_signal_mid_move_leaves_env_intact_and_no_temp_file(
         text=True,
         start_new_session=True,
     )
+    deadline = time.monotonic() + 20
+    while not Path(extra["STUB_MARK"]).exists():
+        if p.poll() is not None or time.monotonic() > deadline:
+            p.kill()
+            pytest.fail(f"the move never paused: {p.communicate()}")
+        time.sleep(0.05)
+    return p
+
+
+@pytest.mark.parametrize(
+    ("sig", "group", "pause_at"),
+    [
+        (signal.SIGINT, True, 1),
+        (signal.SIGINT, True, 2),
+        (signal.SIGTERM, False, 2),
+        (signal.SIGHUP, False, 2),
+    ],
+    ids=["ctrl-c-after-backup", "ctrl-c-after-keycloak-file", "term", "hup"],
+)
+def test_a_signal_mid_move_leaves_env_intact_and_no_temp_file(
+    root: Path, tmp_path: Path, sig: signal.Signals, group: bool, pause_at: int
+) -> None:
+    before = snapshot(root)
+    p = start_paused(root, tmp_path, pause_at, 30 if group else 2)
     try:
-        deadline = time.monotonic() + 20
-        while not Path(extra["STUB_MARK"]).exists():
-            assert p.poll() is None, p.communicate()
-            assert time.monotonic() < deadline, "the move never reached the backup check"
-            time.sleep(0.05)
-        # The backup and the temporary files (one holding the moved lines) exist now.
+        # The backup and the temporary files (one holding the moved lines) exist
+        # now; after the second check, .env.keycloak too.
         assert (root / ".env.bak-keycloak-split").exists()
+        assert (root / ".env.keycloak").exists() is (pause_at == 2)
         assert list(root.glob(".env.bak-keycloak-split.tmp-*"))
+        assert (root / ".env.bak-keycloak-split.lock").is_symlink()
         if group:
             os.killpg(p.pid, sig)  # what Ctrl-C in a terminal does
         else:
@@ -419,6 +453,68 @@ def test_a_signal_mid_move_leaves_env_intact_and_no_temp_file(
     assert out == ""
     no_leftovers(root, err)
     assert snapshot(root) == before
+
+
+def test_a_run_after_sigkill_removes_the_leftovers_and_finishes(root: Path, tmp_path: Path) -> None:
+    p = start_paused(root, tmp_path, 2, 30)
+    os.killpg(p.pid, signal.SIGKILL)  # no trap runs
+    p.communicate(timeout=20)
+    leftovers = list(root.glob(".env.bak-keycloak-split.tmp-*"))
+    assert leftovers, "SIGKILL leaves the temporary files (copies of .env)"
+    assert (root / ".env.bak-keycloak-split.lock").is_symlink(), "and a stale lock"
+    p2 = move(root)
+    assert p2.returncode == 0, p2.stderr
+    assert f"removed {len(leftovers)} temporary file(s) left by an interrupted --move." in p2.stderr
+    assert (root / ".env").read_bytes() == KEPT
+    assert (root / ".env.keycloak").read_bytes() == MOVED
+    assert not (root / ".env.bak-keycloak-split.lock").exists()
+
+
+def test_a_refusal_leaves_an_older_runs_leftovers_alone(root: Path) -> None:
+    (root / ".env.bak-keycloak-split.tmp-OLD123").write_bytes(ORIGINAL)
+    (root / ".env.bak-keycloak-split").write_text("OPENCG__ENVIRONMENT=dev\n")
+    before = snapshot(root)
+    p = subprocess.run(
+        ["bash", str(SCRIPT), "--move"],
+        env=environment(root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 1 and "differs from .env" in p.stderr
+    assert MARK not in p.stderr
+    assert snapshot(root) == before
+
+
+def test_refuses_while_another_move_holds_the_lock(root: Path) -> None:
+    (root / ".env.bak-keycloak-split.lock").symlink_to(str(os.getpid()))
+    refused(root, needle=f"another --move (process {os.getpid()}) is running")
+
+
+def test_takes_over_a_stale_lock(root: Path) -> None:
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (root / ".env.bak-keycloak-split.lock").symlink_to(str(dead.pid))
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert not (root / ".env.bak-keycloak-split.lock").exists()
+
+
+LOGGING = """#!/bin/bash
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "$STUB_ORDER"
+exec REAL "$@"
+"""
+
+
+def test_flushes_to_disk_before_replacing_env(root: Path, tmp_path: Path) -> None:
+    extra = stubbed(tmp_path, "sync", LOGGING.replace("REAL", "/bin/sync"))
+    stubbed(tmp_path, "mv", LOGGING.replace("REAL", "/bin/mv"))
+    extra["STUB_ORDER"] = str(tmp_path / "order")
+    assert move(root, env=extra).returncode == 0
+    order = (tmp_path / "order").read_text().splitlines()
+    replace = next(i for i, x in enumerate(order) if x.startswith("mv -f") and x.endswith("/.env"))
+    assert any(x.startswith("sync") for x in order[:replace]), order
+    assert any(x.startswith("mv -n") and x.endswith("/.env.keycloak") for x in order[:replace])
 
 
 def test_a_failed_rename_of_env_undoes_the_run(root: Path, tmp_path: Path) -> None:
@@ -527,3 +623,55 @@ def test_info_exclude_in_a_real_worktree_is_enough(tmp_path: Path) -> None:
     status = git(wt, "status", "--porcelain", "--untracked-files=all").splitlines()
     assert "?? .env.keycloak" not in status
     assert not [x for x in status if x.startswith("?? .env.bak")]
+
+
+def test_git_dir_in_the_environment_does_not_fool_the_check(root: Path, tmp_path: Path) -> None:
+    # Another repository whose exclude file ignores everything --move writes.
+    git(root, "init", "-q")
+    (root / ".gitignore").write_text(".env\n")
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    with (other / ".git" / "info" / "exclude").open("a") as f:
+        f.write(".env.keycloak\n.env.bak*\n")
+    before = snapshot(root)
+    p = move(root, env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(root)})
+    assert p.returncode == 1
+    assert "does not ignore .env.keycloak (or tracks it)" in p.stderr
+    assert snapshot(root) == before
+
+
+def test_a_relative_root_with_an_equals_sign(tmp_path: Path) -> None:
+    # awk would read an operand like `a=b/.env` as a variable assignment.
+    r = tmp_path / "a=b"
+    r.mkdir()
+    shutil.copy(EXAMPLE, r / ".env.keycloak.example")
+    (r / ".env").write_bytes(ORIGINAL)
+    (tmp_path / "docker-stub").write_text("#!/bin/sh\necho 5.7.0\n")
+    (tmp_path / "docker-stub").chmod(0o755)
+    e = environment(r, {"OPENCG_ROOT": "a=b"})
+    for args in (["--move"], []):
+        p = subprocess.run(
+            ["bash", str(SCRIPT), *args],
+            cwd=tmp_path,
+            env=e,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert p.returncode == 0, p.stderr
+    assert (r / ".env.keycloak").read_bytes() == MOVED
+    assert (r / ".env").read_bytes() == KEPT
+
+
+def test_a_failed_preparation_on_resume_leaves_the_keycloak_mode(
+    root: Path, tmp_path: Path
+) -> None:
+    shutil.copy2(root / ".env", root / ".env.bak-keycloak-split")
+    (root / ".env.keycloak").write_bytes(MOVED)
+    (root / ".env.keycloak").chmod(0o644)
+    before = snapshot(root)
+    p = move(root, env=stubbed(tmp_path, "chgrp", "#!/bin/bash\nexit 1\n"))
+    assert p.returncode == 1
+    assert "could not prepare the new .env. Nothing was changed." in p.stderr
+    assert snapshot(root) == before
