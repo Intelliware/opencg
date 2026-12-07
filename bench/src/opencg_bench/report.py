@@ -733,6 +733,12 @@ def stale_reasons(
             f"the re-run isn't comparable with the reference row {reference}: "
             + "; ".join(problems)
         )
+    if dt_parse(man["run_started"]) < dt_parse(ref_man["run_started"]):
+        # an older run would rewind the reference, and its model IDs differ the other way
+        raise ReportError(
+            f"the run started before the reference row {reference} it would replace: a "
+            "re-run must be newer"
+        )
     limit = int(((hyp or {}).get("keep_rule") or {}).get("reference_max_age_days", 30))
     age = (dt_parse(man["run_started"]) - dt_parse(ref_man["run_started"])).days
     reasons = []

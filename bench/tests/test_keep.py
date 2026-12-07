@@ -557,3 +557,19 @@ async def test_a_digest_only_change_asks_a_keep_to_re_run_the_reference(tmp_path
             corpus_dir=ds.root,
             keep_arm="A4-x",
         )
+
+
+async def test_a_re_run_never_rewinds_the_reference_to_an_older_run(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    _set_digest(base.store, "sha256:aaa")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    old = await _a4(tmp_path, ds, run_id="old", arms=["A3"])
+    _started(old.store, "2025-12-01")  # before the reference, under another digest
+    _set_digest(old.store, "sha256:zzz")
+    with pytest.raises(report.ReportError, match="started before the reference row base:A3"):
+        report.build(
+            old.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+    assert report.current_reference(ledger) == "base:A3"
