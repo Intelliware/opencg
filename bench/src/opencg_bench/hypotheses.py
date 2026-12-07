@@ -175,6 +175,13 @@ def evaluate_baseline(
         unset = "target not set (statistician)" if target is None else None
         if hname == "H6" and unset is None and spec.get("reader_evaluation_n") is None:
             unset = "reader_evaluation_n not set (statistician)"
+        floor = int(spec.get("reader_evaluation_min") or 0) if hname == "H6" else 0
+        if unset is None and hname == "H6" and int(spec["reader_evaluation_n"]) < floor:
+            # review R1: under 220 the test is underpowered; it is re-planned, not run
+            unset = (
+                f"reader_evaluation_n {spec['reader_evaluation_n']} is below the "
+                f"pre-registered floor of {floor}: re-plan H6 before pre-registration"
+            )
         for model in models:
             for new, ref in spec["comparisons"]:
                 name = f"{hname}:{new}-{ref}:{model}"

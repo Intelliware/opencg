@@ -611,6 +611,11 @@ The confirmatory family SHALL be H1 (A3 entitled accuracy over A2 and A2b, null 
 - **WHEN** on gemma4:31b A3's reader-set withheld rate exceeds A2's and Holm at m = 3 rejects "difference at most δ_R"
 - **THEN** H6 is shown as confirmed
 
+#### Scenario: Reader set below its floor
+
+- **WHEN** the pre-registration sets H6's reader-set sample size below its floor of 220
+- **THEN** the report does not evaluate H6 and says to re-plan it before pre-registration
+
 #### Scenario: δ_R comes from the pre-registration
 
 - **WHEN** the report evaluates H6

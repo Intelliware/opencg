@@ -67,7 +67,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 ## 7. Calibration and the corpus tag
 
 - [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm on gemma4:31b; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
-- [ ] 7.2 Two-sided calibration audit on gemma4:31b: 40 right and 40 not-right outcomes, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request
+- [ ] 7.2 Two-sided calibration audit on gemma4:31b: 40 right and 40 not-right outcomes, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request, with A3's development-slice reader withheld rate: below 60%, revisit δ_R with the owner before 8.2 (review R1)
 - [ ] 7.3 Owner confirms or changes the `mixed` decision (not right by default) from the audit
 - [ ] 7.4 Lock the scorer version
 - [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
@@ -75,7 +75,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 ## 8. Statistical review and pre-registration
 
 - [ ] 8.1 **Gate: human statistician review.** A statistician reviews D16 (the tests, the H1 and H6 confirmatory family on gemma4:31b with Holm m = 3, the margins, the one-model keep rule and its gain test's α, and the planning values) and sets H6's δ_R and the reader-set sample size, starting from the recommended 25 points. Any changes land in this change's design and spec first. **Nothing that depends on the hypotheses runs before this task is ticked:** not 8.2 or 8.3, and no scored run (any run that includes evaluation questions), baseline (9.2) or margin check (9.3). Calibration runs on the development slice (7.1) are allowed before it.
-- [ ] 8.2 After 8.1: generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, the confirmatory family of H1's two tests and H6's one on gemma4:31b with Holm m = 3 and the statistician's δ_R, descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
+- [ ] 8.2 After 8.1: generate the evaluation IDs from the seed and the pinned corpus; write `bench/hypotheses.yaml` (seed, evaluation IDs, kind minimums, the confirmatory family of H1's two tests and H6's one on gemma4:31b with Holm m = 3, H6's δ_R (25 points) and its reader-set sample size (every reader-set evaluation question, at least 220, else re-plan H6), descriptive H2–H5, the keep-rule table, margins and planning σ_d); land it on `main` in its own pull request
 - [ ] 8.3 Rebase the harness branch onto `main`, so `hypotheses_commit` is an ancestor of every scored run
 
 ## 9. Baseline and publication

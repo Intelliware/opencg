@@ -74,11 +74,10 @@ def test_h1_met_but_not_confirmed() -> None:
 
 def test_h6_with_its_target() -> None:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
-    hyp["confirmatory"]["H6"]["target_points"] = 25
-    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 60
-    rows = arm_rows("A3", "gemma", 0.95, set_="reader") + arm_rows(
-        "A2", "gemma", 0.1, set_="reader"
-    )
+    assert hyp["confirmatory"]["H6"]["target_points"] == 25  # review R1
+    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 220  # every reader question, the floor
+    rows = arm_rows("A3", "gemma", 0.95, n=220, set_="reader")
+    rows += arm_rows("A2", "gemma", 0.1, n=220, set_="reader")
     rows += (
         arm_rows("A3", "gemma", 0.9) + arm_rows("A2", "gemma", 0.2) + arm_rows("A2b", "gemma", 0.2)
     )
@@ -171,6 +170,7 @@ def test_h6_with_a_different_reader_count_is_not_confirmed() -> None:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
     hyp["confirmatory"]["H6"]["target_points"] = 25
     hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 59  # the run has 60
+    hyp["confirmatory"]["H6"]["reader_evaluation_min"] = 0  # the floor is tested on its own
     res = evaluate_baseline(_h6_rows(), hyp, ["gemma", "opus"])
     h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
     assert all(not t["confirmed"] and t["p"] == 1.0 for t in h6)
@@ -211,6 +211,7 @@ def test_a_withheld_h6_is_never_met() -> None:
     hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
     hyp["confirmatory"]["H6"]["target_points"] = 25
     hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 59
+    hyp["confirmatory"]["H6"]["reader_evaluation_min"] = 0  # the floor is tested on its own
     res = evaluate_baseline(_h6_rows(), hyp, ["gemma", "opus"])
     h6 = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
     assert all(t["met"] is False for t in h6)
@@ -388,3 +389,21 @@ def test_the_gain_test_is_at_0_01_and_the_guards_at_0_05() -> None:
     assert guards and all(c["alpha"] == 0.05 and c["passed"] for c in guards)
     old = {**HYP, "keep_rule": {**HYP["keep_rule"], "gain_alpha": 0.05}}
     assert keep_decision(rows, old, ["gemma", "opus"], "A4-x", "A3")["kept"] is True
+
+
+def test_h6_below_the_reader_floor_is_re_planned_not_run() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    assert hyp["confirmatory"]["H6"]["reader_evaluation_min"] == 220
+    hyp["confirmatory"]["H6"]["reader_evaluation_n"] = 60  # every reader question, but too few
+    res = evaluate_baseline(_h6_rows(), hyp, ["gemma"])
+    (h6,) = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert not h6["confirmed"] and h6["p"] == 1.0
+    assert "below the pre-registered floor of 220: re-plan H6" in h6["note"]
+
+
+def test_h6_without_its_delta_r_is_not_evaluated() -> None:
+    hyp = yaml.safe_load((BENCH / "hypotheses.template.yaml").read_text())
+    hyp["confirmatory"]["H6"]["target_points"] = None
+    res = evaluate_baseline(_h6_rows(), hyp, ["gemma"])
+    (h6,) = [t for t in res["confirmatory"] if t["name"].startswith("H6")]
+    assert "target not set" in h6["note"] and not h6["confirmed"]
