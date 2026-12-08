@@ -278,9 +278,32 @@ dcr_delete() {
 import json, sys
 print("authorization: Bearer " + json.load(open(sys.argv[1]))["registration_access_token"])
 ' "$AUTH_HEADER_DIR/dcr-$name.json" >"$header") || return 1
-  curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X DELETE -H "@$header" \
-    "$OIDC_ISSUER/clients-registrations/openid-connect/$client" || true
+  local code
+  code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X DELETE -H "@$header" \
+    "$OIDC_ISSUER/clients-registrations/openid-connect/$client" || true)"
   rm -f "$header"
+  # Deleted: the response (and its token) is no longer needed by dcr_cleanup.
+  [ "$code" != 204 ] || rm -f "$AUTH_HEADER_DIR/dcr-$name.json"
+  printf '%s' "$code"
+}
+
+# dcr_cleanup: delete every probe client dcr_register created that is still
+# registered (a probe that unexpectedly succeeded, or a run interrupted before
+# its delete), each with its own registration access token. The exit trap
+# runs it before auth_cleanup, which removes the responses holding those
+# tokens. Best effort and quiet.
+dcr_cleanup() {
+  local file name
+  [ -n "$AUTH_HEADER_DIR" ] && [ -d "$AUTH_HEADER_DIR" ] || return 0
+  for file in "$AUTH_HEADER_DIR"/dcr-*.json; do
+    [ -f "$file" ] || continue
+    name="${file##*/dcr-}"
+    name="${name%.json}"
+    if [ -n "$(dcr_client_id "$name")" ]; then
+      dcr_delete "$name" >/dev/null 2>&1 || true
+    fi
+    rm -f "$file"
+  done
 }
 
 # acurl_as CLIENT_ID CURL_ARGS...: curl with CLIENT_ID's bearer token in oidc

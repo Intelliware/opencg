@@ -96,6 +96,7 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
     kill "$OVERALL_TIMER" >/dev/null 2>&1 || true

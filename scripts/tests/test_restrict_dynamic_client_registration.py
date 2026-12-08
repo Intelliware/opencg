@@ -900,3 +900,85 @@ def test_smoke_registration_verdict(tmp_path: Path, setting: str, ci: str, verdi
     )
     assert p.returncode == 0, p.stderr
     assert p.stdout.strip() == verdict
+
+
+CURL_STUB = r"""#!/bin/bash
+# Logs each call with the bearer token from its -H @file header, answers 204.
+header=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = -H ] && case "$a" in @*) header="${a#@}" ;; esac
+  prev="$a"
+done
+token="$( [ -n "$header" ] && sed -n 's/^authorization: Bearer //p' "$header")"
+printf 'CURL %s TOKEN %s\n' "${@: -1}" "$token" >>"$CURL_LOG"
+printf '204'
+"""
+
+
+def run_lib(tmp_path: Path, script: str) -> subprocess.CompletedProcess[str]:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    executable(bindir / "curl", CURL_STUB)
+    env = clean_env(
+        OPENCG_ROOT=str(tmp_path),
+        KEYCLOAK_URL="http://keycloak.test:8380",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        CURL_LOG=str(tmp_path / "curl.log"),
+    )
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'set -euo pipefail; source "{REPO}/tests/smoke/lib.sh"; auth_init; {script}',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_smoke_dcr_cleanup_deletes_leftover_probe_clients_with_their_tokens(tmp_path: Path) -> None:
+    p = run_lib(
+        tmp_path,
+        """
+        printf '{"client_id":"cid-local","registration_access_token":"rat-local"}' >"$AUTH_HEADER_DIR/dcr-local.json"
+        printf '{"client_id":"cid-remote","registration_access_token":"rat-remote"}' >"$AUTH_HEADER_DIR/dcr-remote.json"
+        printf '{"error":"insufficient_scope"}' >"$AUTH_HEADER_DIR/dcr-refused.json"
+        dcr_cleanup
+        ls -A "$AUTH_HEADER_DIR"
+        auth_cleanup
+        """,
+    )
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.strip() == ""  # every response and header file is gone
+    calls = sorted((tmp_path / "curl.log").read_text().splitlines())
+    issuer = "http://keycloak.test:8380/realms/opencg"
+    assert calls == [
+        f"CURL {issuer}/clients-registrations/openid-connect/cid-local TOKEN rat-local",
+        f"CURL {issuer}/clients-registrations/openid-connect/cid-remote TOKEN rat-remote",
+    ]
+
+
+def test_smoke_dcr_delete_drops_the_response_so_cleanup_skips_it(tmp_path: Path) -> None:
+    p = run_lib(
+        tmp_path,
+        """
+        printf '{"client_id":"cid-local","registration_access_token":"rat-local"}' >"$AUTH_HEADER_DIR/dcr-local.json"
+        echo "delete=$(dcr_delete local)"
+        dcr_cleanup
+        auth_cleanup
+        """,
+    )
+    assert p.returncode == 0, p.stderr
+    assert "delete=204" in p.stdout
+    assert len((tmp_path / "curl.log").read_text().splitlines()) == 1
+
+
+def test_smoke_exit_trap_cleans_probe_clients_before_removing_tokens() -> None:
+    body = (REPO / "tests" / "smoke" / "run.sh").read_text()
+    cleanup = body[body.index("cleanup() {") :]
+    cleanup = cleanup[: cleanup.index("\n}\n")]
+    assert "dcr_cleanup" in cleanup
+    assert cleanup.index("dcr_cleanup") < cleanup.index("auth_cleanup")
