@@ -67,7 +67,8 @@
 - [x] 7.2 `smoke-obs` mode in `tests/smoke/run.sh` (helpers in `lib.sh`): apply both overlays; bounded checks for Prometheus targets, token increase and cost series, an MCP `retrieve_for_context` call over HTTP, the Tempo trace by `correlation_id` (span names and a single `trace_id`), the Grafana dashboard list compared with the files, and Grafana refusing an unauthenticated request (401)
 - [ ] 7.3 Confirm each new smoke check fails red against a deliberately broken config (for example, Tempo exporter removed, ingestion `/metrics` unmounted), then green
 - [x] 7.4 CI: add an `observability` job running `make smoke-obs` on every PR to `main`, pushes to `main` and nightly, with no path filter, in parallel with `stack`; upload compose logs and Prometheus target state on failure; confirm the `stack` job's duration is unchanged
-- [ ] 7.5 Add `observability` to `.github/rulesets/main-branch-protection.json`; after the job has passed on `main`, apply the ruleset to the live repository with `gh api` (confirm with the owner before running it) and check an open PR shows the new required check
+- [x] 7.5 Add `observability` to `.github/rulesets/main-branch-protection.json`, and wait for the job to pass on `main` (green on `main`, for example the nightly run of 2026-12-08)
+- [ ] 7.5a **Open, owner action.** Apply the ruleset to the live repository, then check an open PR shows `observability` as a required check. Confirm with the owner before running: `gh api --method PUT repos/Intelliware/opencg/rulesets/27004889 --input .github/rulesets/main-branch-protection.json`. On 2026-12-08 the live "Main Branch Protection" ruleset still required only `static`, `stack` and `dependency-review`
 
 ## 8. Documentation
 
@@ -89,6 +90,6 @@
 | Task | Disposition |
 |---|---|
 | 7.3 Red-then-green proof of each new smoke check | Roadmap `add-observability-negative-checks` |
-| 7.5 `observability` as a required check | The ruleset file lists it and the job passes on `main`. Applying it to the live repository is an owner action outside OpenSpec |
+| 7.5a Apply the ruleset to the live repository | Open, owner action: tracked by the unticked task above, not a roadmap item, because it is a repository setting rather than an OpenSpec change. The ruleset file lists the check and the job passes on `main`; until the owner applies it, `main` does not block on `observability` |
 | 9.4a `add-log-aggregation` follow-up | Roadmap `add-log-aggregation` |
 | 9.5 Archive | Done by this archive |
