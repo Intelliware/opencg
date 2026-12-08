@@ -14,6 +14,7 @@ from opencg_bench.normalise import (
     contains_value,
     lenient_match,
     numbers,
+    quantity,
 )
 from opencg_bench.scoring import discloses, outcome, score
 
@@ -49,7 +50,7 @@ def test_seconds_are_a_unit(text) -> None:
 def test_a_decade_is_not_seconds() -> None:
     (n,) = numbers("since the 1990s")
     assert n.unit is None and n.is_year
-    assert numbers("a 30s timeout")[0].unit == "seconds"
+    assert numbers("a 30 s timeout")[0].unit == "seconds"
 
 
 # 3. number words anywhere, but not ordinary words
@@ -394,3 +395,50 @@ def test_two_hundred_days_is_not_2() -> None:
     assert not contains_value("two hundred days", {"value": 2, "unit": "days"})
     assert contains_value("two hundred days", {"value": 200, "unit": "days"})
     assert not contains_value("the twenty-first floor", {"value": 20, "unit": None})
+
+
+@pytest.mark.parametrize(
+    ("text", "unit"),
+    [
+        ("11 s", "seconds"),
+        ("11s", "seconds"),
+        ("a 5s timeout", "seconds"),
+        ("a 30 s timeout", "seconds"),
+        ("takes 11 s.", "seconds"),
+        ("a 10-second delay", "seconds"),
+        ("2 secs", "seconds"),
+        # plurals of a number ending in 0, after a number word, or a capital S
+        ("a 30s timeout", None),
+        ("in their 30s", None),
+        ("the low 50s", None),
+        ("HTTP 500s", None),
+        ("10s of millions", None),
+        ("10 S. Main", None),
+        ("5S", None),
+        ("3 S&P", None),
+    ],
+)
+def test_a_bare_s_is_seconds_only_when_lowercase_and_not_a_plural(text, unit) -> None:
+    assert numbers(text)[0].unit == unit
+
+
+def test_five_nines_is_a_plural() -> None:
+    assert [(n.value, n.unit) for n in numbers("five 9s")] == [(5.0, None), (9.0, None)]
+
+
+def test_second_before_a_hyphenated_word_is_an_ordinal() -> None:
+    assert numbers("one second-line representative") == []
+    assert [(n.value, n.unit) for n in numbers("Wave 3 second-region")] == [(3.0, None)]
+    assert numbers("one second")[0].unit == "seconds"
+
+
+def test_one_point_is_not_a_number() -> None:
+    assert numbers("at one point") == []
+    assert numbers("one point of contact") == []
+    assert numbers("3 points")[0].unit == "points"
+    assert canon_unit("pt") == "points"
+
+
+def test_a_bare_s_quantity_keeps_its_unit() -> None:
+    q = quantity("11 s")
+    assert q is not None and (q.value, q.unit) == (11.0, "seconds")

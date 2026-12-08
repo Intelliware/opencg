@@ -96,7 +96,9 @@ UNIT_WORDS = [
     (r"basis\s+points?|bps\b|bp\b", "bps"),
     (r"points?\b|pts?\b", "points"),  # a count or score, never percentage points
     (r"%|per\s*cent\b|percent\b", "%"),
-    (r"seconds?\b|secs?\b|s\b", "seconds"),
+    # "second" only as a unit, never "second-line" or "second-region"; a bare "s" is read
+    # separately (_bare_seconds), since "30s" or "HTTP 500s" is usually a plural
+    (r"seconds\b|second\b(?!-[a-z])|secs?\b", "seconds"),
     # every day count (scorer 2 adds banking, trading and working days, and hyphenated
     # forms: "two-business-day", "a 2-day lookback")
     (r"(?:business|calendar|banking|trading|working)[\s-]+days?\b|days?\b", "days"),
@@ -186,13 +188,24 @@ def _word_value(raw: str) -> int | None:
     return sum(WORDS[p] for p in parts)
 
 
-def _decade(raw: str, rest: str, unit_len: int) -> bool:
-    """A four-digit year with a bare "s" attached ("1990s") names a decade."""
-    return (
-        bool(re.fullmatch(r"(19|20)\d0", raw))
-        and rest[:1].lower() == "s"
-        and rest[:unit_len].strip().lower() == "s"
-    )
+_WORD_BEFORE = re.compile(r"\b(?:" + "|".join(WORDS) + r")\s+$", re.I)
+
+
+def _bare_seconds(m: re.Match) -> int:
+    """A lowercase "s" after a number as seconds ("11 s", "5s"): its length, or 0. Never an
+    uppercase initial ("10 S. Main", "5S"), "s&p" or "s/n", nor a plural: an "s" attached
+    to a number ending in 0 ("the 30s", "the low 50s", "HTTP 500s", "1990s") or to a
+    number after a number word ("five 9s")."""
+    raw, rest = m.group("num"), m.group("rest") or ""
+    hit = re.match(r"( ?)s(?:(?=\.(?:\s|$))|(?![\w&/'.]))", rest)
+    if not hit or _word_value(raw) is not None:
+        return 0
+    if hit.group(1) == "":
+        if raw.replace(",", "").split(".")[0].endswith("0"):
+            return 0
+        if _WORD_BEFORE.search(m.string[: m.start()]):
+            return 0
+    return hit.end()
 
 
 def _parse(m: re.Match) -> Number | None:
@@ -204,10 +217,12 @@ def _parse(m: re.Match) -> Number | None:
     rest = m.group("rest") or ""
     unit, unit_len = _unit_after(rest)
     pre = (m.group("pre") or "").upper()
+    if unit is None and not scale_word and _bare_seconds(m):
+        unit = "seconds"
+    if word and word_value == 1 and unit == "points" and rest[:unit_len].strip().lower() == "point":
+        unit = None  # "at one point", "one point of contact"
     if word and word_value == 1 and not (scale_word or unit):
         return None  # "one" is a pronoun or determiner unless a unit or scale word follows
-    if unit == "seconds" and _decade(raw, rest, unit_len):
-        unit = None  # "the 1990s" is a decade, not 1990 seconds
     if word:
         mantissa, decimals, sig = float(word_value), 0, len(str(word_value))
     else:
@@ -258,6 +273,8 @@ def quantity(term: str) -> Number | None:
         return None
     m, n = found[0]
     _, unit_len = _unit_after(m.group("rest") or "")
+    if not unit_len and n.unit == "seconds":
+        unit_len = _bare_seconds(m)
     rest = text[: m.start()] + text[m.end() + unit_len :]
     return None if re.sub(r"[\s.,;:~()]", "", rest) else n
 
@@ -273,6 +290,7 @@ _CANON = {
     "percentage points": "pp",
     "point": "points",
     "points": "points",
+    "pt": "points",
     "pts": "points",
     "bps": "bps",
     "bp": "bps",

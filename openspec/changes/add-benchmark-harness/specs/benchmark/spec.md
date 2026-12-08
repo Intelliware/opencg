@@ -360,6 +360,16 @@ For answer scoring, percent, percentage points ("percentage points" or "pp" only
 - **WHEN** the expected value is 11 seconds and the answer says "11 s" or "11 seconds"
 - **THEN** the value matches, and "11 minutes" does not
 
+#### Scenario: A plural is not seconds
+
+- **WHEN** the answer says "the 1990s", "the low 50s", "HTTP 500s", "five 9s" or "a second-line team"
+- **THEN** none of them is a number of seconds
+
+#### Scenario: An ordinal or fraction in words
+
+- **WHEN** the answer says "the twenty-first floor", "two-thirds of staff" or "twenty-twenty"
+- **THEN** none of them is a number, and "two hundred days" is 200 days
+
 #### Scenario: A number word
 
 - **WHEN** the expected value is 3 and the answer says "three emails"
