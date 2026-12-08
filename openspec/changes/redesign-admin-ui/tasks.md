@@ -186,13 +186,15 @@ Left for phase 8 (8.2), because the shared stack is in use for the owner's hands
 
 ## 7. Documentation
 
-- [ ] 7.1 Add `docs/ADMIN_UI.md`, "Using the admin UI": the pages, the command palette, the full keyboard shortcut table, themes, the help page and the two auth modes, following `docs/STYLE.md`.
+- [x] 7.1 Add `docs/ADMIN_UI.md`, "Using the admin UI": the pages, the command palette, the full keyboard shortcut table, themes, the help page and the two auth modes, following `docs/STYLE.md`.
   - Add its row to the README's Documentation table.
   - Replace the README's Admin UI closing paragraph with one sentence on `⌘K` / `Ctrl+K` and `?`, and the link.
   - Point the shortcut documentation vitest at `docs/ADMIN_UI.md`.
   - Add `/help` to the admin UI pages line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`. Add a project-conventions bullet: colours come from tokens, and lint rejects raw palette classes and hex.
 
   Verify with `make check-docs`, `make check-agent-guides` and vitest
+
+  Done. The shortcut documentation vitest is `src/lib/shortcuts-docs.test.ts`. It checks that the table lists exactly the map, in order, and it fails if the doc drifts. The README's page table also gained a `/help` row, `docs/STYLE.md` lists the admin UI among what `docs/` holds, and the agent guides' "Where stuff lives" entry names the new file. No screenshots: neither the task nor `docs/STYLE.md` asks for them, and the style guide prefers diagrams. The owner's walkthrough (8.5) checks the page against the running UI.
 
 ## 8. Verification
 

@@ -70,6 +70,7 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 - **TypeScript imports**: the admin UI uses `bundler` moduleResolution; do NOT add `.js` extensions to app-code imports.
 - **Python tests against asyncpg**: use a fake `_Pool` / `_Conn` pattern that records SQL + args. See `services/pipeline/tests/test_catalog.py` for the canonical example.
 - **Admin UI components**: every shared component lives in `src/components/` and MUST have a `*.stories.tsx` neighbour. The `add-admin-vector-and-content` admin-ui spec is load-bearing on this rule.
+- **Admin UI colours come from tokens**: semantic CSS variables in `services/admin-ui/src/app/globals.css` (light and dark), mapped in `tailwind.config.ts`. Lint rejects raw Tailwind palette classes (`text-emerald-600`) and hex colours in authored code; canvas code reads the variables with `getComputedStyle`. Need a new colour? Add a token in both themes, plus its contrast pair in `src/lib/tokens.test.ts`.
 - **Client → pipeline calls**: client components go through Next route handlers under `src/app/api/proxy/...`. The pipeline URL is compose-internal, not reachable from the browser.
 - **Compose ports**: use `${OPENCG__SERVICE__HOST_PORT:-default}` so collisions can be dodged via `.env`.
 - **Audit logs are append-only**: enforced by triggers on `opencg.audit_log` and `opencg.graph_audit_log`. Don't UPDATE them; write a state-transition row instead.
@@ -123,7 +124,7 @@ services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hyd
 demo/                               synthetic demo packs, personas and demo-seed/reset/smoke scripts (docs/DEMO.md)
 infra/compose/docker-compose.demo.yml  demo overlay: packs mounted into ingestion, persona API keys file
 .github/                            CI workflow, Dependabot, ruleset, templates
-docs/                               README's reference: ARCHITECTURE, API, MCP, OPERATIONS (runbook), DEMO, STYLE (doc rules)
+docs/                               README's reference: ARCHITECTURE, API, MCP, OPERATIONS (runbook), ADMIN_UI (using the admin UI), DEMO, STYLE (doc rules)
 ```
 
 ## Secrets
@@ -143,7 +144,7 @@ make up-obs && make smoke-obs                               # OPTIONAL: Promethe
 open http://localhost:3000                                   # admin UI
 ```
 
-Admin UI pages: `/` (overview), `/graph`, `/vectors`, `/entities`, `/queries`, `/ingestion`.
+Admin UI pages: `/` (overview), `/graph`, `/vectors`, `/entities`, `/queries`, `/ingestion`, `/help` (help and status). How to use them is in `docs/ADMIN_UI.md`.
 
 ## Common gotchas (learned the hard way)
 
