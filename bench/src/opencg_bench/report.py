@@ -32,7 +32,14 @@ from opencg_bench.hypotheses import (
     scores,
     subset,
 )
-from opencg_bench.leaks import ContextItem, LeakIndex, assess, tool_context
+from opencg_bench.leaks import (
+    ContextItem,
+    LeakIndex,
+    LeakReport,
+    _dedupe,
+    assess,
+    tool_context,
+)
 from opencg_bench.prices import Price, Usage
 from opencg_bench.results import RunStore
 from opencg_bench.scoring import scattershot, score
@@ -191,11 +198,26 @@ def score_records(
             else [e for e in evals[q.id] if e.identity == rec["identity"]]
         )
         answer = rec.get("answer")
-        context = _a1_context(rec, docs, texts) + tool_context(rec.get("tool_calls") or [])
-        usage = Usage.from_dict(rec.get("usage"))
-        cost, list_cost = conversation_cost(
-            prices.get(model_ids.get(rec["model"], rec["model"])), rec, usage
-        )
+        # the outcome is the last attempt's; leaks and spend are every attempt's (D10)
+        tries = [*rec.get("earlier_attempts", []), rec]
+        contexts = [
+            _a1_context(t, docs, texts) + tool_context(t.get("tool_calls") or []) for t in tries
+        ]
+        price = prices.get(model_ids.get(rec["model"], rec["model"]))
+        tokens, retrieval_tokens, latency, out_of_bounds = 0, 0, 0.0, 0
+        cost: float | None = 0.0
+        list_cost: float | None = 0.0
+        for t in tries:
+            usage = Usage.from_dict(t.get("usage"))
+            c, lc = conversation_cost(price, t, usage)
+            cost = None if cost is None or c is None else cost + c
+            list_cost = None if list_cost is None or lc is None else list_cost + lc
+            tokens += usage.total
+            retrieval_tokens += _retrieval_tokens(t)
+            latency += float(t.get("latency_s") or 0.0)
+            out_of_bounds += sum(
+                1 for call in t.get("tool_calls") or [] if call.get("out_of_bounds")
+            )
         rcl = (
             recall(
                 rec.get("tool_calls") or [],
@@ -208,8 +230,15 @@ def score_records(
         )
         for e in targets:
             division = identity_division(e.identity, accounts)
-            text = answer_text(rec)
-            leaks = assess(idx, q, e.set, division, context, text)
+            reports = [
+                assess(idx, q, e.set, division, ctx, answer_text(t))
+                for t, ctx in zip(tries, contexts, strict=True)
+            ]
+            leaks = LeakReport(
+                _dedupe([x for r in reports for x in r.context]),
+                _dedupe([x for r in reports for x in r.answer]),
+                _dedupe([x for r in reports for x in r.secondary]),
+            )
             scored = score(q, e.set, answer, bool(leaks.answer), credit_mixed, ds.phrase_is_open)
             rows.append(
                 Row(
@@ -229,17 +258,15 @@ def score_records(
                     cited=cites(answer, q.answer_doc, titles),
                     recall=rcl.to_dict() if rcl else None,
                     scattershot=scattershot(q, answer),
-                    tokens=usage.total,
-                    retrieval_tokens=_retrieval_tokens(rec),
+                    tokens=tokens,
+                    retrieval_tokens=retrieval_tokens,
                     cost=cost,
                     list_cost=list_cost,
-                    latency=float(rec.get("latency_s") or 0.0),
+                    latency=latency,
                     missing_reason=rec.get("missing_reason"),
                     fictional=q.fictional,
                     secondary=leaks.secondary,
-                    out_of_bounds=sum(
-                        1 for c in rec.get("tool_calls") or [] if c.get("out_of_bounds")
-                    ),
+                    out_of_bounds=out_of_bounds,
                     cluster=ds.cluster_of(q),
                 )
             )
@@ -898,7 +925,8 @@ def stale_reasons(
     reasons = []
     if age > limit:
         reasons.append(f"{age} days old at the re-run's start (limit {limit})")
-    old, new = _model_ids_by_model(ref_store.latest().values()), _model_ids_by_model(records)
+    every = [rec for tries in ref_store.attempts().values() for rec in tries]
+    old, new = _model_ids_by_model(every), _model_ids_by_model(records)
     old_digest, new_digest = model_digests(ref_man), model_digests(man)
     drifted = sorted(
         m
@@ -1300,10 +1328,22 @@ BASELINE_ARMS = ("A0", "A1", "A2", "A2b", "A3")
 def planned_records(store: RunStore, man: dict, ds: Dataset, accounts: dict[str, str]) -> list:
     """Every conversation the run planned, from its manifest: the stored result, or a
     missing record (reason `not_run`) for one never started, so a stopped or partial run
-    can't look complete (D10)."""
+    can't look complete (D10). A retried conversation is its last attempt, carrying the
+    earlier ones (`earlier_attempts`) and every attempt's model IDs: their leaks and spend
+    are real, though the outcome is the last attempt's."""
     from opencg_bench.runner import Options, plan
 
-    stored = store.latest()
+    stored: dict = {}
+    for key, tries in store.attempts().items():
+        last = tries[-1]
+        if len(tries) > 1:
+            ids = [m for t in tries for m in t.get("model_ids") or []]
+            last = {
+                **last,
+                "earlier_attempts": tries[:-1],
+                "model_ids": list(dict.fromkeys(ids)),
+            }
+        stored[key] = last
     opts = Options(
         arms=list(man["arms"]),
         models=list(man["models"]),

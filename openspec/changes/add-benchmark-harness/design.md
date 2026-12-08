@@ -333,7 +333,7 @@ The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_
 - **The 5% rule.** An arm and model with more than 5% missing on a subset gets no headline and no decision on that subset; its row shows the missing rate and reasons. The rule is applied per gated subset (D16).
 - **Worst case.** Whenever compared arms have any missing conversations, the scorecard shows the worst-case (Manski) bound beside the complete-case difference (D16).
 - `make bench RESUME=<run-id>` runs only conversations with **no stored result**.
-- `RETRY_MISSING=1` reruns, once, conversations missing for a **transient** reason only: a rate limit, a timeout, or a server or connection error after the SDK's retries. The first attempt stays in the record. Refusals, unparseable answers and `call_limit` are model behaviour and are never retried.
+- `RETRY_MISSING=1` reruns, once, conversations missing for a **transient** reason only: a rate limit, a timeout, or a server or connection error after the SDK's retries. The first attempt stays in the record, and the scorecard keeps it (PR review, 2026-12-08): the outcome is the last attempt's, but the leaks and spend are every attempt's. Context and answer leaks are the union over attempts, so a figure stated before a timeout still counts, and in the reader set makes the outcome disclosed; tokens, cost and time are summed; and every attempt's model IDs count towards model drift. Refusals, unparseable answers and `call_limit` are model behaviour and are never retried.
 
 ### D11. The split, pre-registration and offline verification
 

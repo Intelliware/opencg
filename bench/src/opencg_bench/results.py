@@ -100,6 +100,13 @@ class RunStore:
             out[Key.of(rec)] = rec
         return out
 
+    def attempts(self) -> dict[Key, list[dict]]:
+        """Every attempt per conversation key, in the order they ran."""
+        out: dict[Key, list[dict]] = {}
+        for rec in self.records():
+            out.setdefault(Key.of(rec), []).append(rec)
+        return out
+
     def todo(self, planned: list[Key], retry_missing: bool = False) -> list[Key]:
         """Keys to run: those with no stored result, plus, with `retry_missing`,
         those missing for a transient reason that haven't been retried yet (D10)."""
