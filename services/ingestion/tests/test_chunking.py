@@ -169,6 +169,55 @@ def test_heading_like_lines_in_code_fences_and_front_matter_are_ignored():
     assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
 
 
+def test_crlf_front_matter_is_not_a_heading_source():
+    text = f"---\r\ntitle: X\r\n# yaml comment\r\n---\r\n\r\n{_filler('a')}\n\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0) == ["", "", ""]
+
+
+def test_a_longer_fence_holds_a_shorter_one():
+    text = (
+        "# Policy\n\n````md\n```\n# inside\n```\n## still inside\n````\n\n"
+        f"{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_hard_slices_take_the_heading_in_force_at_their_own_start():
+    # One paragraph (no blank lines) longer than the target, with a heading inside.
+    first = "# Policy\n" + "a " * 200
+    second = "## Exceptions\n" + "b " * 200
+    paths = _paths(first + "\n" + second, target_chars=300, overlap_chars=0)
+    assert paths[0] == "Policy"
+    assert paths[-1] == "Policy > Exceptions"
+    # A slice before the heading line stays under the earlier path.
+    assert paths[1] == "Policy"
+
+
+def test_hard_slice_opening_on_a_heading_line_is_under_it():
+    text = "# A\n" + "x" * 296 + "\n## B\n" + "y" * 400
+    # The second slice starts on the newline before "## B".
+    paths = _paths(text, target_chars=300, overlap_chars=0)
+    assert paths[:2] == ["A", "A > B"]
+
+
+def test_headings_off_gives_no_heading_path():
+    text = f"# Policy\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert all(
+        c.metadata == {}
+        for c in chunk_text(text, target_chars=320, overlap_chars=0, headings=False)
+    )
+
+
+def test_code_fallback_chunks_get_no_heading_path(tmp_path, monkeypatch):
+    import opencg_ingestion.chunking as chunking
+
+    monkeypatch.setattr(chunking.gex, "extract", lambda paths, parallel: {"nodes": []})
+    p = tmp_path / "script.py"
+    source = "# Configure the thing\nX = 1\n"
+    p.write_text(source)
+    assert [c.metadata for c in chunk_code_by_symbols(p, source)] == [{}]
+
+
 def test_no_headings_means_no_heading_path():
     assert chunk_text("plain words only")[0].metadata == {}
     assert all(p == "" for p in _paths(f"{_filler('a')}\n\n{_filler('b')}", target_chars=320))

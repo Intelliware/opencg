@@ -30,6 +30,7 @@ from opentelemetry import trace
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.graph_writer import write_code_graph
+from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
 
@@ -169,7 +170,7 @@ async def ingest_documents(
                 # ingest does not abort.
                 chunks, code_graph = await _extract_code(tracer, doc, path)
             else:
-                chunks = chunk_text(doc.body)
+                chunks = chunk_text(doc.body, headings=path.suffix.lower() in MARKDOWN_EXTS)
                 code_graph = None
 
             for ch_index, ch in enumerate(chunks):
@@ -381,7 +382,7 @@ async def _extract_code(
         except Exception as exc:
             log.warning("graphifyy failed for %s: %s; using text chunker", doc.source_uri, exc)
             span.record_exception(exc)
-            return chunk_text(doc.body), None
+            return chunk_text(doc.body, headings=False), None
         span.set_attribute("latency_ms", int((time.perf_counter() - start) * 1000))
         return chunks, graphify_result
 
@@ -424,7 +425,9 @@ async def run(
 
     started = time.perf_counter()
     try:
-        docs = list(ingest_repo(repo_url, cfg.tenant))
+        docs = list(
+            ingest_repo(repo_url, cfg.tenant, content_titles=cfg.retrieval.basics.document_profile)
+        )
         log.info("ingesting %d documents from %s", len(docs), repo_url)
         summary = await ingest_documents(
             docs,

@@ -114,7 +114,7 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [Chunk(index=0, text="one"), Chunk(index=1, text="two")],
+        lambda text, **kwargs: [Chunk(index=0, text="one"), Chunk(index=1, text="two")],
     )
 
     doc = GitDocument(
@@ -152,7 +152,7 @@ async def test_document_limit_stops_before_second_parent(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [Chunk(index=0, text=text)],
+        lambda text, **kwargs: [Chunk(index=0, text=text)],
     )
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
@@ -206,7 +206,7 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [
+        lambda text, **kwargs: [
             Chunk(index=0, text="one"),
             Chunk(index=1, text="two"),
             Chunk(index=2, text="three"),
@@ -256,7 +256,9 @@ def _text_only(monkeypatch):
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
-    monkeypatch.setattr(pipeline_runner, "chunk_text", lambda text: [Chunk(index=0, text=text)])
+    monkeypatch.setattr(
+        pipeline_runner, "chunk_text", lambda text, **kwargs: [Chunk(index=0, text=text)]
+    )
 
 
 def _doc(index: int) -> GitDocument:
@@ -303,18 +305,57 @@ async def test_run_counts_success_and_failure(monkeypatch):
     failed_before = _sample("opencg_ingestion_runs_total", failed)
     chunks_before = _sample("opencg_ingestion_chunks_total", {"connector": "git"})
 
-    monkeypatch.setattr(git_connector, "ingest_repo", lambda url, tenant: [_doc(0)])
+    monkeypatch.setattr(git_connector, "ingest_repo", lambda url, tenant, **kwargs: [_doc(0)])
     await pipeline_runner.run("https://example.com/repo.git", cfg, run_id="run-1")
     assert _sample("opencg_ingestion_runs_total", ok) == ok_before + 1
     assert _sample("opencg_ingestion_chunks_total", {"connector": "git"}) == chunks_before + 1
 
-    def refuse(url, tenant):
+    def refuse(url, tenant, **kwargs):
         raise RuntimeError("clone refused")
 
     monkeypatch.setattr(git_connector, "ingest_repo", refuse)
     with pytest.raises(RuntimeError):
         await pipeline_runner.run("https://example.com/repo.git", cfg)
     assert _sample("opencg_ingestion_runs_total", failed) == failed_before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_on", [True, False])
+async def test_document_profile_switch_reaches_the_connector_titles(monkeypatch, profile_on):
+    from opencg_ingestion.connectors import git as git_connector
+
+    _text_only(monkeypatch)
+    seen: list[bool] = []
+
+    def ingest_repo(url, tenant, *, content_titles):
+        seen.append(content_titles)
+        return []
+
+    monkeypatch.setattr(git_connector, "ingest_repo", ingest_repo)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    cfg.retrieval.basics.document_profile = profile_on
+    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    assert seen == [profile_on]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "headings"), [("guide.md", True), ("config.yaml", False)])
+async def test_only_markdown_text_gets_heading_paths(monkeypatch, path, headings):
+    _text_only(monkeypatch)
+    calls: list[bool] = []
+
+    def chunk_text(text, **kwargs):
+        calls.append(kwargs["headings"])
+        return [Chunk(index=0, text=text)]
+
+    monkeypatch.setattr(pipeline_runner, "chunk_text", chunk_text)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    doc = _doc(0)
+    doc.metadata = {"path": path}
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    assert calls == [headings]
 
 
 @pytest.mark.asyncio
@@ -407,7 +448,9 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [Chunk(index=0, text="the fee is ten", metadata={"heading_path": "Fees"})],
+        lambda text, **kwargs: [
+            Chunk(index=0, text="the fee is ten", metadata={"heading_path": "Fees"})
+        ],
     )
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False

@@ -104,8 +104,8 @@ class RetrievalBasicsCfg(BaseModel):
     """One switch per retrieval fix (improve-retrieval-basics, design D8).
 
     Each exists so the benchmark can run a fix as its own ablation row; all
-    default on. `document_profile` is read at ingest time, so changing it needs
-    a re-ingest.
+    default on. `document_profile` covers the embedded text and the content-derived
+    document titles; it is read at ingest time, so changing it needs a re-ingest.
     """
 
     lexical_chunks_only: bool = True
