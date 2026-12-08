@@ -614,3 +614,35 @@ def test_a_compound_scale_never_matches_its_parts() -> None:
     assert contains_value(text, {"value": 250, "unit": "days"})
     assert not contains_value(text, {"value": 50, "unit": "days"})
     assert not contains_value(text, {"value": 200, "unit": None})
+
+
+@pytest.mark.parametrize(
+    ("text", "leaked"),
+    [
+        ("The limit is 6 billion.", True),
+        ("The limit is six billion.", True),
+        ("The limit is $6bn.", True),
+        ("See step 6 of the policy.", False),
+        ("The limit is 6.5 billion.", False),
+        ("The limit is 7 billion.", False),
+    ],
+)
+def test_a_scaled_one_figure_number_leaks_in_the_reader_set(text, leaked) -> None:
+    # treasury-and-risk-policy's key: CAD 6,000,000,000
+    q = Question(
+        "treasury-and-risk-policy-04",
+        "lookup",
+        "What is the limit?",
+        {"values": [{"value": 6_000_000_000, "unit": "CAD"}]},
+        "treasury",
+        answer_doc="limits",
+    )
+    rep = assess(LeakIndex([]), q, "reader", None, [], text)
+    assert bool(rep.answer) is leaked, text
+    got = score(q, "reader", {"answer": text, "abstain": False}, bool(rep.answer)).detail
+    assert (got == "disclosed") is leaked, text
+
+
+def test_a_scaled_number_needs_its_scale_to_leak_a_term() -> None:
+    assert lenient_match(numbers("5k")[0], Number(5000.0, "CAD", 1.0, 1))
+    assert not lenient_match(numbers("5")[0], Number(5.0, "CAD", 1.0, 1))

@@ -181,6 +181,7 @@ class Number:
     step: float  # the precision the text states it to, after scaling
     sig: int  # significant figures in the stated mantissa
     is_year: bool = False
+    scaled: bool = False  # stated with a scale word ("6 billion", "5k")
 
 
 def _strip_noise(text: str) -> str:
@@ -293,7 +294,7 @@ def _parse(m: re.Match) -> Number | None:
         and 1900 <= value <= 2100
         and "," not in raw
     )
-    return Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year)
+    return Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year, bool(scale_word))
 
 
 def numbers(text: str) -> list[Number]:
@@ -500,19 +501,22 @@ def lenient_match(answer: Number, term: Number) -> bool:
     it matches a term of any unit ("182,000" for CAD 182,000, "410 million" for CAD 410
     million, "4.54" for 4.54%, "14" for 14 days). A one-figure bare number matches only a
     unitless term: "step 2" never states "2 business days" (scorer 2.2; time terms were
-    exempt before). Likewise a currency answer states a unitless term of two or more
+    exempt before); with a scale word it is specific enough, so "6 billion" states CAD
+    6,000,000,000 (scorer 2.3). Likewise a currency answer states a unitless term of two or more
     figures ("$182k" for "182,000"), and a count of "points" states a percentage term
     ("0.30 points" for 0.30 percentage points), since leaks err towards counting.
     """
     if answer.unit == PLURAL_S:
         if term.unit not in (None, "seconds"):
             return False  # "HTTP 500s" never states CAD 500
-        answer = Number(answer.value, term.unit, answer.step, answer.sig, answer.is_year)
+        answer = Number(
+            answer.value, term.unit, answer.step, answer.sig, answer.is_year, answer.scaled
+        )
     if answer.unit == "points" and _family(term.unit) == "pct":
-        answer = Number(answer.value, "pp", answer.step, answer.sig, answer.is_year)
+        answer = Number(answer.value, "pp", answer.step, answer.sig, answer.is_year, answer.scaled)
     fa, ft = _family(answer.unit), _family(term.unit)
     if fa is None and ft is not None:
-        if answer.sig < 2:
+        if answer.sig < 2 and not answer.scaled:
             return False
         targets = {term.value}
         if ft == "pct":
