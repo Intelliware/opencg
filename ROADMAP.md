@@ -104,7 +104,7 @@ Each item has:
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
-- **Depends on:** add-benchmark-harness
+- **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** add-foundation 5.6
 
 **Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
