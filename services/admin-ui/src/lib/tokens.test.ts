@@ -14,12 +14,34 @@ const CSS = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8").rep
 
 const DECLARATION = /--([\w-]+)\s*:\s*([^;]+);/g;
 
-/** Declarations of one selector, merged across every block that uses it. */
-function block(selector: string): Record<string, string> {
+/**
+ * Drops every `@media` block, matching braces so nested rules go with it.
+ * The reduced-motion block redeclares `:root` tokens as 0ms; read as part of
+ * the base theme, it would overwrite them.
+ */
+function withoutMediaBlocks(css: string): string {
+  let out = "";
+  let at = 0;
+  for (let start = css.indexOf("@media", at); start !== -1; start = css.indexOf("@media", at)) {
+    out += css.slice(at, start);
+    let depth = 0;
+    let i = css.indexOf("{", start);
+    for (; i < css.length; i++) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}" && --depth === 0) break;
+    }
+    at = i + 1;
+  }
+  return out + css.slice(at);
+}
+
+/** Declarations of one selector, merged across its top-level blocks only. */
+function tokensOf(css: string, selector: string): Record<string, string> {
+  const top = withoutMediaBlocks(css);
   const out: Record<string, string> = {};
   const needle = `${selector} {`;
-  for (let at = CSS.indexOf(needle); at !== -1; at = CSS.indexOf(needle, at + 1)) {
-    const body = CSS.slice(at + needle.length, CSS.indexOf("}", at));
+  for (let at = top.indexOf(needle); at !== -1; at = top.indexOf(needle, at + 1)) {
+    const body = top.slice(at + needle.length, top.indexOf("}", at));
     for (const [, name, value] of body.matchAll(DECLARATION)) {
       out[name] = value.trim();
     }
@@ -44,8 +66,20 @@ function colourTokens(vars: Record<string, string>): string[] {
     .sort();
 }
 
-const light = block(":root");
-const dark = { ...light, ...block(".dark") };
+/** Colour tokens one theme defines and the other does not, in both directions. */
+function parityGaps(css: string): { missingFromDark: string[]; onlyInDark: string[] } {
+  const lightNames = colourTokens(tokensOf(css, ":root"));
+  const darkNames = colourTokens(tokensOf(css, ".dark"));
+  return {
+    missingFromDark: lightNames.filter((name) => !darkNames.includes(name)),
+    onlyInDark: darkNames.filter((name) => !lightNames.includes(name)),
+  };
+}
+
+const light = tokensOf(CSS, ":root");
+// On its own, not spread over :root: a token .dark leaves out must show up
+// as missing rather than quietly inherit the light value.
+const dark = tokensOf(CSS, ".dark");
 
 // --- WCAG 2.2 contrast -----------------------------------------------------
 
@@ -96,13 +130,16 @@ const PAIRS: Array<[string, string[], number, string]> = [
   ["fg-subtle", SURFACES, 4.5, "tertiary text"],
   ["fg-dimmed", SURFACES, 4.5, "tombstoned and unsupported rows"],
   ["fg-on-brand", ["brand", "brand-hover"], 4.5, "text on a brand surface"],
+  ["destructive-foreground", ["destructive"], 4.5, "text on a destructive button or badge"],
   ["success-fg", [...SURFACES, "success-subtle"], 4.5, "success text"],
   ["warning-fg", [...SURFACES, "warning-subtle"], 4.5, "warning text"],
   ["danger-fg", [...SURFACES, "danger-subtle"], 4.5, "danger text"],
   ["info-fg", [...SURFACES, "info-subtle"], 4.5, "info text"],
   // Boundaries, focus and meaningful non-text
   ["border-strong", ["bg", "panel"], 3, "input outline"],
-  ["ring", ["bg", "bg-subtle", "panel"], 3, "focus indicator"],
+  // elevated is the menu and palette surface; bg-subtle is the focused item
+  // the ring is drawn inside.
+  ["ring", ["bg", "bg-subtle", "panel", "elevated"], 3, "focus indicator"],
   ["brand", ["bg", "panel"], 3, "brand icons and large text"],
   ["success", ["bg", "panel"], 3, "status dot"],
   ["warning", ["bg", "panel"], 3, "status dot"],
@@ -122,7 +159,20 @@ const THEMES: Array<[string, Record<string, string>]> = [
 
 describe("design tokens", () => {
   it("defines every colour token in both themes", () => {
-    expect(colourTokens(dark)).toEqual(colourTokens(light));
+    expect(parityGaps(CSS)).toEqual({ missingFromDark: [], onlyInDark: [] });
+  });
+
+  it("notices when .dark leaves a token out", () => {
+    const dropped = CSS.replace(/(\.dark\s*\{[^}]*?)--warning-fg\s*:[^;]+;/, "$1");
+    expect(dropped).not.toBe(CSS);
+    expect(parityGaps(dropped).missingFromDark).toEqual(["warning-fg"]);
+  });
+
+  it("reads the base theme without the reduced-motion overrides", () => {
+    expect(light["duration-fast"]).toBe("120ms");
+    expect(light["duration-base"]).toBe("180ms");
+    // ...which still exist, inside their media query.
+    expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*:root\s*\{[^}]*--duration-fast:\s*0ms/);
   });
 
   it("defines the shape, spacing, elevation, motion and type tokens", () => {

@@ -67,7 +67,7 @@ const COLOURS: ReadonlyArray<{ group: string; swatches: ReadonlyArray<[string, s
     group: "Lines and focus",
     swatches: [
       ["border", "bg-border"],
-      ["border-strong", "bg-input"],
+      ["border-strong", "bg-border-strong"],
       ["ring", "bg-ring"],
     ],
   },

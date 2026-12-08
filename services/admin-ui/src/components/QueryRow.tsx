@@ -45,7 +45,7 @@ export function QueryRow(props: QueryRowProps) {
       <span
         className={
           isError
-            ? "font-semibold text-destructive"
+            ? "font-semibold text-danger-fg"
             : "font-semibold text-success-fg"
         }
       >

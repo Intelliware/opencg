@@ -86,7 +86,9 @@ const config: Config = {
         "chart-5": token("chart-5"),
 
         // shadcn aliases — the variables themselves alias the tokens above
-        border: token("border"),
+        // `border-strong` is the 3:1 outline token; without this key,
+        // `border-border-strong` would generate no CSS at all.
+        border: { DEFAULT: token("border"), strong: token("border-strong") },
         input: token("input"),
         ring: token("ring"),
         background: token("background"),

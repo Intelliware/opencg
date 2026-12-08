@@ -23,7 +23,7 @@ export function StatCard({ label, value, delta, deltaLabel, spark, error }: Stat
       </CardHeader>
       <CardContent className="flex items-end justify-between gap-2">
         {error ? (
-          <span className="text-sm text-destructive">{error}</span>
+          <span className="text-sm text-danger-fg">{error}</span>
         ) : (
           <div>
             <div className="text-2xl font-semibold tabular-nums">{value}</div>
