@@ -27,6 +27,14 @@ export interface ToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
+/** One filter value: the same rule `validateFilters` applies at call time. */
+const FILTER_VALUE_SCHEMA = {
+  oneOf: [
+    { type: "string", minLength: 1 },
+    { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+  ],
+};
+
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: "opencg/retrieve_for_context",
@@ -43,10 +51,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           description:
             "Narrow the search. Each key takes one value or a list; access control still applies.",
           properties: {
-            source: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
-            classification: {
-              oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
-            },
+            source: FILTER_VALUE_SCHEMA,
+            classification: FILTER_VALUE_SCHEMA,
           },
           additionalProperties: false,
         },

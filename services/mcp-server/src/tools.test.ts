@@ -162,6 +162,19 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
     expect(filters.additionalProperties).toBe(false);
   });
 
+  it("advertises the same non-empty rule the call enforces", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const filters = (tool.inputSchema.properties as any).filters;
+    for (const key of ["source", "classification"]) {
+      expect(filters.properties[key]).toEqual({
+        oneOf: [
+          { type: "string", minLength: 1 },
+          { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+        ],
+      });
+    }
+  });
+
   it("forwards valid filters", async () => {
     const pipeline = new FakePipeline();
     await callTool(
@@ -175,7 +188,14 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
     });
   });
 
-  it.each([[{ owner: "x" }], [{ source: 3 }], [{ classification: [] }], [["source"]]])(
+  it.each([
+    [{ owner: "x" }],
+    [{ source: 3 }],
+    [{ source: "" }],
+    [{ classification: [] }],
+    [{ classification: ["public", ""] }],
+    [["source"]],
+  ])(
     "rejects %j without calling the pipeline",
     async (filters) => {
       const pipeline = new FakePipeline();
