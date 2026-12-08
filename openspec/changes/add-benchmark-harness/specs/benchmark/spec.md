@@ -365,6 +365,11 @@ For answer scoring, percent, percentage points ("percentage points" or "pp" only
 - **WHEN** the expected value is 10 business days and the answer says "10 trading days", "10 working days" or "10 days"
 - **THEN** the value matches, and "10 calendar days" does not
 
+#### Scenario: A unit a word or two later
+
+- **WHEN** the expected value is 10 business days and the answer says "within 10 consecutive calendar days"
+- **THEN** the value does not match, while "within 10 consecutive business days" and "At most 2,500 requests per day" for an expected 2,500 match
+
 #### Scenario: A plural is not seconds
 
 - **WHEN** the answer says "the 1990s" or "a second-line team"

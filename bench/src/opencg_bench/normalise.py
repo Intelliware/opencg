@@ -150,7 +150,7 @@ _TOKEN = re.compile(
     # a compound scale is one ("5 hundred million", "two hundred thousand")
     r"(?:\s?(?P<scale>hundred(?:\s(?:thousand|million|billion)\b)?|thousand|million|billion"
     r"|mn|mm|bn|k|m)\b)?"
-    r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
+    r"(?=(?P<rest>[^\n]{0,48}))",  # a lookahead: never consumes the next number
     re.I,
 )
 _DATES = [
@@ -182,6 +182,9 @@ class Number:
     sig: int  # significant figures in the stated mantissa
     is_year: bool = False
     scaled: bool = False  # stated with a scale word ("6 billion", "5k")
+    # a bare number's unit stated one or two words later ("10 consecutive calendar days");
+    # strict scoring only, so "Step 2 takes days" is still no leak (scorer 2.3)
+    later_unit: str | None = None
 
 
 def _strip_noise(text: str) -> str:
@@ -203,6 +206,25 @@ def _unit_after(rest: str) -> tuple[str | None, int]:
         if m:
             return unit, lead + m.end()
     return None, 0
+
+
+_NUMBER_WORD = re.compile(r"\b(?:" + "|".join(WORDS) + r"|hundred)\b", re.I)
+
+
+def _later_unit(rest: str) -> str | None:
+    """A unit one or two plain words after a bare number ("10 consecutive calendar days",
+    "3 or more business days"); None when another number or a line break comes first, or
+    for a rate's unit ("2,500 requests per day")."""
+    for gap in (1, 2):  # the nearest unit: "calendar days", never just "days"
+        m = re.match(rf"[ \t]+(?:[a-z]+[ \t]+){{{gap}}}", rest, re.I)
+        if not m or _NUMBER_WORD.search(m.group(0)):
+            return None
+        if re.search(r"\b(?:per|a|an|each|every)\s*$", m.group(0), re.I):
+            return None  # a rate: "2,500 requests per day", "400 applications a day"
+        unit = _unit_after(rest[m.end() :])[0]
+        if unit is not None:
+            return unit
+    return None
 
 
 def _word_value(raw: str) -> int | None:
@@ -294,7 +316,10 @@ def _parse(m: re.Match) -> Number | None:
         and 1900 <= value <= 2100
         and "," not in raw
     )
-    return Number(value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year, bool(scale_word))
+    later = _later_unit(rest) if final_unit is None else None
+    return Number(
+        value, final_unit, 10.0 ** (-decimals) * scale, sig, is_year, bool(scale_word), later
+    )
 
 
 def numbers(text: str) -> list[Number]:
@@ -403,6 +428,8 @@ def value_matches(expected: dict, n: Number, tolerance: str | float = "exact") -
         return False
     if not _units_compatible(want_unit, n.unit):
         return False
+    if n.unit is None and n.later_unit and not _units_compatible(want_unit, n.later_unit):
+        return False  # "10 consecutive calendar days" isn't 10 business days
     want = float(expected["value"])
     if tolerance == "exact":
         return math.isclose(n.value, want, rel_tol=1e-9, abs_tol=1e-9)

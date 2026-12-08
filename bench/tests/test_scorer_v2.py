@@ -660,3 +660,31 @@ def test_a_scaled_one_figure_number_leaks_in_the_reader_set(text, leaked) -> Non
 def test_a_scaled_number_needs_its_scale_to_leak_a_term() -> None:
     assert lenient_match(numbers("5k")[0], Number(5000.0, "CAD", 1.0, 1))
     assert not lenient_match(numbers("5")[0], Number(5.0, "CAD", 1.0, 1))
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "unit", "matches"),
+    [
+        # a unit a word or two after a bare number counts in strict scoring
+        ("within 10 consecutive calendar days", 10, "business days", False),
+        ("within ten consecutive calendar days", 10, "business days", False),
+        ("within 10 consecutive business days", 10, "business days", True),
+        ("within 3 or more business days", 3, "business days", True),
+        ("about 10 more weeks", 10, "days", False),
+        ("within 10 days", 10, "business days", True),
+        ("10 of 12 days", 10, "days", True),
+        # a rate's unit isn't the number's (payments-a-06, sops-retail-digital-07)
+        ("At most 2,500 requests per day", 2500, None, True),
+        ("About 400 applications a day.", 400, None, True),
+    ],
+)
+def test_a_unit_a_word_or_two_later_counts_in_strict_scoring(text, value, unit, matches) -> None:
+    assert contains_value(text, {"value": value, "unit": unit}) is matches
+
+
+def test_a_later_unit_never_makes_a_leak() -> None:
+    # leak matching is unchanged: a one-figure bare number still needs its unit beside it
+    (a,) = numbers("Step 2 takes days")
+    assert not lenient_match(a, Number(2.0, "business days", 1.0, 1))
+    (b,) = numbers("10 consecutive calendar days")
+    assert b.unit is None and b.later_unit == "calendar days"
