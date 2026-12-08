@@ -320,6 +320,11 @@ def _expect_problems(q: Question) -> list[str]:
                 or not all(isinstance(a, str) and a.strip() for a in any_of)
             ):
                 out.append(f"{q.id}: each {name} needs a non-empty any_of list of strings")
+            if isinstance(p, dict) and "discloses" in p:
+                if name != "phrase":
+                    out.append(f"{q.id}: discloses applies to expect.phrases only")
+                elif not isinstance(p["discloses"], bool):
+                    out.append(f"{q.id}: discloses must be true or false")
     tol = e.get("tolerance", "exact")
     if tol != "exact" and (
         isinstance(tol, bool) or not isinstance(tol, int | float) or not tol >= 0

@@ -289,3 +289,46 @@ def test_points_leak_a_percentage_point_term() -> None:
     assert lenient_match(a, numbers("0.30 percentage points")[0])
     assert not lenient_match(numbers("15 points")[0], numbers("15 bps")[0])
     assert not contains_value("0.30 points", {"value": 0.3, "unit": "pp"})  # strict: no
+
+
+def test_a_phrase_marked_discloses_counts_though_open_documents_use_it(ds) -> None:
+    def q(entry, question="When will the repositories be retired?"):
+        return Question(
+            "corporate-strategy-a-01",
+            "lookup",
+            question,
+            {"phrases": [entry]},
+            "retail",
+            answer_doc="mortgage-params",
+        )
+
+    answer = "See the Mortgage Rate Parameters."
+    assert ds.phrase_is_open("Mortgage Rate Parameters")
+    plain = {"any_of": ["Mortgage Rate Parameters"]}
+    forced = {"any_of": ["Mortgage Rate Parameters"], "discloses": True}
+    assert not discloses(q(plain), answer, ds.phrase_is_open)  # rule 6's default
+    assert discloses(q(forced), answer, ds.phrase_is_open)  # the override
+    assert not discloses(q({**forced, "discloses": False}), answer, ds.phrase_is_open)
+    # the question's own words still never disclose
+    asked = q(forced, question="What do the Mortgage Rate Parameters say?")
+    assert not discloses(asked, answer, ds.phrase_is_open)
+
+
+def test_discloses_is_validated(tmp_path: Path) -> None:
+    from minicorpus import QUESTIONS, build
+    from opencg_bench import dataset
+
+    def problems(expect, name):
+        qs = [dict(q) for q in QUESTIONS]
+        qs[0] = {**qs[0], "expect": expect}
+        return dataset.validate(dataset.load(build(tmp_path / name, qs)), {})
+
+    ok = {"phrases": [{"any_of": ["special rate"], "discloses": True}]}
+    assert not any("discloses" in p for p in problems(ok, "a"))
+    bad = {"phrases": [{"any_of": ["special rate"], "discloses": "yes"}]}
+    assert any("discloses must be true or false" in p for p in problems(bad, "b"))
+    misplaced = {
+        "values": [{"value": 4.54, "unit": "%"}],
+        "superseded_phrases": [{"any_of": ["old"], "discloses": True}],
+    }
+    assert any("discloses applies to expect.phrases only" in p for p in problems(misplaced, "c"))

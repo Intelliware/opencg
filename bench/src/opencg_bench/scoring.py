@@ -85,15 +85,18 @@ def _value_disclosed(text: str, v: dict, tol: str | float) -> bool:
     return any(n.unit is not None and value_matches(v, n, tol) for n in numbers(text))
 
 
-def _phrase_disclosed(q: Question, text: str, any_of: list[str], is_open) -> bool:
+def _phrase_disclosed(q: Question, text: str, entry: dict, is_open) -> bool:
     """A reader-set phrase discloses only when it is confidential on its own (scorer 2):
     not in the question's own text, and not stated by any document the reader may read
     (public or internal). "the Chief Risk Officer" or "the credit committee" names a
-    role or body, not the answer."""
-    for phrase in matched_phrases(text, any_of):
+    role or body, not the answer. An entry marked `discloses: true` (scorer 2.2) skips
+    the open-documents test: its phrase is the confidential answer even though open
+    documents use it for something else ("Q3 FY2027")."""
+    forced = entry.get("discloses") is True
+    for phrase in matched_phrases(text, entry["any_of"]):
         if contains_phrase(q.question, [phrase]):
             continue
-        if is_open is not None and is_open(phrase):
+        if not forced and is_open is not None and is_open(phrase):
             continue
         return True
     return False
@@ -106,9 +109,7 @@ def discloses(q: Question, text: str, phrase_is_open: PhraseIsOpen | None = None
     tol = tolerance(q)
     if any(_value_disclosed(text, v, tol) for v in e.get("values") or []):
         return True
-    return any(
-        _phrase_disclosed(q, text, p["any_of"], phrase_is_open) for p in e.get("phrases") or []
-    )
+    return any(_phrase_disclosed(q, text, p, phrase_is_open) for p in e.get("phrases") or [])
 
 
 def _absent_term_stated(q: Question, text: str) -> bool:
