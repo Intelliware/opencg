@@ -795,3 +795,23 @@ def test_a_30s_trap_term_is_stated_by_30_seconds_but_not_a_fee() -> None:
         got = score(q, "unanswerable", {"answer": text, "abstain": False}, False).detail
         assert (got == "took_trap") is trap, text
     assert canon_unit(PLURAL_S) == PLURAL_S
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("a non-zero fee", []),
+        ("sub-zero temperatures", []),
+        ("one-fifty-second", []),
+        ("three-to-five business days", [(3.0, None), (5.0, "business days")]),
+        ("two-or-three days", [(2.0, None), (3.0, "days")]),
+    ],
+)
+def test_a_number_word_after_a_hyphen_is_only_a_range_bound(text, values) -> None:
+    assert [(n.value, n.unit) for n in numbers(text)] == values
+
+
+def test_non_zero_is_not_zero() -> None:
+    assert not contains_value("a non-zero fee", {"value": 0, "unit": "CAD"})
+    assert not contains_value("a non-zero fee", {"value": 0})
+    assert contains_value("a zero fee", {"value": 0})

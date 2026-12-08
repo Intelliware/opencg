@@ -103,10 +103,9 @@ _SMALL_WORD = (
     r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
 )
 _WORD_NUM = (
-    # never the tail of a hyphenated number ("one-fifty", "twenty-twenty"), but a range's
-    # upper bound is a number ("three-to-five business days")
-    r"\b"
-    + "".join(rf"(?<!\b{w}-)" for w in [*WORDS, "hundred"])
+    # never the tail of a hyphenated word ("one-fifty", "twenty-twenty", "non-zero"),
+    # except a range's upper bound ("three-to-five business days", "two-or-three")
+    r"\b(?:(?<![a-z]-)|(?<=\bto-)|(?<=\bor-))"
     # hundreds as one number ("two hundred", "two hundred and fifty", "twelve hundred"),
     # never 200 and a separate 50
     + r"(?:(?:"
