@@ -28,6 +28,7 @@ import unicodedata
 from dataclasses import dataclass
 
 SCALES = {
+    "hundred": 1e2,
     "k": 1e3,
     "thousand": 1e3,
     "m": 1e6,
@@ -70,10 +71,25 @@ TENS = {
     "eighty": 80,
     "ninety": 90,
 }
-WORDS = {**ONES, **TEENS, **TENS}
+WORDS = {"zero": 0, **ONES, **TEENS, **TENS}
+_TENS_ALT, _ONES_ALT = "|".join(TENS), "|".join(ONES)
+# an ordinal or fraction after a hyphen makes the word part of it ("twenty-first",
+# "twenty-second", "two-thirds", "one-fifth")
+_ORDINAL = (
+    r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|halves|half"
+    r"|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?)"
+)
 _WORD_NUM = (
-    r"\b(?:(?:" + "|".join(TENS) + r")(?:[-\s](?:" + "|".join(ONES) + r"))?"
-    r"|" + "|".join(TEENS) + r"|" + "|".join(ONES) + r")\b"
+    r"\b(?<![a-z]-)"  # never the tail of a hyphenated word ("one-fifty", "twenty-twenty")
+    r"(?:"
+    # a tens word, alone or with a ones word joined by a hyphen ("twenty-five", which may
+    # take a hyphenated unit: "twenty-five-day") or by one space ("twenty five", but not
+    # "twenty one-day", which is 20 and a one-day thing); never across a line break
+    r"(?:" + _TENS_ALT + r")"
+    r"(?:-(?:" + _ONES_ALT + r")\b|\x20(?:" + _ONES_ALT + r")\b(?!-[a-z]))?"
+    r"(?!-(?:" + _TENS_ALT + r")\b)"  # "twenty-twenty" is an idiom
+    r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
+    r"(?!-" + _ORDINAL + r"\b)"
 )
 UNIT_WORDS = [
     (r"percentage\s+points?|pp\b", "pp"),
@@ -107,7 +123,7 @@ _TOKEN = re.compile(
     r"(?:(?P<sign_pre>(?<![\w.,\-$])-)?(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)\s?)?"
     r"(?P<sign>(?<![\w.,\-])-)?"
     r"(?P<num>" + _NUM + r"|" + _WORD_NUM + r")"
-    r"(?:\s?(?P<scale>thousand|million|billion|mn|mm|bn|k|m)\b)?"
+    r"(?:\s?(?P<scale>hundred|thousand|million|billion|mn|mm|bn|k|m)\b)?"
     r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
     re.I,
 )
@@ -180,7 +196,7 @@ def _decade(raw: str, rest: str, unit_len: int) -> bool:
 
 
 def _parse(m: re.Match) -> Number | None:
-    """The number one token match states, or None for a number word with no unit."""
+    """The number one token match states, or None for "one" with no unit or scale word."""
     raw = m.group("num")
     word_value = _word_value(raw)
     word = word_value is not None

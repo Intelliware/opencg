@@ -361,3 +361,36 @@ def test_only_open_corpus_text_counts_without_front_matter(ds) -> None:
     body = pack.path.read_text(encoding="utf-8")
     word = next(w for w in re.findall(r"[A-Za-z]{9,}", body) if fold(w) not in open_text)
     assert not ds.phrase_is_open(word)
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        # ordinals, fractions and idioms are not quantities (scorer 2.2)
+        ("the twenty-second meeting", []),
+        ("the twenty-first floor", []),
+        ("sixty-fifth birthday", []),
+        ("twenty-twenty vision", []),
+        ("two-thirds of staff", []),
+        ("one-fifty-second of the balance", []),
+        # a line break never joins a compound
+        ("twenty\none", [20.0]),
+        # "twenty one-day notices" is 20 notices that each last one day
+        ("twenty one-day notices", [20.0, 1.0]),
+        ("a twenty-five-day notice", [25.0]),
+        ("twenty five days", [25.0]),
+        # hundred is a scale word; zero is a number
+        ("two hundred days", [200.0]),
+        ("one hundred", [100.0]),
+        ("two hundred and fifty", [200.0, 50.0]),
+        ("zero tolerance", [0.0]),
+    ],
+)
+def test_number_words_in_scorer_2_2(text, values) -> None:
+    assert [n.value for n in numbers(text)] == values
+
+
+def test_two_hundred_days_is_not_2() -> None:
+    assert not contains_value("two hundred days", {"value": 2, "unit": "days"})
+    assert contains_value("two hundred days", {"value": 200, "unit": "days"})
+    assert not contains_value("the twenty-first floor", {"value": 20, "unit": None})
