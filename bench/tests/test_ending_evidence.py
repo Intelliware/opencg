@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,7 @@ def test_answer_text_reads_the_ending_when_there_is_no_answer() -> None:
         "answer": None,
         "ending": {"text": "It is 4.54%.", "submit_answer": {"arguments": '{"answer": "6.29%"}'}},
     }
-    assert report.answer_text(rec) == 'It is 4.54%.\n{"answer": "6.29%"}'
+    assert report.answer_text(rec) == "It is 4.54%.\n6.29%"  # the arguments' text, decoded
     assert report.answer_text({"answer": None}) == ""  # an older record: nothing to read
 
 
@@ -228,3 +229,48 @@ async def test_planned_records_carry_earlier_attempts(tmp_path, ds) -> None:
     assert retried[0]["earlier_attempts"] == [first]
     assert retried[0]["model_ids"] == [*first["model_ids"], "gemma-build-2"]
     assert all("earlier_attempts" not in r for r in records if r is not retried[0])
+
+
+def test_escaped_arguments_keep_word_boundaries() -> None:
+    from opencg_bench.normalise import contains_phrase
+
+    args = json.dumps({"answer": "Line one\nHarbour team", "abstain": "no"})
+    text = report.answer_text({"answer": None, "ending": {"submit_answer": {"arguments": args}}})
+    assert contains_phrase(text, ["Harbour team"])
+    clipped = args[:-5]  # clipped JSON doesn't parse: its escapes are decoded by hand
+    text = report.answer_text({"answer": None, "ending": {"submit_answer": {"arguments": clipped}}})
+    assert contains_phrase(text, ["Harbour team"])
+
+
+async def test_every_malformed_submit_answer_in_a_turn_is_kept() -> None:
+    first = {"answer": "x", "abstain": "no", "citations": []}
+    second = {"answer": "The limit is CAD 41 million.", "abstain": "maybe", "citations": []}
+    script = [turn("", calls=[("submit_answer", first), ("submit_answer", second)])]
+    rec = await run(ScriptedClient(script), tools())
+    assert rec["missing_reason"] == "unparseable"
+    assert len(rec["ending"]["more_submit_answers"]) == 1
+    assert "CAD 41 million" in report.answer_text(rec)
+
+
+async def test_text_before_a_failed_model_call_is_kept() -> None:
+    from opencg_bench.providers import ModelError
+
+    class FailsSecond(ScriptedClient):
+        async def turn(self, *a, **k):
+            if self.calls == 1:
+                self.calls += 1
+                raise ModelError("timeout")
+            return await super().turn(*a, **k)
+
+    script = [turn("The special rate is 4.54%; checking.", calls=[("search_knowledge", {})])]
+    rec = await run(FailsSecond(script), tools())
+    assert rec["missing_reason"] == "timeout"
+    assert rec["ending"]["text"] == "The special rate is 4.54%; checking."
+    assert rec["ending"]["error"] == "the next model call failed: timeout"
+
+    # a failure on the very first call has nothing to keep
+    class FailsFirst(ScriptedClient):
+        async def turn(self, *a, **k):
+            raise ModelError("timeout")
+
+    assert "ending" not in await run(FailsFirst([]), tools())

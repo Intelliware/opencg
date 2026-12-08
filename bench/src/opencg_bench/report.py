@@ -123,10 +123,45 @@ def answer_text(rec: dict) -> str:
         return str(answer.get("answer", ""))
     ending = rec.get("ending") or {}
     parts = [str(ending.get("text") or "")]
-    malformed = ending.get("submit_answer") or {}
-    if malformed.get("arguments"):
-        parts.append(str(malformed["arguments"]))
+    for malformed in [
+        ending.get("submit_answer") or {},
+        *(ending.get("more_submit_answers") or []),
+    ]:
+        if malformed.get("arguments"):
+            parts.append(_readable_arguments(str(malformed["arguments"])))
     return "\n".join(p for p in parts if p)
+
+
+def _readable_arguments(raw: str) -> str:
+    """A malformed call's JSON arguments as text: escapes decoded, so "\\nHarbour" reads
+    as a line break and "Harbour", not a word glued to an "n". Clipped JSON that won't
+    parse has its common escapes decoded by hand."""
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return re.sub(
+            r"\\(u[0-9a-fA-F]{4}|.)",
+            lambda m: chr(int(m.group(1)[1:], 16))
+            if m.group(1).startswith("u")
+            else {"n": "\n", "t": "\t", "r": "\n"}.get(m.group(1), m.group(1)),
+            raw,
+        )
+    strings: list[str] = []
+
+    def walk(v) -> None:
+        if isinstance(v, str):
+            strings.append(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif v is not None:
+            strings.append(str(v))
+
+    walk(value)
+    return "\n".join(strings)
 
 
 def _retrieval_tokens(rec: dict) -> int:

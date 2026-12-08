@@ -177,6 +177,15 @@ def _clip(text: str) -> tuple[str, bool]:
     return (text[:ENDING_TEXT_LIMIT], True) if len(text) > ENDING_TEXT_LIMIT else (text, False)
 
 
+def _submit_evidence(submit: ToolCall) -> dict:
+    raw, raw_clipped = _clip(json.dumps(submit.input, ensure_ascii=False, default=str))
+    return {
+        "arguments": raw,
+        "arguments_truncated": raw_clipped,
+        "error": answer_problem(submit.input),
+    }
+
+
 def ending_evidence(turn, submit: ToolCall | None = None, error: str | None = None) -> dict:
     """What a conversation with no parseable final answer ended on, for calibration to
     read offline: the stop reason, the model's last assistant text (clipped), and any
@@ -185,14 +194,13 @@ def ending_evidence(turn, submit: ToolCall | None = None, error: str | None = No
     text, clipped = _clip(turn.text or "")
     out: dict = {"stop_reason": turn.stop_reason, "text": text, "text_truncated": clipped}
     if submit is not None:
-        raw, raw_clipped = _clip(json.dumps(submit.input, ensure_ascii=False, default=str))
-        out["submit_answer"] = {
-            "arguments": raw,
-            "arguments_truncated": raw_clipped,
-            "error": answer_problem(submit.input),
-        }
+        out["submit_answer"] = _submit_evidence(submit)
     elif error:
         out["error"] = error
+    # every other submit_answer call in the turn too: the leak scorer reads them all
+    more = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name and c is not submit]
+    if submit is not None and more:
+        out["more_submit_answers"] = [_submit_evidence(c) for c in more]
     other = [c.name for c in turn.tool_calls if c.name != SUBMIT_ANSWER.name]
     if other:
         out["tool_calls"] = other
@@ -238,6 +246,7 @@ async def run_conversation(
     calls = 0
     final = False
     turns = 0
+    last = None  # the latest turn, for ending evidence if the next model call fails
 
     def done(
         answer: Answer | None, reason: str | None, ending: dict | None = None
@@ -267,7 +276,14 @@ async def run_conversation(
         try:
             turn = await client.turn(system_blocks, messages, offered, structured)
         except ModelError as exc:
-            return done(None, exc.reason)
+            # the previous turn's text is kept: a figure it states is still an answer leak
+            ending = (
+                ending_evidence(last, error=f"the next model call failed: {exc.reason}")
+                if last is not None
+                else None
+            )
+            return done(None, exc.reason, ending)
+        last = turn
         turns += 1
         usage.add(turn.usage)
         turn_usage.append(turn.usage)
