@@ -104,6 +104,15 @@ class LiveStack:
         return dirty_paths()
 
 
+def cost_gate_options() -> dict:
+    """The cost gate's settings (D9): BENCH_MAX_USD moves the cap and keeps the gate on;
+    BENCH_CONFIRM=1 switches the gate off for this run, whatever the cap."""
+    return {
+        "confirmed": os.environ.get("BENCH_CONFIRM") == "1",
+        "max_usd": float(os.environ["BENCH_MAX_USD"]) if os.environ.get("BENCH_MAX_USD") else None,
+    }
+
+
 async def _run(args: argparse.Namespace) -> int:
     import anthropic
 
@@ -207,8 +216,7 @@ async def _run(args: argparse.Namespace) -> int:
             resume=args.resume,
             retry_missing=args.retry_missing,
             unpinned_ok=os.environ.get("BENCH_UNPINNED") == "1",
-            confirmed=os.environ.get("BENCH_CONFIRM") == "1",
-            max_usd=float(os.environ["BENCH_MAX_USD"]) if os.environ.get("BENCH_MAX_USD") else None,
+            **cost_gate_options(),
         )
         from opencg_bench.runner import plan
 

@@ -89,11 +89,13 @@ A full sweep runs every arm on every question, three times, on gemma4:31b. It is
 
 Most of the cost is the long-context arm, which sends up to a division's documents with every question. Ollama Cloud also sells subscriptions, so what you pay depends on your plan.
 
-1. Set the cost limit to US$150 and confirm, because the estimate is over the default limit of US$50. The gate then stops the run if its estimate has grown by more than half:
+1. Raise the cost limit to US$150, because the estimate is over the default limit of US$50. The run starts when its estimate is at or under US$150, and refuses to start if the estimate has grown by more than half:
 
    ```bash
-   BENCH_MAX_USD=150 BENCH_CONFIRM=1 make bench
+   BENCH_MAX_USD=150 make bench
    ```
+
+   Don't add `BENCH_CONFIRM=1` here. It switches the cost limit off for that run, whatever `BENCH_MAX_USD` says; use it only when you mean to run past the limit.
 
 2. If it stops part-way, resume it. Only conversations without a result run again:
 

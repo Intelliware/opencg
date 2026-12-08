@@ -319,7 +319,7 @@ A1's figure assumes 150,000-token contexts; gemma's own window, read from `/api/
 
 The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
 
-**Baseline cap (decided by the owner, 2026-12-08):** the gemma4:31b baseline runs with `BENCH_MAX_USD=150`, about 1.5 times the US$101 estimate, so the cost gate stops a run whose estimate has grown by half. Task 3.1's real token counts don't move the estimate: its 157,000-token prompt matches A1's planning value of 150,000, and no full retrieval conversation was measured yet.
+**Baseline cap (decided by the owner, 2026-12-08):** the gemma4:31b baseline runs with `BENCH_MAX_USD=150`, about 1.5 times the US$101 estimate, so the cost gate stops a run whose estimate has grown by half. It runs as `BENCH_MAX_USD=150 make bench`, without `BENCH_CONFIRM=1`, which switches the gate off whatever the cap. Task 3.1's real token counts don't move the estimate: its 157,000-token prompt matches A1's planning value of 150,000, and no full retrieval conversation was measured yet.
 
 ### D10. Missing outputs, resuming and retrying
 

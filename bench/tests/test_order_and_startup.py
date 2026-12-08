@@ -92,6 +92,30 @@ async def test_nothing_is_prepared_when_the_cost_gate_stops_the_run(tmp_path, ds
     assert called == []
 
 
+async def test_bench_max_usd_alone_keeps_the_gate_on(tmp_path, ds, monkeypatch) -> None:
+    from opencg_bench.cli import cost_gate_options
+
+    monkeypatch.delenv("BENCH_CONFIRM", raising=False)
+    monkeypatch.setenv("BENCH_MAX_USD", "1000")
+    under = make_runner(tmp_path, ds, run_id="under")
+    opts = Options(arms=["A1"], models=["opus"], runs=3, slice="all", **cost_gate_options())
+    assert opts.confirmed is False and opts.max_usd == 1000.0
+    await start(under, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))  # under the cap
+    usd = under.session_estimate.usd
+    assert 0 < usd < 1000
+
+    monkeypatch.setenv("BENCH_MAX_USD", f"{usd / 2}")
+    over = make_runner(tmp_path, ds, run_id="over")
+    opts = Options(arms=["A1"], models=["opus"], runs=3, slice="all", **cost_gate_options())
+    with pytest.raises(CostGateError, match="exceeds BENCH_MAX_USD"):
+        await start(over, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+
+    monkeypatch.setenv("BENCH_CONFIRM", "1")  # the override: no cap at all
+    confirmed = make_runner(tmp_path, ds, run_id="confirmed")
+    opts = Options(arms=["A1"], models=["opus"], runs=3, slice="all", **cost_gate_options())
+    await start(confirmed, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+
+
 async def test_prepare_runs_after_the_gate_and_before_preflight(tmp_path, ds) -> None:
     order = []
     runner = make_runner(tmp_path, ds)
