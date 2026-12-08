@@ -233,6 +233,18 @@ idp_registration_setting() {
     tail -n 1
 }
 
+# idp_registration_verdict SETTING: `pass`, `skip` or `fail` for what the dev
+# smoke expects from idp_registration_setting. No line at all is a container
+# that predates it: skipped locally, but a failure in CI (CI=true), which always
+# starts Keycloak fresh.
+idp_registration_verdict() {
+  case "$1" in
+    "on for local URIs"*) echo pass ;;
+    "") if [ "${CI:-}" = true ]; then echo fail; else echo skip; fi ;;
+    *) echo fail ;;
+  esac
+}
+
 # dcr_register NAME REDIRECT_URI: anonymously register a public client on the
 # OpenID Connect registration endpoint; print the HTTP status. The response
 # body is kept as $AUTH_HEADER_DIR/dcr-NAME.json.

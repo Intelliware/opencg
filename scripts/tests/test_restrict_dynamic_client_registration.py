@@ -194,8 +194,6 @@ def test_entrypoint_overrides_a_preset_limit(
 
 
 def test_entrypoint_still_refuses_dev_only_values_in_production(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    src.mkdir()
     env = clean_env(**BASE_ENV, OPENCG__ENVIRONMENT="production")
     env["KC_BOOTSTRAP_ADMIN_PASSWORD"] = "dev-only-keycloak-admin"
     script = ENTRYPOINT.read_text().replace("/opt/keycloak/data/import", str(tmp_path / "i"))
@@ -222,7 +220,9 @@ case "$*" in
     [ -n "$config" ] && : >"$config"
     [ -f "$FAKE_DIR/login-fails" ] && { echo "Invalid user credentials [invalid_grant]" >&2; exit 1; }
     exit 0 ;;
-  "get components -r opencg --fields id,providerId,subType"*) cat "$FAKE_DIR/components" ;;
+  "get components -r opencg --fields id,providerId,subType"*)
+    if [ -f "$FAKE_DIR/term-script" ]; then kill -TERM "$PPID"; sleep 0.3; fi
+    cat "$FAKE_DIR/components" ;;
   "get components/"*"config(max-clients)"*) cat "$FAKE_DIR/max-clients" ;;
   "update components/"*) [ -f "$FAKE_DIR/update-noop" ] || echo 0 >"$FAKE_DIR/max-clients" ;;
   "get clients -r opencg -q clientId=opencg-smoke"*) cat "$FAKE_DIR/smoke-enabled" ;;
@@ -308,6 +308,44 @@ def test_restrict_never_pairs_idp_admin_user_with_the_bootstrap_password(fake: P
     assert not (fake / "log").exists()
 
 
+def test_restrict_never_pairs_idp_admin_password_with_the_bootstrap_admin(fake: Path) -> None:
+    p = run_restrict(fake, IDP_ADMIN_PASSWORD="ops-pw-41aa")
+    assert p.returncode == 1
+    assert "IDP_ADMIN_PASSWORD is set but IDP_ADMIN_USER is empty" in p.stderr
+    assert not (fake / "log").exists()
+
+
+def test_restrict_exits_on_a_signal_and_removes_the_admin_token(fake: Path) -> None:
+    (fake / "term-script").touch()
+    p = run_restrict(fake)
+    assert p.returncode == 143
+    assert "ARGV update" not in log(fake)
+    configs = set(re.findall(r"^CONFIG (.+)$", log(fake), re.M))
+    assert configs
+    assert not any(Path(c).parent.exists() for c in configs)
+
+
+@pytest.mark.parametrize(
+    ("extra", "forwarded"),
+    [
+        ({}, False),
+        ({"IDP_ADMIN_USER": "ops-admin"}, True),
+        ({"IDP_ADMIN_PASSWORD": "ops-pw-41aa"}, True),
+    ],
+)
+def test_make_forwards_idp_admin_variables_by_name(extra: dict[str, str], forwarded: bool) -> None:
+    p = subprocess.run(
+        ["make", "-n", "-C", str(REPO), "idp-restrict-registration"],
+        env=clean_env(**extra),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert ("-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD" in p.stdout) is forwarded
+    assert "ops-pw-41aa" not in p.stdout
+
+
 def test_restrict_is_idempotent(fake: Path) -> None:
     (fake / "max-clients").write_text("0\n")
     p = run_restrict(fake)
@@ -385,6 +423,9 @@ case " $* " in
   *" up "*)
     n=0; prev=""
     for a in "$@"; do
+      if [ "$prev" = -f ]; then
+        f=$((${f:-0} + 1)); cp "$a" "$STUB_DIR/compose-file-$f"
+      fi
       if [ "$prev" = --env-file ]; then
         n=$((n + 1)); cp "$a" "$STUB_DIR/env-$n"
         stat -f '%Lp' "$a" 2>/dev/null >"$STUB_DIR/mode-$n" || stat -c '%a' "$a" >"$STUB_DIR/mode-$n"
@@ -472,6 +513,16 @@ def test_prod_check_isolates_each_run(stub: Path) -> None:
     assert "OPENCG__KEYCLOAK__" not in env_file.replace("OPENCG__KEYCLOAK__HOST_PORT", "").replace(
         "OPENCG__KEYCLOAK__PUBLIC_URL", ""
     )
+    assert (stub / "compose-file-1").read_text() == (
+        REPO / "infra" / "compose" / "docker-compose.yml"
+    ).read_text()
+    override = (stub / "compose-file-2").read_text()
+    assert re.search(
+        r"^  postgres:\n    image: opencg/postgres-age:idp-prod-check$", override, re.M
+    )
+    for service in ("pipeline", "ingestion", "mcp-server", "admin-ui"):
+        assert re.search(rf"^  {service}:\n    env_file: !override \[\]$", override, re.M), service
+    assert not (stub / "compose-file-3").exists()
     assert (stub / "mode-1").read_text().strip() == "600"
     assert (stub / "mode-2").read_text().strip() == "600"
     work = Path((stub / "path-1").read_text().strip()).parents[1]
@@ -539,3 +590,52 @@ def test_prod_check_finishes_teardown_despite_a_second_signal(stub: Path) -> Non
     text = log.read_text()
     assert text.count(" down -v --remove-orphans") == text.count("DONE down") == 2
     assert not Path((stub / "path-1").read_text().strip()).parents[1].exists()
+
+
+def test_prod_check_runs_a_docker_command_whose_path_has_a_space(tmp_path: Path) -> None:
+    spaced = tmp_path / "docker dir"
+    spaced.mkdir()
+    executable(spaced / "docker", DOCKER_STUB)
+    p = run_prod_check(
+        tmp_path,
+        IDP_PROD_CHECK_DOCKER=str(spaced / "docker"),
+        IDP_PROD_CHECK_ENVIRONMENTS="production",
+    )
+    assert "compose could not start postgres and keycloak" in p.stderr  # the stub's `up` fails
+    assert "compose -p opencg-idp-prod-check-production " in (tmp_path / "calls.log").read_text()
+
+
+# --- tests/smoke/lib.sh -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("setting", "ci", "verdict"),
+    [
+        ("on for local URIs, max 200 clients", "", "pass"),
+        ("on for local URIs, max 200 clients", "true", "pass"),
+        ("", "", "skip"),
+        ("", "true", "fail"),
+        ("off", "", "fail"),
+        ("off", "true", "fail"),
+    ],
+)
+def test_smoke_registration_verdict(tmp_path: Path, setting: str, ci: str, verdict: str) -> None:
+    env = clean_env(OPENCG_ROOT=str(tmp_path))
+    env.pop("CI", None)
+    if ci:
+        env["CI"] = ci
+    p = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'source "{REPO}/tests/smoke/lib.sh" && idp_registration_verdict "$1"',
+            "_",
+            setting,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.strip() == verdict

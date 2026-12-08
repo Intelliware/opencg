@@ -296,13 +296,13 @@ print("resource=%s authorization_servers=%s" % (meta["resource"], meta["authoriz
   # The smoke stack runs with OPENCG__ENVIRONMENT=dev, where MCP clients on the
   # developer's machine register themselves. `up -d keycloak` leaves a running
   # container alone, so one started before the entrypoint logged the setting
-  # has no line to check: skip that part rather than fail.
+  # has no line to check: skip that part locally rather than fail (never in CI).
   say "Dynamic client registration (dev): local clients register themselves, others are refused"
   DCR_SETTING="$(idp_registration_setting)"
-  case "$DCR_SETTING" in
-    "on for local URIs"*) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
-    "") printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
-    *) fail "entrypoint logged anonymous client registration '$DCR_SETTING' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
+  case "$(idp_registration_verdict "$DCR_SETTING")" in
+    pass) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
+    skip) printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
+    *) fail "entrypoint logged anonymous client registration '${DCR_SETTING:-<no line>}' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
   esac
   DCR_CODE="$(dcr_register local http://localhost:33418/callback)"
   [ "$DCR_CODE" = 201 ] && [ -n "$(dcr_client_id local)" ] \

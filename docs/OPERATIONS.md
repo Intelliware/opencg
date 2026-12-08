@@ -127,7 +127,7 @@ Read this if your bundled Keycloak runs in `staging` or `production` and its rea
 1. With the stack running, run `make idp-restrict-registration`. It signs in as the bootstrap admin from the Keycloak container's environment, sets the realm's anonymous **Max Clients Limit** to 0, and prints `anonymous client registration is now off` (or `already off`). It never deletes anything. If you replaced the bootstrap admin, name your administrator instead and type their password at the silent prompt. The parentheses run it in a subshell, so the password doesn't stay in your shell afterwards:
 
    ```bash
-   (read -rs IDP_ADMIN_PASSWORD && export IDP_ADMIN_PASSWORD && IDP_ADMIN_USER=<admin-user> make idp-restrict-registration)
+   (printf 'Keycloak admin password: ' && IFS= read -rs IDP_ADMIN_PASSWORD && echo && export IDP_ADMIN_PASSWORD && IDP_ADMIN_USER=<admin-user> make idp-restrict-registration)
    ```
 
 2. Check that registration is off. This must print `403`:

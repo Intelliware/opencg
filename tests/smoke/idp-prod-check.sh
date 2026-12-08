@@ -68,7 +68,7 @@ version_ge() {
   return 0
 }
 
-compose_version="$($DOCKER compose version --short 2>/dev/null)" ||
+compose_version="$("$DOCKER" compose version --short 2>/dev/null)" ||
   die "docker compose is not available"
 version_ge "$compose_version" "$MIN_COMPOSE" ||
   die "docker compose $compose_version is too old: the env_file override needs $MIN_COMPOSE or later"
@@ -89,7 +89,7 @@ dc() {
       case "$name" in OPENCG__* | KC_* | COMPOSE_*) unset "$name" ;; esac
     done < <(compgen -e)
     cd "$ROOT" &&
-      $DOCKER compose -p "$project" \
+      "$DOCKER" compose -p "$project" \
         -f infra/compose/docker-compose.yml -f "$WORK/override.yml" \
         --env-file "$dir/env" --env-file "$dir/env.keycloak" \
         --profile dev --profile idp "$@"

@@ -143,9 +143,10 @@ idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registrat
 # One-time step for a staging/production realm imported before anonymous
 # registration was turned off there (docs/OPERATIONS.md). Runs against the running
 # stack's keycloak; deletes nothing. IDP_ADMIN_USER / IDP_ADMIN_PASSWORD replace
-# the bootstrap admin; they are passed by name, never on a command line.
+# the bootstrap admin; they are passed by name, never on a command line, and
+# whenever either is set, so the script can refuse one without the other.
 idp-restrict-registration: ## Turn anonymous client registration off in an existing bundled-Keycloak realm, then list unexpected clients
-	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(IDP_ADMIN_USER),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
+	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(or $(IDP_ADMIN_USER),$(IDP_ADMIN_PASSWORD)),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
 		sh -s < infra/keycloak/restrict-registration.sh
 
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)

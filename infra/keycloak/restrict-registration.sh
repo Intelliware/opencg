@@ -43,7 +43,8 @@ die() {
 
 umask 077
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# A second signal must not stop the removal: $work holds an admin token.
+trap 'trap "" HUP INT TERM; rm -rf "$work"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -52,6 +53,8 @@ config="$work/kcadm.config"
 if [ -n "${IDP_ADMIN_USER:-}" ]; then
 	user="$IDP_ADMIN_USER" password="${IDP_ADMIN_PASSWORD:-}"
 	[ -n "$password" ] || die "IDP_ADMIN_USER is set but IDP_ADMIN_PASSWORD is empty"
+elif [ -n "${IDP_ADMIN_PASSWORD:-}" ]; then
+	die "IDP_ADMIN_PASSWORD is set but IDP_ADMIN_USER is empty; set both, or neither to use the bootstrap admin"
 else
 	user="${KC_BOOTSTRAP_ADMIN_USERNAME:-}" password="${KC_BOOTSTRAP_ADMIN_PASSWORD:-}"
 fi
