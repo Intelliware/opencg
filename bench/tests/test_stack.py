@@ -172,3 +172,35 @@ async def test_mcp_requests_refresh_the_bearer_token() -> None:
             now[0] = 45.0  # under 30 seconds left: the next request gets a new one
             await client.post("http://m.test/mcp")
     assert seen == ["Bearer t1", "Bearer t1", "Bearer t2"]
+
+
+async def test_mcp_session_reads_the_sdks_own_models() -> None:
+    # mcp 2.x names the fields input_schema and is_error; the wire says inputSchema, isError
+    from mcp.types import CallToolResult, ListToolsResult
+
+    tools = ListToolsResult.model_validate(
+        {
+            "tools": [
+                {
+                    "name": "opencg/retrieve_for_context",
+                    "description": "r",
+                    "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+                }
+            ]
+        }
+    )
+    failed = CallToolResult.model_validate(
+        {"content": [{"type": "text", "text": "bad"}], "isError": True, "_meta": {"k": 1}}
+    )
+
+    class Sdk:
+        async def list_tools(self):
+            return tools
+
+        async def call_tool(self, name, args):
+            return failed
+
+    s = McpSession(Sdk())
+    (listed,) = await s.list_tools()
+    assert listed["inputSchema"]["properties"]["query"] == {"type": "string"}
+    assert await s.call_tool("opencg/retrieve_for_context", {}) == ("bad", True, {"k": 1})

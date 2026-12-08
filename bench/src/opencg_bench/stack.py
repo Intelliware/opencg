@@ -139,6 +139,15 @@ class Catalogue:
         return [r[0] for r in rows]
 
 
+def _field(obj, snake: str):
+    """An MCP model field: the SDK's snake_case attribute (mcp 2.x), else the wire's
+    camelCase one (older SDKs and plain objects)."""
+    if hasattr(obj, snake):
+        return getattr(obj, snake)
+    head, *rest = snake.split("_")
+    return getattr(obj, head + "".join(w.title() for w in rest), None)
+
+
 class McpSession:
     """One MCP session for one conversation, with the identity's bearer token."""
 
@@ -148,7 +157,7 @@ class McpSession:
     async def list_tools(self) -> list[dict]:
         result = await self._session.list_tools()
         return [
-            {"name": t.name, "description": t.description, "inputSchema": t.inputSchema}
+            {"name": t.name, "description": t.description, "inputSchema": _field(t, "input_schema")}
             for t in result.tools
         ]
 
@@ -159,7 +168,7 @@ class McpSession:
         meta = getattr(result, "meta", None)
         return (
             "".join(texts),
-            bool(getattr(result, "isError", False)),
+            bool(_field(result, "is_error")),
             meta if isinstance(meta, dict) else {},
         )
 
