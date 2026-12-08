@@ -73,23 +73,35 @@ TENS = {
 }
 WORDS = {"zero": 0, **ONES, **TEENS, **TENS}
 _TENS_ALT, _ONES_ALT = "|".join(TENS), "|".join(ONES)
-# an ordinal or fraction after a hyphen makes the word part of it ("twenty-first",
-# "twenty-second", "two-thirds", "one-fifth")
-_ORDINAL = (
-    r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|halves|half"
-    r"|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?)"
+# an ordinal after a bare tens word makes it part of the ordinal ("twenty-first",
+# "sixty-fifth", "the twenty first"); a ones word stays a number before one, since
+# "ten-second" is a duration
+_ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)"
+# a fraction after any number word makes it a numerator: hyphenated ("two-thirds"), or
+# spaced and not the head of a hyphenated word ("two thirds", but "two third-party
+# vendors" is 2); a spaced "quarters" only before "of" ("three quarters of the book"), as
+# "three quarters" alone may be three quarter-years
+_FRACTION = r"(?:halves|half|thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?)"
+_NOT_FRACTION = (
+    r"(?!-(?:" + _FRACTION[3:-1] + r"|quarters?)\b)"
+    r"(?!\x20" + _FRACTION + r"\b(?!-))"
+    r"(?!\x20quarters?\x20of\b)"
 )
 _WORD_NUM = (
     r"\b(?<![a-z]-)"  # never the tail of a hyphenated word ("one-fifty", "twenty-twenty")
     r"(?:"
-    # a tens word, alone or with a ones word joined by a hyphen ("twenty-five", which may
-    # take a hyphenated unit: "twenty-five-day") or by one space ("twenty five", but not
-    # "twenty one-day", which is 20 and a one-day thing); never across a line break
+    # a tens word with a ones word joined by a hyphen ("twenty-five", which may take a
+    # hyphenated unit: "twenty-five-day", "twenty-one-second") or by one space ("twenty
+    # five", but not "twenty one-day", which is 20 and a one-day thing); never across a
+    # line break
     r"(?:" + _TENS_ALT + r")"
-    r"(?:-(?:" + _ONES_ALT + r")\b|\x20(?:" + _ONES_ALT + r")\b(?!-[a-z]))?"
-    r"(?!-(?:" + _TENS_ALT + r")\b)"  # "twenty-twenty" is an idiom
-    r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
-    r"(?!-" + _ORDINAL + r"\b)"
+    r"(?:-(?:" + _ONES_ALT + r")\b|\x20(?:" + _ONES_ALT + r")\b(?!-[a-z]))"
+    # a bare tens word, never cut from a hyphenated compound ("twenty" of "twenty-one"),
+    # an idiom ("twenty-twenty") or an ordinal
+    r"|(?:" + _TENS_ALT + r")\b"
+    r"(?!-(?:" + _ONES_ALT + r"|" + _TENS_ALT + r"|" + _ORDINAL[3:-1] + r")\b)"
+    r"(?!\x20" + _ORDINAL + r"\b)"
+    r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b" + _NOT_FRACTION
 )
 UNIT_WORDS = [
     (r"percentage\s+points?|pp\b", "pp"),

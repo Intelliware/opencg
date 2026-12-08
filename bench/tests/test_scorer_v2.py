@@ -531,3 +531,38 @@ def test_every_day_kind_is_one_family_for_leaks() -> None:
     assert lenient_match(answer, Number(10.0, "business days", 1.0, 2))
     assert lenient_match(Number(10.0, "days", 1.0, 2), Number(10.0, "calendar days", 1.0, 2))
     assert not lenient_match(Number(10.0, "weeks", 1.0, 2), Number(10.0, "days", 1.0, 2))
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        # hyphenated word durations: a ones word stays a number before "-second"
+        ("a ten-second timeout", [(10.0, "seconds")]),
+        ("an eight-second response", [(8.0, "seconds")]),
+        ("a one-second pause", [(1.0, "seconds")]),
+        ("a twenty-one-second delay", [(21.0, "seconds")]),
+        # an ordinal after a bare tens word, hyphenated or spaced, is no number
+        ("the twenty-first floor", []),
+        ("the twenty first century", []),
+        ("sixty-fifth", []),
+        # spaced fractions, as the corpus writes them (scorer 2.3)
+        ("two thirds of the window", []),
+        ("three quarters of promotional new money", []),
+        ("two fifths of the budget", []),
+        # but three quarter-years, a third party and a half day are counts
+        ("three quarters", [(3.0, None)]),
+        ("two third-party vendors", [(2.0, None)]),
+        ("two half-day sessions", [(2.0, None)]),
+    ],
+)
+def test_fractions_ordinals_and_word_durations(text, values) -> None:
+    assert [(n.value, n.unit) for n in numbers(text)] == values
+
+
+def test_a_fraction_never_satisfies_its_numerator() -> None:
+    for text in ("two thirds of the window", "two-thirds of the window"):
+        assert not contains_value(text, {"value": 2, "unit": "business days"})
+        assert not contains_value(text, {"value": 2, "unit": None})
+    assert not contains_value("three quarters of promotional new money", {"value": 3, "unit": None})
+    assert contains_value("a twenty-one-second delay", {"value": 21, "unit": "seconds"})
+    assert not contains_value("a twenty-one-second delay", {"value": 20, "unit": None})
