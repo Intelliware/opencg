@@ -153,23 +153,36 @@ Left for phase 8 (8.2), because the shared stack is in use for the owner's hands
 
 ## 6. Cross-route quality gates (integration)
 
-- [ ] 6.1 Add `e2e/a11y.spec.ts` and `e2e/a11y-exceptions.ts`. Axe runs with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`, in light and dark, on:
-  - all eight routes and `/help`;
+- [x] 6.1 Add `e2e/a11y.spec.ts` and `e2e/a11y-exceptions.ts`. Axe runs with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`, in light and dark, on:
+  - all eight routes, each graph tab, and `/help`;
   - `/e2e-fault` (the error state) and a not-found page;
-  - the open palette with a typed query, the open user menu and the open shortcuts dialog.
+  - the open palette with a typed query, the open user menu, the open shortcuts dialog and the open phone drawer.
   - It fails on `serious` or `critical` violations not listed in the exceptions file, and on listed entries that no longer occur.
-  - The exceptions file may hold entries only for page bodies on routes owned by `redesign-admin-overview` (`/`), `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors`, each with a reason in the pull request.
+  - The exceptions file may hold entries only for page bodies on routes owned by `redesign-admin-overview` (`/`), `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors`, each with a reason. A vitest (`src/lib/a11y-exceptions.test.ts`) refuses shell, header, `/help` and wrongly owned entries.
 
   Verify with `make e2e` in `oidc` and `none` modes
-- [ ] 6.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. It fails at 0.1 or more, prints every score, and flags each one at 0.01 or more. Include an entity whose title wraps to three lines at 360 px: `beforeAll` sets one current-run chunk's title to 200 characters with the `sql()` helper (`e2e/fixture-cli.ts:20`), and `afterAll` restores it. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, and list any flagged routes with their causes in the pull request
-- [ ] 6.3 In the same spec at 360 × 740: no horizontal page scroll on any route, and the drawer opens, navigates and closes. Verify with `make e2e`
-- [ ] 6.4 Add a reduced-motion e2e, verified with `make e2e`. With `reducedMotion: "reduce"`:
+- [~] 6.2 Add `e2e/layout.spec.ts`: a buffered `layout-shift` observer, excluding input-driven shifts, on all eight routes and `/help` × both themes × 1440 × 900 and 360 × 740. It fails at 0.1 or more, prints every score, and flags each one at 0.01 or more. Include an entity whose title wraps to three lines at 360 px: `beforeAll` sets one current-run chunk's title to 200 characters with the `sql()` helper (`e2e/fixture-cli.ts:20`), and `afterAll` restores it. Fix the shifts it finds. Verify that it is green three runs in a row on CI hardware, and list any flagged routes with their causes in the pull request
+- [x] 6.3 In the same spec at 360 × 740: no horizontal page scroll on any route, and the drawer opens, navigates and closes. Verify with `make e2e`
+- [x] 6.4 Add a reduced-motion e2e (`e2e/motion.spec.ts`), verified with `make e2e`. With `reducedMotion: "reduce"`:
   - the motion tokens are `0ms`;
   - the palette, the drawer (at 360 px) and the user menu each open with `document.getAnimations()` empty, close with `Esc`, and are gone from the DOM;
   - the skeleton doesn't animate.
 
   With motion allowed, each one's enter and exit lasts 200 ms or less, and the skeleton's shimmer cycle lasts at least 1.5 s.
-- [ ] 6.5 Enable `@storybook/addon-a11y` in `.storybook/main.ts`, and check that every new story shows no violations in both themes. Verify that `pnpm --filter @opencg/admin-ui build-storybook` exits 0 with no new warnings
+- [x] 6.5 Enable `@storybook/addon-a11y` in `.storybook/main.ts`, with the gates' WCAG tags, and check every story in both themes:
+  - `e2e/stories-a11y.spec.ts` runs axe on every story of the static build (`make storybook-a11y`, `playwright.storybook.config.ts`), and joins CI's `static` job;
+  - fix `EntityDetail`'s findings (lineage link target size, and the audit appearance link in a line of text);
+  - list `BreakdownCard`'s two findings (Tremor's legend markup) as story entries for `redesign-admin-overview`, which the roadmap item now removes.
+
+  Verify that `pnpm --filter @opencg/admin-ui build-storybook` exits 0 with no new warnings, and `make storybook-a11y` passes
+
+Each gate was run against the production build on a private port with a stub pipeline, in `none` mode:
+- 6.1: every route and state, and the four open surfaces, with no unlisted finding in either theme; a deliberately stale entry failed the run.
+- 6.2 and 6.3: every score was 0 at both widths, in both themes, with the pipeline fast and slowed by 2.5 s per read. No page scrolled sideways, and the drawer opened, closed and navigated. The long-title test, whose setup needs the database, ran as a copy against the stub's long-titled entity.
+- 6.4: everything passed three times in a row.
+- 6.5: all 144 stories passed in both themes.
+
+Left for phase 8 (8.2), because the shared stack is in use for the owner's hands-on checks: `make e2e` for 6.1–6.4 in both auth modes, and 6.2's three green CI runs.
 
 ## 7. Documentation
 
@@ -193,4 +206,4 @@ Left for phase 8 (8.2), because the shared stack is in use for the owner's hands
 
 - Archive this change after `add-identity-and-opa` and `upgrade-admin-ui-next-16` are archived. This change modifies two of `add-identity-and-opa`'s admin-ui requirements and `upgrade-admin-ui-next-16`'s e2e-suite requirement, and `openspec archive` refuses it until they are in the baseline.
 - The pull request that runs `openspec archive redesign-admin-ui` deletes the `redesign-admin-ui` item from `ROADMAP.md`.
-- After it ships, `redesign-admin-overview`, `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` can start, in any order. The three redesign slices empty their routes from `e2e/a11y-exceptions.ts`.
+- After it ships, `redesign-admin-overview`, `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` can start, in any order. The three redesign slices empty their routes from `e2e/a11y-exceptions.ts`, and `redesign-admin-overview` also removes `BreakdownCard`'s story entries.

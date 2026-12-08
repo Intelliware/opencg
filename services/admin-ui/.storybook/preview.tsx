@@ -4,6 +4,7 @@ import "../src/app/globals.css";
 import "@fontsource-variable/inter/wght.css";
 import "./preview.css";
 
+import { WCAG_TAGS } from "../e2e/a11y-exceptions";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import { markPlatform } from "../src/lib/platform";
 
@@ -30,6 +31,8 @@ const WithTheme = (Story: React.ComponentType, context: { globals: { theme?: str
 const preview: Preview = {
   parameters: {
     controls: { expanded: true },
+    // The a11y panel checks the same WCAG 2.2 A and AA rules as the gates.
+    a11y: { options: { runOnly: { type: "tag", values: [...WCAG_TAGS] } } },
   },
   globalTypes: {
     theme: {

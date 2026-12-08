@@ -281,7 +281,7 @@ Every page SHALL start with a "Skip to content" link targeting `main`, use landm
 
 ### Requirement: Automated accessibility checks
 
-The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, the help page, an error state, a not-found page, and the open palette, user menu and shortcuts dialog. It MUST fail on any `serious` or `critical` violation, except page-body violations on routes awaiting a redesign listed in a checked-in exceptions file naming route, rule, element and roadmap item.
+The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, the help page, an error state, a not-found page, and the open palette, user menu and shortcuts dialog. A Storybook check SHALL run the same rules in both themes on every story. Both MUST fail on any `serious` or `critical` violation not listed in one checked-in exceptions file, which may list only page bodies awaiting a redesign and components a follow-up item replaces.
 
 #### Scenario: Every route passes axe in both themes
 
@@ -292,7 +292,15 @@ The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, t
 
 - **WHEN** the exceptions file is read
 - **THEN** it lists no entry for `/help`, the error or not-found states, the shortcuts dialog, or any element of the sidebar, user menu, palette, banner or page header
-- **AND** each entry names the follow-up item that redesigns its page body: `redesign-admin-overview` for `/`, `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors` for the others
+- **AND** it lists no story of a shell, page-frame or help component: the app shell, sidebar, user menu, theme menu, command palette, shortcuts dialog, keyboard key label, page header, empty state, error state, page skeleton, mode banner, service status, permission message or token foundations
+- **AND** each route entry names the follow-up item that redesigns its page body: `redesign-admin-overview` for `/`, `redesign-admin-data-pages` or `redesign-admin-graph-and-vectors` for the others
+- **AND** each story entry names the follow-up item that replaces its component
+- **AND** every entry gives its rule, the element it covers and a reason: a route entry its route, a story entry its story and component
+
+#### Scenario: Every story passes axe in both themes
+
+- **WHEN** `make storybook-a11y` builds Storybook and runs axe on every story in the light and dark themes, as CI's `static` job does
+- **THEN** no story has a `serious` or `critical` violation that is not listed in the exceptions file
 
 #### Scenario: Open surfaces are checked
 
@@ -307,8 +315,8 @@ The e2e suite SHALL run axe (WCAG 2.2 A and AA) in both themes on every route, t
 
 #### Scenario: Exceptions only shrink
 
-- **WHEN** a listed exception no longer occurs on its route
-- **THEN** the accessibility spec fails until the entry is removed from the file
+- **WHEN** a listed exception no longer occurs on its route or in its story
+- **THEN** the check that reads it fails until the entry is removed from the file
 
 #### Scenario: A violation fails the build
 

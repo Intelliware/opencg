@@ -1,15 +1,13 @@
 import type { Page } from "@playwright/test";
 
 import { ADMIN_URL, BOB_STATE, OIDC_ISSUER, TEST_AUTH_MODE, USERS } from "./env";
-import { sql } from "./fixture-cli";
+import { lit, sql } from "./fixture-cli";
 import { expect, test } from "./fixtures";
 import { signInThroughIdp } from "./idp";
 import { openUserMenu, userMenuTrigger } from "./shell";
 
 const SIGNED_OUT = { cookies: [], origins: [] };
 const onIdp = (url: URL) => url.href.startsWith(`${OIDC_ISSUER}/`);
-/** Single-quoted SQL literal for values the suite generated itself. */
-const lit = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 async function expectIdpLoginPage(page: Page) {
   await expect(page).toHaveURL(onIdp);

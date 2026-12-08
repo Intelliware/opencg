@@ -14,6 +14,7 @@
     "storybook": "storybook dev -p 6006",
     "prebuild-storybook": "pnpm --filter @opencg/shared build",
     "build-storybook": "storybook build",
+    "storybook-a11y": "playwright test -c playwright.storybook.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui"

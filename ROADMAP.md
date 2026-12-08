@@ -247,7 +247,7 @@ Page bodies keep their layout until the follow-up slices; the overview only gets
 - per-card loading and error states, with an `ErrorState` card variant;
 - a getting-started checklist that tracks real data: ingest a repository, then connect an AI tool and ask it a question.
 
-It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/` from the accessibility exceptions list.
+It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/` and `BreakdownCard`'s story entries (Tremor's chart legend markup) from the accessibility exceptions list.
 
 ### redesign-admin-data-pages
 

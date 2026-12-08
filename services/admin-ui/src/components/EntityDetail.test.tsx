@@ -67,6 +67,27 @@ describe("EntityDetail", () => {
     expect(link.closest("a")).toHaveAttribute("href", "/entities/c1");
   });
 
+  it("gives each stacked child link a 24 px target", () => {
+    render(
+      <EntityDetail
+        entity={{
+          ...base,
+          lineage: {
+            parent: null,
+            children: [
+              { entity_id: "c1", title: "chunk 0", source_uri: "git://x#0" },
+              { entity_id: "c2", title: "chunk 1", source_uri: "git://x#1" },
+            ],
+          },
+        }}
+      />,
+    );
+    // text-xs is a 16 px line; py-1 on a block-level box makes it 24 px.
+    for (const name of ["chunk 0", "chunk 1"]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("inline-block", "py-1");
+    }
+  });
+
   it("offers a show-full-body toggle for long bodies", () => {
     const longBody = "x".repeat(60_000);
     const onToggle = vi.fn();
@@ -100,7 +121,10 @@ describe("EntityDetail", () => {
         }}
       />,
     );
-    expect(screen.getByText("prompt caching")).toHaveAttribute("href", "/queries/9");
+    const link = screen.getByText("prompt caching");
+    expect(link).toHaveAttribute("href", "/queries/9");
+    // It sits in a line of text, so it can't rely on colour alone (axe link-in-text-block).
+    expect(link).toHaveClass("underline");
   });
 });
 

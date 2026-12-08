@@ -462,6 +462,7 @@ It's reached from the user menu, the palette (`G H`) and the error states. It is
 | Layout shift | `e2e/layout.spec.ts`: a `PerformanceObserver` (`layout-shift`, buffered, excluding input-driven shifts) on every route, in both themes, at desktop and 360 px | **Fails** at 0.1 or more on any route. **Target** below 0.01: every score is printed, and any route at 0.01 or more is listed as a warning in the report and in the pull request |
 | Phone width | the same spec at 360 × 740 | `scrollWidth <= clientWidth` on the page; the drawer opens and navigates |
 | Keyboard | `e2e/keyboard.spec.ts` | Skip link, palette, each `G` shortcut, `/`, `?`, `[` and `Esc` work with no mouse; focus is always visible |
+| Axe on every story | `e2e/stories-a11y.spec.ts` through `make storybook-a11y`, in light and dark, against the static Storybook build; CI's `static` job runs it | No `serious` or `critical` violations outside the story entries in `e2e/a11y-exceptions.ts`, which may not list a shell, frame or help component |
 | Target size | axe `target-size` (WCAG 2.5.8) | Icon buttons at least 24 × 24 px |
 | Reduced motion | e2e with `reducedMotion: "reduce"` | `--duration-*` resolve to `0ms`. The palette, drawer and user menu each open, report no running CSS or Web Animations, close with `Esc` and are gone from the DOM. With motion allowed, each one's enter and exit is 200 ms or less |
 
@@ -513,10 +514,27 @@ It's reached from the user menu, the palette (`G H`) and the error states. It is
   - the queries empty state (`queries/page.tsx:19`) loses its `make ingest-git` copy: an `EmptyState` links to `/ingestion#run-now` and `/help#connect`.
 - **Phone width and layout shift** are strict on every route. With the fixes above, no route needs an exception.
 - **Axe** is strict on the shell landmarks (every route), `/help`, the error state and the not-found page. The overview's page body is not redesigned here, so any `/` entry in the exceptions file names `redesign-admin-overview`.
-  - On the other routes, a `serious` or `critical` violation inside the page body whose fix needs that page's redesign may be listed in `e2e/a11y-exceptions.ts`, as `{ route, rule, target, roadmapItem }`.
+  - On the other routes, a `serious` or `critical` violation inside the page body whose fix needs that page's redesign may be listed in `e2e/a11y-exceptions.ts`, as `{ route, rule, target, reason, roadmapItem }`.
+  - A story of a component that a follow-up item replaces may be listed the same way, as `{ story, component, rule, target, reason, roadmapItem }`, for the Storybook gate.
   - The spec fails on any violation not listed, and on any listed entry that no longer occurs, so the file only shrinks.
   - `redesign-admin-data-pages` and `redesign-admin-graph-and-vectors` must empty their routes' entries before they ship.
   - The file is expected to be empty or close to it after the fixes above; the pull request lists any entries with a reason each.
+
+Settled while the gates were built:
+
+- **The 11 known Storybook findings.** Decided by the orchestrator on 2026-12-08, pending the owner's confirmation:
+  - `EntityDetail`'s are fixed here, because the entity detail page is part of this slice's frame. Its stacked lineage child links were 16 px tall with no spacing, so each is now a 24 px target. Its audit appearance link sat in a line of text with only colour to mark it, which failed in the dark theme, so it is underlined.
+  - `BreakdownCard`'s two are listed as story exceptions for `redesign-admin-overview`. They come from Tremor 3.18's legend, which wraps its `<li>` items in a `<div>` inside the `<ol>`.
+  - **No route entry for them.** The overview's chart turns the legend off, so no page renders it. A `/` entry would never match, and the gate fails on an entry that doesn't. That is why the exceptions file gained story entries and the Storybook check became a gate.
+- **The Storybook check is a committed gate,** not a manual check of the a11y panel. It reads the same exceptions file as the route gate, so both lists only shrink. It runs on the static build, served by a small Node script, so it needs no new dependency, and it joins CI's `static` job with the stack job's cached Chromium.
+- **Matching an entry.** An entry matches a finding when the rule is the same and the failing element matches the entry's CSS selector. That holds across theme and data changes, where axe's own selectors don't.
+- **One test per route, both themes inside it.** Each test can then tell whether its route's entries were all used, without state shared across workers.
+- **What the axe gate covers.** It covers each graph tab as its own route, because the concepts search is one of the labelled-field checks. It also covers the phone drawer as a fourth open surface: it is part of the shell, so it gets no exceptions either.
+- **Measuring layout shift.** The gate sums every shift not caused by input, rather than taking the largest session window, so it is the stricter number. A page counts as settled when the network is idle, the fonts have loaded, two frames have passed, and then 500 ms more for charts and the graph canvas to size themselves.
+  - A control check found the observer working: a 120 px block inserted above the content scored 0.081.
+  - Against the stub pipeline every route scored 0, fast or slowed by 2.5 s per read.
+- **The long title.** Its test renames a README chunk from the run: not the run's first entity, whose title `frame.spec.ts` reads, and not a code chunk, which `entities.spec.ts` tombstones. It checks for "doesn't move the body" by finding no shift source in `main` after the page header.
+- **Motion is recorded as it starts.** An enter animation can start a frame after its element becomes visible, so sampling `document.getAnimations()` at that point misses it. The spec instead records each `animationstart` and `transitionrun` and reads the record once everything has finished. The production CSS minifier writes `0ms` as `0s`, so tokens are compared as durations.
 
 ### D11. Storybook
 

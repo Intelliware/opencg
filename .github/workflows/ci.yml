@@ -47,7 +47,34 @@ jobs:
       - run: make typecheck
       - run: make test
       - run: make opa-test # Rego tests + policy revision check, via the pinned OPA image
-      - run: make storybook
+
+      # Chromium for the Storybook accessibility gate, cached as in the stack job.
+      - name: Playwright browser cache key
+        id: playwright
+        run: echo "version=$(pnpm --filter @opencg/admin-ui exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @opencg/admin-ui exec playwright install chromium
+      - name: Install Chromium system dependencies if it can't start
+        working-directory: services/admin-ui
+        run: |
+          if node -e "require('@playwright/test').chromium.launch().then((b) => b.close())"; then
+            echo "Chromium starts with the runner's libraries; skipping install-deps"
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            pnpm exec playwright install-deps chromium && exit 0
+            echo "install-deps failed (attempt $attempt of 3); retrying in 30 s"
+            sleep 30
+          done
+          exit 1
+      - run: make storybook-a11y # builds Storybook, then axe on every story in both themes
+
       - run: make check-agent-guides
       - run: make check-docs
       - run: make check-dashboards

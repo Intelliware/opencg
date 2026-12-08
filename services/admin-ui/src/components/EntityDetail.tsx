@@ -114,9 +114,10 @@ export function EntityDetail({
                 <ul className="m-0 max-h-[200px] list-disc overflow-auto pl-5">
                   {entity.lineage.children.map((c) => (
                     <li key={c.entity_id} className="font-mono text-xs">
+                      {/* Stacked links: each needs a 24 px target (WCAG 2.5.8). */}
                       <Link
                         href={`/entities/${c.entity_id}`}
-                        className="text-primary underline-offset-4 hover:underline"
+                        className="inline-block py-1 text-primary underline-offset-4 hover:underline"
                       >
                         {c.title ?? c.source_uri}
                       </Link>
@@ -174,9 +175,10 @@ export function EntityDetail({
           <ul className="m-0 list-disc pl-5">
             {entity.audit_appearances.map((appearance) => (
               <li key={appearance.id} className="mb-1.5">
+                {/* Underlined: next to the date text, colour alone doesn't mark it as a link. */}
                 <a
                   href={`/queries/${appearance.id}`}
-                  className="text-primary underline-offset-4 hover:underline"
+                  className="text-primary underline underline-offset-4"
                 >
                   {appearance.query || appearance.tool}
                 </a>{" "}
