@@ -815,3 +815,18 @@ def test_non_zero_is_not_zero() -> None:
     assert not contains_value("a non-zero fee", {"value": 0, "unit": "CAD"})
     assert not contains_value("a non-zero fee", {"value": 0})
     assert contains_value("a zero fee", {"value": 0})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "matches"),
+    [
+        ("a 15-basis-point fee", {"value": 15, "unit": "bps"}, True),
+        ("a 15 basis-point fee", {"value": 15, "unit": "bps"}, True),
+        ("a 0.30-percentage-point increase", {"value": 0.3, "unit": "pp"}, True),
+        ("a 15-basis-point fee", {"value": 15, "unit": "%"}, False),
+        ("a 0.30-percentage-point increase", {"value": 0.3, "unit": "%"}, False),
+        ("a 15-point lead", {"value": 15, "unit": "bps"}, False),
+    ],
+)
+def test_hyphenated_basis_and_percentage_points(text, expected, matches) -> None:
+    assert contains_value(text, expected) is matches

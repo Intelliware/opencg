@@ -117,8 +117,8 @@ _WORD_NUM = (
     r"|" + _SMALL_WORD + r")" + _NOT_FRACTION
 )
 UNIT_WORDS = [
-    (r"percentage\s+points?|pp\b", "pp"),
-    (r"basis\s+points?|bps\b|bp\b", "bps"),
+    (r"percentage[\s-]+points?\b|pp\b", "pp"),  # "a 0.30-percentage-point rise" too
+    (r"basis[\s-]+points?\b|bps\b|bp\b", "bps"),
     (r"points?\b|pts?\b", "points"),  # a count or score, never percentage points
     (r"%|per\s*cent\b|percent\b", "%"),
     # "second" only as a unit, never "second-line" or "second-region"; a bare "s" is read
