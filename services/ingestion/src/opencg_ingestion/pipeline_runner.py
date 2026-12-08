@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from string import Formatter
 
 import httpx
 from opencg_pipeline.graph.extract import extract_for_chunk
@@ -53,9 +54,11 @@ def embedding_input(cfg: openCGConfig, *, title: str, heading_path: str, text: s
     """The text embedded for one chunk (improve-retrieval-basics, design D3).
 
     With `retrieval.basics.document_profile` on: the profile's document prefix and
-    template, filled with the title, heading path and chunk text, leaving out
-    template lines that come out empty. Off: the raw chunk text, as before. The
-    stored text is always the raw chunk.
+    template, filled with the title, heading path and chunk text. A line whose
+    fields all come out empty is left out, and so is a blank line before any
+    text; literal lines are kept. Off: the raw chunk text, as before. The stored
+    text is always the raw chunk. The config loader has already checked the
+    template's fields.
     """
     if not cfg.retrieval.basics.document_profile:
         return text
@@ -63,12 +66,11 @@ def embedding_input(cfg: openCGConfig, *, title: str, heading_path: str, text: s
     values = {"title": title or "", "heading_path": heading_path or "", "text": text}
     lines: list[str] = []
     for line in profile.document_template.split("\n"):
-        if "{" in line:
-            filled = line.format(**values)
-            if filled.strip():
-                lines.append(filled)
-        elif lines:  # a literal separator line, never leading
-            lines.append(line)
+        has_fields = any(name is not None for _, name, _, _ in Formatter().parse(line))
+        filled = line.format_map(values)
+        if not filled.strip() and (has_fields or not lines):
+            continue
+        lines.append(filled)
     return profile.document_prefix + "\n".join(lines)
 
 
@@ -232,6 +234,9 @@ async def ingest_documents(
                 }
                 if cfg.retrieval.basics.document_profile:
                     payload["embed_profile"] = cfg.embeddings.profile.name
+                    payload["embed_profile_fingerprint"] = (
+                        cfg.embeddings.profile.document_fingerprint
+                    )
                 if ch.metadata.get("symbol_id"):
                     payload["symbol_id"] = ch.metadata["symbol_id"]
                 await vector.upsert(

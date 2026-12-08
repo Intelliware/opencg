@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import string
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -123,17 +125,45 @@ class RetrievalCfg(BaseModel):
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
 
 
+DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
+
+
 class EmbeddingProfileCfg(BaseModel):
     """How text is wrapped before it is embedded (design D3).
 
-    `name` is stored on every vector, so retrieval can spot vectors embedded
-    under another profile. Change any field and re-ingest every source.
+    `name` and `document_fingerprint` are stored on every vector, so retrieval
+    can spot vectors embedded under another profile, or under an edited document
+    prefix or template. Change any field and re-ingest every source.
     """
 
     name: str = "nomic-v1"
     query_prefix: str = "search_query: "
     document_prefix: str = "search_document: "
     document_template: str = "{title}\n{heading_path}\n\n{text}"
+
+    @field_validator("document_template")
+    @classmethod
+    def _known_fields_only(cls, value: str) -> str:
+        """Fail at startup, not mid-ingest: only the three named fields, and `{text}`."""
+        try:
+            names = [name for _, name, _, _ in string.Formatter().parse(value) if name is not None]
+        except ValueError as exc:
+            raise ValueError(f"document_template is not a valid template: {exc}") from None
+        unknown = sorted({n for n in names if n not in DOCUMENT_TEMPLATE_FIELDS})
+        if unknown:
+            raise ValueError(
+                f"document_template has unknown fields {unknown}; "
+                f"allowed: {', '.join('{' + f + '}' for f in DOCUMENT_TEMPLATE_FIELDS)}"
+            )
+        if "text" not in names:
+            raise ValueError("document_template must contain {text}")
+        return value
+
+    @property
+    def document_fingerprint(self) -> str:
+        """A short hash of the document prefix and template, the ingest-side text shape."""
+        digest = hashlib.sha256(f"{self.document_prefix}\0{self.document_template}".encode())
+        return digest.hexdigest()[:12]
 
 
 class EmbeddingsCfg(BaseModel):

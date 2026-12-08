@@ -71,6 +71,7 @@ class RetrievalOptions:
     english_fts: bool = True
     query_prefix: str = ""
     profile_name: str | None = None
+    profile_fingerprint: str | None = None
     filters: dict[str, list[str]] = field(default_factory=dict)
 
 
@@ -113,11 +114,18 @@ def candidate_limit(top_k: int, *, backfill: bool, overfetch: int) -> int:
     return min(top_k * overfetch, _OVERFETCH_CAP)
 
 
-def count_profile_mismatch(hits: list[VectorHit], profile_name: str | None) -> int:
-    """Dense hits whose vector was embedded under another profile (or none recorded)."""
+def count_profile_mismatch(
+    hits: list[VectorHit], profile_name: str | None, fingerprint: str | None = None
+) -> int:
+    """Dense hits embedded under another profile, an edited one, or none recorded."""
     if not profile_name:
         return 0
-    return sum(1 for h in hits if h.payload.get("embed_profile") != profile_name)
+    return sum(
+        1
+        for h in hits
+        if h.payload.get("embed_profile") != profile_name
+        or (fingerprint is not None and h.payload.get("embed_profile_fingerprint") != fingerprint)
+    )
 
 
 async def run(
@@ -209,7 +217,9 @@ async def run(
         "lexical_count": len(lexical_hits),
         "fused_count": len(candidates),
         "tombstoned_filtered": tombstoned_filtered,
-        "profile_mismatch": count_profile_mismatch(dense_hits, opts.profile_name),
+        "profile_mismatch": count_profile_mismatch(
+            dense_hits, opts.profile_name, opts.profile_fingerprint
+        ),
         "embed_tokens_in": embed_tokens_in,
         "embed_model": embed_model,
         "embed_provider": embed_provider,

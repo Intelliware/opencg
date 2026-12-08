@@ -81,8 +81,10 @@ retrieval:
     entitle_backfill: true
 
 embeddings:
-  # How text is wrapped before embedding. Vectors record the profile name;
-  # change any field and re-ingest every source (docs/OPERATIONS.md).
+  # How text is wrapped before embedding. Vectors record the profile name and a
+  # fingerprint of the document prefix and template; change any field and
+  # re-ingest every source (docs/OPERATIONS.md). The template may use only
+  # {title}, {heading_path} and {text}, and must use {text}.
   profile:
     name: nomic-v1
     query_prefix: "search_query: "

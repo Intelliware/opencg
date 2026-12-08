@@ -9,6 +9,7 @@ from opencg_ingestion.chunking import Chunk
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_shared import openCGConfig
+from opencg_shared.config import EmbeddingProfileCfg
 
 
 class _Catalog:
@@ -357,6 +358,21 @@ def test_embedding_input_fills_the_profile_template():
     )
 
 
+@pytest.mark.parametrize(
+    ("template", "title", "expected"),
+    [
+        ("Passage:\n{text}", "", "Passage:\nx"),  # a leading literal line is kept
+        ("{title}\nPassage: {text}", "", "Passage: x"),
+        ("Title: {title}\n\n{text}", "", "Title: \n\nx"),  # a literal with a field is kept
+        ("{{tag}} {title}\n{text}", "T", "{tag} T\nx"),  # escaped braces are literal
+    ],
+)
+def test_embedding_input_keeps_literal_text(template, title, expected):
+    cfg = openCGConfig()
+    cfg.embeddings.profile = EmbeddingProfileCfg(document_prefix="", document_template=template)
+    assert pipeline_runner.embedding_input(cfg, title=title, heading_path="", text="x") == expected
+
+
 def test_embedding_input_off_is_the_raw_chunk():
     cfg = openCGConfig()
     cfg.retrieval.basics.document_profile = False
@@ -411,8 +427,12 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
     if profile_on:
         assert embedded == ["search_document: NSF Fee Procedure\nFees\n\nthe fee is ten"]
         assert payloads[0]["embed_profile"] == "nomic-v1"
+        assert payloads[0]["embed_profile_fingerprint"] == (
+            cfg.embeddings.profile.document_fingerprint
+        )
     else:
         assert embedded == ["the fee is ten"]
         assert "embed_profile" not in payloads[0]
+        assert "embed_profile_fingerprint" not in payloads[0]
     assert payloads[0]["text"] == "the fee is ten"
     assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text

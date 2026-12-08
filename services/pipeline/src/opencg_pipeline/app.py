@@ -199,8 +199,9 @@ def _warn_profile_mismatch(count: int, profile: str) -> None:
     if profile not in _profile_mismatch_warned:
         _profile_mismatch_warned.add(profile)
         log.warning(
-            "%d dense hits were embedded under a profile other than %r; re-ingest every "
-            "source to finish the migration (docs/OPERATIONS.md)",
+            "%d dense hits were embedded under a profile other than %r, or under an "
+            "edited document prefix or template; re-ingest every source to finish the "
+            "migration (docs/OPERATIONS.md)",
             count,
             profile,
         )
@@ -281,6 +282,7 @@ async def _retrieve(
                     english_fts=basics.english_fts,
                     query_prefix=profile.query_prefix if basics.query_prefix else "",
                     profile_name=profile.name,
+                    profile_fingerprint=profile.document_fingerprint,
                     filters=filters,
                 ),
             )

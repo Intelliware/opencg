@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import re
+
+import pytest
 from opencg_shared.config import load_config
+from pydantic import ValidationError
 
 
 def test_load_default_when_no_file(tmp_path, monkeypatch):
@@ -99,6 +103,41 @@ def test_retrieval_switches_and_profile_env_overrides(tmp_path, monkeypatch):
     assert cfg.retrieval.basics.lexical_chunks_only is True
     assert cfg.retrieval.entitle_overfetch == 5
     assert cfg.embeddings.profile.name == "plain"
+
+
+@pytest.mark.parametrize(
+    ("template", "message"),
+    [
+        ("{title}\n{section}\n\n{text}", "unknown fields ['section']"),
+        ("{title}\n{}", "unknown fields ['']"),
+        ("{title}\n{heading_path}", "must contain {text}"),
+        ("{title\n{text}", "not a valid template"),
+    ],
+)
+def test_document_template_fields_are_checked_at_load(tmp_path, monkeypatch, template, message):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv("OPENCG__EMBEDDINGS__PROFILE__DOCUMENT_TEMPLATE", template)
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        load_config(cfg_file)
+
+
+def test_document_fingerprint_follows_the_prefix_and_template():
+    from opencg_shared.config import EmbeddingProfileCfg
+
+    base = EmbeddingProfileCfg()
+    assert base.document_fingerprint == EmbeddingProfileCfg().document_fingerprint
+    assert len(base.document_fingerprint) == 12
+    assert EmbeddingProfileCfg(document_template="{text}").document_fingerprint != (
+        base.document_fingerprint
+    )
+    assert EmbeddingProfileCfg(document_prefix="doc: ").document_fingerprint != (
+        base.document_fingerprint
+    )
+    # The query prefix and the name don't change what was embedded for documents.
+    assert EmbeddingProfileCfg(name="x", query_prefix="q: ").document_fingerprint == (
+        base.document_fingerprint
+    )
 
 
 def test_repo_config_matches_the_defaults():

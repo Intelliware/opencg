@@ -55,10 +55,14 @@ class _Catalog:
         return self._lexical
 
 
-def _hit(eid: str, score: float, profile: str | None = None) -> VectorHit:
+def _hit(
+    eid: str, score: float, profile: str | None = None, fingerprint: str | None = None
+) -> VectorHit:
     payload = {"source": "git", "source_uri": f"git://r/{eid}", "text": eid}
     if profile:
         payload["embed_profile"] = profile
+    if fingerprint:
+        payload["embed_profile_fingerprint"] = fingerprint
     return VectorHit(entity_id=eid, score=score, payload=payload, collection="default__git")
 
 
@@ -180,6 +184,20 @@ async def test_no_filters_means_no_vector_filter():
 async def test_profile_mismatch_counts_hits_from_another_or_no_profile():
     vector = _Vector([_hit("a", 0.9, "nomic-v1"), _hit("b", 0.8, "old"), _hit("c", 0.7)])
     opts = hybrid_retrieval.RetrievalOptions(profile_name="nomic-v1")
+    _, telemetry = await _run(vector, _Catalog(tombstoned=set()), options=opts)
+    assert telemetry["profile_mismatch"] == 2
+
+
+@pytest.mark.asyncio
+async def test_profile_mismatch_counts_hits_from_an_edited_template():
+    vector = _Vector(
+        [
+            _hit("a", 0.9, "nomic-v1", "abc"),
+            _hit("b", 0.8, "nomic-v1", "edited"),
+            _hit("c", 0.7, "nomic-v1"),
+        ]
+    )
+    opts = hybrid_retrieval.RetrievalOptions(profile_name="nomic-v1", profile_fingerprint="abc")
     _, telemetry = await _run(vector, _Catalog(tombstoned=set()), options=opts)
     assert telemetry["profile_mismatch"] == 2
 
