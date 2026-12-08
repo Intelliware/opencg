@@ -112,9 +112,14 @@ The endpoint MUST NOT write an audit row. It MUST emit an OTel span and incremen
 
 ### Requirement: Ingestion control proxies
 
-The pipeline service SHALL proxy three endpoints to the ingestion service over the compose network: `GET /ingestion/connectors`, `POST /ingestion/git/run`, and `GET /ingestion/runs/recent`. Failures from the ingestion service MUST surface as `502 Bad Gateway` with the upstream body included.
+The pipeline service SHALL proxy three endpoints to the ingestion service over the compose network: `GET /ingestion/connectors`, `POST /ingestion/git/run`, and `GET /ingestion/runs/recent`. Upstream responses map to the caller as follows:
 
-The pipeline MUST NOT cache responses; the proxy is a thin pass-through so cross-cutting concerns (OPA, rate limit) have a single attach point. Each proxied call MUST be authorized as `ingestion.read` or `ingestion.run` before it is forwarded, and in `oidc` mode MUST forward the caller's bearer token so the ingestion service can authenticate and authorize it independently. Upstream `401` and `403` responses MUST be returned to the caller unchanged rather than as `502`.
+- a `2xx` response MUST be returned with its JSON body;
+- a `4xx` response (a client error, such as `400` for an invalid classification, `401`, `403`, or `422` for a rejected repository URL) MUST be returned with the same status, never as `502`, and with the upstream JSON body as the error `detail`;
+- a `5xx` response MUST surface as `502 Bad Gateway` with the upstream status and body in the error payload;
+- a transport error (the ingestion service is unreachable or the connection fails) MUST surface as `502 Bad Gateway` with `upstream = "unreachable"` and the error in the payload.
+
+The pipeline MUST NOT cache responses; the proxy is a thin pass-through so cross-cutting concerns (OPA, rate limit) have a single attach point. Each proxied call MUST be authorized as `ingestion.read` or `ingestion.run` before it is forwarded, and in `oidc` mode MUST forward the caller's bearer token so the ingestion service can authenticate and authorize it independently.
 
 #### Scenario: Proxy connectors list
 
@@ -132,6 +137,21 @@ The pipeline MUST NOT cache responses; the proxy is a thin pass-through so cross
 
 - **WHEN** the ingestion service returns `500` to a proxied request
 - **THEN** the pipeline returns `502 Bad Gateway` with the upstream body included in the error payload
+
+#### Scenario: Unreachable ingestion service surfaces as 502
+
+- **WHEN** the pipeline cannot connect to the ingestion service for a proxied request
+- **THEN** the pipeline returns `502 Bad Gateway` with `upstream = "unreachable"` in the error payload
+
+#### Scenario: Upstream client error passes through
+
+- **WHEN** the ingestion service returns `400` to a proxied `POST /ingestion/git/run`
+- **THEN** the pipeline returns `400`, not `502`, with the upstream JSON body as the error `detail`
+
+#### Scenario: Upstream authorization failure passes through
+
+- **WHEN** the ingestion service returns `403` to a proxied request
+- **THEN** the pipeline returns `403`, not `502`
 
 #### Scenario: Reader cannot start a run
 

@@ -476,3 +476,4 @@ def test_proxy_forwards_4xx_as_is():
     client = _mount(ingestion_client=_ingestion_client_with(handler))
     resp = client.post("/ingestion/git/run", json={"repo_url": "not-a-url"})
     assert resp.status_code == 400
+    assert resp.json()["detail"] == {"error": "bad repo url"}

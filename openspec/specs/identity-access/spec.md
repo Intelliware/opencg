@@ -16,7 +16,7 @@ Every openCG service (MCP server, pipeline, ingestion, admin UI) SHALL read the 
 
 ### Requirement: OIDC mode requires a token
 
-In `oidc` mode, every HTTP request except `/healthz`, `/readyz`, `/metrics`, `/api/healthz` and the admin UI's sign-in routes SHALL carry a valid access token. The request's identity MUST be derived only from that token.
+In `oidc` mode, every HTTP request except `/healthz`, `/readyz`, `/metrics`, `/api/healthz`, the MCP server's OAuth protected-resource metadata (`/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`) and the admin UI's sign-in routes SHALL carry a valid access token. The request's identity MUST be derived only from that token.
 
 #### Scenario: Missing token is rejected
 
@@ -28,6 +28,11 @@ In `oidc` mode, every HTTP request except `/healthz`, `/readyz`, `/metrics`, `/a
 
 - **WHEN** a client calls `GET /healthz` on any service in `oidc` mode without a token
 - **THEN** the service responds `200`
+
+#### Scenario: OAuth discovery metadata stays open
+
+- **WHEN** a client calls `GET /.well-known/oauth-protected-resource` on the MCP server in `oidc` mode without a token
+- **THEN** the server responds `200` with the protected-resource metadata, so the client can discover the authorization server before it has a token
 
 ### Requirement: Open mode uses the stub identity
 
