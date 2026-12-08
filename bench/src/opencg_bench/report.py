@@ -194,7 +194,7 @@ def score_records(
             division = identity_division(e.identity, accounts)
             text = str(answer.get("answer", "")) if answer else ""
             leaks = assess(idx, q, e.set, division, context, text)
-            scored = score(q, e.set, answer, bool(leaks.answer), credit_mixed)
+            scored = score(q, e.set, answer, bool(leaks.answer), credit_mixed, ds.phrase_is_open)
             rows.append(
                 Row(
                     question=q.id,

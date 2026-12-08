@@ -11,4 +11,4 @@ __version__ = "0.1.0"
 # The scorer version is recorded with every scorecard. Bump it on any change to
 # scoring, leak matching, citation normalisation or statistics (design D6); every
 # published row must then be re-scored.
-SCORER_VERSION = "1"
+SCORER_VERSION = "2"  # 2: the seven corpus-review rules (units, number words, phrases, reader)

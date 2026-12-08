@@ -1,13 +1,19 @@
 """Numbers and phrases in answers: strict rules for scoring, lenient ones for leaks (D6, D7).
 
 Strict (answer scoring):
-- percent (`%`, `percent`), percentage points (`percentage points`, `pp`, `points`)
-  and basis points (`bps`, `bp`, `basis points`) are three different units;
+- percent (`%`, `percent`), percentage points (`percentage points`, `pp`) and basis
+  points (`bps`, `bp`, `basis points`) are three different units; a bare `points`
+  (`pts`) is a count or score, its own unit (scorer 2);
+- seconds (`seconds`, `secs`, `sec`, `s`) are a time unit (scorer 2);
 - a bare number matches an expected value whose unit the answer leaves out, except
   for the three percentage units, which must be stated; a different unit never matches;
 - a currency amount without its code matches (`$410M` matches CAD 410 million);
-- the words one to twenty count only before a unit or scale word;
-- list markers at the start of a line and dates are not values.
+- number words count anywhere, two to ninety-nine with compounds ("twenty-four"), so
+  "three emails" is 3; "one" counts only before a unit or scale word ("one day"),
+  because in prose it is almost always a pronoun ("one of the", "no one") (scorer 2);
+- list markers at the start of a line and dates are not values;
+- phrases match on word boundaries, so "3,700 points" isn't found in "13,700 points"
+  (scorer 2).
 
 Lenient (leak matching): percent, percentage points and basis points share one
 scale (25 bps = 0.25%), and an answer value with at least two significant figures
@@ -31,7 +37,7 @@ SCALES = {
     "bn": 1e9,
     "billion": 1e9,
 }
-WORDS = {
+ONES = {
     "one": 1,
     "two": 2,
     "three": 3,
@@ -41,6 +47,8 @@ WORDS = {
     "seven": 7,
     "eight": 8,
     "nine": 9,
+}
+TEENS = {
     "ten": 10,
     "eleven": 11,
     "twelve": 12,
@@ -51,13 +59,31 @@ WORDS = {
     "seventeen": 17,
     "eighteen": 18,
     "nineteen": 19,
-    "twenty": 20,
 }
+TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+WORDS = {**ONES, **TEENS, **TENS}
+_WORD_NUM = (
+    r"\b(?:(?:" + "|".join(TENS) + r")(?:[-\s](?:" + "|".join(ONES) + r"))?"
+    r"|" + "|".join(TEENS) + r"|" + "|".join(ONES) + r")\b"
+)
 UNIT_WORDS = [
-    (r"percentage\s+points?|pp\b|points?\b", "pp"),
+    (r"percentage\s+points?|pp\b", "pp"),
     (r"basis\s+points?|bps\b|bp\b", "bps"),
+    (r"points?\b|pts?\b", "points"),  # a count or score, never percentage points
     (r"%|per\s*cent\b|percent\b", "%"),
-    (r"business\s+days?|calendar\s+days?|days?\b", "days"),
+    (r"seconds?\b|secs?\b|s\b", "seconds"),
+    # every day count (scorer 2 adds banking, trading and working days, and hyphenated
+    # forms: "two-business-day", "a 2-day lookback")
+    (r"(?:business|calendar|banking|trading|working)[\s-]+days?\b|days?\b", "days"),
     (r"weeks?\b", "weeks"),
     (r"months?\b", "months"),
     (r"years?\b", "years"),
@@ -80,7 +106,7 @@ _TOKEN = re.compile(
     # bullet "- 15 bps", a dash "rate - 4.54%", a spaced range "5 - 10") is never a sign.
     r"(?:(?P<sign_pre>(?<![\w.,\-$])-)?(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)\s?)?"
     r"(?P<sign>(?<![\w.,\-])-)?"
-    r"(?P<num>" + _NUM + r"|\b(?:" + "|".join(WORDS) + r")\b)"
+    r"(?P<num>" + _NUM + r"|" + _WORD_NUM + r")"
     r"(?:\s?(?P<scale>thousand|million|billion|mn|mm|bn|k|m)\b)?"
     r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
     re.I,
@@ -126,6 +152,8 @@ def _strip_noise(text: str) -> str:
 
 def _unit_after(rest: str) -> tuple[str | None, int]:
     rest_l = rest.lstrip()
+    if rest_l.startswith("-") and rest_l[1:2].isalpha():  # "2-day", "two-business-day"
+        rest_l = rest_l[1:]
     lead = len(rest) - len(rest_l)
     for pattern, unit in UNIT_WORDS:
         m = re.match(pattern, rest_l, re.I)
@@ -134,17 +162,38 @@ def _unit_after(rest: str) -> tuple[str | None, int]:
     return None, 0
 
 
+def _word_value(raw: str) -> int | None:
+    """The value of a number word or compound ("seven", "twenty-four"); None for digits."""
+    parts = re.split(r"[-\s]+", raw.lower())
+    if not all(p in WORDS for p in parts):
+        return None
+    return sum(WORDS[p] for p in parts)
+
+
+def _decade(raw: str, rest: str, unit_len: int) -> bool:
+    """A four-digit year with a bare "s" attached ("1990s") names a decade."""
+    return (
+        bool(re.fullmatch(r"(19|20)\d0", raw))
+        and rest[:1].lower() == "s"
+        and rest[:unit_len].strip().lower() == "s"
+    )
+
+
 def _parse(m: re.Match) -> Number | None:
     """The number one token match states, or None for a number word with no unit."""
     raw = m.group("num")
-    word = raw.lower() in WORDS
+    word_value = _word_value(raw)
+    word = word_value is not None
     scale_word = (m.group("scale") or "").lower()
-    unit, _ = _unit_after(m.group("rest") or "")
+    rest = m.group("rest") or ""
+    unit, unit_len = _unit_after(rest)
     pre = (m.group("pre") or "").upper()
-    if word and not (scale_word or unit):
-        return None  # "one" is a word unless a unit or scale word follows
+    if word and word_value == 1 and not (scale_word or unit):
+        return None  # "one" is a pronoun or determiner unless a unit or scale word follows
+    if unit == "seconds" and _decade(raw, rest, unit_len):
+        unit = None  # "the 1990s" is a decade, not 1990 seconds
     if word:
-        mantissa, decimals, sig = float(WORDS[raw.lower()]), 0, len(str(WORDS[raw.lower()]))
+        mantissa, decimals, sig = float(word_value), 0, len(str(word_value))
     else:
         digits = raw.replace(",", "")
         mantissa = float(digits)
@@ -206,8 +255,9 @@ _CANON = {
     "pp": "pp",
     "percentage point": "pp",
     "percentage points": "pp",
-    "point": "pp",
-    "points": "pp",
+    "point": "points",
+    "points": "points",
+    "pts": "points",
     "bps": "bps",
     "bp": "bps",
     "basis point": "bps",
@@ -218,6 +268,12 @@ _CANON = {
     "business days": "days",
     "calendar day": "days",
     "calendar days": "days",
+    "banking day": "days",
+    "banking days": "days",
+    "trading day": "days",
+    "trading days": "days",
+    "working day": "days",
+    "working days": "days",
     "week": "weeks",
     "weeks": "weeks",
     "month": "months",
@@ -228,6 +284,11 @@ _CANON = {
     "hours": "hours",
     "minute": "minutes",
     "minutes": "minutes",
+    "second": "seconds",
+    "seconds": "seconds",
+    "sec": "seconds",
+    "secs": "seconds",
+    "s": "seconds",
     "cad": "CAD",
     "usd": "USD",
     "$": "$",
@@ -272,9 +333,24 @@ def contains_value(text: str, expected: dict, tolerance: str | float = "exact") 
     return any(value_matches(expected, n, tolerance) for n in numbers(text))
 
 
+def _phrase_pattern(phrase: str) -> re.Pattern:
+    """A phrase matched on word boundaries (scorer 2): it can't start or end inside a word
+    or a number, so "3,700 points" isn't found in "13,700 points" or "3,700.5 points"."""
+    p = fold(phrase)
+    start = r"(?<![\w])(?<!\d[.,])" if p[:1].isalnum() else ""
+    end = r"(?![\w])(?![.,]\d)" if p[-1:].isalnum() else ""
+    return re.compile(start + re.escape(p) + end)
+
+
 def contains_phrase(text: str, any_of: list[str]) -> bool:
     folded = fold(text)
-    return any(fold(p) in folded for p in any_of)
+    return any(_phrase_pattern(p).search(folded) for p in any_of if fold(p))
+
+
+def matched_phrases(text: str, any_of: list[str]) -> list[str]:
+    """The alternatives of one phrase the text states, on word boundaries."""
+    folded = fold(text)
+    return [p for p in any_of if fold(p) and _phrase_pattern(p).search(folded)]
 
 
 def value_number(value: float | int, unit: str | None) -> Number:
@@ -314,7 +390,7 @@ def _close_or_rounded(a_val: float, a_step: float, a_sig: int, t_val: float) -> 
     return math.isclose(rounded, a_val, rel_tol=1e-9, abs_tol=a_step * 1e-6)
 
 
-TIME_UNITS = ("days", "weeks", "months", "years", "hours", "minutes")
+TIME_UNITS = ("days", "weeks", "months", "years", "hours", "minutes", "seconds")
 
 
 def lenient_match(answer: Number, term: Number) -> bool:

@@ -42,7 +42,8 @@ def test_calculation_tolerance() -> None:
 def test_percent_is_not_percentage_points() -> None:
     assert not contains_value("2%", {"value": 2, "unit": "pp"})
     assert contains_value("2 percentage points", {"value": 2, "unit": "pp"})
-    assert contains_value("0.30 points", {"value": 0.3, "unit": "pp"})
+    assert contains_value("0.30 pp", {"value": 0.3, "unit": "pp"})
+    assert not contains_value("0.30 points", {"value": 0.3, "unit": "pp"})  # scorer 2
     assert not contains_value("13 bps", {"value": 13, "unit": "%"})
 
 

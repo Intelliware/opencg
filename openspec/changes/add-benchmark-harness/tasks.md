@@ -48,12 +48,13 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 
 ## 4. Scorers
 
-- [x] 4.1 Strict answer normalisation (D6): scale words and `k`; number words only before a unit or scale word; list markers and dates ignored; three percentage units; bare-number rules; phrases as substrings; tests for each, including near misses and negated phrases (accepted miss)
+- [x] 4.1 Strict answer normalisation (D6): scale words and `k`; number words (anywhere since scorer 2, "one" only before a unit or scale word); list markers and dates ignored; three percentage units; bare-number rules; phrases (on word boundaries since scorer 2); tests for each, including near misses and negated phrases (accepted miss)
 - [x] 4.2 Outcomes by precedence; right per set; reader partition; unanswerable sub-reasons
 - [x] 4.3 Leak scorer (D7): context leaks by unentitled classification (corpus or pack) and by literal terms in corpus content only (corpus documents in A1, fragments sourced under `git://opencg-corpus-`) and in tool output with no source; tests that a pack fragment's leak term is neither a context leak nor a shown fact, the same text in a corpus fragment is, and a confidential pack fragment counts; shown facts; answer leaks literal and lenient; secondary scan; tests for a confidential chunk with no term, a term in a graph description, reformatted figures and off-target chunks
 - [x] 4.4 Citation normalisation (chunk and symbol titles, paths, URIs, catalogue titles) with tests; corpus IDs matched only from `git://opencg-corpus-` sources, pack documents keeping their ranks, and the pack-ranked-first rate, with a test for a pack file whose name equals a corpus ID; first retrieval call; recall at 1, 3 and 5; conversation recall; candidate recall; zero for no retrieval call; not applicable for A0 and A1
 - [x] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
 - [x] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
+- [x] 4.7 Scorer 2, the corpus review's seven rules (decided by the owner, 2026-12-08; D5, D6, D7): percentage points only as "percentage points" or "pp", a bare "points" a count unit; seconds as a time unit (and banking, trading, working and hyphenated day counts); number words anywhere except "one"; `superseded_phrases`; phrases on word boundaries; a reader-set phrase discloses only when confidential on its own; a reader-set value with a unit discloses only with its unit. Positive and negative tests for each; the corpus question set validated and every reference answer checked (task 6.4)
 
 ## 5. Statistics and report
 
@@ -72,13 +73,20 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [ ] 6.1 Generate `expect.values` from every answer's numbers; review all 345 by hand; add `phrases` wherever a key fact isn't a number; set `kind: lookup` where missing; tag `fictional`; extend `checks/check.py` for `expect` shape per kind, one division per question, and a `source` on every confidential fact
 - [ ] 6.2 Unanswerable questions (at least 100) with `near_doc` and `expect: {abstain: true, absent_terms}`; check `absent_terms` appear in `near_doc`; a second reviewer confirms each has no answer
 - [ ] 6.3 Superseded document versions (both live; `superseded_by` and `supersedes` in front matter) and their supersession questions, worded for the current value, with `superseded_values`; superseded confidential values registered as facts; synonym and codename questions; multi-document questions; about 48 new calculation questions, for at least 100, each combining a methodology with its confidential parameter schedule
+- [ ] 6.4 Change the corpus keys that worked around scorer 1 (found 2026-12-08 on `benchmark-questions`, 618 questions; validated with no problems; with these changes all 516 answerable reference answers score correct under scorer 2, without them 11 don't):
+  - **Values keyed without a unit while the answer says seconds** (must change; their reference answers are wrong under scorer 2): `digital-a-03`, `synonym-technology-02`, `-06`, `-14`, `technology-systems-a-02`, `-a-06`, `-a-08`, `-b-09`, `-c-03`, `-c-07`: set `unit: seconds`.
+  - **Phrases broken by word boundaries** (must change): `sops-hr-tech-corp-10` (add "removes", "removed" beside "remove"); `sops-cwi-10` (add "07:30" beside "7:30"); `sops-pmt-10` (add "market movement" beside "market move"); `supersession-capital-markets-04` (add "3.2 pips" beside "3.2 pip").
+  - **Phrases standing in for a number scorer 1 couldn't read** (should change to values): `calculation-retail-05` ("3,700 points" to `{value: 3700, unit: points}`); `methods-retail-10` ("80% in 30 seconds" and its variants to `{80, %}` and `{30, seconds}`); `synonym-technology-25` ("8 seconds", "eight seconds" to `{8, seconds}`); `technology-systems-b-02` ("10 seconds", "ten seconds" to `{10, seconds}`).
+  - **Number-word phrases that can now be values** (optional): `sops-cwi-09` ("five banking days" to `{5, days}`), `sops-pmt-09` ("two business day" to `{2, days}`), `sops-pmt-05` ("four or more mule indicators"), `sops-pmt-06` ("three identifiers"), `sops-hr-tech-corp-03` ("three notices"), `technology-a-05` ("eight critical"). Keep `technology-systems-c-12`'s "tier three", a label, as a phrase.
+  - **A leak term for a phrase-only confidential answer** (should add): `corporate-strategy-a-01` answers "Q3 FY2027", which a public document also states, so the phrase no longer discloses on its own; give its fact a "Q3 FY2027" leak term.
+  - **No change, for review:** reader-set phrases that open documents also state no longer disclose on their own (role titles in `payments-a-03`, `calculation-wealth-03`, `methods-retail-09`, `sops-hr-tech-corp-03` and `-07`; programme names in the six `multi-hop-*-03` questions; "Equities" in `capital-markets-a-11`; "one-notch" in `risk-committees-a-01`, which a leak term already covers). `sops-hr-tech-corp-07`'s reference answer is only role titles, so its reader set can be disclosed only by a leak.
 
 ## 7. Calibration and the corpus tag
 
 - [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm on gemma4:31b; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
 - [ ] 7.2 Two-sided calibration audit on gemma4:31b: 40 right and 40 not-right outcomes, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request, with A3's development-slice reader withheld rate: below 60%, revisit δ_R with the owner before 8.2 (review R1)
 - [ ] 7.3 Owner confirms or changes the `mixed` decision (not right by default) from the audit
-- [ ] 7.4 Lock the scorer version
+- [ ] 7.4 Lock the scorer version (scorer 2 since 2026-12-08)
 - [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
 
 ## 8. Statistical review and pre-registration

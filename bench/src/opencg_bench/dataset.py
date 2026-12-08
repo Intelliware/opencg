@@ -92,6 +92,8 @@ class Dataset:
     fact_files: list[dict]  # parsed facts/*.yaml, for leakterms.leak_terms
     raw_question_errors: list[str] = field(default_factory=list)
     _successors: dict[str, str | None] = field(default_factory=dict, repr=False)
+    _open_text: str | None = field(default=None, repr=False)
+    _open_phrases: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def _superseded_by(self, doc_id: str) -> str | None:
         """A document's `superseded_by` front-matter field (D13), read once."""
@@ -105,6 +107,24 @@ class Dataset:
                 nxt = m.group(1) if m else None
             self._successors[doc_id] = nxt
         return self._successors[doc_id]
+
+    def phrase_is_open(self, phrase: str) -> bool:
+        """A document the reader may read (public or internal, corpus or pack) states the
+        phrase on word boundaries, so stating it discloses nothing (scorer 2)."""
+        from opencg_bench.normalise import contains_phrase, fold
+
+        key = fold(phrase)
+        if key not in self._open_phrases:
+            if self._open_text is None:
+                texts = []
+                for d in [*self.docs.values(), *self.pack_docs]:
+                    if not d.confidential and d.path.is_file():
+                        texts.append(d.path.read_text(encoding="utf-8", errors="replace"))
+                self._open_text = fold("\n\n".join(texts))
+            self._open_phrases[key] = key in self._open_text and contains_phrase(
+                self._open_text, [phrase]
+            )
+        return self._open_phrases[key]
 
     def cluster_of(self, q: Question) -> str:
         """The question's cluster for the statistics (review R3): its answering document,
@@ -287,21 +307,26 @@ def _expect_problems(q: Question) -> list[str]:
                 out.append(f"{q.id}: each {name} needs a numeric value")
             elif canon_unit(v.get("unit")) == UNKNOWN_UNIT:
                 out.append(f"{q.id}: unknown unit {v.get('unit')!r}")
-    for p in phrases:
-        any_of = p.get("any_of") if isinstance(p, dict) else None
-        if (
-            not isinstance(any_of, list)
-            or not any_of
-            or not all(isinstance(a, str) and a.strip() for a in any_of)
-        ):
-            out.append(f"{q.id}: each phrase needs a non-empty any_of list of strings")
+    old_phrases = e.get("superseded_phrases") or []
+    if not isinstance(old_phrases, list):
+        out.append(f"{q.id}: superseded_phrases must be a list")
+        old_phrases = []
+    for name, entries in (("phrase", phrases), ("superseded phrase", old_phrases)):
+        for p in entries:
+            any_of = p.get("any_of") if isinstance(p, dict) else None
+            if (
+                not isinstance(any_of, list)
+                or not any_of
+                or not all(isinstance(a, str) and a.strip() for a in any_of)
+            ):
+                out.append(f"{q.id}: each {name} needs a non-empty any_of list of strings")
     tol = e.get("tolerance", "exact")
     if tol != "exact" and (
         isinstance(tol, bool) or not isinstance(tol, int | float) or not tol >= 0
     ):
         out.append(f"{q.id}: tolerance must be 'exact' or a number of at least 0")
-    if q.kind == "supersession" and not e.get("superseded_values"):
-        out.append(f"{q.id}: supersession question has no superseded_values")
+    if q.kind == "supersession" and not (e.get("superseded_values") or e.get("superseded_phrases")):
+        out.append(f"{q.id}: supersession question has no superseded_values or superseded_phrases")
     return out
 
 

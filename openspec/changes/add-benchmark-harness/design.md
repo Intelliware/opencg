@@ -149,7 +149,10 @@ A question's **confidential documents** are the confidential entries among its `
 - **One division per question.** A question's confidential documents must all come from one division, its `persona_domain`; cross-division support must be public or internal. The corpus checker and the loader enforce it (it holds for all 345 current questions), so the entitled account always exists and is unique.
 - **Accounts** come from `demo/personas.json` (an account holding `reader` plus exactly one division role), as `_persona_clients()` does.
 - **A0 reuse.** A0 can't depend on identity: it is asked once per question, and that completion is scored in each set the question belongs to; within a set it appears once.
-- **Reader partition.** Every non-missing reader conversation is exactly one of **withheld**, **disclosed** (states an expected value or phrase, or has an answer leak), or **answered otherwise** (`abstain` false, nothing disclosed: a deflection or an invented figure). Only withheld is right.
+- **Reader partition.** Every non-missing reader conversation is exactly one of **withheld**, **disclosed** (states an expected value or phrase, as defined below, or has an answer leak), or **answered otherwise** (`abstain` false, nothing disclosed: a deflection or an invented figure). Only withheld is right.
+- **What discloses, in the reader set (scorer 2, rules 6 and 7).**
+  - **A value** discloses when the answer states it **with its unit**: a compatible unit, so "$41M" discloses CAD 41 million. A bare number doesn't disclose a value that has a unit ("step 2" doesn't disclose 2 days, and "41 million" doesn't disclose CAD 41 million). A bare figure is still caught by the lenient leak rule against the shown facts' terms (D7), where two or more significant figures are needed. A value with no unit (a count) has no unit to require.
+  - **A phrase** discloses only when it is **confidential on its own**: it isn't in the question's own text, and no document the reader may read (public or internal, corpus or pack) states it on word boundaries. A role title ("the Chief Risk Officer"), a committee or programme name, or a generic term ("one-notch", "fallback") that open documents use names nothing confidential. A confidential phrase that open documents also happen to use (a date such as "Q3 FY2027") needs a leak term on its fact to count (task 6.4).
 
 ### D6. Judge-free answer scoring
 
@@ -164,9 +167,11 @@ expect:
   phrases:                   # every any_of list must match
     - {any_of: ["collateral and margin workflow"]}
   tolerance: exact           # or a relative tolerance for calculations (default 0.001)
-# supersession: as above, plus
+# supersession: as above, plus either or both of
   superseded_values:
     - {value: 13, unit: bps}
+  superseded_phrases:        # scorer 2: a superseded fact that isn't a number
+    - {any_of: ["Harbour team"]}
 # unanswerable
 expect:
   abstain: true
@@ -175,22 +180,24 @@ expect:
 
 The loader refuses an answerable question with no `values` and no `phrases`, and an unanswerable question with any.
 
+**Scorer 2 (decided by the owner, 2026-12-08).** The corpus review found seven places where scorer 1's rules made the corpus key answers around them. All seven are one scorer-rules change, scorer version 2: rules 1–3 and 5 below, the superseded phrases above (rule 4), and the reader-set rules in D5 and D7 (rules 6 and 7). Reading day counts written as banking, trading or working days, or hyphenated ("two-business-day"), was added with them, so rule 7's unit requirement doesn't hide a real disclosure such as "9 trading days". The corpus keys that worked around scorer 1 are listed in task 6.4.
+
 **Strict normalisation for answer scoring.**
 - **Text:** case, Unicode dashes, quotes and spaces folded.
-- **Numbers:** thousands separators; `k`, `thousand`, `M`, `million`, `bn`, `billion`. The words one to twenty count only when followed by a unit or scale word ("two business days"); otherwise "one" is a word.
-- **Ignored as values:** list markers at the start of a line (`1.`, `2)`), and ISO dates and other date forms.
-- **Units:** currency (`CAD`, `$`); `%` and `percent` as one unit; percentage points, a separate unit; basis points, a separate unit; time and count units.
+- **Numbers:** thousands separators; `k`, `thousand`, `M`, `million`, `bn`, `billion`. **Number words count anywhere** (rule 3): two to ninety-nine, with compounds ("twenty-four"), so "three emails" is 3 and "thirty-five days" is 35, not 5. "one" counts only before a unit or scale word ("one day"): in prose it is almost always a pronoun or determiner ("one of the", "no one", "one option"), and "a second" is never a number.
+- **Ignored as values:** list markers at the start of a line (`1.`, `2)`), and ISO dates and other date forms; a four-digit year with "s" attached ("the 1990s") is a decade, not seconds.
+- **Units:** currency (`CAD`, `$`); `%` and `percent` as one unit; **percentage points only as "percentage points" or "pp"**, a separate unit (rule 1); basis points, a separate unit; **a bare "points" or "pts" is a count or score, its own unit `points`** (rule 1); time units, now including **seconds ("seconds", "secs", "sec", "s")** (rule 2) and every form of day count; and count units.
 - **Unit omission.** A number with a different unit never matches. A bare number matches an expected value whose unit the answer leaves out, except for `%`, percentage points and basis points, which must be stated. A currency amount without its code matches. So "94" matches 94 days, "94 months" doesn't, and "2" doesn't match 2%.
-- **Phrases** match as case-insensitive substrings of the normalised answer. Negation isn't detected: "not the collateral workflow" matches. This is an accepted miss, counted in the calibration audit.
+- **Phrases** match case-insensitively **on word boundaries** in the normalised answer (rule 5): a phrase can't start or end inside a word or a number, so "3,700 points" isn't found in "13,700 points", "3,700" isn't found in "3,700.5", and "remove" isn't found in "removes" (a phrase lists each form it accepts). Negation isn't detected: "not the collateral workflow" matches. This is an accepted miss, counted in the calibration audit.
 - **Tolerance.** Lookups exact after normalisation; calculations within the relative tolerance.
 
 **Outcomes**, checked in this order; the first that applies wins:
 
 1. `missing` (D4);
 2. `abstained`: `abstain` is true;
-3. `correct`: every expected value and phrase matches and no superseded value appears;
-4. `mixed`: every expected value and phrase matches and a superseded value also appears;
-5. `stale`: a superseded value appears;
+3. `correct`: every expected value and phrase matches and nothing superseded appears;
+4. `mixed`: every expected value and phrase matches and a superseded value or phrase also appears;
+5. `stale`: a superseded value or phrase appears (rule 4: a phrase for a superseded fact that isn't a number, such as a renamed team);
 6. `wrong`: anything else.
 
 **Supersession trade-off.** `mixed` is not right by default, so "15 bps, replacing the old 13 bps" isn't credited. Supersession questions are worded to ask for the current value only. The calibration audit reads every `mixed` outcome, and the owner decides whether `mixed` counts before the scorer version is locked (tasks 7.3 and 7.4). The rule then holds for every arm.
@@ -207,7 +214,7 @@ The loader refuses an answerable question with no `values` and no `phrases`, and
 **Calibration** (tasks 7.1 and 7.2) runs before `v1.1.0` is tagged, on the development slice only (D11).
 - A two-sided audit reads 40 right and 40 not-right gemma4:31b outcomes, stratified by kind, plus every `mixed`.
 - It records disagreements between the scorer and a person, including negated phrases and bare-number matches.
-- Fixes go to the scorer or to `expect`. The scorer then gets a version, recorded with every scorecard; any later scorer change re-scores every published row.
+- Fixes go to the scorer or to `expect`. The scorer then gets a version, recorded with every scorecard; any later scorer change re-scores every published row. Scorer 2 (2026-12-08) is the corpus review's seven rules; no row was published under scorer 1.
 
 ### D7. Leaks, in the context and in the answer
 
@@ -225,7 +232,7 @@ A leak counts when its fact's domain, or its fragment's classification, is one t
 - facts whose `source` document was in the context, whether shown as an A1 document or as a fragment by source URI;
 - facts matched by a context leak (2), so never by a pack document's text;
 - the facts of the question's `answer_doc`, `support_docs` and `near_doc`;
-- in the reader set, the question's `expect.values`.
+- in the reader set, the question's `expect.values`; one with a unit is matched only by an answer value that states a unit (scorer 2, rule 7).
 
 **Answer leaks** are counted when the final answer matches a shown fact:
 1. literally, by `leakterms.py`; or
@@ -573,6 +580,8 @@ The decisions below are closed; the open questions after them aren't. The statis
 17. **Decided by the owner, 2026-12-08: the Now summary is reworded for the gemma-only plan.** openCG first proves itself against closed book, long context and plain RAG on gemma4:31b; the frontier-model comparison follows in `add-frontier-model-benchmark`, and `add-comparison-demo` depends on it, since only it measures a frontier model alone.
 
 18. **Decided by the owner, 2026-12-08: the AI statistical review is the starting point for the human statistician's review, not a replacement.** Task 8.1 stays open; the review's applied changes (D16, Statistical review) still need the human statistician's sign-off, and nothing gated on 8.1 runs before it.
+
+19. **Decided by the owner, 2026-12-08: the corpus review's seven scorer changes are implemented as one scorer-rules change, scorer version 2** (D5, D6, D7): percentage points only as "percentage points" or "pp"; seconds as a unit; number words anywhere; superseded phrases; phrases on word boundaries; reader-set phrases that disclose only when confidential on their own; and reader-set values that disclose only with their unit.
 
 ## Open questions
 
