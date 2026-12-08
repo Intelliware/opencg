@@ -179,7 +179,7 @@ The build order puts this change after `split-keycloak-env` (draft PR #17), whic
 
 - **Where the admin password lives.** `KC_BOOTSTRAP_ADMIN_PASSWORD` now comes from `OPENCG__KEYCLOAK__ADMIN_PASSWORD` in `.env.keycloak`. The remediation reads it from the container's environment, as planned, so only the compose command matters: `make idp-restrict-registration` uses the Makefile's `$(COMPOSE)`, which adds `--env-file .env.keycloak` when the file exists, and `$(PROFILES_ALL)` (both profiles, for the reason in D5 item 3).
 - **The production check's env files.** It writes the `.env`/`.env.keycloak` pair (D5 item 1). It never runs `scripts/keycloak-env.sh`: that preflight guards the repository's `.env`, which the check never reads, and the Keycloak database comes from Postgres's first-start init instead.
-- **Keycloak's database.** `015_keycloak_db.sh` (formerly SQL) creates the role and database at Postgres's first start when `OPENCG__KEYCLOAK__DB_PASSWORD` is set, and the preflight runs it again whenever the tooling starts Keycloak. The check therefore builds Postgres from the checkout under its own tag (D5 item 3). The documented "recreate only Keycloak's database" recipe relies on the same preflight: stop `keycloak`, `DROP DATABASE keycloak`, then `make up-d`.
+- **Keycloak's database.** `015_keycloak_db.sh` (formerly SQL) creates the role and database at Postgres's first start when `OPENCG__KEYCLOAK__DB_PASSWORD` is set, and the preflight runs it again whenever the tooling starts Keycloak. The check therefore builds Postgres from the checkout under its own tag (D5 item 3). The documented "recreate only Keycloak's database" recipe runs the same preflight explicitly: stop `keycloak`, `DROP DATABASE keycloak`, `make db-apply SQL=015_keycloak_db.sh` (which always runs `scripts/keycloak-env.sh --keycloak`), then `docker compose … --profile dev --profile idp up -d --force-recreate keycloak`. Not `make up-d`: it runs the `--keycloak` preflight and adds the `idp` profile only when the issuer is unset or local (`BUNDLED_IDP` in the Makefile), so with a `staging`/`production` public issuer it neither recreates the database nor starts Keycloak (code review round 1; verified in a throwaway project with an `https://` issuer).
 - **Production realms and `dev-only-*` values.** The entrypoint now refuses `dev-only-*` values from `.env.keycloak` too, and `.env.keycloak.example` tells production operators to delete the smoke and dev-user lines. The check's generated files hold only the two Keycloak secrets, so the refusal never trips.
 - **Docs.** Every hand-written compose command in the new sections passes both `--env-file` flags, as `docs/OPERATIONS.md` requires since the split.
 
@@ -202,8 +202,29 @@ All on throwaway compose projects (own names, ports and volumes), against the pi
 - **A script file, not an inline `sh -c`.** `infra/keycloak/restrict-registration.sh` runs inside the container, fed on stdin with `exec -T keycloak sh -s`, like `make db-apply`, so it can be read, reviewed and unit-tested with a fake `kcadm.sh`.
 - **No password in any argv.** The password goes through `KC_CLI_PASSWORD`, so it is not even in the container's process list. The `kcadm` config sits in a mode-700 temporary directory that a `trap` removes.
 - **A replaced bootstrap admin.** `IDP_ADMIN_USER` and `IDP_ADMIN_PASSWORD`, which the Makefile passes to `exec` by name only, replace the bootstrap admin. A user without a password is refused rather than paired with the bootstrap password.
-- **Behaviour.** It is idempotent ("already off"). It exits non-zero, naming the problem and changing nothing, when sign-in fails or there isn't exactly one anonymous `max-clients` component. It lists the clients not on the expected list and deletes none. It also warns when `opencg-smoke` is enabled, because that realm was imported in `dev` and must be recreated.
+- **Behaviour.** It is idempotent ("already off"). It exits non-zero, naming the problem and changing nothing, when sign-in fails or there isn't exactly one anonymous `max-clients` component. It lists the clients not on the expected list and deletes none. When `opencg-smoke` is enabled the realm was imported in `dev` or `test`: it still turns registration off, so an exposed realm stops accepting registrations, then exits non-zero, because that realm must be recreated and `make idp-restrict-registration` must not read as success (code review round 1).
 - **Verified** against a production-mode realm imported before the change, behind an `https://` public URL: it lowered the limit from 200 to 0, listed the anonymously registered clients and left no config file. It was also run through `make` from a copy of the tree, by project name.
+
+### Code review round 1
+
+Two reviewers, 2026-12-08. Fixed:
+
+- **The recreate recipe.** Its final `make up-d` doesn't bring Keycloak back with a public issuer. The runbook now uses explicit steps, as in the "Keycloak's database" entry above.
+- **Remediation on a dev-imported realm.** It exits non-zero, as in "Behaviour" above.
+- **Signal handling.**
+  - `idp-prod-check.sh`'s cleanup can't be interrupted, and `HUP`, `INT` and `TERM` exit 129, 130 and 143.
+  - A failed `up` is torn down at once.
+  - An unchecked `mktemp` now stops the run.
+  - The remediation script's traps exit instead of carrying on with its temporary directory removed.
+- **The initial-access-token check.** It also requires a `client_id`.
+- **The password prompt.** The runbook's snippet for a replaced admin runs in a subshell, so `IDP_ADMIN_PASSWORD` doesn't stay in the operator's shell.
+- **Troubleshooting heading.** It is now "Bundled Keycloak".
+- **Missing tests.** The new ones cover:
+  - other spellings of `OPENCG__ENVIRONMENT` (`DEV`, `Production`, `prod`, `dev `), which still exit 1 before any import;
+  - an empty value, which means `production`;
+  - a pre-set `OPENCG_KEYCLOAK_DCR_MAX_CLIENTS`, which the entrypoint overrides;
+  - a remediation read-back that isn't 0;
+  - the production check's teardown and signal paths.
 
 ### CI (owner decision 3)
 

@@ -104,3 +104,8 @@ A realm administrator SHALL be able to register clients through the Keycloak adm
 
 - **WHEN** the documented command finds no anonymous Max Clients Limit component in the realm
 - **THEN** it exits non-zero and names the missing component, and changes nothing
+
+#### Scenario: Remediation refuses to pass a dev-imported realm
+
+- **WHEN** the documented command runs against a realm imported with `OPENCG__ENVIRONMENT=dev`, whose smoke clients are enabled
+- **THEN** it sets the anonymous limit to 0, then exits non-zero and says the `keycloak` database must be recreated

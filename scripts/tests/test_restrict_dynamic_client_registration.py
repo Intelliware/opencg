@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -102,7 +104,9 @@ DEV_ENV = {
 }
 
 
-def run_entrypoint(tmp_path: Path, environment: str | None) -> subprocess.CompletedProcess[str]:
+def run_entrypoint(
+    tmp_path: Path, environment: str | None, **extra: str
+) -> subprocess.CompletedProcess[str]:
     """The entrypoint with its container paths pointed into tmp_path and a fake
     kc.sh that prints what Keycloak would receive."""
     src = tmp_path / "src"
@@ -129,6 +133,7 @@ def run_entrypoint(tmp_path: Path, environment: str | None) -> subprocess.Comple
         env.update(DEV_ENV)
     if environment is not None:
         env["OPENCG__ENVIRONMENT"] = environment
+    env.update(extra)
     return subprocess.run(
         ["bash", str(entrypoint)], env=env, capture_output=True, text=True, check=False
     )
@@ -148,6 +153,8 @@ FIRST_IMPORT_NOTE = (
         ("staging", "0", "off", "start"),
         ("production", "0", "off", "start"),
         (None, "0", "off", "start"),
+        # Empty means unset, as in compose's ${OPENCG__ENVIRONMENT:-production}.
+        ("", "0", "off", "start"),
     ],
 )
 def test_entrypoint_sets_and_logs_registration(
@@ -162,6 +169,28 @@ def test_entrypoint_sets_and_logs_registration(
         f"{FIRST_IMPORT_NOTE}"
     ) in p.stdout
     assert (tmp_path / "import" / "opencg-realm.json").read_text() == REALM.read_text()
+
+
+@pytest.mark.parametrize("environment", ["DEV", "Production", "prod", "dev ", " test", "devel"])
+def test_entrypoint_refuses_other_spellings(tmp_path: Path, environment: str) -> None:
+    p = run_entrypoint(tmp_path, environment, **DEV_ENV)
+    assert p.returncode == 1
+    assert "OPENCG__ENVIRONMENT must be dev, test, staging or production" in p.stderr
+    assert "kc.sh" not in p.stdout
+    assert "realm import sets" not in p.stdout
+    assert not (tmp_path / "import").exists()
+
+
+@pytest.mark.parametrize(
+    ("environment", "preset", "limit"),
+    [("production", "200", "0"), (None, "200", "0"), ("dev", "0", "200")],
+)
+def test_entrypoint_overrides_a_preset_limit(
+    tmp_path: Path, environment: str | None, preset: str, limit: str
+) -> None:
+    p = run_entrypoint(tmp_path, environment, OPENCG_KEYCLOAK_DCR_MAX_CLIENTS=preset)
+    assert p.returncode == 0, p.stderr
+    assert f"DCR={limit}" in p.stdout
 
 
 def test_entrypoint_still_refuses_dev_only_values_in_production(tmp_path: Path) -> None:
@@ -195,7 +224,7 @@ case "$*" in
     exit 0 ;;
   "get components -r opencg --fields id,providerId,subType"*) cat "$FAKE_DIR/components" ;;
   "get components/"*"config(max-clients)"*) cat "$FAKE_DIR/max-clients" ;;
-  "update components/"*) echo 0 >"$FAKE_DIR/max-clients" ;;
+  "update components/"*) [ -f "$FAKE_DIR/update-noop" ] || echo 0 >"$FAKE_DIR/max-clients" ;;
   "get clients -r opencg -q clientId=opencg-smoke"*) cat "$FAKE_DIR/smoke-enabled" ;;
   "get clients -r opencg --fields clientId"*) cat "$FAKE_DIR/clients" ;;
   *) echo "fake kcadm: unexpected $*" >&2; exit 3 ;;
@@ -313,12 +342,24 @@ def test_restrict_fails_without_credentials(fake: Path) -> None:
     assert "no admin credentials" in p.stderr
 
 
-def test_restrict_warns_about_a_dev_imported_realm(fake: Path) -> None:
+def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
+    fake: Path,
+) -> None:
     (fake / "smoke-enabled").write_text("true\n")
     p = run_restrict(fake)
-    assert p.returncode == 0
+    assert p.returncode == 1
+    assert "now off in realm 'opencg' (Max Clients Limit 200 -> 0)" in p.stdout
     assert "imported in dev or test" in p.stderr
     assert "recreate the keycloak database" in p.stderr
+    assert (fake / "max-clients").read_text().strip() == "0"
+
+
+def test_restrict_fails_when_the_limit_does_not_read_back_as_zero(fake: Path) -> None:
+    (fake / "update-noop").touch()
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "the Max Clients Limit did not change" in p.stderr
+    assert "now off" not in p.stdout
 
 
 def test_expected_clients_match_the_script_and_the_runbook() -> None:
@@ -335,6 +376,7 @@ def test_expected_clients_match_the_script_and_the_runbook() -> None:
 DOCKER_STUB = r"""#!/bin/bash
 # Logs every compose call with the OPENCG__/KC_/COMPOSE_ names it can see, keeps
 # a copy of the env files `up` receives, and makes `up` fail so the run is short.
+# STUB_UP_SLEEP / STUB_DOWN_SLEEP slow those calls down; DONE marks a finished one.
 version="${STUB_COMPOSE_VERSION:-2.30.0}"
 [ "$*" = "compose version --short" ] && { echo "$version"; exit 0; }
 leaked=$(compgen -e | grep -E '^(OPENCG__|KC_|COMPOSE_)' | tr '\n' ' ')
@@ -350,7 +392,12 @@ case " $* " in
       fi
       prev="$a"
     done
+    sleep "${STUB_UP_SLEEP:-0}"
+    printf 'DONE up\n' >>"$STUB_LOG"
     exit 1 ;;
+  *" down "*)
+    sleep "${STUB_DOWN_SLEEP:-0}"
+    printf 'DONE down\n' >>"$STUB_LOG" ;;
 esac
 exit 0
 """
@@ -362,7 +409,7 @@ def stub(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run_prod_check(stub: Path, **env: str) -> subprocess.CompletedProcess[str]:
+def prod_check_env(stub: Path, **env: str) -> dict[str, str]:
     e = clean_env(
         IDP_PROD_CHECK_DOCKER=str(stub / "docker"),
         STUB_LOG=str(stub / "calls.log"),
@@ -375,8 +422,16 @@ def run_prod_check(stub: Path, **env: str) -> subprocess.CompletedProcess[str]:
         COMPOSE_PROJECT_NAME="opencg",
     )
     e.update(env)
+    return e
+
+
+def run_prod_check(stub: Path, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(PROD_CHECK)], env=e, capture_output=True, text=True, check=False
+        ["bash", str(PROD_CHECK)],
+        env=prod_check_env(stub, **env),
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -427,3 +482,60 @@ def test_prod_check_unset_run_has_no_environment_line(stub: Path) -> None:
     run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="unset")
     assert "OPENCG__ENVIRONMENT" not in (stub / "env-1").read_text()
     assert "compose -p opencg-idp-prod-check-unset " in (stub / "calls.log").read_text()
+
+
+def test_prod_check_fails_without_a_temporary_directory(stub: Path) -> None:
+    bindir = stub / "bin"
+    bindir.mkdir()
+    executable(bindir / "mktemp", "#!/bin/sh\nexit 1\n")
+    p = run_prod_check(stub, PATH=f"{bindir}:{os.environ['PATH']}")
+    assert p.returncode == 1
+    assert "could not create a temporary directory" in p.stderr
+    assert not (stub / "calls.log").exists()
+
+
+def test_prod_check_tears_down_right_after_a_failed_up(stub: Path) -> None:
+    run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production unset")
+    calls = re.findall(
+        r"^CALL compose -p (\S+) .* (up|down) ", (stub / "calls.log").read_text(), re.M
+    )
+    for project in ("opencg-idp-prod-check-production", "opencg-idp-prod-check-unset"):
+        mine = [verb for name, verb in calls if name == project]
+        assert mine[:3] == ["down", "up", "down"], (project, mine)
+
+
+def wait_for(path: Path, text: str, timeout: float = 20) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists() and text in path.read_text():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"{text!r} never appeared in {path}")
+
+
+def test_prod_check_finishes_teardown_despite_a_second_signal(stub: Path) -> None:
+    log = stub / "calls.log"
+    proc = subprocess.Popen(
+        ["bash", str(PROD_CHECK)],
+        env=prod_check_env(
+            stub, IDP_PROD_CHECK_ENVIRONMENTS="production", STUB_UP_SLEEP="1", STUB_DOWN_SLEEP="1"
+        ),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        wait_for(log, " up -d --build postgres keycloak")
+        proc.send_signal(signal.SIGTERM)
+        wait_for(log, "DONE up")
+        deadline = time.monotonic() + 20
+        while log.read_text().count(" down -v --remove-orphans") < 2:
+            assert time.monotonic() < deadline, "cleanup never started its teardown"
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGINT)  # during cleanup's `down -v`
+        assert proc.wait(timeout=30) == 143
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    text = log.read_text()
+    assert text.count(" down -v --remove-orphans") == text.count("DONE down") == 2
+    assert not Path((stub / "path-1").read_text().strip()).parents[1].exists()

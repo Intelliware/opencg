@@ -124,11 +124,10 @@ The `opencg` client scope passes on only the roles it maps, which are `admin`, `
 
 Read this if your bundled Keycloak runs in `staging` or `production` and its realm was imported by an openCG version that allowed anonymous registration everywhere. Keycloak imports the realm only once, so that realm still accepts self-registration from anyone who can reach it, and clients registered that way stay active. Do this once:
 
-1. With the stack running, run `make idp-restrict-registration`. It signs in as the bootstrap admin from the Keycloak container's environment, sets the realm's anonymous **Max Clients Limit** to 0, and prints `anonymous client registration is now off` (or `already off`). It never deletes anything. If you replaced the bootstrap admin, type your administrator's password at the silent prompt and name the account instead:
+1. With the stack running, run `make idp-restrict-registration`. It signs in as the bootstrap admin from the Keycloak container's environment, sets the realm's anonymous **Max Clients Limit** to 0, and prints `anonymous client registration is now off` (or `already off`). It never deletes anything. If you replaced the bootstrap admin, name your administrator instead and type their password at the silent prompt. The parentheses run it in a subshell, so the password doesn't stay in your shell afterwards:
 
    ```bash
-   read -rs IDP_ADMIN_PASSWORD && export IDP_ADMIN_PASSWORD
-   IDP_ADMIN_USER=<admin-user> make idp-restrict-registration
+   (read -rs IDP_ADMIN_PASSWORD && export IDP_ADMIN_PASSWORD && IDP_ADMIN_USER=<admin-user> make idp-restrict-registration)
    ```
 
 2. Check that registration is off. This must print `403`:
@@ -143,16 +142,33 @@ Read this if your bundled Keycloak runs in `staging` or `production` and its rea
 
 In the admin console instead, open realm `opencg` → **Clients** → the **Client registration** tab. Under **Anonymous access polices** (Keycloak's spelling), open **Max Clients Limit**, set the limit to `0` and save, then do steps 2 and 3. **Don't delete the anonymous access policies** to turn registration off: with no anonymous policies, Keycloak applies none and accepts every registration.
 
-A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users and the smoke clients, enabled with their public `dev-only-…` secrets, and the command warns about it. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue. To keep the catalogue, stop Keycloak, drop only its database, and start the stack again, which recreates the database and imports the realm:
+A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users and the smoke clients, enabled with their public `dev-only-…` secrets. On such a realm the command still turns registration off, then stops with an error saying so. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
 
-```bash
-docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp stop keycloak
-docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev \
-  exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE keycloak"'
-make up-d
-```
+To keep the catalogue, recreate only Keycloak's database. First set `OPENCG__ENVIRONMENT` in `.env` to the environment the realm is for, and give `.env.keycloak` real values without the smoke and dev-user lines. Then, from the repository root:
 
-Keycloak's log then shows `Realm 'opencg' imported` and `realm import sets anonymous client registration off`. Every Keycloak user, client and session is gone, so create users and MCP clients as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
+1. Stop Keycloak:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp stop keycloak
+   ```
+
+2. Drop its database:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev \
+     exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE keycloak"'
+   ```
+
+3. Create an empty one, with the password from `.env.keycloak`: `make db-apply SQL=015_keycloak_db.sh`.
+4. Start a new Keycloak container, which imports the realm:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp up -d --force-recreate keycloak
+   ```
+
+Don't use `make up-d` for steps 3 and 4. It starts the bundled Keycloak only when the issuer is unset or points at `localhost`, `127.0.0.1` or `keycloak`. With a public issuer, as in `staging` and `production`, it neither recreates the database nor starts Keycloak.
+
+Success is Keycloak's log (`docker compose … logs keycloak`) showing `realm import sets anonymous client registration off` and `Realm 'opencg' imported`, and the `curl` check earlier in this section printing `403`. Every Keycloak user, client and session is gone, so create users and MCP clients as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
 
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
@@ -602,7 +618,7 @@ The admin UI's `/queries` page consumes these.
 - **`make e2e` says Chromium is missing**: `make bootstrap` installs it, or run `pnpm --filter @opencg/admin-ui exec playwright install chromium`. On Linux add `--with-deps` for the system libraries.
 - **Images rebuild slowly or the build context is huge**: the repo-root `.dockerignore` keeps `node_modules`, `.venv` and build output out of the context. If you vendor something large, add it there.
 
-### Keycloak env file
+### Bundled Keycloak
 
 - **`keycloak-env: … still assigned in .env`**: `.env` holds Keycloak secrets that now belong in `.env.keycloak`. Delete them, or move them if you use the bundled Keycloak; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 - **A service stops with `… reached this service, which never uses them`**: the same lines reached a service through a compose command or orchestration that skipped `make`. Fix `.env` as above, then recreate the services.

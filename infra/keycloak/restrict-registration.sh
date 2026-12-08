@@ -1,6 +1,8 @@
 #!/bin/sh
 # Turns anonymous client registration off in an existing `opencg` realm, then
 # lists the realm's clients that a fresh import does not create. Deletes nothing.
+# Exits non-zero on a realm imported in dev or test (opencg-smoke enabled),
+# after turning registration off, because that realm must be recreated.
 #
 # Runs INSIDE the keycloak container, fed on stdin by `make
 # idp-restrict-registration`:
@@ -41,7 +43,10 @@ die() {
 
 umask 077
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 config="$work/kcadm.config"
 
 if [ -n "${IDP_ADMIN_USER:-}" ]; then
@@ -93,5 +98,5 @@ fi
 
 kc get clients -r "$realm" -q clientId=opencg-smoke --fields enabled --format csv --noquotes >"$work/smoke"
 if [ "$(tr -d ' \n' <"$work/smoke")" = true ]; then
-	echo "warning: opencg-smoke is enabled, so this realm was imported in dev or test and still holds the dev users and smoke clients; recreate the keycloak database instead (docs/OPERATIONS.md)" >&2
+	die "opencg-smoke is enabled, so this realm was imported in dev or test and still holds the dev users and the smoke clients with their public secrets. Anonymous registration is off, but the realm is not fit for staging or production: recreate the keycloak database (docs/OPERATIONS.md, \"Turning off registration in an existing realm\")"
 fi

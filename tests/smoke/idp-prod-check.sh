@@ -75,7 +75,7 @@ version_ge "$compose_version" "$MIN_COMPOSE" ||
 command -v python3 >/dev/null || die "python3 is required"
 command -v curl >/dev/null || die "curl is required"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -d "$WORK" ] || die "could not create a temporary directory"
 chmod 700 "$WORK"
 PROJECTS=()
 
@@ -100,8 +100,12 @@ teardown() {
   dc "$1" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 
+# Runs once, and can't be interrupted: a second Ctrl-C during `down -v` would
+# otherwise leave containers, volumes and the secrets in $WORK behind.
 cleanup() {
   local status=$? project
+  trap - EXIT
+  trap '' HUP INT TERM
   for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
     teardown "$project"
   done
@@ -109,7 +113,9 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(24))'; }
 
@@ -210,6 +216,17 @@ print(body.get("error_description") or "")
 ' "$dir/register.json")"
 }
 
+# response_client_id DIR: the client_id in the last registration response.
+response_client_id() {
+  python3 -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("client_id") or "")
+except Exception:
+    pass
+' "$1/register.json"
+}
+
 # admin_public_client DIR URL: create a public client with PKCE S256 through the
 # admin API; print "<status> <PKCE method read back>".
 admin_public_client() {
@@ -242,6 +259,7 @@ check_environment() {
   if ! dc "$project" up -d --build postgres keycloak >"$dir/up.log" 2>&1; then
     cat "$dir/up.log" >&2
     bad "$environment: compose could not start postgres and keycloak"
+    teardown "$project"
     return
   fi
   if ! keycloak_ready "$url"; then
@@ -298,7 +316,13 @@ check_environment() {
       python3 -c 'import json, sys; print("authorization: Bearer " + json.load(sys.stdin)["token"])' >"$dir/initial-access.header"); then
     result="$(register "$dir" "$url" openid-connect "$OIDC_CLIENT_CREDENTIALS" "$dir/initial-access.header")"
     case "$result" in
-      "201 "*) pass "$environment: a registration with an initial access token: 201" ;;
+      "201 "*)
+        if [ -n "$(response_client_id "$dir")" ]; then
+          pass "$environment: a registration with an initial access token: 201 with a client_id"
+        else
+          bad "$environment: a registration with an initial access token returned 201 without a client_id"
+        fi
+        ;;
       *) bad "$environment: a registration with an initial access token returned '${result}' (want 201)" ;;
     esac
   else
