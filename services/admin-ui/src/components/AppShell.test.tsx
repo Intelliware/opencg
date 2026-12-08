@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const push = vi.fn();
@@ -60,6 +61,28 @@ describe("the content offset", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
     expect(offset()).toBe(SIDEBAR_WIDTH);
     expect(document.cookie).toContain(`${SIDEBAR_COOKIE}=expanded`);
+  });
+});
+
+describe("the collapse cookie", () => {
+  it("is written once per toggle, even where React checks updaters by calling them twice", () => {
+    const writes: string[] = [];
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, "cookie")!;
+    vi.spyOn(Document.prototype, "cookie", "set").mockImplementation(function (this: Document, value: string) {
+      if (value.startsWith(SIDEBAR_COOKIE)) writes.push(value);
+      descriptor.set!.call(this, value);
+    });
+    render(
+      <StrictMode>
+        <AppShell>
+          <h1>Overview</h1>
+        </AppShell>
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain(`${SIDEBAR_COOKIE}=collapsed`);
+    vi.restoreAllMocks();
   });
 });
 

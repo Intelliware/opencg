@@ -56,12 +56,13 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  // The cookie is written here, not in a state updater: React may call an
+  // updater twice to check it is pure.
   const toggleCollapsed = useCallback(() => {
-    setCollapsed((was) => {
-      writeCollapsedCookie(!was);
-      return !was;
-    });
-  }, []);
+    const next = !collapsed;
+    writeCollapsedCookie(next);
+    setCollapsed(next);
+  }, [collapsed]);
 
   const openPalette = useCallback(() => {
     setDrawerOpen(false);

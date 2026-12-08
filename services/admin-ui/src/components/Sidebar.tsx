@@ -3,7 +3,7 @@
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 
 import { BrandMark } from "@/components/BrandMark";
 import { Kbd } from "@/components/Kbd";
@@ -39,6 +39,10 @@ export function Sidebar({
   variant = "desktop",
 }: SidebarProps) {
   const pathname = usePathname();
+  // Per instance: the drawer mounts a second sidebar while the desktop one
+  // is still in the page, hidden, and fixed ids would then point the
+  // drawer's lists at the hidden headings.
+  const idPrefix = useId();
   const drawer = variant === "drawer";
   const rail = collapsed && !drawer;
   // A plain element so the drawer does not put a second <aside> in the page.
@@ -56,7 +60,8 @@ export function Sidebar({
         {/* Not a link: Overview is one click below, and a seventh link would
             break the six-link promise the navigation tests hold us to. */}
         <BrandMark />
-        {rail ? null : <span className="flex-1 truncate text-base font-semibold tracking-tight">openCG</span>}
+        {/* The mark's alt text is empty, so the rail keeps the name for screen readers. */}
+        <span className={cn("flex-1 truncate text-base font-semibold tracking-tight", rail && "sr-only")}>openCG</span>
         {onToggleCollapse ? (
           <Hint label={rail ? "Expand sidebar" : "Collapse sidebar"} keys="[">
             <Button
@@ -90,11 +95,11 @@ export function Sidebar({
         </Hint>
       </div>
 
-      <nav aria-label="Main" className="flex-1 space-y-4 overflow-y-auto px-3 pb-3">
+      <nav aria-label="Main" className={cn("flex-1 space-y-4 overflow-y-auto px-3 pb-3", rail && "px-2")}>
         {NAV_GROUPS.map((group) => {
           // The visible heading names the list, so the rail can hide it from
           // sight without taking the grouping away from a screen reader.
-          const headingId = group.label ? `nav-group-${group.label.toLowerCase()}` : undefined;
+          const headingId = group.label ? `${idPrefix}-nav-${group.label.toLowerCase()}` : undefined;
           return (
             <div key={group.label ?? "primary"}>
               {group.label ? (
@@ -126,7 +131,7 @@ export function Sidebar({
       </nav>
 
       <div className={cn("border-t p-2", rail && "px-1")}>
-        <UserMenu user={user} compact={rail} onOpenShortcuts={onOpenShortcuts} />
+        <UserMenu user={user} compact={rail} onOpenShortcuts={onOpenShortcuts} onNavigate={onNavigate} />
       </div>
     </Container>
   );

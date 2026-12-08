@@ -84,6 +84,8 @@ export function GraphExplorer({
   const [includeCandidates, setIncludeCandidates] = useState(initialCandidates);
   const [data, setData] = useState<TraverseData>({ nodes: [], edges: [] });
   const [detail, setDetail] = useState<ConceptDetailType | null>(null);
+  // A focus in the URL means a detail card is on its way from the first render.
+  const [detailLoading, setDetailLoading] = useState(Boolean(initialFocus));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -153,10 +155,17 @@ export function GraphExplorer({
     if (!selectedId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the detail card when the selection is cleared; no fetch to run
       setDetail(null);
+      setDetailLoading(false);
       return;
     }
     let active = true;
-    fetchDetail(selectedId).then((d) => active && setDetail(d));
+    setDetailLoading(true);
+    // A missing, forbidden or unreachable concept ends the wait too, so the
+    // placeholder never outlives the request it stands in for.
+    fetchDetail(selectedId)
+      .then((d) => active && setDetail(d))
+      .catch(() => active && setDetail(null))
+      .finally(() => active && setDetailLoading(false));
     return () => {
       active = false;
     };
@@ -274,7 +283,7 @@ export function GraphExplorer({
             {includeCandidates ? "Candidates: on" : "Candidates: off"}
           </Button>
           {loading ? <span className="text-xs text-muted-foreground">Loading…</span> : null}
-          {error ? <span className="text-xs text-destructive">{error}</span> : null}
+          {error ? <span className="text-xs text-danger-fg">{error}</span> : null}
           <div className="ml-auto">
             <ConceptSearch onSelect={focusConcept} />
           </div>
@@ -319,10 +328,10 @@ export function GraphExplorer({
         <aside className="w-full shrink-0 lg:w-80">
           <ConceptDetail concept={detail} onNavigate={focusConcept} />
         </aside>
-      ) : initialFocus ? (
-        // A focus in the URL means a detail card is on its way. Hold its
-        // column from the first render so the map does not resize under the
-        // pointer when the card arrives.
+      ) : detailLoading ? (
+        // Hold the card's column while it loads, from the first render when
+        // the URL has a focus, so the map does not resize under the pointer
+        // when the card arrives.
         <aside className="w-full shrink-0 lg:w-80" aria-hidden>
           <Skeleton className="h-64 w-full rounded-lg" />
         </aside>

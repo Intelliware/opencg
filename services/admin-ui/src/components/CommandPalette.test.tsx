@@ -84,6 +84,8 @@ describe("CommandPalette", () => {
     const { input } = await openFromButton();
     await type(input, "ent");
     expect(activeOption()).toHaveTextContent("Go to Entities");
+    // Focus stays in the field, so the ring is the only sign of what Enter runs.
+    expect(activeOption()?.className).toContain("data-[selected=true]:ring-ring");
 
     await pressEnter(input);
     expect(push).toHaveBeenCalledWith("/entities");

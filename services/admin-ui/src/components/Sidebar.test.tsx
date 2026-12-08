@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 let pathname = "/";
@@ -94,5 +94,33 @@ describe("Sidebar footer", () => {
   it("names the user menu for the signed-in principal in oidc mode", () => {
     show({ user: { principal: "alice", roles: ["admin"] } });
     expect(screen.getByRole("button", { name: "Signed in as alice" })).toBeInTheDocument();
+  });
+});
+
+describe("Sidebar with the phone drawer open", () => {
+  it("gives each sidebar its own group ids, so the drawer's lists name themselves", () => {
+    render(
+      <TooltipProvider>
+        <Sidebar />
+        <Sidebar variant="drawer" />
+      </TooltipProvider>,
+    );
+    const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const drawer = document.querySelector("aside + div") as HTMLElement;
+    for (const list of drawer.querySelectorAll("ul[aria-labelledby]")) {
+      const heading = document.getElementById(list.getAttribute("aria-labelledby")!);
+      expect(drawer.contains(heading)).toBe(true);
+    }
+    expect(within(drawer).getByRole("list", { name: "Explore" })).toBeInTheDocument();
+  });
+});
+
+describe("Sidebar on the rail", () => {
+  it("keeps the product name for screen readers, since the mark has no alt text", () => {
+    show({ collapsed: true });
+    const name = screen.getByText("openCG");
+    expect(name).toHaveClass("sr-only");
   });
 });

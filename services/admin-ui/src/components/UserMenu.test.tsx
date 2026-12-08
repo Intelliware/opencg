@@ -128,3 +128,33 @@ describe("UserMenu and the rest of the page", () => {
     expect(container.querySelector("[aria-hidden=true] button")).toBeNull();
   });
 });
+
+describe("UserMenu inside the phone drawer", () => {
+  it("lets the drawer close when Help and status leaves the page", () => {
+    const onNavigate = vi.fn();
+    showOpen({ user: alice, onNavigate });
+    // jsdom cannot follow a link; the drawer's part is the callback.
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Help and status" }));
+    document.removeEventListener("click", stay);
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+});
+
+describe("UserMenu's keyboard focus", () => {
+  it("marks the focused item with the tested --ring colour, not only the hover surface", () => {
+    showOpen({ user: alice });
+    const items = [...screen.getAllByRole("menuitem"), ...screen.getAllByRole("menuitemradio")];
+    for (const item of items) {
+      expect(item.className, item.textContent ?? "").toContain("focus:ring-ring");
+      expect(item.className).toContain("focus:ring-inset");
+    }
+  });
+
+  it("centres the avatar on the rail", () => {
+    show({ user: alice, compact: true });
+    const row = screen.getByRole("button", { name: "Signed in as alice" }).parentElement!;
+    expect(row).toHaveClass("justify-center", "px-0");
+  });
+});

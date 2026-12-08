@@ -184,7 +184,10 @@ function PaletteItem({ command, onRun }: { command: Command; onRun: (command: Co
       onSelect={() => onRun(command)}
       className={cn(
         "flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm",
-        "data-[selected=true]:bg-accent data-[selected=true]:text-foreground",
+        // The hover surface alone is about 1.1:1 on the palette, so the active
+        // result also carries the --ring colour: focus stays in the field, and
+        // this is the only sign of which command Enter will run.
+        "data-[selected=true]:bg-accent data-[selected=true]:text-foreground data-[selected=true]:ring-2 data-[selected=true]:ring-inset data-[selected=true]:ring-ring",
       )}
     >
       {Icon ? <Icon className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden /> : null}

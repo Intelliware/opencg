@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type ShellUser, submitSignOut } from "@/lib/shell";
+import { cn } from "@/lib/utils";
 
 export const LOCAL_MODE_LABEL = "Local mode, not signed in";
 
@@ -27,12 +28,14 @@ export interface UserMenuProps {
   compact?: boolean;
   /** Opens the shortcuts dialog. Mounted by the shell from phase 4. */
   onOpenShortcuts?: () => void;
+  /** Called when a menu item leaves the page, so the phone drawer can close. */
+  onNavigate?: () => void;
   /** Radix's own prop, so a story can show the menu itself. */
   defaultOpen?: boolean;
 }
 
 /** The sidebar footer: who you are, and everything that isn't a page. */
-export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaultOpen }: UserMenuProps) {
+export function UserMenu({ user = null, compact = false, onOpenShortcuts, onNavigate, defaultOpen }: UserMenuProps) {
   // The trigger is named for the mode. It is an empty button laid over the
   // badge rather than wrapped around it: a name has to contain the visible
   // text inside its control (WCAG 2.5.3), and "Signed in as alice" cannot
@@ -55,7 +58,13 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaul
     // its trigger stays focusable (axe aria-hidden-focus). Esc, Tab and an
     // outside click still close it, as a menu should.
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
-      <div className="relative flex min-w-0 items-center rounded-md px-2 py-1.5 transition-colors has-[button:hover]:bg-accent has-[button[data-state=open]]:bg-accent">
+      <div
+        className={cn(
+          "relative flex min-w-0 items-center rounded-md px-2 py-1.5 transition-colors has-[button:hover]:bg-accent has-[button[data-state=open]]:bg-accent",
+          // The rail's footer is 43 px inside: padding would push the avatar off-centre.
+          compact && "justify-center px-0",
+        )}
+      >
         {user ? (
           <UserBadge principal={user.principal} roles={user.roles} compact={compact} />
         ) : (
@@ -85,14 +94,14 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaul
         <ThemeMenu />
         <DropdownMenuSeparator />
         <DropdownMenuItem inset onSelect={() => onOpenShortcuts?.()}>
-          <Keyboard className="mr-2 h-4 w-4" aria-hidden />
+          <Keyboard className="h-4 w-4" aria-hidden />
           Keyboard shortcuts
           <DropdownMenuShortcut>?</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem inset asChild>
           {/* Not prefetched: one item in a menu, rarely the one chosen. */}
-          <Link href="/help" prefetch={false}>
-            <CircleHelp className="mr-2 h-4 w-4" aria-hidden />
+          <Link href="/help" prefetch={false} onClick={onNavigate}>
+            <CircleHelp className="h-4 w-4" aria-hidden />
             Help and status
           </Link>
         </DropdownMenuItem>
@@ -100,7 +109,7 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaul
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem inset onSelect={submitSignOut}>
-              <LogOut className="mr-2 h-4 w-4" aria-hidden />
+              <LogOut className="h-4 w-4" aria-hidden />
               Sign out
             </DropdownMenuItem>
           </>
