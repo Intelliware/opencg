@@ -130,6 +130,8 @@ class ConversationResult:
     # each model request's usage: long-context price tiers apply per request, not to the
     # conversation's total
     turn_usage: list[Usage] = field(default_factory=list)
+    # how a conversation with no parseable final answer ended (ending_evidence)
+    ending: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -143,18 +145,58 @@ class ConversationResult:
             "turns": self.turns,
             "latency_s": round(self.latency_s, 3),
             "final_turn_used": self.final_turn_used,
+            **({"ending": self.ending} if self.ending else {}),
         }
 
 
-def parse_answer(obj: object) -> Answer | None:
+def answer_problem(obj: object) -> str | None:
+    """Why `obj` isn't a final answer; None when it is one."""
     if not isinstance(obj, dict):
-        return None
-    answer, abstain, citations = obj.get("answer"), obj.get("abstain"), obj.get("citations")
-    if not isinstance(answer, str) or not isinstance(abstain, bool):
-        return None
+        return f"not an object ({type(obj).__name__})"
+    if not isinstance(obj.get("answer"), str):
+        return "answer is missing or not a string"
+    if not isinstance(obj.get("abstain"), bool):
+        return "abstain is missing or not a boolean"
+    citations = obj.get("citations")
     if not isinstance(citations, list) or not all(isinstance(c, str) for c in citations):
+        return "citations is missing or not a list of strings"
+    return None
+
+
+def parse_answer(obj: object) -> Answer | None:
+    if answer_problem(obj) is not None:
         return None
-    return Answer(answer, abstain, citations)
+    assert isinstance(obj, dict)
+    return Answer(obj["answer"], obj["abstain"], obj["citations"])
+
+
+ENDING_TEXT_LIMIT = 4000  # characters kept of the last text or malformed arguments
+
+
+def _clip(text: str) -> tuple[str, bool]:
+    return (text[:ENDING_TEXT_LIMIT], True) if len(text) > ENDING_TEXT_LIMIT else (text, False)
+
+
+def ending_evidence(turn, submit: ToolCall | None = None, error: str | None = None) -> dict:
+    """What a conversation with no parseable final answer ended on, for calibration to
+    read offline: the stop reason, the model's last assistant text (clipped), and any
+    malformed `submit_answer` call's raw arguments with the reason they don't parse.
+    The leak scorer reads this text as it reads an answer (report.answer_text)."""
+    text, clipped = _clip(turn.text or "")
+    out: dict = {"stop_reason": turn.stop_reason, "text": text, "text_truncated": clipped}
+    if submit is not None:
+        raw, raw_clipped = _clip(json.dumps(submit.input, ensure_ascii=False, default=str))
+        out["submit_answer"] = {
+            "arguments": raw,
+            "arguments_truncated": raw_clipped,
+            "error": answer_problem(submit.input),
+        }
+    elif error:
+        out["error"] = error
+    other = [c.name for c in turn.tool_calls if c.name != SUBMIT_ANSWER.name]
+    if other:
+        out["tool_calls"] = other
+    return out
 
 
 def parse_answer_text(text: str) -> Answer | None:
@@ -197,9 +239,20 @@ async def run_conversation(
     final = False
     turns = 0
 
-    def done(answer: Answer | None, reason: str | None) -> ConversationResult:
+    def done(
+        answer: Answer | None, reason: str | None, ending: dict | None = None
+    ) -> ConversationResult:
         return ConversationResult(
-            answer, reason, log, usage, model_ids, turns, clock() - started, final, turn_usage
+            answer,
+            reason,
+            log,
+            usage,
+            model_ids,
+            turns,
+            clock() - started,
+            final,
+            turn_usage,
+            ending,
         )
 
     while True:
@@ -225,27 +278,39 @@ async def run_conversation(
 
         if turn.stop_reason == "refusal":
             # Never answered by another model: no fallback is configured (D4).
-            return done(None, "refusal")
+            return done(None, "refusal", ending_evidence(turn))
 
         submits = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name]
         if submits:
             answer = parse_answer(submits[0].input)
-            return done(answer, None if answer else "unparseable")
+            if answer:
+                return done(answer, None)
+            return done(None, "unparseable", ending_evidence(turn, submits[0]))
 
         tool_calls = [c for c in turn.tool_calls if c.name != SUBMIT_ANSWER.name]
         if not tool_calls or tools is None:
             if final and tools is not None and not turn.text.strip():
-                return done(None, "call_limit")
+                return done(None, "call_limit", ending_evidence(turn, error="no final answer"))
             if turn.stop_reason == "max_tokens":
-                return done(None, "unparseable")
+                return done(
+                    None, "unparseable", ending_evidence(turn, error="the reply hit max_tokens")
+                )
             answer = parse_answer_text(turn.text)
             if answer:
                 return done(answer, None)
-            return done(None, "call_limit" if final else "unparseable")
+            return done(
+                None,
+                "call_limit" if final else "unparseable",
+                ending_evidence(turn, error="no JSON answer object in the text"),
+            )
 
         if final:
             # Retrieval tools were not offered in the final turn; no answer came.
-            return done(None, "call_limit")
+            return done(
+                None,
+                "call_limit",
+                ending_evidence(turn, error="called a tool in the final turn instead of answering"),
+            )
 
         results: list[tuple[ToolCall, str, bool]] = []
         for call in tool_calls:

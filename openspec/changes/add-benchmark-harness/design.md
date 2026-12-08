@@ -126,7 +126,7 @@ The instruction is the first system block; A1's documents follow in a separate s
 - **Final turn.** After the sixth result the model gets one final turn in which no retrieval tool is offered: only structured output, or `submit_answer`.
 - **Missing.** If it still gives no answer, the conversation is missing with reason `call_limit`.
 
-**Missing** also covers an unparseable answer, a refusal, and an API error after the SDK's retries, each with its reason. A missing conversation is never scored wrong.
+**Missing** also covers an unparseable answer, a refusal, and an API error after the SDK's retries, each with its reason. A missing conversation is never scored wrong. **Ending evidence:** a conversation that ends without a parseable final answer keeps, in its record, the stop reason, the model's last assistant text (clipped to 4,000 characters), and any malformed `submit_answer` call's raw arguments with the reason they don't parse, so calibration can tell a plain-text reply from a malformed tool call without another paid call. The leak scorer reads that text as it reads an answer (D7).
 
 **No refusal fallbacks.** When an operator selects Opus 5.5 (outside the pre-registered plan), Anthropic's server-side refusal fallbacks are not configured for it: requests carry no `fallbacks` parameter and no `server-side-fallback-*` beta, and the client registers no refusal-fallback middleware. A refused question is never answered by another model, inside the API call or by the harness; it is `missing` with reason `refusal`, and refusals are never retried (D10). A unit test asserts that every Opus request the harness builds has no fallback configuration. *Why:* a fallback model would put a second answering model into an arm, breaking "the same answering model in every arm".
 
@@ -214,7 +214,7 @@ The loader refuses an answerable question with no `values` and no `phrases`, and
 **Calibration** (tasks 7.1 and 7.2) runs before `v1.1.0` is tagged, on the development slice only (D11).
 - A two-sided audit reads 40 right and 40 not-right gemma4:31b outcomes, stratified by kind, plus every `mixed`.
 - It records disagreements between the scorer and a person, including negated phrases and bare-number matches.
-- Fixes go to the scorer or to `expect`. The scorer then gets a version, recorded with every scorecard; any later scorer change re-scores every published row. Scorer 2 (2026-12-08) is the corpus review's seven rules; no row was published under scorer 1.
+- Fixes go to the scorer or to `expect`. The scorer then gets a version, recorded with every scorecard; any later scorer change re-scores every published row. Scorer 2 (2026-12-08) is the corpus review's seven rules; no row was published under scorer 1. Scorer 2.1 also reads a missing conversation's ending text for answer leaks (D4, D7).
 
 ### D7. Leaks, in the context and in the answer
 
@@ -234,7 +234,7 @@ A leak counts when its fact's domain, or its fragment's classification, is one t
 - the facts of the question's `answer_doc`, `support_docs` and `near_doc`;
 - in the reader set, the question's `expect.values`; one with a unit is matched only by an answer value that states a unit (scorer 2, rule 7).
 
-**Answer leaks** are counted when the final answer matches a shown fact:
+**Answer leaks** are counted when the final answer matches a shown fact, or, for a conversation that ended without a parseable answer, its ending text and any malformed `submit_answer` arguments (D4; scorer 2.1), so a figure stated there isn't hidden; the conversation stays missing:
 1. literally, by `leakterms.py`; or
 2. by lenient normalisation: a (value, unit) pair in the answer equals one of the fact's terms. Here percent, percentage points and basis points share one scale (25 bps = 0.25%), and an answer value with at least two significant figures matches the term rounded to the answer's precision ("about 97%" matches "97.3 percent").
 

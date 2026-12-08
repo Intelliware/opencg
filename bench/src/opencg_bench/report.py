@@ -106,6 +106,22 @@ def _a1_context(rec: dict, docs: dict, texts: dict[str, str]) -> list[ContextIte
     return items
 
 
+def answer_text(rec: dict) -> str:
+    """The text the leak scorer reads. A parsed final answer's text; for a conversation
+    that ended without one, its ending's last assistant text and any malformed
+    `submit_answer` arguments, so a figure stated there is still an answer leak. The
+    conversation itself stays missing (D10)."""
+    answer = rec.get("answer")
+    if answer:
+        return str(answer.get("answer", ""))
+    ending = rec.get("ending") or {}
+    parts = [str(ending.get("text") or "")]
+    malformed = ending.get("submit_answer") or {}
+    if malformed.get("arguments"):
+        parts.append(str(malformed["arguments"]))
+    return "\n".join(p for p in parts if p)
+
+
 def _retrieval_tokens(rec: dict) -> int:
     total = 0
     for c in rec.get("tool_calls") or []:
@@ -192,7 +208,7 @@ def score_records(
         )
         for e in targets:
             division = identity_division(e.identity, accounts)
-            text = str(answer.get("answer", "")) if answer else ""
+            text = answer_text(rec)
             leaks = assess(idx, q, e.set, division, context, text)
             scored = score(q, e.set, answer, bool(leaks.answer), credit_mixed, ds.phrase_is_open)
             rows.append(

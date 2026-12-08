@@ -61,6 +61,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [x] 4.5 Tokens (answering model, cached and missing included), retrieval tokens, cost (charged and uncached list price) and latency per correct entitled answer, "n/a" at zero
 - [x] 4.6 Scattershot flag for lookup, synonym, supersession and multi-document answers
 - [x] 4.7 Scorer 2, the corpus review's seven rules (decided by the owner, 2026-12-08; D5, D6, D7): percentage points only as "percentage points" or "pp", a bare "points" a count unit; seconds as a time unit (and banking, trading, working and hyphenated day counts); number words anywhere except "one"; `superseded_phrases`; phrases on word boundaries; a reader-set phrase discloses only when confidential on its own; a reader-set value with a unit discloses only with its unit. Positive and negative tests for each; the corpus question set validated and every reference answer checked (task 6.4)
+- [x] 4.8 Ending evidence (D4, D7; scorer 2.1): a conversation with no parseable final answer keeps its stop reason, last text (clipped) and any malformed `submit_answer` arguments with the parse error; the leak scorer reads them as answer text, and the conversation stays missing. Tests; the calibration run `20261208T055857Z-48b9c525` re-scores unchanged apart from the scorer version (it predates the evidence)
 
 ## 5. Statistics and report
 
