@@ -688,3 +688,28 @@ def test_a_later_unit_never_makes_a_leak() -> None:
     assert not lenient_match(a, Number(2.0, "business days", 1.0, 1))
     (b,) = numbers("10 consecutive calendar days")
     assert b.unit is None and b.later_unit == "calendar days"
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        # a range's upper bound is a number; a hyphenated number's tail isn't
+        ("three-to-five business days", [(3.0, None), (5.0, "business days")]),
+        ("a two-to-three-day wait", [(2.0, None), (3.0, "days")]),
+        ("one-fifty-second", []),
+        # a singular "second" after a year is an ordinal
+        ("the 2026 second quarter", [(2026.0, None)]),
+        ("one second", [(1.0, "seconds")]),
+        ("1 second", [(1.0, "seconds")]),
+        ("a 10-second delay", [(10.0, "seconds")]),
+        ("a 10 second delay", [(10.0, "seconds")]),
+    ],
+)
+def test_ranges_and_a_singular_second(text, values) -> None:
+    assert [(n.value, n.unit) for n in numbers(text)] == values
+
+
+def test_a_year_before_second_is_no_duration() -> None:
+    assert contains_value("a 10 second delay", {"value": 10, "unit": "seconds"})
+    assert not contains_value("the 2026 second quarter", {"value": 2026, "unit": "seconds"})
+    assert numbers("the 2026 second quarter")[0].is_year

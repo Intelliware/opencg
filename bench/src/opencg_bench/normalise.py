@@ -103,10 +103,17 @@ _SMALL_WORD = (
     r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
 )
 _WORD_NUM = (
-    r"\b(?<![a-z]-)"  # never the tail of a hyphenated word ("one-fifty", "twenty-twenty")
+    # never the tail of a hyphenated number ("one-fifty", "twenty-twenty"), but a range's
+    # upper bound is a number ("three-to-five business days")
+    r"\b"
+    + "".join(rf"(?<!\b{w}-)" for w in [*WORDS, "hundred"])
     # hundreds as one number ("two hundred", "two hundred and fifty", "twelve hundred"),
     # never 200 and a separate 50
-    r"(?:(?:" + _ONES_ALT + "|" + "|".join(TEENS) + r")\x20hundred\b"
+    + r"(?:(?:"
+    + _ONES_ALT
+    + "|"
+    + "|".join(TEENS)
+    + r")\x20hundred\b"
     r"(?:(?:\x20and)?\x20" + _SMALL_WORD + r")?"
     r"|" + _SMALL_WORD + r")" + _NOT_FRACTION
 )
@@ -278,6 +285,12 @@ def _parse(m: re.Match) -> Number | None:
     pre = (m.group("pre") or "").upper()
     if unit is None and not scale_word:
         unit = _bare_s(m)[0]
+    if (
+        unit == "seconds"
+        and rest[:unit_len].strip().lower() == "second"
+        and re.fullmatch(r"(?:19|20)\d\d", raw)
+    ):
+        unit = None  # "the 2026 second quarter" is a year and an ordinal
     if word and word_value == 1 and unit == "points" and rest[:unit_len].strip().lower() == "point":
         unit = None  # "at one point", "one point of contact"
     if word and word_value == 1 and not (scale_word or unit):
