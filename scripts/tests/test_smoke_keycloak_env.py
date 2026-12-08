@@ -314,3 +314,11 @@ def test_isolation_requires_admin_ui_client_secret(root: Path) -> None:
 def test_isolation_postgres_needs_exactly_the_database_password(root: Path, pg_env: str) -> None:
     p = isolation(root, STUB_ENV_id_postgres=pg_env)
     assert p.returncode == 1 and "postgres" in p.stderr
+
+
+def test_cfg_reads_the_keycloak_file_after_env(root: Path) -> None:
+    # Compose reads .env.keycloak after .env, so it may refer to .env's variables.
+    (root / ".env").write_text("SMOKE_BASE=from-env\n")
+    (root / ".env.keycloak").write_text("OPENCG__SMOKE__CLIENT_SECRET=${SMOKE_BASE:-x}-kc\n")
+    p = bash(root, LIB + 'printf "%s" "$(cfg OPENCG__SMOKE__CLIENT_SECRET d)"')
+    assert p.stdout == "from-env-kc", p.stderr

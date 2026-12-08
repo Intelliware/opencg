@@ -7,6 +7,7 @@ a stub `docker` (KEYCLOAK_ENV_DOCKER), so nothing here touches Docker or a real
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -717,3 +718,39 @@ def test_env_value_never_expands_a_dollar_in_a_shell_value(make_root: Path, valu
     assert p.returncode == 0, p.stderr
     assert "--profile idp" not in compose_ups(make_root)[-1]
     assert not (make_root / "PWNED").exists()
+
+
+# --- the parser against Docker Compose itself -----------------------------------
+
+COMPOSE_CASES = json.loads((REPO / "scripts/tests/fixtures/compose-env-cases.json").read_text())[
+    "cases"
+]
+
+
+@pytest.mark.parametrize("case", COMPOSE_CASES, ids=[c["name"] for c in COMPOSE_CASES])
+def test_parser_matches_compose(tmp_path: Path, case: dict) -> None:
+    paths = []
+    for i, body in enumerate(case["files"]):
+        path = tmp_path / f"f{i}.env"
+        path.write_bytes((body + "\n").encode())
+        paths.append(str(path))
+    fn = "kenv_get" if len(paths) == 1 else "kenv_get_after"
+    args = [paths[0], case["variable"]] if len(paths) == 1 else [*paths, case["variable"]]
+    p = subprocess.run(
+        ["bash", "-c", f'source "$1"; shift; {fn} "$@"', "_", str(SCRIPT), *args],
+        env={"PATH": os.environ["PATH"], **case["shell"]},
+        capture_output=True,
+        check=False,
+    )
+    got = p.stdout.decode() if p.returncode == 0 else None
+    assert got == case["expected"], p.stderr
+    if case["expected"] is None and len(paths) == 1:
+        check = subprocess.run(
+            ["bash", "-c", 'source "$1"; kenv_check "$2"', "_", str(SCRIPT), paths[0]],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert check.returncode == 3
+        assert "dummy-secret" not in check.stdout + check.stderr
+

@@ -1,13 +1,52 @@
 // Unit test for e2e/dotenv.ts (run by vitest, not Playwright: no .spec/.test suffix).
 // The cases are the ones recorded from `docker compose config` in phase 0b and
 // tested for scripts/keycloak-env.sh in scripts/tests/test_keycloak_env.py.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { parseEnvFile, settingFrom } from "./dotenv";
+import { EnvFileError, parseEnvFile, settingFrom } from "./dotenv";
+
+interface ComposeCase {
+  name: string;
+  files: string[];
+  shell: Record<string, string>;
+  variable: string;
+  expected: string | null;
+}
+
+// Values Docker Compose itself resolved (scripts/tests/fixtures/generate_compose_env_cases.py).
+const COMPOSE_CASES: ComposeCase[] = JSON.parse(
+  readFileSync(path.resolve(__dirname, "../../../scripts/tests/fixtures/compose-env-cases.json"), "utf8"),
+).cases;
+
+describe("parseEnvFile matches Docker Compose", () => {
+  it.each(COMPOSE_CASES.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    const resolve = () => {
+      let earlier: Record<string, string> = {};
+      let last: Record<string, string> = {};
+      for (const body of c.files) {
+        last = parseEnvFile(`${body}\n`, c.shell, earlier);
+        earlier = { ...earlier, ...last };
+      }
+      return last[c.variable];
+    };
+    if (c.expected === null) expect(resolve).toThrow(EnvFileError);
+    else expect(resolve()).toBe(c.expected);
+  });
+
+  it("never puts a value in an error", () => {
+    for (const c of COMPOSE_CASES.filter((x) => x.expected === null)) {
+      try {
+        for (const body of c.files) parseEnvFile(`${body}\n`, c.shell);
+      } catch (err) {
+        expect(String(err)).not.toContain("dummy-secret");
+      }
+    }
+  });
+});
 
 describe("parseEnvFile", () => {
   it.each([
@@ -27,6 +66,7 @@ describe("parseEnvFile", () => {
     ['A=""', ""],
     ["A=''", ""],
     ["A=a=b", "a=b"],
+    ["A='it\\'s'", "it's"],
     // Compose keeps a comment that directly follows `=` and spaces as the value.
     ["A= # comment", "# comment"],
     ["A=#val", "#val"],
@@ -58,6 +98,12 @@ describe("settingFrom", () => {
     expect(setting("ENV_ONLY")).toBe("env only");
     expect(setting("SHELL_EMPTY")).toBe("env");
     expect(setting("MISSING", "fallback")).toBe("fallback");
+  });
+
+  it("reads .env.keycloak after .env, so it can refer to .env's variables", () => {
+    writeFileSync(path.join(root, ".env"), "BASE=from-env\n");
+    writeFileSync(path.join(root, ".env.keycloak"), "SECRET=${BASE:-x}-kc\n");
+    expect(settingFrom(root, {})("SECRET")).toBe("from-env-kc");
   });
 
   it("re-reads .env.keycloak on every call", () => {

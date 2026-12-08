@@ -30,71 +30,183 @@
 # tests/smoke/fixture.sh keep stdout for data.
 #
 # Sourced (`source scripts/keycloak-env.sh`), it only defines the env-file
-# helpers kenv_get and kenv_names, used by tests/smoke/lib.sh and
-# demo/scripts/common.sh to read `.env.keycloak` the way Compose does.
+# helpers (kenv_get, kenv_get_after, kenv_names, kenv_check), used by the
+# Makefile, tests/smoke/lib.sh and demo/scripts/common.sh to read `.env` and
+# `.env.keycloak` the way Compose does.
 #
 # Environment: OPENCG_ROOT (default: this checkout), KEYCLOAK_ENV_DOCKER (the
-# docker command; tests point it at a stub).
+# docker command; tests point it at a stub), KEYCLOAK_ENV_PG_WAIT (seconds to
+# wait for Postgres to accept TCP connections, default 60).
 
 # --- env-file parsing ---------------------------------------------------------
-# Compose's rules (phase 0b, design.md): `export ` prefix, whitespace around the
-# name and `=`, `#` comment lines, a trailing CR, one layer of "..." (with \" and
-# \\ unescaped) or '...' quotes, an inline ` #` comment after an unquoted value,
-# surrounding whitespace on an unquoted value trimmed; the last assignment wins.
-# Prints NAME<TAB>VALUE for every active assignment, in file order.
-_kenv_parse() {
-	LC_ALL=C awk '
-	{
-		line = $0
-		sub(/\r$/, "", line)
-		if (line ~ /^[ \t]*(#|$)/) next
-		sub(/^[ \t]+/, "", line)
-		if (line ~ /^export[ \t]+/) sub(/^export[ \t]+/, "", line)
-		eq = index(line, "=")
-		if (eq == 0) next
-		name = substr(line, 1, eq - 1)
-		sub(/[ \t]+$/, "", name)
-		if (name !~ /^[A-Za-z_][A-Za-z0-9_.]*$/) next
-		v = substr(line, eq + 1)
-		sub(/^[ \t]+/, "", v)
-		q = substr(v, 1, 1)
-		if (q == "\"") {
-			out = ""; i = 2
-			while (i <= length(v)) {
-				c = substr(v, i, 1)
-				if (c == "\\" && i < length(v)) {
-					n = substr(v, i + 1, 1)
-					if (n == "\"" || n == "\\") { out = out n; i += 2; continue }
+# One parser for Compose's env-file rules, tested against values Docker Compose
+# itself resolved (scripts/tests/fixtures/compose-env-cases.json; the e2e suite's
+# services/admin-ui/e2e/dotenv.ts is a copy tested against the same file):
+#   - `NAME=value` or `NAME: value`, an optional `export `, whitespace around the
+#     name and the separator, `#` comment lines, a trailing CR; the last
+#     assignment wins;
+#   - unquoted: an inline ` #` comment and surrounding whitespace are dropped;
+#   - "...": \" \\ \n \t \r and \$ are unescaped (others kept), and the value
+#     may span lines;
+#   - '...': only \' is unescaped, nothing is interpolated, and it may span lines;
+#   - unquoted and "..." values are interpolated: $$ is a `$`; $NAME, ${NAME},
+#     ${NAME:-w}, ${NAME-w}, ${NAME:+w}, ${NAME+w} (nested), ${NAME:?w} and
+#     ${NAME?w}, looking up the shell first, then earlier assignments in this and
+#     earlier files;
+#   - unterminated quotes or templates, a missing required variable and a name
+#     with a space are errors.
+# Files are passed in KENV_FILES (one per line; the last is read, the earlier
+# ones only feed interpolation), never as awk operands, so a path with `=` is safe.
+_kenv_run() { # MODE (get|names|check) WANT FILE...
+	local mode="$1" want="$2" files
+	shift 2
+	files="$(printf '%s\n' "$@")"
+	KENV_FILES="$files" KENV_MODE="$mode" KENV_WANT="$want" LC_ALL=C awk '
+	function lookup(n) {
+		if (n in ENVIRON) { known = 1; return ENVIRON[n] }
+		if (n in isset) { known = 1; return vars[n] }
+		known = 0
+		return ""
+	}
+	function interp(s,    out, i, n, c, j, depth, inner, name, rest, op, word, val, def) {
+		out = ""; i = 1; n = length(s)
+		while (i <= n) {
+			c = substr(s, i, 1)
+			if (c != "$" || i == n) { out = out c; i++; continue }
+			if (substr(s, i + 1, 1) == "{") {
+				depth = 1
+				for (j = i + 2; j <= n; j++) {
+					if (substr(s, j, 2) == "${") { depth++; j++; continue }
+					if (substr(s, j, 1) == "}" && --depth == 0) break
 				}
-				if (c == "\"") break
-				out = out c; i++
+				if (depth > 0) { err = "an unterminated ${...}"; return "" }
+				inner = substr(s, i + 2, j - i - 2)
+				if (!match(inner, /^[A-Za-z_][A-Za-z0-9_]*/)) { err = "an invalid ${...}"; return "" }
+				name = substr(inner, 1, RLENGTH); rest = substr(inner, RLENGTH + 1)
+				val = lookup(name); def = known
+				if (rest == "") out = out val
+				else {
+					op = substr(rest, 1, 1) == ":" ? substr(rest, 1, 2) : substr(rest, 1, 1)
+					word = substr(rest, length(op) + 1)
+					if (op == ":-") out = out ((def && val != "") ? val : interp(word))
+					else if (op == "-") out = out (def ? val : interp(word))
+					else if (op == ":+") out = out ((def && val != "") ? interp(word) : "")
+					else if (op == "+") out = out (def ? interp(word) : "")
+					else if (op == ":?" || op == "?") {
+						if (!def || (op == ":?" && val == "")) { err = "a required variable that is not set"; return "" }
+						out = out val
+					} else { err = "an invalid ${...}"; return "" }
+				}
+				if (err != "") return ""
+				i = j + 1
+				continue
 			}
-			v = out
-		} else if (q == "'\''") {
-			rest = substr(v, 2)
-			end = index(rest, "'\''")
-			v = (end > 0) ? substr(rest, 1, end - 1) : rest
-		} else {
-			if (match(v, /[ \t]#/)) v = substr(v, 1, RSTART - 1)
-			sub(/[ \t]+$/, "", v)
+			if (match(substr(s, i + 1), /^[A-Za-z_][A-Za-z0-9_]*/)) {
+				out = out lookup(substr(s, i + 1, RLENGTH)); i += 1 + RLENGTH
+				continue
+			}
+			out = out "$"; i++
 		}
-		printf "%s\t%s\n", name, v
-	}' <"$1"
+		return out
+	}
+	function fail(line, name, kind) {
+		if (mode == "check") printf "%d\t%s\t%s\n", line, name, kind
+		exit 3
+	}
+	BEGIN {
+		nf = split(ENVIRON["KENV_FILES"], files, "\n")
+		mode = ENVIRON["KENV_MODE"]; want = ENVIRON["KENV_WANT"]
+		for (f = 1; f <= nf; f++) {
+			n = 0
+			while ((r = (getline raw < files[f])) > 0) L[++n] = raw
+			if (r < 0) { if (f == nf) exit 1; continue }
+			close(files[f])
+			k = 1
+			while (k <= n) {
+				start = k; line = L[k++]; sub(/\r$/, "", line)
+				if (line ~ /^[ \t]*(#|$)/) continue
+				sub(/^[ \t]+/, "", line)
+				if (line ~ /^export[ \t]+/) sub(/^export[ \t]+/, "", line)
+				e = index(line, "="); c = index(line, ":")
+				sep = (e && (!c || e < c)) ? e : c
+				if (!sep) continue
+				name = substr(line, 1, sep - 1); sub(/[ \t]+$/, "", name)
+				if (name ~ /[ \t]/) fail(start, "", "a name with a space")
+				if (name !~ /^[A-Za-z0-9_.-]+$/) continue
+				v = substr(line, sep + 1); sub(/^[ \t]+/, "", v)
+				q = substr(v, 1, 1); err = ""
+				if (q == "\"" || q == "\047") {
+					body = substr(v, 2); out = ""; closed = 0
+					while (1) {
+						m = length(body)
+						for (i = 1; i <= m; i++) {
+							ch = substr(body, i, 1)
+							if (ch == "\\" && i < m) {
+								nx = substr(body, ++i, 1)
+								if (q == "\047") out = out (nx == "\047" ? "\047" : "\\" nx)
+								else if (nx == "n") out = out "\n"
+								else if (nx == "t") out = out "\t"
+								else if (nx == "r") out = out "\r"
+								else if (nx == "\"" || nx == "\\") out = out nx
+								else if (nx == "$") out = out "\001"
+								else out = out "\\" nx
+								continue
+							}
+							if (ch == q) { closed = 1; break }
+							if (q == "\"" && ch == "$" && substr(body, i + 1, 1) == "$") { out = out "\001"; i++; continue }
+							out = out ch
+						}
+						if (closed) break
+						if (k > n) fail(start, name, "a quoted value that is never closed")
+						out = out "\n"; body = L[k++]; sub(/\r$/, "", body)
+					}
+					value = (q == "\"") ? interp(out) : out
+				} else {
+					if (match(v, /[ \t]#/)) v = substr(v, 1, RSTART - 1)
+					sub(/[ \t]+$/, "", v)
+					gsub(/\$\$/, "\001", v)
+					value = interp(v)
+				}
+				if (err != "") fail(start, name, err)
+				gsub(/\001/, "$", value)
+				vars[name] = value; isset[name] = 1
+				if (f == nf) {
+					if (!(name in got)) order[++count] = name
+					got[name] = value
+				}
+			}
+		}
+		if (mode == "get") { if (!(want in got)) exit 1; printf "%s", got[want]; exit 0 }
+		if (mode == "names") for (x = 1; x <= count; x++) print order[x]
+		exit 0
+	}'
 }
 
-# kenv_get FILE NAME: print NAME's value (last assignment wins); status 1 if FILE
-# is missing or does not assign NAME.
+# kenv_get FILE NAME: print NAME's value in FILE (last assignment wins); status 1
+# if FILE is missing or doesn't assign NAME, 3 if it can't be parsed.
 kenv_get() {
 	[ -f "$1" ] || return 1
-	_kenv_parse "$1" | LC_ALL=C awk -F '\t' -v n="$2" '
-		$1 == n { v = substr($0, length(n) + 2); found = 1 }
-		END { if (!found) exit 1; printf "%s", v }'
+	_kenv_run get "$2" "$1"
+}
+
+# kenv_get_after EARLIER FILE NAME: the same, with EARLIER's assignments visible
+# to FILE's interpolation, as when Compose reads `--env-file EARLIER --env-file FILE`.
+kenv_get_after() {
+	[ -f "$2" ] || return 1
+	_kenv_run get "$3" "$1" "$2"
 }
 
 # kenv_names FILE: print the names FILE assigns, one per line, sorted, unique.
 kenv_names() {
 	[ -f "$1" ] || return 0
-	_kenv_parse "$1" | cut -f1 | LC_ALL=C sort -u
+	{ _kenv_run names "" "$1" || true; } | LC_ALL=C sort -u
+}
+
+# kenv_check FILE [EARLIER]: status 0 if Compose can read FILE; otherwise print
+# "LINE<TAB>NAME<TAB>PROBLEM" for the first problem (never a value), status 3.
+kenv_check() {
+	[ -f "$1" ] || return 0
+	if [ -n "${2:-}" ] && [ -f "$2" ]; then _kenv_run check "" "$2" "$1"; else _kenv_run check "" "$1"; fi
 }
 
 # Sourced: only the helpers above.

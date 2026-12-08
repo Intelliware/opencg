@@ -155,3 +155,11 @@ def test_client_token_runs_no_preflight(tree: Path) -> None:
     assert p.returncode != 0
     assert p.stdout == ""
     assert not (tree / ".env.keycloak").exists()
+
+
+def test_cfg_reads_the_keycloak_file_after_env(tree: Path) -> None:
+    # Compose reads .env.keycloak after .env, so it may refer to .env's variables.
+    (tree / ".env").write_text("OPENCG__ENVIRONMENT=dev\nDEMO_PW=from-env\n")
+    (tree / ".env.keycloak").write_text("OPENCG__DEMO__PASSWORD=${DEMO_PW}-kc\n")
+    p = run(tree, src(tree) + 'printf "%s" "$(cfg OPENCG__DEMO__PASSWORD "")"')
+    assert p.stdout == "from-env-kc", p.stderr

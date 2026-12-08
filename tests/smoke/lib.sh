@@ -27,7 +27,7 @@ source "$KEYCLOAK_ENV_SCRIPT"
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
   if [ -z "$value" ]; then
-    value="$(kenv_get "$ROOT/.env.keycloak" "$key" || true)"
+    value="$(kenv_get_after "$ROOT/.env" "$ROOT/.env.keycloak" "$key" || true)"
   fi
   if [ -z "$value" ]; then
     value="$(kenv_get "$ROOT/.env" "$key" || true)"
