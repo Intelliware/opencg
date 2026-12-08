@@ -1803,8 +1803,11 @@ def build(
         and man.get("publishable")
         and not base_manifests
         and "A3" in run_arms
-        # the first reference row, or this run's own (a rebuild keeps it)
-        and current_reference(ledger) in (None, f"{man['run_id']}:A3")
+        # the first reference row, or this run's own (a rebuild keeps it); judged as of
+        # the row's first logging, so REPRODUCE=1 gives the same card after a later
+        # reference is installed
+        and reference_for(ledger, man["run_id"], runs_key, arms_key)
+        in (None, f"{man['run_id']}:A3")
     ):
         # the baseline's A3 is the first reference row, if every gated subset is complete
         card["reference_problems"] = reference_arm_problems(rows, "A3", all_models or models, limit)

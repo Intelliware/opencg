@@ -735,3 +735,27 @@ async def test_a_re_run_on_another_stack_is_refused(tmp_path, ds) -> None:
             rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
         )
     assert report.current_reference(ledger) == "base:A3"
+
+
+async def test_the_baseline_reproduces_after_a_later_reference(tmp_path, ds) -> None:
+    from opencg_bench import SCORER_VERSION
+
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    card = report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert "reference_problems" in card and report.current_reference(ledger) == "base:A3"
+    first = (base.store.dir / "scorecard.json").read_bytes()
+    report.ledger_append(
+        ledger,
+        {
+            "date": "2026-12-20",
+            "runs": "later,base",
+            "arms": "A4-y",
+            "slice": "eval",
+            "scorer": SCORER_VERSION,
+            "reference": "later:A4-y",
+            "decision": "kept",
+        },
+    )
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root, reproduce=True)
+    assert (base.store.dir / "scorecard.json").read_bytes() == first
