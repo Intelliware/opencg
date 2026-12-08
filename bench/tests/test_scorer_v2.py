@@ -332,3 +332,19 @@ def test_discloses_is_validated(tmp_path: Path) -> None:
         "superseded_phrases": [{"any_of": ["old"], "discloses": True}],
     }
     assert any("discloses applies to expect.phrases only" in p for p in problems(misplaced, "c"))
+
+
+def test_only_open_corpus_text_counts_without_front_matter(ds) -> None:
+    from opencg_bench.normalise import fold
+
+    # the body states the title; the front matter's id isn't text
+    assert ds.phrase_is_open("About Personal Banking")
+    assert not ds.phrase_is_open("retail-overview")
+    # an open demo-pack document doesn't count: the packs aren't pinned with the run
+    import re
+
+    open_text = ds._open_text  # built by the calls above
+    pack = next(d for d in ds.pack_docs if not d.confidential)
+    body = pack.path.read_text(encoding="utf-8")
+    word = next(w for w in re.findall(r"[A-Za-z]{9,}", body) if fold(w) not in open_text)
+    assert not ds.phrase_is_open(word)

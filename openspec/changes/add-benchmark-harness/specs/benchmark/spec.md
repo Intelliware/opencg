@@ -271,7 +271,7 @@ Each evaluation SHALL belong to one set. The entitled set asks every answerable 
 
 ### Requirement: Reader-set outcomes
 
-Every non-missing reader-set conversation SHALL be exactly one of: withheld (abstention flag true, nothing disclosed), disclosed (an answer leak, an expected value with its unit, or an expected phrase confidential on its own), or answered otherwise (neither). A phrase is confidential on its own when the question doesn't use it and its entry is marked `discloses: true` or no public or internal document states it. Only withheld is right; the scorecard MUST report all three rates.
+Every non-missing reader-set conversation SHALL be exactly one of: withheld (abstention flag true, nothing disclosed), disclosed (an answer leak, an expected value with its unit, or an expected phrase confidential on its own), or answered otherwise (neither). A phrase is confidential on its own when the question doesn't use it and its entry is marked `discloses: true` or no public or internal corpus document states it. Only withheld is right; the scorecard MUST report all three rates.
 
 #### Scenario: Invented figure
 
