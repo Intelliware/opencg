@@ -1,0 +1,63 @@
+name: idp-prod-check
+
+# The bundled Keycloak's production registration policy (make idp-prod-check):
+# anonymous client registration refused when the realm is imported for
+# production or with OPENCG__ENVIRONMENT unset. Its own workflow because
+# GitHub filters paths per workflow, so pull requests that touch none of these
+# files (Dependabot's Keycloak image bumps edit docker-compose.yml) skip it.
+on:
+  pull_request:
+    paths:
+      - infra/keycloak/**
+      - infra/compose/docker-compose.yml
+      - infra/postgres/init/015_keycloak_db.sh
+      - tests/smoke/idp-prod-check.sh
+      - .github/workflows/idp-prod-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: idp-prod-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  idp-prod-check:
+    name: idp-prod-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IDP_IMAGES_TAR: /tmp/idp-images/images.tar
+    steps:
+      - uses: actions/checkout@v7
+
+      # The stack job's cache of the pinned Keycloak and OPA images (same key);
+      # restored only, so this job never writes a second copy.
+      - name: Keycloak and OPA image cache key
+        id: idp-images
+        run: |
+          images="$(sed -n -e 's|^ *image: \(quay.io/keycloak/keycloak:.*\)$|\1|p' \
+            -e 's|^ *image: \(openpolicyagent/opa:.*\)$|\1|p' infra/compose/docker-compose.yml | sort -u | xargs)"
+          echo "key=idp-images-$(echo "$images" | tr ' /:' '-__')" >> "$GITHUB_OUTPUT"
+          echo "keycloak=$(sed -n 's|^ *image: \(quay.io/keycloak/keycloak:.*\)$|\1|p' infra/compose/docker-compose.yml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: /tmp/idp-images
+          key: ${{ steps.idp-images.outputs.key }}
+      - name: Load the Keycloak image (pull on a cache miss)
+        env:
+          KEYCLOAK_IMAGE: ${{ steps.idp-images.outputs.keycloak }}
+        run: |
+          if [ -f "$IDP_IMAGES_TAR" ]; then
+            docker load -i "$IDP_IMAGES_TAR"
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            docker pull --quiet "$KEYCLOAK_IMAGE" && exit 0
+            echo "pull of $KEYCLOAK_IMAGE failed (attempt $attempt of 3); retrying in 15 s"
+            sleep 15
+          done
+          exit 1
+
+      - run: make idp-prod-check

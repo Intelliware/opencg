@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -174,3 +175,246 @@ def test_entrypoint_still_refuses_dev_only_values_in_production(tmp_path: Path) 
     assert p.returncode == 1
     assert "KC_BOOTSTRAP_ADMIN_PASSWORD still set" in p.stderr
     assert "realm import sets" not in p.stdout
+
+
+# --- restrict-registration.sh -------------------------------------------------
+
+FAKE_KCADM = r"""#!/bin/bash
+# Fake kcadm.sh: logs argv (and whether KC_CLI_PASSWORD was set) and answers
+# from the FAKE_* files, in the CSV formats Keycloak 26.8.1 prints.
+printf 'ARGV %s\n' "$*" >>"$FAKE_DIR/log"
+config=""
+prev=""
+for a in "$@"; do [ "$prev" = --config ] && config="$a"; prev="$a"; done
+[ -z "$config" ] || printf 'CONFIG %s\n' "$config" >>"$FAKE_DIR/log"
+case "$*" in
+  "config credentials"*)
+    printf 'KC_CLI_PASSWORD %s\n' "${KC_CLI_PASSWORD-<unset>}" >>"$FAKE_DIR/log"
+    [ -n "$config" ] && : >"$config"
+    [ -f "$FAKE_DIR/login-fails" ] && { echo "Invalid user credentials [invalid_grant]" >&2; exit 1; }
+    exit 0 ;;
+  "get components -r opencg --fields id,providerId,subType"*) cat "$FAKE_DIR/components" ;;
+  "get components/"*"config(max-clients)"*) cat "$FAKE_DIR/max-clients" ;;
+  "update components/"*) echo 0 >"$FAKE_DIR/max-clients" ;;
+  "get clients -r opencg -q clientId=opencg-smoke"*) cat "$FAKE_DIR/smoke-enabled" ;;
+  "get clients -r opencg --fields clientId"*) cat "$FAKE_DIR/clients" ;;
+  *) echo "fake kcadm: unexpected $*" >&2; exit 3 ;;
+esac
+"""
+
+COMPONENTS = """aaae9cbd-0000,hmac-generated,
+1fcae0b5-limit,max-clients,anonymous
+296ac165-0000,registration-web-origins,anonymous
+6657390b-0000,consent-required,anonymous
+fe2adbcf-0000,rsa-generated,
+"""
+
+
+@pytest.fixture
+def fake(tmp_path: Path) -> Path:
+    d = tmp_path / "fake"
+    d.mkdir()
+    executable(d / "kcadm.sh", FAKE_KCADM)
+    (d / "components").write_text(COMPONENTS)
+    (d / "max-clients").write_text("200\n")
+    (d / "clients").write_text(
+        "\n".join([*EXPECTED_CLIENTS, "c002820f-anon", "my-mcp-client"]) + "\n"
+    )
+    (d / "smoke-enabled").write_text("false\n")
+    return d
+
+
+def run_restrict(fake: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    script = RESTRICT.read_text().replace("/opt/keycloak/bin/kcadm.sh", str(fake / "kcadm.sh"))
+    e = clean_env(
+        FAKE_DIR=str(fake),
+        KC_BOOTSTRAP_ADMIN_USERNAME="admin",
+        KC_BOOTSTRAP_ADMIN_PASSWORD="bootstrap-pw-7c1e",
+        TMPDIR=str(fake),
+    )
+    e.update(env)
+    return subprocess.run(
+        ["sh", "-s"], input=script, env=e, capture_output=True, text=True, check=False
+    )
+
+
+def log(fake: Path) -> str:
+    return (fake / "log").read_text()
+
+
+def test_restrict_lowers_the_limit_and_lists_unexpected_clients(fake: Path) -> None:
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
+    assert "now off in realm 'opencg' (Max Clients Limit 200 -> 0)" in p.stdout
+    assert 'update components/1fcae0b5-limit -r opencg -s config.max-clients=["0"]' in log(fake)
+    listed = p.stdout.split("did not register on purpose", 1)[1]
+    assert re.findall(r"^  (\S+)$", listed, re.M) == ["c002820f-anon", "my-mcp-client"]
+    assert "warning" not in p.stderr
+
+
+def test_restrict_keeps_passwords_out_of_argv_and_removes_the_config(fake: Path) -> None:
+    run_restrict(fake)
+    text = log(fake)
+    assert "KC_CLI_PASSWORD bootstrap-pw-7c1e" in text
+    assert not any(
+        "bootstrap-pw-7c1e" in line for line in text.splitlines() if line.startswith("ARGV")
+    )
+    assert "--server http://localhost:8080 --realm master --user admin" in text
+    configs = set(re.findall(r"^CONFIG (.+)$", text, re.M))
+    assert len(configs) == 1
+    assert not Path(configs.pop()).exists()
+
+
+def test_restrict_uses_idp_admin_credentials_when_given(fake: Path) -> None:
+    run_restrict(fake, IDP_ADMIN_USER="ops-admin", IDP_ADMIN_PASSWORD="ops-pw-41aa")
+    text = log(fake)
+    assert "--user ops-admin" in text
+    assert "KC_CLI_PASSWORD ops-pw-41aa" in text
+
+
+def test_restrict_never_pairs_idp_admin_user_with_the_bootstrap_password(fake: Path) -> None:
+    p = run_restrict(fake, IDP_ADMIN_USER="ops-admin")
+    assert p.returncode == 1
+    assert "IDP_ADMIN_USER is set but IDP_ADMIN_PASSWORD is empty" in p.stderr
+    assert not (fake / "log").exists()
+
+
+def test_restrict_is_idempotent(fake: Path) -> None:
+    (fake / "max-clients").write_text("0\n")
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
+    assert "already off" in p.stdout
+    assert "ARGV update" not in log(fake)
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_restrict_fails_loudly_without_exactly_one_component(fake: Path, count: int) -> None:
+    lines = [line for line in COMPONENTS.splitlines() if ",max-clients," not in line]
+    lines += ["1fcae0b5-limit,max-clients,anonymous"] * count
+    (fake / "components").write_text("\n".join(lines) + "\n")
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert f"found {count} anonymous Max Clients Limit components" in p.stderr
+    assert "changed nothing" in p.stderr
+    assert "ARGV update" not in log(fake)
+
+
+def test_restrict_fails_when_sign_in_fails(fake: Path) -> None:
+    (fake / "login-fails").touch()
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "cannot sign in to Keycloak's master realm as 'admin'" in p.stderr
+    assert "ARGV get" not in log(fake)
+
+
+def test_restrict_fails_without_credentials(fake: Path) -> None:
+    p = run_restrict(fake, KC_BOOTSTRAP_ADMIN_PASSWORD="")
+    assert p.returncode == 1
+    assert "no admin credentials" in p.stderr
+
+
+def test_restrict_warns_about_a_dev_imported_realm(fake: Path) -> None:
+    (fake / "smoke-enabled").write_text("true\n")
+    p = run_restrict(fake)
+    assert p.returncode == 0
+    assert "imported in dev or test" in p.stderr
+    assert "recreate the keycloak database" in p.stderr
+
+
+# --- idp-prod-check.sh --------------------------------------------------------
+
+DOCKER_STUB = r"""#!/bin/bash
+# Logs every compose call with the OPENCG__/KC_/COMPOSE_ names it can see, keeps
+# a copy of the env files `up` receives, and makes `up` fail so the run is short.
+version="${STUB_COMPOSE_VERSION:-2.30.0}"
+[ "$*" = "compose version --short" ] && { echo "$version"; exit 0; }
+leaked=$(compgen -e | grep -E '^(OPENCG__|KC_|COMPOSE_)' | tr '\n' ' ')
+printf 'CALL %s\nLEAKED %s\nPWD %s\n' "$*" "$leaked" "$PWD" >>"$STUB_LOG"
+case " $* " in
+  *" up "*)
+    n=0; prev=""
+    for a in "$@"; do
+      if [ "$prev" = --env-file ]; then
+        n=$((n + 1)); cp "$a" "$STUB_DIR/env-$n"
+        stat -f '%Lp' "$a" 2>/dev/null >"$STUB_DIR/mode-$n" || stat -c '%a' "$a" >"$STUB_DIR/mode-$n"
+        echo "$a" >"$STUB_DIR/path-$n"
+      fi
+      prev="$a"
+    done
+    exit 1 ;;
+esac
+exit 0
+"""
+
+
+@pytest.fixture
+def stub(tmp_path: Path) -> Path:
+    executable(tmp_path / "docker", DOCKER_STUB)
+    return tmp_path
+
+
+def run_prod_check(stub: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    e = clean_env(
+        IDP_PROD_CHECK_DOCKER=str(stub / "docker"),
+        STUB_LOG=str(stub / "calls.log"),
+        STUB_DIR=str(stub),
+        # Caller settings that must never reach the throwaway projects.
+        OPENCG__ENVIRONMENT="dev",
+        OPENCG__KEYCLOAK__ADMIN_PASSWORD="dev-only-keycloak-admin",
+        KC_BOOTSTRAP_ADMIN_PASSWORD="dev-only-keycloak-admin",
+        COMPOSE_PROFILES="dev",
+        COMPOSE_PROJECT_NAME="opencg",
+    )
+    e.update(env)
+    return subprocess.run(
+        ["bash", str(PROD_CHECK)], env=e, capture_output=True, text=True, check=False
+    )
+
+
+def test_prod_check_refuses_old_compose(stub: Path) -> None:
+    p = run_prod_check(stub, STUB_COMPOSE_VERSION="2.24.3")
+    assert p.returncode == 1
+    assert "docker compose 2.24.3 is too old" in p.stderr
+    assert not (stub / "calls.log").exists()
+
+
+def test_prod_check_refuses_an_unknown_environment(stub: Path) -> None:
+    p = run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="dev")
+    assert p.returncode == 1
+    assert "IDP_PROD_CHECK_ENVIRONMENTS takes production, staging and unset" in p.stderr
+
+
+def test_prod_check_isolates_each_run(stub: Path) -> None:
+    p = run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production")
+    assert p.returncode == 1  # the stub's `up` fails
+    assert "compose could not start postgres and keycloak" in p.stderr
+    calls = (stub / "calls.log").read_text()
+    assert set(re.findall(r"^LEAKED (.*)$", calls, re.M)) == {""}
+    compose_calls = re.findall(r"^CALL (.*)$", calls, re.M)
+    assert compose_calls
+    for call in compose_calls:
+        assert call.startswith("compose -p opencg-idp-prod-check-production ")
+        assert "--profile dev --profile idp" in call
+        assert f"--env-file {REPO}/.env " not in call
+    assert any(c.endswith(" up -d --build postgres keycloak") for c in compose_calls)
+    assert compose_calls[-1].endswith(" down -v --remove-orphans")
+    assert compose_calls[0].endswith(" down -v --remove-orphans")  # a leftover project goes first
+
+    env_file, keycloak_file = (stub / "env-1").read_text(), (stub / "env-2").read_text()
+    assert "OPENCG__ENVIRONMENT=production\n" in env_file
+    assert "OPENCG__KEYCLOAK__PUBLIC_URL=https://" in env_file
+    assert re.search(r"^OPENCG__KEYCLOAK__ADMIN_PASSWORD=\S{20,}$", keycloak_file, re.M)
+    assert "dev-only-" not in env_file + keycloak_file
+    assert "OPENCG__KEYCLOAK__" not in env_file.replace("OPENCG__KEYCLOAK__HOST_PORT", "").replace(
+        "OPENCG__KEYCLOAK__PUBLIC_URL", ""
+    )
+    assert (stub / "mode-1").read_text().strip() == "600"
+    assert (stub / "mode-2").read_text().strip() == "600"
+    work = Path((stub / "path-1").read_text().strip()).parents[1]
+    assert not work.exists()
+
+
+def test_prod_check_unset_run_has_no_environment_line(stub: Path) -> None:
+    run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="unset")
+    assert "OPENCG__ENVIRONMENT" not in (stub / "env-1").read_text()
+    assert "compose -p opencg-idp-prod-check-unset " in (stub / "calls.log").read_text()

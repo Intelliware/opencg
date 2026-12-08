@@ -41,7 +41,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke
+.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -134,6 +134,19 @@ ingest-git: ## Ingest a git repo: `make ingest-git REPO=https://github.com/...`
 
 smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_MODE=oidc (default) or none)
 	./tests/smoke/run.sh
+
+# Throwaway Postgres + Keycloak in their own compose projects and ports, from a
+# generated env file: never reads .env or touches the dev stack.
+idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registration in production and with OPENCG__ENVIRONMENT unset
+	./tests/smoke/idp-prod-check.sh
+
+# One-time step for a staging/production realm imported before anonymous
+# registration was turned off there (docs/OPERATIONS.md). Runs against the running
+# stack's keycloak; deletes nothing. IDP_ADMIN_USER / IDP_ADMIN_PASSWORD replace
+# the bootstrap admin; they are passed by name, never on a command line.
+idp-restrict-registration: ## Turn anonymous client registration off in an existing bundled-Keycloak realm, then list unexpected clients
+	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(IDP_ADMIN_USER),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
+		sh -s < infra/keycloak/restrict-registration.sh
 
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
