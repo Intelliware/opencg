@@ -28,6 +28,7 @@ from opencg_bench.arms import (
     mcp_tools,
     question_divisions,
 )
+from opencg_bench.corpus_tree import tree_problem, tree_sha256
 from opencg_bench.dataset import Dataset, evaluations, slice_of
 from opencg_bench.preflight import PreflightError, ProbeResult, run_checks, run_type
 from opencg_bench.prereg import Prereg, PreregError, resolve_at_run_start
@@ -82,6 +83,7 @@ class CorpusRef:
     label: str
     sha256: str | None
     pinned: bool
+    tree_sha256: str | None = None  # the unpacked files' hash (corpus_tree)
 
 
 def resolve_corpus(spec: str | None, corpus_dir: str | None) -> CorpusRef:
@@ -104,7 +106,13 @@ def resolve_corpus(spec: str | None, corpus_dir: str | None) -> CorpusRef:
             f"{name}@{version} isn't downloaded and verified in demo/.corpus; run "
             f"`make demo-seed CORPUS={name}@{version}` first"
         )
-    return CorpusRef(root, f"{name}@{version}", pinned["sha256"], True)
+    problem = tree_problem(root)
+    if problem:
+        raise RunError(
+            f"{name}@{version} in demo/.corpus can't be trusted: {problem}; run "
+            f"`make demo-seed CORPUS={name}@{version}` again"
+        )
+    return CorpusRef(root, f"{name}@{version}", pinned["sha256"], True, tree_sha256(root))
 
 
 def instruction_sha256() -> str:
@@ -438,6 +446,7 @@ async def start(
         "model_settings": _settings(runner, opts.models),
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
+        "corpus_tree_sha256": runner.corpus.tree_sha256,
         "pack_state": pf.pack_state,
         "configuration_hash": runner.stack.configuration_hash(digest),
         "embedding_digest": digest,
@@ -533,6 +542,7 @@ def _resume(
         "configuration_hash": runner.stack.configuration_hash(digest),
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
+        "corpus_tree_sha256": runner.corpus.tree_sha256,
         "pack_state": pf.pack_state,
         "model_settings": _settings(runner, previous["models"]),
         "scorer_version": SCORER_VERSION,

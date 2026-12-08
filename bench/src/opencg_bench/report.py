@@ -1469,6 +1469,15 @@ def corpus_root(man: dict, corpus_dir: Path | None = None) -> Path:
                 f"the pinned corpus {man['corpus']} isn't downloaded and verified in "
                 f"demo/.corpus; run `make demo-seed CORPUS={man['corpus']}`"
             )
+        from opencg_bench.corpus_tree import tree_problem
+
+        # the marker vouches for the archive, not for files edited since: check them
+        problem = tree_problem(root, man.get("corpus_tree_sha256"))
+        if problem:
+            raise ReportError(
+                f"the pinned corpus {man['corpus']} in demo/.corpus can't be trusted: "
+                f"{problem}; run `make demo-seed CORPUS={man['corpus']}` again"
+            )
         return root
     if corpus_dir is None:
         raise ReportError(

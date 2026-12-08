@@ -167,6 +167,22 @@ def test_fetch_verifies_and_unpacks(tmp_path, monkeypatch):
     assert (root / "corpus/hr/public/x.md").is_file()
     assert (root / ".verified-sha256").read_text().strip() == digest
     assert not (tmp_path / "cache" / "juniper-bay-9.9.9.tar.gz").exists()
+    from corpus_tree import tree_sha256
+
+    assert (root / ".tree-sha256").read_text().strip() == tree_sha256(root)
+
+
+def test_fetch_downloads_again_when_an_unpacked_file_changed(tmp_path, monkeypatch, capsys):
+    archive, digest = _archive(tmp_path)
+    monkeypatch.setattr(corpus, "CACHE", tmp_path / "cache")
+    pinned = {"url": archive.as_uri(), "sha256": digest}
+    root = corpus._fetch("juniper-bay", "9.9.9", pinned)
+    corpus._fetch("juniper-bay", "9.9.9", pinned)
+    assert "verified copy" in capsys.readouterr().err
+    (root / "corpus/hr/public/x.md").write_text("edited\n")
+    corpus._fetch("juniper-bay", "9.9.9", pinned)
+    assert "downloading" in capsys.readouterr().err
+    assert (root / "corpus/hr/public/x.md").read_text() == "---\nid: x\n---\n"
 
 
 def test_fetch_checksum_mismatch_deletes_and_stops(tmp_path, monkeypatch, capsys):

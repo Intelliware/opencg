@@ -39,6 +39,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from corpus_tree import TREE, tree_sha256
 from leakterms import find_leaks, leak_terms
 
 DEMO = Path(__file__).resolve().parent.parent
@@ -96,6 +97,12 @@ def _verified(tree: Path, digest: str) -> bool:
     return marker.is_file() and marker.read_text().strip() == digest
 
 
+def _tree_intact(root: Path) -> bool:
+    """The unpacked files still hash to what was recorded when they were unpacked."""
+    recorded = root / TREE
+    return recorded.is_file() and recorded.read_text().strip() == tree_sha256(root)
+
+
 def _publish(tree: Path, dest: Path, digest: str) -> None:
     """Move a verified tree (its marker already written) to `dest` in one rename.
 
@@ -121,8 +128,17 @@ def _fetch(name: str, version: str, pinned: dict) -> Path:
     label = f"{name}-{version}"
     unpacked = CACHE / label
     if _verified(unpacked, pinned["sha256"]):
-        say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
-        return unpacked
+        if _tree_intact(unpacked):
+            say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
+            return unpacked
+        # The archive was verified but a file changed since: drop the copy and re-fetch.
+        say(f"corpus {name}@{version}: unpacked files changed since verification; re-fetching")
+        aside = Path(tempfile.mkdtemp(prefix=f".{label}.stale.", dir=CACHE))
+        try:
+            unpacked.rename(aside / "old")
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(aside, ignore_errors=True)
     CACHE.mkdir(exist_ok=True)
     # Everything before the final rename happens in this attempt's own folder.
     work = Path(tempfile.mkdtemp(prefix=f".{label}.", dir=CACHE))
@@ -149,6 +165,8 @@ def _fetch(name: str, version: str, pinned: dict) -> Path:
         tops = [p for p in staging.iterdir() if p.is_dir()]
         if len(tops) != 1:
             die(f"{archive.name}: expected one top-level folder, found {len(tops)}")
+        # So a later edit to an extracted file is caught (the copy is re-fetched).
+        (tops[0] / TREE).write_text(tree_sha256(tops[0]) + "\n")
         (tops[0] / MARKER).write_text(pinned["sha256"] + "\n")
         _publish(tops[0], unpacked, pinned["sha256"])
     finally:

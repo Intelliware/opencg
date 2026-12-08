@@ -301,7 +301,21 @@ def test_pinned_corpus_is_found_by_name_and_version(tmp_path, monkeypatch) -> No
     root.mkdir(parents=True)
     (root / ".verified-sha256").write_text("abc\n")
     man = {"corpus": "juniper-bay@1.1.0", "corpus_sha256": "abc"}
+    with pytest.raises(report.ReportError, match="no record of its unpacked files"):
+        report.corpus_root(man)  # an older download: demo-seed again
+    from opencg_bench.corpus_tree import tree_sha256
+
+    (root / "corpus").mkdir()
+    (root / "corpus" / "doc.md").write_text("The special rate is 4.54%.\n")
+    (root / ".tree-sha256").write_text(tree_sha256(root) + "\n")
     assert report.corpus_root(man) == root
+    assert report.corpus_root({**man, "corpus_tree_sha256": tree_sha256(root)}) == root
+    with pytest.raises(report.ReportError, match="differ from the ones the run used"):
+        report.corpus_root({**man, "corpus_tree_sha256": "0" * 64})
+    (root / "corpus" / "doc.md").write_text("The special rate is 6.29%.\n")  # edited
+    with pytest.raises(report.ReportError, match="changed since it was verified"):
+        report.corpus_root(man)
+    (root / "corpus" / "doc.md").write_text("The special rate is 4.54%.\n")
     with pytest.raises(report.ReportError, match="only for unpinned runs"):
         report.corpus_root(man, tmp_path)
     with pytest.raises(report.ReportError, match="isn't downloaded and verified"):
