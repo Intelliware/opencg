@@ -491,8 +491,9 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
     if not p:
         return re.compile(r"(?!)")
     if p[0].isdigit():
-        # nor a unary minus ("-5%"), though a range's tail matches ("10%" in "5-10%")
-        start = r"(?<![\w.])(?<!\d,)(?<!(?<![\w.,])-)"
+        # nor a unary minus ("-5%"), though a range's tail matches ("10%" in "5-10%" or
+        # "5%-10%")
+        start = r"(?<![\w.])(?<!\d,)(?<!(?<![\w.,%$])-)"
     elif p[0].isalnum():
         start = r"(?<![\w])"
         if re.match(r"(?:" + "|".join(WORDS) + r")\b", p):
@@ -500,7 +501,7 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
         if re.match(r"(?:" + "|".join(ONES) + r")\b", p):
             start += _AFTER_TENS
     else:
-        start = r"(?<![\w$-])"
+        start = r"(?<![\w$])(?<!(?<![\w.,%$])-)"  # "-$410M" no, "$5M-$10M" yes
     end = r"(?![\w])(?![.,]\d)" if p[-1].isalnum() else ""
     if re.search(r"\b(?:" + "|".join(TENS) + r")$", p):
         end += _ONES_AFTER
