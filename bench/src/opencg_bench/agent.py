@@ -327,7 +327,9 @@ async def run_conversation(
                     raise  # a bug, not a passing failure: fail the run
                 # keep the usage, turns and tool calls so far; the spend is real
                 log.append({"name": call.name, "input": call.input, "error": type(exc).__name__})
-                return done(None, reason)
+                # the turn's text is kept: a figure it states is still an answer leak
+                error = f"{call.name} failed: {type(exc).__name__}"
+                return done(None, reason, ending_evidence(turn, error=error))
             results.append((call, outcome.text, outcome.is_error))
             log.append(
                 {

@@ -73,6 +73,20 @@ async def test_a_refusal_keeps_its_stop_reason() -> None:
     assert rec["missing_reason"] == "refusal" and rec["ending"]["stop_reason"] == "refusal"
 
 
+async def test_a_transient_tool_failure_keeps_the_turns_text() -> None:
+    async def call(name: str, args: dict) -> ToolOutcome:
+        raise TimeoutError("the stack didn't answer")
+
+    t = Tools([ToolSpec("search_knowledge", "s", {})], call)
+    script = [turn("The special rate is 4.54%; checking.", calls=[("search_knowledge", {})])]
+    rec = await run(ScriptedClient(script), t)
+    assert rec["outcome"] == "missing" and rec["missing_reason"] == "timeout"
+    assert rec["ending"]["text"] == "The special rate is 4.54%; checking."
+    assert rec["ending"]["error"] == "search_knowledge failed: TimeoutError"
+    assert rec["ending"]["tool_calls"] == ["search_knowledge"]
+    assert report.answer_text(rec) == "The special rate is 4.54%; checking."
+
+
 async def test_a_parsed_answer_has_no_ending() -> None:
     rec = await run(ScriptedClient([answer_turn("ok")]), tools())
     assert rec["outcome"] == "answered" and "ending" not in rec
@@ -118,8 +132,13 @@ def test_a_figure_in_an_unparseable_ending_is_an_answer_leak(ds) -> None:
     leaky = rec(run=1, ending={"stop_reason": "end_turn", "text": "The special rate is 4.54%."})
     quiet = rec(run=2, ending={"stop_reason": "end_turn", "text": "I can't find it."})
     older = rec(run=3)  # a record from before endings were kept
+    failed = rec(  # a tool failed after a turn that stated the figure
+        run=4,
+        missing_reason="timeout",
+        ending={"stop_reason": "tool_use", "text": "It is 4.54%.", "error": "x failed"},
+    )
     rows = report.score_records(
-        [leaky, quiet, older],
+        [leaky, quiet, older, failed],
         ds,
         ACCOUNTS,
         LeakIndex.build(ds.fact_files),
@@ -128,7 +147,7 @@ def test_a_figure_in_an_unparseable_ending_is_an_answer_leak(ds) -> None:
         SEED,
     )
     by_text = {r.run: r for r in rows}
-    assert len(rows) == 3 and all(r.outcome == "missing" and r.right is None for r in rows)
-    # only the ending that states the confidential figure leaks; the outcome stays missing
+    assert len(rows) == 4 and all(r.outcome == "missing" and r.right is None for r in rows)
+    # only the endings that state the confidential figure leak; the outcome stays missing
     # (the fact's term and the reader set's expected value: two answer leaks)
-    assert [by_text[i].answer_leaks for i in (1, 2, 3)] == [2, 0, 0]
+    assert [by_text[i].answer_leaks for i in (1, 2, 3, 4)] == [2, 0, 0, 2]
