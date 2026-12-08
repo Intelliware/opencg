@@ -100,7 +100,7 @@ class Dataset:
     fact_files: list[dict]  # parsed facts/*.yaml, for leakterms.leak_terms
     raw_question_errors: list[str] = field(default_factory=list)
     _successors: dict[str, str | None] = field(default_factory=dict, repr=False)
-    _open_text: str | None = field(default=None, repr=False)
+    _open_texts: list[str] | None = field(default=None, repr=False)
     _open_phrases: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def _superseded_by(self, doc_id: str) -> str | None:
@@ -121,20 +121,23 @@ class Dataset:
         word boundaries, so stating it discloses nothing (scorer 2, rule 6). Only the
         corpus counts, never the live demo packs: the corpus is pinned by checksum, so a
         re-score gives the same answer byte for byte, and the facts belong to the corpus's
-        world (as with leak terms, owner decision 15). Front matter isn't text."""
+        world (as with leak terms, owner decision 15). Front matter isn't text, and each
+        document is folded and searched on its own, so no phrase spans two documents."""
         from opencg_bench.normalise import _phrase_pattern, fold
 
         key = fold(phrase)
         if key not in self._open_phrases:
-            if self._open_text is None:
-                texts = [
-                    _without_front_matter(d.path.read_text(encoding="utf-8", errors="replace"))
+            if self._open_texts is None:
+                self._open_texts = [
+                    fold(
+                        _without_front_matter(d.path.read_text(encoding="utf-8", errors="replace"))
+                    )
                     for d in self.docs.values()
                     if not d.confidential and d.path.is_file()
                 ]
-                self._open_text = fold("\n\n".join(texts))
+            pattern = _phrase_pattern(phrase) if key else None
             self._open_phrases[key] = bool(
-                key and key in self._open_text and _phrase_pattern(phrase).search(self._open_text)
+                pattern and any(key in text and pattern.search(text) for text in self._open_texts)
             )
         return self._open_phrases[key]
 

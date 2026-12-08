@@ -20,8 +20,8 @@ from opencg_bench.normalise import (
 from opencg_bench.scoring import discloses, outcome, score
 
 
-def test_the_scorer_version_is_2() -> None:
-    assert SCORER_VERSION.startswith("2")
+def test_the_scorer_version_is_2_3() -> None:
+    assert SCORER_VERSION == "2.3"
 
 
 # 1. percentage points are "percentage points" or "pp"; a bare "points" is a count
@@ -121,6 +121,21 @@ def test_superseded_phrases_are_validated(tmp_path: Path) -> None:
 
 
 # 5. phrases on word boundaries
+
+
+def test_an_open_phrase_never_spans_two_documents(tmp_path) -> None:
+    from minicorpus import build
+    from opencg_bench import dataset
+
+    root = build(tmp_path / "c")
+    d = dataset.load(root)
+    first, second = [doc for doc in d.docs.values() if not doc.confidential][:2]
+    first.path.write_text("---\nid: x\n---\nThe window closes at the end of the quarter\n")
+    second.path.write_text("---\nid: y\n---\nthree hundred staff moved\n")
+    d = dataset.load(root)
+    assert d.phrase_is_open("end of the quarter")
+    assert d.phrase_is_open("three hundred staff")
+    assert not d.phrase_is_open("quarter three hundred")  # the join of the two documents
 
 
 @pytest.mark.parametrize(
@@ -384,7 +399,7 @@ def test_only_open_corpus_text_counts_without_front_matter(ds) -> None:
     # an open demo-pack document doesn't count: the packs aren't pinned with the run
     import re
 
-    open_text = ds._open_text  # built by the calls above
+    open_text = "\n".join(ds._open_texts)  # built by the calls above
     pack = next(d for d in ds.pack_docs if not d.confidential)
     body = pack.path.read_text(encoding="utf-8")
     word = next(w for w in re.findall(r"[A-Za-z]{9,}", body) if fold(w) not in open_text)

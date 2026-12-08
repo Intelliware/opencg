@@ -13,5 +13,6 @@ __version__ = "0.1.0"
 # published row must then be re-scored.
 # 2: the seven corpus-review rules (units, number words, phrases, reader); 2.1: answer
 # leaks are also matched in a missing conversation's ending text (report.answer_text);
-# 2.2: the scorer 2 review's fixes (design D6, "Scorer 2.2").
-SCORER_VERSION = "2.2"
+# 2.2: the scorer 2 review's fixes (design D6, "Scorer 2.2"); 2.3: the scorer 2.2
+# review's fixes (design D6, "Scorer 2.3").
+SCORER_VERSION = "2.3"
