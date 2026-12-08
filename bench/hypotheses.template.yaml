@@ -36,8 +36,8 @@ confirmatory:
   H6:
     metric: reader_withheld
     comparisons: [[A3, A2]]
-    # delta_R = 25 points (statistical review R1, an AI review; final once task 8.1 is
-    # accepted). Revisit with the owner before pre-registration if A3's development-slice
+    # delta_R = 25 points (statistical review R1, an AI review; final only with the human
+    # statistician's sign-off, task 8.1). Revisit with the owner before pre-registration if A3's development-slice
     # withheld rate is below 60% (task 7.2).
     target_points: 25
     # Every reader-set evaluation question, no subsampling: set in task 8.2 to their
