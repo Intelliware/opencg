@@ -305,7 +305,9 @@ def _parse(m: re.Match) -> Number | None:
     if word and word_value == 1 and unit == "points" and rest[:unit_len].strip().lower() == "point":
         unit = None  # "at one point", "one point of contact"
     if word and word_value == 1 and not (scale_word or unit):
-        return None  # "one" is a pronoun or determiner unless a unit or scale word follows
+        unit = _later_unit(rest)  # "one consecutive business day" takes its unit
+        if unit is None:
+            return None  # "one" is a pronoun or determiner unless a unit or scale word follows
     if word:
         mantissa, decimals, sig = float(word_value), 0, len(str(word_value))
     else:

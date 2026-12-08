@@ -737,3 +737,18 @@ def test_a_year_before_second_is_no_duration() -> None:
     assert contains_value("a 10 second delay", {"value": 10, "unit": "seconds"})
     assert not contains_value("the 2026 second quarter", {"value": 2026, "unit": "seconds"})
     assert numbers("the 2026 second quarter")[0].is_year
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "unit", "matches"),
+    [
+        ("within one consecutive business day", 1, "business days", True),
+        ("within 1 consecutive business day", 1, "business days", True),
+        ("within one consecutive calendar day", 1, "business days", False),
+        # "one" before modifier words takes their unit, so it is never a bare count
+        ("one or more business days", 1, None, False),
+        ("one of the reasons", 1, None, False),
+    ],
+)
+def test_one_takes_a_unit_after_modifier_words(text, value, unit, matches) -> None:
+    assert contains_value(text, {"value": value, "unit": unit}) is matches
