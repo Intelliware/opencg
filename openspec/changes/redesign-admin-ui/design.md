@@ -379,6 +379,7 @@ Settled while the palette and shortcuts were built:
   - **Service status** links to `/help`, not to `docs/`, because the admin UI image ships no `docs/` (see `services/admin-ui/Dockerfile`), and GitHub links break in air-gapped deployments.
   - **The reference ID** is `error.digest`, which matches the server log line.
     - When there's no digest (a client-side error), the boundary generates a short ID with `crypto.randomUUID()` in a `useEffect`, never during render, and logs it with the error to the browser console. Until the effect runs, a fixed-width placeholder holds the space.
+    - `crypto.randomUUID()` exists only in secure contexts, and an internal deployment may serve the UI over plain HTTP on a LAN address. There the ID comes from `crypto.getRandomValues()`, which every context has (`src/lib/reference.ts`).
     - Nothing random is computed during render, so the server and client renders of the boundary can't differ. A reviewer suggested `useId()`, but that's a per-render tree position like `«r1»`, the same in every session, so it can't identify an incident.
     - The effect's ID is unique, and still hydration-safe.
   - Next hides server error messages in production, so the boundary can't name the failing service. Where a page catches a failure itself, the message does name the service: `/help`'s service status here (D9a), and the overview cards later.
@@ -395,7 +396,10 @@ Settled while the page frame was built:
 - **The overview spells its title out.** The root layout's title template applies to child segments only, and the overview is in the layout's own segment, so it sets `"Overview · openCG"` as an absolute title.
 - **The fault route throws inside a `<Suspense>` boundary,** as every real route's body sits in one. Without it the whole document was rendered in the browser, which is not the error path a user meets.
 - **The not-found page's icon is neutral.** Nothing failed; `ErrorState` takes `tone="neutral"` for it.
-- **Scrolling blocks take focus.** The entity body and metadata scroll on their own, so they are focusable, labelled regions (axe `scrollable-region-focusable`); a keyboard user scrolls them with the arrow keys.
+- **Scrolling blocks take focus.** The entity body and metadata scroll on their own, so they are focusable, labelled regions (axe `scrollable-region-focusable`); a keyboard user scrolls them with the arrow keys. The same holds for `/help`'s code snippets and the ingestion runs table, which scroll sideways at phone width. A wrapper whose content has its own focusable controls (the graph tabs, the concepts, candidates and vocabulary lists, the queries and entities rows) needs no tab stop of its own.
+- **A list page's loading frame wraps like the loaded page.** The queries description is static copy in `src/lib/pages.ts` rather than a one-line skeleton, because it wraps to three lines at 360 px. The entities loading frame renders the real filter form, disabled (`EntityFilters`), because the form stacks to about 150 px at phone width; a fixed-height bar can't match that.
+- **Long concept names wrap inside the list.** The concepts list scrolls sideways inside its own box below 28rem, and the search form wraps, so the page never scrolls sideways at 360 px.
+- **Two skeletons on one page announce once.** A detail page's header placeholder sits beside its body skeleton, so only one of them carries the live region and the hidden "Loading…".
 - **The shortcut switch's panel is the panel surface,** not the subtle one. In the dark theme the subtle surface is the key caps' border colour, so the caps inside the panel lost their outline.
 
 ### D8. The overview page moves to `redesign-admin-overview`

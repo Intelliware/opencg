@@ -69,6 +69,15 @@ describe("the help page", () => {
     },
   );
 
+  it("lets a keyboard user scroll the snippets, which are wider than a phone", async () => {
+    vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
+    pipelineWith(async () => Response.json([]));
+    const html = await page();
+    for (const label of ["Claude Code command", "Claude Desktop and Cursor configuration"]) {
+      expect(html).toMatch(new RegExp(`<pre[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="${label}"`));
+    }
+  });
+
   it("says where to find the URL when the setting is unset", async () => {
     vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "");
     pipelineWith(async () => Response.json([]));

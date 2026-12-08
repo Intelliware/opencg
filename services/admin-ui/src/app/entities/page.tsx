@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
+import { EntityFilters } from "./EntityFilters";
 import { EntityRow } from "@/components/EntityRow";
 import { PageHeader } from "@/components/PageHeader";
-import { Button } from "@/components/ui/button";
 import { listEntities } from "@/lib/api";
 import { PAGES } from "@/lib/pages";
 
@@ -26,9 +26,6 @@ function num(v: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-const inputClass =
-  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
 export default async function EntitiesPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const limit = Math.min(200, num(params.limit, 50));
@@ -48,40 +45,12 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
         description={`${result.total} matching · showing ${result.items.length} (offset ${offset})`}
       />
 
-      <form
-        method="get"
-        className="mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-card p-3"
-      >
-        <input
-          name="source"
-          aria-label="Source"
-          placeholder="source (e.g. git)"
-          defaultValue={params.source ?? ""}
-          className={inputClass}
-        />
-        <input
-          name="classification"
-          aria-label="Classification"
-          placeholder="classification"
-          defaultValue={params.classification ?? ""}
-          className={inputClass}
-        />
-        <select
-          name="freshness_state"
-          aria-label="Freshness"
-          defaultValue={params.freshness_state ?? ""}
-          className={inputClass}
-        >
-          <option value="">freshness — any</option>
-          <option value="fresh">fresh</option>
-          <option value="stale">stale</option>
-          <option value="unknown">unknown</option>
-        </select>
-        <input type="hidden" name="limit" value={limit} />
-        <Button type="submit" size="sm">
-          Apply
-        </Button>
-      </form>
+      <EntityFilters
+        source={params.source}
+        classification={params.classification}
+        freshnessState={params.freshness_state}
+        limit={limit}
+      />
 
       {result.items.length === 0 ? (
         <div className="rounded-md border border-dashed p-6 text-sm text-muted-foreground">

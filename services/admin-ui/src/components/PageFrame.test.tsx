@@ -55,6 +55,17 @@ describe("PageSkeleton", () => {
     expect(document.querySelector("[aria-busy=true]")).not.toBeNull();
   });
 
+  it("announces once when a detail page shows two skeletons", () => {
+    render(
+      <>
+        <PageSkeleton variant="header" parent={{ label: "Entities", href: "/entities" }} />
+        <PageSkeleton variant="detail" announce={false} />
+      </>,
+    );
+    expect(screen.getAllByText("Loading…").filter((el) => el.classList.contains("sr-only"))).toHaveLength(1);
+    expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
+  });
+
   it("keeps the detail header's parent crumb and reserves a two-line title", () => {
     render(<PageSkeleton variant="header" parent={{ label: "Entities", href: "/entities" }} />);
     expect(screen.getByRole("link", { name: "Entities" })).toHaveAttribute("href", "/entities");

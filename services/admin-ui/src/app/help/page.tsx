@@ -59,7 +59,7 @@ export default async function HelpPage() {
             </p>
           )}
           <Step title="Claude Code">
-            <Code>{`claude mcp add --transport http opencg ${url}`}</Code>
+            <Code label="Claude Code command">{`claude mcp add --transport http opencg ${url}`}</Code>
             {signedIn ? (
               <p>
                 Then run <code className="font-mono">/mcp</code>, choose <strong>opencg → Authenticate</strong>, and
@@ -73,7 +73,7 @@ export default async function HelpPage() {
               to Cursor&rsquo;s <code className="font-mono">.cursor/mcp.json</code>, then restart the app.
               {signedIn ? " The app asks you to sign in the first time it connects." : ""}
             </p>
-            <Code>{`{ "mcpServers": { "opencg": { "url": "${url}" } } }`}</Code>
+            <Code label="Claude Desktop and Cursor configuration">{`{ "mcpServers": { "opencg": { "url": "${url}" } } }`}</Code>
           </Step>
         </Section>
 
@@ -117,9 +117,15 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Code({ children }: { children: string }) {
+/** A command or snippet. Wider than a phone, it scrolls, so it takes focus for the arrow keys. */
+function Code({ label, children }: { label: string; children: string }) {
   return (
-    <pre className="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">
+    <pre
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      className="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <code>{children}</code>
     </pre>
   );

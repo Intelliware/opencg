@@ -7,7 +7,7 @@ export default function Loading() {
   return (
     <>
       <PageSkeleton variant="header" parent={{ label: "Queries", href: "/queries" }} titleLines={1} />
-      <PageSkeleton variant="detail" />
+      <PageSkeleton variant="detail" announce={false} />
     </>
   );
 }

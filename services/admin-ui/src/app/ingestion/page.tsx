@@ -63,8 +63,14 @@ export default async function IngestionPage() {
             No runs yet.
           </div>
         ) : (
-          // The rows have fixed tracks wider than a phone: they scroll here, not the page.
-          <Card className="overflow-x-auto">
+          // The rows have fixed tracks wider than a phone: they scroll here, not the
+          // page. Nothing in them takes focus, so the card does, for the arrow keys.
+          <Card
+            tabIndex={0}
+            role="region"
+            aria-label="Recent ingestion runs"
+            className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <div className="min-w-[45rem]">
               <div className="grid grid-cols-[100px_1fr_100px_90px_90px_90px] gap-3 border-b bg-muted px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
                 <span>status</span>

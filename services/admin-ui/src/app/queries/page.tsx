@@ -18,10 +18,7 @@ export default async function QueriesPage() {
 
   return (
     <>
-      <PageHeader
-        title={PAGES.queries.title}
-        description={`Most recent ${rows.length} audited retrievals from the pipeline. Click a row to see the full audit record and the assembled context.`}
-      />
+      <PageHeader {...PAGES.queries} />
 
       {rows.length === 0 ? (
         <EmptyState

@@ -18,7 +18,13 @@ export const PAGES = {
       "Search the embedded catalogue. Every request reuses the pipeline's embeddings client; vector search is admin-only and does not write an audit row.",
   },
   entities: { title: "Entities" },
-  queries: { title: "Queries" },
+  queries: {
+    title: "Queries",
+    // Static, so the loading header wraps exactly as the loaded one does; the
+    // list itself shows how many there are.
+    description:
+      "Most recent audited retrievals from the pipeline. Click a row to see the full audit record and the assembled context.",
+  },
   ingestion: {
     title: "Ingestion",
     description:

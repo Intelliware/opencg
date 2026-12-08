@@ -6,7 +6,7 @@ export default function Loading() {
   return (
     <>
       <PageSkeleton variant="header" parent={{ label: "Entities", href: "/entities" }} />
-      <PageSkeleton variant="detail" />
+      <PageSkeleton variant="detail" announce={false} />
     </>
   );
 }

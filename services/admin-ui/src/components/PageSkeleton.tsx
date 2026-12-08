@@ -18,15 +18,23 @@ export type PageSkeletonProps =
    */
   | { variant: "header"; parent: Crumb; titleLines?: 1 | 2 };
 
+type Props = PageSkeletonProps & {
+  /**
+   * Announce "Loading…" to screen readers. A detail page shows two skeletons,
+   * header and body, and turns this off on the second so it is said once.
+   */
+  announce?: boolean;
+};
+
 /**
  * What a route shows while its server data loads. Each block has the height of
  * what replaces it, so the swap moves nothing; the shimmer stops under reduced
  * motion with the rest of the app's animation.
  */
-export function PageSkeleton(props: PageSkeletonProps) {
+export function PageSkeleton({ announce = true, ...props }: Props) {
   return (
-    <div aria-busy="true" aria-live="polite">
-      <span className="sr-only">Loading…</span>
+    <div aria-busy="true" aria-live={announce ? "polite" : undefined}>
+      {announce ? <span className="sr-only">Loading…</span> : null}
       <Variant {...props} />
     </div>
   );

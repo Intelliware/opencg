@@ -6,9 +6,7 @@ import { useEffect, useState, useTransition } from "react";
 
 import { ErrorState } from "@/components/ErrorState";
 import { Button } from "@/components/ui/button";
-
-/** A short ID to quote: enough to find the console line, short enough to read out. */
-const generateReference = (): string => crypto.randomUUID().slice(0, 8);
+import { generateReference } from "@/lib/reference";
 
 /**
  * The one error boundary. No route has its own layout, so it already renders

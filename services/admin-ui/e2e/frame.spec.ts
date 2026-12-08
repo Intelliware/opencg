@@ -4,6 +4,9 @@ import { expect, test } from "./fixtures";
 test.describe("the page frame", () => {
   test("every route names itself in the document title", async ({ page, pipeline, run }) => {
     const entity = (await pipeline.runEntities(run.prefix))[0];
+    const correlationId = `${run.id}-frame-title`;
+    await pipeline.retrieve(correlationId, "amber-context protocol");
+    const audit = await pipeline.auditFor(correlationId);
     const routes = [
       { path: "/", title: "Overview" },
       { path: "/graph", title: "Knowledge graph" },
@@ -13,6 +16,7 @@ test.describe("the page frame", () => {
       { path: "/ingestion", title: "Ingestion" },
       { path: "/help", title: "Help and status" },
       { path: `/entities/${entity.entity_id}`, title: entity.title ?? entity.source_uri },
+      { path: `/queries/${audit.id}`, title: `Audit #${audit.id}` },
     ];
     for (const route of routes) {
       await page.goto(route.path);
@@ -65,7 +69,8 @@ test.describe("error and not-found states", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Couldn't load this page" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Check service status" })).toHaveAttribute("href", "/help");
-    await expect(page.getByText(/^Reference/)).toContainText(/\S+$/);
+    // "Reference" alone would still end in a non-space: require the ID after it.
+    await expect(page.getByText(/^Reference/)).toHaveText(/^Reference \S+$/);
     // The shell stays: the sidebar still navigates.
     await page.locator("aside").getByRole("link", { name: "Queries", exact: true }).click();
     await expect(page.locator("main h1")).toHaveText("Queries");

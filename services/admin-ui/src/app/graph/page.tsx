@@ -89,12 +89,18 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
         ) : (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Concepts</h2>
-            <form className="mb-3 flex gap-2">
+            <form className="mb-3 flex flex-wrap gap-2">
               <input type="hidden" name="tab" value="concepts" />
-              <Input name="search" aria-label="Search concepts" data-page-search placeholder="Search concepts" defaultValue={params.search || ""} className="max-w-xs" />
+              <Input name="search" aria-label="Search concepts" data-page-search placeholder="Search concepts" defaultValue={params.search || ""} className="min-w-0 flex-1 basis-48 sm:max-w-xs" />
               <Button variant="secondary">Search</Button>
             </form>
-            {concepts.items.length ? concepts.items.map((concept) => <ConceptRow key={concept.concept_id} concept={concept} />) : <p className="text-sm text-muted-foreground">No concepts.</p>}
+            {concepts.items.length ? (
+              <div className="overflow-x-auto">
+                <div className="min-w-[28rem]">
+                  {concepts.items.map((concept) => <ConceptRow key={concept.concept_id} concept={concept} />)}
+                </div>
+              </div>
+            ) : <p className="text-sm text-muted-foreground">No concepts.</p>}
           </div>
         )}
       </div>
