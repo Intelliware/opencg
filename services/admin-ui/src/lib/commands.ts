@@ -42,6 +42,11 @@ export interface Command {
   run?: (context: CommandContext) => void;
   /** Offered only with a signed-in user, which is `oidc` mode. */
   signedInOnly?: boolean;
+  /**
+   * `run` puts focus somewhere itself: a field, another dialog, or another
+   * page. Otherwise the palette hands focus back to what opened it.
+   */
+  movesFocus?: boolean;
 }
 
 /**
@@ -77,6 +82,7 @@ export const COMMANDS: Command[] = [
   {
     id: "start-ingestion",
     title: "Start a git ingestion run",
+    movesFocus: true,
     group: "Actions",
     keywords: ["ingest", "repository", "run now", "connector"],
     icon: GitBranch,
@@ -118,6 +124,7 @@ export const COMMANDS: Command[] = [
   {
     id: "shortcuts",
     title: "Keyboard shortcuts",
+    movesFocus: true,
     group: "Actions",
     keywords: ["keys", "help", "?"],
     shortcut: shortcutKeys("shortcuts"),
@@ -127,6 +134,7 @@ export const COMMANDS: Command[] = [
   {
     id: "sign-out",
     title: "Sign out",
+    movesFocus: true,
     group: "Actions",
     keywords: ["log out", "logout"],
     icon: LogOut,

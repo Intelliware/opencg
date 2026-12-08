@@ -60,9 +60,14 @@ export function CommandPalette({
         signOut: submitSignOut,
       };
       // Deferred until the focus trap is gone, or a command that focuses
-      // something outside the palette would have its focus pulled back.
+      // something outside the palette would have its focus pulled back. One
+      // that does not, such as a theme switch, returns focus to the opener.
       const action = command.run;
-      afterClose.current = () => action(context);
+      const movesFocus = command.movesFocus;
+      afterClose.current = () => {
+        action(context);
+        if (!movesFocus) restore();
+      };
     }
     onOpenChange(false);
   };
@@ -94,6 +99,8 @@ export function CommandPalette({
 const GROUP_ORDER: CommandGroup[] = ["Navigation", "Actions"];
 
 interface Section {
+  /** Stable across keystrokes, unlike the hand-off heading, which shows the text. */
+  id: string;
   heading: string;
   commands: Command[];
 }
@@ -108,19 +115,19 @@ export function paletteSections(query: string, signedIn: boolean): Section[] {
   const commands = commandsFor(signedIn);
   const text = query.trim();
   if (!text) {
-    return GROUP_ORDER.map((group) => ({ heading: group, commands: commands.filter((c) => c.group === group) }));
+    return GROUP_ORDER.map((group) => ({ id: group, heading: group, commands: commands.filter((c) => c.group === group) }));
   }
   const scored = commands
     .map((command) => ({ command, score: defaultFilter(command.title, text, command.keywords) }))
     .filter(({ score }) => score > 0);
   const sections = GROUP_ORDER.map((group) => {
     const matches = scored.filter(({ command }) => command.group === group).sort((a, b) => b.score - a.score);
-    return { heading: group, best: matches[0]?.score ?? 0, commands: matches.map(({ command }) => command) };
+    return { id: group, heading: group, best: matches[0]?.score ?? 0, commands: matches.map(({ command }) => command) };
   })
     .filter((section) => section.commands.length > 0)
     .sort((a, b) => b.best - a.best)
-    .map(({ heading, commands }) => ({ heading, commands }));
-  return [...sections, { heading: `With “${text}”`, commands: handoffCommands(text) }];
+    .map(({ id, heading, commands }) => ({ id, heading, commands }));
+  return [...sections, { id: "Typed", heading: `With “${text}”`, commands: handoffCommands(text) }];
 }
 
 function PaletteBody({
@@ -137,7 +144,8 @@ function PaletteBody({
   const sections = useMemo(() => paletteSections(query, signedIn), [query, signedIn]);
 
   return (
-    <Cmdk label="Command palette" shouldFilter={false} loop className="flex flex-col">
+    // No vim bindings: Ctrl+K is the palette's own toggle, not "move up".
+    <Cmdk label="Command palette" shouldFilter={false} loop vimBindings={false} className="flex flex-col">
       <div className="flex items-center gap-2 border-b px-3">
         <Search className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
         <Cmdk.Input
@@ -151,7 +159,7 @@ function PaletteBody({
       <Cmdk.List className="max-h-[min(24rem,60vh)] overflow-y-auto overscroll-contain p-1">
         {sections.map((section) => (
           <Cmdk.Group
-            key={section.heading}
+            key={section.id}
             heading={section.heading}
             className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-fg-dimmed"
           >

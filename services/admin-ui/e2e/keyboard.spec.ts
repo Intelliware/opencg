@@ -16,6 +16,15 @@ async function openPalette(page: Page) {
   await expect(paletteInput(page)).toBeFocused();
 }
 
+/** Vector searches the browser sends itself; a hand-off should send none. */
+function watchClientSearches(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/proxy/search/vector")) urls.push(request.url());
+  });
+  return urls;
+}
+
 /** Opens the palette, types, and runs the active result. */
 async function runFromPalette(page: Page, text: string) {
   await openPalette(page);
@@ -92,23 +101,30 @@ test.describe("the command palette", () => {
   test("hands typed text to the vector page, which shows results in its first render", async ({ page, run }) => {
     const text = `Smoke run: ${run.id} amber-context protocol`;
     await page.goto("/queries");
+    const clientSearches = watchClientSearches(page);
     await runFromPalette(page, text);
     await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(text)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(text);
     await expect(page.getByText(/^\d+ hits?$/)).toBeVisible();
+    // The server ran the search; the browser did not have to.
+    expect(clientSearches).toEqual([]);
   });
 
   test("two hand-offs in a row from the vector page each show their own results", async ({ page, run }) => {
-    const first = `Smoke run: ${run.id} amber-context protocol`;
-    const second = `cost check ${run.id} amber-context protocol`;
+    // Lengths far apart, so the query embeddings' token counts differ and the
+    // result summaries cannot match by coincidence.
+    const first = `Smoke run: ${run.id} amber-context protocol, fee schedule and card limits`;
+    const second = run.id;
     await page.goto(`/vectors?q=${encodeURIComponent(first)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(first);
-    await expect(page.getByText(/^\d+ hits?$/)).toBeVisible();
+    const firstSummary = await page.getByText(/^tokens_in: \d+$/).textContent();
 
+    const clientSearches = watchClientSearches(page);
     await runFromPalette(page, second);
     await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(second)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(second);
-    await expect(page.getByText(/^\d+ hits?$/)).toBeVisible();
+    await expect(page.getByText(/^tokens_in: \d+$/)).not.toHaveText(firstSummary ?? "");
+    expect(clientSearches).toEqual([]);
   });
 
   test("hands typed text to the Concepts tab's search", async ({ page }) => {
@@ -185,7 +201,7 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog).toHaveCount(0);
   });
 
-  test("[ collapses the sidebar, and a reload keeps the rail with no hydration warning", async ({ page }) => {
+  test("[ collapses the sidebar, and a reload keeps the rail with no console error", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     const aside = page.locator("aside");
@@ -198,7 +214,9 @@ test.describe("keyboard shortcuts", () => {
     await page.waitForLoadState("networkidle");
     await expect(aside).toHaveCSS("width", "52px");
     await expect(page.locator("main#main")).toHaveCSS("margin-left", "52px");
-    expect(problems.console.filter((m) => /hydrat|did not match/i.test(m))).toEqual([]);
+    // Every console error, as navigation.spec.ts does: the production build
+    // reports hydration failures as minified errors (#418), not by name.
+    expect(problems.console).toEqual([]);
   });
 });
 

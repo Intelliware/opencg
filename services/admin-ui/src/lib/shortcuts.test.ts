@@ -107,6 +107,23 @@ describe("reading keys", () => {
     const read = createShortcutReader();
     expect(read(press("[", { repeat: true }), 0, true)).toBeNull();
   });
+
+  it("opens the palette once for a held Cmd+K, rather than toggling it with every repeat", () => {
+    const read = createShortcutReader();
+    expect(read(press("k", { metaKey: true }), 0, true)).toEqual({ kind: "palette" });
+    for (const at of [30, 60, 90]) expect(read(press("k", { metaKey: true, repeat: true }), at, true)).toBeNull();
+  });
+
+  it("keeps a G pending while the G key repeats", () => {
+    const read = createShortcutReader();
+    read(press("g"), 0, true);
+    read(press("g", { repeat: true }), 30, true);
+    expect(read(press("e"), 60, true)).toEqual({ kind: "go", href: "/entities" });
+  });
+
+  it("leaves Ctrl+Shift+K to the browser", () => {
+    expect(createShortcutReader()(press("K", { ctrlKey: true, shiftKey: true }), 0, true)).toBeNull();
+  });
 });
 
 describe("keys that belong to the focused element", () => {
@@ -150,6 +167,12 @@ describe("IME composition", () => {
     expect(read(press("g", { isComposing: true }), 0, true)).toBeNull();
     expect(read(press("Process", { keyCode: 229 }), 0, true)).toBeNull();
     expect(read(press("[", { keyCode: 229 }), 0, true)).toBeNull();
+  });
+
+  it("still lets Cmd+K or Ctrl+K open the palette, which is always on", () => {
+    const read = createShortcutReader();
+    expect(read(press("k", { metaKey: true, isComposing: true }), 0, true)).toEqual({ kind: "palette" });
+    expect(read(press("k", { ctrlKey: true, isComposing: true }), 0, true)).toEqual({ kind: "palette" });
   });
 });
 
@@ -209,6 +232,15 @@ describe("useShortcuts", () => {
     fireEvent.keyDown(document.body, { key: "g" });
     const claimed = !fireEvent.keyDown(document.body, { key: "q" });
     expect(onAction).toHaveBeenCalledWith({ kind: "go", href: "/queries" });
+    expect(claimed).toBe(true);
+  });
+
+  it("claims a held palette chord's repeats without acting on them", () => {
+    const onAction = vi.fn();
+    render(createElement(Listener, { onAction }));
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const claimed = !fireEvent.keyDown(document.body, { key: "k", ctrlKey: true, repeat: true });
+    expect(onAction).toHaveBeenCalledOnce();
     expect(claimed).toBe(true);
   });
 

@@ -55,8 +55,8 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, onNavi
 
   return (
     // Not modal: a modal menu hides the rest of the page with aria-hidden while
-    // its trigger stays focusable (axe aria-hidden-focus). Esc, Tab and an
-    // outside click still close it, as a menu should.
+    // its trigger stays focusable (axe aria-hidden-focus). Esc and an outside
+    // click still close it; Radix keeps Tab inside a menu, modal or not.
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
       <div
         className={cn(

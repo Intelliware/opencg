@@ -2,7 +2,7 @@
 
 import { Menu, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
 
 import { BrandMark } from "@/components/BrandMark";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -12,6 +12,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { handOverFocus } from "@/lib/focus";
 import { MAIN_ID, SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
 import { type ShortcutAction, useShortcuts } from "@/lib/shortcuts";
 
@@ -64,16 +65,22 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
     setCollapsed(next);
   }, [collapsed]);
 
+  const menuButton = useRef<HTMLButtonElement>(null);
+
+  // Opened from the phone drawer, which closes as they open: focus goes back
+  // to the drawer's menu button, not to a control inside the drawer.
   const openPalette = useCallback(() => {
+    if (drawerOpen) handOverFocus(menuButton.current);
     setDrawerOpen(false);
     setShortcutsOpen(false);
     setPaletteOpen(true);
-  }, []);
+  }, [drawerOpen]);
 
   const openShortcuts = useCallback(() => {
+    if (drawerOpen) handOverFocus(menuButton.current);
     setDrawerOpen(false);
     setShortcutsOpen(true);
-  }, []);
+  }, [drawerOpen]);
 
   useShortcuts((action: ShortcutAction) => {
     switch (action.kind) {
@@ -128,7 +135,7 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
       <div className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-card px-2 md:hidden">
         <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Open navigation">
+            <Button ref={menuButton} variant="ghost" size="icon" aria-label="Open navigation">
               <Menu className="h-5 w-5" />
             </Button>
           </SheetTrigger>

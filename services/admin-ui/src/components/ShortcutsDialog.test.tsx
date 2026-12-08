@@ -50,6 +50,10 @@ describe("the single-key switch", () => {
     expect(screen.getByText("Go to Entities").textContent).toContain("(turned off)");
     // The palette chord stays on.
     expect(screen.getByText("Open or close the command palette").textContent).not.toContain("turned off");
+    // Dimmed with the tested token, not opacity, which would take the caps below 4.5:1.
+    const offKeys = screen.getByText("Go to Entities").closest("div")!.querySelector("dd")!;
+    expect(offKeys.className).toContain("[&_kbd]:text-fg-dimmed");
+    expect(offKeys.className).not.toMatch(/opacity/);
   });
 
   it("renders the same on the server whatever was saved, then shows the saved choice after a reload", async () => {

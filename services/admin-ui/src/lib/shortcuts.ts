@@ -64,6 +64,7 @@ export interface KeyInput {
   metaKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
+  shiftKey?: boolean;
   repeat?: boolean;
   isComposing?: boolean;
   keyCode?: number;
@@ -87,6 +88,11 @@ const CHARACTER_OWNERS = [
   '[role="dialog"]',
 ].join(", ");
 
+/** Cmd+K or Ctrl+K. Shift is left out: Ctrl+Shift+K is Firefox's console. */
+export function isPaletteChord(event: KeyInput): boolean {
+  return (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
+}
+
 /** True where a character key belongs to the focused element, not to the shell. */
 export function ownsCharacterKeys(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -102,16 +108,23 @@ export function createShortcutReader() {
   let pendingG: number | null = null;
 
   return function read(event: KeyInput, now: number, singleKeysOn: boolean): ShortcutAction | null {
-    // 229 is the keyCode browsers report for a key that an IME is consuming.
-    if (event.isComposing || event.keyCode === 229) return null;
+    // A held key is one press: a repeat neither toggles the palette back
+    // and forth nor cancels the G it repeats.
+    if (event.repeat) return null;
     if (MODIFIERS.has(event.key)) return null;
 
-    // The palette works everywhere, fields included, and cannot be turned off.
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+    // The palette works everywhere, fields and IME composition included, and
+    // cannot be turned off.
+    if (isPaletteChord(event)) {
       pendingG = null;
       return { kind: "palette" };
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) {
+    // 229 is the keyCode browsers report for a key that an IME is consuming.
+    if (event.isComposing || event.keyCode === 229) {
+      pendingG = null;
+      return null;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) {
       pendingG = null;
       return null;
     }
@@ -158,6 +171,12 @@ export function useShortcuts(onAction: (action: ShortcutAction) => boolean | voi
   useEffect(() => {
     const read = createShortcutReader();
     const onKeyDown = (event: KeyboardEvent) => {
+      // A held chord does nothing more, but its repeats are still ours: the
+      // browser's own Ctrl+K would otherwise take over on the second one.
+      if (event.repeat && isPaletteChord(event)) {
+        event.preventDefault();
+        return;
+      }
       // Read per press, and only ever in the browser: nothing about the
       // setting is rendered on the server, so it cannot mismatch on hydration.
       const action = read(event, Date.now(), readSingleKeysOn());

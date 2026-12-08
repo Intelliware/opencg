@@ -203,6 +203,30 @@ describe("actions", () => {
   });
 });
 
+describe("focus after a command that does not move it", () => {
+  it.each([
+    ["dark", "Switch to dark theme"],
+    ["sidebar", "Collapse or expand sidebar"],
+  ])("returns to the opener after %s", async (query, name) => {
+    render(<Harness />);
+    const { opener, input } = await openFromButton();
+    await type(input, query);
+    await act(async () => fireEvent.click(screen.getByRole("option", { name })));
+    await settled(() => expect(document.activeElement).toBe(opener));
+  });
+});
+
+describe("the hand-off group", () => {
+  it("is the same element from one keystroke to the next, not remounted", async () => {
+    render(<Harness />);
+    const { input } = await openFromButton();
+    await type(input, "fee");
+    const group = screen.getByRole("option", { name: "Search vectors for “fee”" }).closest("[cmdk-group]");
+    await type(input, "fees");
+    expect(screen.getByRole("option", { name: "Search vectors for “fees”" }).closest("[cmdk-group]")).toBe(group);
+  });
+});
+
 describe("auth modes", () => {
   it("lists no Sign out in none mode", async () => {
     render(<Harness />);

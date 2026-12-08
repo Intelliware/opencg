@@ -136,7 +136,11 @@ const PAIRS: Array<[string, string[], number, string]> = [
   ["danger-fg", [...SURFACES, "danger-subtle"], 4.5, "danger text"],
   ["info-fg", [...SURFACES, "info-subtle"], 4.5, "info text"],
   // Boundaries, focus and meaningful non-text
-  ["border-strong", ["bg", "panel"], 3, "input outline"],
+  // The shortcuts dialog's switch sits on a bg-subtle panel inside an
+  // elevated dialog; inputs sit on the page and on panels.
+  ["border-strong", ["bg", "bg-subtle", "panel", "elevated"], 3, "input outline and switch track"],
+  ["fg-muted", ["bg-subtle"], 3, "switch thumb, off, on its track"],
+  ["fg-on-brand", ["brand"], 3, "switch thumb, on, on its track"],
   // elevated is the menu and palette surface; bg-subtle is the focused item
   // the ring is drawn inside.
   ["ring", ["bg", "bg-subtle", "panel", "elevated"], 3, "focus indicator"],

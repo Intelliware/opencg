@@ -38,6 +38,11 @@ describe("Kbd", () => {
     expect(container.querySelectorAll("kbd > span")).toHaveLength(0);
   });
 
+  it("never breaks a chord across lines", () => {
+    const { container } = render(<Kbd keys="mod+k" />);
+    expect(container.querySelector("kbd")).toHaveClass("whitespace-nowrap");
+  });
+
   it("names the keys people read rather than the codes", () => {
     const { container } = render(<Kbd keys="esc" />);
     expect(container.textContent).toBe("Esc");

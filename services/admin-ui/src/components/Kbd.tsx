@@ -19,7 +19,7 @@ function label(token: string, platform: Platform): string {
 }
 
 const BOX =
-  "inline-grid min-w-5 place-items-center rounded border border-border bg-muted px-1 font-sans text-xs font-medium leading-5 text-fg-muted";
+  "inline-grid min-w-5 place-items-center whitespace-nowrap rounded border border-border bg-muted px-1 font-sans text-xs font-medium leading-5 text-fg-muted";
 
 export interface KbdProps extends Omit<ComponentProps<"span">, "children"> {
   /**

@@ -23,7 +23,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
       <DialogContent
         className="max-w-md gap-5"
         onOpenAutoFocus={(event) => {
-          remember();
+          remember(event);
           // The dialog itself, not its first control: that is the switch, and
           // a Space pressed straight after `?` would turn shortcuts off.
           event.preventDefault();
@@ -64,7 +64,8 @@ export function ShortcutList({ className }: { className?: string }) {
                     {shortcut.description}
                     {off ? <span className="sr-only"> (turned off)</span> : null}
                   </dt>
-                  <dd className={cn("shrink-0", off && "opacity-50")}>
+                  {/* Dimmed with a tested token, not opacity, so the caps keep 4.5:1. */}
+                  <dd className={cn("shrink-0", off && "[&_kbd]:bg-transparent [&_kbd]:text-fg-dimmed")}>
                     <Kbd keys={shortcut.keys} />
                   </dd>
                 </div>
@@ -108,11 +109,11 @@ export function SingleKeyToggle() {
         />
         <span
           aria-hidden
-          className="h-5 w-9 rounded-full border border-border-strong bg-muted transition-colors peer-checked:border-brand peer-checked:bg-brand peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background"
+          className="h-6 w-11 rounded-full border border-border-strong bg-muted transition-colors peer-checked:border-brand peer-checked:bg-brand peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background"
         />
         <span
           aria-hidden
-          className="pointer-events-none absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-background shadow-1 transition-transform peer-checked:translate-x-4"
+          className="pointer-events-none absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-fg-muted shadow-1 transition-transform peer-checked:translate-x-5 peer-checked:bg-fg-on-brand"
         />
       </span>
     </div>

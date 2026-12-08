@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -170,6 +170,37 @@ describe("the keyboard", () => {
     item.focus();
     await act(async () => void fireEvent.keyDown(item, { key: "Enter" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeInTheDocument());
+  });
+
+  it("returns focus to the original control when the palette replaces the shortcuts dialog", async () => {
+    show();
+    const control = screen.getAllByRole("button", { name: "Search or jump to…" })[0];
+    control.focus();
+    await key({ key: "?" });
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeInTheDocument();
+
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "k", ctrlKey: true }));
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+    // The shortcuts dialog closing must not pull focus out of the palette.
+    await waitFor(() => expect(palette.contains(document.activeElement)).toBe(true));
+
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    await waitFor(() => expect(document.activeElement).toBe(control));
+  });
+
+  it("returns focus to the drawer's menu button when the palette opens from the drawer", async () => {
+    desktop = false;
+    show();
+    const menuButton = screen.getByRole("button", { name: "Open navigation" });
+    await act(async () => fireEvent.click(menuButton));
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    await act(async () => fireEvent.click(within(drawer).getByRole("button", { name: "Search or jump to…" })));
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Command palette" }).contains(document.activeElement)).toBe(true));
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    await waitFor(() => expect(document.activeElement).toBe(menuButton));
   });
 
   it("goes to a page with a G sequence", async () => {
