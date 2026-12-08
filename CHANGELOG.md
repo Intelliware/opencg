@@ -21,9 +21,9 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 ### Added
 
 - **Retrieval fixes** (`improve-retrieval-basics`):
-  - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, and no longer returns whole files beside their own chunks;
+  - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;
-  - access control decides an overfetched candidate list and keeps the first `top_k` allowed, so a user with less access still gets a full set;
+  - access control decides an overfetched candidate list (at most 200) and keeps the first `top_k` allowed, so a user with less access still gets a full set;
   - `filters` works, with `source` and `classification`, and unknown keys are rejected;
   - `retrieve_for_context` puts usage in the MCP result's `_meta`, not in the text the model reads.
 

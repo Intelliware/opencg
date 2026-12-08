@@ -18,12 +18,13 @@ Each is small. Together they are the cheapest accuracy openCG can gain before re
 
 - **Keyword leg:**
   - searches chunk rows only (`parent_entity_id IS NOT NULL`), as the dense leg already does;
-  - uses an English text-search configuration with title and body weighted, through a stored generated column and its GIN index (new init script `080_retrieval_fts.sql`, checked by `/readyz`).
+  - uses an English text-search configuration with title and body weighted, through a stored generated column and its GIN index (new init script `080_retrieval_fts.sql`, checked by `/readyz`);
+  - matches any of the query's terms, and ranks chunks containing more of them first.
 - **Embedding profile:**
   - documents are embedded as `search_document: <title>\n<heading path>\n\n<chunk>`;
   - queries are embedded as `search_query: <query>`.
 
-  The prefixes and template are configuration (`embeddings.profile`), with a `nomic-v1` default. The stored chunk text and the fragment text are unchanged; only the embedded text changes. Each Qdrant point records its profile, and retrieval counts hits from another profile, so a half re-embedded index is visible.
+  The prefixes and template are configuration (`embeddings.profile`), with a `nomic-v1` default. The stored chunk text and the fragment text are unchanged; only the embedded text changes. Each Qdrant point records its profile's name and a fingerprint of its document prefix and template, and retrieval counts hits from another or an edited profile, so a half re-embedded index is visible.
 - **Document title and heading path:**
   - **title:** the front-matter `title` (or the first `# ` heading) becomes the document's title, with the file path as the fallback;
   - **heading path:** the text chunker records each chunk's Markdown heading path (`Mandate > Services`).
@@ -70,7 +71,7 @@ None.
 
 - **Code:**
   - pipeline: `stages/hybrid_retrieval.py`, `stages/entitle.py`, `storage/catalog.py`, `storage/vector.py`, `storage/schema.py`, `app.py` (wiring and span attributes), `providers.py` (the embedding profile);
-  - ingestion: `chunking.py` (heading path), `pipeline_runner.py` (embedded text, payload profile), `connectors/git.py` (title);
+  - ingestion: `chunking.py` (heading path), `markdown.py` (front matter and code fences, shared by the chunker and the connector), `pipeline_runner.py` (embedded text, payload profile), `connectors/git.py` (title);
   - MCP server: `server.ts` (text and `_meta`), `tools.ts` (the `filters` schema);
   - shared: `opencg_shared/config.py` (`embeddings.profile`, `retrieval.entitle_overfetch`, `retrieval.basics.*`) and `opencg.yaml`;
   - `infra/postgres/init/080_retrieval_fts.sql`.

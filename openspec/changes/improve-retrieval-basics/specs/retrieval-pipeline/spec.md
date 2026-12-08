@@ -40,13 +40,17 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 - **WHEN** more than `top_k` overfetched candidates are allowed
 - **THEN** each allowed candidate beyond `top_k` appears in the audit row's `candidate_decisions` with `decision = "drop"` and `reason = "beyond_top_k"`
 
+#### Scenario: The candidate cap holds above it
+
+- **WHEN** a `/retrieve` call asks for `top_k = 250` with backfill on
+- **THEN** hybrid retrieval returns at most 200 candidates
+- **AND** the one OPA request decides at most 200 candidates
+
 ## ADDED Requirements
 
 ### Requirement: Keyword retrieval over chunks with English text search
 
-The lexical leg of hybrid retrieval SHALL search only live rows that are not whole-document rows with indexed chunks. It SHALL match a row when the row's English-configured, title-weighted text-search vector matches **any** of the query's lexemes, or when the trigram fallback matches. It SHALL rank matches with `ts_rank_cd`, with the title weighted above the body.
-
-The text-search vector MUST be the stored column `opencg.entity.search_tsv`, created by `080_retrieval_fts.sql`. `/readyz` MUST report that script as missing when the column is absent.
+The lexical leg of hybrid retrieval SHALL search only live rows that are not whole-document rows with indexed chunks. It SHALL match a row when the row's English-configured, title-weighted text-search vector matches **any** of the query's lexemes, each used exactly as the English configuration produced it, or when the trigram fallback matches.
 
 When `retrieval.basics.lexical_chunks_only` or `retrieval.basics.english_fts` is off, the leg MUST behave as before for that aspect.
 
@@ -65,12 +69,39 @@ When `retrieval.basics.lexical_chunks_only` or `retrieval.basics.english_fts` is
 
 - **WHEN** the query is a full question of twelve words and a chunk contains four of its terms
 - **THEN** the lexical leg returns that chunk
-- **AND** a chunk containing more of the terms ranks above it, all else equal
+
+#### Scenario: URL and path lexemes match as they are
+
+- **WHEN** the query is `https://example.com/a/b?key=foo` and a chunk contains that URL
+- **THEN** the lexical leg returns that chunk through full-text search
+
+### Requirement: Keyword search indexes
+
+The English text-search vector MUST be the stored column `opencg.entity.search_tsv`, created by `080_retrieval_fts.sql`. `/readyz` MUST report that script as missing when the column is absent. The trigram fallback MUST test the bare `body` and `title` columns, so their trigram indexes apply.
+
+#### Scenario: One index scan per condition
+
+- **WHEN** Postgres plans the keyword query on a large tenant
+- **THEN** the plan can combine `entity_search_tsv_ix`, `entity_body_trgm_ix` and `entity_title_trgm_ix` without a sequential scan
 
 #### Scenario: Old volume
 
 - **WHEN** the pipeline starts against a database without `opencg.entity.search_tsv`
 - **THEN** `/readyz` is not ready and names `080_retrieval_fts.sql`
+
+### Requirement: Keyword ranking by distinct terms
+
+With `retrieval.basics.english_fts` on, the lexical leg SHALL rank matches first by the number of distinct query lexemes they contain, then by `ts_rank_cd`, with the title weighted above the body. Repeating one query term MUST NOT rank a row above a row containing more distinct query terms.
+
+#### Scenario: More terms rank higher
+
+- **WHEN** the query is a full question of twelve words, one chunk contains four of its terms and another contains six
+- **THEN** the chunk with six terms ranks above the other, all else equal
+
+#### Scenario: Repeating a term does not beat a second term
+
+- **WHEN** the query is "returned cheque fee", one chunk's body is "fee fee fee fee" and another's is "the fee for a returned cheque"
+- **THEN** the second chunk ranks above the first
 
 ### Requirement: Retrieval filters
 
@@ -95,15 +126,24 @@ When `retrieval.basics.lexical_chunks_only` or `retrieval.basics.english_fts` is
 
 ### Requirement: Query embedding profile
 
-When `retrieval.basics.query_prefix` is on, the dense leg SHALL embed `embeddings.profile.query_prefix` followed by the query, and the admin vector search endpoint SHALL embed its query the same way. Whatever the switch, the dense leg SHALL count dense hits whose payload `embed_profile` is missing or differs from `embeddings.profile.name`, record the count as the span attribute `profile_mismatch`, and increment `opencg_retrieval_profile_mismatch_total` by it. A non-zero count MUST NOT fail the request.
+When `retrieval.basics.query_prefix` is on, the dense leg SHALL embed `embeddings.profile.query_prefix` followed by the query, and the admin vector search endpoint SHALL embed its query the same way.
 
 #### Scenario: Prefixed query
 
 - **WHEN** the profile is `nomic-v1` and the query is "NSF fee"
 - **THEN** the embedding request's input is `search_query: NSF fee`
 
+### Requirement: Embedding profile mismatch count
+
+Whatever `retrieval.basics.query_prefix` says, the dense leg SHALL count dense hits whose payload `embed_profile` is missing or differs from `embeddings.profile.name`, or whose `embed_profile_fingerprint` differs from the fingerprint of the configured document prefix and template. It SHALL record the count as the span attribute `profile_mismatch`, and increment `opencg_retrieval_profile_mismatch_total` by it. A non-zero count MUST NOT fail the request.
+
 #### Scenario: Half re-embedded index
 
 - **WHEN** three of the dense hits were embedded under an older profile
 - **THEN** the `pipeline.hybrid_retrieval` span records `profile_mismatch = 3`
 - **AND** the request succeeds
+
+#### Scenario: Template edited under the same name
+
+- **WHEN** the document template is edited, the profile name is kept, and the index has not been re-embedded
+- **THEN** every dense hit embedded before the edit counts towards `profile_mismatch`

@@ -58,7 +58,12 @@ ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS search_tsv tsvector
 CREATE INDEX IF NOT EXISTS entity_search_tsv_ix ON opencg.entity USING gin (search_tsv);
 ```
 
-The query matches **any** of the question's terms: the pipeline builds the tsquery from `to_tsvector('english', $2)`'s lexemes joined with `|`, and ranks with `ts_rank_cd(search_tsv, q)`, so documents matching more terms, and terms in the title, rank higher. The trigram fallback stays, for codenames and identifiers that stemming would mangle. `schema.py` adds `("opencg", "entity", "search_tsv")` so `/readyz` names the script on an old volume. The old `entity_body_fts_ix` stays until a later clean-up, because the `basics.english_fts` switch off still uses it.
+The query matches **any** of the question's terms:
+- **Building the query:** the pipeline takes `to_tsvector('english', $2)`'s lexemes, quotes each one, joins them with `|` and casts the text to `tsquery`. The cast takes each lexeme as it is. `to_tsquery` would parse a quoted lexeme again and split a URL or path lexeme such as `example.com/a/b?key=foo` into a phrase that no longer matches the stored one.
+- **Ranking:** first by the number of distinct query lexemes the row contains (`length(search_tsv) - length(ts_delete(search_tsv, lexemes))`), then by `ts_rank_cd(search_tsv, q)`. With an OR query, `ts_rank_cd` counts every occurrence: "fee fee" scored 0.8 against 0.4 for "fee cheque" when checked on Postgres 16. Without the count, a chunk repeating one term would outrank a chunk containing two. Within a count, terms in the title rank higher.
+- **Trigram fallback:** it stays, for codenames and identifiers that stemming would mangle. It tests `body % $2 OR title % $2` on the bare columns, so the existing trigram indexes apply and Postgres combines them with the `search_tsv` index in one `BitmapOr`. The base branch's `coalesce(title, '') % $2` matched no index and forced a sequential scan of the tenant.
+
+`schema.py` adds `("opencg", "entity", "search_tsv")` so `/readyz` names the script on an old volume. The old `entity_body_fts_ix` stays until a later clean-up, because the `basics.english_fts` switch off still uses it.
 
 *Why a stored column:* the expression index must match the query's expression exactly, and a weighted expression is easy to get subtly wrong in two places. A generated column has one definition. Title weight A lets a policy's name outrank a passing mention.
 
@@ -79,26 +84,31 @@ embeddings:
     document_template: "{title}\n{heading_path}\n\n{text}"
 ```
 
-- **Ingestion** embeds `document_prefix + template(...)`, with empty lines dropped when there is no title or heading path. It stores `embed_profile: <name>` in the point's payload.
+- **Ingestion** embeds `document_prefix + template(...)`. A template line whose fields all come out empty is dropped, and so is a blank line before any text; literal lines are kept. It stores `embed_profile: <name>` and `embed_profile_fingerprint` in the point's payload. The fingerprint is the first 12 hex digits of SHA-256 over the document prefix and template.
+- **Template fields:** the template may use only `{title}`, `{heading_path}` and `{text}`, and must contain `{text}`. The config loader rejects anything else, so a typo stops the service at startup rather than mid-ingest, after the catalogue rows of the current file are written.
 - **Retrieval** embeds `query_prefix + query`.
 - **The stored text** (Postgres `body`, Qdrant `text`) stays the raw chunk. The model sees the fragment it saw before.
 
 The profile name is part of the configuration hash the harness records (D15 there), so a row says which profile it ran with.
 
-**Mixed indexes.** A changed profile needs every source re-ingested: query and document vectors from different profiles compare badly. Retrieval counts dense hits whose `embed_profile` is missing or different, as the span attribute `profile_mismatch` and the counter `opencg_retrieval_profile_mismatch_total`. A non-zero count logs a warning once per process. It does not fail the request: a half-migrated index is worse, not wrong.
+**Mixed indexes.** A changed profile needs every source re-ingested: query and document vectors from different profiles compare badly. Retrieval counts dense hits whose `embed_profile` is missing or different, or whose `embed_profile_fingerprint` differs from the running configuration's. It reports them as the span attribute `profile_mismatch` and the counter `opencg_retrieval_profile_mismatch_total`. The fingerprint catches an edited document prefix or template whose operator kept the name. The query prefix is not in it: changing that needs no re-embedding. A non-zero count logs a warning once per process. It does not fail the request: a half-migrated index is worse, not wrong.
 
 *Alternative:* a collection per profile, switched atomically. That is the right design for production re-embeds, and it is a bigger change (`vector-index` consolidation is already a known follow-up). Not now.
 
 ### D4. Title and heading path
 
-- **Title:** the git connector reads a YAML front-matter `title`, or else the first `# ` heading, or else keeps the relative path. The catalogue row's `title` becomes that, and chunk titles become `<title> (chunk n)`.
+- **Title:** the git connector reads a YAML front-matter `title`, or else the first `# ` heading, or else keeps the relative path. The catalogue row's `title` becomes that, and chunk titles become `<title> (chunk n)`. With `document_profile` off, every file keeps its path as its title, as before, so the switch's ablation row measures the title and the embedded text together.
+  - **Front matter** opens with a `---` first line and closes at the next `---` line, with LF or CRLF endings. It is read with PyYAML's `BaseLoader`, which keeps every value a string: `safe_load` raises `ValueError`, not `YAMLError`, on an impossible date such as `2025-02-30`, which would stop the whole repository's walk.
   - **Effect on citations:** the harness's normaliser already maps exact catalogue titles to document IDs (its D8), and the `source_uri` still carries the path.
   - **Effect on `demo-reset` and counts:** none. They use `source_uri`.
-- **Heading path:** `chunk_text` tracks Markdown ATX headings (`#` to `####`) as it walks paragraphs. It records, for each chunk, the path of headings in force at the chunk's start, joined with ` > `, in `Chunk.metadata["heading_path"]`. Code chunks don't get one. Headings inside fenced code blocks are ignored.
+- **Heading path:** `chunk_text` tracks Markdown ATX headings (`#` to `####`) as it walks paragraphs. It records, for each chunk, the path of headings in force at the chunk's start, joined with ` > `, in `Chunk.metadata["heading_path"]`.
+  - **Only Markdown files** (`.md`, `.markdown`) get one. In code, YAML or TOML a `# ` line is a comment, so code chunks, including the text fallback for code files, and other text files don't.
+  - **Fenced code** is ignored. As in CommonMark, a fence closes only on the same character, at least as long as the opening fence, with nothing after it, so a four-backtick fence can hold a three-backtick one.
+  - **A paragraph longer than the chunk size** is hard-sliced, and each slice takes the path in force where it starts, so a slice after a heading inside the paragraph is under that heading.
 
 ### D5. Entitlement before the cut, with overfetch and backfill
 
-- The hybrid stage asks each leg for `n = min(top_k × entitle_overfetch, 200)` and returns up to `n` fused candidates (default `entitle_overfetch: 3`).
+- The hybrid stage asks each leg for `n = min(top_k × entitle_overfetch, 200)` and returns up to `n` fused candidates (default `entitle_overfetch: 3`). The cap holds even when `top_k` is above 200, which `/retrieve` accepts (the MCP tool caps `top_k` at 200): such a request is decided on 200 candidates and reports the rest as `short`.
 - The entitle stage decides all `n` in **one** OPA call, as today, and keeps the first `top_k` allowed, in fused order.
 - Denied candidates are recorded as now. Allowed candidates beyond `top_k` are recorded as `{"decision": "drop", "reason": "beyond_top_k"}`, so the audit row still accounts for every candidate.
 - The span adds `requested`, `allowed` and `short` (`top_k − allowed`, floored at zero).
@@ -146,7 +156,7 @@ The declared keys are `source` and `classification`. Each takes a string or a li
 | `lexical_chunks_only` | D1 |
 | `english_fts` | D2 |
 | `query_prefix` | D3, query side |
-| `document_profile` | D3 and D4, ingest side (re-embed to change) |
+| `document_profile` | D3 and D4, ingest side: the embedded text and the document titles (re-embed to change) |
 | `entitle_backfill` | D5 (off means the old `top_k`, then entitle) |
 
 `filters` (D6) and the usage change (D7) have no switch. They fix behaviour the spec already promises or that no question measures.
@@ -187,5 +197,5 @@ Rows 2 need a re-ingest only for `document_profile`. That gives each fix's contr
 ## Open Questions
 
 1. **One evaluation decision for the item, or one per fix?** Proposed: one, with per-fix development-slice rows (see the proposal's Deviations). The item's Scope is edited to match, pending your approval.
-2. **OR or AND for keyword terms.** Proposed: OR, ranked by `ts_rank_cd`, with title weight A. AND (today's behaviour) rarely matches a full question.
+2. **OR or AND for keyword terms.** Proposed: OR, ranked by distinct terms matched and then `ts_rank_cd`, with title weight A. AND (today's behaviour) rarely matches a full question.
 3. **Overfetch factor.** Proposed: 3, tuned later from the `short` attribute.

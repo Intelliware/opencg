@@ -329,13 +329,16 @@ Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity
 
 ## Changing the embedding profile
 
-The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `DOCUMENT_PROFILE` switch, means re-embedding everything.
+The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `retrieval.basics.document_profile` switch, means re-embedding everything.
 
-1. Change `embeddings.profile` in `opencg.yaml`, or its `OPENCG__EMBEDDINGS__PROFILE__*` variables, and restart the pipeline and ingestion services.
-2. Re-ingest every source with the same commands you first used. Entity IDs are stable, so re-ingesting creates no duplicates. For the demo, run `make demo-seed`, with `CORPUS=…` if the corpus is loaded.
-3. Run a few retrievals and check the `pipeline.hybrid_retrieval` span's `profile_mismatch` attribute, or `opencg_retrieval_profile_mismatch_total`. Both count search hits embedded under another profile, and are zero once every source is re-embedded.
+Every vector records the profile's name and a fingerprint of its document prefix and template. Retrieval counts the hits whose name or fingerprint differs from the running configuration, so an edited template shows up even if you keep the name. The template may use only `{title}`, `{heading_path}` and `{text}`, and must contain `{text}`; any other field stops the services from starting.
 
-Until then, retrieval works but ranks worse. The pipeline logs one warning naming the current profile.
+1. Change `embeddings.profile` in `opencg.yaml`, or its `OPENCG__EMBEDDINGS__PROFILE__*` variables in `.env`.
+2. Run `make up-d`. It rebuilds the images, which carry a copy of `opencg.yaml`, and recreates the pipeline and ingestion containers with the new environment. A plain `docker compose restart` picks up neither change.
+3. Re-ingest every source with the same commands you first used. Entity IDs are stable, so re-ingesting creates no duplicates. For the demo, run `make demo-seed`, with `CORPUS=…` if the corpus is loaded.
+4. Run a few retrievals and check the `pipeline.hybrid_retrieval` span's `profile_mismatch` attribute, which is zero on each request once every source is re-embedded. The counter `opencg_retrieval_profile_mismatch_total` only ever grows, so check that `increase(opencg_retrieval_profile_mismatch_total[15m])` is zero rather than the counter itself.
+
+Until then, retrieval works but ranks worse. Each pipeline process logs one warning naming the current profile.
 
 **Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
 

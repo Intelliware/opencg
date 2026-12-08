@@ -55,8 +55,20 @@
 - [ ] 8.3 Evaluation-set keep decision: A3 on both models, three runs, against the reference row under the harness's keep rule. Record the scorecard and ledger entry; the pull request states kept or not kept
 - [ ] 8.4 If not kept, stop and bring the scorecard to the owner before any further change
 
-## 9. Verify and ship
+## 9. Review fixes (pull request #14, human review)
 
-- [ ] 9.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green. Green on 2026-12-03: `ci-static`, `test-scripts` (74), `opa-test` (35/35), `smoke` (oidc), `e2e` (23 passed, 1 skipped); unit suites pipeline 154, ingestion 113, shared 78, MCP 75. Not yet run: `demo-smoke` on a pack-only stack (the dev stack has the corpus loaded)
-- [ ] 9.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request
-- [ ] 9.3 After merge: `openspec archive improve-retrieval-basics` (after `add-identity-and-opa` is archived), and delete the roadmap item in the same pull request. Propose the clean-up that removes the `retrieval.basics` switches
+- [x] 9.1 Front matter: read with `BaseLoader`, so an impossible date (`updated: 2025-02-30`) no longer raises `ValueError` and stops the repository walk; LF and CRLF delimiters (new `opencg_ingestion/markdown.py`, shared by the connector and the chunker). Tests
+- [x] 9.2 Keyword SQL: `title % $2` on the bare column; lexemes quoted and cast to `tsquery` rather than re-parsed by `to_tsquery`; rank by distinct lexemes matched, then `ts_rank_cd`. Checked on a scratch Postgres 16 with Apache AGE (20,003 rows): the URL lexeme `example.com/a/b?key=foo` now matches; "the fee for a returned cheque" ranks above "fee fee fee fee" (`ts_rank_cd` alone gives the repeated term 1.6 and the cheque chunk 0.8); the plan is one `BitmapOr` over `entity_search_tsv_ix`, `entity_body_trgm_ix` and `entity_title_trgm_ix`, where the old `coalesce(title, '')` form was a sequential scan. SQL tests
+- [x] 9.3 `candidate_limit`: the 200 cap holds when `top_k` is above it. Test
+- [x] 9.4 Document template: fields checked at config load (`{title}`, `{heading_path}`, `{text}`, and `{text}` required); literal lines kept; `embed_profile_fingerprint` on every point, compared by the dense leg. Tests
+- [x] 9.5 `document_profile` off titles every file by its path (`walk_repo(content_titles=…)`). Tests
+- [x] 9.6 Heading paths: each hard slice takes the path at its own start; CommonMark fence lengths; only Markdown files, never code or its text fallback. Tests
+- [x] 9.7 `docs/OPERATIONS.md`: `make up-d` (rebuild and recreate) after a profile change, and `increase(…)` rather than the cumulative counter
+- [x] 9.8 MCP schema: `minLength: 1` and `minItems: 1` on the filter values, matching the call-time check. Tests
+- [ ] 9.9 Re-run 8.1 once the stack is rebuilt from this branch: vectors written before 9.4 carry no fingerprint and count as mismatched until re-ingested
+
+## 10. Verify and ship
+
+- [ ] 10.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green. Green on 2026-12-03: `ci-static`, `test-scripts` (74), `opa-test` (35/35), `smoke` (oidc), `e2e` (23 passed, 1 skipped); unit suites pipeline 154, ingestion 113, shared 78, MCP 75. Not yet run: `demo-smoke` on a pack-only stack (the dev stack has the corpus loaded)
+- [ ] 10.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request
+- [ ] 10.3 After merge: `openspec archive improve-retrieval-basics` (after `add-identity-and-opa` is archived), and delete the roadmap item in the same pull request. Propose the clean-up that removes the `retrieval.basics` switches
