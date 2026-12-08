@@ -9,9 +9,12 @@ objects changed is printed on stdout. Exit 0 on success, 1 on any failed call,
       [--header-file FILE] [--reason TEXT] [--timeout SECONDS]
       DELETE <base>/<kind>/<id> for each ID (graph kinds send {"reason": ...}).
 
-  prune.py qdrant --base URL --collection NAME [--batch 500] [--timeout SECONDS]
+  prune.py qdrant --base URL --collection NAME [--batch 500] [--timeout SECONDS] \
+      [--tag TEXT]
       Delete the points that exist among the IDs, waiting for each delete to
-      apply. A missing collection (404) means no points.
+      apply. A missing collection (404) means no points. lib.sh runs this one
+      inside the pipeline container, against the pipeline's own Qdrant URL;
+      --tag only marks that process so it can be found and stopped.
 
 One keep-alive connection per invocation; on RemoteDisconnected,
 ConnectionResetError or BrokenPipeError (a server closed an idle socket) it
@@ -198,6 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     qd.add_argument("--collection", required=True)
     qd.add_argument("--batch", type=positive_int, default=500)
     qd.add_argument("--timeout", type=positive_float, default=30)
+    qd.add_argument("--tag")
     args = parser.parse_args(argv)
 
     try:

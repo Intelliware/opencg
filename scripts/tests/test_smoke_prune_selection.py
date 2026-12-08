@@ -5,9 +5,13 @@ prune's `exec` calls from a JSON state file, and a local HTTP stub plays the
 pipeline API, Qdrant and the Keycloak token endpoint. Every call lands in one
 event log, so the tests check which copies are pruned, how, and in what order.
 
-The fake evaluates the prune's SQL predicates for real: `tenant = '…'`,
-`starts_with(source_uri, '…')` and the stub-concept `name IN (…)` lists, so a
-broken filter in lib.sh shows up as a wrong selection.
+The fake applies the prune's SQL predicates it can see: the `tenant = '…'`
+scope, the prefix filter, a round's `fixture_id IN (…)` list and each
+ownership clause (registered commit, concept first seen in an owned entity,
+edge evidence only from owned entities). A copy's foreign rows are returned
+only when the clause that excludes them is missing, so dropping a clause from
+lib.sh shows up as a wrong selection. test_smoke_prune_ownership.py runs the
+same SQL against a real Postgres.
 """
 
 from __future__ import annotations
@@ -25,12 +29,17 @@ import pytest
 
 LIB = Path(__file__).resolve().parent.parent.parent / "tests" / "smoke" / "lib.sh"
 TOKEN = "tok-secret-123"
+# QDRANT_URL (the host-published port) must never be used by the prune.
+UNUSED_URL = "http://127.0.0.1:9"
 
 FAKE_DOCKER = r"""
-import json, os, re, sys, time
+import json, os, re, subprocess, sys, time
 
 args = sys.argv[1:]
-state = json.load(open(os.environ["FAKE_STATE"]))
+if "exec" in args:  # `docker compose -f … exec …`, when run through PATH
+    args = args[args.index("exec"):]
+state_file = os.environ["FAKE_STATE"]
+state = json.load(open(state_file))
 
 def log(event):
     with open(os.environ["FAKE_LOG"], "a") as f:
@@ -41,11 +50,18 @@ def copy_id(uri):
     return m.group(1) if m else None
 
 assert args[:2] == ["exec", "-T"], args
-service = args[2]
-if service == "pipeline":
+service, rest = args[2], args[3:]
+if service == "pipeline" and rest[:2] == ["python3", "-c"]:
+    # prune.py, run inside the pipeline container: run the shipped code here.
+    log(["qdrant-helper", rest[3:]])
+    sys.exit(subprocess.run([sys.executable, "-c", rest[2], *rest[3:]]).returncode)
+elif service == "pipeline" and rest[:2] == ["sh", "-c"]:
+    log(["kill-helpers", rest[3:]])
+elif service == "pipeline":
     if state.get("pipeline_fail"):
         sys.exit(1)
-    print(state["tenant"]); print(state["collection_prefix"]); print(state["auth_mode"])
+    print(state["tenant"]); print(state["collection_prefix"])
+    print(state["qdrant_url"]); print(state["auth_mode"])
 elif service == "ingestion":
     if args[3:5] == ["rm", "-rf"]:
         if state.get("rm_fails"):
@@ -58,44 +74,62 @@ elif service == "ingestion":
             print(d)
 elif service == "postgres":
     sql = args[-1]
+    flat = " ".join(sql.split())
+    kind = re.match(r"\s*-- prune: (\w+)", sql)
+    assert kind, f"every prune query names its kind: {sql}"
+    kind = kind.group(1)
+    if kind == "registry":
+        print("f" if state.get("no_registry") else "t")
+        sys.exit(0)
     tenants = set(re.findall(r"tenant = '([^']*)'", sql))
     assert len(tenants) == 1, f"every prune query is tenant-scoped: {sql}"
     tenant = tenants.pop()
-    copies = [c for c in state["copies"] if c["tenant"] == tenant]
-    starts = re.findall(r"starts_with\(source_uri, '([^']*)'\)", sql)
-    names = set(re.findall(r"'((?:Smoke catalogue|Context windows) [A-Za-z0-9_-]+)'", sql))
-    if "WITH copies AS" in sql:
-        assert starts == ["git://opencg-smoke-"], sql
+    assert "starts_with(e.source_uri, 'git://opencg-smoke-')" in flat, sql
+    by_commit = "AND r.revision = e.source_revision" in flat
+    by_source = "JOIN opencg.concept c ON c.source_entity_id = o.entity_id" in flat
+    by_evidence = (
+        "AND NOT EXISTS (SELECT 1 FROM owned o WHERE o.id = k.id AND o.entity_id = v.entity_id)"
+        in flat
+    )
+    only = re.search(r"AND r\.fixture_id IN \(([^)]*)\)", flat)
+    only = set(re.findall(r"'([^']*)'", only.group(1))) if only else None
+    owned = [
+        c for c in state["copies"]
+        if c["tenant"] == tenant and copy_id(c["uri"])
+        and (c["registered"] or not by_commit)
+        and (only is None or copy_id(c["uri"]) in only)
+    ]
+    concepts = lambda c: c["concepts"] + ([] if by_source else c["foreign_concepts"])
+    edges = lambda c: c["edges"] + ([] if by_evidence else c["foreign_edges"])
+    if kind == "select":
+        # A run that makes its directory while the query runs.
+        if state.get("dirs_appear"):
+            state["dirs"] += state.pop("dirs_appear")
+            json.dump(state, open(state_file, "w"))
         # A copy has work only through the clauses the query actually has:
         # a live entity, a live stub concept, or a live edge at one.
-        live_clause = "copies.live" in sql
-        concept_clause = bool(re.search(
-            r"FROM opencg\.concept c\s+WHERE c\.tenant = '[^']*' AND c\.state <> 'tombstoned'", sql))
-        edge_clause = "FROM opencg.relationship_edge e" in sql and "e.state <> 'tombstoned'" in sql
+        live_clause = "WHERE c.live" in flat
+        concept_clause = "k.state <> 'tombstoned'" in flat
+        edge_clause = "s.state <> 'tombstoned'" in flat
         if state.get("bad_row"):
             print("bad id; drop|12")
-        for c in copies:
-            cid = copy_id(c["uri"])
-            work = ((live_clause and c["entities"]) or (concept_clause and c["concepts"])
-                    or (edge_clause and c["edges"]))
-            if c["uri"].startswith(starts[0]) and cid and work:
-                print(f"{cid}|{c['age']}")
-    elif "edge_id" in sql:
-        for c in copies:
-            if names & {f"Smoke catalogue {copy_id(c['uri'])}", f"Context windows {copy_id(c['uri'])}"}:
-                print("\n".join(c["edges"]))
-    elif "FROM opencg.concept" in sql:
-        for c in copies:
-            if names & {f"Smoke catalogue {copy_id(c['uri'])}", f"Context windows {copy_id(c['uri'])}"}:
-                print("\n".join(c["concepts"]))
-    elif "parent_entity_id IS NOT NULL" in sql:
-        for c in copies:
-            if any(c["uri"].startswith(s) for s in starts):
-                print("\n".join(c["chunks"]))
-    elif "tombstoned_at IS NULL" in sql:
-        for c in copies:
-            if any(c["uri"].startswith(s) for s in starts):
-                print("\n".join(c["entities"]))
+        for c in owned:
+            work = ((live_clause and c["entities"]) or (concept_clause and concepts(c))
+                    or (edge_clause and edges(c)))
+            if work:
+                print(f"{copy_id(c['uri'])}|{c['age']}")
+    elif kind == "chunks":
+        for c in owned:
+            print("\n".join(c["chunks"]))
+    elif kind == "edges":
+        for c in owned:
+            print("\n".join(edges(c)))
+    elif kind == "concepts":
+        for c in owned:
+            print("\n".join(concepts(c)))
+    elif kind == "entities":
+        for c in owned:
+            print("\n".join(c["entities"]))
     else:
         sys.exit(f"unexpected SQL: {sql}")
 else:
@@ -158,6 +192,8 @@ class Stub:
                 self._record(body)
                 if self.path.endswith("/protocol/openid-connect/token"):
                     self._reply(200, {"access_token": TOKEN})
+                elif fail_path and fail_path in self.path:
+                    self._reply(500, {"status": "boom"})
                 elif self.path.endswith("/points"):
                     self._reply(
                         200, {"result": [{"id": i} for i in body["ids"] if i in existing_points]}
@@ -189,17 +225,26 @@ def copy(
     entities: int = 2,
     concepts: bool = True,
     edges: bool = True,
+    registered: bool = True,
+    foreign: bool = False,
 ) -> dict:
     """A fixture copy; `age` is seconds since its newest entity changed (Postgres computes it).
 
     `entities`, `concepts` and `edges` are what is still live (not tombstoned).
+    `registered` False: its entities are at no registered fixture commit (a real
+    repository with a fixture-shaped name). `foreign`: a live concept with a
+    stub name but first seen elsewhere, and a live edge at one of its stub
+    concepts with evidence from elsewhere, neither of which it owns.
     """
     return {
         "tenant": tenant,
         "uri": uri or f"git://opencg-smoke-{cid}/README.md",
         "age": age,
+        "registered": registered,
         "edges": [f"edge-{cid}"] if edges else [],
         "concepts": [f"concept-{cid}-a", f"concept-{cid}-b"] if concepts else [],
+        "foreign_edges": [f"foreign-edge-{cid}"] if foreign else [],
+        "foreign_concepts": [f"foreign-concept-{cid}"] if foreign else [],
         "chunks": [f"chunk-{cid}"],
         "entities": [f"entity-{cid}-{n}" for n in range(entities)],
     }
@@ -225,11 +270,12 @@ def env(tmp_path):
 
     def run(st: dict, *keep: str, max_age: str = "7200", fail_path: str | None = None):
         log.write_text("")
-        state_file = tmp_path / "state.json"
-        state_file.write_text(json.dumps(st))
         points = {c for v in st["copies"] for c in v["chunks"]}
         stub = Stub(log, points, fail_path)
         stubs.append(stub)
+        st = {"qdrant_url": stub.base, **st}
+        state_file = tmp_path / "state.json"
+        state_file.write_text(json.dumps(st))
         root = tmp_path / "root"  # no .env here, so lib.sh never reads the repository's
         root.mkdir(exist_ok=True)
         script = (
@@ -242,7 +288,7 @@ def env(tmp_path):
                 "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                 "OPENCG_ROOT": str(root),
                 "PIPELINE_URL": stub.base,
-                "QDRANT_URL": stub.base,
+                "QDRANT_URL": UNUSED_URL,
                 "KEYCLOAK_URL": stub.base,
                 "OPENCG__SMOKE__CLIENT_SECRET": "client-secret",
                 "FAKE_STATE": str(state_file),
@@ -351,15 +397,13 @@ def test_steps_run_in_order_with_payloads_and_paths(env):
     assert result.returncode == 0, result.stderr
     steps = []
     for event in events:
-        if event[0] == "rm":
-            steps.append(("rm", event[1]))
+        if event[0] in ("rm", "qdrant-helper"):
+            steps.append((event[0], event[1] if event[0] == "rm" else event[1][0]))
             continue
         call = event[1]
         steps.append((call["method"], call["path"], call["body"]))
     assert steps == [
-        ("DELETE", "/graph/edges/edge-old", {"reason": "smoke: prune earlier runs"}),
-        ("DELETE", "/graph/concepts/concept-old-a", {"reason": "smoke: prune earlier runs"}),
-        ("DELETE", "/graph/concepts/concept-old-b", {"reason": "smoke: prune earlier runs"}),
+        ("qdrant-helper", "qdrant"),
         ("GET", "/collections/acme__git", None),
         (
             "POST",
@@ -367,6 +411,9 @@ def test_steps_run_in_order_with_payloads_and_paths(env):
             {"ids": ["chunk-old"], "with_payload": False, "with_vector": False},
         ),
         ("POST", "/collections/acme__git/points/delete?wait=true", {"points": ["chunk-old"]}),
+        ("DELETE", "/graph/edges/edge-old", {"reason": "smoke: prune earlier runs"}),
+        ("DELETE", "/graph/concepts/concept-old-a", {"reason": "smoke: prune earlier runs"}),
+        ("DELETE", "/graph/concepts/concept-old-b", {"reason": "smoke: prune earlier runs"}),
         ("rm", "old"),
         ("DELETE", "/entities/entity-old-0", None),
         ("DELETE", "/entities/entity-old-1", None),
@@ -414,7 +461,103 @@ def test_server_error_partway_stops_before_entities(env):
     assert result.returncode != 0
     assert "HTTP 500" in result.stderr
     assert deletes(stub, "entities") == []
-    assert not any("/points" in c["path"] for c in stub.calls)
+
+
+def test_failed_qdrant_delete_tombstones_nothing(env):
+    # A copy whose entities are already tombstoned: only its graph objects keep
+    # it selectable. Were they tombstoned before a failed Qdrant delete, no later
+    # prune would select it, and its points would stay in the index for good.
+    graph_only = copy("graph-only", 60, entities=0)
+    result, _, stub = env(state([graph_only], []), fail_path="/points/delete")
+    assert result.returncode != 0
+    assert "points delete: HTTP 500" in result.stderr
+    assert [c for c in stub.calls if c["method"] == "DELETE"] == []
+
+    result, _, stub = env(state([graph_only], []))
+    assert result.returncode == 0, result.stderr
+    assert "0 entities, 2 concepts, 1 edges, 1 Qdrant points" in result.stdout
+
+
+# --- ownership (design D7) ---------------------------------------------------------
+
+
+def test_only_copies_at_a_registered_commit_are_pruned(env):
+    copies = [
+        copy("gone", 60),
+        # A real repository named opencg-smoke-tests, ingested by a user.
+        copy("tests", 60, registered=False),
+    ]
+    result, _, stub = env(state(copies, []))
+    assert result.returncode == 0, result.stderr
+    assert "pruned 1 earlier fixture copies" in result.stdout
+    touched = " ".join(c["path"] + json.dumps(c["body"]) for c in stub.calls)
+    assert "tests" not in touched, touched
+
+
+def test_fixture_shaped_concepts_and_edges_it_does_not_own_survive(env):
+    result, _, stub = env(state([copy("gone", 60, foreign=True)], []))
+    assert result.returncode == 0, result.stderr
+    assert sorted(deletes(stub, "graph/concepts")) == ["concept-gone-a", "concept-gone-b"]
+    assert deletes(stub, "graph/edges") == ["edge-gone"]
+
+
+def test_foreign_rows_alone_are_no_work(env):
+    # Only a foreign concept and edge left live: nothing the copy owns.
+    leftover = copy("gone", 60, entities=0, concepts=False, edges=False, foreign=True)
+    result, _, stub = env(state([leftover], []))
+    assert result.returncode == 0, result.stderr
+    assert "pruned 0 earlier fixture copies" in result.stdout
+    assert stub.calls == []
+
+
+def test_no_registry_prunes_nothing(env):
+    result, events, stub = env(state([copy("gone", 60)], [], no_registry=True))
+    assert result.returncode == 0, result.stderr
+    assert "no fixture has been registered on this stack yet" in result.stdout
+    assert stub.calls == [] and events == []
+
+
+# --- Qdrant through the pipeline (the index the pipeline reads) --------------------
+
+
+def test_qdrant_runs_in_the_pipeline_container_at_its_url(env):
+    # QDRANT_URL (the host port) is a dead address here, so only the pipeline's
+    # own Qdrant URL can work.
+    result, events, stub = env(state([copy("gone", 60)], []))
+    assert result.returncode == 0, result.stderr
+    (helper,) = [e[1] for e in events if e[0] == "qdrant-helper"]
+    assert helper == [
+        "qdrant",
+        "--tag",
+        "opencg-smoke-prune",
+        "--base",
+        stub.base,
+        "--collection",
+        "acme__git",
+    ]
+    assert "1 Qdrant points" in result.stdout
+
+
+def test_a_non_http_qdrant_url_changes_nothing(env):
+    st = state([copy("gone", 60)], [], qdrant_url="qdrant:6333")
+    result, events, stub = env(st)
+    assert result.returncode == 1
+    assert "Qdrant URL is not an http(s) URL" in result.stderr
+    assert "qdrant:6333" not in result.stderr
+    assert stub.calls == [] and events == []
+
+
+# --- a run that starts during the prune --------------------------------------------
+
+
+def test_a_directory_made_during_the_query_keeps_the_copy(env):
+    # The run makes its directory and its first entity after a listing taken
+    # before the query, but before the query ends: with the listing after the
+    # query, the copy is seen as running.
+    copies = [copy("gone", 60), copy("starting", 0)]
+    result, _, stub = env(state(copies, [], dirs_appear=["starting"]))
+    assert result.returncode == 0, result.stderr
+    assert pruned_copies(stub) == {"gone"}
 
 
 def test_failed_directory_removal_stops_before_entities(env):

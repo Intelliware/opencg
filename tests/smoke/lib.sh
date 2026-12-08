@@ -193,9 +193,37 @@ fixture_token() {
 # checks it against the fixture directory).
 SMOKE_FIXTURE_STAMPED="README.md context_tools.py"
 
+# The fixture registry: every commit fixture_create and fixture_add_phrase make,
+# by fixture ID, in a schema of its own in the stack's Postgres (so every run,
+# suite and checkout on the stack shares it, and recreating a container keeps
+# it). The prune touches only entities ingested from a registered commit, so a
+# real repository that happens to be named opencg-smoke-<something> is never
+# pruned (isolate-smoke-fixtures, design D7).
+FIXTURE_REGISTRY=opencg_smoke.fixture_copy
+
+# fixture_register ID REVISION: record a fixture commit.
+fixture_register() {
+  local id="$1" revision="${2//$'\r'/}"
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad fixture ID '$id'" >&2; return 2; }
+  [[ "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+    || { echo "fixture $id: '$revision' is not a Git commit ID" >&2; return 1; }
+  psql_value "
+    SET client_min_messages = warning;
+    CREATE SCHEMA IF NOT EXISTS opencg_smoke;
+    CREATE TABLE IF NOT EXISTS $FIXTURE_REGISTRY (
+      fixture_id  TEXT NOT NULL,
+      revision    TEXT NOT NULL,
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (fixture_id, revision)
+    );
+    INSERT INTO $FIXTURE_REGISTRY (fixture_id, revision) VALUES ('$id', '$revision')
+    ON CONFLICT DO NOTHING;
+  " >/dev/null || { echo "fixture $id: could not record commit $revision in $FIXTURE_REGISTRY" >&2; return 1; }
+}
+
 fixture_create() {
-  local run_id="$1" mode="${2:-stub}"
-  "${COMPOSE[@]}" exec -T ingestion sh -c '
+  local run_id="$1" mode="${2:-stub}" revision
+  revision="$("${COMPOSE[@]}" exec -T ingestion sh -c '
     set -eu
     destination=$1
     run_id=$2
@@ -213,7 +241,12 @@ fixture_create() {
     git -C "$destination" config user.email "smoke@localhost"
     git -C "$destination" add .
     git -C "$destination" commit -qm "smoke fixture"
-  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode" "$(fixture_token "$run_id")" "$SMOKE_FIXTURE_STAMPED"
+    git -C "$destination" rev-parse HEAD
+  ' sh "$(fixture_dir "$run_id")" "$run_id" "$mode" "$(fixture_token "$run_id")" "$SMOKE_FIXTURE_STAMPED")" \
+    || return
+  # Recorded before anything is ingested from it: a copy is either registered
+  # or never ingested.
+  fixture_register "$run_id" "$(tail -n 1 <<<"$revision")"
 }
 
 # fixture_ingest RUN_ID [stub|cloud] [CLASSIFICATION]: ingest the fixture with
@@ -248,12 +281,15 @@ fixture_ingest() {
 # fixture_add_phrase RUN_ID: append a privileged-legal line carrying the copy's
 # run token to the fixture's README and commit, for the confidential:legal copy.
 fixture_add_phrase() {
-  "${COMPOSE[@]}" exec -T ingestion sh -c '
+  local revision
+  revision="$("${COMPOSE[@]}" exec -T ingestion sh -c '
     set -eu
     printf "\nPrivileged legal matter %s: settlement terms are restricted.\n" "$2" >>"$1/README.md"
     git -C "$1" add README.md
     git -C "$1" commit -qm "legal phrase"
-  ' sh "$(fixture_dir "$1")" "$(fixture_token "$1")"
+    git -C "$1" rev-parse HEAD
+  ' sh "$(fixture_dir "$1")" "$(fixture_token "$1")")" || return
+  fixture_register "$1" "$(tail -n 1 <<<"$revision")"
 }
 
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
@@ -264,27 +300,34 @@ fixture_remove() {
 }
 
 # ---------------------------------------------------------------------------
-# Prune earlier fixture copies (isolate-smoke-fixtures, design D2-D4).
+# Prune earlier fixture copies (isolate-smoke-fixtures, design D2-D4, D7).
 #
 # fixture_prune [KEEP_ID...]: tombstone, through the pipeline API, what earlier
-# git://opencg-smoke-<id>/ copies left behind, and delete their Qdrant points.
-# A copy is pruned when it still has work (a live entity, a live chat-stub
-# concept named after its ID, or a live edge at one of those concepts) and it
-# is finished: its directory is gone from the ingestion container, or its newest
-# entity is older than SMOKE_PRUNE_MAX_AGE_SECONDS. Per copy, in order: edges,
-# stub concepts, Qdrant points, the directory of an age-pruned copy, entities.
-# Entities go last so a stopped prune selects the copy again. Safe to rerun.
+# fixture copies left behind, and delete their Qdrant points. It touches only
+# what a copy provably owns (_prune_owned_sql): entities ingested from one of
+# its registered commits, the chat stub's two concepts named after it and first
+# seen in those entities, and edges at those concepts with evidence from those
+# entities only. A copy is pruned when it still has work (an owned live entity,
+# concept or edge) and it is finished: its directory is gone from the ingestion
+# container, or its newest owned entity is older than
+# SMOKE_PRUNE_MAX_AGE_SECONDS. Per copy, in order: Qdrant points, edges,
+# concepts, the directory of an age-pruned copy, entities. Each step leaves the
+# copy selectable until the last is done, so a stopped prune selects it again.
+# Safe to rerun.
 # ---------------------------------------------------------------------------
 
 SMOKE_PRUNE_MAX_AGE_SECONDS="${SMOKE_PRUNE_MAX_AGE_SECONDS:-7200}"
 PRUNE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prune.py"
 PRUNE_COPIES_PER_ROUND=25 # copies pruned together, step by step
 PRUNE_CALLS_PER_BATCH=200 # API calls per prune.py run (one fresh token each)
+# Marks the prune.py runs in the pipeline container, for kill_prune_helpers.
+PRUNE_HELPER_TAG=opencg-smoke-prune
 PRUNE_TENANT=""
 PRUNE_COLLECTION=""
+PRUNE_QDRANT_URL=""
 PRUNE_AUTH_MODE=""
 
-# _prune_settings: tenant and Qdrant collection prefix from the running
+# _prune_settings: tenant, Qdrant URL and collection prefix from the running
 # pipeline's load_config(), and its auth mode from OPENCG__AUTH__MODE (default
 # none, as the pipeline reads it). OPENCG_TEST_AUTH_MODE is deliberately ignored.
 _prune_settings() {
@@ -295,14 +338,18 @@ from opencg_shared.config import load_config
 cfg = load_config()
 print(cfg.tenant)
 print(cfg.qdrant.collection_prefix)
+print(cfg.qdrant.url)
 print((os.environ.get("OPENCG__AUTH__MODE") or "none").strip().lower())
 ' </dev/null)" || { echo "prune: could not read the pipeline's settings" >&2; return 1; }
   out="${out//$'\r'/}"
   PRUNE_TENANT="$(sed -n 1p <<<"$out")"
   PRUNE_COLLECTION="$(sed -n 2p <<<"$out")git"
-  PRUNE_AUTH_MODE="$(sed -n 3p <<<"$out")"
+  PRUNE_QDRANT_URL="$(sed -n 3p <<<"$out")"
+  PRUNE_AUTH_MODE="$(sed -n 4p <<<"$out")"
   [[ "$PRUNE_TENANT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected tenant '$PRUNE_TENANT'" >&2; return 1; }
   [[ "$PRUNE_COLLECTION" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected collection '$PRUNE_COLLECTION'" >&2; return 1; }
+  # Not printed: a URL can carry credentials.
+  [[ "$PRUNE_QDRANT_URL" =~ ^https?://[^[:space:]]+$ ]] || { echo "prune: the pipeline's Qdrant URL is not an http(s) URL" >&2; return 1; }
   case "$PRUNE_AUTH_MODE" in
     oidc | none) ;;
     *) echo "prune: unexpected auth mode '$PRUNE_AUTH_MODE'" >&2; return 1 ;;
@@ -321,22 +368,71 @@ _prune_dirs() {
   printf '%s\n' "${out//$'\r'/}"
 }
 
-# _prune_names IDS...: the SQL list of the chat stub's concept names for IDS.
-_prune_names() {
-  local id out=""
+# _prune_owned_sql [IDS...]: the CTEs every prune query starts with, for the
+# configured tenant (and, given IDS, only those copies). What a copy owns:
+#   owned          its entities, live or tombstoned, under its prefix AND at
+#                  one of its registered commits;
+#   stub_concepts  the chat stub's concepts named after it AND first seen in
+#                  one of its owned entities;
+#   stub_edges     edges at one of those concepts with evidence, all of it from
+#                  its owned entities.
+# IDS must already match [A-Za-z0-9_-]+.
+_prune_owned_sql() {
+  local id only=""
   for id in "$@"; do
-    out="${out:+$out, }'Smoke catalogue $id', 'Context windows $id'"
+    only="${only:+$only, }'$id'"
   done
-  printf '%s' "$out"
+  printf '%s' "
+    owned AS (
+      SELECT r.fixture_id AS id, e.entity_id, e.parent_entity_id, e.tombstoned_at, e.updated_at
+      FROM opencg.entity e
+      JOIN $FIXTURE_REGISTRY r
+        ON r.fixture_id = substring(e.source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/')
+        AND r.revision = e.source_revision
+      WHERE e.tenant = '$PRUNE_TENANT' AND starts_with(e.source_uri, 'git://opencg-smoke-')
+        ${only:+AND r.fixture_id IN ($only)}
+    ),
+    stub_concepts AS (
+      SELECT DISTINCT o.id, c.concept_id, c.state
+      FROM owned o
+      JOIN opencg.concept c ON c.source_entity_id = o.entity_id
+      WHERE c.tenant = '$PRUNE_TENANT'
+        AND c.name IN ('Smoke catalogue ' || o.id, 'Context windows ' || o.id)
+    ),
+    stub_edges AS (
+      SELECT DISTINCT k.id, e.edge_id, e.state
+      FROM stub_concepts k
+      JOIN opencg.relationship_edge e ON k.concept_id IN (e.from_concept_id, e.to_concept_id)
+      WHERE e.tenant = '$PRUNE_TENANT'
+        AND EXISTS (SELECT 1 FROM opencg.relationship_evidence v WHERE v.edge_id = e.edge_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM opencg.relationship_evidence v
+          WHERE v.edge_id = e.edge_id
+            AND NOT EXISTS (SELECT 1 FROM owned o WHERE o.id = k.id AND o.entity_id = v.entity_id))
+    )"
 }
 
-# _prune_uri_match IDS...: SQL matching entities under any of the IDS' prefixes.
-_prune_uri_match() {
-  local id out=""
-  for id in "$@"; do
-    out="${out:+$out OR }starts_with(source_uri, 'git://opencg-smoke-$id/')"
-  done
-  printf '(%s)' "$out"
+# _prune_qdrant: delete the points among the chunk IDs on stdin, with prune.py
+# run inside the pipeline container, so it reaches the Qdrant the pipeline
+# itself uses (its URL, its network). Prints the number deleted.
+_prune_qdrant() {
+  "${COMPOSE[@]}" exec -T pipeline python3 -c "$(cat "$PRUNE_PY")" qdrant \
+    --tag "$PRUNE_HELPER_TAG" --base "$PRUNE_QDRANT_URL" --collection "$PRUNE_COLLECTION"
+}
+
+# kill_prune_helpers: stop any prune.py still running in the pipeline
+# container. `docker compose exec` passes no signal on, so stopping a prune on
+# the host leaves its in-container helper running. Best effort.
+kill_prune_helpers() {
+  "${COMPOSE[@]}" exec -T pipeline sh -c '
+    for proc in /proc/[0-9]*; do
+      [ "${proc##*/}" = "$$" ] && continue
+      cmd=$(tr "\0" " " < "$proc/cmdline" 2>/dev/null || true)
+      case "$cmd" in
+        *" --tag $1 "*) kill "${proc##*/}" 2>/dev/null || true ;;
+      esac
+    done
+  ' sh "$PRUNE_HELPER_TAG" </dev/null >/dev/null 2>&1 || true
 }
 
 # _prune_tombstone KIND: tombstone the IDs on stdin (one per line) through the
@@ -374,37 +470,34 @@ _prune_tombstone_batch() {
 
 # _prune_round IDS... (AGED IDS are in PRUNE_AGED): prune one round of copies.
 _prune_round() {
-  local names uri ids count
-  names="$(_prune_names "$@")"
-  uri="$(_prune_uri_match "$@")"
+  local owned ids count
+  owned="$(_prune_owned_sql "$@")"
 
-  ids="$(psql_value "
-    SELECT DISTINCT e.edge_id
-    FROM opencg.relationship_edge e
-    JOIN opencg.concept c ON c.concept_id IN (e.from_concept_id, e.to_concept_id)
-    WHERE e.tenant = '$PRUNE_TENANT' AND e.state <> 'tombstoned'
-      AND c.tenant = '$PRUNE_TENANT' AND c.name IN ($names)
+  # Points first: until the copy's graph objects and entities are tombstoned it
+  # stays selectable, so a failed delete is retried by the next prune. Chunk
+  # points only, live or tombstoned (parent rows never reach Qdrant).
+  ids="$(psql_value "-- prune: chunks
+    WITH $owned
+    SELECT entity_id FROM owned WHERE parent_entity_id IS NOT NULL
+  ")" || return 1
+  if [ -n "$ids" ]; then
+    count="$(_prune_qdrant <<<"$ids")" || return 1
+    PRUNED_POINTS=$((PRUNED_POINTS + count))
+  fi
+
+  ids="$(psql_value "-- prune: edges
+    WITH $owned
+    SELECT DISTINCT edge_id FROM stub_edges WHERE state <> 'tombstoned'
   ")" || return 1
   count="$(_prune_tombstone graph/edges <<<"$ids")" || return 1
   PRUNED_EDGES=$((PRUNED_EDGES + count))
 
-  ids="$(psql_value "
-    SELECT concept_id FROM opencg.concept
-    WHERE tenant = '$PRUNE_TENANT' AND state <> 'tombstoned' AND name IN ($names)
+  ids="$(psql_value "-- prune: concepts
+    WITH $owned
+    SELECT concept_id FROM stub_concepts WHERE state <> 'tombstoned'
   ")" || return 1
   count="$(_prune_tombstone graph/concepts <<<"$ids")" || return 1
   PRUNED_CONCEPTS=$((PRUNED_CONCEPTS + count))
-
-  # Chunk points, live or tombstoned (parent rows never reach Qdrant).
-  ids="$(psql_value "
-    SELECT entity_id FROM opencg.entity
-    WHERE tenant = '$PRUNE_TENANT' AND parent_entity_id IS NOT NULL AND $uri
-  ")" || return 1
-  if [ -n "$ids" ]; then
-    count="$(python3 "$PRUNE_PY" qdrant --base "$QDRANT_URL" --collection "$PRUNE_COLLECTION" <<<"$ids")" \
-      || return 1
-    PRUNED_POINTS=$((PRUNED_POINTS + count))
-  fi
 
   # An age-pruned copy's directory goes before its entities: if the prune stops
   # in between, the missing directory still selects the copy next time. A failed
@@ -419,16 +512,16 @@ _prune_round() {
     esac
   done
 
-  ids="$(psql_value "
-    SELECT entity_id FROM opencg.entity
-    WHERE tenant = '$PRUNE_TENANT' AND tombstoned_at IS NULL AND $uri
+  ids="$(psql_value "-- prune: entities
+    WITH $owned
+    SELECT entity_id FROM owned WHERE tombstoned_at IS NULL
   ")" || return 1
   count="$(_prune_tombstone entities <<<"$ids")" || return 1
   PRUNED_ENTITIES=$((PRUNED_ENTITIES + count))
 }
 
 fixture_prune() {
-  local keep=" $* " dirs rows id age selected=() round=()
+  local keep=" $* " dirs rows registry id age selected=() round=()
   local id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
   for id in "$@"; do
     [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
@@ -438,37 +531,39 @@ fixture_prune() {
     return 2
   }
   _prune_settings || return 1
-  dirs="$(_prune_dirs)" \
-    || { echo "prune: could not list fixture directories in the ingestion container" >&2; return 1; }
-  dirs=" ${dirs//$'\n'/ } "
 
-  rows="$(psql_value "
-    WITH copies AS (
-      SELECT substring(source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/') AS id,
+  registry="$(psql_value "-- prune: registry
+    SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
+  ")" || { echo "prune: could not look up $FIXTURE_REGISTRY" >&2; return 1; }
+  if [ "$registry" != t ]; then
+    echo "pruned 0 earlier fixture copies: no fixture has been registered on this stack yet"
+    return 0
+  fi
+
+  rows="$(psql_value "-- prune: select
+    WITH $(_prune_owned_sql),
+    copies AS (
+      SELECT id,
              bool_or(tombstoned_at IS NULL) AS live,
              -- Seconds since the newest change, measured by Postgres's own clock
              -- (the host's can disagree with Docker's VM after a sleep).
              GREATEST(0, extract(epoch FROM now() - max(updated_at)))::bigint AS age
-      FROM opencg.entity
-      WHERE tenant = '$PRUNE_TENANT' AND starts_with(source_uri, 'git://opencg-smoke-')
-      GROUP BY 1
+      FROM owned
+      GROUP BY id
     )
-    SELECT copies.id, copies.age
-    FROM copies
-    WHERE copies.id IS NOT NULL AND (
-      copies.live
-      OR EXISTS (
-        SELECT 1 FROM opencg.concept c
-        WHERE c.tenant = '$PRUNE_TENANT' AND c.state <> 'tombstoned'
-          AND c.name IN ('Smoke catalogue ' || copies.id, 'Context windows ' || copies.id))
-      OR EXISTS (
-        SELECT 1 FROM opencg.relationship_edge e
-        JOIN opencg.concept c ON c.concept_id IN (e.from_concept_id, e.to_concept_id)
-        WHERE e.tenant = '$PRUNE_TENANT' AND e.state <> 'tombstoned' AND c.tenant = '$PRUNE_TENANT'
-          AND c.name IN ('Smoke catalogue ' || copies.id, 'Context windows ' || copies.id))
-    )
-    ORDER BY copies.age DESC, copies.id
+    SELECT c.id, c.age
+    FROM copies c
+    WHERE c.live
+      OR EXISTS (SELECT 1 FROM stub_concepts k WHERE k.id = c.id AND k.state <> 'tombstoned')
+      OR EXISTS (SELECT 1 FROM stub_edges s WHERE s.id = c.id AND s.state <> 'tombstoned')
+    ORDER BY c.age DESC, c.id
   ")" || { echo "prune: could not select earlier copies" >&2; return 1; }
+
+  # Listed after the query: a run makes its directory before its first entity,
+  # so a copy the query saw either still has its directory here or has finished.
+  dirs="$(_prune_dirs)" \
+    || { echo "prune: could not list fixture directories in the ingestion container" >&2; return 1; }
+  dirs=" ${dirs//$'\n'/ } "
 
   PRUNE_AGED=""
   while IFS='|' read -r id age; do
