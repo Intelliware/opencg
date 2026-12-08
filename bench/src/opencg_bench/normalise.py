@@ -540,9 +540,6 @@ def _close_or_rounded(a_val: float, a_step: float, a_sig: int, t_val: float) -> 
     return math.isclose(rounded, a_val, rel_tol=1e-9, abs_tol=a_step * 1e-6)
 
 
-TIME_UNITS = (*DAY_UNITS, "weeks", "months", "years", "hours", "minutes", "seconds")
-
-
 def lenient_match(answer: Number, term: Number) -> bool:
     """Leak matching: one percentage scale, rounding to the answer's precision (D7).
 
