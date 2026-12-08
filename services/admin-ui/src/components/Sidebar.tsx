@@ -3,13 +3,14 @@
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { BrandMark } from "@/components/BrandMark";
+import { Kbd } from "@/components/Kbd";
 import { UserMenu } from "@/components/UserMenu";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { NAV_GROUPS, type NavItem, goHint, isActivePath } from "@/lib/nav";
+import { NAV_GROUPS, type NavItem, goKeys, isActivePath } from "@/lib/nav";
 import { type ShellUser, shellOffset } from "@/lib/shell";
 import { cn } from "@/lib/utils";
 
@@ -72,18 +73,19 @@ export function Sidebar({
       </div>
 
       <div className={cn("px-3 pb-3", rail && "px-2")}>
-        <Hint label="Search or jump to…" keys="⌘K">
+        <Hint label="Search or jump to…" keys="mod+k">
           <button
             type="button"
             onClick={onOpenPalette}
             className={cn(
-              "flex w-full items-center gap-2 rounded-md border border-border bg-background px-2 py-1.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              "flex w-full items-center gap-1.5 rounded-md border border-border bg-background py-1.5 pl-2 pr-1.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
               rail && "justify-center px-0",
             )}
           >
             <Search className="h-4 w-4 shrink-0" aria-hidden />
-            <span className={cn("flex-1 truncate text-left", rail && "sr-only")}>Search or jump to…</span>
-            {rail ? null : <Keys aria-hidden>⌘K</Keys>}
+            <span className={cn("flex-1 truncate text-left tracking-tight", rail && "sr-only")}>Search or jump to…</span>
+            {/* The tooltip already announces the keys. */}
+            {rail ? null : <Kbd keys="mod+k" className="shrink-0" aria-hidden />}
           </button>
         </Hint>
       </div>
@@ -143,7 +145,7 @@ function NavLink({
 }) {
   const Icon = item.icon;
   return (
-    <Hint label={item.label} keys={goHint(item)}>
+    <Hint label={item.label} keys={goKeys(item)}>
       <Link
         href={item.href}
         aria-current={active ? "page" : undefined}
@@ -173,22 +175,8 @@ function Hint({ label, keys, children }: { label: string; keys: string; children
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side="right" className="flex items-center gap-2">
         <span>{label}</span>
-        <Keys>{keys}</Keys>
+        <Kbd keys={keys} />
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-// Phase 4.2 replaces this with `Kbd`, which shows ⌘ or Ctrl to match the
-// client's platform without rendering differently on the server.
-function Keys({ className, ...props }: ComponentProps<"kbd">) {
-  return (
-    <kbd
-      className={cn(
-        "rounded border border-border bg-muted px-1 py-0.5 font-sans text-xs font-medium text-fg-muted",
-        className,
-      )}
-      {...props}
-    />
   );
 }

@@ -10,10 +10,7 @@ vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme }) 
 
 const alice = { principal: "alice", roles: ["admin", "reader"] };
 
-/**
- * Closed, so the trigger stays queryable: an open Radix menu is modal and
- * hides the rest of the page from the accessibility tree.
- */
+/** Closed: the trigger's name is what the page shows before anyone opens it. */
 function show(props: Parameters<typeof UserMenu>[0] = {}) {
   return render(
     <TooltipProvider>
@@ -113,5 +110,21 @@ describe("UserMenu in the rail", () => {
     const trigger = screen.getByRole("button", { name: "Signed in as alice" });
     expect(trigger).toBeInTheDocument();
     expect(container.textContent).not.toContain("admin, reader");
+  });
+});
+
+describe("UserMenu and the rest of the page", () => {
+  it("names its trigger with nothing but the label, so the name contains all of its text (WCAG 2.5.3)", () => {
+    show({ user: alice });
+    const trigger = screen.getByRole("button", { name: "Signed in as alice" });
+    expect(trigger.textContent).toBe("");
+    // The badge is still shown, beside the trigger.
+    expect(trigger.parentElement).toHaveTextContent("aliceadmin, reader");
+  });
+
+  it("leaves the page in the accessibility tree while open, since the menu is not modal", () => {
+    const { container } = showOpen({ user: alice });
+    expect(container.closest("[aria-hidden=true]")).toBeNull();
+    expect(container.querySelector("[aria-hidden=true] button")).toBeNull();
   });
 });

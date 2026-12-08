@@ -85,18 +85,18 @@
 
 ## 4. Command palette and keyboard shortcuts
 
-- [ ] 4.1 Add `src/lib/shortcuts.ts` (the map, including `G H`) and the `useShortcuts` hook:
+- [x] 4.1 Add `src/lib/shortcuts.ts` (the map, including `G H`) and the `useShortcuts` hook:
   - sequences with a 1 s window;
   - ignored in fields and during IME composition;
   - `⌘K`/`Ctrl+K` and `Esc` always active;
   - a single-key off switch stored in `localStorage`, with reads wrapped in try/catch.
 
   Verify with vitest for sequences, field suppression, IME and the off switch
-- [ ] 4.2 Add the `data-platform` inline script to `layout.tsx`, and `Kbd`, which renders both modifier labels in equal-width boxes and shows one through CSS. Add `Kbd` stories for both platforms. Verify with a vitest that the server render is identical whatever the platform
-- [ ] 4.3 Add `src/lib/commands.ts`, the registry of every command in design D5, filtered by auth mode. Add a vitest asserting that every nav item, Help, and every action in the spec's "Every primary action" requirement has a command, and that `none` mode has no Sign out
-- [ ] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), imported statically and mounted by `AppShell` with its contents unmounted until opened (design D5). Its items navigate with `router.push()`, not `Link`, so nothing is prefetched. After a command, `onCloseAutoFocus` calls `preventDefault()`; `Esc` and outside clicks restore focus. It has groups, hand-off commands from the typed text and `Kbd` hints. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
-- [ ] 4.5 Add `ShortcutsDialog` and mount it and the shortcut handler in `AppShell`. `ShortcutsDialog` is generated from the map and has the single-key toggle; add its stories. The single-key setting is read only after mount (design D6). Verify with vitest that it lists every map entry, and that the off setting survives a simulated reload without a server-rendered difference
-- [ ] 4.6 Hand-off targets:
+- [x] 4.2 Add the `data-platform` inline script to `layout.tsx`, and `Kbd`, which renders both modifier labels in equal-width boxes and shows one through CSS. Add `Kbd` stories for both platforms. Verify with a vitest that the server render is identical whatever the platform
+- [x] 4.3 Add `src/lib/commands.ts`, the registry of every command in design D5, filtered by auth mode. Add a vitest asserting that every nav item, Help, and every action in the spec's "Every primary action" requirement has a command, and that `none` mode has no Sign out
+- [x] 4.4 Add `CommandPalette` (`cmdk` in the Radix Dialog), imported statically and mounted by `AppShell` with its contents unmounted until opened (design D5). Its items navigate with `router.push()`, not `Link`, so nothing is prefetched. After a command, `onCloseAutoFocus` calls `preventDefault()`; `Esc` and outside clicks restore focus. It has groups, hand-off commands from the typed text and `Kbd` hints. Sign out submits `#signout-form`. Write stories (empty query, typed query, `none` mode, `oidc` mode). Verify that `build-storybook` builds and the a11y panel shows no violations
+- [x] 4.5 Add `ShortcutsDialog` and mount it and the shortcut handler in `AppShell`. `ShortcutsDialog` is generated from the map and has the single-key toggle; add its stories. The single-key setting is read only after mount (design D6). Verify with vitest that it lists every map entry, and that the off setting survives a simulated reload without a server-rendered difference
+- [x] 4.6 Hand-off targets:
   - `vectors/page.tsx` reads `q` and, when present, runs the first search on the server through `vectorSearch` inside `pageRead()`. It turns a 403 into `initialDenied`, leaves a 401 to `pageRead()`, and renders `<VectorExplorer key={q ?? ""} initialQuery initialResult initialError initialDenied />`, with no client effect (design D5). A vitest checks one `vectorSearch` call and results in the server output;
   - `RunNowPanel`: `id="run-now"` on its section and `id="run-now-repo-url"` on its input. It focuses the input in a mount effect when `location.hash` is `#run-now`, and the palette command focuses it directly when already on `/ingestion`;
   - `data-page-search` goes on the vector query input, the map's `ConceptSearch` input and the Concepts tab's search.
@@ -106,6 +106,8 @@
   - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request of any kind (document, script, fetch or prefetch) when it opens and filters; focus isn't returned to the opener after a command; "Start a git ingestion run" focuses the field from another page and from `/ingestion`; two vector hand-offs in a row from `/vectors` each show their own results; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
   - **shortcuts:** each `G` sequence, including `G H`; `/` on `/vectors` and on `/graph` (map tab); `?`; `[`, with a collapsed reload and no hydration warning;
   - **safety:** typing `ge` in a field doesn't navigate; the off switch survives a reload.
+
+  Written; its `make e2e` run is left for phase 8 (8.2), with 3.5's, because the shared stack is in use for the owner's hands-on checks. Every check except Sign out from the palette, which needs `oidc` mode and the identity provider, was run by hand against the production build on a private port with a stub pipeline.
 
 ## 5. Page frame and help page
 

@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PermissionDenied } from "@/components/PermissionDenied";
+import { RUN_NOW_INPUT_ID, RUN_NOW_SECTION_ID } from "@/lib/nav";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
 export function RunNowPanel() {
@@ -15,6 +16,14 @@ export function RunNowPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  // The palette's "Start a git ingestion run" lands here from another page
+  // with the hash. An App Router transition does not reliably focus a hash
+  // target, so the form does it when it mounts (design D5).
+  useEffect(() => {
+    if (window.location.hash === `#${RUN_NOW_SECTION_ID}`) input.current?.focus();
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,10 +63,12 @@ export function RunNowPanel() {
   };
 
   return (
-    <Card>
+    <Card id={RUN_NOW_SECTION_ID} className="scroll-mt-16">
       <CardContent className="p-3">
         <form onSubmit={submit} className="flex items-center gap-2">
           <Input
+            ref={input}
+            id={RUN_NOW_INPUT_ID}
             type="text"
             name="repo_url"
             aria-label="Repository URL"

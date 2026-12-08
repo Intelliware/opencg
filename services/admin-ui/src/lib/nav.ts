@@ -1,4 +1,5 @@
 import {
+  CircleHelp,
   Database,
   GitBranch,
   LayoutDashboard,
@@ -49,8 +50,24 @@ export const NAV_GROUPS: NavGroup[] = [
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
-/** The shortcut hint shown beside a page, as a tooltip or a palette hint. */
-export const goHint = (item: NavItem): string => `G ${item.goKey.toUpperCase()}`;
+/**
+ * Help is reachable by `G H` and from the palette, but it is not a sidebar
+ * link: the sidebar holds exactly the six pages.
+ */
+export const HELP_ITEM: NavItem = { href: "/help", label: "Help and status", icon: CircleHelp, goKey: "h" };
+
+/** Everywhere a `G` chord can go. */
+export const GO_TARGETS: NavItem[] = [...NAV_ITEMS, HELP_ITEM];
+
+/**
+ * The Run-now form on `/ingestion`: the palette's "Start a git ingestion run"
+ * lands on the section and focuses the field.
+ */
+export const RUN_NOW_SECTION_ID = "run-now";
+export const RUN_NOW_INPUT_ID = "run-now-repo-url";
+
+/** The chord that goes to a page, in `Kbd`'s notation. */
+export const goKeys = (item: NavItem): string => `g ${item.goKey}`;
 
 export function isActivePath(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";

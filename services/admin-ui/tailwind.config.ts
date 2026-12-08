@@ -1,5 +1,6 @@
 import type { Config } from "tailwindcss";
 import defaultTheme from "tailwindcss/defaultTheme";
+import plugin from "tailwindcss/plugin";
 import tailwindcssAnimate from "tailwindcss-animate";
 import headlessuiTailwind from "@headlessui/tailwindcss";
 
@@ -246,7 +247,13 @@ const config: Config = {
       variants: ["hover", "data-[selected]"],
     },
   ],
-  plugins: [tailwindcssAnimate, headlessuiTailwind],
+  plugins: [
+    tailwindcssAnimate,
+    headlessuiTailwind,
+    // `mac:` styles apply once layout.tsx's inline script has marked <html>
+    // with the client's platform, before hydration (design D6).
+    plugin(({ addVariant }) => addVariant("mac", 'html[data-platform="mac"] &')),
+  ],
 };
 
 export default config;

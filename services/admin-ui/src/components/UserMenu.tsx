@@ -33,8 +33,11 @@ export interface UserMenuProps {
 
 /** The sidebar footer: who you are, and everything that isn't a page. */
 export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaultOpen }: UserMenuProps) {
-  // The whole trigger is named for the mode, because a label on the badge
-  // inside it would name nothing and never reach the button (design D4).
+  // The trigger is named for the mode. It is an empty button laid over the
+  // badge rather than wrapped around it: a name has to contain the visible
+  // text inside its control (WCAG 2.5.3), and "Signed in as alice" cannot
+  // contain the avatar letter or the roles. Beside the button, they are what
+  // the button sits on rather than part of its label.
   const label = user ? `Signed in as ${user.principal}` : LOCAL_MODE_LABEL;
 
   const trigger = (
@@ -42,27 +45,31 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, defaul
       <button
         type="button"
         aria-label={label}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-      >
+        className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      />
+    </DropdownMenuTrigger>
+  );
+
+  return (
+    // Not modal: a modal menu hides the rest of the page with aria-hidden while
+    // its trigger stays focusable (axe aria-hidden-focus). Esc, Tab and an
+    // outside click still close it, as a menu should.
+    <DropdownMenu modal={false} defaultOpen={defaultOpen}>
+      <div className="relative flex min-w-0 items-center rounded-md px-2 py-1.5 transition-colors has-[button:hover]:bg-accent has-[button[data-state=open]]:bg-accent">
         {user ? (
           <UserBadge principal={user.principal} roles={user.roles} compact={compact} />
         ) : (
           <LocalBadge compact={compact} />
         )}
-      </button>
-    </DropdownMenuTrigger>
-  );
-
-  return (
-    <DropdownMenu defaultOpen={defaultOpen}>
-      {compact ? (
-        <Tooltip>
-          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-          <TooltipContent side="right">{user ? `${user.principal} · ${rolesText(user.roles)}` : label}</TooltipContent>
-        </Tooltip>
-      ) : (
-        trigger
-      )}
+        {compact ? (
+          <Tooltip>
+            <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+            <TooltipContent side="right">{user ? `${user.principal} · ${rolesText(user.roles)}` : label}</TooltipContent>
+          </Tooltip>
+        ) : (
+          trigger
+        )}
+      </div>
       <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
         <DropdownMenuLabel className="font-normal">
           {user ? (

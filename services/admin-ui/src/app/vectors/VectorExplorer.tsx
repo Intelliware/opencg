@@ -12,6 +12,7 @@ import type { VectorSearchResult } from "@/lib/api";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { summarizeCost } from "@/lib/cost";
 import { checkProxyAuth } from "@/lib/proxy-client";
+import { VECTOR_SEARCH_FAILED, VECTOR_TOP_K } from "@/lib/search";
 
 type SearchOutcome =
   | { kind: "ok"; result: VectorSearchResult }
@@ -49,13 +50,27 @@ function vectorCost(r: VectorSearchResult) {
   return summarizeCost(r.cost_usd, vectorUsage(r));
 }
 
-export function VectorExplorer() {
-  const [query, setQuery] = useState("");
-  const [topK, setTopK] = useState(20);
+export interface VectorExplorerProps {
+  /** A search the server already ran, from the palette's `?q=` hand-off. */
+  initialQuery?: string;
+  initialResult?: VectorSearchResult;
+  initialError?: string;
+  /** The action a 403 named, for the inline permission notice. */
+  initialDenied?: string;
+}
+
+export function VectorExplorer({
+  initialQuery = "",
+  initialResult,
+  initialError,
+  initialDenied,
+}: VectorExplorerProps = {}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [topK, setTopK] = useState(VECTOR_TOP_K);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [denied, setDenied] = useState<string | null>(null);
-  const [response, setResponse] = useState<VectorSearchResult | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [denied, setDenied] = useState<string | null>(initialDenied ?? null);
+  const [response, setResponse] = useState<VectorSearchResult | null>(initialResult ?? null);
 
   const executeSearch = async (searchQuery: string) => {
     if (!searchQuery.trim()) return;
@@ -71,7 +86,7 @@ export function VectorExplorer() {
       return;
     }
     if (outcome.kind === "failed") {
-      setError("Search failed — see pipeline logs.");
+      setError(VECTOR_SEARCH_FAILED);
       setResponse(null);
       return;
     }
@@ -94,6 +109,8 @@ export function VectorExplorer() {
       <form onSubmit={submit} className="mb-3 flex items-center gap-2">
         <Input
           name="query"
+          aria-label="Search the catalogue"
+          data-page-search
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search the catalogue…"

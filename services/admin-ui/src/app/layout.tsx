@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
 import { authMode } from "@/lib/auth/config";
 import { currentSession } from "@/lib/auth/request";
+import { PLATFORM_SCRIPT } from "@/lib/platform";
 import { SIDEBAR_COOKIE, isCollapsedCookie } from "@/lib/shell";
 
 // Self-hosted so the image builds with no network. Fontsource splits Latin and
@@ -40,6 +41,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const collapsed = isCollapsedCookie((await cookies()).get(SIDEBAR_COOKIE)?.value);
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        {/* Sets data-platform on <html> before hydration, so a shortcut hint
+            shows ⌘ or Ctrl without React rendering different text. */}
+        <script dangerouslySetInnerHTML={{ __html: PLATFORM_SCRIPT }} />
+      </head>
       <body>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AppShell user={user} open={open} initialCollapsed={collapsed}>

@@ -232,6 +232,8 @@ AFTER (360 px)
     - `auth.spec.ts:39,84,103` and `global-setup.ts:44` keep their `getByLabel` calls, which now resolve to the trigger;
     - `Sidebar.test.tsx` opens the menu and asserts the item and the form's `action`;
     - `UserBadge.test.tsx` asserts the visible text, not a label.
+  - **The trigger sits over the badge, not around it** (changed in task 4.4, when axe ran on the built stories). A name must contain the visible text inside its control (WCAG 2.5.3, axe `label-content-name-mismatch`), and axe counts text marked `aria-hidden` as visible. So "Signed in as alice" could not wrap an avatar letter and a roles line. The trigger is an empty button stretched over the row, with the badge beside it in the DOM. The name stays exactly as specified, the whole row still opens the menu, and the badge reads as text the button sits on.
+  - **The menu is not modal.** A modal Radix menu hides the rest of the page with `aria-hidden` while its trigger stays focusable (axe `aria-hidden-focus`), on a surface D10's gate may not exempt. Esc, Tab and an outside click still close it, as the menu pattern expects.
 - **Below 768 px:** a 48 px top bar (menu button, mark, palette button) and the sidebar as a Radix sheet drawer, as today.
 - **Content:** a 1280 px maximum width with 24 px gutters (16 px below 768 px). Wide tables scroll inside their own container, never the page.
 - **Skip link:** "Skip to content" is the first focusable element and moves focus to `<main id="main" tabIndex={-1}>`. It handles its own click rather than leaving the jump to the browser, which moves focus to a `tabindex="-1"` fragment target in Chrome but not everywhere, and which would leave `#main` in the history.
@@ -239,7 +241,7 @@ AFTER (360 px)
 Three things settled while the shell was built:
 
 - **`src/lib/nav.ts` is the one list of pages.** The six items, their icons, their groups and the second key of their `G` chord live there, and the sidebar reads it. D6's shortcut map and D5's command registry read the same file, so a seventh page cannot reach one of the three and miss the others.
-- **The `⌘K` hint in the sidebar is a literal until D6's `Kbd` exists.** It is the same text on the server and the client, so it cannot mismatch on hydration; it is simply wrong for a Windows or Linux user until task 4.2 replaces it.
+- **The `⌘K` hint in the sidebar was a literal until D6's `Kbd` existed.** Task 4.2 replaced it. `Kbd`'s box is as wide as "Ctrl K" on every platform, so the control's padding and gaps were tightened to keep "Search or jump to…" whole at 224 px.
 - **The user menu's and the banner's links to `/help` are not prefetched.** Each is one choice among several that a reader rarely takes, so the request would usually be wasted. It also keeps the e2e suite's "no failed requests" check honest between this slice and D9a, which is what creates the page.
 
 ### D5. The command palette: a static registry, no network
@@ -309,7 +311,7 @@ The open palette:
 │ ACTIONS                                             │
 │   Start a git ingestion run                         │
 ├─────────────────────────────────────────────────────┤
-│ ↑↓ to move · ↵ to run · ? for all shortcuts         │
+│ ↑↓ to move · ↵ to run · esc to close               │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -334,6 +336,14 @@ The open palette:
   - A small inline script in `layout.tsx`, the same technique `next-themes` uses, sets `data-platform="mac"` or `"other"` on `<html>` before hydration (`<html>` already has `suppressHydrationWarning`).
   - `Kbd` renders both labels, in equal-width boxes, and CSS shows the matching one, so nothing shifts.
   - React never sees platform-dependent text.
+
+Settled while the palette and shortcuts were built:
+
+- **The palette orders results itself.** cmdk's filter is off; its scorer ranks the registry. Matching commands come first, best match first, and the hand-offs follow. So `ent` makes "Go to Entities" the active result, as the spec's scenario needs, while text that matches nothing leaves "Search vectors for …" at the top, as D5's sketch shows. The footer reads "esc to close", not "? for all shortcuts": in the palette's field, `?` is typed.
+- **The palette and the shortcuts dialog return focus themselves.** A Radix dialog only returns focus to its own `Dialog.Trigger`, and these open from shortcuts, the sidebar, menus and each other. Without this, Esc left focus on the page body. Each remembers what had focus when it opened. A menu item is gone by the time the dialog closes, so its menu's trigger stands in; the page's `main` is the fallback.
+- **The shortcuts dialog opens with focus on itself.** Its first control is the single-key switch, and a Space pressed straight after `?` would have turned shortcuts off.
+- **Tooltips are not animated.** Radix keeps a closing tooltip mounted until its running animation ends, and while mounted it takes Esc. A dialog opened by `?` or ⌘K within about 120 ms of focus landing on a control with a tooltip then needed Esc twice. The e2e suite moves that fast; so can a keyboard user.
+- **The platform script stays inline,** as D6 planned. `next/script`'s `beforeInteractive` would run it only once Next's runtime loads, after first paint, so a Mac would see "Ctrl K" flip to "⌘K". When a server error makes React re-render the whole document in the browser, an inline script does not run again and React warns about it in development. `next-themes`' own script already does the same. D7's `error.tsx` should keep errors inside the root layout, so the document is not re-rendered; task 5.3 is where to confirm it.
 
 ### D7. One page frame: header, loading, error and not-found
 

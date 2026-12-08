@@ -1,17 +1,35 @@
 "use client";
 
 import { Menu, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useState } from "react";
 
 import { BrandMark } from "@/components/BrandMark";
+import { CommandPalette } from "@/components/CommandPalette";
 import { ModeBanner } from "@/components/ModeBanner";
+import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
+import { MAIN_ID, SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
+import { type ShortcutAction, useShortcuts } from "@/lib/shortcuts";
 
-export const MAIN_ID = "main";
+const DESKTOP = "(min-width: 768px)";
+
+/**
+ * `/` focuses the page's own search field, marked `data-page-search`. Where a
+ * page has none, the key is left to the browser.
+ */
+function focusPageSearch(): boolean {
+  const field = [...document.querySelectorAll<HTMLElement>("[data-page-search]")].find(
+    (element) => element.getClientRects().length > 0,
+  );
+  if (!field) return false;
+  field.focus();
+  if (field instanceof HTMLInputElement) field.select();
+  return true;
+}
 
 export interface AppShellProps {
   children: ReactNode;
@@ -28,12 +46,15 @@ export interface AppShellProps {
  * sidebar's width and the content's offset move together, and the root layout
  * is a server component that cannot react to a click (design D4).
  *
- * Phase 4 mounts the command palette, the shortcuts dialog and the keyboard
- * handler here. Until then the controls that open them are inert.
+ * It also owns the keyboard: the one shortcut listener, the command palette
+ * and the shortcuts dialog live here, so every route has them.
  */
 export function AppShell({ children, user = null, open = false, initialCollapsed = false }: AppShellProps) {
+  const router = useRouter();
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((was) => {
@@ -41,6 +62,39 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
       return !was;
     });
   }, []);
+
+  const openPalette = useCallback(() => {
+    setDrawerOpen(false);
+    setShortcutsOpen(false);
+    setPaletteOpen(true);
+  }, []);
+
+  const openShortcuts = useCallback(() => {
+    setDrawerOpen(false);
+    setShortcutsOpen(true);
+  }, []);
+
+  useShortcuts((action: ShortcutAction) => {
+    switch (action.kind) {
+      case "palette":
+        if (paletteOpen) setPaletteOpen(false);
+        else openPalette();
+        return;
+      case "go":
+        router.push(action.href);
+        return;
+      case "page-search":
+        return focusPageSearch();
+      case "sidebar":
+        // There is no rail below 768 px: the sidebar is the drawer there.
+        if (!window.matchMedia(DESKTOP).matches) return false;
+        toggleCollapsed();
+        return;
+      case "shortcuts":
+        openShortcuts();
+        return;
+    }
+  });
 
   // Done here rather than left to the browser: a fragment link moves focus in
   // Chrome but not everywhere, and preventing the default keeps #main out of
@@ -62,7 +116,13 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
         Skip to content
       </a>
 
-      <Sidebar user={user} collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
+      <Sidebar
+        user={user}
+        collapsed={collapsed}
+        onToggleCollapse={toggleCollapsed}
+        onOpenPalette={openPalette}
+        onOpenShortcuts={openShortcuts}
+      />
 
       <div className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-card px-2 md:hidden">
         <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
@@ -76,12 +136,18 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
                 collapse cookie says: there is no rail below 768 px. */}
             <SheetTitle className="sr-only">Navigation</SheetTitle>
             <SheetDescription className="sr-only">The admin UI&rsquo;s six pages, and your account.</SheetDescription>
-            <Sidebar variant="drawer" user={user} onNavigate={() => setDrawerOpen(false)} />
+            <Sidebar
+              variant="drawer"
+              user={user}
+              onNavigate={() => setDrawerOpen(false)}
+              onOpenPalette={openPalette}
+              onOpenShortcuts={openShortcuts}
+            />
           </SheetContent>
         </Sheet>
         <BrandMark size={24} />
         <span className="flex-1 truncate text-sm font-semibold tracking-tight">openCG</span>
-        <Button variant="ghost" size="icon" aria-label="Search or jump to…">
+        <Button variant="ghost" size="icon" aria-label="Search or jump to…" onClick={openPalette}>
           <Search className="h-5 w-5" />
         </Button>
       </div>
@@ -96,7 +162,16 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
         {children}
       </main>
 
-      {/* One form for the user menu and, from phase 4, the palette: the
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        signedIn={Boolean(user)}
+        onToggleSidebar={toggleCollapsed}
+        onOpenShortcuts={openShortcuts}
+      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+
+      {/* One form for the user menu and the palette: the
           sign-out route answers with a cross-origin redirect to the IdP that
           only a real form post can follow (design D4). */}
       {user ? <form id={SIGNOUT_FORM_ID} method="post" action="/api/auth/signout" className="hidden" /> : null}

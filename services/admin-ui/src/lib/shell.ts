@@ -6,6 +6,9 @@
  */
 export const SIDEBAR_COOKIE = "opencg_sidebar";
 
+/** The content element: the skip link's target, and where focus lands after a palette navigation. */
+export const MAIN_ID = "main";
+
 export interface ShellUser {
   /** The signed-in principal (preferred_username, or sub). */
   principal: string;
