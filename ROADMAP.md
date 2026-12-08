@@ -334,6 +334,43 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** import Apache Ossie semantic-model YAML as confirmed concepts and relationships, with their source recorded. Re-importing is idempotent. Export can follow later.
 
+### add-domain-ontology
+
+- **Status:** proposed
+- **Size:** M
+- **Capabilities:** knowledge-graph, ingestion
+- **Depends on:** add-graph-entitlement
+- **Source:** owner review of the graph screens (2026-12-08); open-source ontology landscape review (2026-12-08)
+- **Owner:** emphilip
+
+**Problem:** the graph is a flat list of extracted names joined by generic relations. Concepts have no kind (system, product, control, policy and so on), so nobody can browse a domain's vocabulary. They can't be tied to the code, documents or services that implement or describe them. Apart from edge evidence, nobody can trace where a concept came from.
+
+**Scope:** concept kinds induced automatically from each newly ingested source, as candidates an owner confirms; kind-aware extraction that annotates by default and can be made strict; lineage records (shaped after W3C PROV-O) for every concept, kind, edge and link, back to the source document and revision; typed links from concepts to catalogue entities, code symbols and external services; the API, route actions and tests. No Turtle, admin UI or seed ontology: those are the three items below.
+
+### add-ontology-turtle-io
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** knowledge-graph
+- **Depends on:** add-domain-ontology
+- **Source:** owner request (2026-12-08); open-source ontology landscape review (2026-12-08)
+
+**Problem:** an organisation that already has an ontology, or wants to curate one in standard tools such as Protégé, can't load it into openCG or get openCG's ontology back out.
+
+**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy, OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. `add-ossie-import` should reuse the same mapping.
+
+### add-ontology-admin-ui
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** add-domain-ontology
+- **Source:** owner review of the graph screens (2026-12-08)
+
+**Problem:** the graph pages show a force-directed map and a flat concept list, so the domain's vocabulary, its kinds and its lineage are invisible to the people who curate it.
+
+**Scope:** a list-first concept browser grouped by kind; a concept page with definition, aliases, kind, broader and narrower concepts, links and its lineage trail; kind review (confirm, rename, merge); link editing; and, once `add-ontology-turtle-io` lands, Turtle upload with the dry-run preview. Storybook and e2e coverage.
+
 ### add-confluence-connector
 
 - **Status:** ready
@@ -455,6 +492,18 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 **Problem:** the graph has no higher-level structure for browsing or summarising.
 
 **Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map.
+
+### add-fibo-seed
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** knowledge-graph
+- **Depends on:** add-ontology-turtle-io
+- **Source:** open-source ontology landscape review (2026-12-08)
+
+**Problem:** a bank starting with openCG has to wait for kinds to be induced from its own documents, when an open financial ontology already covers much of its vocabulary.
+
+**Scope:** an optional seed of selected FIBO (Financial Industry Business Ontology, MIT licence) modules loaded through Turtle import, mapped onto induced kinds, and measured on the Juniper Bay corpus against induction alone.
 
 ### add-vector-projection
 
