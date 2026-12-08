@@ -125,6 +125,14 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
             v.problems.append(f"run folder is missing its copy of {name}")
         elif sha256_file(path) != want:
             v.problems.append(f"{name} in the run folder doesn't match the manifest")
+    # the leak matcher is code: a re-score always runs this checkout's, so a run whose copy
+    # differs can't be reproduced by it (the copy itself is never executed)
+    copy, current = store.inputs / "leakterms.py", INPUT_FILES["leakterms.py"]
+    if copy.is_file() and current.is_file() and sha256_file(copy) != sha256_file(current):
+        v.problems.append(
+            "leakterms.py differs from this checkout's; the re-score used this checkout's "
+            "leak matcher, never the run folder's copy"
+        )
     pre = man.get("prereg")
     if man.get("run_type") == "scored":
         if not pre:
@@ -162,7 +170,7 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
                     "folder's records only"
                 )
     if publishable:
-        for name in ("leakterms.py", "personas.json"):
+        for name in ("personas.json",):
             current = INPUT_FILES[name]
             copy = store.inputs / name
             if copy.is_file() and current.is_file() and sha256_file(copy) != sha256_file(current):

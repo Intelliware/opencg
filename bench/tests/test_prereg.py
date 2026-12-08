@@ -177,8 +177,9 @@ def test_publishable_rescore_refuses_a_changed_leak_matcher(tmp_path: Path, monk
     man = store.manifest()
     man["inputs"]["leakterms.py"] = sha256_file(store.inputs / "leakterms.py")
     store.manifest_path.write_text(json.dumps(man))
-    v = verify_run(store, cwd=work, publishable=True)
-    assert any("leakterms.py has changed" in p for p in v.problems)
+    for publishable in (True, False):  # either way: the re-score can't use the copy
+        v = verify_run(store, cwd=work, publishable=publishable)
+        assert any("leakterms.py differs from this checkout's" in p for p in v.problems)
 
 
 def test_a_missing_required_copy_is_a_problem(tmp_path: Path) -> None:

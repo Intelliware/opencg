@@ -1406,7 +1406,8 @@ def corpus_root(man: dict, corpus_dir: Path | None = None) -> Path:
 def _load_run(
     store: RunStore, corpus_dir: Path | None = None
 ) -> tuple[dict, list[Row], list[dict], dict | None, Dataset]:
-    """Score a run from its folder: its own copies of the leak matcher, personas and prices."""
+    """Score a run from its folder: its copies of the personas and prices (data), and this
+    checkout's leak matcher, never the folder's copy of it (verify_run compares hashes)."""
     from opencg_bench import dataset as dataset_mod
     from opencg_bench.identities import division_accounts
     from opencg_bench.leaks import load_leakterms
@@ -1414,8 +1415,7 @@ def _load_run(
 
     man = store.manifest()
     ds = dataset_mod.load(corpus_root(man, corpus_dir))
-    leakterms_copy = store.inputs / "leakterms.py"
-    lt = load_leakterms(leakterms_copy if leakterms_copy.is_file() else None)
+    lt = load_leakterms()
     personas_copy = store.inputs / "personas.json"
     accounts = division_accounts(personas_copy if personas_copy.is_file() else None)
     prices_copy = store.inputs / "prices.yaml"

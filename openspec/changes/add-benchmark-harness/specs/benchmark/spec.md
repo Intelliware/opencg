@@ -657,6 +657,11 @@ The report command SHALL verify a run from its run folder, never the working tre
 - **WHEN** `demo/scripts/leakterms.py` has changed since the run
 - **THEN** a publishable re-score refuses and names the file
 
+#### Scenario: A run folder's leak matcher is never executed
+
+- **WHEN** a run folder's `leakterms.py` holds code and the manifest records its hash
+- **THEN** the report runs this checkout's leak matcher, never the copy, and records that the copy differs as a verification problem
+
 #### Scenario: Squash-merged pull request
 
 - **WHEN** the run's own commit no longer exists

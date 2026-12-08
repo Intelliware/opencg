@@ -54,7 +54,7 @@ What openCG exposes today:
 `bench/` is its own uv project, `opencg-bench`, with its own `bench/uv.lock`, run with `uv run --project bench --frozen`. The root `pyproject.toml` lists it under `[tool.uv.workspace] exclude`, and `.dockerignore` excludes `bench/`, so no service Dockerfile, image or the root `uv.lock` changes.
 
 - **Dependencies:** `anthropic`, `mcp`, `httpx`, `httpx2` (the MCP client's HTTP library, used directly to put a fresh token on every MCP request), `psycopg[binary]` (read-only queries at run time), `pyyaml`; for development `pytest`, `pytest-asyncio`, `respx`.
-- **Shared code:** it imports `demo/scripts/leakterms.py` by path and reads `demo/personas.json`. Both are hashed and copied into every run folder (D11).
+- **Shared code:** it imports `demo/scripts/leakterms.py` by path and reads `demo/personas.json`. Both are hashed and copied into every run folder (D11); only this checkout's `leakterms.py` is ever imported, never a run folder's copy.
 - **CI:** the `static` job gains three steps: `uv sync --project bench --frozen`, `make test-bench`, and `make check-bench-workflows` (D14). `make test-bench` stays out of `make test`.
 
 *Why:* the benchmark measures openCG as a customer would run it, and none of its dependencies belong in a service image. *Alternative:* a workspace member, which means editing both service Dockerfiles (each copies every member's `pyproject.toml` for `uv sync --frozen`) and putting `anthropic` into the shared lockfile.
@@ -353,6 +353,7 @@ At the start of a scored run the harness:
 - each copy's hash equals the manifest's;
 - when git and the commit are available, the copied `hypotheses.yaml` equals `git show <hypotheses_commit>:bench/hypotheses.yaml`, the commit predates the run start, and, if the run's SHA still exists, the commit is its ancestor. After a squash-merge the scorecard says ancestry was checked at run time;
 - a publishable re-score refuses if the `leakterms.py` or `personas.json` it would use differ from the run folder's copies, or if the scorer version differs from the run's.
+- **The run folder's `leakterms.py` is never executed** (PR review, 2026-12-08). It is code, and a downloaded results archive is data: importing its copy would run whatever the archive holds, and the manifest that hashes it sits in the same archive. A re-score always runs this checkout's `demo/scripts/leakterms.py`; the copy is only hashed, and when it differs from this checkout's the scorecard records a verification problem, so the run is unpublishable under that re-score. The personas and prices copies are data (JSON and YAML, parsed safely).
 
 Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-scoring an older run.
 

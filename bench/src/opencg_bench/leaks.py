@@ -24,7 +24,6 @@ import importlib.util
 import json
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from opencg_bench.citations import fragment_doc
 from opencg_bench.dataset import CORPUS_PREFIX, Question
@@ -38,11 +37,14 @@ from opencg_bench.normalise import (
 )
 from opencg_bench.settings import DEMO
 
+LEAKTERMS = DEMO / "scripts" / "leakterms.py"
 
-def load_leakterms(path: Path | None = None):
-    """Import demo/scripts/leakterms.py by path (or a run folder's copy)."""
-    p = path or DEMO / "scripts" / "leakterms.py"
-    spec = importlib.util.spec_from_file_location("bench_leakterms", p)
+
+def load_leakterms():
+    """Import this checkout's demo/scripts/leakterms.py, the leak matcher. Never a run
+    folder's copy: a results archive is data, and importing its Python would run whatever
+    it holds. verify_run compares the copy's hash with this file instead."""
+    spec = importlib.util.spec_from_file_location("bench_leakterms", LEAKTERMS)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module

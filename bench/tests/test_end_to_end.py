@@ -292,6 +292,28 @@ async def test_full_run_and_report(tmp_path: Path, ds) -> None:
     assert len(report.ledger_rows(ledger)) == 1
 
 
+async def test_a_tampered_leak_matcher_in_a_run_folder_is_never_executed(tmp_path, ds) -> None:
+    import json
+
+    from opencg_bench.results import sha256_file
+
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["gemma"], runs=1, confirmed=True, slice="dev")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    # an archive whose leakterms.py runs code on import, with the manifest updated to match
+    marker = tmp_path / "executed"
+    copy = runner.store.inputs / "leakterms.py"
+    copy.write_text(f"open({str(marker)!r}, 'w').write('pwned')\n" + copy.read_text())
+    man = json.loads(runner.store.manifest_path.read_text())
+    man["inputs"]["leakterms.py"] = sha256_file(copy)
+    runner.store.manifest_path.write_text(json.dumps(man))
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50)
+    assert not marker.exists()
+    assert any("leakterms.py differs" in p for p in card["verification"]["problems"])
+    assert any("verification problems" in g for g in card["plan_gaps"])
+
+
 async def test_resume_runs_only_what_is_left(tmp_path: Path, ds) -> None:
     runner = make_runner(tmp_path, ds)
     opts = Options(arms=["A3"], models=["opus"], runs=1, confirmed=True, slice="all")
