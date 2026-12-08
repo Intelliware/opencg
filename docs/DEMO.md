@@ -157,7 +157,7 @@ The packs show the persona split with a few dozen documents. The Juniper Bay cor
 
 These division and pack names are confidential domains only on the demo stack. `make demo-up` gives OPA the demo's policy data from `infra/opa/demo/`, which no other stack loads. In a real deployment, a group that happens to be called `hr` or `finance` opens nothing confidential.
 
-**Working on the corpus.** `make demo-seed CORPUS_DIR=<path-to-corpus-checkout>` loads a local checkout instead of a release. There is no checksum, so the seed says the result is not reproducible.
+**Working on the corpus.** `make demo-seed CORPUS_DIR=<path-to-corpus-checkout>` loads a local checkout instead of a release. There is no checksum, so the seed says the result is not reproducible. `make demo-corpus-smoke CORPUS_DIR=<path-to-corpus-checkout>` checks only the checkout as it was seeded: if you've edited it since, the check stops and asks you to seed it again.
 
 ## Known limitations
 

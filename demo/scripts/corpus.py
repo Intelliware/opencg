@@ -4,9 +4,10 @@
 
 Commands:
   prepare                 resolve CORPUS / CORPUS_DIR, download and verify a pinned
-                          release (or copy a local checkout), check its divisions, and
-                          print shell assignments for seed.sh
+                          release (or copy a local checkout), check its divisions and
+                          catalogue, and print shell assignments for seed.sh
   counts PATH             expected documents per division and class, from the catalogue
+                          (fails if a catalogued document is missing)
   estimate PATH MODEL     rough chunk count, cost and time of text extraction
   smoke PATH PIPELINE_URL retrieve every corpus question as demo-reader (fail on any
                           confidential fragment or corpus leak term) and as the question's
@@ -26,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +42,8 @@ from leakterms import find_leaks, leak_terms
 DEMO = Path(__file__).resolve().parent.parent
 ROOT = DEMO.parent
 CACHE = DEMO / ".corpus"
+MARKER = ".verified-sha256"
+LOCAL_PARTS = ("corpus", "catalogue", "questions", "facts")
 DEMO_POLICY = "infra/opa/demo/opencg-demo.json"
 CLASSES = ("public", "internal", "confidential")
 TOP_K = 10
@@ -85,56 +89,103 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _verified(tree: Path, digest: str) -> bool:
+    marker = tree / MARKER
+    return marker.is_file() and marker.read_text().strip() == digest
+
+
+def _publish(tree: Path, dest: Path, digest: str) -> None:
+    """Move a verified tree (its marker already written) to `dest` in one rename.
+
+    A seed and a corpus check may prepare the same corpus at once, so `dest` only
+    ever appears complete, and a copy another run published first is kept.
+    """
+    if dest.exists() and not _verified(dest, digest):
+        aside = Path(tempfile.mkdtemp(prefix=f".{dest.name}.stale.", dir=dest.parent))
+        try:
+            dest.rename(aside / "old")
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(aside, ignore_errors=True)
+    try:
+        tree.rename(dest)
+    except OSError:
+        if not _verified(dest, digest):
+            raise
+
+
 def _fetch(name: str, version: str, pinned: dict) -> Path:
     """Download, verify and unpack a pinned release; return the unpacked root."""
     label = f"{name}-{version}"
     unpacked = CACHE / label
-    marker = unpacked / ".verified-sha256"
-    if marker.is_file() and marker.read_text().strip() == pinned["sha256"]:
+    if _verified(unpacked, pinned["sha256"]):
         say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
         return unpacked
     CACHE.mkdir(exist_ok=True)
-    archive = CACHE / f"{label}.tar.gz"
-    say(f"corpus {name}@{version}: downloading {pinned['url']}")
+    # Everything before the final rename happens in this attempt's own folder.
+    work = Path(tempfile.mkdtemp(prefix=f".{label}.", dir=CACHE))
     try:
-        with urllib.request.urlopen(pinned["url"], timeout=120) as resp, open(archive, "wb") as out:
-            shutil.copyfileobj(resp, out)
-    except (urllib.error.URLError, OSError) as exc:
-        archive.unlink(missing_ok=True)
-        die(f"download failed: {exc}")
-    actual = _sha256(archive)
-    if actual != pinned["sha256"]:
-        archive.unlink(missing_ok=True)
-        die(
-            f"checksum mismatch for {name}@{version}: expected {pinned['sha256']}, got {actual}. "
-            "The archive was deleted; nothing was ingested."
-        )
-    shutil.rmtree(unpacked, ignore_errors=True)
-    staging = CACHE / f".{label}.unpacking"
-    shutil.rmtree(staging, ignore_errors=True)
-    with tarfile.open(archive) as tar:
-        tar.extractall(staging, filter="data")
-    tops = [p for p in staging.iterdir() if p.is_dir()]
-    if len(tops) != 1:
-        die(f"{archive.name}: expected one top-level folder, found {len(tops)}")
-    tops[0].rename(unpacked)
-    shutil.rmtree(staging)
-    archive.unlink()
-    marker.write_text(pinned["sha256"] + "\n")
+        archive = work / f"{label}.tar.gz"
+        say(f"corpus {name}@{version}: downloading {pinned['url']}")
+        try:
+            with (
+                urllib.request.urlopen(pinned["url"], timeout=120) as resp,
+                open(archive, "wb") as out,
+            ):
+                shutil.copyfileobj(resp, out)
+        except (urllib.error.URLError, OSError) as exc:
+            die(f"download failed: {exc}")
+        actual = _sha256(archive)
+        if actual != pinned["sha256"]:
+            die(
+                f"checksum mismatch for {name}@{version}: expected {pinned['sha256']}, "
+                f"got {actual}. The archive was deleted; nothing was ingested."
+            )
+        staging = work / "unpacking"
+        with tarfile.open(archive) as tar:
+            tar.extractall(staging, filter="data")
+        tops = [p for p in staging.iterdir() if p.is_dir()]
+        if len(tops) != 1:
+            die(f"{archive.name}: expected one top-level folder, found {len(tops)}")
+        (tops[0] / MARKER).write_text(pinned["sha256"] + "\n")
+        _publish(tops[0], unpacked, pinned["sha256"])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     say(f"corpus {name}@{version}: checksum verified, unpacked to demo/.corpus/{label}")
     return unpacked
 
 
+def tree_digest(tree: Path) -> str:
+    """SHA-256 over every file's relative path and bytes, in path order (marker excluded)."""
+    h = hashlib.sha256()
+    for path in sorted(p for p in tree.rglob("*") if p.is_file() and p.name != MARKER):
+        h.update(path.relative_to(tree).as_posix().encode() + b"\0")
+        h.update(path.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def _copy_local(src: Path) -> Path:
-    """Copy a local checkout's corpus into demo/.corpus/local (the mounted folder)."""
+    """Copy a local checkout's corpus into demo/.corpus/local-<digest> (the mounted folder).
+
+    The folder is named by its content, so a checkout edited after seeding gets a new
+    folder, and the corpus check can tell it isn't the corpus the stack holds.
+    """
     if not (src / "corpus").is_dir() or not (src / "catalogue" / "documents.yaml").is_file():
         die(f"CORPUS_DIR={src} has no corpus/ or catalogue/documents.yaml")
-    dst = CACHE / "local"
-    shutil.rmtree(dst, ignore_errors=True)
-    dst.mkdir(parents=True)
-    for part in ("corpus", "catalogue", "questions", "facts"):
-        if (src / part).is_dir():
-            shutil.copytree(src / part, dst / part)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".local.", dir=CACHE))
+    try:
+        tree = work / "copy"
+        tree.mkdir()
+        for part in LOCAL_PARTS:
+            if (src / part).is_dir():
+                shutil.copytree(src / part, tree / part)
+        digest = tree_digest(tree)
+        (tree / MARKER).write_text(digest + "\n")
+        dst = CACHE / f"local-{digest[:16]}"
+        _publish(tree, dst, digest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     say(f"corpus from CORPUS_DIR={src}: NOT a pinned release, so results are not reproducible")
     return dst
 
@@ -177,6 +228,7 @@ def cmd_prepare() -> None:
     else:
         die("set CORPUS=<name>[@<version>] or CORPUS_DIR=<path>")
     _check_divisions(divisions, root)
+    _catalogue(root)
     for key, value in (
         ("CORPUS_LABEL", label),
         ("CORPUS_REL", root.relative_to(CACHE).as_posix()),
@@ -189,13 +241,27 @@ def cmd_prepare() -> None:
 # --- counts --------------------------------------------------------------------------
 
 
+def _catalogue(root: Path) -> list[dict]:
+    """The catalogue's documents; stops if it lists none, or one the corpus lacks."""
+    path = root / "catalogue" / "documents.yaml"
+    docs = yaml.safe_load(path.read_text()) or []
+    if not docs:
+        die(f"{path} lists no documents")
+    missing = [d["path"] for d in docs if not (root / d["path"]).is_file()]
+    if missing:
+        more = ", ..." if len(missing) > 5 else ""
+        die(
+            f"{len(missing)} document(s) in catalogue/documents.yaml are missing from the "
+            f"corpus: {', '.join(missing[:5])}{more}"
+        )
+    return docs
+
+
 def cmd_counts(root: Path) -> None:
-    catalogue = yaml.safe_load((root / "catalogue" / "documents.yaml").read_text())
     counts: Counter[tuple[str, str]] = Counter()
-    for doc in catalogue:
+    for doc in _catalogue(root):
         cls = doc["classification"].split(":", 1)[0]
-        if (root / doc["path"]).is_file():
-            counts[(doc["division"], cls)] += 1
+        counts[(doc["division"], cls)] += 1
     for (division, cls), n in sorted(counts.items()):
         print(f"{division}\t{cls}\t{n}")
 
@@ -329,6 +395,10 @@ def cmd_smoke(root: Path, url: str) -> int:
     terms = leak_terms(
         yaml.safe_load(p.read_text()) for p in sorted((root / "facts").glob("*.yaml"))
     )
+    if not terms:
+        die(
+            f"no confidential leak terms under {root / 'facts'}; the leak check would check nothing"
+        )
     clients = _persona_clients()
     reader = "opencg-demo-reader"
     tokens = Tokens()

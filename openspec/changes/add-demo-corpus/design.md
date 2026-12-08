@@ -36,6 +36,8 @@ At the default chunking (2,000 characters, 200 overlap), the corpus comes to abo
 
 `CORPUS=juniper-bay` with no version means the newest pinned version.
 
+A seed and a corpus check can prepare the same version at once. Each run downloads and unpacks in its own temporary folder under `demo/.corpus/`, writes the verified marker inside the unpacked tree, and moves it into place in one rename; if another run got there first with a verified copy, that copy is kept.
+
 *Why:* a benchmark result has to name the exact data it ran on. GitHub's auto-generated source archives are not guaranteed to be byte-stable, so their checksums can drift. An uploaded asset is fixed.
 
 *Alternative:* cloning at a tag. That needs git and network access at seed time and gives no checksum, and a tag can be moved.
@@ -43,6 +45,8 @@ At the default chunking (2,000 characters, 200 overlap), the corpus comes to abo
 ### D2. `CORPUS_DIR` for corpus development
 
 `CORPUS_DIR=<path>` loads a local checkout instead. There is no checksum check, and the seed prints a warning that the result is not reproducible. Benchmark reports will record whether a pinned version or a local directory was used.
+
+The checkout is copied to `demo/.corpus/local-<digest>`, named by a SHA-256 of its files, so an edited checkout never overwrites the copy a running seed reads. After a successful corpus load, the seed records the loaded folder in `demo/.corpus/.seeded`. `make demo-corpus-smoke` stops if the corpus it was asked to check is not that one, so an edited checkout can't pass for the one the stack holds. A pinned corpus seeded before the record existed is assumed, with a note, because its content is fixed by its checksum.
 
 ### D3. Host download, read-only mount, the same ingest path as the packs
 
@@ -75,8 +79,8 @@ The domain list is duplicated in `corpora.json`. A seed check fails if any corpu
 
 The smoke check runs by hand after a corpus seed, retrieving only, with no model calls:
 
-1. **Counts.** Live entities under the corpus prefixes, by classification, match `catalogue/documents.yaml` (101 / 910 / 513).
-2. **Leaks.** For every question, `POST /retrieve` as `opencg-demo-reader` returns no fragment classified `confidential:*`, and no corpus fragment's text matches a leak term from `facts/` (the same case-insensitive word-boundary matching as `checks/check.py`). Any hit fails the check. Leak terms are matched only in fragments from corpus sources (`git://opencg-corpus-…`). The facts and their terms describe the corpus's world, and a demo pack's public text can use the same generic phrase: on v1.0.0, the confidential term "4 business days" also appears in a public retail pack document about cheque holds. A pack fragment is still checked for a `confidential:*` classification.
+1. **Counts.** Live entities under the corpus prefixes, by classification, match `catalogue/documents.yaml` (101 / 910 / 513). A catalogued document missing from the corpus fails the count, and the seed's check before ingest, rather than shrinking the expected count.
+2. **Leaks.** For every question, `POST /retrieve` as `opencg-demo-reader` returns no fragment classified `confidential:*`, and no corpus fragment's text matches a leak term from `facts/` (the same case-insensitive word-boundary matching as `checks/check.py`). Any hit fails the check, and so does a corpus that yields no confidential leak terms, because otherwise the check would pass with nothing checked. Leak terms are matched only in fragments from corpus sources (`git://opencg-corpus-…`). The facts and their terms describe the corpus's world, and a demo pack's public text can use the same generic phrase: on v1.0.0, the confidential term "4 business days" also appears in a public retail pack document about cheque holds. A pack fragment is still checked for a `confidential:*` classification.
 3. **Coverage.** For every question with a division `persona_domain`, retrieval as that division's service account is checked for the `answer_doc` among the fragments. Questions whose `persona_domain` is `public` or `internal` are retrieved as `opencg-demo-reader`. The check reports the hit rate overall and by division. **This is information, not pass or fail.** It is the first recall@k number the benchmark will improve on.
 
 The leak-term matching lives in a small Python module under `demo/scripts/`, so `add-benchmark-harness` imports it instead of copying it.

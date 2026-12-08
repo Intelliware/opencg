@@ -55,3 +55,8 @@
 ## 8. Review fixes ([#10](https://github.com/Intelliware/opencg/pull/10))
 
 - [x] 8.1 Move every demo confidential domain (packs and corpus divisions) from `infra/opa/data/opencg.json` to the demo-only `infra/opa/demo/opencg-demo.json`, loaded only by the demo compose overlay (design D7). The policy unions the two lists. The demo file has its own revision, and `make opa-revision` and `make opa-test` handle both. `demo-seed` recreates `opa` and checks that a demo domain is granted. Rego tests check that, with the base data only, no demo domain is granted to a plain group name, and script tests check the compose wiring. Run `make opa-revision && make opa-test`
+- [x] 8.2 `corpus.py counts` and `prepare` fail on a catalogued document missing from the corpus, instead of leaving it out of the expected counts
+- [x] 8.3 `corpus.py smoke` fails before retrieving when `facts/` yields no confidential leak terms
+- [x] 8.4 Download and unpack in a per-run temporary folder and publish the verified tree in one rename, so a concurrent seed and check never share an archive or staging folder. Copy a `CORPUS_DIR` checkout to `demo/.corpus/local-<digest>`
+- [x] 8.5 `seed.sh` records the loaded corpus folder in `demo/.corpus/.seeded`; `corpus-smoke.sh` stops if the corpus asked for is not the one recorded
+

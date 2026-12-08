@@ -45,6 +45,8 @@ COMPOSE+=(--env-file "$ROOT/.env" --profile dev --profile idp)
 # into ingestion; both must exist.
 [ -f "$DEMO/.api-keys.json" ] || printf '[]\n' >"$DEMO/.api-keys.json"
 mkdir -p "$DEMO/.corpus"
+# The demo/.corpus folder of the corpus the last successful corpus seed loaded.
+CORPUS_SEEDED="$DEMO/.corpus/.seeded"
 
 # The bulk corpus helper (demo/scripts/corpus.py) needs PyYAML, so it runs with the
 # workspace's Python rather than the system python3.

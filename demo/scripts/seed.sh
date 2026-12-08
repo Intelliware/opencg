@@ -310,6 +310,8 @@ if [ -n "${CORPUS_LABEL:-}" ]; then
     say "corpus: knowledge-graph text extraction off (CORPUS_EXTRACT=1 turns it on)"
   fi
   read -r -a corpus_divisions <<<"$CORPUS_DIVISIONS"
+  # Until this load succeeds, the stack holds no recorded corpus (see corpus-smoke.sh).
+  rm -f "$CORPUS_SEEDED"
   started=$SECONDS
   for division in "${corpus_divisions[@]}"; do
     for class in "${CLASSES[@]}"; do
@@ -317,6 +319,7 @@ if [ -n "${CORPUS_LABEL:-}" ]; then
     done
   done
   check_corpus_counts
+  printf '%s\n' "$CORPUS_REL" >"$CORPUS_SEEDED.tmp" && mv "$CORPUS_SEEDED.tmp" "$CORPUS_SEEDED"
   say "corpus $CORPUS_LABEL loaded in $(((SECONDS - started) / 60))m$(((SECONDS - started) % 60))s"
   [ "$CORPUS_PINNED" = 1 ] || say "corpus came from CORPUS_DIR: not a pinned release"
 fi

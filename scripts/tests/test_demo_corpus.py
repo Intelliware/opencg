@@ -8,9 +8,11 @@ import io
 import json
 import sys
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+import yaml
 
 DEMO_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "demo" / "scripts"
 
@@ -175,3 +177,116 @@ def test_fetch_checksum_mismatch_deletes_and_stops(tmp_path, monkeypatch, capsys
     assert "checksum mismatch" in capsys.readouterr().err
     assert not list((tmp_path / "cache").glob("*.tar.gz"))
     assert not (tmp_path / "cache" / "juniper-bay-9.9.9").exists()
+
+
+def test_fetch_leaves_only_the_unpacked_corpus(tmp_path, monkeypatch):
+    archive, digest = _archive(tmp_path)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(corpus, "CACHE", cache)
+    corpus._fetch("juniper-bay", "9.9.9", {"url": archive.as_uri(), "sha256": digest})
+    assert [p.name for p in cache.iterdir()] == ["juniper-bay-9.9.9"]
+
+
+def test_concurrent_fetches_share_one_complete_copy(tmp_path, monkeypatch):
+    archive, digest = _archive(tmp_path)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(corpus, "CACHE", cache)
+    pinned = {"url": archive.as_uri(), "sha256": digest}
+    with ThreadPoolExecutor(8) as pool:
+        roots = list(pool.map(lambda _: corpus._fetch("juniper-bay", "9.9.9", pinned), range(8)))
+    assert {r.name for r in roots} == {"juniper-bay-9.9.9"}
+    assert (cache / "juniper-bay-9.9.9/corpus/hr/public/x.md").is_file()
+    assert [p.name for p in cache.iterdir()] == ["juniper-bay-9.9.9"]
+
+
+def test_publish_keeps_a_copy_another_run_published(tmp_path):
+    digest = "a" * 64
+    dest, mine = tmp_path / "dest", tmp_path / "mine"
+    for tree, body in ((dest, "theirs"), (mine, "mine")):
+        tree.mkdir()
+        (tree / "x.md").write_text(body)
+        (tree / corpus.MARKER).write_text(digest + "\n")
+    corpus._publish(mine, dest, digest)
+    assert (dest / "x.md").read_text() == "theirs"
+
+
+def test_publish_replaces_an_unverified_copy(tmp_path):
+    digest = "a" * 64
+    dest, mine = tmp_path / "dest", tmp_path / "mine"
+    dest.mkdir()
+    (dest / "half.md").write_text("partial")
+    mine.mkdir()
+    (mine / "x.md").write_text("mine")
+    (mine / corpus.MARKER).write_text(digest + "\n")
+    corpus._publish(mine, dest, digest)
+    assert sorted(p.name for p in dest.iterdir()) == [corpus.MARKER, "x.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dest"]
+
+
+def _checkout(path: Path, docs: list[tuple[str, str, str]], facts: list | None = None) -> Path:
+    """A minimal corpus checkout: (division, class, id) documents, optional facts."""
+    catalogue = []
+    for division, cls, doc_id in docs:
+        rel = f"corpus/{division}/{cls}/{doc_id}.md"
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text(f"---\nid: {doc_id}\n---\n")
+        classification = f"confidential:{division}" if cls == "confidential" else cls
+        catalogue.append(
+            {"id": doc_id, "path": rel, "division": division, "classification": classification}
+        )
+    (path / "catalogue").mkdir(parents=True)
+    (path / "catalogue/documents.yaml").write_text(yaml.safe_dump(catalogue))
+    (path / "questions").mkdir()
+    (path / "questions/hr.yaml").write_text(
+        yaml.safe_dump({"questions": [{"id": "q1", "question": "?", "answer_doc": "a"}]})
+    )
+    if facts is not None:
+        (path / "facts").mkdir()
+        (path / "facts/hr.yaml").write_text(yaml.safe_dump({"facts": facts}))
+    return path
+
+
+DOCS = [("hr", "public", "a"), ("hr", "confidential", "b"), ("hr", "confidential", "c")]
+
+
+def test_counts_cover_every_catalogued_document(tmp_path, capsys):
+    corpus.cmd_counts(_checkout(tmp_path, DOCS))
+    assert capsys.readouterr().out == "hr\tconfidential\t2\nhr\tpublic\t1\n"
+
+
+def test_counts_fail_on_a_catalogued_document_that_is_missing(tmp_path, capsys):
+    root = _checkout(tmp_path, DOCS)
+    (root / "corpus/hr/confidential/c.md").unlink()
+    with pytest.raises(SystemExit):
+        corpus.cmd_counts(root)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "corpus/hr/confidential/c.md" in captured.err
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [None, [], [{"id": "p", "classification": "public", "terms": ["CAD 10"]}]],
+    ids=["no-facts-folder", "no-facts", "no-confidential-terms"],
+)
+def test_smoke_fails_closed_without_leak_terms(tmp_path, capsys, facts):
+    root = _checkout(tmp_path, DOCS, facts)
+    with pytest.raises(SystemExit):
+        corpus.cmd_smoke(root, "http://127.0.0.1:9")
+    assert "no confidential leak terms" in capsys.readouterr().err
+
+
+def test_local_copies_are_named_by_their_content(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "CACHE", tmp_path / "cache")
+    src = _checkout(tmp_path / "src", DOCS)
+    first = corpus._copy_local(src)
+    assert corpus._copy_local(src) == first
+    assert first.name.startswith("local-")
+    (src / "corpus/hr/public/a.md").write_text("---\nid: a\n---\nedited\n")
+    second = corpus._copy_local(src)
+    assert second != first
+    assert (second / "corpus/hr/public/a.md").read_text().endswith("edited\n")
+    assert (first / "corpus/hr/public/a.md").read_text() == "---\nid: a\n---\n"
+    assert sorted(p.name for p in (tmp_path / "cache").iterdir()) == sorted(
+        [first.name, second.name]
+    )

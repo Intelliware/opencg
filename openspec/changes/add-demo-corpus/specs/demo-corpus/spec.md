@@ -2,7 +2,7 @@
 
 ### Requirement: Pinned corpus versions
 
-The demo SHALL load a bulk corpus only from a version listed in the committed corpus manifest, which records each version's download URL, SHA-256 and divisions. Before ingesting anything, the seed MUST verify the downloaded archive against the manifest's checksum. On a mismatch, it MUST stop and delete the archive.
+The demo SHALL load a bulk corpus only from a version listed in the committed corpus manifest, which records each version's download URL, SHA-256 and divisions. Before ingesting anything, the seed MUST verify the downloaded archive against the manifest's checksum. On a mismatch, it MUST stop and delete the archive. Preparing a corpus MUST be safe while another seed or check prepares the same one: each run downloads and unpacks in its own folder, and a verified copy appears in one rename.
 
 #### Scenario: Pinned version loads
 
@@ -19,10 +19,15 @@ The demo SHALL load a bulk corpus only from a version listed in the committed co
 - **WHEN** `CORPUS` names a corpus or version not in the manifest
 - **THEN** the seed exits non-zero and lists the versions it can load
 
+#### Scenario: Concurrent preparation
+
+- **WHEN** a seed and a corpus check prepare the same version at the same time, with no copy in the cache
+- **THEN** neither overwrites the other's download, and both use the same complete, verified copy
+
 #### Scenario: Local checkout for corpus development
 
 - **WHEN** `CORPUS_DIR` points at a local corpus checkout
-- **THEN** the seed loads it without a checksum check and prints that the result is not from a pinned release
+- **THEN** the seed copies it into a folder named by its content, loads it without a checksum check, and prints that the result is not from a pinned release
 
 ### Requirement: Classification per corpus folder
 
@@ -37,6 +42,11 @@ The seed SHALL ingest each `corpus/<division>/<class>/` folder as its own run, c
 
 - **WHEN** the seed finishes
 - **THEN** the live corpus entities by classification match the counts in the corpus's catalogue
+
+#### Scenario: A catalogued document is missing
+
+- **WHEN** the corpus catalogue lists a document whose file the corpus doesn't contain
+- **THEN** the seed exits non-zero before ingesting and names the document, and the count check fails the same way
 
 #### Scenario: Pack reset leaves the corpus alone
 
@@ -128,3 +138,17 @@ The demo personas SHALL include a domain role for every corpus division, and a d
 
 - **WHEN** the check finishes with no leaks
 - **THEN** it prints the answering-document hit rate overall and per division, and exits zero
+
+### Requirement: The corpus check fails closed
+
+`make demo-corpus-smoke` MUST fail before retrieving when the corpus yields no confidential leak terms, and when the corpus asked for is not the one the last successful corpus seed loaded. With no record of a seed, it MAY assume a pinned version, whose content its checksum fixes, and MUST say so; it MUST NOT assume a `CORPUS_DIR` checkout.
+
+#### Scenario: No leak terms to check
+
+- **WHEN** the corpus's `facts/` folder is missing, empty, or has no confidential fact with a term
+- **THEN** the check exits non-zero before retrieving, instead of passing with nothing checked
+
+#### Scenario: Corpus changed since it was seeded
+
+- **WHEN** the check runs with a `CORPUS_DIR` checkout edited since it was seeded, or a `CORPUS` other than the one seeded
+- **THEN** it exits non-zero and says to seed that corpus first
