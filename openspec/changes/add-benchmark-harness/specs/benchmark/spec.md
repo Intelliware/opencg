@@ -360,6 +360,11 @@ For answer scoring, percent, percentage points ("percentage points" or "pp" only
 - **WHEN** the expected value is 11 seconds and the answer says "11 s" or "11 seconds"
 - **THEN** the value matches, and "11 minutes" does not
 
+#### Scenario: Business and calendar days
+
+- **WHEN** the expected value is 10 business days and the answer says "10 trading days", "10 working days" or "10 days"
+- **THEN** the value matches, and "10 calendar days" does not
+
 #### Scenario: A plural is not seconds
 
 - **WHEN** the answer says "the 1990s", "the low 50s", "HTTP 500s", "five 9s" or "a second-line team"

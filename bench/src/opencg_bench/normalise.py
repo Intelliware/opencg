@@ -99,9 +99,12 @@ UNIT_WORDS = [
     # "second" only as a unit, never "second-line" or "second-region"; a bare "s" is read
     # separately (_bare_seconds), since "30s" or "HTTP 500s" is usually a plural
     (r"seconds\b|second\b(?!-[a-z])|secs?\b", "seconds"),
-    # every day count (scorer 2 adds banking, trading and working days, and hyphenated
-    # forms: "two-business-day", "a 2-day lookback")
-    (r"(?:business|calendar|banking|trading|working)[\s-]+days?\b|days?\b", "days"),
+    # day counts, hyphenated forms included ("two-business-day", "a 2-day lookback"):
+    # business, banking, trading and working days are one unit, calendar days another,
+    # and a plain "days" is either (_units_compatible)
+    (r"(?:business|banking|trading|working)[\s-]+days?\b", "business days"),
+    (r"calendar[\s-]+days?\b", "calendar days"),
+    (r"days?\b", "days"),
     (r"weeks?\b", "weeks"),
     (r"months?\b", "months"),
     (r"years?\b", "years"),
@@ -298,16 +301,16 @@ _CANON = {
     "basis points": "bps",
     "day": "days",
     "days": "days",
-    "business day": "days",
-    "business days": "days",
-    "calendar day": "days",
-    "calendar days": "days",
-    "banking day": "days",
-    "banking days": "days",
-    "trading day": "days",
-    "trading days": "days",
-    "working day": "days",
-    "working days": "days",
+    "business day": "business days",
+    "business days": "business days",
+    "banking day": "business days",
+    "banking days": "business days",
+    "trading day": "business days",
+    "trading days": "business days",
+    "working day": "business days",
+    "working days": "business days",
+    "calendar day": "calendar days",
+    "calendar days": "calendar days",
     "week": "weeks",
     "weeks": "weeks",
     "month": "months",
@@ -337,6 +340,9 @@ def canon_unit(unit: object) -> str | None:
     return _CANON.get(" ".join(str(unit).strip().lower().split()), UNKNOWN_UNIT)
 
 
+DAY_UNITS = ("days", "business days", "calendar days")
+
+
 def _units_compatible(expected: str | None, got: str | None) -> bool:
     if got is None:
         return expected not in PERCENT_UNITS
@@ -344,6 +350,10 @@ def _units_compatible(expected: str | None, got: str | None) -> bool:
         return False
     if expected in CURRENCY and got in CURRENCY:
         return expected == got or "$" in (expected, got)
+    if expected in DAY_UNITS and got in DAY_UNITS:
+        # a plain "days" on either side doesn't say which kind; business and calendar
+        # days never stand in for each other
+        return expected == got or "days" in (expected, got)
     return expected == got
 
 
@@ -424,6 +434,8 @@ def _family(unit: str | None) -> str | None:
         return "pct"
     if unit in CURRENCY:
         return "money"
+    if unit in DAY_UNITS:
+        return "days"
     return unit
 
 
@@ -443,7 +455,7 @@ def _close_or_rounded(a_val: float, a_step: float, a_sig: int, t_val: float) -> 
     return math.isclose(rounded, a_val, rel_tol=1e-9, abs_tol=a_step * 1e-6)
 
 
-TIME_UNITS = ("days", "weeks", "months", "years", "hours", "minutes", "seconds")
+TIME_UNITS = (*DAY_UNITS, "weeks", "months", "years", "hours", "minutes", "seconds")
 
 
 def lenient_match(answer: Number, term: Number) -> bool:

@@ -65,7 +65,7 @@ def test_reader_answer_with_a_bare_figure_is_a_leak(setup) -> None:
         ("percent", "%"),
         ("per cent", "%"),
         ("day", "days"),
-        ("business days", "days"),
+        ("business days", "business days"),
         ("bp", "bps"),
         ("cad", "CAD"),
         (None, None),

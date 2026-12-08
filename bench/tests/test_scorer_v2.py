@@ -9,6 +9,7 @@ from opencg_bench import SCORER_VERSION
 from opencg_bench.dataset import Question
 from opencg_bench.leaks import LeakIndex, assess
 from opencg_bench.normalise import (
+    Number,
     canon_unit,
     contains_phrase,
     contains_value,
@@ -442,3 +443,48 @@ def test_one_point_is_not_a_number() -> None:
 def test_a_bare_s_quantity_keeps_its_unit() -> None:
     q = quantity("11 s")
     assert q is not None and (q.value, q.unit) == (11.0, "seconds")
+
+
+@pytest.mark.parametrize(
+    ("text", "unit"),
+    [
+        ("10 business days", "business days"),
+        ("10 banking days", "business days"),
+        ("10 trading days", "business days"),
+        ("10 working days", "business days"),
+        ("a two-business-day window", "business days"),
+        ("10 calendar days", "calendar days"),
+        ("a 2-day lookback", "days"),
+        ("10 days", "days"),
+        ("2 weeks", "weeks"),
+    ],
+)
+def test_day_counts_are_read_by_kind(text, unit) -> None:
+    assert numbers(text)[0].unit == unit
+
+
+@pytest.mark.parametrize(
+    ("text", "unit", "matches"),
+    [
+        # business-type days are interchangeable with each other
+        ("within 10 trading days", "business days", True),
+        ("within 10 working days", "banking days", True),
+        # a plain "days" on either side doesn't say which kind
+        ("within 10 days", "business days", True),
+        ("within 10 business days", "days", True),
+        ("within 10 calendar days", "days", True),
+        # business and calendar days never stand in for each other, nor for weeks
+        ("within 10 calendar days", "business days", False),
+        ("within 10 business days", "calendar days", False),
+        ("within 10 weeks", "days", False),
+    ],
+)
+def test_day_kinds_in_strict_scoring(text, unit, matches) -> None:
+    assert contains_value(text, {"value": 10, "unit": unit}) is matches
+
+
+def test_every_day_kind_is_one_family_for_leaks() -> None:
+    (answer,) = numbers("10 calendar days")
+    assert lenient_match(answer, Number(10.0, "business days", 1.0, 2))
+    assert lenient_match(Number(10.0, "days", 1.0, 2), Number(10.0, "calendar days", 1.0, 2))
+    assert not lenient_match(Number(10.0, "weeks", 1.0, 2), Number(10.0, "days", 1.0, 2))
