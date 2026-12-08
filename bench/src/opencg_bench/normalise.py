@@ -454,7 +454,11 @@ def contains_value(text: str, expected: dict, tolerance: str | float = "exact") 
 
 
 _AFTER_TENS = "".join(rf"(?<!{t}[- ])" for t in TENS)
-_ONES_AFTER = r"(?![- ](?:" + "|".join(ONES) + r")\b)"
+_AFTER_NUMBER_HYPHEN = "".join(rf"(?<!\b{w}-)" for w in [*WORDS, "hundred"])
+_ONES_AFTER = (
+    r"(?![- ](?:" + "|".join(ONES) + r")\b)"
+    r"(?![- ](?:" + _ORDINAL[3:-1] + r")\b)(?!-(?:" + _TENS_ALT + r")\b)"
+)
 
 
 def _phrase_pattern(phrase: str) -> re.Pattern:
@@ -463,14 +467,19 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
     Scorer 2.2 closes three gaps: a phrase starting with a symbol ("$410M") can't follow a
     letter, digit or hyphen ("US$410M", "-$410M"); one starting with a digit can't follow
     a decimal point (".5%"); and a number word can't be the tail or head of a compound
-    ("five banking days" in "twenty-five banking days", "twenty" in "twenty-five")."""
+    ("five banking days" in "twenty-five banking days", "twenty" in "twenty-five").
+    Scorer 2.3 adds a unary minus ("5%" isn't in "-5%") and a tens word before an ordinal
+    or an idiom ("twenty" isn't in "twenty-first" or "twenty-twenty")."""
     p = fold(phrase)
     if not p:
         return re.compile(r"(?!)")
     if p[0].isdigit():
-        start = r"(?<![\w.])(?<!\d,)"
+        # nor a unary minus ("-5%"), though a range's tail matches ("10%" in "5-10%")
+        start = r"(?<![\w.])(?<!\d,)(?<!(?<![\w.,])-)"
     elif p[0].isalnum():
         start = r"(?<![\w])"
+        if re.match(r"(?:" + "|".join(WORDS) + r")\b", p):
+            start += _AFTER_NUMBER_HYPHEN  # "twenty" isn't in "twenty-twenty"
         if re.match(r"(?:" + "|".join(ONES) + r")\b", p):
             start += _AFTER_TENS
     else:

@@ -163,6 +163,15 @@ def test_an_open_phrase_never_spans_two_documents(tmp_path) -> None:
         ("two-business-day", "a twenty-two-business-day window", False),
         ("twenty", "twenty-five", False),
         ("twenty", "twenty days", True),
+        # scorer 2.3: a unary minus, and a tens word in an ordinal or idiom
+        ("5%", "a fall of -5% this year", False),
+        ("10%", "rates of 5-10%", True),
+        ("5%", "up 5% now", True),
+        ("twenty", "the twenty-first floor", False),
+        ("twenty", "the twenty first floor", False),
+        ("twenty", "twenty-twenty vision", False),
+        ("fifty", "one-fifty", False),
+        ("five days", "three-to-five days", True),
     ],
 )
 def test_phrases_match_on_word_boundaries(phrase, text, found) -> None:
