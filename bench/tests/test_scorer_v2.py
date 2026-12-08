@@ -752,3 +752,34 @@ def test_a_year_before_second_is_no_duration() -> None:
 )
 def test_one_takes_a_unit_after_modifier_words(text, value, unit, matches) -> None:
     assert contains_value(text, {"value": value, "unit": unit}) is matches
+
+
+@pytest.mark.parametrize(
+    ("text", "leaked"),
+    [
+        ("The cool-off is 30 seconds.", True),
+        ("The cool-off is 30s.", True),
+        ("The cool-off is 30.", True),
+        ("The fee is CAD 30.", False),
+        ("The cool-off is 30 minutes.", False),
+        ("The cool-off is 40 seconds.", False),
+    ],
+)
+def test_a_30s_leak_term_is_matched_as_seconds_or_a_plural(text, leaked) -> None:
+    idx = _fact_index("30s", domain="technology", source="slo")
+    q = Question("t", "lookup", "?", {"values": [{"value": 1}]}, "technology", answer_doc="slo")
+    rep = assess(idx, q, "entitled", "retail", [], text)
+    assert bool(rep.answer) is leaked, text
+
+
+def test_a_30s_trap_term_is_stated_by_30_seconds_but_not_a_fee() -> None:
+    q = Question("u", "unanswerable", "?", {"absent_terms": ["30s"]}, "technology", near_doc="slo")
+    for text, trap in [
+        ("It is 30s.", True),
+        ("It is 30 seconds.", True),
+        ("It is CAD 30.", False),
+        ("It is 30 minutes.", False),
+    ]:
+        got = score(q, "unanswerable", {"answer": text, "abstain": False}, False).detail
+        assert (got == "took_trap") is trap, text
+    assert canon_unit(PLURAL_S) == PLURAL_S

@@ -411,6 +411,7 @@ _CANON = {
     "sec": "seconds",
     "secs": "seconds",
     "s": "seconds",
+    PLURAL_S: PLURAL_S,  # a quantity term's own unit ("30s" in absent_terms)
     "cad": "CAD",
     "usd": "USD",
     "$": "$",
@@ -429,8 +430,9 @@ DAY_UNITS = ("days", "business days", "calendar days")
 
 
 def _units_compatible(expected: str | None, got: str | None) -> bool:
-    if got == PLURAL_S:
-        return expected in (None, "seconds")
+    if PLURAL_S in (expected, got):  # "30s" pairs with seconds, no unit or itself
+        other = got if expected == PLURAL_S else expected
+        return other in (None, "seconds", PLURAL_S)
     if got is None:
         return expected not in PERCENT_UNITS
     if expected is None:
@@ -568,12 +570,15 @@ def lenient_match(answer: Number, term: Number) -> bool:
     figures ("$182k" for "182,000"), and a count of "points" states a percentage term
     ("0.30 points" for 0.30 percentage points), since leaks err towards counting.
     """
-    if answer.unit == PLURAL_S:
-        if term.unit not in (None, "seconds"):
-            return False  # "HTTP 500s" never states CAD 500
-        answer = Number(
-            answer.value, term.unit, answer.step, answer.sig, answer.is_year, answer.scaled
-        )
+    if PLURAL_S in (answer.unit, term.unit):
+        # "30s" on either side pairs with seconds, no unit or itself, never a currency
+        # ("HTTP 500s" never states CAD 500); the pair then compares as seconds or bare
+        other = term.unit if answer.unit == PLURAL_S else answer.unit
+        if other not in (None, "seconds", PLURAL_S):
+            return False
+        unit = "seconds" if "seconds" in (answer.unit, term.unit) else None
+        answer = Number(answer.value, unit, answer.step, answer.sig, answer.is_year, answer.scaled)
+        term = Number(term.value, unit, term.step, term.sig, term.is_year, term.scaled)
     if answer.unit == "points" and _family(term.unit) == "pct":
         answer = Number(answer.value, "pp", answer.step, answer.sig, answer.is_year, answer.scaled)
     fa, ft = _family(answer.unit), _family(term.unit)
