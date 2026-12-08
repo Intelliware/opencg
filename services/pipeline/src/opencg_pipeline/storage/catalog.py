@@ -274,8 +274,9 @@ class CatalogStore:
           whose chunks are indexed in their own right; the dense leg only ever
           returns chunks.
         - `english` matches ANY of the query's English lexemes against the stored,
-          title-weighted `search_tsv` column (080_retrieval_fts.sql) and ranks with
-          ts_rank_cd. Off, it is the original 'simple' configuration, all terms.
+          title-weighted `search_tsv` column (080_retrieval_fts.sql), and ranks by
+          the number of distinct query lexemes matched, then ts_rank_cd. Off, it is
+          the original 'simple' configuration, all terms.
         - `filters` maps `source` / `classification` to allowed values.
         """
         pool = self._require_pool()
@@ -303,18 +304,29 @@ class CatalogStore:
         ]
 
 
-# Any of the query's English lexemes. Each lexeme is quoted and the query is
-# parsed with 'simple' so the already-stemmed lexemes are used as they are.
-# A query with no lexemes (only stop words) gives NULL: no full-text match, and
-# the trigram fallback still runs.
-_ANY_TERM_TSQUERY = """
-SELECT CASE WHEN count(*) = 0 THEN NULL
-            ELSE to_tsquery('simple', string_agg(quote_literal(lexeme), ' | '))
+# The query's English lexemes, and a tsquery matching any of them. The tsquery is
+# built by casting quoted text, which takes each lexeme as it is: to_tsquery
+# would parse a quoted lexeme again and split a URL or path lexeme into a
+# phrase. A query with no lexemes (only stop words) gives NULL: no full-text
+# match, and the trigram fallback still runs.
+_ANY_TERM_TSQUERY = r"""
+SELECT lexemes,
+       CASE WHEN lexemes IS NULL THEN NULL
+            ELSE array_to_string(ARRAY(
+                   SELECT '''' || replace(replace(l, '\', '\\'), '''', '''''') || ''''
+                   FROM unnest(lexemes) AS l), ' | ')::tsquery
        END
-FROM unnest(tsvector_to_array(to_tsvector('english', $2))) AS lexeme
+FROM (SELECT array_agg(lexeme) AS lexemes
+      FROM unnest(tsvector_to_array(to_tsvector('english', $2))) AS lexeme) AS s
 """
 
+_SIMPLE_TSQUERY = "SELECT NULL::text[], plainto_tsquery('simple', $2)"
 _SIMPLE_VECTOR = "to_tsvector('simple', coalesce(title,'') || ' ' || body)"
+
+# How many distinct query lexemes a row contains. With an any-term query,
+# ts_rank_cd counts every occurrence, so a row repeating one term would outrank
+# a row containing two different terms; this count is ranked first.
+_MATCHED_TERMS = "length(search_tsv) - length(ts_delete(search_tsv, (SELECT lexemes FROM q)))"
 
 
 def lexical_search_sql(
@@ -329,8 +341,10 @@ def lexical_search_sql(
     """The keyword-leg SQL and its arguments (split out so tests can check it)."""
     if english:
         tsq, vector = _ANY_TERM_TSQUERY, "search_tsv"
+        order = "coalesce(" + _MATCHED_TERMS + ", 0) DESC, rank DESC NULLS LAST"
     else:
-        tsq, vector = "SELECT plainto_tsquery('simple', $2)", _SIMPLE_VECTOR
+        tsq, vector = _SIMPLE_TSQUERY, _SIMPLE_VECTOR
+        order = "rank DESC NULLS LAST"
     args: list[Any] = [tenant, query, limit]
     where = ["tenant = $1", "tombstoned_at IS NULL"]
     if chunks_only:
@@ -340,14 +354,15 @@ def lexical_search_sql(
         if values:
             args.append(list(values))
             where.append(f"{column} = ANY(${len(args)}::text[])")
-    where.append(f"({vector} @@ (SELECT tsq FROM q) OR body % $2 OR coalesce(title,'') % $2)")
+    # Bare `title`, not coalesce(title, ''), so the title trigram index applies.
+    where.append(f"({vector} @@ (SELECT tsq FROM q) OR body % $2 OR title % $2)")
     sql = (
-        f"WITH q(tsq) AS ({tsq.strip()})\n"
+        f"WITH q(lexemes, tsq) AS ({tsq.strip()})\n"
         "SELECT entity_id::text, source, source_uri, title, body, classification,\n"
         f"       ts_rank_cd({vector}, (SELECT tsq FROM q)) AS rank\n"
         "FROM opencg.entity\n"
         "WHERE " + "\n  AND ".join(where) + "\n"
-        "ORDER BY rank DESC NULLS LAST\n"
+        f"ORDER BY {order}\n"
         "LIMIT $3"
     )
     return sql, args
