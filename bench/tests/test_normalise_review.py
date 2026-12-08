@@ -35,7 +35,7 @@ def test_bare_numbers_can_leak(answer, term) -> None:
 
 
 def test_a_one_digit_bare_number_is_not_a_leak_of_a_term_with_a_unit() -> None:
-    (a,) = numbers("step 7 of the procedure")
+    (a,) = numbers("about 7 of the procedures")
     assert not lenient_match(a, numbers("CAD 7")[0])
     assert not lenient_match(a, numbers("7%")[0])
     assert not lenient_match(a, numbers("7 days")[0])  # scorer 2.2: time terms too

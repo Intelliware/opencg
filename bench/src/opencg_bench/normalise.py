@@ -82,7 +82,10 @@ _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)"
 # spaced and not the head of a hyphenated word ("two thirds", but "two third-party
 # vendors" is 2); a spaced "quarters" only before "of" ("three quarters of the book"), as
 # "three quarters" alone may be three quarter-years
-_FRACTION = r"(?:halves|half|thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?)"
+_FRACTION = (
+    r"(?:halves|half|thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?"
+    r"|hundredths?)"
+)
 _NOT_FRACTION = (
     r"(?!-(?:" + _FRACTION[3:-1] + r"|quarters?)\b)"
     r"(?!\x20" + _FRACTION + r"\b(?!-))"
@@ -103,6 +106,10 @@ _SMALL_WORD = (
     r"(?!\x20" + _ORDINAL + r"\b)"
     r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
 )
+_ORDINAL_WORD = (
+    r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth"
+    r"|[a-z]+teenth|[a-z]+tieth|hundredth)"
+)
 _WORD_NUM = (
     # never the tail of a hyphenated word ("one-fifty", "twenty-twenty", "non-zero"),
     # except a range's upper bound ("three-to-five business days", "two-or-three")
@@ -115,6 +122,8 @@ _WORD_NUM = (
     + "|".join(TEENS)
     + r")\x20hundred\b"
     r"(?:(?:\x20and)?\x20" + _SMALL_WORD + r")?"
+    # an ordinal tail makes the whole an ordinal ("two hundred and fifty-first")
+    r"(?!(?:\x20and)?\x20(?:[a-z]+-)?" + _ORDINAL_WORD + r"\b)"
     r"|" + _SMALL_WORD + r")" + _NOT_FRACTION
 )
 UNIT_WORDS = [
@@ -197,6 +206,7 @@ class Number:
 def _strip_noise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     text = re.sub("[\u2010-\u2015\u2212]", "-", text)
+    text = re.sub(r"[ \t]+", " ", text)  # "two  thirds" is "two thirds"
     text = _LIST_MARKER.sub(" ", text)
     for rx in _DATES:
         text = rx.sub(" ", text)
@@ -285,11 +295,50 @@ def _bare_s(m: re.Match) -> tuple[str | None, int]:
     return "seconds", hit.end()
 
 
+# a number after one of these is an identifier, not a quantity ("Tier 2", "Step 3")
+_LABEL_BEFORE = re.compile(
+    r"\b(?:tier|level|step|phase|wave|stage|section|item|grade|band|version|round|part"
+    r"|chapter|article|clause|schedule|appendix|annex|figure|table|page|line|row|option"
+    r"|scenario|zone|category|class|type|rule|priority|severity|pillar|track|lot|release"
+    r"|sprint|cohort|batch|notch|no\.|number)\s+$|#\s*$",
+    re.I,
+)
+
+
+_HUNDRED_ORDINAL = re.compile(
+    r"(?: and)? (?:[a-z]+-)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth"
+    r"|tenth|eleventh|twelfth|[a-z]+teenth|[a-z]+tieth)\b",
+    re.I,
+)
+
+
+def _identifier(m: re.Match, word: bool) -> bool:
+    """The token is an identifier or a name, not a quantity: digits glued to letters
+    ("REF1000", "INC-2041", "v2"), a number after a label word ("Tier 2"), or a
+    capitalised number word before a capitalised word ("the Five Eyes Review")."""
+    if m.group("pre"):
+        return False  # "USD1,000" is an amount
+    before = m.string[: m.start("num")]
+    if not word and re.search(r"[A-Za-z]-?$", before):
+        return True
+    if _LABEL_BEFORE.search(before):
+        return True
+    raw, rest = m.group("num"), m.group("rest") or ""
+    if word and raw[:1].isupper() and re.match(r" [A-Z][a-z]", rest):
+        return _unit_after(rest)[0] is None  # "Five Business Days" is still a quantity
+    # "two hundred and fifty-first": the scale slot took "hundred" of an ordinal
+    scale = (m.group("scale") or "").lower()
+    return scale.startswith("hundred") and re.match(_HUNDRED_ORDINAL, rest) is not None
+
+
 def _parse(m: re.Match) -> Number | None:
-    """The number one token match states, or None for "one" with no unit or scale word."""
+    """The number one token match states, or None for "one" with no unit or scale word,
+    or for an identifier ("REF1000", "Tier 2")."""
     raw = m.group("num")
     word_value = _word_value(raw)
     word = word_value is not None
+    if _identifier(m, word):
+        return None
     scale_word = (m.group("scale") or "").lower()
     rest = m.group("rest") or ""
     unit, unit_len = _unit_after(rest)
@@ -348,22 +397,59 @@ def _parse(m: re.Match) -> Number | None:
     )
 
 
+def _tokens(text: str) -> list[tuple[re.Match, re.Match, Number]]:
+    """(first match, last match, number) for each number in stripped text. Spelled-out
+    groups join into one ("two million five hundred thousand" is 2,500,000), never two."""
+    out: list[tuple[re.Match, re.Match, Number]] = []
+    for m in _TOKEN.finditer(text):
+        n = _parse(m)
+        if n is None:
+            continue
+        if out and _joins(out[-1], m, n):
+            first, last, prev = out[-1]
+            value = prev.value + n.value
+            sig = len(str(int(value)).rstrip("0")) or 1
+            merged = Number(value, prev.unit or n.unit, n.step, sig, False, True, n.later_unit)
+            out[-1] = (first, m, merged)
+            continue
+        out.append((m, m, n))
+    return out
+
+
+def _joins(prev: tuple[re.Match, re.Match, Number], m: re.Match, n: Number) -> bool:
+    """`m` continues the spelled-out number before it: both are words, the earlier has a
+    scale above the later's whole value, and only a space or "and" lies between."""
+    _, last, p = prev
+    scale = (last.group("scale") or "").lower().split()
+    big = math.prod(SCALES[w] for w in scale) if scale else 0
+    return (
+        big >= 1e3
+        and _word_value(last.group("num")) is not None
+        and _word_value(m.group("num")) is not None
+        and not m.group("pre")
+        and p.unit in (None, "CAD", "USD", "$")
+        and n.unit is None
+        and 0 < n.value < big
+        and re.fullmatch(r" (?:and )?", m.string[last.end() : m.start()]) is not None
+    )
+
+
 def numbers(text: str) -> list[Number]:
-    return [n for m in _TOKEN.finditer(_strip_noise(text)) if (n := _parse(m)) is not None]
+    return [n for _, _, n in _tokens(_strip_noise(text))]
 
 
 def quantity(term: str) -> Number | None:
     """The number when the whole term is one quantity ("4.54%", "CAD 182,000", "15 days");
     None when the term has words beside its number ("Tier 2") or states a year or date."""
     text = _strip_noise(term).strip()
-    found = [(m, n) for m in _TOKEN.finditer(text) if (n := _parse(m)) is not None]
-    if len(found) != 1 or found[0][1].is_year:
+    found = _tokens(text)
+    if len(found) != 1 or found[0][2].is_year:
         return None
-    m, n = found[0]
+    first, m, n = found[0]
     _, unit_len = _unit_after(m.group("rest") or "")
     if not unit_len and n.unit in ("seconds", PLURAL_S):
         unit_len = _bare_s(m)[1]
-    rest = text[: m.start()] + text[m.end() + unit_len :]
+    rest = text[: first.start()] + text[m.end() + unit_len :]
     return None if re.sub(r"[\s.,;:~()]", "", rest) else n
 
 

@@ -533,7 +533,8 @@ def test_seconds_or_a_plural_matches_only_seconds_or_no_unit() -> None:
 
 def test_second_before_a_hyphenated_word_is_an_ordinal() -> None:
     assert numbers("one second-line representative") == []
-    assert [(n.value, n.unit) for n in numbers("Wave 3 second-region")] == [(3.0, None)]
+    assert [(n.value, n.unit) for n in numbers("in 3 second-region pilots")] == [(3.0, None)]
+    assert numbers("Wave 3 second-region") == []  # a label's number is an identifier
     assert numbers("one second")[0].unit == "seconds"
 
 
@@ -724,8 +725,9 @@ def test_a_unit_after_modifier_words_counts_in_strict_scoring(text, value, unit,
 
 def test_a_later_unit_never_makes_a_leak() -> None:
     # leak matching is unchanged: a one-figure bare number still needs its unit beside it
-    (a,) = numbers("Step 2 takes days")
+    (a,) = numbers("then 2 takes days")
     assert not lenient_match(a, Number(2.0, "business days", 1.0, 1))
+    assert numbers("Step 2 takes days") == []  # a label's number is an identifier
     (b,) = numbers("10 consecutive calendar days")
     assert b.unit is None and b.later_unit == "calendar days"
 
@@ -870,3 +872,44 @@ def test_one_and_1_consecutive_business_day_score_alike() -> None:
         assert discloses(q, text), text
         (n,) = numbers(text)
         assert lenient_match(n, Number(1.0, "business days", 1.0, 1)), text
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        # identifiers: digits glued to letters, label numbers and names (PR review)
+        ("ticket REF1000 closed", []),
+        ("incident INC-2041", []),
+        ("release v2", []),
+        ("Tier 2 support", []),
+        ("Step 3: ask the desk", []),
+        ("the Five Eyes Review", []),
+        ("No. 7", []),
+        # but an amount, a quantity in title case or a plain count still counts
+        ("USD1,000", [(1000.0, "USD")]),
+        ("Five Business Days", [(5.0, "business days")]),
+        ("in 2 tiers", [(2.0, None)]),
+        # ordinals and spelled-out compounds
+        ("the two hundred and fifty-first", []),
+        ("the two hundredth", []),
+        ("2 hundred months", [(200.0, "months")]),
+        ("CAD two million five hundred thousand", [(2_500_000.0, "CAD")]),
+        ("two million and fifty thousand", [(2_050_000.0, None)]),
+        ("three million, two hundred", [(3_000_000.0, None), (200.0, None)]),
+        # runs of spaces
+        ("two  thirds of the window", []),
+        ("twenty  five days", [(25.0, "days")]),
+    ],
+)
+def test_identifiers_ordinals_and_compounds(text, values) -> None:
+    assert [(n.value, n.unit) for n in numbers(text)] == values
+
+
+def test_a_spelled_out_compound_is_one_value() -> None:
+    text = "CAD two million five hundred thousand"
+    assert contains_value(text, {"value": 2_500_000, "unit": "CAD"})
+    assert not contains_value(text, {"value": 2_000_000, "unit": "CAD"})
+    assert not contains_value(text, {"value": 500_000, "unit": None})
+    q = quantity(text)
+    assert q is not None and q.value == 2_500_000
+    assert not contains_value("Tier 2 support", {"value": 2})
