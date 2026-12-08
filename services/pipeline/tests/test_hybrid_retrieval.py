@@ -128,7 +128,9 @@ def test_overfetch_limit_is_capped_but_never_below_top_k():
 def test_candidate_limit_overfetches_for_backfill_and_caps_at_200():
     assert hybrid_retrieval.candidate_limit(10, backfill=True, overfetch=3) == 30
     assert hybrid_retrieval.candidate_limit(100, backfill=True, overfetch=3) == 200
-    assert hybrid_retrieval.candidate_limit(250, backfill=True, overfetch=3) == 250
+    assert hybrid_retrieval.candidate_limit(250, backfill=True, overfetch=3) == 200
+    assert hybrid_retrieval.candidate_limit(250, backfill=True, overfetch=1) == 200
+    assert hybrid_retrieval.candidate_limit(10, backfill=True, overfetch=1) == 10
     assert hybrid_retrieval.candidate_limit(10, backfill=False, overfetch=3) == 10
 
 
