@@ -156,6 +156,30 @@ elif [ -z "$(cfg OPENCG__PROVIDERS__CHAT__API_KEY "")" ]; then
   say "no OPENCG__PROVIDERS__CHAT__API_KEY: documents ingest and retrieval works, but the knowledge graph gets no extracted concepts"
 fi
 
+# Corpus extraction, settled before anything changes: off unless CORPUS_EXTRACT=1.
+# With it on, the estimate uses the settings the ingest runs will see (opencg.yaml
+# and the environment, inside the ingestion container), and stops if they turn
+# extraction off.
+CORPUS_ENV=()
+if [ -n "${CORPUS_LABEL:-}" ]; then
+  "${COMPOSE[@]}" exec -T ingestion test -d "/opt/opencg/demo-corpus/$CORPUS_REL/corpus" </dev/null ||
+    die "the ingestion container can't see demo/.corpus; restart the stack with make demo-up"
+  if [ "${CORPUS_EXTRACT:-0}" = "1" ]; then
+    extraction="$("${COMPOSE[@]}" exec -T ${INGEST_ENV[@]+"${INGEST_ENV[@]}"} ingestion \
+      uv run -q --package opencg-ingestion python -c '
+from opencg_shared import load_config
+c = load_config()
+print("on" if c.providers.extraction.enabled else "off", c.providers.chat.provider, c.providers.chat.model, sep="\t")
+' </dev/null)" || die "reading the ingestion service's extraction settings failed"
+    IFS=$'\t' read -r extract_state extract_provider extract_model <<<"$extraction"
+    "${CORPUS_PY[@]}" estimate "$DEMO/.corpus/$CORPUS_REL" "$extract_state" "$extract_provider" "$extract_model"
+    sleep 10 # time to read the estimate and stop
+  else
+    CORPUS_ENV=(-e OPENCG__PROVIDERS__EXTRACTION__ENABLED=false)
+    say "corpus: knowledge-graph text extraction off (CORPUS_EXTRACT=1 turns it on)"
+  fi
+fi
+
 # ingest_folder PACK CLASS: copy the folder to /tmp, commit it, ingest it.
 ingest_folder() {
   local pack="$1" class="$2" classification
@@ -299,16 +323,6 @@ ingest_corpus_folder() {
 }
 
 if [ -n "${CORPUS_LABEL:-}" ]; then
-  "${COMPOSE[@]}" exec -T ingestion test -d "/opt/opencg/demo-corpus/$CORPUS_REL/corpus" </dev/null ||
-    die "the ingestion container can't see demo/.corpus; restart the stack with make demo-up"
-  CORPUS_ENV=()
-  if [ "${CORPUS_EXTRACT:-0}" = "1" ]; then
-    "${CORPUS_PY[@]}" estimate "$DEMO/.corpus/$CORPUS_REL" "$(cfg OPENCG__PROVIDERS__CHAT__MODEL gemma4:31b)"
-    sleep 10 # time to read the estimate and stop
-  else
-    CORPUS_ENV=(-e OPENCG__PROVIDERS__EXTRACTION__ENABLED=false)
-    say "corpus: knowledge-graph text extraction off (CORPUS_EXTRACT=1 turns it on)"
-  fi
   read -r -a corpus_divisions <<<"$CORPUS_DIVISIONS"
   # Until this load succeeds, the stack holds no recorded corpus (see corpus-smoke.sh).
   rm -f "$CORPUS_SEEDED"

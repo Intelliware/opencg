@@ -290,3 +290,21 @@ def test_local_copies_are_named_by_their_content(tmp_path, monkeypatch):
     assert sorted(p.name for p in (tmp_path / "cache").iterdir()) == sorted(
         [first.name, second.name]
     )
+
+
+def test_estimate_stops_when_extraction_is_off(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        corpus.cmd_estimate(_checkout(tmp_path, DOCS), "off", "ollama-cloud", "gemma4:31b")
+    assert "extraction turned off" in capsys.readouterr().err
+
+
+def test_estimate_prices_the_services_provider_and_model(tmp_path, capsys):
+    corpus.cmd_estimate(_checkout(tmp_path, DOCS), "on", "ollama-cloud", "gemma4:31b")
+    err = capsys.readouterr().err
+    assert "ollama-cloud gemma4:31b: about 3 chunks" in err
+    assert "cost about US$" in err
+
+
+def test_estimate_does_not_price_a_model_under_another_provider(tmp_path, capsys):
+    corpus.cmd_estimate(_checkout(tmp_path, DOCS), "on", "ollama", "gemma4:31b")
+    assert "unknown (no price for ollama gemma4:31b" in capsys.readouterr().err

@@ -56,7 +56,7 @@ The demo overlay mounts `demo/.corpus` read-only at `/opt/opencg/demo-corpus`, a
 
 ### D4. Text extraction off by default for the corpus
 
-Corpus runs pass `OPENCG__PROVIDERS__EXTRACTION__ENABLED=false` unless `CORPUS_EXTRACT=1` is set. With extraction on, the seed first prints the chunk count, an estimated cost from `observability.pricing` and the estimated time.
+Corpus runs pass `OPENCG__PROVIDERS__EXTRACTION__ENABLED=false` unless `CORPUS_EXTRACT=1` is set. With extraction on, the seed first prints the chunk count, an estimated cost from `observability.pricing` and the estimated time. It reads the extraction switch and the chat provider and model inside the ingestion container, with the same environment the ingest runs get, so `opencg.yaml` and `.env` both count. If they turn extraction off, the seed stops before changing anything, rather than promising extraction it won't do.
 
 *Why:* serial extraction at about 4,600 chunks would take hours. Retrieval doesn't use the graph yet. The graph work in the programme (`add-document-links`) builds edges from declared links, with no model involved. The packs keep extraction on, as before.
 

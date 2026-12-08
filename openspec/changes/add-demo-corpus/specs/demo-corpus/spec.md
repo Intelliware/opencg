@@ -84,7 +84,7 @@ The demo's confidential domains, for the packs and every corpus division, SHALL 
 
 ### Requirement: Corpus extraction is opt-in
 
-Knowledge-graph text extraction SHALL be off for corpus ingest runs unless the operator opts in. When the operator opts in, the seed MUST print the chunk count, estimated cost and estimated time before extracting. The showcase packs' extraction behaviour is unchanged.
+Knowledge-graph text extraction SHALL be off for corpus ingest runs unless the operator opts in. When the operator opts in, the seed MUST print the chunk count, estimated cost and estimated time before extracting, for the chat provider and model the ingestion service is configured with. If the ingestion service's settings turn extraction off, the seed MUST stop before changing anything. The showcase packs' extraction behaviour is unchanged.
 
 #### Scenario: Default seed makes no chat calls for the corpus
 
@@ -95,6 +95,11 @@ Knowledge-graph text extraction SHALL be off for corpus ingest runs unless the o
 
 - **WHEN** the corpus is seeded with extraction opted in
 - **THEN** the seed prints the chunk count, estimated cost and estimated time before the first corpus extraction call
+
+#### Scenario: Opt-in while extraction is turned off
+
+- **WHEN** the corpus is seeded with extraction opted in, and `opencg.yaml` or the environment turns knowledge-graph extraction off
+- **THEN** the seed exits non-zero before changing any persona or document, and says extraction is turned off
 
 ### Requirement: Personas for every corpus division
 

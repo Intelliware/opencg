@@ -59,4 +59,4 @@
 - [x] 8.3 `corpus.py smoke` fails before retrieving when `facts/` yields no confidential leak terms
 - [x] 8.4 Download and unpack in a per-run temporary folder and publish the verified tree in one rename, so a concurrent seed and check never share an archive or staging folder. Copy a `CORPUS_DIR` checkout to `demo/.corpus/local-<digest>`
 - [x] 8.5 `seed.sh` records the loaded corpus folder in `demo/.corpus/.seeded`; `corpus-smoke.sh` stops if the corpus asked for is not the one recorded
-
+- [x] 8.6 With `CORPUS_EXTRACT=1`, read the extraction switch and chat provider and model from the ingestion service's own settings, before anything changes; stop if extraction is off, and price the estimate by provider and model

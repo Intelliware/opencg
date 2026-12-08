@@ -8,7 +8,9 @@ Commands:
                           catalogue, and print shell assignments for seed.sh
   counts PATH             expected documents per division and class, from the catalogue
                           (fails if a catalogued document is missing)
-  estimate PATH MODEL     rough chunk count, cost and time of text extraction
+  estimate PATH STATE PROVIDER MODEL
+                          rough chunk count, cost and time of text extraction with the
+                          ingestion service's settings (STATE on|off; off stops)
   smoke PATH PIPELINE_URL retrieve every corpus question as demo-reader (fail on any
                           confidential fragment or corpus leak term) and as the question's
                           persona (report how often the answering document is found)
@@ -274,7 +276,13 @@ CHUNK_CHARS, CHUNK_OVERLAP = 2000, 200
 PROMPT_TOKENS, OUTPUT_TOKENS, SECONDS_PER_CALL = 700, 250, 4.0
 
 
-def cmd_estimate(root: Path, model: str) -> None:
+def cmd_estimate(root: Path, state: str, provider: str, model: str) -> None:
+    if state != "on":
+        die(
+            "CORPUS_EXTRACT=1, but the ingestion service has knowledge-graph extraction turned "
+            "off (providers.extraction.enabled in opencg.yaml, or "
+            "OPENCG__PROVIDERS__EXTRACTION__ENABLED); turn it on, or seed without CORPUS_EXTRACT"
+        )
     chunks = chars = 0
     for f in (root / "corpus").rglob("*.md"):
         n = len(f.read_text(encoding="utf-8"))
@@ -285,15 +293,17 @@ def cmd_estimate(root: Path, model: str) -> None:
     pricing = (yaml.safe_load((ROOT / "opencg.yaml").read_text()).get("observability") or {}).get(
         "pricing"
     ) or []
-    row = next((r for r in pricing if r.get("model") == model), None)
+    row = next(
+        (r for r in pricing if r.get("provider") == provider and r.get("model") == model), None
+    )
     cost = (
         f"about US${tokens_in / 1000 * row['input_usd_per_1k'] + tokens_out / 1000 * row['output_usd_per_1k']:.2f}"
         if row
-        else "unknown (no price for this model in opencg.yaml)"
+        else f"unknown (no price for {provider} {model} in opencg.yaml)"
     )
     hours = chunks * SECONDS_PER_CALL / 3600
     say(
-        f"corpus extraction with {model}: about {chunks:,} chunks, {tokens_in:,} input and "
+        f"corpus extraction with {provider} {model}: about {chunks:,} chunks, {tokens_in:,} input and "
         f"{tokens_out:,} output tokens, cost {cost}, time about {hours:.1f} h "
         f"(one call at a time, ~{SECONDS_PER_CALL:.0f} s each). Ctrl-C now to stop."
     )
@@ -446,8 +456,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "counts":
         cmd_counts(Path(argv[2]))
         return 0
-    if len(argv) == 4 and argv[1] == "estimate":
-        cmd_estimate(Path(argv[2]), argv[3])
+    if len(argv) == 6 and argv[1] == "estimate":
+        cmd_estimate(Path(argv[2]), argv[3], argv[4], argv[5])
         return 0
     if len(argv) == 4 and argv[1] == "smoke":
         return cmd_smoke(Path(argv[2]), argv[3])
