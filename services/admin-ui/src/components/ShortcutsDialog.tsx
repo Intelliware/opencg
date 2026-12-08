@@ -87,7 +87,7 @@ export function SingleKeyToggle() {
   const on = useSingleKeysOn();
   const hintId = useId();
   return (
-    <div className="flex items-start justify-between gap-4 rounded-md border bg-surface-subtle p-3">
+    <div className="flex items-start justify-between gap-4 rounded-md border bg-surface-panel p-3">
       <div className="text-sm">
         <label htmlFor={`${hintId}-switch`} className="font-medium">
           Single-key shortcuts

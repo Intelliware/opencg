@@ -1,0 +1,31 @@
+/**
+ * The static header of each list page. The page and its loading.tsx both read
+ * it, so the header that appears on the navigation's first frame is the one
+ * the data replaces it with, word for word (design D7).
+ */
+export const PAGES = {
+  overview: {
+    title: "Overview",
+    description: "Live snapshot of retrievals, catalogue, and the knowledge graph.",
+  },
+  graph: {
+    title: "Knowledge graph",
+    description: "Concepts and relationships extracted from the catalogue, and candidates waiting for review.",
+  },
+  vectors: {
+    title: "Vector search",
+    description:
+      "Search the embedded catalogue. Every request reuses the pipeline's embeddings client; vector search is admin-only and does not write an audit row.",
+  },
+  entities: { title: "Entities" },
+  queries: { title: "Queries" },
+  ingestion: {
+    title: "Ingestion",
+    description:
+      "Connectors configured in this deploy. Run history is in-memory and will clear on service restart (durable history lands with a follow-up change).",
+  },
+  help: {
+    title: "Help and status",
+    description: "Whether the services are answering, how to connect an AI tool, and every keyboard shortcut.",
+  },
+} as const;

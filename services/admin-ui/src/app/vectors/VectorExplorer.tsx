@@ -106,7 +106,7 @@ export function VectorExplorer({
 
   return (
     <div>
-      <form onSubmit={submit} className="mb-3 flex items-center gap-2">
+      <form onSubmit={submit} className="mb-3 flex flex-wrap items-center gap-2">
         <Input
           name="query"
           aria-label="Search the catalogue"
@@ -114,11 +114,12 @@ export function VectorExplorer({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search the catalogue…"
-          className="flex-1"
+          className="min-w-0 flex-1 basis-56"
         />
         <Input
           type="number"
           name="top_k"
+          aria-label="Number of results"
           value={topK}
           min={1}
           max={100}
@@ -137,7 +138,7 @@ export function VectorExplorer({
 
       {response ? (
         <>
-          <div className="mb-2 flex gap-4 text-xs text-muted-foreground">
+          <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <span>
               {response.hits.length} hit{response.hits.length === 1 ? "" : "s"}
             </span>

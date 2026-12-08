@@ -344,7 +344,7 @@ Settled while the palette and shortcuts were built:
 - **The palette and the shortcuts dialog return focus themselves.** A Radix dialog only returns focus to its own `Dialog.Trigger`, and these open from shortcuts, the sidebar, menus and each other. Without this, Esc left focus on the page body. Each remembers what had focus when it opened. A menu item is gone by the time the dialog closes, so its menu's trigger stands in; the page's `main` is the fallback. A command that does not move focus itself, such as a theme switch, hands it back to the opener too. A dialog opened as another closes (the palette over the shortcuts dialog) takes over that one's opener, and the one closing leaves focus alone. The phone drawer's trigger stops naming the drawer as soon as it starts to close, so the shell hands its menu button over when it opens the palette or the shortcuts dialog from the drawer.
 - **The shortcuts dialog opens with focus on itself.** Its first control is the single-key switch, and a Space pressed straight after `?` would have turned shortcuts off.
 - **Tooltips are not animated.** Radix keeps a closing tooltip mounted until its running animation ends, and while mounted it takes Esc. A dialog opened by `?` or ⌘K within about 120 ms of focus landing on a control with a tooltip then needed Esc twice. The e2e suite moves that fast; so can a keyboard user.
-- **The platform script stays inline,** as D6 planned. `next/script`'s `beforeInteractive` would run it only once Next's runtime loads, after first paint, so a Mac would see "Ctrl K" flip to "⌘K". When a server error makes React re-render the whole document in the browser, an inline script does not run again and React warns about it in development. `next-themes`' own script already does the same. D7's `error.tsx` should keep errors inside the root layout, so the document is not re-rendered; task 5.3 is where to confirm it.
+- **The platform script stays inline,** as D6 planned. `next/script`'s `beforeInteractive` would run it only once Next's runtime loads, after first paint, so a Mac would see "Ctrl K" flip to "⌘K". When a server error makes React re-render the whole document in the browser, an inline script does not run again and React warns about it in development. `next-themes`' own script already does the same. Task 5.3 confirmed when that happens: an error boundary cannot catch on the server, so a render error goes to the nearest `<Suspense>` boundary, and only with none below the root is the whole document rendered in the browser. Every route has one (its `loading.tsx`, or the overview's own), so the document is kept; the shell also re-marks the platform after hydration if the attribute is ever missing.
 
 ### D7. One page frame: header, loading, error and not-found
 
@@ -386,6 +386,17 @@ Settled while the palette and shortcuts were built:
 - **`not-found.tsx`:** "We couldn't find that page", with links to Overview, Help and the palette. `forbidden.tsx` moves into the same frame and keeps `PermissionDenied`.
   - Adding it also fixes a theme bug found in phase 2: Next's built-in not-found page injects its own `<style>` with `body { color: #000; background: #fff }`, which outranks `globals.css` and leaves an unknown URL white in the dark theme. Our own page carries no such style, so the tokens apply.
 - **`EmptyState`:** an icon, a title, one sentence and a primary action. It's the pattern the follow-up slices use; the queries empty state uses it now (D10).
+
+Settled while the page frame was built:
+
+- **One home for each list page's header.** `src/lib/pages.ts` holds each title and static description; the page and its `loading.tsx` both read it, so the header on a navigation's first frame is word for word the one the data replaces it with. A page file cannot export it: Next allows only its own exports from one.
+- **An audit record's placeholder reserves one title line, not two.** "Audit #42" never wraps, so a two-line slot would make the body jump up when the record arrives. Entity pages keep the two-line slot, since their titles can be any length and the header clamps them to two.
+- **A missing record answers 200, not 404.** Its segment's `loading.tsx` has started the stream before the read finds nothing, so the status is already sent. The page is the not-found state, which is what the requirement asks for.
+- **The overview spells its title out.** The root layout's title template applies to child segments only, and the overview is in the layout's own segment, so it sets `"Overview · openCG"` as an absolute title.
+- **The fault route throws inside a `<Suspense>` boundary,** as every real route's body sits in one. Without it the whole document was rendered in the browser, which is not the error path a user meets.
+- **The not-found page's icon is neutral.** Nothing failed; `ErrorState` takes `tone="neutral"` for it.
+- **Scrolling blocks take focus.** The entity body and metadata scroll on their own, so they are focusable, labelled regions (axe `scrollable-region-focusable`); a keyboard user scrolls them with the arrow keys.
+- **The shortcut switch's panel is the panel surface,** not the subtle one. In the dark theme the subtle surface is the key caps' border colour, so the caps inside the panel lost their outline.
 
 ### D8. The overview page moves to `redesign-admin-overview`
 

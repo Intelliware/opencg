@@ -35,6 +35,7 @@ function Pair({ label, value }: { label: string; value: React.ReactNode }) {
       <div className="text-xs text-muted-foreground">{label}</div>
       <div
         className={cn(
+          "break-all",
           typeof value === "string" && value.length > 20 && "font-mono"
         )}
       >
@@ -44,23 +45,26 @@ function Pair({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+/** The record's outcome, shown in the page header's actions. */
+export function AuditOutcomeBadge({ outcome }: { outcome: AuditRecordViewProps["record"]["outcome"] }) {
+  return (
+    <Badge variant={outcome === "ok" ? "secondary" : "destructive"} className={cn(outcome === "ok" && "text-success-fg")}>
+      {outcome.toUpperCase()}
+    </Badge>
+  );
+}
+
+const SECTION_HEADING = "mb-1 text-xs font-normal text-muted-foreground";
+
+/**
+ * The record's fields and sections. Its title, `Audit #<id>`, is the page
+ * header's `h1`, so the sections below are `h2`s (design D7).
+ */
 export function AuditRecordView({ record }: AuditRecordViewProps) {
   return (
     <article className="flex flex-col gap-4">
-      <header className="flex items-baseline gap-3">
-        <h2 className="m-0">Audit #{record.id}</h2>
-        <Badge
-          variant={record.outcome === "ok" ? "secondary" : "destructive"}
-          className={cn(
-            record.outcome === "ok" && "text-success-fg"
-          )}
-        >
-          {record.outcome.toUpperCase()}
-        </Badge>
-      </header>
-
       <Card>
-        <CardContent className="grid grid-cols-3 gap-3 p-3">
+        <CardContent className="grid min-w-0 grid-cols-1 gap-3 p-3 sm:grid-cols-3">
           <Pair label="created_at" value={new Date(record.created_at).toLocaleString()} />
           <Pair label="correlation_id" value={record.correlation_id} />
           <Pair label="tenant" value={record.tenant} />
@@ -74,17 +78,17 @@ export function AuditRecordView({ record }: AuditRecordViewProps) {
       </Card>
 
       <section>
-        <div className="mb-1 text-xs text-muted-foreground">Query</div>
-        <pre className="m-0 rounded-md bg-muted p-3 text-sm">{record.query}</pre>
+        <h2 className={SECTION_HEADING}>Query</h2>
+        <pre className="m-0 whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{record.query}</pre>
       </section>
 
       <section>
-        <div className="mb-1 text-xs text-muted-foreground">Token usage</div>
+        <h2 className={SECTION_HEADING}>Token usage</h2>
         <TokenBar tokens_in={record.tokens_in} tokens_out={record.tokens_out} />
       </section>
 
       <section>
-        <div className="mb-1 text-xs text-muted-foreground">Estimated cost by provider</div>
+        <h2 className={SECTION_HEADING}>Estimated cost by provider</h2>
         <CostBreakdown
           total={record.estimated_cost_usd}
           providers={record.usage_by_provider}
@@ -92,12 +96,12 @@ export function AuditRecordView({ record }: AuditRecordViewProps) {
       </section>
 
       <section>
-        <div className="mb-1 text-xs text-muted-foreground">
+        <h2 className={SECTION_HEADING}>
           Candidates ({record.candidate_ids.length}) → final ({record.final_entity_ids.length})
-        </div>
+        </h2>
         <ul className="m-0 list-disc pl-5">
           {record.final_entity_ids.map((id) => (
-            <li key={id} className="font-mono">
+            <li key={id} className="break-all font-mono">
               {id}
             </li>
           ))}

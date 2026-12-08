@@ -1,10 +1,16 @@
+import type { Metadata } from "next";
+
 import { ConnectorCard } from "@/components/ConnectorCard";
 import { IngestionRunRow } from "@/components/IngestionRunRow";
+import { PageHeader } from "@/components/PageHeader";
 import { Card } from "@/components/ui/card";
 import { listConnectors, listRecentRuns } from "@/lib/api";
+import { PAGES } from "@/lib/pages";
 import { RunNowPanel } from "./RunNowPanel";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: PAGES.ingestion.title };
 
 export default async function IngestionPage() {
   const [connectors, runs] = await Promise.all([listConnectors(), listRecentRuns()]);
@@ -23,12 +29,8 @@ export default async function IngestionPage() {
   }
 
   return (
-    <section>
-      <h1>Ingestion</h1>
-      <p className="mt-0 text-muted-foreground">
-        Connectors configured in this deploy. Run history is in-memory and will
-        clear on service restart (durable history lands with a follow-up change).
-      </p>
+    <>
+      <PageHeader {...PAGES.ingestion} />
 
       <section className="mb-4">
         <h2 className="mb-2 text-base font-semibold">Connectors</h2>
@@ -61,21 +63,24 @@ export default async function IngestionPage() {
             No runs yet.
           </div>
         ) : (
-          <Card className="overflow-hidden">
-            <div className="grid grid-cols-[100px_1fr_100px_90px_90px_90px] gap-3 border-b bg-muted px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
-              <span>status</span>
-              <span>repo</span>
-              <span>started</span>
-              <span>duration</span>
-              <span>files</span>
-              <span>chunks</span>
+          // The rows have fixed tracks wider than a phone: they scroll here, not the page.
+          <Card className="overflow-x-auto">
+            <div className="min-w-[45rem]">
+              <div className="grid grid-cols-[100px_1fr_100px_90px_90px_90px] gap-3 border-b bg-muted px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
+                <span>status</span>
+                <span>repo</span>
+                <span>started</span>
+                <span>duration</span>
+                <span>files</span>
+                <span>chunks</span>
+              </div>
+              {runs.map((r) => (
+                <IngestionRunRow key={r.run_id} run={r} />
+              ))}
             </div>
-            {runs.map((r) => (
-              <IngestionRunRow key={r.run_id} run={r} />
-            ))}
           </Card>
         )}
       </section>
-    </section>
+    </>
   );
 }

@@ -1,8 +1,14 @@
+import type { Metadata } from "next";
+
 import { EntityRow } from "@/components/EntityRow";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { listEntities } from "@/lib/api";
+import { PAGES } from "@/lib/pages";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: PAGES.entities.title };
 
 interface PageProps {
   searchParams: Promise<{
@@ -36,11 +42,11 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   });
 
   return (
-    <section>
-      <h1 className="text-2xl font-semibold tracking-tight">Entities</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {result.total} matching · showing {result.items.length} (offset {offset})
-      </p>
+    <>
+      <PageHeader
+        title={PAGES.entities.title}
+        description={`${result.total} matching · showing ${result.items.length} (offset ${offset})`}
+      />
 
       <form
         method="get"
@@ -48,18 +54,21 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
       >
         <input
           name="source"
+          aria-label="Source"
           placeholder="source (e.g. git)"
           defaultValue={params.source ?? ""}
           className={inputClass}
         />
         <input
           name="classification"
+          aria-label="Classification"
           placeholder="classification"
           defaultValue={params.classification ?? ""}
           className={inputClass}
         />
         <select
           name="freshness_state"
+          aria-label="Freshness"
           defaultValue={params.freshness_state ?? ""}
           className={inputClass}
         >
@@ -83,23 +92,26 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
           .
         </div>
       ) : (
-        <div className="overflow-hidden rounded-md border">
-          <div className="grid grid-cols-[1fr_80px_90px_90px_140px_50px] gap-3 border-b bg-muted px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
-            <span>title / uri</span>
-            <span>source</span>
-            <span>class</span>
-            <span>freshness</span>
-            <span>updated</span>
-            <span />
+        // The rows have fixed tracks wider than a phone: they scroll here, not the page.
+        <div className="overflow-x-auto rounded-md border">
+          <div className="min-w-[45rem]">
+            <div className="grid grid-cols-[1fr_80px_90px_90px_140px_50px] gap-3 border-b bg-muted px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
+              <span>title / uri</span>
+              <span>source</span>
+              <span>class</span>
+              <span>freshness</span>
+              <span>updated</span>
+              <span />
+            </div>
+            {result.items.map((e) => (
+              <EntityRow key={e.entity_id} entity={e} />
+            ))}
           </div>
-          {result.items.map((e) => (
-            <EntityRow key={e.entity_id} entity={e} />
-          ))}
         </div>
       )}
 
       <Pagination total={result.total} limit={limit} offset={offset} params={params} />
-    </section>
+    </>
   );
 }
 
@@ -128,7 +140,7 @@ function Pagination({
 
   if (total <= limit) return null;
   return (
-    <nav className="mt-3 flex justify-between text-sm">
+    <nav aria-label="Pagination" className="mt-3 flex justify-between text-sm">
       <a
         href={offset > 0 ? `?${qs(prev)}` : undefined}
         className={

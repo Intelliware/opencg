@@ -111,7 +111,7 @@
 
 ## 5. Page frame and help page
 
-- [ ] 5.1 Add `PageHeader` (breadcrumbs, one `h1`, description, actions) with stories.
+- [x] 5.1 Add `PageHeader` (breadcrumbs, one `h1`, description, actions) with stories.
   - Use it on every route with today's heading text, and set `metadata.title` or `generateMetadata` to "`<title>` · openCG".
   - **Detail pages** (design D7):
     - `AuditRecordView` drops its `h2`, its outcome badge moves to the header's actions, and its four section labels (`div`s at lines 78, 83, 88 and 96) become `h2`s;
@@ -125,8 +125,8 @@
   - Update `navigation.spec.ts` (the entity detail check finds the `h1`), `queries.spec.ts:33,70` (still one "Audit #N" heading), and `EntityDetail.test.tsx` and `AuditRecordView.test.tsx`.
 
   Verify with vitest and `make e2e`
-- [ ] 5.2 Add `PageSkeleton` variants (table, canvas, detail, header placeholder) with stories, and a `loading.tsx` in each route segment: `graph`, `vectors`, `entities`, `entities/[id]`, `queries`, `queries/[id]`, `ingestion` and `help`. **Don't add a root `src/app/loading.tsx`.** The overview (`/`) instead renders its `PageHeader` and wraps its existing body in one `<Suspense>` with a skeleton of the current stat row and cards (design D8). List pages render their real header; `[id]` segments render the static breadcrumb parent and a two-line title placeholder. Shimmer is off under reduced motion. Verify by throttling the pipeline on your own stack (header or placeholder, then skeleton, before the data), and with the layout gate (6.2)
-- [ ] 5.3 Add `ErrorState` and `EmptyState`, each with stories (default, with action, long text).
+- [x] 5.2 Add `PageSkeleton` variants (table, canvas, detail, header placeholder) with stories, and a `loading.tsx` in each route segment: `graph`, `vectors`, `entities`, `entities/[id]`, `queries`, `queries/[id]`, `ingestion` and `help`. **Don't add a root `src/app/loading.tsx`.** The overview (`/`) instead renders its `PageHeader` and wraps its existing body in one `<Suspense>` with a skeleton of the current stat row and cards (design D8). List pages render their real header; `[id]` segments render the static breadcrumb parent and a two-line title placeholder. Shimmer is off under reduced motion. Verify by throttling the pipeline on your own stack (header or placeholder, then skeleton, before the data), and with the layout gate (6.2)
+- [x] 5.3 Add `ErrorState` and `EmptyState`, each with stories (default, with action, long text).
   - Add one root `src/app/error.tsx` (no per-segment copies: no route has its own layout). Retry runs `startTransition(() => { router.refresh(); reset(); })`. "Check service status" links to `/help`. `ErrorState` has a `page` variant (an `h1`) for the boundary and not-found page; `redesign-admin-overview` adds its card variant.
   - The reference ID is `error.digest`, or, with no digest, an ID from `crypto.randomUUID()` generated in a `useEffect` (never during render) and logged with the error to the console.
   - Add the test-only `src/app/e2e-fault/page.tsx`. It throws only when `OPENCG__ADMIN_UI__TEST_ROUTES` is `"1"` and `OPENCG__ENVIRONMENT` is `dev` or `test`, using `config.ts`'s rule that unset means `production`; otherwise it calls `notFound()`. Set the flag in `infra/compose/docker-compose.e2e.yml`. Make sure `make e2e`'s setup recreates the admin UI with the overlay, and that teardown restores it.
@@ -134,8 +134,8 @@
   - Add `not-found.tsx` (Overview, Help and palette links), and restyle `forbidden.tsx` into the frame.
 
   Verify with vitest renders (with and without a digest, and no randomness during render), an e2e that `/e2e-fault` shows the error state in the shell, an e2e for `/entities/does-not-exist`, and this check on your own local stack, never the shared one: `docker compose stop pipeline` shows the error state, and Retry recovers after a restart without a reload. Note the result in the pull request
-- [ ] 5.4 Add `/help` (design D9a) with the `serviceStatus()` helper in `src/lib/api.ts` (following `runGit`'s pattern, rethrowing `PipelineAuthError`), `ServiceStatus`, the `#connect` section (showing and copying `<base>/mcp`, with trailing slashes normalised) and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass the admin UI `OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}` in `infra/compose/docker-compose.yml`, the MCP server's own expression. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with vitest of the unset URL, the `/mcp` normalisation, and a failing ingestion read with a healthy pipeline read ("Not answering" and "Answering"), with no compose service stopped
-- [ ] 5.5 Small fixes on the pages this slice doesn't redesign (design D10):
+- [x] 5.4 Add `/help` (design D9a) with the `serviceStatus()` helper in `src/lib/api.ts` (following `runGit`'s pattern, rethrowing `PipelineAuthError`), `ServiceStatus`, the `#connect` section (showing and copying `<base>/mcp`, with trailing slashes normalised) and the shortcut list, plus stories for `ServiceStatus` (answering, not answering, unknown). Pass the admin UI `OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}` in `infra/compose/docker-compose.yml`, the MCP server's own expression. Verify with an e2e that `/help` renders both services' status and the MCP URL when it is set, and with vitest of the unset URL, the `/mcp` normalisation, and a failing ingestion read with a healthy pipeline read ("Not answering" and "Answering"), with no compose service stopped
+- [x] 5.5 Small fixes on the pages this slice doesn't redesign (design D10):
   - labels for the vector query and `top_k`, the entity filters and freshness select, and the Concepts search;
   - 24 × 24 px or larger close buttons in `dialog.tsx` and `sheet.tsx`;
   - a visible focus ring on `FilterChipBar`;
@@ -146,6 +146,10 @@
 
   Verify with the gates in 6.1 and 6.3
 - [ ] 5.6 Checkpoint: add `/help` to `scripts/hydration-stress.cjs`'s route list (line 120), and start half its browsers with the `opencg_sidebar=collapsed` cookie. Then run the full `make hydration-stress` (7 × 30) against the production image now that the frame and segment `loading.tsx` files exist. If a segment reproduces a stuck navigation, replace its `loading.tsx` with the in-page `Suspense` fallback (design D7: same header and skeleton), rerun, and record it in design.md's Risks. Verify that it exits 0, and attach the JSON summary to the pull request
+
+  The script changes are in. The full 7 × 30 run passed against the production build on a private port with a stub pipeline: 1,890 loads, no hydration or console error, no stuck navigation, with three of the seven browsers collapsed. The run against the production image on a seeded stack, and the summary for the pull request, are left for phase 8 (8.3).
+
+Left for phase 8 (8.2), because the shared stack is in use for the owner's hands-on checks: `make e2e` for 5.1, 5.3 and 5.4 (`e2e/frame.spec.ts`, and the updated `navigation.spec.ts` and `queries.spec.ts`). Each check was run by hand against the production build on a private port with a stub pipeline, as was 5.3's outage check: with the stub stopped, `/queries` shows the error state, and Retry recovers without a reload once it is back.
 
 ## 6. Cross-route quality gates (integration)
 

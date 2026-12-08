@@ -332,7 +332,7 @@ export function GraphExplorer({
         // Hold the card's column while it loads, from the first render when
         // the URL has a focus, so the map does not resize under the pointer
         // when the card arrives.
-        <aside className="w-full shrink-0 lg:w-80" aria-hidden>
+        <aside className="hidden shrink-0 lg:block lg:w-80" aria-hidden>
           <Skeleton className="h-64 w-full rounded-lg" />
         </aside>
       ) : null}

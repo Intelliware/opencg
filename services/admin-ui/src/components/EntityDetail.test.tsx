@@ -103,3 +103,22 @@ describe("EntityDetail", () => {
     expect(screen.getByText("prompt caching")).toHaveAttribute("href", "/queries/9");
   });
 });
+
+describe("EntityDetail inside the detail page", () => {
+  it("leaves the title and tombstone badge to the page header", () => {
+    render(<EntityDetail entity={{ ...base, title: "unique-title", tombstoned_at: new Date().toISOString() }} showTitle={false} />);
+    expect(screen.queryByText("unique-title")).toBeNull();
+    expect(screen.queryByText(/Tombstoned at/)).toBeNull();
+  });
+
+  it("titles its sections with h2s, under the page's h1", () => {
+    render(<EntityDetail entity={base} showTitle={false} />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Lineage",
+      "Body",
+      "Metadata",
+      "Recent audit appearances (0)",
+    ]);
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+});

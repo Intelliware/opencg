@@ -2,7 +2,7 @@
 
 import { Menu, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BrandMark } from "@/components/BrandMark";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -13,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { handOverFocus } from "@/lib/focus";
+import { markPlatform } from "@/lib/platform";
 import { MAIN_ID, SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
+import { ShellContext } from "@/lib/shell-context";
 import { type ShortcutAction, useShortcuts } from "@/lib/shortcuts";
 
 const DESKTOP = "(min-width: 768px)";
@@ -67,6 +69,14 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
 
   const menuButton = useRef<HTMLButtonElement>(null);
 
+  // A server error with no Suspense boundary below it makes React render the
+  // whole document in the browser, where the head's inline platform script
+  // does not run again. Every route has a boundary; this keeps the key labels
+  // right if one ever does not.
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-platform")) markPlatform();
+  }, []);
+
   // Opened from the phone drawer, which closes as they open: focus goes back
   // to the drawer's menu button, not to a control inside the drawer.
   const openPalette = useCallback(() => {
@@ -81,6 +91,8 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
     setDrawerOpen(false);
     setShortcutsOpen(true);
   }, [drawerOpen]);
+
+  const shellActions = useMemo(() => ({ openPalette, openShortcuts }), [openPalette, openShortcuts]);
 
   useShortcuts((action: ShortcutAction) => {
     switch (action.kind) {
@@ -164,10 +176,10 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
         id={MAIN_ID}
         tabIndex={-1}
         style={{ "--shell-offset": shellOffset(collapsed) } as CSSProperties}
-        className="mx-auto max-w-7xl px-4 py-6 focus:outline-none md:ml-[var(--shell-offset)] md:px-6"
+        className="mx-auto min-w-0 max-w-7xl px-4 py-6 focus:outline-none md:ml-[var(--shell-offset)] md:px-6"
       >
         {open ? <ModeBanner /> : null}
-        {children}
+        <ShellContext.Provider value={shellActions}>{children}</ShellContext.Provider>
       </main>
 
       <CommandPalette

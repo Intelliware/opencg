@@ -65,7 +65,8 @@ export function RunNowPanel() {
   return (
     <Card id={RUN_NOW_SECTION_ID} className="scroll-mt-16">
       <CardContent className="p-3">
-        <form onSubmit={submit} className="flex items-center gap-2">
+        {/* Field above button on a phone, side by side from 640 px. */}
+        <form onSubmit={submit} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
           <Input
             ref={input}
             id={RUN_NOW_INPUT_ID}
@@ -83,7 +84,7 @@ export function RunNowPanel() {
             {busy ? "Starting…" : "Run now"}
           </Button>
           {error ? (
-            <span className="self-center text-xs text-danger-fg">
+            <span className="text-xs text-danger-fg sm:self-center">
               {error}
             </span>
           ) : null}

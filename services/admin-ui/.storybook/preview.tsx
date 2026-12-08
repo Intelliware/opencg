@@ -5,11 +5,11 @@ import "@fontsource-variable/inter/wght.css";
 import "./preview.css";
 
 import { TooltipProvider } from "../src/components/ui/tooltip";
-import { PLATFORM_SCRIPT } from "../src/lib/platform";
+import { markPlatform } from "../src/lib/platform";
 
 // layout.tsx inlines this in the document head; Storybook has no layout, so
 // run it once here and shortcut hints match the machine viewing them.
-new Function(PLATFORM_SCRIPT)();
+markPlatform();
 
 // Capitalised: Storybook renders decorators inside a React render, so hooks
 // are valid here; the name tells eslint-plugin-react-hooks the same.

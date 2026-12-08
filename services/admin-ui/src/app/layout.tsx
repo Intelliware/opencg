@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import localFont from "next/font/local";
 import { connection } from "next/server";
@@ -23,8 +24,9 @@ const inter = localFont({
   variable: "--font-sans",
 });
 
-export const metadata = {
-  title: "openCG — Admin",
+export const metadata: Metadata = {
+  // Each page names itself; the template adds the product: "Queries · openCG".
+  title: { default: "openCG", template: "%s · openCG" },
   description: "Inspect queries, audits, and provider health.",
   icons: { icon: "/opencg-logo.png" },
 };

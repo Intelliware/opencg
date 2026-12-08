@@ -333,6 +333,8 @@ services:
       OPENCG__ADMIN_UI__PUBLIC_URL: ${OPENCG__ADMIN_UI__PUBLIC_URL:-http://localhost:${OPENCG__ADMIN_UI__HOST_PORT:-3000}}
       # Server-side sign-in sessions live in Valkey.
       OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      # The help page shows `<this>/mcp`; the same expression as the MCP server's own.
+      OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
     depends_on:
       pipeline: { condition: service_healthy }
       valkey:   { condition: service_healthy }

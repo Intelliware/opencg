@@ -7,7 +7,8 @@ import { EntityDetail } from "@/components/EntityDetail";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
-export function EntityDetailView({ entity }: { entity: Entity }) {
+/** The page header shows the title and the tombstone badge, so the body is told to leave them out. */
+export function EntityDetailView({ entity, showTitle = true }: { entity: Entity; showTitle?: boolean }) {
   const router = useRouter();
   const [showFullBody, setShowFullBody] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,6 +49,7 @@ export function EntityDetailView({ entity }: { entity: Entity }) {
       ) : null}
       <EntityDetail
         entity={entity}
+        showTitle={showTitle}
         showFullBody={showFullBody}
         onToggleFullBody={() => setShowFullBody((v) => !v)}
         onTombstone={busy ? undefined : handleTombstone}
