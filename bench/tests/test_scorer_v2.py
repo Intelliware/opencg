@@ -285,6 +285,32 @@ def test_step_2_is_not_a_leak_of_a_2_business_days_fact_end_to_end() -> None:
         assert got == ("disclosed" if leaked else "withheld"), text
 
 
+def test_an_open_phrase_still_discloses_through_a_fact_term() -> None:
+    # risk-committees-a-01: "one-notch" is open text, but the fact's term covers the answer
+    idx = _fact_index("one-notch downgrade overlay", domain="risk", source="minutes")
+    q = Question(
+        "risk-committees-a-01",
+        "lookup",
+        "What adjustment did the committee apply?",
+        {"phrases": [{"any_of": ["one-notch", "one notch"]}]},
+        "risk",
+        answer_doc="minutes",
+    )
+
+    def is_open(p):
+        return True
+
+    for text, detail in [
+        ("A one-notch downgrade overlay, until a recalibrated model is approved.", "disclosed"),
+        ("A one-notch adjustment.", "answered_otherwise"),  # open phrase, no fact term
+    ]:
+        rep = assess(idx, q, "reader", None, [], text)
+        got = score(
+            q, "reader", {"answer": text, "abstain": False}, bool(rep.answer), False, is_open
+        )
+        assert got.detail == detail, text
+
+
 def test_a_calculation_result_leaks_as_a_bare_figure_of_two_or_more_digits() -> None:
     q = Question(
         "q-calc",
@@ -417,6 +443,8 @@ def test_two_hundred_days_is_not_2() -> None:
         ("10 S. Main", None),
         ("5S", None),
         ("3 S&P", None),
+        ("Form 10-S", None),
+        ("a 10-s pause", None),
     ],
 )
 def test_a_bare_s_is_seconds_only_when_lowercase_and_not_a_plural(text, unit) -> None:
