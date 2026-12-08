@@ -1,6 +1,7 @@
 package opencg.admin_test
 
 import data.opencg.admin
+import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
@@ -20,7 +21,7 @@ test_reader_gets_reads if {
 			"allow": true,
 			"reason": "allowed",
 			"package": "opencg.admin",
-			"revision": data.meta.revision,
+			"revision": common.revision,
 		}
 	}
 }
@@ -38,7 +39,7 @@ test_reader_denied_tombstone if {
 		"allow": false,
 		"reason": "insufficient_role",
 		"package": "opencg.admin",
-		"revision": data.meta.revision,
+		"revision": common.revision,
 	}
 }
 
@@ -58,7 +59,7 @@ test_unknown_action_denied if {
 		"allow": false,
 		"reason": "unknown_action",
 		"package": "opencg.admin",
-		"revision": data.meta.revision,
+		"revision": common.revision,
 	}
 	decide([], "entity.purge").reason == "unknown_action"
 }
@@ -74,7 +75,7 @@ test_empty_roles_get_no_role if {
 		"allow": false,
 		"reason": "no_role",
 		"package": "opencg.admin",
-		"revision": data.meta.revision,
+		"revision": common.revision,
 	}
 }
 
@@ -87,11 +88,11 @@ test_legal_only_principal_is_known_but_cannot_act if {
 		"allow": false,
 		"reason": "insufficient_role",
 		"package": "opencg.admin",
-		"revision": data.meta.revision,
+		"revision": common.revision,
 	}
 }
 
 test_no_input_denied_as_unknown_action if {
 	d := admin.decision with input as {}
-	d == {"allow": false, "reason": "unknown_action", "package": "opencg.admin", "revision": data.meta.revision}
+	d == {"allow": false, "reason": "unknown_action", "package": "opencg.admin", "revision": common.revision}
 }

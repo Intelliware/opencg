@@ -100,6 +100,16 @@ sql() {
     sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"' sh "$1" </dev/null
 }
 
+# check_demo_policy: OPA grants confidential:wealth to the wealth role, which only
+# the demo overlay's data (infra/opa/demo/) makes a confidential domain.
+check_demo_policy() {
+  curl -fsS --max-time 10 -X POST -H 'content-type: application/json' \
+    -d '{"input":{"principal":{"roles":["reader","wealth"]},"candidates":[{"entity_id":"probe","classification":"confidential:wealth"}]}}' \
+    "http://127.0.0.1:$(cfg OPENCG__OPA__HOST_PORT 8281)/v1/data/opencg/entitlement/decisions" |
+    python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin)["result"]["decisions"]["probe"]["allow"] else 1)' ||
+    die "OPA has not loaded the demo confidential domains (infra/opa/demo/); start the stack with make demo-up"
+}
+
 # DEMO_RESET_REASON tags the concept tombstones demo-reset makes, so demo-seed
 # can restore exactly those (and not a concept a reviewer tombstoned).
 DEMO_RESET_REASON="demo-reset"

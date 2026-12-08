@@ -26,7 +26,7 @@ The demo SHALL load a bulk corpus only from a version listed in the committed co
 
 ### Requirement: Classification per corpus folder
 
-The seed SHALL ingest each `corpus/<division>/<class>/` folder as its own run, classified `public`, `internal` or `confidential:<division>` to match the folder. Corpus entities MUST have source URIs distinct from every showcase pack's, so a pack reset never selects a corpus entity. Before ingesting, the seed MUST fail if any corpus division is missing from the policy's confidential domains or from the demo personas' domain roles.
+The seed SHALL ingest each `corpus/<division>/<class>/` folder as its own run, classified `public`, `internal` or `confidential:<division>` to match the folder. Corpus entities MUST have source URIs distinct from every showcase pack's, so a pack reset never selects a corpus entity. Before ingesting, the seed MUST fail if any corpus division is missing from the demo policy data's confidential domains or from the demo personas' domain roles.
 
 #### Scenario: Confidential folder
 
@@ -45,13 +45,32 @@ The seed SHALL ingest each `corpus/<division>/<class>/` folder as its own run, c
 
 #### Scenario: Division without a policy domain
 
-- **WHEN** a corpus version names a division that isn't a confidential domain in the policy data
+- **WHEN** a corpus version names a division that isn't a confidential domain in the demo policy data
 - **THEN** the seed exits non-zero before ingesting and names the missing domain
 
 #### Scenario: Re-seeding is safe
 
 - **WHEN** the same corpus version is seeded twice
 - **THEN** the second run creates no duplicate entities
+
+### Requirement: Demo confidential domains only on the demo stack
+
+The demo's confidential domains, for the packs and every corpus division, SHALL live in a demo-only policy data file that only the demo compose overlay loads into OPA. The base policy data, which every other stack loads, MUST NOT list any of them. With the overlay loaded, every decision MUST echo a revision that also covers the demo data. The seed MUST stop before changing any persona or document if OPA has not loaded the demo data.
+
+#### Scenario: A plain group name opens nothing in a real deployment
+
+- **WHEN** OPA runs with the base policy data only, and a principal holding `reader` and a role named after a demo division (such as `hr`) asks for a `confidential:<division>` candidate
+- **THEN** the candidate is denied as `unknown_classification`
+
+#### Scenario: The demo stack opens a division to its role
+
+- **WHEN** OPA runs with the demo overlay, and a principal holding `reader` and a division's role asks for that division's `confidential:<division>` candidate
+- **THEN** the candidate is allowed, and the decision's revision is the demo overlay's
+
+#### Scenario: Seeding a stack started without the overlay
+
+- **WHEN** `make demo-seed` runs and OPA, after being recreated, does not grant a demo domain to its role
+- **THEN** the seed exits non-zero and says to start the stack with `make demo-up`
 
 ### Requirement: Corpus extraction is opt-in
 

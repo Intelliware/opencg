@@ -3,7 +3,7 @@
 The showcase packs (`add-showcase-seed-packs`) established how demo data is loaded:
 
 - **Ingestion:** `demo/scripts/seed.sh` copies each `<pack>/<class>` folder inside the ingestion container to `/tmp`, commits it, and ingests it with `opencg_ingestion.cli git … --classification`. The demo overlay allows local paths under `/tmp`.
-- **Access:** domain roles, personas and service accounts come from `demo/personas.json`, and are created with `kcadm` against the bundled Keycloak. `confidential_domains` lives in `infra/opa/data/opencg.json`, because OPA can't merge a second data file into the same list.
+- **Access:** domain roles, personas and service accounts come from `demo/personas.json`, and are created with `kcadm` against the bundled Keycloak. `confidential_domains` lives in `infra/opa/data/opencg.json`, because OPA can't merge a second data file into the same list. The packs' three domains were added there; D7 moves every demo domain out of it.
 - **Reset:** `make demo-reset` selects a pack's entities by exact source URI prefix (`git://opencg-demo-<pack>-<class>/`).
 
 The Juniper Bay corpus holds 1,524 Markdown documents (101 public, 910 internal, 513 confidential, 8.2 MB) under `corpus/<division>/<class>/`, spread over 14 divisions. Each document has YAML front matter (`id`, `classification`, `refers_to`, …). The corpus also has 345 questions and 1,964 facts with 2,750 leak terms. It has no releases yet.
@@ -58,7 +58,7 @@ Corpus runs pass `OPENCG__PROVIDERS__EXTRACTION__ENABLED=false` unless `CORPUS_E
 
 ### D5. All 14 divisions in policy and personas, always
 
-- **Policy:** `confidential_domains` gains `capital-markets`, `commercial`, `compliance`, `corporate`, `digital`, `finance`, `hr`, `insurance`, `risk`, `technology` and `treasury`, with a policy test for each.
+- **Policy:** `capital-markets`, `commercial`, `compliance`, `corporate`, `digital`, `finance`, `hr`, `insurance`, `risk`, `technology` and `treasury` become confidential domains on the demo stack (D7), with a policy test for each.
 - **Roles:** `demo/personas.json` gains their domain roles.
 - **Service accounts:** one per division without one, `opencg-demo-<division>` with `reader` plus the division role. The existing `opencg-demo-advisor`, `-payments-ops` and `-branch` accounts serve wealth, payments and retail.
 - **`demo-compliance`** gets every domain role.
@@ -69,7 +69,7 @@ These are created on every seed, with or without `CORPUS`. A domain role grants 
 
 *Alternative:* create them only when `CORPUS` is set. That would mean a second, partial seed would strip roles that the first one granted.
 
-The domain list is duplicated in `corpora.json`. A seed check fails if any corpus division is missing from the policy data or `personas.json`.
+The domain list is duplicated in `corpora.json`. A seed check fails if any corpus division is missing from the demo policy data or `personas.json`.
 
 ### D6. `make demo-corpus-smoke`: a deterministic leak and coverage check
 
@@ -80,6 +80,19 @@ The smoke check runs by hand after a corpus seed, retrieving only, with no model
 3. **Coverage.** For every question with a division `persona_domain`, retrieval as that division's service account is checked for the `answer_doc` among the fragments. Questions whose `persona_domain` is `public` or `internal` are retrieved as `opencg-demo-reader`. The check reports the hit rate overall and by division. **This is information, not pass or fail.** It is the first recall@k number the benchmark will improve on.
 
 The leak-term matching lives in a small Python module under `demo/scripts/`, so `add-benchmark-harness` imports it instead of copying it.
+
+### D7. Demo domains only in a demo policy overlay
+
+The demo's 14 confidential domains (the packs' `wealth`, `payments` and `retail`, and the 11 other corpus divisions) live in `infra/opa/demo/opencg-demo.json`, under a top-level `demo` key. The base data, `infra/opa/data/opencg.json`, keeps only `legal`. The demo compose overlay mounts `infra/opa/demo/` read-only at `/policy/demo` and adds that path to OPA's command, which is otherwise the base command. No other stack loads it.
+
+- **Policy:** `opencg.common.confidential_domains` is the union of `data.confidential_domains` and `data.demo.confidential_domains`. The entitlement package and the known roles use that set.
+- **Revision:** the demo file carries its own revision, `demo.meta.revision`, the hash of the policies, `data/` and `demo/`. A decision echoes it when the overlay is loaded, and the base revision otherwise, so an audit row names the rules that made the decision. `make opa-revision` writes both, and `make opa-test` checks both.
+- **Seeding:** `demo-seed` recreates `opa` with the overlay, instead of restarting it, then asks OPA for one demo decision. If the stack was started without the overlay, the seed stops and says to run `make demo-up`.
+- **Tests:** a Rego test masks the overlay and checks that every demo domain is an unknown domain, so a principal holding a plain group called `hr` gets nothing confidential. Script tests check that the base data names no demo domain, and that only the demo overlay loads `infra/opa/demo/`, with the base command plus that path.
+
+*Why:* review of the programme pull request ([#10](https://github.com/Intelliware/opencg/pull/10)). With the names in the base data, a production IdP group called `hr`, `finance` or `risk` opened `confidential:<division>` content, even without `reader`. The demo's division names are not every deployment's.
+
+*Alternative:* a second file at the data root with its own `confidential_domains`. OPA refuses to merge two files that set the same key, which is why the base file held the list. A separate key in a demo-only file avoids that. Overriding the whole data mount in the overlay would duplicate the base data.
 
 ### Measurement
 

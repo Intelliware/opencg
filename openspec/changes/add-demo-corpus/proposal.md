@@ -19,7 +19,7 @@ Roadmap item `add-demo-corpus` (Now band, first in the benchmark programme). The
 - **Corpus sources are kept apart from the packs.** Their source URIs start `git://opencg-corpus-<division>-<class>/`, so `make demo-reset PACK=retail` never touches the corpus's retail division.
 - **Knowledge-graph text extraction is off by default** for the corpus, about 4,600 chunks. Seeding stays fast, free and deterministic. `CORPUS_EXTRACT=1` turns it on and prints an estimate first.
 - **Access for all 14 divisions:**
-  - `confidential_domains` gains the 11 corpus divisions the packs don't already cover;
+  - all 14 divisions, the packs' three included, are confidential domains on the demo stack only: they move to a demo-only OPA data file that only the demo overlay loads, and the base policy data keeps only `legal`;
   - `demo/personas.json` gains their domain roles, and one service account per division (`opencg-demo-<division>`) for scripted checks and the benchmark;
   - `demo-compliance` gets every domain role.
 - **`make demo-corpus-smoke`** runs by hand against a seeded corpus. It asks every corpus question:
@@ -46,8 +46,8 @@ None. The showcase packs keep their behaviour. The roadmap item listed `showcase
   - new `demo/scripts/corpus-smoke.sh`;
   - new `demo/corpora.json`;
   - `demo/personas.json`;
-  - `infra/compose/docker-compose.demo.yml` gets a read-only mount of `demo/.corpus`;
-  - `infra/opa/data/opencg.json`, with regenerated revision and policy tests;
+  - `infra/compose/docker-compose.demo.yml` gets a read-only mount of `demo/.corpus`, and loads the demo policy data into OPA;
+  - new `infra/opa/demo/opencg-demo.json`; `infra/opa/data/opencg.json`, `policies/common.rego`, `entitlement.rego` and `revision.py`, with regenerated revisions and policy tests;
   - `Makefile`, `.gitignore`, `docs/DEMO.md`.
 - **Other repository:** a release workflow in `Intelliware/juniper-bay-corpus`, and its `v1.0.0` release.
 - **Resources:** about 1,524 documents and 4,600 chunks embedded by the local Ollama model. Extraction is off by default, so there is no model cost.

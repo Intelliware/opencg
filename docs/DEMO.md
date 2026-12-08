@@ -155,6 +155,8 @@ The packs show the persona split with a few dozen documents. The Juniper Bay cor
 
 **Personas.** Each division has a role named after it (`hr`, `risk`, `capital-markets` and so on) and a service account, `opencg-demo-<division>`, for scripted checks. The pack personas keep their roles, and `demo-compliance` holds every division's role.
 
+These division and pack names are confidential domains only on the demo stack. `make demo-up` gives OPA the demo's policy data from `infra/opa/demo/`, which no other stack loads. In a real deployment, a group that happens to be called `hr` or `finance` opens nothing confidential.
+
 **Working on the corpus.** `make demo-seed CORPUS_DIR=<path-to-corpus-checkout>` loads a local checkout instead of a release. There is no checksum, so the seed says the result is not reproducible.
 
 ## Known limitations
@@ -170,7 +172,8 @@ The packs show the persona split with a few dozen documents. The Juniper Bay cor
 |---|---|
 | `demo tooling runs only with OPENCG__ENVIRONMENT=dev` | Set `OPENCG__ENVIRONMENT=dev` in `.env` |
 | `OPENCG__DEMO__PASSWORD is not set` | Copy the line from `.env.example` into `.env` |
-| Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It restarts OPA so the demo domains load, and adds the demo roles to the `opencg` token scope |
+| Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It recreates OPA with the demo policy data, and adds the demo roles to the `opencg` token scope |
+| `OPA has not loaded the demo confidential domains` | The stack started without the demo policy data. Run `make demo-up`, then seed again |
 | Tool sign-in fails or loops | Check `http://localhost:8380` is reachable and `OPENCG__KEYCLOAK__PUBLIC_URL` matches it; use a persona API key meanwhile |
 | Graph is empty | Set `OPENCG__PROVIDERS__CHAT__API_KEY` in `.env`, run `make demo-up` so `ingestion` restarts with it, then re-run `make demo-seed` |
 | `checksum mismatch` while seeding the corpus | The download was altered or incomplete; nothing was loaded. Run the seed again, and if it persists, check `demo/corpora.json` against the corpus release |

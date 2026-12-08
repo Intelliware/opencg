@@ -1,16 +1,12 @@
 {
   "meta": {
-    "revision": "7eedfa15d32975e7cead541e3cec78213791295140478e9b91f96f2a336b290a"
+    "revision": "5311f5538ecadf935b2c64dc5a53b43c238acc44e91939a86de8fce750995fc2"
   },
   "classifications": {
     "public": ["reader", "admin"],
     "internal": ["reader", "admin"]
   },
-  "confidential_domains": [
-    "legal", "wealth", "payments", "retail",
-    "capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr",
-    "insurance", "risk", "technology", "treasury"
-  ],
+  "confidential_domains": ["legal"],
   "actions": {
     "retrieve": ["reader", "admin"],
     "search.vector": ["reader", "admin"],

@@ -162,16 +162,16 @@ e2e-ui: ## Playwright UI mode; leaves the e2e overlay applied between runs
 storybook: ## Build the admin UI Storybook (static output is gitignored)
 	pnpm --filter @opencg/admin-ui build-storybook
 
-opa-test: ## OPA policy tests (`opa test`), format + strict check, and the meta.revision staleness check
-	$(OPA_RUN) check --strict policies data
+opa-test: ## OPA policy tests (`opa test`, base data plus the demo overlay), format + strict check, and the revision staleness check
+	$(OPA_RUN) check --strict policies data demo
 	$(OPA_RUN) fmt --list --fail policies
-	$(OPA_RUN) test --verbose=false policies data
+	$(OPA_RUN) test --verbose=false policies data demo
 	python3 infra/opa/revision.py --check
 
 api-key: ## Print a new dev-only API key and its key-file entry: `make api-key NAME=ci ROLES=reader`
 	@python3 scripts/new-api-key.py "$(NAME)" "$(PRINCIPAL)" "$(or $(ROLES),reader)"
 
-opa-revision: ## Recompute infra/opa/data/opencg.json meta.revision after editing a policy or data file
+opa-revision: ## Recompute the OPA revisions (data/opencg.json, demo/opencg-demo.json) after editing a policy or data file
 	python3 infra/opa/revision.py --write
 
 check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc / .github/copilot-instructions.md bodies differ

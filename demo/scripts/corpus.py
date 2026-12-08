@@ -40,6 +40,7 @@ from leakterms import find_leaks, leak_terms
 DEMO = Path(__file__).resolve().parent.parent
 ROOT = DEMO.parent
 CACHE = DEMO / ".corpus"
+DEMO_POLICY = "infra/opa/demo/opencg-demo.json"
 CLASSES = ("public", "internal", "confidential")
 TOP_K = 10
 CORPUS_URI_PREFIX = "git://opencg-corpus-"
@@ -138,19 +139,24 @@ def _copy_local(src: Path) -> Path:
     return dst
 
 
+def demo_policy_domains() -> set[str]:
+    """The confidential domains the demo stack's OPA knows: base data plus the demo overlay."""
+    base = json.loads((ROOT / "infra/opa/data/opencg.json").read_text())["confidential_domains"]
+    demo = json.loads((ROOT / DEMO_POLICY).read_text())["demo"]["confidential_domains"]
+    return set(base) | set(demo)
+
+
 def _check_divisions(divisions: list[str], root: Path) -> None:
     present = sorted(p.name for p in (root / "corpus").iterdir() if p.is_dir())
     if present != sorted(divisions):
         die(f"corpus divisions {present} don't match the expected {sorted(divisions)}")
-    policy = set(
-        json.loads((ROOT / "infra/opa/data/opencg.json").read_text())["confidential_domains"]
-    )
+    policy = demo_policy_domains()
     roles = {r["name"] for r in json.loads((DEMO / "personas.json").read_text())["roles"]}
     missing_policy = [d for d in divisions if d not in policy]
     missing_roles = [d for d in divisions if d not in roles]
     if missing_policy:
         die(
-            "not confidential domains in infra/opa/data/opencg.json: "
+            f"not confidential domains in {DEMO_POLICY}: "
             + ", ".join(missing_policy)
             + " (add them, then make opa-revision)"
         )

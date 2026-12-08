@@ -216,8 +216,10 @@ restore_reset_concepts() {
   say "$n concept(s) restored from demo-reset"
 }
 
-# OPA reads its data only at start; restart it so the demo domains are loaded.
-"${COMPOSE[@]}" restart opa >/dev/null
+# OPA reads its data only at start, and only the demo overlay loads the demo
+# domains (infra/opa/demo/), so recreate it with the overlay and check it took.
+"${COMPOSE[@]}" up -d --wait --no-deps --force-recreate opa >/dev/null
+check_demo_policy
 say "OPA reloaded (demo confidential domains)"
 
 say "Keycloak: demo roles, personas and service accounts"

@@ -17,7 +17,7 @@
 
 ## 3. Policy and personas
 
-- [x] 3.1 Add the 11 new divisions to `confidential_domains`, with one policy test each. Run `make opa-revision && make opa-test`
+- [x] 3.1 Make the 11 new divisions confidential domains, with one policy test each. Run `make opa-revision && make opa-test`. (Moved to the demo-only policy data by 8.1.)
 - [x] 3.2 `demo/personas.json`: the 11 domain roles; service accounts `opencg-demo-<division>` for the 11; `demo-compliance` gets all 14 roles
 - [x] 3.3 Re-seed the packs on a stack seeded before this change, and confirm that `sync_roles` grants the new roles and that `make demo-smoke` still passes. The roles, scope mappings and 11 service accounts were added to a stack seeded by `add-showcase-seed-packs`. **Finding:** with the corpus loaded, `make demo-smoke` fails two reader-referral checks (wealth-1, retail-1), because a corpus procedure outranks the pack's referral document. On a pack-only stack (CI's `stack` job) it is unaffected. Documented in `docs/DEMO.md` (Known limitations) and design (Risks)
 
@@ -51,3 +51,7 @@
 - [x] 7.3 `openspec validate add-demo-corpus --strict`. Commit, push, open the pull request
 - [ ] 7.4 After merge: `openspec archive add-demo-corpus`, and delete the roadmap item in the same pull request
 - [x] 7.5 Owner decision (2026-12-07): match leak terms only in corpus fragments, so a generic phrase in a public pack document isn't reported as a leak (design D6, Risks). `fragment_leaks` in `corpus.py`, with unit tests for a corpus hit, a pack fragment carrying a leak term, and a confidential pack fragment
+
+## 8. Review fixes ([#10](https://github.com/Intelliware/opencg/pull/10))
+
+- [x] 8.1 Move every demo confidential domain (packs and corpus divisions) from `infra/opa/data/opencg.json` to the demo-only `infra/opa/demo/opencg-demo.json`, loaded only by the demo compose overlay (design D7). The policy unions the two lists. The demo file has its own revision, and `make opa-revision` and `make opa-test` handle both. `demo-seed` recreates `opa` and checks that a demo domain is granted. Rego tests check that, with the base data only, no demo domain is granted to a plain group name, and script tests check the compose wiring. Run `make opa-revision && make opa-test`

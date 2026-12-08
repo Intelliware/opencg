@@ -128,10 +128,7 @@ def test_persona_clients_pick_the_single_domain_account():
 
 def test_manifest_divisions_are_policy_domains_and_roles():
     manifest = json.loads((corpus.DEMO / "corpora.json").read_text())
-    root = corpus.ROOT
-    policy = set(
-        json.loads((root / "infra/opa/data/opencg.json").read_text())["confidential_domains"]
-    )
+    policy = corpus.demo_policy_domains()
     roles = {r["name"] for r in json.loads((corpus.DEMO / "personas.json").read_text())["roles"]}
     for name, entry in manifest.items():
         assert entry["latest"] in entry["versions"], name
