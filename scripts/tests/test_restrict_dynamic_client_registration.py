@@ -321,6 +321,15 @@ def test_restrict_warns_about_a_dev_imported_realm(fake: Path) -> None:
     assert "recreate the keycloak database" in p.stderr
 
 
+def test_expected_clients_match_the_script_and_the_runbook() -> None:
+    block = re.search(r"^expected='(.*?)'$", RESTRICT.read_text(), re.S | re.M)
+    assert block is not None
+    assert block.group(1).split("\n") == EXPECTED_CLIENTS
+    runbook = OPERATIONS.read_text()
+    for client in EXPECTED_CLIENTS:
+        assert f"`{client}`" in runbook, client
+
+
 # --- idp-prod-check.sh --------------------------------------------------------
 
 DOCKER_STUB = r"""#!/bin/bash
