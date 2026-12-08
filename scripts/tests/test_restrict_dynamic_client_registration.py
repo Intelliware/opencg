@@ -208,7 +208,7 @@ def test_entrypoint_still_refuses_dev_only_values_in_production(tmp_path: Path) 
 
 FAKE_KCADM = r"""#!/bin/bash
 # Fake kcadm.sh: logs argv (and whether KC_CLI_PASSWORD was set) and answers
-# from the FAKE_* files, in the CSV formats Keycloak 26.8.1 prints.
+# from the FAKE_* files, in the CSV and JSON formats Keycloak 26.8.1 prints.
 printf 'ARGV %s\n' "$*" >>"$FAKE_DIR/log"
 config=""
 prev=""
@@ -225,8 +225,10 @@ case "$*" in
     cat "$FAKE_DIR/components" ;;
   "get components/"*"config(max-clients)"*) cat "$FAKE_DIR/max-clients" ;;
   "update components/"*) [ -f "$FAKE_DIR/update-noop" ] || echo 0 >"$FAKE_DIR/max-clients" ;;
-  "get clients -r opencg -q clientId=opencg-smoke"*) cat "$FAKE_DIR/smoke-enabled" ;;
-  "get clients -r opencg --fields clientId"*) cat "$FAKE_DIR/clients" ;;
+  "get clients -r opencg --fields id,clientId,enabled --format json"*) cat "$FAKE_DIR/clients.json" ;;
+  "get users -r opencg -q username="*)
+    user="${6#username=}"
+    if [ -f "$FAKE_DIR/user-$user.json" ]; then cat "$FAKE_DIR/user-$user.json"; else printf '[ ]'; fi ;;
   *) echo "fake kcadm: unexpected $*" >&2; exit 3 ;;
 esac
 """
@@ -239,6 +241,69 @@ fe2adbcf-0000,rsa-generated,
 """
 
 
+def jackson_string(value: str) -> str:
+    """A JSON string as kcadm's Jackson printer writes it: control characters
+    escaped (uppercase \\uXXXX), everything else, non-ASCII included, raw."""
+    short = {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f"}
+    out = []
+    for ch in value:
+        if ch in ('"', "\\"):
+            out.append("\\" + ch)
+        elif ch in short:
+            out.append(short[ch])
+        elif ord(ch) < 0x20:
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def kcadm_json(objects: list[dict[str, object]]) -> str:
+    """`kcadm.sh get ... --format json` output: Jackson's pretty printer, with
+    no newline after the closing bracket."""
+    if not objects:
+        return "[ ]"
+    rendered = []
+    for obj in objects:
+        fields = []
+        for key, value in obj.items():
+            text = (
+                ("true" if value else "false")
+                if isinstance(value, bool)
+                else jackson_string(str(value))
+            )
+            fields.append(f'  "{key}" : {text}')
+        rendered.append(",\n".join(fields))
+    return "[ {\n" + "\n}, {\n".join(rendered) + "\n} ]"
+
+
+def client(name: str, enabled: bool = True, cid: str | None = None) -> dict[str, object]:
+    return {
+        "id": cid or f"id-{len(name)}-{abs(hash(name)) % 10**8}",
+        "clientId": name,
+        "enabled": enabled,
+    }
+
+
+def realm_clients(
+    *extra: dict[str, object], smoke_enabled: bool = False
+) -> list[dict[str, object]]:
+    return [
+        client(name, enabled=smoke_enabled if name.startswith("opencg-smoke") else True)
+        for name in EXPECTED_CLIENTS
+    ] + list(extra)
+
+
+def write_clients(fake: Path, objects: list[dict[str, object]]) -> None:
+    (fake / "clients.json").write_text(kcadm_json(objects))
+
+
+def write_user(fake: Path, username: str, email: str) -> None:
+    (fake / f"user-{username}.json").write_text(
+        kcadm_json([{"username": username, "email": email}])
+    )
+
+
 @pytest.fixture
 def fake(tmp_path: Path) -> Path:
     d = tmp_path / "fake"
@@ -246,10 +311,12 @@ def fake(tmp_path: Path) -> Path:
     executable(d / "kcadm.sh", FAKE_KCADM)
     (d / "components").write_text(COMPONENTS)
     (d / "max-clients").write_text("200\n")
-    (d / "clients").write_text(
-        "\n".join([*EXPECTED_CLIENTS, "c002820f-anon", "my-mcp-client"]) + "\n"
+    write_clients(
+        d,
+        realm_clients(
+            client("c002820f-anon", cid="uuid-anon"), client("my-mcp-client", cid="uuid-mine")
+        ),
     )
-    (d / "smoke-enabled").write_text("false\n")
     return d
 
 
@@ -277,8 +344,107 @@ def test_restrict_lowers_the_limit_and_lists_unexpected_clients(fake: Path) -> N
     assert "now off in realm 'opencg' (Max Clients Limit 200 -> 0)" in p.stdout
     assert 'update components/1fcae0b5-limit -r opencg -s config.max-clients=["0"]' in log(fake)
     listed = p.stdout.split("did not register on purpose", 1)[1]
-    assert re.findall(r"^  (\S+)$", listed, re.M) == ["c002820f-anon", "my-mcp-client"]
-    assert "warning" not in p.stderr
+    assert re.findall(r"^  (.*)$", listed, re.M) == [
+        "c002820f-anon (internal ID uuid-anon)",
+        "my-mcp-client (internal ID uuid-mine)",
+    ]
+    assert "missing" not in p.stdout
+    assert p.stderr == ""
+
+
+HOSTILE = [
+    client("account\nbroker", cid="uuid-h1"),
+    client("admin-cli\n", cid="uuid-h2"),
+    client("\x1b[2K\x1b[1Aaccount", cid="uuid-h3"),
+    client("evil\x85x", cid="uuid-h4"),
+    client("\u202eaccount", cid="uuid-h5"),
+    client("idtest", cid="a\nb"),
+    client('account", "x', cid="uuid-h7"),
+    client("account\tbroker\x1fx", cid="uuid-h8"),
+]
+
+
+def test_restrict_lists_every_hostile_client_by_internal_id(fake: Path) -> None:
+    write_clients(fake, realm_clients(*HOSTILE))
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
+    listed = re.findall(r"^  (.*) \(internal ID (.*)\)$", p.stdout, re.M)
+    assert [cid for _, cid in listed] == [
+        "uuid-h1",
+        "uuid-h2",
+        "uuid-h3",
+        "uuid-h4",
+        "uuid-h5",
+        "a\\nb",
+        "uuid-h7",
+        "uuid-h8",
+    ]
+    names = dict((cid, name) for name, cid in listed)
+    assert names["uuid-h1"] == "account\\nbroker"
+    assert names["uuid-h3"] == "\\u001B[2K\\u001B[1Aaccount"
+    assert names["uuid-h4"] == "evil??x"
+    assert names["uuid-h5"] == "???account"
+    assert "realm holds only" not in p.stdout
+
+
+def test_restrict_prints_only_printable_ascii(fake: Path) -> None:
+    write_clients(fake, realm_clients(*HOSTILE))
+    p = subprocess.run(
+        ["sh", "-s"],
+        input=RESTRICT.read_text()
+        .replace("/opt/keycloak/bin/kcadm.sh", str(fake / "kcadm.sh"))
+        .encode(),
+        env=clean_env(
+            FAKE_DIR=str(fake),
+            KC_BOOTSTRAP_ADMIN_USERNAME="admin",
+            KC_BOOTSTRAP_ADMIN_PASSWORD="bootstrap-pw-7c1e",
+            TMPDIR=str(fake),
+        ),
+        capture_output=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    for line in (p.stdout + p.stderr).splitlines():
+        assert all(0x20 <= b < 0x7F for b in line), line
+
+
+def test_restrict_reads_the_last_client_without_a_trailing_newline(fake: Path) -> None:
+    write_clients(fake, realm_clients(client("last-one", cid="uuid-last")))
+    assert not (fake / "clients.json").read_text().endswith("\n")
+    p = run_restrict(fake)
+    assert "last-one (internal ID uuid-last)" in p.stdout
+
+
+def test_restrict_fails_when_it_cannot_read_every_client(fake: Path) -> None:
+    text = kcadm_json(realm_clients()).replace("\n}, {\n", "\n}, {\n}, {\n", 1)
+    (fake / "clients.json").write_text(text)
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "read 10 clients but Keycloak listed 11" in p.stderr
+
+
+def test_restrict_fails_on_a_client_without_a_clientid(fake: Path) -> None:
+    write_clients(fake, [*realm_clients(), {"id": "uuid-x", "enabled": True}])
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "has no internal ID or clientId" in p.stderr
+
+
+def test_restrict_fails_on_an_unexpected_line(fake: Path) -> None:
+    (fake / "clients.json").write_text(
+        kcadm_json(realm_clients()).replace('"enabled"', '"weird\x1b"', 1)
+    )
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "unexpected line in Keycloak's client list" in p.stderr
+    assert "\x1b" not in p.stderr
+
+
+def test_restrict_notes_a_missing_expected_client(fake: Path) -> None:
+    write_clients(fake, [c for c in realm_clients() if c["clientId"] != "broker"])
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
+    assert "note: the expected client broker is missing" in p.stdout
 
 
 def test_restrict_keeps_passwords_out_of_argv_and_removes_the_config(fake: Path) -> None:
@@ -383,13 +549,52 @@ def test_restrict_fails_without_credentials(fake: Path) -> None:
 def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
     fake: Path,
 ) -> None:
-    (fake / "smoke-enabled").write_text("true\n")
+    write_clients(fake, realm_clients(smoke_enabled=True))
+    for user in ("alice", "bob", "carol"):
+        write_user(fake, user, f"{user}@example.com")
     p = run_restrict(fake)
     assert p.returncode == 1
     assert "now off in realm 'opencg' (Max Clients Limit 200 -> 0)" in p.stdout
     assert "imported in dev or test" in p.stderr
+    for item in (
+        "client opencg-smoke (enabled)",
+        "client opencg-smoke-reader (enabled)",
+        "client opencg-smoke-legal (enabled)",
+        "user alice",
+        "user bob",
+        "user carol",
+    ):
+        assert item in p.stderr, item
     assert "recreate the keycloak database" in p.stderr
     assert (fake / "max-clients").read_text().strip() == "0"
+
+
+@pytest.mark.parametrize("smoke", ["opencg-smoke-reader", "opencg-smoke-legal"])
+def test_restrict_catches_a_dev_realm_with_opencg_smoke_disabled(fake: Path, smoke: str) -> None:
+    objects = realm_clients()
+    for obj in objects:
+        obj["enabled"] = obj["clientId"] == smoke or not str(obj["clientId"]).startswith(
+            "opencg-smoke"
+        )
+    write_clients(fake, objects)
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert f"client {smoke} (enabled)" in p.stderr
+    assert "client opencg-smoke (enabled)" not in p.stderr
+
+
+def test_restrict_catches_a_surviving_dev_user(fake: Path) -> None:
+    write_user(fake, "bob", "bob@example.com")
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "user bob" in p.stderr
+    assert "users -r opencg -q username=bob -q exact=true" in log(fake)
+
+
+def test_restrict_leaves_a_real_user_with_a_dev_name_alone(fake: Path) -> None:
+    write_user(fake, "alice", "alice@corp.example.org")
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
 
 
 def test_restrict_fails_when_the_limit_does_not_read_back_as_zero(fake: Path) -> None:

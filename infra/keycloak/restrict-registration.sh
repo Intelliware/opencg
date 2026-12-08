@@ -89,17 +89,87 @@ else
 	echo "anonymous client registration is now off in realm '$realm' (Max Clients Limit ${before:-unset} -> 0)"
 fi
 
-kc get clients -r "$realm" --fields clientId --format csv --noquotes >"$work/clients"
-printf '%s\n' "$expected" | LC_ALL=C sort >"$work/expected"
-LC_ALL=C sort -u "$work/clients" | LC_ALL=C comm -23 - "$work/expected" >"$work/unexpected"
+# --- The client review ----------------------------------------------------------
+# A registrant chooses a client's clientId, and on the native endpoint its
+# internal id too, including line breaks and terminal escapes. So the list is
+# read as JSON, where kcadm escapes every control character and each value stays
+# on one line, and compared one client (internal id) at a time: never by sorting
+# lines, which a name such as "account\nbroker" would split into two expected
+# names. The number of clients read must equal the number of objects listed.
+# Names are printed with every byte outside printable ASCII replaced by `?`.
+
+# clean VALUE: VALUE with every byte outside printable ASCII replaced by `?`.
+clean() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?'; }
+
+# json_value LINE KEY: the raw (still JSON-escaped) value of `"KEY" : ...` on LINE.
+json_value() {
+	v="${1#*\"$2\" : }"
+	v="${v%,}"
+	case "$v" in \"*\") v="${v#\"}" v="${v%\"}" ;; esac
+	printf '%s' "$v"
+}
+
+kc get clients -r "$realm" --fields id,clientId,enabled --format json >"$work/clients.json"
+# Records are id, clientId, enabled joined by the unit separator, which JSON
+# always escapes, so it never appears raw in a value.
+sep="$(printf '\037')"
+objects=0
+: >"$work/clients"
+cid="" name="" enabled=""
+flush() {
+	[ -n "$cid$name$enabled" ] || return 0
+	printf '%s%s%s%s%s\n' "$cid" "$sep" "$name" "$sep" "$enabled" >>"$work/clients"
+	cid="" name="" enabled=""
+}
+# kcadm ends the list without a newline, so the last line needs `|| [ -n ]`.
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+	"[ {" | "}, {") flush; objects=$((objects + 1)) ;;
+	"} ]") flush ;;
+	'  "id" : '*) cid="$(json_value "$line" id)" ;;
+	'  "clientId" : '*) name="$(json_value "$line" clientId)" ;;
+	'  "enabled" : '*) enabled="$(json_value "$line" enabled)" ;;
+	"" | "[ ]") ;;
+	*) die "unexpected line in Keycloak's client list: $(clean "$line")" ;;
+	esac
+done <"$work/clients.json"
+flush
+read_count="$(grep -c '' "$work/clients")" || read_count=0
+[ "$read_count" -eq "$objects" ] ||
+	die "read $read_count clients but Keycloak listed $objects; review the clients in the admin console"
+
+nl='
+'
+: >"$work/unexpected"
+seen=""
+while IFS="$sep" read -r cid name enabled; do
+	[ -n "$cid" ] && [ -n "$name" ] || die "a client in Keycloak's list has no internal ID or clientId; review the clients in the admin console"
+	case "$nl$expected$nl" in
+	*"$nl$name$nl"*) seen="$seen$nl$name" ;;
+	*) printf '  %s (internal ID %s)\n' "$(clean "$name")" "$(clean "$cid")" >>"$work/unexpected" ;;
+	esac
+done <"$work/clients"
 if [ -s "$work/unexpected" ]; then
 	echo "clients a fresh import does not create; delete any you did not register on purpose (Clients > <client> > Action > Delete):"
-	sed 's/^/  /' "$work/unexpected"
+	cat "$work/unexpected"
 else
 	echo "the realm holds only the clients a fresh import creates"
 fi
+printf '%s\n' "$expected" | while IFS= read -r want; do
+	case "$seen$nl" in *"$nl$want$nl"*) ;; *) echo "note: the expected client $want is missing" ;; esac
+done
 
-kc get clients -r "$realm" -q clientId=opencg-smoke --fields enabled --format csv --noquotes >"$work/smoke"
-if [ "$(tr -d ' \n' <"$work/smoke")" = true ]; then
-	die "opencg-smoke is enabled, so this realm was imported in dev or test and still holds the dev users and the smoke clients with their public secrets. Anonymous registration is off, but the realm is not fit for staging or production: recreate the keycloak database (docs/OPERATIONS.md, \"Turning off registration in an existing realm\")"
+# --- A realm imported in dev or test ----------------------------------------------
+# The three smoke clients and the three dev users (alice, bob and carol at
+# example.com) exist only in a realm imported in dev or test, with public secrets.
+dev=""
+for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal; do
+	LC_ALL=C grep -qx "[^$sep]*$sep$smoke${sep}true" "$work/clients" && dev="$dev client $smoke (enabled),"
+done
+for user in alice bob carol; do
+	kc get users -r "$realm" -q "username=$user" -q exact=true --fields username,email --format json >"$work/user.json"
+	grep -qx "  \"email\" : \"$user@example.com\",\{0,1\}" "$work/user.json" && dev="$dev user $user,"
+done
+if [ -n "$dev" ]; then
+	die "this realm was imported in dev or test: it still holds${dev%,}, with their public dev-only secrets and passwords. Anonymous registration is off, but the realm is not fit for staging or production: recreate the keycloak database (docs/OPERATIONS.md, \"Turning off registration in an existing realm\")"
 fi
