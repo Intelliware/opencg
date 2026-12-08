@@ -425,7 +425,7 @@ def test_only_open_corpus_text_counts_without_front_matter(ds) -> None:
         # hundred is a scale word; zero is a number
         ("two hundred days", [200.0]),
         ("one hundred", [100.0]),
-        ("two hundred and fifty", [200.0, 50.0]),
+        ("two hundred and fifty", [250.0]),
         ("zero tolerance", [0.0]),
     ],
 )
@@ -566,3 +566,29 @@ def test_a_fraction_never_satisfies_its_numerator() -> None:
     assert not contains_value("three quarters of promotional new money", {"value": 3, "unit": None})
     assert contains_value("a twenty-one-second delay", {"value": 21, "unit": "seconds"})
     assert not contains_value("a twenty-one-second delay", {"value": 20, "unit": None})
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "unit"),
+    [
+        ("CAD two hundred million", 200e6, "CAD"),
+        ("five hundred thousand", 5e5, None),
+        ("5 hundred million", 5e8, None),
+        ("two hundred and fifty days", 250.0, "days"),
+        ("two hundred fifty days", 250.0, "days"),
+        ("three hundred and twenty-five days", 325.0, "days"),
+        ("twelve hundred staff", 1200.0, None),
+        ("two hundred and fifty million", 250e6, None),
+    ],
+)
+def test_compound_scales_are_one_number(text, value, unit) -> None:
+    assert [(n.value, n.unit) for n in numbers(text)] == [(value, unit)]
+
+
+def test_a_compound_scale_never_matches_its_parts() -> None:
+    assert contains_value("CAD two hundred million", {"value": 200_000_000, "unit": "CAD"})
+    assert not contains_value("CAD two hundred million", {"value": 200, "unit": "CAD"})
+    text = "two hundred and fifty days"
+    assert contains_value(text, {"value": 250, "unit": "days"})
+    assert not contains_value(text, {"value": 50, "unit": "days"})
+    assert not contains_value(text, {"value": 200, "unit": None})

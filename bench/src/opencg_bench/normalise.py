@@ -87,8 +87,7 @@ _NOT_FRACTION = (
     r"(?!\x20" + _FRACTION + r"\b(?!-))"
     r"(?!\x20quarters?\x20of\b)"
 )
-_WORD_NUM = (
-    r"\b(?<![a-z]-)"  # never the tail of a hyphenated word ("one-fifty", "twenty-twenty")
+_SMALL_WORD = (
     r"(?:"
     # a tens word with a ones word joined by a hyphen ("twenty-five", which may take a
     # hyphenated unit: "twenty-five-day", "twenty-one-second") or by one space ("twenty
@@ -101,7 +100,15 @@ _WORD_NUM = (
     r"|(?:" + _TENS_ALT + r")\b"
     r"(?!-(?:" + _ONES_ALT + r"|" + _TENS_ALT + r"|" + _ORDINAL[3:-1] + r")\b)"
     r"(?!\x20" + _ORDINAL + r"\b)"
-    r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b" + _NOT_FRACTION
+    r"|zero|" + "|".join(TEENS) + r"|" + _ONES_ALT + r")\b"
+)
+_WORD_NUM = (
+    r"\b(?<![a-z]-)"  # never the tail of a hyphenated word ("one-fifty", "twenty-twenty")
+    # hundreds as one number ("two hundred", "two hundred and fifty", "twelve hundred"),
+    # never 200 and a separate 50
+    r"(?:(?:" + _ONES_ALT + "|" + "|".join(TEENS) + r")\x20hundred\b"
+    r"(?:(?:\x20and)?\x20" + _SMALL_WORD + r")?"
+    r"|" + _SMALL_WORD + r")" + _NOT_FRACTION
 )
 UNIT_WORDS = [
     (r"percentage\s+points?|pp\b", "pp"),
@@ -140,7 +147,9 @@ _TOKEN = re.compile(
     r"(?:(?P<sign_pre>(?<![\w.,\-$])-)?(?P<pre>\bCAD|\bC\$|\bUS\$|\bUSD|\$)\s?)?"
     r"(?P<sign>(?<![\w.,\-])-)?"
     r"(?P<num>" + _NUM + r"|" + _WORD_NUM + r")"
-    r"(?:\s?(?P<scale>hundred|thousand|million|billion|mn|mm|bn|k|m)\b)?"
+    # a compound scale is one ("5 hundred million", "two hundred thousand")
+    r"(?:\s?(?P<scale>hundred(?:\s(?:thousand|million|billion)\b)?|thousand|million|billion"
+    r"|mn|mm|bn|k|m)\b)?"
     r"(?=(?P<rest>[^\n]{0,24}))",  # a lookahead: never consumes the next number
     re.I,
 )
@@ -197,7 +206,13 @@ def _unit_after(rest: str) -> tuple[str | None, int]:
 
 def _word_value(raw: str) -> int | None:
     """The value of a number word or compound ("seven", "twenty-four"); None for digits."""
-    parts = re.split(r"[-\s]+", raw.lower())
+    parts = [p for p in re.split(r"[-\s]+", raw.lower()) if p != "and"]
+    if "hundred" in parts:
+        i = parts.index("hundred")
+        head, tail = parts[:i], parts[i + 1 :]
+        if not head or not all(p in WORDS for p in head + tail):
+            return None
+        return sum(WORDS[p] for p in head) * 100 + sum(WORDS[p] for p in tail)
     if not all(p in WORDS for p in parts):
         return None
     return sum(WORDS[p] for p in parts)
@@ -245,7 +260,7 @@ def _parse(m: re.Match) -> Number | None:
         mantissa = float(digits)
         decimals = len(digits.split(".")[1]) if "." in digits else 0
         sig = len(digits.replace(".", "").lstrip("0")) or 1
-    scale = SCALES.get(scale_word, 1.0)
+    scale = math.prod(SCALES[w] for w in scale_word.split()) if scale_word else 1.0
     if pre in ("CAD", "C$"):
         currency = "CAD"
     elif pre in ("USD", "US$"):
