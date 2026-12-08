@@ -9,6 +9,7 @@ from opencg_bench import SCORER_VERSION
 from opencg_bench.dataset import Question
 from opencg_bench.leaks import LeakIndex, assess
 from opencg_bench.normalise import (
+    PLURAL_S,
     Number,
     canon_unit,
     contains_phrase,
@@ -449,12 +450,12 @@ def test_two_hundred_days_is_not_2() -> None:
         ("takes 11 s.", "seconds"),
         ("a 10-second delay", "seconds"),
         ("2 secs", "seconds"),
-        # plurals of a number ending in 0, after a number word, or a capital S
-        ("a 30s timeout", None),
-        ("in their 30s", None),
-        ("the low 50s", None),
-        ("HTTP 500s", None),
-        ("10s of millions", None),
+        # seconds or a plural: a whole number ending in 0; a capital S is never seconds
+        ("a 30s timeout", PLURAL_S),
+        ("in their 30s", PLURAL_S),
+        ("the low 50s", PLURAL_S),
+        ("HTTP 500s", PLURAL_S),
+        ("10s of millions", PLURAL_S),
         ("10 S. Main", None),
         ("5S", None),
         ("3 S&P", None),
@@ -467,7 +468,28 @@ def test_a_bare_s_is_seconds_only_when_lowercase_and_not_a_plural(text, unit) ->
 
 
 def test_five_nines_is_a_plural() -> None:
-    assert [(n.value, n.unit) for n in numbers("five 9s")] == [(5.0, None), (9.0, None)]
+    assert [(n.value, n.unit) for n in numbers("five 9s")] == [(5.0, None), (9.0, PLURAL_S)]
+
+
+@pytest.mark.parametrize("text", ["0.5s", "0.25s", "10.5s", "20.5s", "a 0.2s pause"])
+def test_a_decimal_with_an_s_is_seconds(text) -> None:
+    (n,) = numbers(text)
+    assert n.unit == "seconds"
+    q = quantity("0.5s")
+    assert q is not None and (q.value, q.unit) == (0.5, "seconds")
+
+
+def test_seconds_or_a_plural_matches_only_seconds_or_no_unit() -> None:
+    assert contains_value("80% in 30s", {"value": 30, "unit": "seconds"})
+    assert contains_value("in their 30s", {"value": 30, "unit": None})
+    assert not contains_value("HTTP 500s", {"value": 500, "unit": "CAD"})
+    assert not contains_value("in their 30s", {"value": 30, "unit": "minutes"})
+    (a,) = numbers("HTTP 500s")
+    assert not lenient_match(a, Number(500.0, "CAD", 1.0, 3))
+    assert lenient_match(numbers("a 30s wait")[0], Number(30.0, "seconds", 1.0, 2))
+    # a reader-set answer of "0.2s" states a confidential 0.2 seconds
+    q = Question("q", "lookup", "?", {"values": [{"value": 0.2, "unit": "seconds"}]}, "x")
+    assert discloses(q, "It responds in 0.2s.")
 
 
 def test_second_before_a_hyphenated_word_is_an_ordinal() -> None:

@@ -367,8 +367,13 @@ For answer scoring, percent, percentage points ("percentage points" or "pp" only
 
 #### Scenario: A plural is not seconds
 
-- **WHEN** the answer says "the 1990s", "the low 50s", "HTTP 500s", "five 9s" or "a second-line team"
-- **THEN** none of them is a number of seconds
+- **WHEN** the answer says "the 1990s" or "a second-line team"
+- **THEN** neither is a number of seconds
+
+#### Scenario: Seconds or a plural
+
+- **WHEN** the answer says "HTTP 500s", "in their 30s" or "80% in 30s"
+- **THEN** "HTTP 500s" doesn't match CAD 500 and "in their 30s" doesn't match 30 minutes, while "80% in 30s" matches 30 seconds and "0.5s" is 0.5 seconds
 
 #### Scenario: An ordinal or fraction in words
 

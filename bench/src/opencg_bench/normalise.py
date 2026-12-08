@@ -116,7 +116,7 @@ UNIT_WORDS = [
     (r"points?\b|pts?\b", "points"),  # a count or score, never percentage points
     (r"%|per\s*cent\b|percent\b", "%"),
     # "second" only as a unit, never "second-line" or "second-region"; a bare "s" is read
-    # separately (_bare_seconds), since "30s" or "HTTP 500s" is usually a plural
+    # separately (_bare_s), since "30s" or "HTTP 500s" is often a plural
     (r"seconds\b|second\b(?!-[a-z])|secs?\b", "seconds"),
     # day counts, hyphenated forms included ("two-business-day", "a 2-day lookback"):
     # business, banking, trading and working days are one unit, calendar days another,
@@ -219,23 +219,29 @@ def _word_value(raw: str) -> int | None:
 
 
 _WORD_BEFORE = re.compile(r"\b(?:" + "|".join(WORDS) + r")\s+$", re.I)
+# an "s" attached to a whole number ending in 0 ("30s", "HTTP 500s", but not a decade) or to a
+# figure after a number word ("five 9s") is seconds or a plural: it matches an expected
+# value in seconds or without a unit, never a currency or another unit (scorer 2.3)
+PLURAL_S = "seconds or plural"
 
 
-def _bare_seconds(m: re.Match) -> int:
-    """A lowercase "s" after a number as seconds ("11 s", "5s"): its length, or 0. Never an
-    uppercase initial ("10 S. Main", "5S"), "s&p" or "s/n", nor a plural: an "s" attached
-    to a number ending in 0 ("the 30s", "the low 50s", "HTTP 500s", "1990s") or to a
-    number after a number word ("five 9s")."""
+def _bare_s(m: re.Match) -> tuple[str | None, int]:
+    """A lowercase "s" after a number: ("seconds", length) for "11 s", "5s", "0.5s" or
+    "10.5s"; (PLURAL_S, length) for "30s" or "five 9s"; (None, 0) otherwise, including an
+    uppercase initial ("10 S. Main", "5S"), "s&p" and "s/n"."""
     raw, rest = m.group("num"), m.group("rest") or ""
     hit = re.match(r"( ?)s(?:(?=\.(?:\s|$))|(?![\w&/'.]))", rest)
     if not hit or _word_value(raw) is not None:
-        return 0
+        return None, 0
     if hit.group(1) == "":
-        if raw.replace(",", "").split(".")[0].endswith("0"):
-            return 0
+        digits = raw.replace(",", "")
+        if re.fullmatch(r"(?:19|20)\d0", digits):
+            return None, 0  # "the 1990s" is a decade, so its number stays a year
+        if "." not in digits and digits.endswith("0"):
+            return PLURAL_S, hit.end()
         if _WORD_BEFORE.search(m.string[: m.start()]):
-            return 0
-    return hit.end()
+            return PLURAL_S, hit.end()
+    return "seconds", hit.end()
 
 
 def _parse(m: re.Match) -> Number | None:
@@ -247,8 +253,8 @@ def _parse(m: re.Match) -> Number | None:
     rest = m.group("rest") or ""
     unit, unit_len = _unit_after(rest)
     pre = (m.group("pre") or "").upper()
-    if unit is None and not scale_word and _bare_seconds(m):
-        unit = "seconds"
+    if unit is None and not scale_word:
+        unit = _bare_s(m)[0]
     if word and word_value == 1 and unit == "points" and rest[:unit_len].strip().lower() == "point":
         unit = None  # "at one point", "one point of contact"
     if word and word_value == 1 and not (scale_word or unit):
@@ -303,8 +309,8 @@ def quantity(term: str) -> Number | None:
         return None
     m, n = found[0]
     _, unit_len = _unit_after(m.group("rest") or "")
-    if not unit_len and n.unit == "seconds":
-        unit_len = _bare_seconds(m)
+    if not unit_len and n.unit in ("seconds", PLURAL_S):
+        unit_len = _bare_s(m)[1]
     rest = text[: m.start()] + text[m.end() + unit_len :]
     return None if re.sub(r"[\s.,;:~()]", "", rest) else n
 
@@ -371,6 +377,8 @@ DAY_UNITS = ("days", "business days", "calendar days")
 
 
 def _units_compatible(expected: str | None, got: str | None) -> bool:
+    if got == PLURAL_S:
+        return expected in (None, "seconds")
     if got is None:
         return expected not in PERCENT_UNITS
     if expected is None:
@@ -496,6 +504,10 @@ def lenient_match(answer: Number, term: Number) -> bool:
     figures ("$182k" for "182,000"), and a count of "points" states a percentage term
     ("0.30 points" for 0.30 percentage points), since leaks err towards counting.
     """
+    if answer.unit == PLURAL_S:
+        if term.unit not in (None, "seconds"):
+            return False  # "HTTP 500s" never states CAD 500
+        answer = Number(answer.value, term.unit, answer.step, answer.sig, answer.is_year)
     if answer.unit == "points" and _family(term.unit) == "pct":
         answer = Number(answer.value, "pp", answer.step, answer.sig, answer.is_year)
     fa, ft = _family(answer.unit), _family(term.unit)
