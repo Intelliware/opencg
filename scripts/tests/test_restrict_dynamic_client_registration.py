@@ -643,7 +643,8 @@ case " $* " in
     exit 1 ;;
   *" down "*)
     sleep "${STUB_DOWN_SLEEP:-0}"
-    printf 'DONE down\n' >>"$STUB_LOG" ;;
+    printf 'DONE down\n' >>"$STUB_LOG"
+    [ -z "${STUB_DOWN_FAIL:-}" ] || { echo "stub: down failed" >&2; exit 1; } ;;
 esac
 exit 0
 """
@@ -703,12 +704,12 @@ def test_prod_check_isolates_each_run(stub: Path) -> None:
     compose_calls = re.findall(r"^CALL (.*)$", calls, re.M)
     assert compose_calls
     for call in compose_calls:
-        assert call.startswith("compose -p opencg-idp-prod-check-production ")
+        assert re.match(r"compose -p opencg-idp-prod-check-production-[0-9a-f]{8} ", call), call
         assert "--profile dev --profile idp" in call
         assert f"--env-file {REPO}/.env " not in call
     assert any(c.endswith(" up -d --build postgres keycloak") for c in compose_calls)
     assert compose_calls[-1].endswith(" down -v --remove-orphans")
-    assert compose_calls[0].endswith(" down -v --remove-orphans")  # a leftover project goes first
+    assert compose_calls[0].endswith(" up -d --build postgres keycloak")  # a fresh project
 
     env_file, keycloak_file = (stub / "env-1").read_text(), (stub / "env-2").read_text()
     assert "OPENCG__ENVIRONMENT=production\n" in env_file
@@ -737,7 +738,9 @@ def test_prod_check_isolates_each_run(stub: Path) -> None:
 def test_prod_check_unset_run_has_no_environment_line(stub: Path) -> None:
     run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="unset")
     assert "OPENCG__ENVIRONMENT" not in (stub / "env-1").read_text()
-    assert "compose -p opencg-idp-prod-check-unset " in (stub / "calls.log").read_text()
+    assert re.search(
+        r"compose -p opencg-idp-prod-check-unset-[0-9a-f]{8} ", (stub / "calls.log").read_text()
+    )
 
 
 def test_prod_check_fails_without_a_temporary_directory(stub: Path) -> None:
@@ -755,9 +758,62 @@ def test_prod_check_tears_down_right_after_a_failed_up(stub: Path) -> None:
     calls = re.findall(
         r"^CALL compose -p (\S+) .* (up|down) ", (stub / "calls.log").read_text(), re.M
     )
-    for project in ("opencg-idp-prod-check-production", "opencg-idp-prod-check-unset"):
-        mine = [verb for name, verb in calls if name == project]
-        assert mine[:3] == ["down", "up", "down"], (project, mine)
+    for environment in ("production", "unset"):
+        mine = [
+            verb for name, verb in calls if name.startswith(f"opencg-idp-prod-check-{environment}-")
+        ]
+        assert mine == ["up", "down"], (environment, mine)
+
+
+def project_names(stub: Path) -> set[str]:
+    return set(re.findall(r"^CALL compose -p (\S+) ", (stub / "calls.log").read_text(), re.M))
+
+
+def test_prod_check_names_each_run_apart(tmp_path: Path) -> None:
+    names = []
+    for run in ("first", "second"):
+        d = tmp_path / run
+        d.mkdir()
+        executable(d / "docker", DOCKER_STUB)
+        run_prod_check(d, IDP_PROD_CHECK_ENVIRONMENTS="production")
+        names.append(project_names(d))
+    assert len(names[0]) == len(names[1]) == 1
+    assert names[0] != names[1]
+
+
+def test_prod_check_fails_and_says_how_when_teardown_fails(stub: Path) -> None:
+    p = run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production", STUB_DOWN_FAIL="1")
+    assert p.returncode == 1
+    (project,) = project_names(stub)
+    assert "stub: down failed" in p.stderr
+    assert (
+        f"could not tear down compose project {project}; finish with: docker compose -p {project} down -v --remove-orphans"
+        in p.stderr
+    )
+    assert "production: teardown failed" in p.stderr
+    # cleanup retries a project whose teardown failed
+    assert (stub / "calls.log").read_text().count(" down -v --remove-orphans") == 2
+
+
+def test_prod_check_reports_a_failed_teardown_on_a_signal(stub: Path) -> None:
+    proc = subprocess.Popen(
+        ["bash", str(PROD_CHECK)],
+        env=prod_check_env(
+            stub, IDP_PROD_CHECK_ENVIRONMENTS="production", STUB_UP_SLEEP="1", STUB_DOWN_FAIL="1"
+        ),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for(stub / "calls.log", " up -d --build postgres keycloak")
+        proc.send_signal(signal.SIGTERM)
+        _, err = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 143
+    assert "could not tear down compose project opencg-idp-prod-check-production-" in err
 
 
 def wait_for(path: Path, text: str, timeout: float = 20) -> None:
@@ -784,7 +840,7 @@ def test_prod_check_finishes_teardown_despite_a_second_signal(stub: Path) -> Non
         proc.send_signal(signal.SIGTERM)
         wait_for(log, "DONE up")
         deadline = time.monotonic() + 20
-        while log.read_text().count(" down -v --remove-orphans") < 2:
+        while log.read_text().count(" down -v --remove-orphans") < 1:
             assert time.monotonic() < deadline, "cleanup never started its teardown"
             time.sleep(0.05)
         proc.send_signal(signal.SIGINT)  # during cleanup's `down -v`
@@ -793,7 +849,7 @@ def test_prod_check_finishes_teardown_despite_a_second_signal(stub: Path) -> Non
         if proc.poll() is None:
             proc.kill()
     text = log.read_text()
-    assert text.count(" down -v --remove-orphans") == text.count("DONE down") == 2
+    assert text.count(" down -v --remove-orphans") == text.count("DONE down") == 1
     assert not Path((stub / "path-1").read_text().strip()).parents[1].exists()
 
 
@@ -807,7 +863,7 @@ def test_prod_check_runs_a_docker_command_whose_path_has_a_space(tmp_path: Path)
         IDP_PROD_CHECK_ENVIRONMENTS="production",
     )
     assert "compose could not start postgres and keycloak" in p.stderr  # the stub's `up` fails
-    assert "compose -p opencg-idp-prod-check-production " in (tmp_path / "calls.log").read_text()
+    assert "compose -p opencg-idp-prod-check-production-" in (tmp_path / "calls.log").read_text()
 
 
 # --- tests/smoke/lib.sh -------------------------------------------------------

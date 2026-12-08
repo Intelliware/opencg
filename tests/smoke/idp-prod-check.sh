@@ -4,6 +4,7 @@
 # OPENCG__ENVIRONMENT is unset, while administrators can still register clients.
 #
 # Each run starts a throwaway Postgres and Keycloak in its own compose project,
+# named with a random suffix so two checks on one Docker host never share one,
 # on free host ports, from a generated env file in a temporary directory. It
 # never reads the repository's .env or .env.keycloak and never touches the dev
 # stack, so it runs beside one, and on a fresh clone with neither file.
@@ -17,12 +18,14 @@
 #      Postgres from this checkout under its own tag, so the dev stack's
 #      opencg/postgres-age:local is never retagged. Only postgres and keycloak start.
 #   4. Assertions, each independent: the realm was freshly imported; the
-#      entrypoint logged registration off; four anonymous requests (a localhost
+#      entrypoint logged registration off; five anonymous requests (a localhost
 #      redirect URI, and a no-URI client-credentials client, on the OpenID
-#      Connect and the native endpoint) get 403 from the Max Clients Limit; the
+#      Connect and the native endpoint, and a SAML entity descriptor with a
+#      localhost ACS URL on the SAML endpoint) get 403 from the Max Clients Limit; the
 #      realm's client count is unchanged; an administrator creates a public
 #      client with PKCE S256; an initial access token registers a client.
-#   5. Teardown with both profiles and -v, after each run and on exit.
+#   5. Teardown with both profiles and -v, after each run and on exit. A failed
+#      teardown fails the check and prints the command that finishes it.
 #
 # The admin token and the initial access token go through mode-600 header
 # files, the admin password through a mode-600 file read by curl; none is ever
@@ -74,10 +77,13 @@ version_ge "$compose_version" "$MIN_COMPOSE" ||
   die "docker compose $compose_version is too old: the env_file override needs $MIN_COMPOSE or later"
 command -v python3 >/dev/null || die "python3 is required"
 command -v curl >/dev/null || die "curl is required"
+RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(4))')" || die "python3 could not make a run ID"
 
 WORK="$(mktemp -d)" && [ -d "$WORK" ] || die "could not create a temporary directory"
 chmod 700 "$WORK"
 PROJECTS=()
+# Projects already torn down, so cleanup only retries the others.
+DOWN=" "
 
 # dc PROJECT ARGS...: docker compose for one throwaway project, with the
 # caller's OPENCG__*, KC_* and COMPOSE_* variables removed.
@@ -96,18 +102,34 @@ dc() {
   )
 }
 
+# teardown PROJECT: remove its containers, network and volumes. On failure,
+# print compose's output and the command that finishes the job, and return 1.
 teardown() {
-  dc "$1" down -v --remove-orphans >/dev/null 2>&1 || true
+  local project="$1" log="$WORK/teardown-$1.log"
+  case "$DOWN" in *" $project "*) return 0 ;; esac
+  if dc "$project" down -v --remove-orphans >"$log" 2>&1; then
+    DOWN="$DOWN$project "
+    return 0
+  fi
+  cat "$log" >&2
+  printf '✗ could not tear down compose project %s; finish with: docker compose -p %s down -v --remove-orphans\n' \
+    "$project" "$project" >&2
+  return 1
 }
+
+# The original stdout and stderr: a signal's trap can fire inside a call such
+# as `dc ... >"$dir/up.log" 2>&1`, and cleanup must not report into that file.
+exec 8>&1 9>&2
 
 # Runs once, and can't be interrupted: a second Ctrl-C during `down -v` would
 # otherwise leave containers, volumes and the secrets in $WORK behind.
 cleanup() {
   local status=$? project
+  exec 1>&8 2>&9
   trap - EXIT
   trap '' HUP INT TERM
   for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
-    teardown "$project"
+    teardown "$project" || [ "$status" -ne 0 ] || status=1
   done
   rm -rf "$WORK"
   exit "$status"
@@ -197,14 +219,16 @@ client_count() {
     python3 -c 'import json, sys; print(len(json.load(sys.stdin)))'
 }
 
-# register DIR URL ENDPOINT PAYLOAD [HEADER_FILE]: POST a registration request;
-# print "<status> <reason>", the reason being Keycloak's error_description.
+# register DIR URL ENDPOINT PAYLOAD [HEADER_FILE]: POST a registration request
+# (XML for the SAML endpoint, JSON otherwise); print "<status> <reason>", the
+# reason being Keycloak's error_description.
 register() {
-  local dir="$1" url="$2" endpoint="$3" payload="$4" header="${5:-}" code
+  local dir="$1" url="$2" endpoint="$3" payload="$4" header="${5:-}" code type=application/json
   local -a auth=()
   [ -z "$header" ] || auth=(-H "@$header")
+  [ "$endpoint" != saml2-entity-descriptor ] || type=application/xml
   code="$(curl -sS --max-time 15 -o "$dir/register.json" -w '%{http_code}' \
-    -H 'content-type: application/json' ${auth[@]+"${auth[@]}"} -d "$payload" \
+    -H "content-type: $type" ${auth[@]+"${auth[@]}"} --data-binary "$payload" \
     "$url/realms/opencg/clients-registrations/$endpoint" || true)"
   printf '%s %s\n' "$code" "$(python3 -c '
 import json, sys
@@ -245,27 +269,27 @@ OIDC_LOCAL="{\"client_name\":\"idp-prod-check-local\",\"redirect_uris\":[\"$LOCA
 OIDC_CLIENT_CREDENTIALS='{"client_name":"idp-prod-check-cc","grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_basic"}'
 NATIVE_LOCAL="{\"redirectUris\":[\"$LOCAL_URI\"],\"publicClient\":true}"
 NATIVE_CLIENT_CREDENTIALS='{"serviceAccountsEnabled":true,"publicClient":false,"standardFlowEnabled":false}'
+SAML_LOCAL='<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="http://localhost:33418/idp-prod-check-saml"><md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="http://localhost:33418/saml/acs" index="0"/></md:SPSSODescriptor></md:EntityDescriptor>'
 
 check_environment() {
-  local environment="$1" project="$PROJECT_PREFIX-$1" dir="$WORK/$PROJECT_PREFIX-$1"
+  local environment="$1" project="$PROJECT_PREFIX-$1-$RUN_ID" dir="$WORK/$PROJECT_PREFIX-$1-$RUN_ID"
   local kc_port pg_port url logs before after result case_name endpoint payload
   kc_port="$(free_port)" && pg_port="$(free_port)" || die "no free host port"
   url="http://localhost:$kc_port"
   printf '\n▌ OPENCG__ENVIRONMENT=%s (compose project %s, Keycloak on :%s)\n' "$environment" "$project" "$kc_port"
   write_env "$dir" "$environment" "$kc_port" "$pg_port"
   PROJECTS+=("$project")
-  teardown "$project"
 
   if ! dc "$project" up -d --build postgres keycloak >"$dir/up.log" 2>&1; then
     cat "$dir/up.log" >&2
     bad "$environment: compose could not start postgres and keycloak"
-    teardown "$project"
+    teardown "$project" || bad "$environment: teardown failed"
     return
   fi
   if ! keycloak_ready "$url"; then
     dc "$project" logs --no-color keycloak 2>&1 | tail -n 40 >&2
     bad "$environment: the opencg realm did not serve discovery within ${TIMEOUT}s"
-    teardown "$project"
+    teardown "$project" || bad "$environment: teardown failed"
     return
   fi
 
@@ -282,13 +306,14 @@ check_environment() {
   fi
 
   before="$(client_count "$dir" "$url")" || { bad "$environment: cannot count the realm's clients"; before=""; }
-  for case_name in openid-connect:localhost-redirect openid-connect:client-credentials default:localhost-redirect default:client-credentials; do
+  for case_name in openid-connect:localhost-redirect openid-connect:client-credentials default:localhost-redirect default:client-credentials saml2-entity-descriptor:localhost-acs; do
     endpoint="${case_name%%:*}"
     case "$case_name" in
       openid-connect:localhost-redirect) payload="$OIDC_LOCAL" ;;
       openid-connect:client-credentials) payload="$OIDC_CLIENT_CREDENTIALS" ;;
       default:localhost-redirect) payload="$NATIVE_LOCAL" ;;
       default:client-credentials) payload="$NATIVE_CLIENT_CREDENTIALS" ;;
+      saml2-entity-descriptor:localhost-acs) payload="$SAML_LOCAL" ;;
     esac
     result="$(register "$dir" "$url" "$endpoint" "$payload")"
     case "$result" in
@@ -329,7 +354,7 @@ check_environment() {
     bad "$environment: the admin API did not issue an initial access token"
   fi
 
-  teardown "$project"
+  teardown "$project" || bad "$environment: teardown failed"
 }
 
 for environment in $ENVIRONMENTS; do

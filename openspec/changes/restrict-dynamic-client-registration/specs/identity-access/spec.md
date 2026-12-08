@@ -2,7 +2,7 @@
 
 ### Requirement: Anonymous client registration only in dev and test
 
-When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` set to `staging` or `production`, or unset, the realm SHALL refuse every anonymous registration request on both of its registration endpoints (OpenID Connect and Keycloak's native one), whatever URIs or grant types the request declares, and a refused request MUST create no client.
+When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` set to `staging` or `production`, or unset, the realm SHALL refuse every anonymous registration request on all three of its registration endpoints (OpenID Connect, Keycloak's native one and the SAML entity-descriptor one), whatever URIs or grant types the request declares, and a refused request MUST create no client.
 
 #### Scenario: Anonymous registration refused in production
 
@@ -17,6 +17,11 @@ When the bundled Keycloak imports the `opencg` realm with `OPENCG__ENVIRONMENT` 
 #### Scenario: Native registration endpoint refused in production
 
 - **WHEN** the bundled Keycloak imports the realm with `OPENCG__ENVIRONMENT=production` and an anonymous request to `/realms/opencg/clients-registrations/default` declares no URIs and `serviceAccountsEnabled: true`
+- **THEN** the realm returns `403` and its client count is unchanged
+
+#### Scenario: SAML registration endpoint refused in production
+
+- **WHEN** the bundled Keycloak imports the realm with `OPENCG__ENVIRONMENT=production` and an anonymous request to `/realms/opencg/clients-registrations/saml2-entity-descriptor` posts a SAML entity descriptor whose assertion consumer service is on `localhost`
 - **THEN** the realm returns `403` and its client count is unchanged
 
 #### Scenario: Unset environment refuses registration
