@@ -187,7 +187,7 @@ The build order puts this change after `split-keycloak-env` (draft PR #17), whic
 
 All on throwaway compose projects (own names, ports and volumes), against the pinned 26.8.1-1 image, in production mode with an `https://` public URL where it mattered.
 
-- **The value is `0`.** Keycloak accepts it at import, through the admin API (the request the console sends) and with `kcadm.sh update`. Every anonymous payload then gets `403` on both endpoints with `Policy 'Max Clients Limit' rejected request … max 0 clients per realm`, and the client count doesn't change. At `200` the same four payloads got `201`.
+- **The value is `0`.** Keycloak accepts it at import, through the admin API (the request the console sends) and with `kcadm.sh update`. Every anonymous payload then gets `403` on both endpoints with `Policy 'Max Clients Limit' rejected request … max 0 clients per realm`, and the client count doesn't change. At `200` the same four payloads got `201`. (The SAML endpoint, found in the PR #18 review, behaves the same; see below.)
 - **Expected clients.** A fresh import creates the same ten clients in `dev` and `production`: `account`, `account-console`, `admin-cli`, `broker`, `opencg-admin-ui`, `opencg-smoke`, `opencg-smoke-legal`, `opencg-smoke-reader`, `realm-management`, `security-admin-console`.
 - **Tokens of an anonymous client-credentials client** carry no `opencg` audience (Context, corrected).
 - **Authenticated paths at `0`.** The admin API creates clients, and a registration with an initial access token gets `201`. An anonymously registered client from before the change still mints tokens, and updates itself with its registration access token (`200`), as D3 assumed.
