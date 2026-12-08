@@ -96,3 +96,21 @@ def test_target_command_registers_a_change_target(tmp_path, monkeypatch, capsys)
     assert "already registered" in capsys.readouterr().out
     assert cli.main(["target", "--arm", "A4-x", "--target", "unanswerable_abstention"]) == 1
     assert "can't change" in capsys.readouterr().err
+
+
+async def test_the_report_command_writes_only_to_the_patched_ledger(
+    tmp_path, ds, monkeypatch
+) -> None:
+    from opencg_bench.settings import BENCH
+
+    real = BENCH / "scorecards" / "LEDGER.md"
+    before = real.read_bytes() if real.is_file() else None
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=["A3"], models=["gemma"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
+    monkeypatch.setattr(cli, "RunStore", lambda rid: RunStore(rid, tmp_path / "results"))
+    monkeypatch.setattr(report, "LEDGER", tmp_path / "LEDGER.md")
+    assert cli.main(["report", "--run", "r1", "--corpus-dir", str(ds.root)]) == 0
+    assert report.ledger_rows(tmp_path / "LEDGER.md")  # the look went to the patched ledger
+    assert (real.read_bytes() if real.is_file() else None) == before  # the real one untouched

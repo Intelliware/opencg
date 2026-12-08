@@ -1427,7 +1427,7 @@ def build(
     reproduce: bool = False,
     keep_arm: str | None = None,
     keep_target: str | None = None,
-    ledger: Path = LEDGER,
+    ledger: Path | None = None,
     resamples: int = stats.BOOTSTRAP_RESAMPLES,
     today: str | None = None,
     corpus_dir: Path | None = None,
@@ -1441,6 +1441,8 @@ def build(
     from opencg_bench.hypotheses import reference_problems
     from opencg_bench.prereg import verify_run
 
+    # resolved here, not as a default argument, so the ledger can be pointed elsewhere
+    ledger = ledger if ledger is not None else LEDGER
     if refresh_reference and (keep_arm or baselines):
         raise ReportError("REFRESH_REFERENCE takes neither KEEP nor BASELINE")
     man, rows, records, hyp, ds = _load_run(store, corpus_dir)
