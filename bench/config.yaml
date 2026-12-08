@@ -15,7 +15,7 @@ call_limit: 6
 concurrency: 8
 
 # Above this estimate a run needs BENCH_CONFIRM=1 (D9). The gemma4:31b baseline is
-# estimated at about US$100; the owner's approved budget is up to US$1,500.
+# estimated at about US$101, and runs with BENCH_MAX_USD=150 (owner decision, 2026-12-08).
 max_usd: 50
 
 # A1 keeps this many tokens free for the conversation (D3).

@@ -309,6 +309,8 @@ A1's figure assumes 150,000-token contexts; gemma's own window, read from `/api/
 
 The runner prints its own estimate and needs `BENCH_CONFIRM=1` above `BENCH_MAX_USD` (default US$50).
 
+**Baseline cap (decided by the owner, 2026-12-08):** the gemma4:31b baseline runs with `BENCH_MAX_USD=150`, about 1.5 times the US$101 estimate, so the cost gate stops a run whose estimate has grown by half. Task 3.1's real token counts don't move the estimate: its 157,000-token prompt matches A1's planning value of 150,000, and no full retrieval conversation was measured yet.
+
 ### D10. Missing outputs, resuming and retrying
 
 - **The 5% rule.** An arm and model with more than 5% missing on a subset gets no headline and no decision on that subset; its row shows the missing rate and reasons. The rule is applied per gated subset (D16).
@@ -565,6 +567,8 @@ The decisions below are closed; the open questions after them aren't. The statis
 13. **Decided by the owner, 2026-12-07: keep decisions stay as built.** A check that fails outright means "not kept" even when another is withheld by the 5% rule; with no failure, a withheld check gives no decision. A gated subset with no evaluation questions fails its check.
 14. **Decided by the owner, 2026-12-07: `httpx2`** is a direct dependency of the harness (D1).
 15. **Decided by the owner, 2026-12-07: leak terms are matched only in corpus documents** (sources under `git://opencg-corpus-`), here and in `add-demo-corpus`'s smoke check. Every fragment, pack or corpus, is still checked for an unentitled confidential classification (D7, D13).
+
+16. **Decided by the owner, 2026-12-08: the baseline's cost cap is `BENCH_MAX_USD=150`** for the gemma4:31b baseline, estimated at about US$101 (D9).
 
 ## Open questions
 
