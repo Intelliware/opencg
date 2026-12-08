@@ -1750,6 +1750,12 @@ def build(
     elif gaps:
         decision = "partial plan: no decision"
 
+    if strict:
+        # before anything is written: a failed sanity check leaves no scorecard and no
+        # ledger row, so it can't become the reference
+        failed = [s["check"] for s in card["sanity"] if s["status"] == "fail"]
+        if failed:
+            raise ReportError("sanity check failed: " + "; ".join(failed))
     (store.dir / "scorecard.json").write_text(to_json(card))
     (store.dir / "scorecard.md").write_text(to_markdown(card))
     if scored_eval and not reproduce:
@@ -1765,10 +1771,6 @@ def build(
                 "decision": decision,
             },
         )
-    if strict:
-        failed = [s["check"] for s in card["sanity"] if s["status"] == "fail"]
-        if failed:
-            raise ReportError("sanity check failed: " + "; ".join(failed))
     # this machine's git notes, for the caller to print; never written to the card
     return {**card, "git_notes": list(verification.git_notes)}
 

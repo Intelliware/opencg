@@ -401,7 +401,7 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
   - **Cost.** A token fetch is one local HTTP call of a few tens of milliseconds. Over a twelve-hour sweep that is about 15 accounts × 160 refreshes, roughly 2,400 calls in all, so tokens stop being part of the time estimate (D9).
 - **Keys:** the existing Ollama Cloud key, from `.env`; `ANTHROPIC_API_KEY` only when an operator selects Opus with `MODELS=` (outside the plan). Never printed or stored.
 - **CI check.** `make check-bench-workflows` (a script in `scripts/`, with a test) fails if any workflow runs `make bench`, `bench-report`, `demo-corpus-smoke`, or `demo-seed` with `CORPUS=` or `CORPUS_DIR=`. It doesn't match `make demo-smoke`. It runs as its own step in the `static` job.
-- **Sanity checks**, on the scorecard. `STRICT=1` fails on a check that ran and failed; a check whose arm wasn't run shows "not run".
+- **Sanity checks**, on the scorecard. `STRICT=1` fails on a check that ran and failed, before anything is written: no scorecard and no ledger row, so a failed run never becomes the reference (PR review, 2026-12-08); a check whose arm wasn't run shows "not run".
 
   | Check | Threshold |
   |---|---|

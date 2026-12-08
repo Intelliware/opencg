@@ -254,10 +254,15 @@ async def test_strict_report_checks_a1_on_the_plans_model(tmp_path, ds) -> None:
             rec["a1"]["answer_doc_in"] = False
         lines.append(json.dumps(rec))
     runner.store.conversations.write_text("\n".join(lines) + "\n")
+    card_before = (runner.store.dir / "scorecard.json").read_bytes()
+    ledger_before = (tmp_path / "L.md").read_bytes()
     with pytest.raises(report.ReportError, match="A1 \\(gemma\\) needed documents"):
         report.build(
             runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50, strict=True
         )
+    # a failed strict report writes nothing: neither the scorecard nor the ledger row
+    assert (runner.store.dir / "scorecard.json").read_bytes() == card_before
+    assert (tmp_path / "L.md").read_bytes() == ledger_before
 
 
 async def test_strict_report_passes_the_a1_check_with_an_anthropic_model(tmp_path, ds) -> None:
