@@ -2,7 +2,11 @@
 // a route in reports and in a11y-exceptions.ts; the path is what gets loaded.
 import type { BrowserContext, Page } from "@playwright/test";
 
-import type { Pipeline, Run } from "./fixtures";
+import { ADMIN_URL } from "./env";
+import { watchPage, type PageProblems, type Pipeline, type Run } from "./fixtures";
+import { waitForStill, type Theme } from "./settle";
+
+export { THEMES, type Theme } from "./settle";
 
 export interface DetailIds {
   entityId: string;
@@ -41,11 +45,14 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/help"),
 ];
 
-export const THEMES = ["light", "dark"] as const;
-export type Theme = (typeof THEMES)[number];
-
 export const DESKTOP = { width: 1440, height: 900 };
 export const PHONE = { width: 360, height: 740 };
+
+export interface ThemedPage {
+  page: Page;
+  /** Console errors, uncaught errors and failed requests, from the first load on. */
+  problems: PageProblems;
+}
 
 /**
  * A new page in the test's context (so it keeps the signed-in session) with
@@ -55,8 +62,9 @@ export async function themedPage(
   context: BrowserContext,
   theme: Theme,
   viewport = DESKTOP,
-): Promise<Page> {
+): Promise<ThemedPage> {
   const page = await context.newPage();
+  const problems = watchPage(page, new URL(ADMIN_URL).origin);
   await page.setViewportSize(viewport);
   await page.emulateMedia({ colorScheme: theme });
   await page.addInitScript((value) => {
@@ -66,16 +74,27 @@ export async function themedPage(
       // Storage can be off; the colour scheme above then picks the same theme.
     }
   }, theme);
-  return page;
+  return { page, problems };
 }
 
-/** Waits for the page to settle: requests done, fonts loaded, and the theme applied. */
+/** Hydration errors are never acceptable, whatever `allow` says (the e2e suite's rule). */
+const HYDRATION = /hydrat|Minified React error #(418|423|425)/i;
+
+/**
+ * The console errors and uncaught errors a page logged, as failure lines.
+ * `allow` lets through what a page logs on purpose, such as the error state's
+ * own report of the error it shows.
+ */
+export function consoleFailures(where: string, problems: PageProblems, allow?: RegExp): string[] {
+  return problems.console
+    .filter((message) => HYDRATION.test(message) || !allow?.test(message))
+    .map((message) => `${where}: ${message.slice(0, 300)}`);
+}
+
+/** Waits for the page to settle: requests done, fonts loaded, nothing moving, and the theme applied. */
 export async function settle(page: Page, theme: Theme): Promise<void> {
   await page.waitForLoadState("networkidle");
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  await waitForStill(page);
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   if (dark !== (theme === "dark")) throw new Error(`expected the ${theme} theme on ${page.url()}`);
 }

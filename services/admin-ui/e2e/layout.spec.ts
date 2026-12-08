@@ -8,6 +8,7 @@ import { ADMIN_URL } from "./env";
 import { lit, sql } from "./fixture-cli";
 import { expect, test } from "./fixtures";
 import {
+  consoleFailures,
   DESKTOP,
   detailIds,
   GATE_ROUTES,
@@ -45,7 +46,7 @@ function observeLayoutShifts() {
   window.__layoutShifts = record;
   const describe = (node: Node) => {
     if (!(node instanceof Element)) return node.nodeName;
-    const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/).slice(0, 3) : [];
+    const classes = typeof node.className === "string" ? node.className.split(/\s+/).filter(Boolean).slice(0, 3) : [];
     return [node.tagName.toLowerCase(), ...classes].join(".");
   };
   const belowHeader = (node: Node) => {
@@ -102,12 +103,14 @@ test.describe("layout shift and phone width on every route", () => {
     test(`${route.key}: both themes, 1440 and 360 px`, async ({ context }) => {
       const failures: string[] = [];
       const overflows: string[] = [];
+      const errors: string[] = [];
       for (const theme of THEMES) {
         for (const viewport of [DESKTOP, PHONE]) {
-          const page = await themedPage(context, theme, viewport);
+          const { page, problems } = await themedPage(context, theme, viewport);
           const where = `${route.key}, ${theme}, ${viewportName(viewport)}`;
           const failure = report(where, await measure(page, route.path(ids), theme));
           if (failure) failures.push(failure);
+          errors.push(...consoleFailures(where, problems));
           if (viewport === PHONE) {
             const width = await page.evaluate(() => ({
               scroll: document.documentElement.scrollWidth,
@@ -120,6 +123,7 @@ test.describe("layout shift and phone width on every route", () => {
       }
       expect(failures, `cumulative layout shift of ${HARD_LIMIT} or more`).toEqual([]);
       expect(overflows, "the page scrolls sideways at 360 px").toEqual([]);
+      expect(errors, "console or uncaught errors").toEqual([]);
     });
   }
 });
@@ -131,37 +135,43 @@ test.describe("an entity whose title wraps to three lines at 360 px", () => {
     .padEnd(200, " x")
     .slice(0, 200);
   let entityId: string;
-  let original: string | null;
+  /** The original title as hex, so a "|" or a line break in it survives the round trip; null if unset. */
+  let originalHex: string | null;
 
   test.beforeAll(async ({ pipeline, run }) => {
-    // Not the run's first entity, whose title frame.spec.ts reads, and not a
-    // code chunk, which entities.spec.ts tombstones: a README chunk.
+    // The smoke fixture's README is one chunk, ingested last, so that chunk is
+    // the run's first entity, whose title frame.spec.ts reads. Its parent
+    // document sorts first here; no other spec reads its title or tombstones it.
     const first = (await pipeline.runEntities(run.prefix))[0].entity_id;
     const [row] = sql(`
-      SELECT entity_id, title IS NULL, coalesce(title, '') FROM opencg.entity
-      WHERE source_uri LIKE ${lit(`${run.prefix}README.md#chunk=%`)} AND entity_id <> ${lit(first)}
+      SELECT entity_id, title IS NULL, encode(convert_to(coalesce(title, ''), 'UTF8'), 'hex')
+      FROM opencg.entity
+      WHERE source_uri LIKE ${lit(`${run.prefix}README.md%`)} AND entity_id <> ${lit(first)}
       ORDER BY source_uri LIMIT 1`);
-    expect(row, "a README chunk from this run").toBeTruthy();
+    expect(row, "the run's README document").toBeTruthy();
     entityId = row[0];
-    original = row[1] === "t" ? null : row[2];
+    originalHex = row[1] === "t" ? null : row[2];
     sql(`UPDATE opencg.entity SET title = ${lit(LONG_TITLE)} WHERE entity_id = ${lit(entityId)}`);
   });
 
   test.afterAll(() => {
     if (!entityId) return;
-    sql(`UPDATE opencg.entity SET title = ${original === null ? "NULL" : lit(original)} WHERE entity_id = ${lit(entityId)}`);
+    const title = originalHex === null ? "NULL" : `convert_from(decode(${lit(originalHex)}, 'hex'), 'UTF8')`;
+    sql(`UPDATE opencg.entity SET title = ${title} WHERE entity_id = ${lit(entityId)}`);
   });
 
   test("shows at most two lines, keeps the full title, and doesn't move the body", async ({ context }) => {
     const failures: string[] = [];
     const bodyMoves: string[] = [];
+    const errors: string[] = [];
     for (const theme of THEMES) {
       for (const viewport of [PHONE, DESKTOP]) {
-        const page = await themedPage(context, theme, viewport);
+        const { page, problems } = await themedPage(context, theme, viewport);
         const where = `/entities/[long title], ${theme}, ${viewportName(viewport)}`;
         const shifts = await measure(page, `/entities/${entityId}`, theme);
         const failure = report(where, shifts);
         if (failure) failures.push(failure);
+        errors.push(...consoleFailures(where, problems));
         const moved = shifts.sources.filter((source) => source.belowHeader).map((source) => source.node);
         if (moved.length) bodyMoves.push(`${where}: ${[...new Set(moved)].join(", ")}`);
 
@@ -173,18 +183,38 @@ test.describe("an entity whose title wraps to three lines at 360 px", () => {
         });
         expect(lines, `${where}: the title's rendered lines`).toBeLessThanOrEqual(2.05);
         if (viewport === PHONE) {
-          // Unclamped, it would need three or more lines at this width.
+          // A clamped element can report its clamped height, so measure an
+          // unclamped, hidden copy at the same width instead.
           const unclamped = await title.evaluate((h1) => {
-            const style = getComputedStyle(h1);
-            return h1.scrollHeight / parseFloat(style.lineHeight);
+            const copy = h1.cloneNode(true) as HTMLElement;
+            copy.removeAttribute("id");
+            Object.assign(copy.style, {
+              display: "block",
+              overflow: "visible",
+              webkitLineClamp: "unset",
+              minHeight: "0",
+              position: "absolute",
+              visibility: "hidden",
+              width: `${h1.getBoundingClientRect().width}px`,
+            });
+            h1.parentElement!.append(copy);
+            const result = copy.getBoundingClientRect().height / parseFloat(getComputedStyle(copy).lineHeight);
+            copy.remove();
+            return result;
           });
           expect(unclamped, `${where}: the title wraps to three lines or more`).toBeGreaterThanOrEqual(2.95);
+          const width = await page.evaluate(() => ({
+            scroll: document.documentElement.scrollWidth,
+            client: document.documentElement.clientWidth,
+          }));
+          expect(width.scroll, `${where}: the page scrolls sideways`).toBeLessThanOrEqual(width.client);
         }
         await page.close();
       }
     }
     expect(failures, `cumulative layout shift of ${HARD_LIMIT} or more`).toEqual([]);
     expect(bodyMoves, "the page body moved below the header").toEqual([]);
+    expect(errors, "console or uncaught errors").toEqual([]);
   });
 });
 

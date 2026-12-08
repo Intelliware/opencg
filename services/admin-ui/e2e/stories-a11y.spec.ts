@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { STORY_EXCEPTIONS } from "./a11y-exceptions";
 import { checkPage, describeFinding } from "./axe";
-import { THEMES } from "./routes";
+import { THEMES } from "./settle";
 
 interface IndexEntry {
   id: string;
@@ -24,7 +24,9 @@ const index = JSON.parse(readFileSync(path.join(here, "../storybook-static/index
 };
 const stories = Object.values(index.entries).filter((entry) => entry.type === "story");
 
-test("every story exception names a story that exists", () => {
+test("the build has stories, and every story exception names one of them", () => {
+  // An empty index (a broken stories glob) would otherwise pass vacuously.
+  expect(stories.length).toBeGreaterThan(0);
   const ids = new Set(stories.map((story) => story.id));
   expect(STORY_EXCEPTIONS.filter((entry) => !ids.has(entry.story)).map((entry) => entry.story)).toEqual([]);
 });

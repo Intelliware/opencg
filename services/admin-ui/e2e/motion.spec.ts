@@ -6,6 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { DESKTOP, PHONE } from "./routes";
+import { waitForStill } from "./settle";
 import { openUserMenu } from "./shell";
 
 interface Surface {
@@ -75,17 +76,26 @@ function recordMotion() {
 
 /**
  * What started since the last call, once it has finished. An enter animation
- * can start a frame after its element is visible, so wait two frames first.
+ * can start a frame after its element is visible, so this waits for that too.
  */
 async function motions(page: Page): Promise<Motion[]> {
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((animation) => animation.playState !== "running" || animation.effect?.getComputedTiming().iterations === Infinity),
-  );
+  await waitForStill(page);
   return page.evaluate(() => window.__motions.splice(0));
 }
+
+/** Animations running right now, by name. */
+const running = (page: Page) =>
+  page.evaluate(() =>
+    document.getAnimations().map((animation) => {
+      const name =
+        "animationName" in animation
+          ? animation.animationName
+          : "transitionProperty" in animation
+            ? animation.transitionProperty
+            : animation.id;
+      return `${animation.constructor.name} ${String(name)}`;
+    }),
+  );
 
 /** A CSS time ("180ms", "0.18s", "0s") in milliseconds. */
 function durationMs(value: string): number {
@@ -94,23 +104,40 @@ function durationMs(value: string): number {
   return parseFloat(match[1]) * (match[2] === "s" ? 1000 : 1);
 }
 
-/** The shimmer, read from the real stylesheet on a skeleton-classed element. */
-async function shimmer(page: Page) {
-  return page.evaluate(() => {
-    const probe = document.createElement("div");
-    probe.className = "animate-shimmer";
-    document.body.append(probe);
-    const style = getComputedStyle(probe);
-    const result = { name: style.animationName, seconds: parseFloat(style.animationDuration) };
-    probe.remove();
-    return result;
+/**
+ * A real loading skeleton: the Entities page's loading state, held on screen
+ * by delaying the navigation's own request. Prefetches pass, so the loading
+ * state is ready when the link is clicked. Returns its first block's animation.
+ */
+async function skeletonAnimation(page: Page) {
+  await page.goto("/help");
+  await page.waitForLoadState("networkidle");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    (url) => url.pathname === "/entities",
+    async (route) => {
+      if (!route.request().headers()["next-router-prefetch"]) await held;
+      await route.continue().catch(() => {});
+    },
+  );
+  await page.locator("aside").getByRole("link", { name: "Entities", exact: true }).click();
+  // A skeleton block is an empty box inside the busy region, whatever its classes.
+  const block = page.locator('main [aria-busy="true"] div:empty').first();
+  await expect(block).toBeVisible();
+  const style = await block.evaluate((element) => {
+    const computed = getComputedStyle(element);
+    return { name: computed.animationName, duration: computed.animationDuration };
   });
+  release();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  return style;
 }
 
 test.describe("with reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
 
-  test("every motion token is 0ms and the skeleton doesn't animate", async ({ page }) => {
+  test("every motion token is 0ms", async ({ page }) => {
     await page.goto("/");
     const tokens = await page.evaluate(() => {
       const style = getComputedStyle(document.documentElement);
@@ -121,22 +148,28 @@ test.describe("with reduced motion", () => {
       ["--duration-fast", 0],
       ["--duration-base", 0],
     ]);
-    expect((await shimmer(page)).name).toBe("none");
+  });
+
+  test("a loading skeleton doesn't animate", async ({ page }) => {
+    expect((await skeletonAnimation(page)).name).toBe("none");
   });
 
   for (const surface of SURFACES) {
-    test(`${surface.name} opens with nothing animating and closes with Esc`, async ({ page }) => {
+    test(`${surface.name} opens and closes with nothing animating`, async ({ page }) => {
       await page.setViewportSize(surface.viewport);
+      await page.addInitScript(recordMotion);
       await page.goto("/");
       await page.waitForLoadState("networkidle");
+      await motions(page);
+
       const opened = await surface.open(page);
       await expect(opened).toBeVisible();
-      const running = await page.evaluate(() =>
-        document.getAnimations().map((animation) => `${animation.constructor.name} ${animation.id}`),
-      );
-      expect(running, `animations running while ${surface.name} is open`).toEqual([]);
+      expect(await running(page), `animations running as ${surface.name} opens`).toEqual([]);
+      expect(await motions(page), `motion while ${surface.name} opened`).toEqual([]);
+
       await page.keyboard.press("Escape");
       await expect(opened).toHaveCount(0);
+      expect(await motions(page), `motion while ${surface.name} closed`).toEqual([]);
     });
   }
 });
@@ -166,9 +199,8 @@ test.describe("with motion allowed", () => {
   }
 
   test("the loading shimmer cycles once every 1.5 s or slower", async ({ page }) => {
-    await page.goto("/");
-    const { name, seconds } = await shimmer(page);
+    const { name, duration } = await skeletonAnimation(page);
     expect(name).toBe("shimmer");
-    expect(seconds).toBeGreaterThanOrEqual(1.5);
+    expect(durationMs(duration)).toBeGreaterThanOrEqual(1500);
   });
 });

@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 
 import { WCAG_TAGS } from "./a11y-exceptions";
+import { waitForStill } from "./settle";
 
 const BLOCKING = new Set(["serious", "critical"]);
 
@@ -41,17 +42,39 @@ export async function axeFindings(page: Page): Promise<Finding[]> {
   );
 }
 
-/** Whether an entry covers a finding: the same rule, on an element its selector matches. */
-async function covers(page: Page, entry: Listed, finding: Finding): Promise<boolean> {
+/** Where entries may apply: inside one selector and not inside another. */
+export interface Scope {
+  inside: string;
+  notInside: string;
+}
+
+/**
+ * Whether an entry covers a finding: the same rule, on an element its selector
+ * matches, and, given a scope, on an element within it.
+ */
+async function covers(page: Page, entry: Listed, finding: Finding, scope?: Scope): Promise<boolean> {
   if (entry.rule !== finding.rule) return false;
   return page.evaluate(
-    ([target, selector]) => document.querySelector(target)?.matches(selector) ?? false,
-    [finding.target, entry.target] as const,
+    ([target, selector, inside, notInside]) => {
+      const element = document.querySelector(target);
+      if (!element?.matches(selector)) return false;
+      if (inside && !element.closest(inside)) return false;
+      return !(notInside && element.closest(notInside));
+    },
+    [finding.target, entry.target, scope?.inside ?? "", scope?.notInside ?? ""] as const,
   );
 }
 
-/** Runs axe on the page as it is, and sorts its findings against the entries. */
-export async function checkPage<E extends Listed>(page: Page, entries: readonly E[]): Promise<Check<E>> {
+/**
+ * Waits for the page to be still, runs axe, and sorts its findings against
+ * the entries. With a scope, an entry can't cover a finding outside it.
+ */
+export async function checkPage<E extends Listed>(
+  page: Page,
+  entries: readonly E[],
+  scope?: Scope,
+): Promise<Check<E>> {
+  await waitForStill(page);
   const check: Check<E> = { unlisted: [], used: new Set(), reported: [] };
   for (const finding of await axeFindings(page)) {
     if (!BLOCKING.has(finding.impact)) {
@@ -60,7 +83,7 @@ export async function checkPage<E extends Listed>(page: Page, entries: readonly 
     }
     let listed = false;
     for (const entry of entries) {
-      if (await covers(page, entry, finding)) {
+      if (await covers(page, entry, finding, scope)) {
         check.used.add(entry);
         listed = true;
       }

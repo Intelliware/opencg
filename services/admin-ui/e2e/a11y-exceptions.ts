@@ -27,7 +27,7 @@ export interface RouteException {
   route: string;
   /** The axe rule ID. */
   rule: string;
-  /** A CSS selector the failing element matches. It must sit in `main`, outside the page header. */
+  /** A CSS selector the failing element matches, within `PAGE_BODY`. No commas. */
   target: string;
   reason: string;
   roadmapItem: RedesignItem;
@@ -44,6 +44,17 @@ export interface StoryException {
   reason: string;
   roadmapItem: RedesignItem;
 }
+
+/**
+ * Where a route entry may apply: the page body, which is `main` without the
+ * mode banner and the page header (both direct children of `main`). The gate
+ * checks this against the live page, so a broad selector such as `main a`
+ * still can't excuse a finding in the header.
+ */
+export const PAGE_BODY = {
+  inside: "main",
+  notInside: 'main > header, main > [role="status"]',
+} as const;
 
 export const ROUTE_EXCEPTIONS: readonly RouteException[] = [];
 
