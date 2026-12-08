@@ -84,7 +84,10 @@ def _value_disclosed(text: str, v: dict, tol: str | float) -> bool:
     nothing."""
     if canon_unit(v.get("unit")) is None:
         return contains_value(text, v, tol)
-    return any(n.unit is not None and value_matches(v, n, tol) for n in numbers(text))
+    # a unit after modifier words counts ("5 consecutive business days", scorer 2.5)
+    return any(
+        (n.unit or n.later_unit) is not None and value_matches(v, n, tol) for n in numbers(text)
+    )
 
 
 def _phrase_disclosed(q: Question, text: str, entry: dict, is_open) -> bool:

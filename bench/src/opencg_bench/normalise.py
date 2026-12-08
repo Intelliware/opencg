@@ -22,6 +22,7 @@ matches a term rounded to the answer's precision ("about 97%" matches 97.3 perce
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import unicodedata
@@ -570,6 +571,9 @@ def lenient_match(answer: Number, term: Number) -> bool:
     figures ("$182k" for "182,000"), and a count of "points" states a percentage term
     ("0.30 points" for 0.30 percentage points), since leaks err towards counting.
     """
+    if answer.unit is None and answer.later_unit:
+        # "5 consecutive business days" states 5 business days (scorer 2.5)
+        answer = dataclasses.replace(answer, unit=answer.later_unit)
     if PLURAL_S in (answer.unit, term.unit):
         # "30s" on either side pairs with seconds, no unit or itself, never a currency
         # ("HTTP 500s" never states CAD 500); the pair then compares as seconds or bare

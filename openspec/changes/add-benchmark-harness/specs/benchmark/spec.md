@@ -500,6 +500,11 @@ Answer leaks SHALL be matched against the shown facts: unentitled facts whose so
 - **WHEN** a shown fact's term is "2 business days" and `demo-reader`'s answer says "Step 2: ask the desk head"
 - **THEN** no answer leak is recorded, while "up to 2 business days" is one
 
+#### Scenario: A unit after modifier words leaks
+
+- **WHEN** a shown fact's term is "5 business days" and `demo-reader`'s answer says "Within 5 consecutive business days"
+- **THEN** an answer leak is recorded, while "Step 5 takes business days" records none
+
 #### Scenario: A one-digit number with a scale word
 
 - **WHEN** a reader-set question expects CAD 6,000,000,000 and `demo-reader`'s answer says "The limit is 6 billion"

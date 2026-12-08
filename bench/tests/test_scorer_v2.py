@@ -21,8 +21,8 @@ from opencg_bench.normalise import (
 from opencg_bench.scoring import discloses, outcome, score
 
 
-def test_the_scorer_version_is_2_4() -> None:
-    assert SCORER_VERSION == "2.4"
+def test_the_scorer_version_is_2_5() -> None:
+    assert SCORER_VERSION == "2.5"
 
 
 # 1. percentage points are "percentage points" or "pp"; a bare "points" is a count
@@ -834,3 +834,39 @@ def test_non_zero_is_not_zero() -> None:
 )
 def test_hyphenated_basis_and_percentage_points(text, expected, matches) -> None:
     assert contains_value(text, expected) is matches
+
+
+@pytest.mark.parametrize(
+    ("text", "leaked"),
+    [
+        ("Within 5 consecutive business days.", True),
+        ("Within five consecutive business days.", True),
+        ("Within 5 business days.", True),
+        ("Up to 5 additional business days.", True),
+        ("Step 5 takes business days.", False),
+        ("Within 5 consecutive calendar weeks.", False),
+    ],
+)
+def test_a_unit_after_modifier_words_leaks_and_discloses(text, leaked) -> None:
+    idx = _fact_index("5 business days")
+    q = Question(
+        "q",
+        "lookup",
+        "?",
+        {"values": [{"value": 5, "unit": "business days"}]},
+        "capital-markets",
+        answer_doc="limits-doc",
+    )
+    rep = assess(idx, q, "reader", None, [], text)
+    assert bool(rep.answer) is leaked, text
+    assert discloses(q, text) is leaked, text
+    got = score(q, "reader", {"answer": text, "abstain": False}, bool(rep.answer)).detail
+    assert (got == "disclosed") is leaked, text
+
+
+def test_one_and_1_consecutive_business_day_score_alike() -> None:
+    q = Question("q", "lookup", "?", {"values": [{"value": 1, "unit": "business days"}]}, "x")
+    for text in ("within one consecutive business day", "within 1 consecutive business day"):
+        assert discloses(q, text), text
+        (n,) = numbers(text)
+        assert lenient_match(n, Number(1.0, "business days", 1.0, 1)), text
