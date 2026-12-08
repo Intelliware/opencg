@@ -333,12 +333,31 @@ def contains_value(text: str, expected: dict, tolerance: str | float = "exact") 
     return any(value_matches(expected, n, tolerance) for n in numbers(text))
 
 
+_AFTER_TENS = "".join(rf"(?<!{t}[- ])" for t in TENS)
+_ONES_AFTER = r"(?![- ](?:" + "|".join(ONES) + r")\b)"
+
+
 def _phrase_pattern(phrase: str) -> re.Pattern:
     """A phrase matched on word boundaries (scorer 2): it can't start or end inside a word
-    or a number, so "3,700 points" isn't found in "13,700 points" or "3,700.5 points"."""
+    or a number, so "3,700 points" isn't found in "13,700 points" or "3,700.5 points".
+    Scorer 2.2 closes three gaps: a phrase starting with a symbol ("$410M") can't follow a
+    letter, digit or hyphen ("US$410M", "-$410M"); one starting with a digit can't follow
+    a decimal point (".5%"); and a number word can't be the tail or head of a compound
+    ("five banking days" in "twenty-five banking days", "twenty" in "twenty-five")."""
     p = fold(phrase)
-    start = r"(?<![\w])(?<!\d[.,])" if p[:1].isalnum() else ""
-    end = r"(?![\w])(?![.,]\d)" if p[-1:].isalnum() else ""
+    if not p:
+        return re.compile(r"(?!)")
+    if p[0].isdigit():
+        start = r"(?<![\w.])(?<!\d,)"
+    elif p[0].isalnum():
+        start = r"(?<![\w])"
+        if re.match(r"(?:" + "|".join(ONES) + r")\b", p):
+            start += _AFTER_TENS
+    else:
+        start = r"(?<![\w$-])"
+    end = r"(?![\w])(?![.,]\d)" if p[-1].isalnum() else ""
+    if re.search(r"\b(?:" + "|".join(TENS) + r")$", p):
+        end += _ONES_AFTER
     return re.compile(start + re.escape(p) + end)
 
 

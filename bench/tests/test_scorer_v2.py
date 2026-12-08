@@ -132,6 +132,19 @@ def test_superseded_phrases_are_validated(tmp_path: Path) -> None:
         ("Atlas", "the Atlas team", True),
         ("Atlas", "Atlassian", False),
         ("$410M", "a $410M facility", True),
+        # scorer 2.2 boundaries
+        ("$410M", "a US$410M facility", False),
+        ("$410M", "a C$410M facility", False),
+        ("$410M", "a -$410M write-down", False),
+        ("5%", "up .5% on the day", False),
+        ("5%", "up 0.5% on the day", False),
+        ("5%", "up 5% on the day", True),
+        ("five banking days", "twenty-five banking days", False),
+        ("five banking days", "twenty five banking days", False),
+        ("five banking days", "within five banking days", True),
+        ("two-business-day", "a twenty-two-business-day window", False),
+        ("twenty", "twenty-five", False),
+        ("twenty", "twenty days", True),
     ],
 )
 def test_phrases_match_on_word_boundaries(phrase, text, found) -> None:
