@@ -102,7 +102,7 @@ No service capability changes. The harness reads openCG through its MCP tools, Q
   - `improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval` and `add-graph-enriched-retrieval` are each measured as an A4-onward row under the keep rule in design D12 and D16;
   - `add-supersession-aware-retrieval` reads the superseded documents and their front matter added here;
   - `add-public-benchmarks` adds datasets behind the same interface (design D2);
-  - `add-comparison-demo` ends on this change's scorecard;
+  - `add-comparison-demo` ends on this change's scorecard and `add-frontier-model-benchmark`'s, so it depends on both;
   - `add-frontier-model-benchmark` (Later, new) adds a frontier model as a second answering model, with its own pre-registration;
   - `add-provider-adapters` (Next) is not needed: the harness calls the models itself;
   - `add-audit-search` (Next) is not pre-empted: the harness reads audit rows from Postgres at run time, behind one function.
