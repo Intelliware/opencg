@@ -952,6 +952,12 @@ def stale_reasons(
         )
     ref_man = ref_store.manifest()
     problems = comparability_problems(man, ref_man)
+    if man.get("configuration_hash") != ref_man.get("configuration_hash"):
+        # a re-run is the reference row's own stack again; another stack is an A4 row
+        problems.append(
+            f"configuration hash differs: run {man.get('configuration_hash')!r}, reference "
+            f"{ref_man.get('configuration_hash')!r} (a re-run must use the same stack)"
+        )
     if problems:
         raise ReportError(
             f"the re-run isn't comparable with the reference row {reference}: "

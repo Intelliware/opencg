@@ -718,3 +718,20 @@ async def test_two_baselines_with_the_same_arm_are_never_pooled(tmp_path, ds) ->
         )
     # one baseline alone is fine
     report.build(new.store, [base.store], ledger=ledger, resamples=50, corpus_dir=ds.root)
+
+
+async def test_a_re_run_on_another_stack_is_refused(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    _started(base.store, "2026-01-01")
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    rerun = await _a4(tmp_path, ds, run_id="rerun", arms=["A3"])
+    _started(rerun.store, "2026-02-15")  # stale by age
+    man = rerun.store.manifest()
+    man["configuration_hash"] = "another-stack"
+    rerun.store.write_manifest(man)
+    with pytest.raises(report.ReportError, match="configuration hash differs"):
+        report.build(
+            rerun.store, ledger=ledger, resamples=50, corpus_dir=ds.root, refresh_reference=True
+        )
+    assert report.current_reference(ledger) == "base:A3"
