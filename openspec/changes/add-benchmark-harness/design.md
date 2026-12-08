@@ -271,6 +271,7 @@ A cited exact document title (from the catalogue) is mapped to its ID too. Unit 
 - **First-call recall@k:** over the unique documents of the first retrieval call's fragments, in order of first appearance, for k = 1, 3, 5.
 - **Conversation recall:** `answer_doc` among the documents of any retrieval call; for calculation and multi-document questions, also whether every `support_docs` entry appeared.
 - **No retrieval call.** In a retrieval arm, a conversation with no retrieval call scores zero recall. A0 and A1 report recall as "not applicable".
+- **Which conversations count.** Every conversation with a scored outcome, and every one missing for model behaviour (an unparseable answer, the call limit, a refusal), since its retrieval ran in full; one missing for a transient failure is left out, since its retrieval may have been cut short (PR review, 2026-12-08).
 - **Candidate recall (A3):** the same over the audit row's candidates. Right after each A3 call, the harness reads the audit row by `correlation_id`, joins `candidate_ids` with `opencg.entity.source_uri` read-only, and stores the ordered document IDs with the call, so scoring never needs the database.
 
 ### D9. Tokens, cost, latency, and prompt caching

@@ -442,9 +442,17 @@ def _efficiency(rows: list) -> dict:
     } | {"correct": correct}
 
 
+# missing reasons that are model behaviour: the retrieval ran in full before the answer
+# failed, so it counts for recall; a transient failure may have cut retrieval short
+MODEL_MISSING = ("unparseable", "call_limit", "refusal")
+
+
 def _recall_summary(rows: list) -> dict | None:
-    # conversations with a result; a missing one never showed the model anything
-    recs = [r.recall for r in rows if r.recall is not None and r.right is not None]
+    recs = [
+        r.recall
+        for r in rows
+        if r.recall is not None and (r.right is not None or r.missing_reason in MODEL_MISSING)
+    ]
     if not recs:
         return None
 

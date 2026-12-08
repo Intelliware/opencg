@@ -202,9 +202,14 @@ def test_recall_summary_aggregates_candidate_recall_and_skips_missing() -> None:
         "candidate_conversation": True,
     }
     rows[0].recall, rows[1].recall = hit, zero  # the no-call conversation counts as zero
-    rows[2].recall, rows[2].right = hit, None  # a missing conversation is left out
+    rows[2].recall, rows[2].right = hit, None  # missing for a transient reason: left out
+    rows[2].missing_reason = "timeout"
     s = _recall_summary(rows[:3])
     assert s["candidate_first_at_1"] == 0.5 and s["candidate_conversation"] == 0.5
+    # an unparseable final answer still retrieved in full: its recall counts
+    rows[2].missing_reason = "unparseable"
+    s = _recall_summary(rows[:3])
+    assert s["candidate_first_at_1"] == round(2 / 3, 6)
 
 
 def test_a_withheld_h6_is_never_met() -> None:
