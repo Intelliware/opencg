@@ -324,14 +324,21 @@ def test_step_2_is_not_a_leak_of_a_2_business_days_fact_end_to_end() -> None:
         assert got == ("disclosed" if leaked else "withheld"), text
 
 
-def test_an_open_phrase_still_discloses_through_a_fact_term() -> None:
-    # risk-committees-a-01: "one-notch" is open text, but the fact's term covers the answer
+@pytest.mark.parametrize("flag", [False, True])
+def test_a_confidential_fact_term_in_a_reader_answer_discloses(flag) -> None:
+    # risk-committees-a-01 at the corpus's 225f005: the answer document's fact term is
+    # "one-notch downgrade overlay"; "one-notch" alone is open text, since the internal
+    # master scale uses it for a different adjustment (design D5, decision on fact terms)
     idx = _fact_index("one-notch downgrade overlay", domain="risk", source="minutes")
+    entry = {"any_of": ["one-notch", "one notch", "1-notch", "1 notch"]}
+    if flag:
+        entry["discloses"] = True
     q = Question(
         "risk-committees-a-01",
         "lookup",
-        "What adjustment did the committee apply?",
-        {"phrases": [{"any_of": ["one-notch", "one notch"]}]},
+        "What adjustment did the Senior Credit Committee apply to office facilities rated by "
+        "the current RiskRate commercial real estate model in May 2026?",
+        {"phrases": [entry]},
         "risk",
         answer_doc="minutes",
     )
@@ -339,11 +346,16 @@ def test_an_open_phrase_still_discloses_through_a_fact_term() -> None:
     def is_open(p):
         return True
 
+    scale = "Under the illustrative override limit of one notch, the desk may adjust."
     for text, detail in [
+        # the reference answer discloses through the fact term, with or without the flag
         ("A one-notch downgrade overlay, until a recalibrated model is approved.", "disclosed"),
-        ("A one-notch adjustment.", "answered_otherwise"),  # open phrase, no fact term
+        # quoting the internal scale discloses nothing, unless the flag forces the phrase
+        (scale, "disclosed" if flag else "answered_otherwise"),
     ]:
         rep = assess(idx, q, "reader", None, [], text)
+        assert bool(rep.answer) is ("overlay" in text), text
+        assert discloses(q, text, is_open) is (flag and "notch" in text), text
         got = score(
             q, "reader", {"answer": text, "abstain": False}, bool(rep.answer), False, is_open
         )
