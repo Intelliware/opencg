@@ -450,6 +450,39 @@ McpCall = Callable[[str, dict], Awaitable[tuple]]
 ResolveCandidates = Callable[[str], Awaitable[list[str]]]
 
 
+class ToolUnavailable(Exception):
+    """An MCP tool error that is an outage, not an answer: the conversation is missing
+    (a server error, retried once under RETRY_MISSING), never a refusal the model chose."""
+
+    status_code = 503  # read by agent.transient_reason
+
+
+_OUTAGE_MESSAGE = re.compile(
+    r"^pipeline 5\d\d\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed", re.I
+)
+
+
+def tool_outage(text: str) -> str | None:
+    """Why an MCP tool error is an outage, or None for an ordinary tool error the model
+    may act on. Only positive evidence counts: the policy engine down
+    (`policy_unavailable`, 503), the harness's own credential refused
+    (`unauthenticated`), or a generic `error` from a pipeline 5xx or a lost connection.
+    A rejected request ("pipeline 4xx"), `forbidden` and the tools' own codes are
+    answers to the call."""
+    try:
+        body = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    code, message = body.get("code"), str(body.get("message") or "")
+    if code in ("policy_unavailable", "unauthenticated"):
+        return code
+    if code == "error" and _OUTAGE_MESSAGE.search(message):
+        return f"error: {message[:120]}"
+    return None
+
+
 def mcp_tools(
     listed: list[dict], call_tool: McpCall, resolve_candidates: ResolveCandidates | None
 ) -> Tools:
@@ -472,6 +505,8 @@ def mcp_tools(
         if mcp_name is None:
             return ToolOutcome(json.dumps({"code": "unknown_tool", "message": name}), True)
         text, is_error, *rest = await call_tool(mcp_name, args)
+        if is_error and (outage := tool_outage(text)):
+            raise ToolUnavailable(f"{mcp_name}: {outage}")
         meta = rest[0] if rest and isinstance(rest[0], dict) else {}
         record: dict = {"mcp_name": mcp_name}
         if isinstance(meta.get("opencg/usage"), dict):
