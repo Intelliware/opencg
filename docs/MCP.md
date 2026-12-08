@@ -98,7 +98,7 @@ In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cur
 
 With the bundled Keycloak in `dev` or `test`, clients on `localhost` register themselves, so that is all you need. Everywhere else they need a client ID: the bundled Keycloak refuses self-registration in `staging` and `production`, Entra ID has none, and other IdPs should restrict it. An administrator creates one client per kind of MCP client, as [`OPERATIONS.md`](./OPERATIONS.md#registering-mcp-clients-by-hand) describes, and gives you its client ID. A `403` from Keycloak's `/clients-registrations/` endpoint during sign-in means you need one.
 
-Claude Code takes the client ID and a fixed callback port. The port must match the client's redirect URI, `http://localhost:<port>/callback`:
+Claude Code takes the client ID and a fixed callback port. The port must match the client's redirect URI, `http://localhost:<port>/callback`. If you already added `opencg` without a client ID, run `claude mcp remove opencg` first:
 
 ```bash
 claude mcp add --transport http --client-id <client-id> --callback-port <port> opencg <mcp-url>

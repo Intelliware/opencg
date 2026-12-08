@@ -41,7 +41,7 @@
   - an anonymous client with `https://registration-check.invalid/cb` gets `403` with no `client_id`;
   - helpers in `tests/smoke/lib.sh`; skipped in `none` mode like the other IdP steps
 
-  Done: helpers checked against a throwaway dev Keycloak; the live run is 5.3
+  Done: helpers checked against a throwaway dev Keycloak; the live run is 5.3. After the PR #18 review: the exit trap deletes any probe client still registered before removing its token
 - [x] 3.2 `tests/smoke/idp-prod-check.sh` and the `Makefile` target `idp-prod-check` (design D5):
   - write a fresh mode-600 env file in a temporary directory with generated secrets and no `dev-only-*` values, and remove the directory on exit;
   - run compose with the host's `OPENCG__*`, `KC_*` and `COMPOSE_*` variables removed, and free host ports via `OPENCG__POSTGRES__HOST_PORT` and `OPENCG__KEYCLOAK__HOST_PORT`;
@@ -50,7 +50,7 @@
   - in each run, assert: the entrypoint's log line; `403` on both registration endpoints for an anonymous `localhost` redirect URI and for an anonymous no-URI client-credentials request, each sent independently; the realm's client count (admin API) unchanged after them; `201` for an admin API public client with PKCE `S256`, read back with that attribute; `201` for a registration with an initial access token. The admin token and the initial access token go through mode-600 header files, never on a command line;
   - tear each project down with `--profile dev --profile idp down -v --remove-orphans` after its run and again on exit, also on failure
 
-  Done: both profiles and Postgres under its own tag (design D5 item 3, corrected); waits for discovery, not compose health
+  Done: both profiles and Postgres under its own tag (design D5 item 3, corrected); waits for discovery, not compose health. After the PR #18 review: a random suffix on each run's project names, teardown failures reported, and the SAML endpoint (`/clients-registrations/saml2-entity-descriptor`) probed too
 - [x] 3.3 Prove the checks fail and are isolated:
   - run 3.2 with the limit temporarily at `200` and confirm each refusal assertion goes red on its own (every payload gets `201`), then revert and confirm green;
   - run it twice in a row and confirm the second run still shows fresh imports;
@@ -67,7 +67,7 @@
   Written as `.github/workflows/idp-prod-check.yml` (its own workflow, because `paths` is per workflow; design.md, "Implementation record"), and `actionlint` passes. Open: the run-on-bump and skip-elsewhere confirmation needs a pushed pull request
 - [x] 3.6 `make idp-restrict-registration` (owner decision 4): runs the 1.5 remediation command against the running stack's `keycloak`, then prints the clients not on the expected list from 1.1; deletes nothing. Exits non-zero when the stack or the component is missing. Test it on the pre-change realm in 5.5
 
-  Done: tested on a production realm imported before the change, in a throwaway project (the second part of 5.5, done there)
+  Done: tested on a production realm imported before the change, in a throwaway project (the second part of 5.5, done there). After the PR #18 review: the client review reads JSON and compares by internal ID, so a hostile `clientId` can't hide, and the dev-realm check covers all three smoke clients and the seeded users
 
 ## 4. Documentation
 

@@ -50,7 +50,7 @@ The registration setting SHALL take effect when the realm is first imported; a r
 
 ### Requirement: Development registration limits
 
-When the realm is imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, it SHALL keep accepting anonymous registration for MCP clients on the developer's machine: a client whose declared URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal` MUST be accepted, and a client declaring any other URI MUST be refused.
+When the realm is imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, it SHALL keep accepting anonymous registration for MCP clients on the developer's machine while the realm holds fewer than 200 clients: a client whose declared URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal` MUST be accepted, and a client declaring any other URI MUST be refused.
 
 #### Scenario: Local MCP client registers itself in dev
 
@@ -61,6 +61,11 @@ When the realm is imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, it
 
 - **WHEN** the bundled Keycloak's realm was imported with `OPENCG__ENVIRONMENT=dev` and an anonymous registration request declares the redirect URI `https://registration-check.invalid/cb`
 - **THEN** the realm returns `403` with no `client_id`
+
+#### Scenario: Dev registration stops at the client limit
+
+- **WHEN** the bundled Keycloak's realm was imported with `OPENCG__ENVIRONMENT=dev` and already holds 200 clients, counting its built-in ones, and an anonymous registration request declares only `localhost` URIs
+- **THEN** the realm returns `403` from the Max Clients Limit
 
 ### Requirement: Administrators register clients in every environment
 
