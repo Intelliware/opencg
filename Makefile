@@ -136,7 +136,9 @@ smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_M
 	./tests/smoke/run.sh
 
 # Throwaway Postgres + Keycloak in their own compose projects and ports, from a
-# generated env file: never reads .env or touches the dev stack.
+# generated env file: never reads .env or touches the dev stack. (Make itself
+# still reads the three auth and port settings above from .env, as for every
+# target; nothing here exports them, and the script drops OPENCG__* anyway.)
 idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registration in production and with OPENCG__ENVIRONMENT unset
 	./tests/smoke/idp-prod-check.sh
 
@@ -145,8 +147,10 @@ idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registrat
 # stack's keycloak; deletes nothing. IDP_ADMIN_USER / IDP_ADMIN_PASSWORD replace
 # the bootstrap admin; they are passed by name, never on a command line, and
 # whenever either is set, so the script can refuse one without the other.
+# $(value ...) tests them without expanding them: a `$(...)` in a password
+# would otherwise run when make reads this line.
 idp-restrict-registration: ## Turn anonymous client registration off in an existing bundled-Keycloak realm, then list unexpected clients
-	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(or $(IDP_ADMIN_USER),$(IDP_ADMIN_PASSWORD)),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
+	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(or $(value IDP_ADMIN_USER),$(value IDP_ADMIN_PASSWORD)),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
 		sh -s < infra/keycloak/restrict-registration.sh
 
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)

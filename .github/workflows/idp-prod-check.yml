@@ -10,7 +10,10 @@ on:
     paths:
       - infra/keycloak/**
       - infra/compose/docker-compose.yml
-      - infra/postgres/init/015_keycloak_db.sh
+      # The check builds Postgres from infra/postgres (its Dockerfile and init
+      # scripts, including 015_keycloak_db.sh) and runs through the Makefile.
+      - infra/postgres/**
+      - Makefile
       - tests/smoke/idp-prod-check.sh
       - .github/workflows/idp-prod-check.yml
   workflow_dispatch:

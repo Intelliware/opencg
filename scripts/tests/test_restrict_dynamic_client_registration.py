@@ -982,3 +982,33 @@ def test_smoke_exit_trap_cleans_probe_clients_before_removing_tokens() -> None:
     cleanup = cleanup[: cleanup.index("\n}\n")]
     assert "dcr_cleanup" in cleanup
     assert cleanup.index("dcr_cleanup") < cleanup.index("auth_cleanup")
+
+
+@pytest.mark.parametrize("name", ["IDP_ADMIN_USER", "IDP_ADMIN_PASSWORD"])
+def test_make_never_expands_idp_admin_credentials(tmp_path: Path, name: str) -> None:
+    marker = tmp_path / "expanded"
+    p = subprocess.run(
+        ["make", "-n", "-C", str(REPO), "idp-restrict-registration"],
+        env=clean_env(**{name: f"$(shell touch {marker})"}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert "-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD" in p.stdout
+    assert str(marker) not in p.stdout
+
+
+def test_workflow_runs_on_everything_the_check_builds_from() -> None:
+    workflow = (REPO / ".github" / "workflows" / "idp-prod-check.yml").read_text()
+    paths = re.findall(r"^      - (\S+)$", workflow, re.M)
+    for path in (
+        "infra/keycloak/**",
+        "infra/compose/docker-compose.yml",
+        "infra/postgres/**",
+        "Makefile",
+        "tests/smoke/idp-prod-check.sh",
+        ".github/workflows/idp-prod-check.yml",
+    ):
+        assert path in paths, path
