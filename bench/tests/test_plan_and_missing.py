@@ -661,7 +661,7 @@ async def test_git_notes_are_printed_beside_the_card_never_on_it(tmp_path, ds, c
     written = json.loads((runner.store.dir / "scorecard.json").read_text())
     assert "git_notes" not in written
     assert written["verification"]["notes"] == [
-        "the hypotheses commit c0ffee was checked at run time: an ancestor of the run's "
+        "the hypotheses commit c0ffee0 was checked at run time: an ancestor of the run's "
         "commit, older than the run, the same file"
     ]
     assert "isn't available" not in (runner.store.dir / "scorecard.md").read_text()

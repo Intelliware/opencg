@@ -223,7 +223,7 @@ def make_runner(tmp_path: Path, ds, stack=None, run_id="r1") -> Runner:
         store=RunStore(run_id, tmp_path / "results"),
         tokens=None,
         resolve_prereg=lambda started: Prereg(
-            "c0ffee", "2026-12-01T00:00:00+00:00", sha256_file(tmp_path / "hypotheses.yaml")
+            "c0ffee0", "2026-12-01T00:00:00+00:00", sha256_file(tmp_path / "hypotheses.yaml")
         ),
     )
 

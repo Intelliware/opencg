@@ -226,3 +226,25 @@ def test_a_failed_fetch_stops_a_scored_run(tmp_path: Path) -> None:
         resolve_at_run_start(RUN, cwd=work)
     # the last fetched origin/main is still there, but is only used without fetching
     assert resolve_at_run_start(RUN, cwd=work, fetch=False).commit
+
+
+@pytest.mark.parametrize("field", ["commit", "git_sha"])
+def test_an_option_shaped_commit_never_reaches_git(tmp_path: Path, monkeypatch, field) -> None:
+    from opencg_bench import prereg
+
+    work = repo_with_origin(tmp_path)
+    store = _store(
+        tmp_path, work, git(work, "rev-parse", "origin/main"), git(work, "rev-parse", "HEAD")
+    )
+    man = store.manifest()
+    if field == "commit":
+        man["prereg"]["commit"] = "--output=/tmp/x"
+    else:
+        man["git_sha"] = "--output=/tmp/x"
+    store.manifest_path.write_text(json.dumps(man))
+    calls = []
+    real = prereg._git
+    monkeypatch.setattr(prereg, "_git", lambda cwd, *a, **k: calls.append(a) or real(cwd, *a, **k))
+    v = verify_run(store, cwd=work)
+    assert "the manifest's commits aren't hex SHAs" in v.problems
+    assert not any("--output=/tmp/x" in a for args in calls for a in args)

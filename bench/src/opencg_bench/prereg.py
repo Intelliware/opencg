@@ -13,6 +13,7 @@ At the start of a scored run:
 from __future__ import annotations
 
 import datetime as dt
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,10 @@ class PreregError(RuntimeError):
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+
+
+def _is_sha(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{7,64}", value) is not None
 
 
 def _blob(cwd: Path, rev: str, path: str) -> bytes | None:
@@ -137,6 +142,9 @@ def verify_run(store: RunStore, cwd: Path = ROOT, publishable: bool = False) -> 
     if man.get("run_type") == "scored":
         if not pre:
             v.problems.append("a scored run has no pre-registration record")
+        elif not (_is_sha(pre.get("commit")) and _is_sha(man.get("git_sha"))):
+            # the manifest is archive data: never hand git an option-shaped argument
+            v.problems.append("the manifest's commits aren't hex SHAs")
         else:
             v.notes.append(
                 f"the hypotheses commit {pre['commit'][:12]} was checked at run time: an "
