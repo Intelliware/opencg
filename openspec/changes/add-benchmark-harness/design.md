@@ -1,6 +1,6 @@
 ## Context
 
-The Now band's programme is to prove, publicly and reproducibly, that openCG beats a frontier model alone and plain RAG. Its summary fixes the arms (A0–A3, then A4 onward for each improvement), two answering models (Claude Opus 5.5 and gemma4:31b), judge-free scoring, the method (after NVIDIA's auto-ontology-eval) and the targets. This change builds the instrument and takes the first reading.
+The Now band's programme is to prove, publicly and reproducibly, that openCG beats closed book, long context and plain RAG on the same open model, gemma4:31b, with the frontier-model comparison following in `add-frontier-model-benchmark` (decided by the owner, 2026-12-08: the summary first named two answering models, Claude Opus 5.5 and gemma4:31b, and a frontier claim). Its summary fixes the arms (A0–A3, then A4 onward for each improvement), the answering model, judge-free scoring, the method (after NVIDIA's auto-ontology-eval) and the targets. This change builds the instrument and takes the first reading.
 
 **Gemma only, for now (decided by the owner, 2026-12-07; Owner decisions 11).** The pre-registered plan, the baseline and the confirmatory family use gemma4:31b on Ollama Cloud alone, because the owner doesn't want to use an Anthropic API key for now. The Opus 5.5 client and its guards stay in the harness, outside the plan. What the benchmark can then claim:
 
@@ -569,6 +569,8 @@ The decisions below are closed; the open questions after them aren't. The statis
 15. **Decided by the owner, 2026-12-07: leak terms are matched only in corpus documents** (sources under `git://opencg-corpus-`), here and in `add-demo-corpus`'s smoke check. Every fragment, pack or corpus, is still checked for an unentitled confidential classification (D7, D13).
 
 16. **Decided by the owner, 2026-12-08: the baseline's cost cap is `BENCH_MAX_USD=150`** for the gemma4:31b baseline, estimated at about US$101 (D9).
+
+17. **Decided by the owner, 2026-12-08: the Now summary is reworded for the gemma-only plan.** openCG first proves itself against closed book, long context and plain RAG on gemma4:31b; the frontier-model comparison follows in `add-frontier-model-benchmark`, and `add-comparison-demo` depends on it, since only it measures a frontier model alone.
 
 ## Open questions
 
