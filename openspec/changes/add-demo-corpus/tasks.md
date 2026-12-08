@@ -35,7 +35,7 @@
 - [x] 5.2 `demo/scripts/corpus-smoke.sh` and `make demo-corpus-smoke`:
   - not-seeded guard;
   - counts;
-  - every question as `opencg-demo-reader` (no `confidential:*` fragment and no leak term, or fail with question, term and source);
+  - every question as `opencg-demo-reader` (no `confidential:*` fragment, and no corpus fragment with a leak term, or fail with question, term and source; see 7.5);
   - coverage as the persona the question's domain names, overall and per division, reported only
 - [x] 5.3 Prove the check fails: run it with a deliberately mis-classified folder (a confidential folder ingested as `internal`) and confirm it goes red with the leak reported. Then re-seed and confirm it goes green. `corpus/hr/confidential` was ingested as `internal` under its own prefix: red, with 289 leaks reported by question, term and source. After its 66 entities were tombstoned through the API: green, 345 questions, no leaks
 
@@ -60,3 +60,4 @@
 - [x] 8.4 Download and unpack in a per-run temporary folder and publish the verified tree in one rename, so a concurrent seed and check never share an archive or staging folder. Copy a `CORPUS_DIR` checkout to `demo/.corpus/local-<digest>`
 - [x] 8.5 `seed.sh` records the loaded corpus folder in `demo/.corpus/.seeded`; `corpus-smoke.sh` stops if the corpus asked for is not the one recorded
 - [x] 8.6 With `CORPUS_EXTRACT=1`, read the extraction switch and chat provider and model from the ingestion service's own settings, before anything changes; stop if extraction is off, and price the estimate by provider and model
+- [x] 8.7 Say in the spec, design and docs that the corpus check makes no chat-model calls but still needs the embedding model; align the CHANGELOG, proposal and task 5.2 with the corpus-scoped leak-term match

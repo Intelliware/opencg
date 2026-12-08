@@ -117,7 +117,7 @@ The demo personas SHALL include a domain role for every corpus division, and a d
 
 ### Requirement: Corpus leak and coverage check
 
-`make demo-corpus-smoke` SHALL check a seeded corpus without calling any model. As `demo-reader` it retrieves every corpus question and fails on any confidential fragment, or on a leak term in a corpus fragment (source `git://opencg-corpus-…`); leak terms MUST NOT be matched outside the corpus. As each question's domain persona it reports the answering-document hit rate, overall and by division, without failing on it. CI MUST NOT require the corpus.
+`make demo-corpus-smoke` SHALL check a seeded corpus without calling a chat model. As `demo-reader` it retrieves every corpus question and fails on any confidential fragment, or on a leak term in a corpus fragment (source `git://opencg-corpus-…`); leak terms MUST NOT be matched outside the corpus. As each question's domain persona it reports the answering-document hit rate, overall and by division, without failing on it. CI MUST NOT require the corpus.
 
 #### Scenario: A leak fails the check
 
@@ -133,6 +133,11 @@ The demo personas SHALL include a domain role for every corpus division, and a d
 
 - **WHEN** a fragment from outside the corpus classified `confidential:*` is returned to `demo-reader`
 - **THEN** the check exits non-zero and reports the question and the fragment's source
+
+#### Scenario: Embeddings but no chat calls
+
+- **WHEN** the check runs
+- **THEN** no chat-model tokens are recorded, and each question is still embedded by the stack's embedding model, so the check needs that model running
 
 #### Scenario: Corpus not seeded
 

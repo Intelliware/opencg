@@ -23,7 +23,7 @@ Roadmap item `add-demo-corpus` (Now band, first in the benchmark programme). The
   - `demo/personas.json` gains their domain roles, and one service account per division (`opencg-demo-<division>`) for scripted checks and the benchmark;
   - `demo-compliance` gets every domain role.
 - **`make demo-corpus-smoke`** runs by hand against a seeded corpus. It asks every corpus question:
-  - **as `demo-reader`:** this must return no `confidential` fragment and no leak term from `facts/`;
+  - **as `demo-reader`:** this must return no `confidential` fragment, and no corpus fragment carrying a leak term from `facts/` (leak terms are not matched in demo-pack text);
   - **as the question's division service account:** this reports how often the answering document is retrieved, for information only.
 
   It also checks the entity counts against the corpus catalogue. CI never needs the corpus; `make demo-smoke` and the packs are unchanged.

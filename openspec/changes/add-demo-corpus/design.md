@@ -77,7 +77,7 @@ The domain list is duplicated in `corpora.json`. A seed check fails if any corpu
 
 ### D6. `make demo-corpus-smoke`: a deterministic leak and coverage check
 
-The smoke check runs by hand after a corpus seed, retrieving only, with no model calls:
+The smoke check runs by hand after a corpus seed, retrieving only, with no chat-model calls. Each retrieval still embeds its question with the local embedding model, so Ollama must be up:
 
 1. **Counts.** Live entities under the corpus prefixes, by classification, match `catalogue/documents.yaml` (101 / 910 / 513). A catalogued document missing from the corpus fails the count, and the seed's check before ingest, rather than shrinking the expected count.
 2. **Leaks.** For every question, `POST /retrieve` as `opencg-demo-reader` returns no fragment classified `confidential:*`, and no corpus fragment's text matches a leak term from `facts/` (the same case-insensitive word-boundary matching as `checks/check.py`). Any hit fails the check, and so does a corpus that yields no confidential leak terms, because otherwise the check would pass with nothing checked. Leak terms are matched only in fragments from corpus sources (`git://opencg-corpus-…`). The facts and their terms describe the corpus's world, and a demo pack's public text can use the same generic phrase: on v1.0.0, the confidential term "4 business days" also appears in a public retail pack document about cheque holds. A pack fragment is still checked for a `confidential:*` classification.
