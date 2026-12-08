@@ -83,19 +83,29 @@ The demo personas SHALL include a domain role for every corpus division, and a d
 
 ### Requirement: Corpus leak and coverage check
 
-`make demo-corpus-smoke` SHALL check a seeded corpus without calling any model. It retrieves every corpus question as `demo-reader`, and fails if any returned fragment is classified confidential or contains any of the corpus's leak terms. It retrieves every question as the persona that the question's domain names, and reports how often the answering document is among the fragments, overall and by division, without failing on that rate. CI MUST NOT require the corpus.
+`make demo-corpus-smoke` SHALL check a seeded corpus without calling any model. As `demo-reader` it retrieves every corpus question and fails on any confidential fragment, or on a leak term in a corpus fragment (source `git://opencg-corpus-…`); leak terms MUST NOT be matched outside the corpus. As each question's domain persona it reports the answering-document hit rate, overall and by division, without failing on it. CI MUST NOT require the corpus.
 
 #### Scenario: A leak fails the check
 
-- **WHEN** a fragment returned to `demo-reader` contains a confidential fact's leak term
+- **WHEN** a corpus fragment returned to `demo-reader` contains a confidential fact's leak term
 - **THEN** the check exits non-zero and reports the question, the term and the fragment's source
 
-#### Scenario: Coverage is reported
+#### Scenario: A leak term in text from outside the corpus is not a leak
 
-- **WHEN** the check finishes with no leaks
-- **THEN** it prints the answering-document hit rate overall and per division, and exits zero
+- **WHEN** a public demo-pack fragment returned to `demo-reader` contains a phrase that is also a confidential fact's leak term
+- **THEN** the check does not report it as a leak
+
+#### Scenario: A confidential fragment from outside the corpus still fails
+
+- **WHEN** a fragment from outside the corpus classified `confidential:*` is returned to `demo-reader`
+- **THEN** the check exits non-zero and reports the question and the fragment's source
 
 #### Scenario: Corpus not seeded
 
 - **WHEN** the check runs and no corpus entities exist
 - **THEN** it exits non-zero and says to run `make demo-seed CORPUS=…` first
+
+#### Scenario: Coverage is reported
+
+- **WHEN** the check finishes with no leaks
+- **THEN** it prints the answering-document hit rate overall and per division, and exits zero

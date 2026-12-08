@@ -82,6 +82,32 @@ def test_near_misses(text):
     assert not lt.find_leaks(text, _terms())
 
 
+def _frag(uri: str, text: str, classification: str = "public") -> dict:
+    return {"source_uri": uri, "text": text, "classification": classification}
+
+
+def test_leak_term_in_a_corpus_fragment_is_a_leak():
+    frags = [_frag("git://opencg-corpus-retail-public/fees.md#chunk=1", "The limit is CAD 350.")]
+    assert corpus.fragment_leaks("q1", frags, _terms(), "reader") == [
+        "q1: leak term 'CAD 350' (fact limit) in git://opencg-corpus-retail-public/fees.md#chunk=1"
+    ]
+
+
+def test_leak_term_in_a_pack_fragment_is_not_checked():
+    frags = [
+        _frag("git://opencg-demo-retail-public/disclosures.md#chunk=2", "The limit is CAD 350.")
+    ]
+    assert corpus.fragment_leaks("q1", frags, _terms(), "reader") == []
+
+
+def test_confidential_pack_fragment_is_still_a_leak():
+    uri = "git://opencg-demo-payments-confidential/limits.md"
+    frags = [_frag(uri, "No figures here.", "confidential:payments")]
+    assert corpus.fragment_leaks("q1", frags, _terms(), "reader") == [
+        f"q1: confidential fragment {uri} returned to reader"
+    ]
+
+
 def test_doc_id_from_source_uri():
     assert (
         corpus._doc_id("git://opencg-corpus-retail-internal/mortgage-rates.md#chunk=3")

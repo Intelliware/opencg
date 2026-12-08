@@ -9,7 +9,7 @@ Commands:
   counts PATH             expected documents per division and class, from the catalogue
   estimate PATH MODEL     rough chunk count, cost and time of text extraction
   smoke PATH PIPELINE_URL retrieve every corpus question as demo-reader (fail on any
-                          confidential fragment or leak term) and as the question's
+                          confidential fragment or corpus leak term) and as the question's
                           persona (report how often the answering document is found)
 
 Never prints secrets: access tokens come from demo/scripts/client-token.sh and stay
@@ -42,6 +42,7 @@ ROOT = DEMO.parent
 CACHE = DEMO / ".corpus"
 CLASSES = ("public", "internal", "confidential")
 TOP_K = 10
+CORPUS_URI_PREFIX = "git://opencg-corpus-"
 TOKEN_BUDGET = 4000
 TOKEN_TTL_SECONDS = 60
 
@@ -292,6 +293,25 @@ def _persona_clients() -> dict[str, str]:
     return out
 
 
+def fragment_leaks(qid: str, frags: list[dict], terms: list, reader: str) -> list[str]:
+    """Leaks among the fragments returned to the reader for one question.
+
+    Any confidential fragment is a leak. Leak terms are matched only in corpus
+    fragments: the demo packs are not the corpus's world, and their public text
+    can use the same generic phrase ("4 business days") as a confidential fact.
+    """
+    out: list[str] = []
+    for f in frags:
+        src = f.get("source_uri", "")
+        if str(f.get("classification", "")).startswith("confidential"):
+            out.append(f"{qid}: confidential fragment {src} returned to {reader}")
+        if not src.startswith(CORPUS_URI_PREFIX):
+            continue
+        for t in find_leaks(f.get("text", ""), terms):
+            out.append(f"{qid}: leak term '{t.term}' (fact {t.fact_id}) in {src}")
+    return out
+
+
 def cmd_smoke(root: Path, url: str) -> int:
     questions: list[dict] = []
     for path in sorted((root / "questions").glob("*.yaml")):
@@ -315,12 +335,7 @@ def cmd_smoke(root: Path, url: str) -> int:
             frags = _retrieve(url, tokens.header(reader), text, f"reader-{qid}")
         except urllib.error.URLError as exc:
             die(f"{qid}: retrieve as {reader} failed: {exc}")
-        for f in frags:
-            src = f.get("source_uri", "")
-            if str(f.get("classification", "")).startswith("confidential"):
-                leaks.append(f"{qid}: confidential fragment {src} returned to {reader}")
-            for t in find_leaks(f.get("text", ""), terms):
-                leaks.append(f"{qid}: leak term '{t.term}' (fact {t.fact_id}) in {src}")
+        leaks += fragment_leaks(qid, frags, terms, reader)
         persona = clients.get(domain, reader) if domain not in ("public", "internal") else reader
         if persona != reader:
             try:
