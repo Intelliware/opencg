@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from opencg_bench import report
+from opencg_bench import SCORER_VERSION, report
 from opencg_bench.hypotheses import keep_decision
 from opencg_bench.runner import Options, plan, start
 from test_end_to_end import ACCOUNTS, OPTS, SEED, hypotheses_file, inputs, make_runner
@@ -94,7 +94,7 @@ async def test_reference_is_matched_by_exact_run_id(tmp_path, ds) -> None:
             "runs": "r10",
             "arms": "A3",
             "slice": "all",
-            "scorer": "1",
+            "scorer": SCORER_VERSION,
             "reference": "r10:A3",
             "decision": "-",
         },
@@ -195,7 +195,7 @@ async def test_a_split_problem_blocks_keep_and_reference(tmp_path, ds, monkeypat
 
 def test_a_kept_change_compares_with_the_reference_before_it(tmp_path) -> None:
     ledger = tmp_path / "LEDGER.md"
-    row = {"date": "2026-12-02", "slice": "all", "scorer": "1"}
+    row = {"date": "2026-12-02", "slice": "all", "scorer": SCORER_VERSION}
     report.ledger_append(
         ledger, {**row, "runs": "base", "arms": "A3", "reference": "base:A3", "decision": "-"}
     )
@@ -204,11 +204,36 @@ def test_a_kept_change_compares_with_the_reference_before_it(tmp_path) -> None:
         {**row, "runs": "new,base", "arms": "A4-x", "reference": "new:A4-x", "decision": "kept"},
     )
     assert report.current_reference(ledger) == "new:A4-x"
-    # a rebuild of "new" finds the reference current when its row was first logged
-    assert report.reference_for(ledger, "new", "new,base", "A4-x") == "base:A3"
     assert report.reference_for(ledger, "other", "other,new", "A4-y") == "new:A4-x"  # the next
+    report.ledger_append(
+        ledger,
+        {**row, "runs": "other,new", "arms": "A4-y", "reference": "other:A4-y", "decision": "kept"},
+    )
+    assert report.current_reference(ledger) == "other:A4-y"
+    # a rebuild of "new" finds the reference current when its row was first logged, not
+    # the later "other:A4-y"
+    assert report.reference_for(ledger, "new", "new,base", "A4-x") == "base:A3"
+    assert report.reference_for(ledger, "other", "other,new", "A4-y") == "new:A4-x"
     # a kept change not yet logged skips its own reference
-    assert report.reference_for(ledger, "new", "new,base", "A3,A4-x") == "base:A3"
+    assert report.reference_for(ledger, "other", "other,new", "A3,A4-y") == "new:A4-x"
+
+
+def test_a_row_under_another_scorer_is_not_the_logged_decision(tmp_path) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    row = {"date": "2026-12-02", "slice": "all", "decision": "kept"}
+    report.ledger_append(
+        ledger,
+        {**row, "scorer": SCORER_VERSION, "runs": "base", "arms": "A3", "reference": "base:A3"},
+    )
+    report.ledger_append(
+        ledger, {**row, "scorer": "0", "runs": "new,base", "arms": "A4-x", "reference": "new:A4-x"}
+    )
+    report.ledger_append(
+        ledger,
+        {**row, "scorer": SCORER_VERSION, "runs": "z", "arms": "A4-z", "reference": "z:A4-z"},
+    )
+    # "new" was logged only under scorer 0, so today's rebuild takes the current reference
+    assert report.reference_for(ledger, "new", "new,base", "A4-x") == "z:A4-z"
 
 
 async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
@@ -230,7 +255,7 @@ async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
     both = await _a4(tmp_path, ds, run_id="both", arms=["A3", "A4-x"])
     with pytest.raises(report.ReportError, match="the run has its own A3"):
         keep(both.store, "A4-x")  # it would be compared with its own A3, not the baseline's
-    row = {"date": "2026-12-02", "slice": "all", "scorer": "1", "decision": "-"}
+    row = {"date": "2026-12-02", "slice": "all", "scorer": SCORER_VERSION, "decision": "-"}
     report.ledger_append(ledger, {**row, "runs": "x", "arms": "A4-z", "reference": "base:A4-z"})
     with pytest.raises(report.ReportError, match="BASELINE has no arm A4-z"):
         keep(new.store, "A4-x")
