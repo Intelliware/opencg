@@ -65,13 +65,14 @@ def test_currency_codes() -> None:
     assert not contains_value("USD 55 million", {"value": 55e6, "unit": "CAD"})
 
 
-def test_phrases_are_case_insensitive_substrings() -> None:
+def test_phrases_are_case_insensitive_and_whole_words() -> None:
     assert contains_phrase(
         "The Collateral and Margin Workflow is Red", ["collateral and margin workflow"]
     )
     assert contains_phrase(
         "not the collateral and margin workflow", ["collateral and margin workflow"]
     )
+    assert not contains_phrase("the collateral and margin workflows", ["margin workflow"])
 
 
 def test_lenient_matching_for_leaks() -> None:
