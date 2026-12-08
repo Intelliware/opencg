@@ -422,8 +422,10 @@ _prune_qdrant() {
 
 # kill_prune_helpers: stop any prune.py still running in the pipeline
 # container. `docker compose exec` passes no signal on, so stopping a prune on
-# the host leaves its in-container helper running. Best effort.
+# the host leaves its in-container helper running. Best effort, and given at
+# most 5 s, so stopping a prune never hangs on an unreachable stack.
 kill_prune_helpers() {
+  local pid tries=0
   "${COMPOSE[@]}" exec -T pipeline sh -c '
     for proc in /proc/[0-9]*; do
       [ "${proc##*/}" = "$$" ] && continue
@@ -432,7 +434,17 @@ kill_prune_helpers() {
         *" --tag $1 "*) kill "${proc##*/}" 2>/dev/null || true ;;
       esac
     done
-  ' sh "$PRUNE_HELPER_TAG" </dev/null >/dev/null 2>&1 || true
+  ' sh "$PRUNE_HELPER_TAG" </dev/null >/dev/null 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$tries" -ge 50 ]; then
+      kill "$pid" 2>/dev/null || true
+      break
+    fi
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  wait "$pid" 2>/dev/null || true
 }
 
 # _prune_tombstone KIND: tombstone the IDs on stdin (one per line) through the

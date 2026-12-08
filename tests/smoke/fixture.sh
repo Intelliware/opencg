@@ -46,12 +46,41 @@ case "$command" in
   prune)
     # Tokens only if the running pipeline is in oidc mode (fixture_prune decides).
     auth_init
-    # The EXIT trap removes the token files; INT and TERM exit through it.
-    trap auth_cleanup EXIT
+    # The prune runs in the background, in its own process group: bash runs a
+    # trap only once its foreground command returns, so a TERM would otherwise
+    # wait for prune.py's request to finish. The EXIT trap stops that group,
+    # then the in-container helper, then removes the token files; INT and TERM
+    # exit through it.
+    prune_pid=""
+    stop_prune() {
+      local tries=0
+      if [ -n "$prune_pid" ]; then
+        kill -TERM -- "-$prune_pid" >/dev/null 2>&1 || true
+        # Reaped first: a zombie leader still counts as a group member (Linux).
+        wait "$prune_pid" 2>/dev/null || true
+        while kill -0 -- "-$prune_pid" >/dev/null 2>&1; do
+          if [ "$tries" -ge 50 ]; then
+            kill -KILL -- "-$prune_pid" >/dev/null 2>&1 || true
+            break
+          fi
+          sleep 0.1
+          tries=$((tries + 1))
+        done
+        kill_prune_helpers
+      fi
+      auth_cleanup
+    }
+    trap stop_prune EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    fixture_prune "$@"
-    exit 0
+    set -m
+    fixture_prune "$@" </dev/null &
+    prune_pid=$!
+    set +m
+    status=0
+    wait "$prune_pid" || status=$?
+    prune_pid=""
+    exit "$status"
     ;;
   sql)
     [ $# -eq 1 ] || usage

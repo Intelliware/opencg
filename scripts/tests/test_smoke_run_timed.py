@@ -30,7 +30,7 @@ def _definitions() -> str:
         match = re.search(rf"^{name}\(\) \{{.*\}}$", text, flags=re.M)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
-    for name in ("stop_timer", "reap_stage_leader", "stop_stage", "run_timed"):
+    for name in ("stop_timer", "reap_stage_leader", "stop_stage", "interrupted_stage", "run_timed"):
         match = re.search(rf"^{name}\(\) \{{\n.*?\n\}}$", text, flags=re.M | re.S)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
@@ -40,10 +40,12 @@ def _definitions() -> str:
 HARNESS = """set -euo pipefail
 SMOKE_TIMEOUT_SECONDS="${{SMOKE_TIMEOUT_SECONDS:-60}}"
 START_SECONDS=$SECONDS
-ACTIVE_PID="" STAGE_TIMER="" STAGE_LOG=""
+ACTIVE_PID="" ACTIVE_NAME="" ACTIVE_HINT="" ACTIVE_STARTED=0 STAGE_TIMER="" STAGE_LOG=""
 {definitions}
-trap 'stop_stage; if [ -n "$STAGE_LOG" ]; then rm -f "$STAGE_LOG"; fi' EXIT
-trap 'exit 130' INT TERM
+# As run.sh's cleanup() and traps.
+trap 'interrupted_stage; stop_stage; if [ -n "$STAGE_LOG" ]; then rm -f "$STAGE_LOG"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 {body}
 """
 
@@ -143,8 +145,8 @@ def test_a_term_ignoring_child_is_killed_after_the_grace(tmp_path):
     assert not alive(int(pid_file.read_text()))
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
-def test_interrupting_the_runner_stops_the_stage(tmp_path, sig):
+@pytest.mark.parametrize(("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130)])
+def test_interrupting_the_runner_stops_the_stage(tmp_path, sig, code):
     stage, pid_file = child_stage(tmp_path)
     script = harness(tmp_path, f"{stage}\nrun_timed long 30 stage")
     process = subprocess.Popen(
@@ -160,10 +162,41 @@ def test_interrupting_the_runner_stops_the_stage(tmp_path, sig):
     else:
         process.send_signal(sig)
     signalled = time.monotonic()
-    assert process.wait(timeout=15) == 130
+    assert process.wait(timeout=15) == code
     # The stage's group gets TERM at once: no 5 s wait for the KILL fallback.
     assert time.monotonic() - signalled < 4
     assert not alive(child)
+
+
+def test_an_interrupted_stage_prints_its_log_and_resume_hint(tmp_path):
+    # What the overall deadline does: TERM to the runner while a stage runs.
+    marker = tmp_path / "started"
+    body = (
+        f'stage() {{ echo "pruned 3 of 9 copies"; touch {marker}; sleep 30; }}\n'
+        'run_timed --hint "tests/smoke/fixture.sh prune" "Prune earlier smoke runs" 30 stage'
+    )
+    process = subprocess.Popen(
+        ["bash", str(harness(tmp_path, body))],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    wait_for_file = time.monotonic() + 10
+    while not marker.exists() and time.monotonic() < wait_for_file:
+        time.sleep(0.05)
+    assert marker.exists()
+    process.send_signal(signal.SIGTERM)
+    _, stderr = process.communicate(timeout=15)
+    assert process.returncode == 143
+    assert "pruned 3 of 9 copies" in stderr
+    assert "to resume: tests/smoke/fixture.sh prune" in stderr
+    assert "✗ Prune earlier smoke runs interrupted after" in stderr
+
+
+def test_a_finished_stage_is_not_reported_as_interrupted(tmp_path):
+    result = run(harness(tmp_path, 'run_timed --hint "resume me" quick 10 true\nexit 143'))
+    assert result.returncode == 143
+    assert "interrupted" not in result.stderr and "resume me" not in result.stderr
 
 
 def test_no_timer_sleep_is_left_behind(tmp_path):

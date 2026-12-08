@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -140,7 +141,13 @@ else:
 class Stub:
     """Pipeline API, Qdrant and the token endpoint on one port."""
 
-    def __init__(self, log: Path, existing_points: set[str], fail_path: str | None):
+    def __init__(
+        self,
+        log: Path,
+        existing_points: set[str],
+        fail_path: str | None,
+        slow_path: str | None = None,
+    ):
         stub = self
         self.calls: list[dict] = []
 
@@ -178,6 +185,8 @@ class Stub:
             def do_DELETE(self):
                 body = self._body()
                 self._record(body)
+                if slow_path and slow_path in self.path:
+                    time.sleep(20)
                 if fail_path and fail_path in self.path:
                     self._reply(500, {"detail": "boom"})
                 else:
@@ -545,6 +554,66 @@ def test_a_non_http_qdrant_url_changes_nothing(env):
     assert "Qdrant URL is not an http(s) URL" in result.stderr
     assert "qdrant:6333" not in result.stderr
     assert stub.calls == [] and events == []
+
+
+# --- fixture.sh prune, stopped -------------------------------------------------------
+
+
+FIXTURE_SH = LIB.parent / "fixture.sh"
+
+
+def test_fixture_sh_prune_stops_at_once_on_term(tmp_path):
+    # TERM to fixture.sh's own PID (not its group) while prune.py waits on a
+    # slow tombstone: bash would run the trap only after that request returned.
+    fake = tmp_path / "fake_docker.py"
+    fake.write_text(FAKE_DOCKER)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
+    (bin_dir / "docker").chmod(0o755)
+    log = tmp_path / "events.log"
+    log.write_text("")
+    stub = Stub(log, {"chunk-gone"}, None, slow_path="/entities/")
+    try:
+        st = state([copy("gone", 60)], [], qdrant_url=stub.base)
+        (tmp_path / "state.json").write_text(json.dumps(st))
+        (tmp_path / "root").mkdir()
+        process = subprocess.Popen(
+            ["bash", str(FIXTURE_SH), "prune"],
+            env={
+                "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+                "OPENCG_ROOT": str(tmp_path / "root"),
+                "PIPELINE_URL": stub.base,
+                "QDRANT_URL": UNUSED_URL,
+                "FAKE_STATE": str(tmp_path / "state.json"),
+                "FAKE_LOG": str(log),
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 30
+        while not any(c["path"].startswith("/entities/") for c in stub.calls):
+            assert time.monotonic() < deadline, "the prune never reached the entities"
+            time.sleep(0.05)
+        calls = len(stub.calls)
+        process.send_signal(signal.SIGTERM)
+        signalled = time.monotonic()
+        assert process.wait(timeout=10) == 143
+        assert time.monotonic() - signalled < 4
+        helpers = subprocess.run(
+            ["pgrep", "-f", f"prune.py tombstone --base {stub.base}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert helpers.stdout.strip() == "", f"prune.py still running: {helpers.stdout}"
+        time.sleep(0.5)
+        assert len(stub.calls) == calls, "a request after the prune was stopped"
+        events = [json.loads(line)[1] for line in log.read_text().splitlines()]
+        assert ["kill-helpers", ["sh", "opencg-smoke-prune"]] in events
+    finally:
+        stub.close()
 
 
 # --- a run that starts during the prune --------------------------------------------

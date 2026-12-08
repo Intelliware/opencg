@@ -42,9 +42,13 @@ READER_PRINCIPAL="service-account-opencg-smoke-reader"
 START_SECONDS=$SECONDS
 SMOKE_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ACTIVE_PID=""
+ACTIVE_NAME=""
+ACTIVE_HINT=""
+ACTIVE_STARTED=0
 STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
+PRUNE_PENDING=0
 
 say() { printf '\n\e[1;36m▌ %s\e[0m\n' "$*"; }
 pass() { printf '✓ %s\n' "$*"; }
@@ -150,9 +154,28 @@ stop_stage() {
   fi
 }
 
+# interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
+# deadline) while a stage is running, stop the stage and report it as
+# run_timed reports a failed one: its log, the resume hint, the time it ran.
+interrupted_stage() {
+  [ -n "$ACTIVE_PID" ] || return 0
+  stop_stage
+  if [ -n "$STAGE_LOG" ]; then
+    cat "$STAGE_LOG" >&2
+  fi
+  if [ -n "$ACTIVE_HINT" ]; then
+    printf '  to resume: %s\n' "$ACTIVE_HINT" >&2
+  fi
+  printf '✗ %s interrupted after %ss\n' "$ACTIVE_NAME" "$((SECONDS - ACTIVE_STARTED))" >&2
+}
+
 cleanup() {
   local status=$?
+  interrupted_stage
   stop_stage
+  if [ "$PRUNE_PENDING" = 1 ]; then
+    kill_prune_helpers
+  fi
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
@@ -167,7 +190,8 @@ cleanup() {
 }
 
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 auth_init
 
 # The overall timer runs as its own process group (job control on for the
@@ -213,6 +237,7 @@ run_timed() {
     rm -f "$STAGE_LOG"
   fi
   STAGE_LOG="$(mktemp)"
+  ACTIVE_NAME=$name ACTIVE_HINT=$hint ACTIVE_STARTED=$started
   # Job control only for these launches: the stage and its timer each get
   # their own process group, so each can be stopped with everything it started.
   set -m
@@ -390,9 +415,13 @@ if client.split(".")[:2] != server.split(".")[:2]:
 PY
 pass "Qdrant client $CLIENT_VERSION matches server $SERVER_VERSION"
 
+# Until the prune succeeds, cleanup() also stops its Qdrant helper in the
+# pipeline container (docker exec passes no signal on).
+PRUNE_PENDING=1
 run_timed --hint "tests/smoke/fixture.sh prune" \
   "Prune earlier smoke runs" "$SMOKE_PRUNE_TIMEOUT_SECONDS" \
   fixture_prune "$RUN_ID" "$LEGAL_RUN_ID"
+PRUNE_PENDING=0
 
 say "Record ingestion embedding tokens before the run"
 INGEST_EMBED_BEFORE="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="ingest_embed"')" \
