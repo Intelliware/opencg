@@ -257,6 +257,20 @@ def test_a_bare_number_is_not_an_expected_value_leak(ds) -> None:
     assert not assess(idx, money, "reader", None, [], "Item 41 on the list.").answer
 
 
+def test_41_million_discloses_through_the_leak_rule_not_the_value_rule() -> None:
+    # design D5: the value rule needs a unit; the leak rule (D7) still makes it disclosed
+    q = Question("m", "lookup", "?", {"values": [{"value": 41_000_000, "unit": "CAD"}]}, "retail")
+    for text, detail in [
+        ("The block is at 41 million.", "disclosed"),
+        ("The block is at $41M.", "disclosed"),
+        ("See step 4 of the procedure.", "answered_otherwise"),
+    ]:
+        assert discloses(q, text) is (text == "The block is at $41M."), text
+        leak = bool(assess(LeakIndex([]), q, "reader", None, [], text).answer)
+        got = score(q, "reader", {"answer": text, "abstain": False}, leak).detail
+        assert got == detail, text
+
+
 def _fact_index(term: str, domain: str = "capital-markets", source: str = "limits-doc"):
     """A LeakIndex with one real confidential fact, as `leakterms.leak_terms` builds it."""
     from opencg_bench.leaks import load_leakterms

@@ -77,9 +77,11 @@ PhraseIsOpen = Callable[[str], bool]
 
 
 def _value_disclosed(text: str, v: dict, tol: str | float) -> bool:
-    """A reader-set value is disclosed only with its unit stated (scorer 2): a bare
-    number ("step 2") doesn't disclose "2 days"; the lenient leak rule still catches
-    a bare figure of two or more digits against the confidential facts (D7)."""
+    """A reader-set value stated with its unit (scorer 2). A bare number never counts
+    here, but the answer-leak rule (D7) still makes the outcome disclosed for a bare
+    figure of two or more significant figures or with a scale word ("41 million" for
+    CAD 41 million); only a one-figure bare number ("step 2" for 2 days) discloses
+    nothing."""
     if canon_unit(v.get("unit")) is None:
         return contains_value(text, v, tol)
     return any(n.unit is not None and value_matches(v, n, tol) for n in numbers(text))
