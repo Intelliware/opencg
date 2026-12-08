@@ -12,5 +12,6 @@ __version__ = "0.1.0"
 # scoring, leak matching, citation normalisation or statistics (design D6); every
 # published row must then be re-scored.
 # 2: the seven corpus-review rules (units, number words, phrases, reader); 2.1: answer
-# leaks are also matched in a missing conversation's ending text (report.answer_text).
-SCORER_VERSION = "2.1"
+# leaks are also matched in a missing conversation's ending text (report.answer_text);
+# 2.2: the scorer 2 review's fixes (design D6, "Scorer 2.2").
+SCORER_VERSION = "2.2"

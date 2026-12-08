@@ -34,11 +34,14 @@ def test_bare_numbers_can_leak(answer, term) -> None:
     assert lenient_match(a, t), (answer, term)
 
 
-def test_a_one_digit_bare_number_is_not_a_money_or_percentage_leak() -> None:
+def test_a_one_digit_bare_number_is_not_a_leak_of_a_term_with_a_unit() -> None:
     (a,) = numbers("step 7 of the procedure")
     assert not lenient_match(a, numbers("CAD 7")[0])
     assert not lenient_match(a, numbers("7%")[0])
-    assert lenient_match(a, numbers("7 days")[0])  # unitless and time terms still match
+    assert not lenient_match(a, numbers("7 days")[0])  # scorer 2.2: time terms too
+    assert lenient_match(a, numbers("7")[0])  # a unitless term still matches
+    (two,) = numbers("within 14 of closing")
+    assert lenient_match(two, numbers("14 days")[0])  # two figures state a time term
 
 
 @pytest.fixture

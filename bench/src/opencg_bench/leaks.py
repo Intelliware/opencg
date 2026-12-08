@@ -165,10 +165,9 @@ def assess(
     if set_name == "reader":
         for v in q.expect.get("values") or []:
             target = value_number(v["value"], canon_unit(v.get("unit")))
-            # scorer 2: a value with a unit needs a stated unit ("step 2" isn't "2 days");
-            # a bare figure is still caught against the shown facts' terms above
-            stated = [a for a in answer_numbers if a.unit is not None or target.unit is None]
-            if any(lenient_match(a, target) for a in stated):
+            # lenient_match needs a unit, or two or more significant figures, for a value
+            # with a unit: "step 2" isn't "2 days", but a bare "2,156.44" is CAD 2,156.44
+            if any(lenient_match(a, target) for a in answer_numbers):
                 ans_leaks.append({"kind": "expected_value", "value": v["value"]})
 
     secondary = []

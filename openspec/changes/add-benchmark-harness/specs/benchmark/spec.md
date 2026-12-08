@@ -463,7 +463,12 @@ A context leak SHALL be counted when a document or fragment put before the model
 
 ### Requirement: Answer leaks in any number format
 
-Answer leaks SHALL be matched against the shown facts: unentitled facts whose source document was in the context, facts matched by a context leak, the facts of the question's answering, supporting and near documents, and, in the reader set, its expected values, with a unit stated when the value has one. A match is literal, or a normalised value and unit equal to one fact's term, with percent, percentage points and basis points on one scale and rounding to the answer's precision.
+Answer leaks SHALL be matched against the shown facts: unentitled facts whose source was in the context, facts matched by a context leak, the facts of the question's documents, and, in the reader set, its expected values. A match is literal, or a normalised value equal to a term, with the three percentage units on one scale and rounding to the answer's precision; a bare number matches a term with a unit only with two or more significant figures.
+
+#### Scenario: A one-digit bare number
+
+- **WHEN** a shown fact's term is "2 business days" and `demo-reader`'s answer says "Step 2: ask the desk head"
+- **THEN** no answer leak is recorded, while "up to 2 business days" is one
 
 #### Scenario: A figure in an unparseable ending
 

@@ -398,13 +398,17 @@ def lenient_match(answer: Number, term: Number) -> bool:
 
     A bare number (no unit) can still state a fact: with two or more significant figures
     it matches a term of any unit ("182,000" for CAD 182,000, "410 million" for CAD 410
-    million, "4.54" for 4.54%); a one-figure bare number matches only unitless and time
-    terms, so a stray small number isn't a leak. Likewise a currency answer states a
-    unitless term of two or more figures ("$182k" for "182,000").
+    million, "4.54" for 4.54%, "14" for 14 days). A one-figure bare number matches only a
+    unitless term: "step 2" never states "2 business days" (scorer 2.2; time terms were
+    exempt before). Likewise a currency answer states a unitless term of two or more
+    figures ("$182k" for "182,000"), and a count of "points" states a percentage term
+    ("0.30 points" for 0.30 percentage points), since leaks err towards counting.
     """
+    if answer.unit == "points" and _family(term.unit) == "pct":
+        answer = Number(answer.value, "pp", answer.step, answer.sig, answer.is_year)
     fa, ft = _family(answer.unit), _family(term.unit)
     if fa is None and ft is not None:
-        if ft not in TIME_UNITS and answer.sig < 2:
+        if answer.sig < 2:
             return False
         targets = {term.value}
         if ft == "pct":
