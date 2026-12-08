@@ -21,8 +21,8 @@ from opencg_bench.normalise import (
 from opencg_bench.scoring import discloses, outcome, score
 
 
-def test_the_scorer_version_is_2_3() -> None:
-    assert SCORER_VERSION == "2.3"
+def test_the_scorer_version_is_2_4() -> None:
+    assert SCORER_VERSION == "2.4"
 
 
 # 1. percentage points are "percentage points" or "pp"; a bare "points" is a count
@@ -674,20 +674,35 @@ def test_a_scaled_number_needs_its_scale_to_leak_a_term() -> None:
 @pytest.mark.parametrize(
     ("text", "value", "unit", "matches"),
     [
-        # a unit a word or two after a bare number counts in strict scoring
+        # a unit after one or two modifier words counts in strict scoring
         ("within 10 consecutive calendar days", 10, "business days", False),
         ("within ten consecutive calendar days", 10, "business days", False),
         ("within 10 consecutive business days", 10, "business days", True),
         ("within 3 or more business days", 3, "business days", True),
         ("about 10 more weeks", 10, "days", False),
+        ("10 additional basis points", 10, "bps", True),
+        ("0.30 full percentage points", 0.3, "pp", True),
         ("within 10 days", 10, "business days", True),
         ("10 of 12 days", 10, "days", True),
-        # a rate's unit isn't the number's (payments-a-06, sops-retail-digital-07)
+        # other words are another phrase: right answers to payments-a-06 and
+        # risk-committees-a-02 (scorer 2.4)
+        ("Up to 2,500 requests and CAD 30,000 per request.", 2500, None, True),
+        ("Up to 2,500 requests and CAD 30,000 per request.", 30000, "CAD", True),
+        ("2,500 requests on business days", 2500, None, True),
+        ("650 agents this year", 650, None, True),
+        ("650 agents for months", 650, None, True),
+        ("650 agents in second phase", 650, None, True),
+        ("10 in second quarter", 10, None, True),
+        # a count's expected value never reads a later unit, nor a rate's unit counts
+        ("10 consecutive days", 10, None, True),
         ("At most 2,500 requests per day", 2500, None, True),
         ("About 400 applications a day.", 400, None, True),
+        # a later currency code or singular "second" isn't the number's unit
+        ("10 more CAD 5 fees", 10, "days", True),
+        ("10 additional second checks", 10, "days", True),
     ],
 )
-def test_a_unit_a_word_or_two_later_counts_in_strict_scoring(text, value, unit, matches) -> None:
+def test_a_unit_after_modifier_words_counts_in_strict_scoring(text, value, unit, matches) -> None:
     assert contains_value(text, {"value": value, "unit": unit}) is matches
 
 

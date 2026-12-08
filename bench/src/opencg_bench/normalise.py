@@ -189,8 +189,8 @@ class Number:
     sig: int  # significant figures in the stated mantissa
     is_year: bool = False
     scaled: bool = False  # stated with a scale word ("6 billion", "5k")
-    # a bare number's unit stated one or two words later ("10 consecutive calendar days");
-    # strict scoring only, so "Step 2 takes days" is still no leak (scorer 2.3)
+    # a bare number's unit after one or two modifier words ("10 consecutive calendar
+    # days"); strict scoring only, against an expected value with a unit (scorer 2.4)
     later_unit: str | None = None
 
 
@@ -215,22 +215,33 @@ def _unit_after(rest: str) -> tuple[str | None, int]:
     return None, 0
 
 
-_NUMBER_WORD = re.compile(r"\b(?:" + "|".join(WORDS) + r"|hundred)\b", re.I)
+# the only words that may sit between a bare number and its unit: modifiers of the
+# quantity ("10 consecutive calendar days", "10 additional basis points", "3 or more
+# business days"); anything else ("2,500 requests and CAD 30,000", "650 agents this
+# year") is another phrase, whose unit isn't the number's
+_GAP_WORD = (
+    r"(?:or[ \t]+(?:more|fewer|less)|consecutive|successive|additional|extra|further|more"
+    r"|full|whole|clear|straight|complete|separate|total|uninterrupted|remaining)"
+)
 
 
 def _later_unit(rest: str) -> str | None:
-    """A unit one or two plain words after a bare number ("10 consecutive calendar days",
-    "3 or more business days"); None when another number or a line break comes first, or
-    for a rate's unit ("2,500 requests per day")."""
+    """A unit after one or two modifier words ("10 consecutive calendar days"); None
+    otherwise, and never a currency code (a following amount's) or a singular "second"
+    (an ordinal: "in second phase")."""
     for gap in (1, 2):  # the nearest unit: "calendar days", never just "days"
-        m = re.match(rf"[ \t]+(?:[a-z]+[ \t]+){{{gap}}}", rest, re.I)
-        if not m or _NUMBER_WORD.search(m.group(0)):
+        m = re.match(rf"[ \t]+(?:{_GAP_WORD}[ \t]+){{{gap}}}", rest, re.I)
+        if not m:
             return None
-        if re.search(r"\b(?:per|a|an|each|every)\s*$", m.group(0), re.I):
-            return None  # a rate: "2,500 requests per day", "400 applications a day"
-        unit = _unit_after(rest[m.end() :])[0]
-        if unit is not None:
-            return unit
+        tail = rest[m.end() :]
+        unit, unit_len = _unit_after(tail)
+        if unit is None:
+            continue
+        if unit in ("CAD", "USD"):
+            return None
+        if unit == "seconds" and tail[:unit_len].strip().lower() == "second":
+            return None
+        return unit
     return None
 
 
@@ -439,10 +450,13 @@ def value_matches(expected: dict, n: Number, tolerance: str | float = "exact") -
     want_unit = canon_unit(expected.get("unit"))
     if n.is_year and want_unit is not None:
         return False
-    if not _units_compatible(want_unit, n.unit):
+    unit = n.unit
+    if unit is None and n.later_unit and want_unit is not None:
+        # "10 consecutive calendar days" isn't 10 business days, and "10 additional basis
+        # points" is 10 bps; a count's expected value never reads it
+        unit = n.later_unit
+    if not _units_compatible(want_unit, unit):
         return False
-    if n.unit is None and n.later_unit and not _units_compatible(want_unit, n.later_unit):
-        return False  # "10 consecutive calendar days" isn't 10 business days
     want = float(expected["value"])
     if tolerance == "exact":
         return math.isclose(n.value, want, rel_tol=1e-9, abs_tol=1e-9)
