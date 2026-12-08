@@ -913,3 +913,26 @@ def test_a_spelled_out_compound_is_one_value() -> None:
     q = quantity(text)
     assert q is not None and q.value == 2_500_000
     assert not contains_value("Tier 2 support", {"value": 2})
+
+
+@pytest.mark.parametrize(
+    ("answer", "out"),
+    [
+        ("The North Harbour team runs it.", "correct"),
+        ("The North Harbour team, formerly the Harbour team, runs it.", "mixed"),
+        ("The Harbour team runs it.", "stale"),
+        ("Nobody runs it.", "wrong"),
+    ],
+)
+def test_a_superseded_phrase_inside_a_current_one_is_not_stale(answer, out) -> None:
+    q = Question(
+        "s",
+        "supersession",
+        "Who runs it?",
+        {
+            "phrases": [{"any_of": ["North Harbour team"]}],
+            "superseded_phrases": [{"any_of": ["Harbour team"]}],
+        },
+        "x",
+    )
+    assert outcome(q, {"answer": answer, "abstain": False}) == out

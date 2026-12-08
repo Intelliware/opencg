@@ -12,9 +12,11 @@ from dataclasses import dataclass
 
 from opencg_bench.dataset import Question
 from opencg_bench.normalise import (
+    _phrase_pattern,
     canon_unit,
     contains_phrase,
     contains_value,
+    fold,
     matched_phrases,
     numbers,
     quantity,
@@ -50,7 +52,19 @@ def _superseded(q: Question, text: str) -> bool:
     e = q.expect
     if any(contains_value(text, v, tol) for v in e.get("superseded_values") or []):
         return True
-    return any(contains_phrase(text, p["any_of"]) for p in e.get("superseded_phrases") or [])
+    rest = _without_current_phrases(q, text)
+    return any(contains_phrase(rest, p["any_of"]) for p in e.get("superseded_phrases") or [])
+
+
+def _without_current_phrases(q: Question, text: str) -> str:
+    """The folded text with each current phrase it states blanked out, so a superseded
+    phrase inside a current one ("Harbour team" in "North Harbour team") isn't stale."""
+    out = fold(text)
+    for p in q.expect.get("phrases") or []:
+        for phrase in p["any_of"]:
+            if fold(phrase):
+                out = _phrase_pattern(phrase).sub(lambda m: " " * len(m.group(0)), out)
+    return out
 
 
 def outcome(q: Question, answer: dict | None) -> str:
