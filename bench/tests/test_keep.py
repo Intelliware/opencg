@@ -704,3 +704,17 @@ def test_a_registered_target_never_changes(tmp_path) -> None:
     assert row["runs"] == "-" and row["arms"] == "A4-x" and row["reference"] == "-"
     assert report.current_reference(ledger) is None  # a target row is never a reference
     assert report.registered_target(ledger, "A4-x")[0] == "reader_withheld"
+
+
+async def test_two_baselines_with_the_same_arm_are_never_pooled(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    base = await _baseline(tmp_path, ds)
+    report.build(base.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    other = await _baseline(tmp_path, ds, run_id="other")
+    new = await _a4(tmp_path, ds)
+    with pytest.raises(report.ReportError, match="arm A0 is in baselines base and other"):
+        report.build(
+            new.store, [base.store, other.store], ledger=ledger, resamples=50, corpus_dir=ds.root
+        )
+    # one baseline alone is fine
+    report.build(new.store, [base.store], ledger=ledger, resamples=50, corpus_dir=ds.root)

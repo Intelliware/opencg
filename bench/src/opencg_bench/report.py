@@ -1531,6 +1531,7 @@ def build(
     base_ids: set[str] = set()
     all_models = configured_models(store)
     baseline_gaps: list[str] = []
+    arm_source: dict[str, str] = {}
     for b in baselines or []:
         bman, brows, brecords, _, _ = _load_run(b, corpus_dir)
         base_ids |= {m for rec in brecords for m in rec.get("model_ids") or []}
@@ -1552,11 +1553,20 @@ def build(
         if not bman.get("publishable"):
             bgaps.append("not publishable")
         baseline_gaps += [f"baseline {b.run_id}: {g}" for g in bgaps]
+        # each arm comes from one run: two baselines with the same arm would pool their
+        # rows into one comparison, never the ledger's reference run alone
+        b_arms = {r.arm for r in brows} - run_arms
+        for arm in sorted(b_arms & set(arm_source)):
+            raise ReportError(
+                f"arm {arm} is in baselines {arm_source[arm]} and {b.run_id}: each arm "
+                "must come from one run, so pass only the baseline that has it"
+            )
+        arm_source.update(dict.fromkeys(b_arms, b.run_id))
         # only the report's own slice: dev rows never reach an evaluation scorecard
         rows += [
             r
             for r in brows
-            if r.arm not in run_arms and (man["slice"] == "all" or r.slice == man["slice"])
+            if r.arm in b_arms and (man["slice"] == "all" or r.slice == man["slice"])
         ]
         base_manifests.append(bman)
 
