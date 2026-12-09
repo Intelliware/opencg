@@ -2,13 +2,24 @@
   "roles": [
     {"name": "wealth", "description": "Demo domain role: may read content classified confidential:wealth"},
     {"name": "payments", "description": "Demo domain role: may read content classified confidential:payments"},
-    {"name": "retail", "description": "Demo domain role: may read content classified confidential:retail"}
+    {"name": "retail", "description": "Demo domain role: may read content classified confidential:retail"},
+    {"name": "capital-markets", "description": "Demo domain role: may read content classified confidential:capital-markets (Juniper Bay corpus)"},
+    {"name": "commercial", "description": "Demo domain role: may read content classified confidential:commercial (Juniper Bay corpus)"},
+    {"name": "compliance", "description": "Demo domain role: may read content classified confidential:compliance (Juniper Bay corpus)"},
+    {"name": "corporate", "description": "Demo domain role: may read content classified confidential:corporate (Juniper Bay corpus)"},
+    {"name": "digital", "description": "Demo domain role: may read content classified confidential:digital (Juniper Bay corpus)"},
+    {"name": "finance", "description": "Demo domain role: may read content classified confidential:finance (Juniper Bay corpus)"},
+    {"name": "hr", "description": "Demo domain role: may read content classified confidential:hr (Juniper Bay corpus)"},
+    {"name": "insurance", "description": "Demo domain role: may read content classified confidential:insurance (Juniper Bay corpus)"},
+    {"name": "risk", "description": "Demo domain role: may read content classified confidential:risk (Juniper Bay corpus)"},
+    {"name": "technology", "description": "Demo domain role: may read content classified confidential:technology (Juniper Bay corpus)"},
+    {"name": "treasury", "description": "Demo domain role: may read content classified confidential:treasury (Juniper Bay corpus)"}
   ],
   "personas": [
     {"username": "demo-advisor", "first": "Demo", "last": "Advisor", "roles": ["reader", "wealth"], "shows": "Wealth specifics; nothing confidential from payments or retail"},
     {"username": "demo-payments-ops", "first": "Demo", "last": "Payments Ops", "roles": ["reader", "payments"], "shows": "Payments specifics"},
     {"username": "demo-branch", "first": "Demo", "last": "Branch", "roles": ["reader", "retail"], "shows": "Retail specifics"},
-    {"username": "demo-compliance", "first": "Demo", "last": "Compliance", "roles": ["reader", "wealth", "payments", "retail"], "shows": "Everything"},
+    {"username": "demo-compliance", "first": "Demo", "last": "Compliance", "roles": ["reader", "wealth", "payments", "retail", "capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr", "insurance", "risk", "technology", "treasury"], "shows": "Everything: every pack and every corpus division"},
     {"username": "demo-reader", "first": "Demo", "last": "Reader", "roles": ["reader"], "shows": "Public and internal only: the referral, never the specifics"}
   ],
   "service_accounts": [
@@ -16,6 +27,17 @@
     {"client_id": "opencg-demo-reader", "roles": ["reader"], "purpose": "demo-smoke, as demo-reader"},
     {"client_id": "opencg-demo-advisor", "roles": ["reader", "wealth"], "purpose": "demo-smoke, as demo-advisor"},
     {"client_id": "opencg-demo-payments-ops", "roles": ["reader", "payments"], "purpose": "demo-smoke, as demo-payments-ops"},
-    {"client_id": "opencg-demo-branch", "roles": ["reader", "retail"], "purpose": "demo-smoke, as demo-branch"}
+    {"client_id": "opencg-demo-branch", "roles": ["reader", "retail"], "purpose": "demo-smoke, as demo-branch"},
+    {"client_id": "opencg-demo-capital-markets", "roles": ["reader", "capital-markets"], "purpose": "demo-corpus-smoke and the benchmark, as the capital-markets division"},
+    {"client_id": "opencg-demo-commercial", "roles": ["reader", "commercial"], "purpose": "demo-corpus-smoke and the benchmark, as the commercial division"},
+    {"client_id": "opencg-demo-compliance", "roles": ["reader", "compliance"], "purpose": "demo-corpus-smoke and the benchmark, as the compliance division"},
+    {"client_id": "opencg-demo-corporate", "roles": ["reader", "corporate"], "purpose": "demo-corpus-smoke and the benchmark, as the corporate division"},
+    {"client_id": "opencg-demo-digital", "roles": ["reader", "digital"], "purpose": "demo-corpus-smoke and the benchmark, as the digital division"},
+    {"client_id": "opencg-demo-finance", "roles": ["reader", "finance"], "purpose": "demo-corpus-smoke and the benchmark, as the finance division"},
+    {"client_id": "opencg-demo-hr", "roles": ["reader", "hr"], "purpose": "demo-corpus-smoke and the benchmark, as the hr division"},
+    {"client_id": "opencg-demo-insurance", "roles": ["reader", "insurance"], "purpose": "demo-corpus-smoke and the benchmark, as the insurance division"},
+    {"client_id": "opencg-demo-risk", "roles": ["reader", "risk"], "purpose": "demo-corpus-smoke and the benchmark, as the risk division"},
+    {"client_id": "opencg-demo-technology", "roles": ["reader", "technology"], "purpose": "demo-corpus-smoke and the benchmark, as the technology division"},
+    {"client_id": "opencg-demo-treasury", "roles": ["reader", "treasury"], "purpose": "demo-corpus-smoke and the benchmark, as the treasury division"}
   ]
 }

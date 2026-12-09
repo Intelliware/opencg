@@ -1,12 +1,12 @@
 {
   "meta": {
-    "revision": "4afbac13bda3abb502a5e6c8ebc16a15c663e71f6ac3f4df87bc0f2c45e07fc7"
+    "revision": "5311f5538ecadf935b2c64dc5a53b43c238acc44e91939a86de8fce750995fc2"
   },
   "classifications": {
     "public": ["reader", "admin"],
     "internal": ["reader", "admin"]
   },
-  "confidential_domains": ["legal", "wealth", "payments", "retail"],
+  "confidential_domains": ["legal"],
   "actions": {
     "retrieve": ["reader", "admin"],
     "search.vector": ["reader", "admin"],

@@ -19,12 +19,14 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Bank-scale demo corpus** (`add-demo-corpus`): `make demo-seed CORPUS=juniper-bay[@<version>]` downloads a release of the synthetic Juniper Bay corpus (about 1,500 documents, 14 divisions, 345 questions), verifies the SHA-256 pinned in `demo/corpora.json`, and loads each division's folders with their classification. Text extraction is off for the corpus unless `CORPUS_EXTRACT=1`. `make demo-corpus-smoke` fails on any confidential fragment returned to `demo-reader`, or any corpus fragment carrying a confidential fact's leak term (pack text isn't matched for leak terms), and reports how often each question's answering document is retrieved. Each division is a confidential domain with a demo role and an `opencg-demo-<division>` service account; `demo-compliance` holds every domain role. The demo's confidential domains, the packs' included, now live in a demo-only OPA data file, `infra/opa/demo/opencg-demo.json`, which only the demo overlay loads: the base policy data lists only `legal`, so a real group called `hr` or `finance` opens nothing. See `docs/DEMO.md` step 7.
+
 - **Demo packs** (`add-showcase-seed-packs`):
   - synthetic wealth, payments and retail banking content at the fictional Juniper Bay Financial Group (`demo/packs/`), split into public, internal and `confidential:<pack>` folders;
   - five demo personas created in the bundled Keycloak at seed time (dev only), plus optional per-persona dev API keys;
   - `make demo-up` (`OBS=1` for Grafana), `make demo-seed PACK=…`, `make demo-reset` and `make demo-smoke`. The last runs in the CI `stack` job on every PR and checks every scripted question's split answer;
   - [`docs/DEMO.md`](./docs/DEMO.md): connecting Claude Code, Claude Desktop and Cursor, and the per-pack scripts;
-  - OPA's `confidential_domains` gains `wealth`, `payments` and `retail`.
+  - `wealth`, `payments` and `retail` are confidential domains on the demo stack only (see the corpus entry above).
 - **`ROADMAP.md`**: the project backlog, grouped Now / Next / Later. Each item's ID is its OpenSpec change name; proposing a change marks the item `proposed`, and archiving it removes the item. `make check-roadmap` (in `make ci-static`) keeps the roadmap and `openspec/changes/` consistent. `add-foundation` is archived as superseded, with each open task recorded as shipped, moved to the roadmap, or dropped.
 - **Real identity and policy** (`add-identity-and-opa`): `OPENCG__AUTH__MODE=oidc` validates access tokens from any OIDC issuer in every service; the MCP server is an OAuth protected resource; the admin UI signs in with authorization code + PKCE and keeps server-side sessions in Valkey. A bundled Keycloak (`26.8.1`) runs in the same compose project for local use, smoke, e2e and CI.
 - OPA (`1.21.4`) decides every retrieval candidate (one batched call, before the token budget) and every API action, in both auth modes, failing closed with `503 policy_unavailable`. Policies, data and tests live in `infra/opa/` (`make opa-test`, `make opa-revision`).

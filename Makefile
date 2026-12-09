@@ -25,7 +25,7 @@ PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -136,13 +136,17 @@ demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS
 	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
 	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json
+	@mkdir -p demo/.corpus
 	$(DEMO_COMPOSE) up -d --wait
 
-demo-seed: ## Seed demo personas and packs: make demo-seed PACK=wealth|payments|retail|all
-	./demo/scripts/seed.sh $(PACK)
+demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus
+	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" ./demo/scripts/seed.sh $(PACK)
 
 demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PACK=...
 	./demo/scripts/reset.sh $(PACK)
+
+demo-corpus-smoke: ## Check a seeded bulk corpus: no leaks to demo-reader, answering-document hit rate (CORPUS=... or CORPUS_DIR=...)
+	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" ./demo/scripts/corpus-smoke.sh
 
 demo-smoke: ## Seed all packs with the chat stub, check persona split answers, reset
 	./demo/scripts/smoke.sh
@@ -158,16 +162,16 @@ e2e-ui: ## Playwright UI mode; leaves the e2e overlay applied between runs
 storybook: ## Build the admin UI Storybook (static output is gitignored)
 	pnpm --filter @opencg/admin-ui build-storybook
 
-opa-test: ## OPA policy tests (`opa test`), format + strict check, and the meta.revision staleness check
-	$(OPA_RUN) check --strict policies data
+opa-test: ## OPA policy tests (`opa test`, base data plus the demo overlay), format + strict check, and the revision staleness check
+	$(OPA_RUN) check --strict policies data demo
 	$(OPA_RUN) fmt --list --fail policies
-	$(OPA_RUN) test --verbose=false policies data
+	$(OPA_RUN) test --verbose=false policies data demo
 	python3 infra/opa/revision.py --check
 
 api-key: ## Print a new dev-only API key and its key-file entry: `make api-key NAME=ci ROLES=reader`
 	@python3 scripts/new-api-key.py "$(NAME)" "$(PRINCIPAL)" "$(or $(ROLES),reader)"
 
-opa-revision: ## Recompute infra/opa/data/opencg.json meta.revision after editing a policy or data file
+opa-revision: ## Recompute the OPA revisions (data/opencg.json, demo/opencg-demo.json) after editing a policy or data file
 	python3 infra/opa/revision.py --write
 
 check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.mdc / .github/copilot-instructions.md bodies differ

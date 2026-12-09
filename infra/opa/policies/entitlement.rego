@@ -18,7 +18,8 @@
 # Reasons, checked in this order:
 #   unknown_classification  the classification is not in data/opencg.json
 #                           (`classifications`, or `confidential:<domain>` with
-#                           <domain> in `confidential_domains`); denied whatever
+#                           <domain> in `confidential_domains`, or in the demo
+#                           overlay's); denied whatever
 #                           the principal's roles, so a typo never widens access
 #   no_role                 the principal holds none of the roles the policy knows
 #   allowed                 the principal holds a role the classification needs
@@ -53,7 +54,7 @@ known_classification(candidate) if {
 
 known_classification(candidate) if {
 	domain := confidential_domain(candidate.classification)
-	domain in data.confidential_domains
+	domain in common.confidential_domains
 }
 
 # `public`, `internal`, ...: any of the roles listed for the classification.
@@ -65,7 +66,7 @@ permitted(candidate) if {
 # `confidential:<domain>`: the role named <domain>.
 permitted(candidate) if {
 	domain := confidential_domain(candidate.classification)
-	domain in data.confidential_domains
+	domain in common.confidential_domains
 	domain in common.principal_roles
 }
 

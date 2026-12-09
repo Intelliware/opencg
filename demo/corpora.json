@@ -1,0 +1,15 @@
+{
+  "juniper-bay": {
+    "latest": "1.0.0",
+    "versions": {
+      "1.0.0": {
+        "url": "https://github.com/Intelliware/juniper-bay-corpus/releases/download/v1.0.0/juniper-bay-corpus-1.0.0.tar.gz",
+        "sha256": "f1495915d7fe4a3f567c47f3c649bd5c40bd12493c2e6fefced5aadf12ad7fe7",
+        "divisions": [
+          "capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr",
+          "insurance", "payments", "retail", "risk", "technology", "treasury", "wealth"
+        ]
+      }
+    }
+  }
+}

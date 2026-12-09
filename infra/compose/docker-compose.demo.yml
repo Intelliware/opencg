@@ -7,19 +7,39 @@
 #                  -f infra/compose/docker-compose.demo.yml \
 #                  --profile dev --profile idp ...
 #
-# Mounts the synthetic packs read-only into ingestion; demo/scripts/seed.sh copies
-# each folder to /tmp/opencg-demo-<pack>-<class>, commits it and ingests it with
+# Mounts the synthetic packs, and the bulk corpus that `make demo-seed CORPUS=...`
+# downloads into demo/.corpus (add-demo-corpus), read-only into ingestion;
+# demo/scripts/seed.sh copies each folder to /tmp, commits it and ingests it with
 # the CLI, so local paths under /tmp must be allowed.
 #
 # demo/.api-keys.json (gitignored; `make demo-up` creates it as `[]`) holds the
 # SHA-256 of each per-persona dev API key that `DEMO_API_KEYS=1 make demo-seed`
 # creates, for tools that can't sign in with OAuth. API keys work only in dev.
+#
+# OPA also loads infra/opa/demo/, the demo's confidential domains (the packs and
+# corpus divisions). No other stack loads it, so those names grant nothing in a
+# real deployment. The command is the base one plus /policy/demo;
+# scripts/tests/test_demo_policy.py keeps the two in step.
 services:
+  opa:
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --authorization=basic
+      - --log-level=info
+      - /policy/policies
+      - /policy/data
+      - /policy/demo
+    volumes:
+      - ../opa/demo:/policy/demo:ro
+
   ingestion:
     environment:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS: /tmp
     volumes:
       - ../../demo/packs:/opt/opencg/demo-packs:ro
+      - ../../demo/.corpus:/opt/opencg/demo-corpus:ro
 
   pipeline:
     environment:

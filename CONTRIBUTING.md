@@ -44,15 +44,16 @@ Every published port binds to `127.0.0.1` and can be moved in `.env` if somethin
 
 Every feature, scope change, architectural pivot, significant dependency change, or anything that adds, changes or removes a requirement goes through an [OpenSpec](https://github.com/Fission-AI/OpenSpec) change **before code is written**:
 
-1. `openspec new change <kebab-case-name>`, using the roadmap item's ID, and set the item to `proposed` (add an item first if there isn't one)
-2. Write `proposal.md`: why, what changes, affected capabilities, impact.
-3. Write `design.md` (decisions with alternatives, risks, open questions) and `specs/<capability>/spec.md` (requirements using SHALL/MUST, each with testable WHEN/THEN scenarios).
-4. Write `tasks.md`: the implementation checklist, grouped by phase.
-5. `openspec validate <name> --strict` must pass.
-6. Open the proposal for review and get agreement **before implementing**.
-7. Implement phase by phase, ticking tasks as you go. Anything you discover along the way is recorded in the change, not worked around silently.
-8. Run the smoke and e2e suites against a live stack.
-9. When it ships, `openspec archive <name>` merges the change's spec deltas into `openspec/specs/`; delete the item from `ROADMAP.md` in the same PR.
+1. Read the item in [`ROADMAP.md`](./ROADMAP.md), the summary at the top of its band and its dependencies. The proposal builds on that item and stays within its Scope; change the item in the same pull request if it must grow.
+2. `openspec new change <kebab-case-name>`, using the roadmap item's ID, and set the item to `proposed` (add an item first if there isn't one)
+3. Write `proposal.md`: why, what changes, affected capabilities, impact.
+4. Write `design.md` (decisions with alternatives, risks, open questions) and `specs/<capability>/spec.md` (requirements using SHALL/MUST, each with testable WHEN/THEN scenarios).
+5. Write `tasks.md`: the implementation checklist, grouped by phase.
+6. `openspec validate <name> --strict` must pass.
+7. Open the proposal for review and get agreement **before implementing**.
+8. Implement phase by phase, ticking tasks as you go. Anything you discover along the way is recorded in the change, not worked around silently.
+9. Run the smoke and e2e suites against a live stack.
+10. When it ships, `openspec archive <name>` merges the change's spec deltas into `openspec/specs/`; delete the item from `ROADMAP.md` in the same PR.
 
 Tiny fixes that change no requirement or scenario (a typo, a lint fix, a dependency bump) can go straight to code. When in doubt, write the proposal.
 

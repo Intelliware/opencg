@@ -21,6 +21,12 @@ decide_one(roles, classification) := d if {
 	d := result.decisions.e1
 }
 
+# The same, with the base data only: what every deployment but the demo stack
+# loads (the demo overlay, infra/opa/demo/, masked out).
+base_decide_one(roles, classification) := d if {
+	d := decide_one(roles, classification) with data.demo as {}
+}
+
 test_public_and_internal_allowed_to_reader if {
 	decide_one(["reader"], "public") == {"allow": true, "reason": "allowed"}
 	decide_one(["reader"], "internal") == {"allow": true, "reason": "allowed"}
@@ -40,8 +46,8 @@ test_confidential_legal_allowed_with_legal if {
 	decide_one(["reader", "legal"], "confidential:legal") == {"allow": true, "reason": "allowed"}
 }
 
-# Demo domains (add-showcase-seed-packs): each domain role opens only its own
-# confidential content, and never another domain's.
+# Demo domains (add-showcase-seed-packs), from the demo overlay: each domain role
+# opens only its own confidential content, and never another domain's.
 test_demo_domains_allowed_only_with_their_role if {
 	every domain in ["wealth", "payments", "retail"] {
 		decide_one(["reader", domain], concat(":", ["confidential", domain])) == {"allow": true, "reason": "allowed"}
@@ -56,6 +62,59 @@ test_demo_domain_roles_do_not_cross if {
 	decide_one(["reader", "wealth", "payments", "retail"], "confidential:legal") == {"allow": false, "reason": "classification_restricted"}
 }
 
+# Corpus divisions (add-demo-corpus), from the demo overlay: every Juniper Bay
+# division is a confidential domain that its own role opens, and no other
+# division's role does.
+corpus_divisions := [
+	"capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr",
+	"insurance", "payments", "retail", "risk", "technology", "treasury", "wealth",
+]
+
+test_corpus_divisions_allowed_only_with_their_role if {
+	every domain in corpus_divisions {
+		decide_one(["reader", domain], concat(":", ["confidential", domain])) == {"allow": true, "reason": "allowed"}
+		decide_one(["reader"], concat(":", ["confidential", domain])) == {"allow": false, "reason": "classification_restricted"}
+	}
+}
+
+test_corpus_division_roles_do_not_cross if {
+	every role in corpus_divisions {
+		every domain in corpus_divisions {
+			cross_division_denied(role, domain)
+		}
+	}
+}
+
+cross_division_denied(role, domain) if role == domain
+
+cross_division_denied(role, domain) if {
+	role != domain
+	decide_one(["reader", role], concat(":", ["confidential", domain])) == {"allow": false, "reason": "classification_restricted"}
+}
+
+# Without the demo overlay, a demo division is an unknown domain: an IdP group
+# that happens to be called `hr` or `finance` opens nothing confidential.
+test_base_data_grants_no_demo_division if {
+	count(data.demo.confidential_domains) >= count(corpus_divisions)
+	every domain in data.demo.confidential_domains {
+		not domain in data.confidential_domains
+		base_decide_one(["reader", domain], concat(":", ["confidential", domain])) == {"allow": false, "reason": "unknown_classification"}
+		base_decide_one(["admin", domain], concat(":", ["confidential", domain])) == {"allow": false, "reason": "unknown_classification"}
+		base_decide_one([domain], concat(":", ["confidential", domain])) == {"allow": false, "reason": "unknown_classification"}
+		base_decide_one([domain], "internal") == {"allow": false, "reason": "no_role"}
+	}
+}
+
+test_base_data_keeps_legal if {
+	base_decide_one(["reader", "legal"], "confidential:legal") == {"allow": true, "reason": "allowed"}
+}
+
+test_every_corpus_division_is_in_the_demo_overlay if {
+	every domain in corpus_divisions {
+		domain in data.demo.confidential_domains
+	}
+}
+
 test_legal_only_principal_gets_legal_content_but_not_internal if {
 	decide_one(["legal"], "confidential:legal") == {"allow": true, "reason": "allowed"}
 	decide_one(["legal"], "internal") == {"allow": false, "reason": "classification_restricted"}
@@ -67,8 +126,8 @@ test_unknown_classification_denied_whatever_the_roles if {
 }
 
 test_undeclared_confidential_domain_is_unknown if {
-	# `hr` is not in confidential_domains, so holding a role `hr` does not help.
-	decide_one(["reader", "hr"], "confidential:hr") == {"allow": false, "reason": "unknown_classification"}
+	# `marketing` is not in confidential_domains, so holding a role `marketing` does not help.
+	decide_one(["reader", "marketing"], "confidential:marketing") == {"allow": false, "reason": "unknown_classification"}
 	decide_one(["reader", "legal"], "confidential:") == {"allow": false, "reason": "unknown_classification"}
 	decide_one(["reader", "legal"], "confidential:legal:x") == {"allow": false, "reason": "unknown_classification"}
 }
@@ -92,7 +151,7 @@ test_empty_roles_get_no_role if {
 }
 
 test_unrecognised_roles_get_no_role if {
-	decide_one(["viewer", "hr"], "public") == {"allow": false, "reason": "no_role"}
+	decide_one(["viewer", "marketing"], "public") == {"allow": false, "reason": "no_role"}
 }
 
 test_missing_roles_get_no_role if {
@@ -122,8 +181,15 @@ test_batch_decides_each_candidate_and_echoes_package_and_revision if {
 			"d": {"allow": true, "reason": "allowed"},
 		},
 		"package": "opencg.entitlement",
-		"revision": data.meta.revision,
+		"revision": data.demo.meta.revision,
 	}
+}
+
+test_revision_is_the_base_one_without_the_demo_overlay if {
+	result := entitlement.decisions with input as {"principal": principal(["reader"]), "candidates": []}
+		with data.demo as {}
+	result.revision == data.meta.revision
+	data.meta.revision != data.demo.meta.revision
 }
 
 test_no_candidates_gives_empty_decisions if {

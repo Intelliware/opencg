@@ -32,7 +32,7 @@ make demo-seed            # personas + all packs; or PACK=wealth|payments|retail
 | `demo-advisor` | reader, wealth | Wealth's confidential documents |
 | `demo-payments-ops` | reader, payments | Payments' confidential documents |
 | `demo-branch` | reader, retail | Retail's confidential documents |
-| `demo-compliance` | reader, wealth, payments, retail | Everything |
+| `demo-compliance` | reader and every domain role | Everything, including every division of the bulk corpus (step 7) |
 
 Every persona's password is the value of `OPENCG__DEMO__PASSWORD` in `.env`. Each pack's documents are ingested by folder: `public`, `internal`, and `confidential` as `confidential:<pack>`. The shared group standards are ingested as `internal`.
 
@@ -131,9 +131,38 @@ make demo-seed             # brings the documents back
 
 The reset tombstones the pack's documents, and the concepts first seen in them, through the API, so the tombstones are audited. Personas stay. `make down` stops the stack.
 
+## 7. Load the bank-scale corpus
+
+The packs show the persona split with a few dozen documents. The Juniper Bay corpus is their large companion: about 1,500 documents across 14 divisions of the same fictional bank, with 345 questions that each name the document that answers them. Load it to show retrieval finding the right document among thousands, and to run the benchmark. It is never needed for CI or the steps above.
+
+1. Start the stack with `make demo-up`, as in step 2.
+2. Seed the packs and the corpus:
+
+   ```bash
+   make demo-seed CORPUS=juniper-bay          # newest pinned version; or CORPUS=juniper-bay@1.0.0
+   ```
+
+   The seed downloads the release, checks its SHA-256 against the value pinned in `demo/corpora.json`, and stops without loading anything if they differ. It then loads each division's `public`, `internal` and `confidential` folder, the last as `confidential:<division>`, and checks the document counts against the corpus catalogue. Success ends with `✓ demo seeded: … + corpus juniper-bay@<version>`.
+3. Check that nothing confidential reaches a reader:
+
+   ```bash
+   make demo-corpus-smoke
+   ```
+
+   Every question is asked as `demo-reader`, and any confidential fragment, or any corpus fragment quoting a confidential figure, fails the check. Figures are only looked for in corpus documents, because a pack document can use the same everyday phrase (such as "4 business days") as a confidential figure. Every question is also asked by its division's persona, and the check reports how often the answering document is in the top 10. That rate is information, not a pass mark: it's the starting point the benchmark measures improvements against. The check makes about 700 retrievals and took about 25 minutes in testing. It makes no chat-model calls, but each retrieval embeds its question, so the stack's local embedding model must be running.
+
+**Time and cost.** The first load embeds about 4,600 chunks with the local embedding model. That took about 14 minutes on a laptop in testing, and the corpus uses about 10 MB of disk. Seeding it again takes about as long, because every document is embedded again (nothing is duplicated). The corpus stays loaded when you re-seed without `CORPUS`, so leave it off when you only need the packs or personas refreshed. Knowledge-graph extraction is off for the corpus, so loading it costs nothing. `CORPUS_EXTRACT=1` turns extraction on: the seed prints an estimate of the cost and time first (hours, because chunks are extracted one at a time) and waits 10 seconds so you can stop it. If your settings turn extraction off (`OPENCG__PROVIDERS__EXTRACTION__ENABLED=false`, or `providers.extraction.enabled` in `opencg.yaml`), the seed stops instead.
+
+**Personas.** Each division has a role named after it (`hr`, `risk`, `capital-markets` and so on) and a service account, `opencg-demo-<division>`, for scripted checks. The pack personas keep their roles, and `demo-compliance` holds every division's role.
+
+These division and pack names are confidential domains only on the demo stack. `make demo-up` gives OPA the demo's policy data from `infra/opa/demo/`, which no other stack loads. In a real deployment, a group that happens to be called `hr` or `finance` opens nothing confidential.
+
+**Working on the corpus.** `make demo-seed CORPUS_DIR=<path-to-corpus-checkout>` loads a local checkout instead of a release. There is no checksum, so the seed says the result is not reproducible. `make demo-corpus-smoke CORPUS_DIR=<path-to-corpus-checkout>` checks only the checkout as it was seeded: if you've edited it since, the check stops and asks you to seed it again.
+
 ## Known limitations
 
 - **The graph isn't filtered by entitlement yet** ([`add-graph-entitlement`](../ROADMAP.md#add-graph-entitlement)). `/graph` shows `demo-reader` the concepts extracted from confidential documents, though not the documents themselves. Don't show the graph as `demo-reader` until that ships.
+- **The pack scripts are written for a stack without the corpus.** With the corpus loaded, some questions in step 4 return a corpus document on the same topic instead of the pack's (for example, a reader asking the wealth or retail questions gets a corpus procedure rather than the pack's referral), and `make demo-smoke` reports those as failures. Use a stack without the corpus for the scripted pack demo: `make down-v` deletes every volume, then start again from step 2.
 - **Retrieval ranks by similarity.** If a scripted question misses its document, rephrase it with the distinctive terms from the table. CI checks every question as written.
 - **Personas, API keys and the seeding commands are for `dev` only**, and refuse to run in any other environment.
 
@@ -143,7 +172,10 @@ The reset tombstones the pack's documents, and the concepts first seen in them, 
 |---|---|
 | `demo tooling runs only with OPENCG__ENVIRONMENT=dev` | Set `OPENCG__ENVIRONMENT=dev` in `.env` |
 | `OPENCG__DEMO__PASSWORD is not set` | Copy the line from `.env.example` into `.env` |
-| Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It restarts OPA so the demo domains load, and adds the demo roles to the `opencg` token scope |
+| Persona sees no confidential content after an upgrade | Re-run `make demo-seed`. It recreates OPA with the demo policy data, and adds the demo roles to the `opencg` token scope |
+| `OPA has not loaded the demo confidential domains` | The stack started without the demo policy data. Run `make demo-up`, then seed again |
 | Tool sign-in fails or loops | Check `http://localhost:8380` is reachable and `OPENCG__KEYCLOAK__PUBLIC_URL` matches it; use a persona API key meanwhile |
 | Graph is empty | Set `OPENCG__PROVIDERS__CHAT__API_KEY` in `.env`, run `make demo-up` so `ingestion` restarts with it, then re-run `make demo-seed` |
+| `checksum mismatch` while seeding the corpus | The download was altered or incomplete; nothing was loaded. Run the seed again, and if it persists, check `demo/corpora.json` against the corpus release |
+| `the ingestion container can't see demo/.corpus` | The stack started before the corpus mount existed. Run `make demo-up`, then seed again |
 | Port already in use | Move it in `.env` (for example `OPENCG__ADMIN_UI__HOST_PORT`), then run `make demo-up` again |
