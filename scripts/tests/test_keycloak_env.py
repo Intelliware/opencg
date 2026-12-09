@@ -753,4 +753,3 @@ def test_parser_matches_compose(tmp_path: Path, case: dict) -> None:
         )
         assert check.returncode == 3
         assert "dummy-secret" not in check.stdout + check.stderr
-
