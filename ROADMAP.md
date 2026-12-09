@@ -117,11 +117,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-graph-entitlement
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** knowledge-graph, entitlement-audit
+- **Capabilities:** knowledge-graph, entitlement-audit, smoke-testing, admin-ui
 - **Depends on:** none
 - **Source:** add-identity-and-opa task 15.10
+- **Owner:** `emphilip`
 
 **Problem:** `/graph/*` applies no entitlement. Any caller with `graph.read` (the `reader` role) sees concepts, model-written descriptions and relationships extracted from confidential entities, and the IDs of those entities.
 
