@@ -58,11 +58,15 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make up-d
    ```
 
+   When the command returns, run `make ps` and wait until every service shows `(healthy)`.
+
 3. Ingest a public repository:
 
    ```bash
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
+
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
 
 4. Ask the pipeline a question directly:
 
