@@ -143,3 +143,14 @@
 - [ ] 15.8 Follow-up change: Keycloak-only secrets in their own env file instead of the shared `.env` every service loads
 - [ ] 15.9 Follow-up change: anonymous dynamic client registration off (or capped and documented) in staging/production
 - [ ] 15.10 Follow-up: check whether `/graph/*` exposes concepts extracted from confidential entities to readers
+
+## Disposition at archive (2026-12-01)
+
+| Task | Disposition |
+|---|---|
+| 11.3, 14.7 CI jobs on a PR to `main` | Done: `static`, `stack`, `observability` and `dependency-review` pass on `main` |
+| 13.3 Claude Code over OAuth against the bundled IdP | Carried by `add-showcase-seed-packs` 5.3, the owner's walkthrough, which covers it |
+| 13.6 Commit, push, open the PR | Done: merged |
+| 15.8 Keycloak-only env file | Roadmap `split-keycloak-env` |
+| 15.9 Dynamic client registration | Roadmap `restrict-dynamic-client-registration` |
+| 15.10 Concepts from confidential entities in `/graph/*` | Roadmap `add-graph-entitlement` |

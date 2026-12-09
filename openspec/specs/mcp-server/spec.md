@@ -5,6 +5,7 @@
 Expose openCG's retrieval and graph tools to AI clients over the Model Context Protocol, through stdio and Streamable HTTP, with optional bearer-token and stopgap OAuth authorization for remote use.
 
 ## Requirements
+
 ### Requirement: MCP tool surface
 
 The MCP server SHALL advertise the same five-tool surface as before (`search`, `retrieve_for_context`, `get_entity`, `traverse_graph`, `submit_feedback`). `retrieve_for_context` remains the canonical retrieval path. **`opencg/traverse_graph` MUST be functional** in this change — the `not_implemented_in_mvp` error path for this specific tool is removed.
@@ -54,69 +55,87 @@ The MCP server SHALL expose the MCP protocol over the Streamable HTTP transport 
 
 ### Requirement: Optional bearer-token authentication for HTTP
 
-The HTTP `/mcp` endpoint SHALL support optional bearer-token authentication controlled by `OPENCG__MCP__HTTP_TOKEN`. When the variable is set, requests to `/mcp` MUST include an `Authorization: Bearer <token>` header whose token matches; non-matching or missing tokens MUST be rejected with HTTP 401 and MUST NOT reach the MCP handlers. When the variable is unset or empty, `/mcp` MUST be served without authentication AND the server MUST log an explicit warning that the HTTP transport is unauthenticated. The `/healthz` and `/readyz` endpoints MUST remain unauthenticated regardless of the token setting.
+When `OPENCG__ENVIRONMENT` is `dev`, the HTTP `/mcp` endpoint SHALL accept `OPENCG__MCP__HTTP_TOKEN` as a legacy API key named `mcp-http-token`, compared in constant time, with the stub identity and `auth_method = "api_key"`. A missing or wrong token MUST get HTTP 401 without invoking a tool. In `none` mode with no token or API key configured, `/mcp` MUST be served open with a logged warning. Outside `dev`, a set token MUST stop the server from starting.
+
+The `/healthz`, `/readyz` and `/metrics` endpoints MUST remain unauthenticated in every mode.
 
 #### Scenario: Authenticated request is accepted
 
-- **WHEN** `OPENCG__MCP__HTTP_TOKEN` is set and a client calls `/mcp` with a matching `Authorization: Bearer` header
-- **THEN** the request is handled normally by the MCP transport
+- **WHEN** the environment is `dev`, `OPENCG__MCP__HTTP_TOKEN` is set, and a client calls `/mcp` with a matching `Authorization: Bearer` header
+- **THEN** the request is handled normally by the MCP transport with `auth_method = "api_key"`
 
 #### Scenario: Missing or wrong token is rejected
 
-- **WHEN** `OPENCG__MCP__HTTP_TOKEN` is set and a client calls `/mcp` without a matching bearer token
+- **WHEN** the environment is `dev`, `OPENCG__MCP__HTTP_TOKEN` is set, and a client calls `/mcp` without a matching bearer token
 - **THEN** the server responds with HTTP 401 and does not invoke any tool
 
 #### Scenario: Unauthenticated mode is explicit
 
-- **WHEN** `OPENCG__MCP__HTTP_TOKEN` is unset or empty
+- **WHEN** the mode is `none` and neither `OPENCG__MCP__HTTP_TOKEN` nor any API key is configured
 - **THEN** `/mcp` is served without authentication AND the server logs a warning that the HTTP transport is unauthenticated
 
-### Requirement: Stopgap OAuth authorization for the HTTP transport
+#### Scenario: Static token is refused outside dev
 
-The MCP server SHALL provide an OAuth 2.1 authorization surface on its HTTP listener so OAuth-only MCP clients (claude.ai, Claude Desktop's custom-connector GUI) can authenticate. It MUST expose the discovery and flow endpoints the MCP authorization spec requires — authorization-server metadata, protected-resource metadata, authorization, token, dynamic client registration, and revocation — built on the MCP SDK's OAuth router so the protocol (including PKCE) is spec-conformant. The OAuth metadata MUST advertise endpoints under the server's configured public base URL (`OPENCG__MCP__PUBLIC_URL`).
+- **WHEN** the server starts with `OPENCG__ENVIRONMENT=production` and `OPENCG__MCP__HTTP_TOKEN` set
+- **THEN** it exits non-zero naming `OPENCG__MCP__HTTP_TOKEN`
 
-This authorization surface is an explicitly **temporary stopgap**: state MAY be in-memory and identity MAY be a single shared secret. The implementation MUST carry a prominent in-code marker indicating it is to be replaced before production.
+### Requirement: OAuth protected resource backed by an external authorization server
 
-#### Scenario: OAuth discovery is advertised
+In `oidc` mode, the MCP server SHALL act as an OAuth 2.1 resource server and MUST NOT issue tokens itself. It MUST serve `/.well-known/oauth-protected-resource` with `resource` set to `${OPENCG__MCP__PUBLIC_URL}/mcp` and `authorization_servers` containing `OPENCG__AUTH__OIDC__ISSUER`. It MUST NOT serve `/authorize`, `/token`, `/register`, `/revoke` or `/.well-known/oauth-authorization-server`.
 
-- **WHEN** a client requests `/.well-known/oauth-protected-resource` or `/.well-known/oauth-authorization-server`
-- **THEN** the server returns metadata pointing at this server's authorize, token, and registration endpoints under `OPENCG__MCP__PUBLIC_URL`
+#### Scenario: Discovery points at the IdP
 
-#### Scenario: An unauthenticated /mcp request advertises how to authenticate
+- **WHEN** a client requests `/.well-known/oauth-protected-resource` in `oidc` mode
+- **THEN** the response lists the configured issuer in `authorization_servers`
 
-- **WHEN** a client calls `/mcp` with no access token and no static bearer token
-- **THEN** the server responds `401` with a `WWW-Authenticate` header referencing the protected-resource metadata URL
+#### Scenario: Self-issued OAuth endpoints are gone
 
-#### Scenario: A full OAuth flow yields a working access token
+- **WHEN** a client requests `/.well-known/oauth-authorization-server` or `POST /register` on the MCP server
+- **THEN** the server responds `404`
 
-- **WHEN** a client registers (DCR), completes the authorize step with the correct operator password, and exchanges the PKCE-bound code at the token endpoint
-- **THEN** the server issues an access token that is accepted on subsequent `/mcp` requests
+### Requirement: Bearer token required on /mcp in OIDC mode
 
-### Requirement: Shared-password authorization gate
+In `oidc` mode, every `/mcp` request SHALL carry a bearer access token that passes the identity-access token validation. A missing or invalid token MUST produce `401` with a `WWW-Authenticate: Bearer` header whose `resource_metadata` parameter points at the protected-resource metadata URL, and MUST NOT reach any tool.
 
-The `/authorize` step SHALL require the operator password configured in `OPENCG__MCP__OAUTH_PASSWORD`. A request presenting the correct password MUST proceed to issue an authorization code bound to the request's PKCE challenge and redirect URI; an incorrect or missing password MUST NOT issue a code. When `OPENCG__MCP__OAUTH_PASSWORD` is not set, the OAuth authorization endpoints MUST be disabled (not silently open).
+#### Scenario: Unauthenticated request advertises the metadata
 
-#### Scenario: Correct password authorizes
+- **WHEN** a client calls `/mcp` without a token in `oidc` mode
+- **THEN** the server responds `401` with a `WWW-Authenticate` header containing `resource_metadata="<public url>/.well-known/oauth-protected-resource"`
 
-- **WHEN** the user submits the correct `OPENCG__MCP__OAUTH_PASSWORD` at the authorize step
-- **THEN** the server redirects back to the client with an authorization code
+#### Scenario: IdP-issued token is accepted
 
-#### Scenario: Wrong password is rejected
+- **WHEN** a client calls `/mcp` with a valid access token for audience `opencg` from the configured issuer
+- **THEN** `initialize`, `tools/list` and `tools/call` succeed
 
-- **WHEN** the user submits an incorrect or empty password at the authorize step
-- **THEN** no authorization code is issued and the user is not redirected with a code
+### Requirement: Caller identity propagation
 
-### Requirement: Static bearer and OAuth tokens both accepted on /mcp
+For every tool call, the MCP server SHALL send the pipeline the caller's identity and a correlation ID. In `oidc` mode it MUST forward the caller's validated access token unchanged as `Authorization: Bearer` on every pipeline request, including `traverse_graph`, and MUST NOT forward it outside openCG. In `none` mode it MUST send the stub identity as before. The correlation ID MUST be the caller's `x-correlation-id` when present and a new UUID otherwise.
 
-`/mcp` MUST accept **either** an access token issued by this server's OAuth flow **or** the static `OPENCG__MCP__HTTP_TOKEN` (when set), so existing Claude Code / Cursor configurations using the static bearer continue to work unchanged alongside OAuth clients. The stdio transport MUST remain unaffected by all HTTP authentication.
+#### Scenario: Retrieval runs as the caller
 
-#### Scenario: Static bearer still works
+- **WHEN** `alice` calls `opencg/retrieve_for_context` over HTTP with her access token
+- **THEN** the pipeline receives her token
+- **AND** the resulting `audit_log` row has `principal = "alice"` and `auth_method = "oidc"`
 
-- **WHEN** a client calls `/mcp` with `Authorization: Bearer <OPENCG__MCP__HTTP_TOKEN>`
-- **THEN** the request is handled normally without any OAuth flow
+#### Scenario: Caller correlation ID is kept
 
-#### Scenario: OAuth-issued token works
+- **WHEN** a client sets `x-correlation-id: abc-123` on a tool call
+- **THEN** the pipeline request and the audit row use `abc-123`
 
-- **WHEN** a client calls `/mcp` with a valid access token issued by this server's token endpoint
-- **THEN** the request is handled normally
+### Requirement: Authorization errors surfaced to MCP clients
 
+A `401`, `403` or `503 policy_unavailable` response from the pipeline SHALL be returned to the MCP client as a tool error (`isError: true`) with `code` `unauthenticated`, `forbidden` or `policy_unavailable` respectively. The per-request span MUST record `principal` and `auth_method`.
+
+#### Scenario: Forbidden is surfaced as a tool error
+
+- **WHEN** a principal without `graph.read` permission calls `opencg/traverse_graph`
+- **THEN** the tool result has `isError: true` and `code = "forbidden"`
+
+### Requirement: stdio transport authentication in OIDC mode
+
+In `oidc` mode, the stdio transport SHALL authenticate with the access token in `OPENCG__MCP__STDIO_TOKEN`, validated and propagated exactly as an HTTP token. When the variable is missing or the token is invalid or expired, each tool call MUST fail with `code = "unauthenticated"`; the server MUST still answer `initialize` and `tools/list`. In `none` mode the stdio transport MUST behave as before this change.
+
+#### Scenario: stdio without a token in OIDC mode
+
+- **WHEN** the server runs over stdio in `oidc` mode without `OPENCG__MCP__STDIO_TOKEN` and a client calls `opencg/retrieve_for_context`
+- **THEN** the tool result has `isError: true` and `code = "unauthenticated"`

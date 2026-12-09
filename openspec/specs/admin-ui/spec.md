@@ -332,6 +332,12 @@ The admin UI SHALL have a Playwright end-to-end suite under `services/admin-ui/e
 - **THEN** `/`, `/queries`, `/queries/[id]`, `/vectors`, `/entities`, `/entities/[id]`, `/ingestion` and `/graph` each load without an error boundary, an uncaught console error or a failed same-origin request
 - **AND** sidebar navigation reaches each page
 
+#### Scenario: Hydration errors are never tolerated
+
+- **WHEN** any route logs a React hydration error (including minified error #418) during the suite
+- **THEN** the test fails on that load
+- **AND** the suite does not reload, retry or annotate its way past the error
+
 #### Scenario: Vector search finds seeded content
 
 - **WHEN** the test searches `/vectors` for the fixture's unique retrieval phrase
@@ -372,7 +378,7 @@ The admin UI SHALL have a Playwright end-to-end suite under `services/admin-ui/e
 
 ### Requirement: Clean-checkout build
 
-The admin UI's production image, `next build`, `tsc --noEmit`, the ESLint CLI (`pnpm lint`) and `build-storybook` SHALL all succeed from a clean checkout with no untracked files, and none of them MAY prompt for interactive input.
+The admin UI's production image, `next build`, `tsc --noEmit`, the ESLint CLI (`pnpm lint`) and `build-storybook` SHALL all succeed from a clean checkout with no untracked files, and none of them MAY prompt for interactive input. None of them MAY modify a tracked file.
 
 #### Scenario: Storybook builds from a clean clone
 
@@ -384,21 +390,184 @@ The admin UI's production image, `next build`, `tsc --noEmit`, the ESLint CLI (`
 - **WHEN** `pnpm --filter @opencg/admin-ui lint` runs in a non-TTY environment
 - **THEN** it uses the committed ESLint configuration and exits without prompting
 
-### Requirement: Optional admin access gate
+#### Scenario: Build leaves the tree clean
 
-When `OPENCG__ADMIN_UI__PASSWORD` is set, the admin UI SHALL require an authenticated session for every page and every `/api/proxy/**` route. When it is unset, the UI MUST display a persistent unauthenticated-mode banner and log a startup warning. The gate is a stopgap and MUST be marked `REPLACE-BEFORE-PROD` in source.
+- **WHEN** a contributor runs `pnpm --filter @opencg/admin-ui build` on a clean checkout
+- **THEN** `git status --porcelain` reports no modified tracked files afterwards (in particular `tsconfig.json` and `next-env.d.ts` are already in the form Next writes)
 
-#### Scenario: Gate blocks unauthenticated proxy calls
+### Requirement: OIDC sign-in
 
-- **WHEN** the password is set and a request without a session calls `DELETE /api/proxy/entities/<id>`
-- **THEN** the response is 401 and no request reaches the pipeline
+In `oidc` mode, the admin UI SHALL require a signed-in session for every page and every `/api/proxy/**` route. Sign-in MUST use the authorization code flow with PKCE, `state` and `nonce`, with the code exchanged server-side. Unauthenticated page requests MUST redirect to sign-in and return to the requested same-origin path; `/api/**` requests MUST get `401`. `/api/auth/*`, `/api/healthz` and `public/` MUST stay open.
 
-#### Scenario: Login grants access
+#### Scenario: Unauthenticated visit goes to the IdP
 
-- **WHEN** the password is set and the user submits the correct password at `/login`
-- **THEN** they are redirected to the page they requested and can use it
+- **WHEN** a browser without a session opens `/graph` in `oidc` mode
+- **THEN** it is redirected to the configured IdP's authorization endpoint
+- **AND** after signing in it lands on `/graph`
+
+#### Scenario: Proxy calls need a session
+
+- **WHEN** a request without a session calls `DELETE /api/proxy/entities/<id>`
+- **THEN** the response is `401` and no request reaches the pipeline
+
+#### Scenario: Open redirect is refused
+
+- **WHEN** the sign-in flow is started with `next=//evil.example`
+- **THEN** after sign-in the user lands on `/`
+
+### Requirement: Server-side session
+
+The admin UI session SHALL be stored server-side in Valkey and referenced by a random identifier in an HttpOnly, SameSite=Lax cookie that is Secure when the request (or `x-forwarded-proto`) is HTTPS. Access, refresh and ID tokens MUST NOT reach the browser. The session MUST refresh the access token before it expires. It MUST end when the IdP rejects the refresh token (`invalid_grant`), unless the stored session already holds a newer refresh token (another request or instance refreshed first), which MUST then be used. When the IdP is unreachable, the session MUST be kept while its access token is valid, and requests MUST fail with `503` after that without ending the session.
+
+#### Scenario: Tokens stay on the server
+
+- **WHEN** a signed-in user's browser storage and cookies are inspected
+- **THEN** they contain only the session identifier, no token
+
+#### Scenario: Failed refresh ends the session
+
+- **WHEN** the refresh token has been revoked at the IdP and the access token expires
+- **THEN** the next page request redirects to sign-in
+
+#### Scenario: Concurrent refresh with rotating refresh tokens
+
+- **WHEN** two admin UI instances refresh the same session at once and the IdP rotates refresh tokens
+- **THEN** the user stays signed in
+
+#### Scenario: Brief IdP outage
+
+- **WHEN** the IdP is unreachable while a user's access token is still valid
+- **THEN** the user's requests keep working and the session is not ended
+
+### Requirement: Cross-origin writes refused
+
+In both auth modes, the admin UI SHALL refuse a `POST`, `PUT`, `PATCH` or `DELETE` to `/api/**` (including sign-out) with `403` and `error = "cross_origin"` when the browser reports it as not same-origin (`Sec-Fetch-Site`), or, without that header, when its `Origin` is neither the request's host nor `OPENCG__ADMIN_UI__PUBLIC_URL`.
+
+#### Scenario: Sibling-subdomain page cannot start ingestion
+
+- **WHEN** a page on another subdomain of the same site posts to `/api/proxy/ingestion/git/run` with the user's cookie
+- **THEN** the response is `403` with `error = "cross_origin"` and no run starts
+
+### Requirement: Sign-out and signed-in user display
+
+The sidebar SHALL show the signed-in principal and a Sign out button in `oidc` mode. Sign-out MUST delete the server-side session and redirect to the IdP's end-session endpoint.
+
+#### Scenario: Sign-out ends the session
+
+- **WHEN** a signed-in user clicks Sign out and then opens `/ingestion`
+- **THEN** they are sent to sign in again
+
+### Requirement: Pipeline calls carry the user's identity
+
+In `oidc` mode, every server-side call from the admin UI to the pipeline (server components and `/api/proxy/**` route handlers) SHALL carry the signed-in user's access token as `Authorization: Bearer`. A `403` from the pipeline MUST render a permission-denied message naming the action, not an error boundary, and a `401` MUST send the user to sign in.
+
+#### Scenario: Reader sees a permission message
+
+- **WHEN** a user with only the `reader` role confirms a tombstone on `/entities/[id]`
+- **THEN** the page shows a "You don't have permission" message
+- **AND** the entity is not tombstoned
+
+#### Scenario: Actions are attributed to the user
+
+- **WHEN** `alice` promotes a candidate edge from `/graph`
+- **THEN** the resulting `graph_audit_log` row has `actor = "alice"`
+
+### Requirement: Unauthenticated-mode banner
+
+In `none` mode, every page SHALL show a persistent banner stating that the UI is unauthenticated and for local use only, and the admin UI MUST log a startup warning. No sign-out control is shown in this mode.
 
 #### Scenario: Unauthenticated mode is visible
 
-- **WHEN** the password is unset
-- **THEN** every page shows the unauthenticated-mode banner
+- **WHEN** the auth mode is `none`
+- **THEN** every page shows the unauthenticated-mode banner and no sign-out button
+
+### Requirement: End-to-end coverage of sign-in and authorization
+
+When the test auth mode is `oidc`, the Playwright suite SHALL sign in through the bundled IdP's login page as an admin user and as a reader-only user in global setup, and save one storage state per user. It MUST cover: an unauthenticated visit redirected to the IdP and back, a wrong password refused by the IdP, a reader's denied tombstone, an admin action attributed to that user, and sign-out. Direct API calls from tests MUST use a service-account token.
+
+#### Scenario: Auth flows pass against the bundled IdP
+
+- **WHEN** `make e2e` runs with the default test auth mode
+- **THEN** the sign-in, reader-denial, attribution and sign-out tests pass against the bundled Keycloak
+- **AND** no request is made to an IdP outside the compose stack
+
+### Requirement: E2E in open mode
+
+When the test auth mode is `none`, the sign-in and authorization tests SHALL be skipped with a stated reason, and the unauthenticated-mode banner test MUST run instead.
+
+#### Scenario: Open-mode run skips auth tests visibly
+
+- **WHEN** `OPENCG_TEST_AUTH_MODE=none make e2e` runs
+- **THEN** the sign-in tests are reported as skipped with a reason and the banner test passes
+
+### Requirement: Estimated cost shown beside token usage
+
+Every admin UI view that shows a request's token usage (the queries list, the audit detail page and the vector search result) SHALL also show its estimated cost in US dollars. The detail page and the vector search result SHALL also break usage down by provider and model. An unpriced provider MUST be labelled "unpriced", and rows written before cost was recorded MUST show "—". The cost components MUST have stories for the priced, partly unpriced and missing cases.
+
+#### Scenario: Priced query shows its cost
+
+- **WHEN** an operator opens `/queries/<id>` for a retrieval made with the default price table
+- **THEN** the page shows the token counts, the estimated cost in US dollars and one breakdown row per provider and model used
+
+#### Scenario: Queries list shows cost per row
+
+- **WHEN** an operator opens `/queries`
+- **THEN** each row shows an estimated cost next to its token counts
+
+#### Scenario: Unpriced provider is labelled
+
+- **WHEN** a retrieval used a provider and model with no price entry
+- **THEN** its detail page labels that breakdown row "unpriced"
+- **AND** the total is marked as excluding unpriced usage
+
+#### Scenario: Older audit rows
+
+- **WHEN** an operator opens an audit row written before cost was recorded
+- **THEN** the cost is shown as "—" and the page renders without errors
+
+#### Scenario: Vector search shows cost
+
+- **WHEN** an operator runs a search on `/vectors`
+- **THEN** the result shows the query's embedding tokens, provider, model and estimated cost
+
+### Requirement: Hydration stability under load
+
+The admin UI SHALL provide a hydration stress check, runnable with `make hydration-stress` against a production build on a seeded stack. It MUST load every admin route from several concurrent browsers and count React hydration errors, other console errors, pages left unhydrated and client navigations that do not commit. It MUST print a summary and exit non-zero when any count is above zero.
+
+#### Scenario: No hydration errors under concurrent load
+
+- **WHEN** `make hydration-stress` runs with its defaults (7 concurrent Chromium browsers, 30 cycles over `/`, `/queries`, `/queries/[id]`, `/vectors`, `/entities`, `/entities/[id]`, `/ingestion` and `/graph`, 1,680 page loads) against the production admin UI image
+- **THEN** no load logs React error #418 or any other console error
+- **AND** every load leaves the page's `main h1` hydrated
+- **AND** the command exits 0
+
+#### Scenario: Client navigations always commit
+
+- **WHEN** the stress check clicks a sidebar link after each load, and a `/queries` row link once per cycle in each browser
+- **THEN** every click reaches its target URL within 5 seconds
+- **AND** the summary reports zero stuck sidebar navigations and zero stuck row navigations
+
+#### Scenario: Missing seed data fails clearly
+
+- **WHEN** the stress check starts and `/queries` or `/entities` has no rows to take a detail id from
+- **THEN** it exits non-zero with a message saying to seed the stack (for example with `make smoke`) first, without running any load cycles
+
+#### Scenario: Nightly regression guard
+
+- **WHEN** the CI `stack` job runs on its nightly schedule
+- **THEN** it runs the stress check with 4 browsers and 10 cycles after the e2e suite and fails the job if any counter is above zero
+- **AND** it uploads the JSON summary as an artifact
+
+### Requirement: Supported framework baseline
+
+The admin UI SHALL run on an exact-pinned Next.js 16 release that includes the fixes for every Next.js security advisory fixed in the release it replaces. It SHALL declare `react`, `react-dom`, `@types/react` and `@types/react-dom` at major version 19, and the workspace SHALL require Node.js 20.9.0 or later. Request-time APIs MUST be accessed asynchronously.
+
+#### Scenario: Versions are declared
+
+- **WHEN** `services/admin-ui/package.json` and the root `package.json` are read
+- **THEN** `next` and `eslint-config-next` are pinned to the same exact 16.x version, the four React packages are at major version 19, and `engines.node` is `>=20.9.0`
+
+#### Scenario: Proxy file convention
+
+- **WHEN** the production build runs
+- **THEN** the access gate is defined in `src/proxy.ts` with an exported `proxy` function, no `src/middleware.ts` exists, and the build prints no `middleware` deprecation warning
