@@ -1,7 +1,7 @@
 ## 1. Prerequisites
 
 - [ ] 1.1 Confirm `add-graph-entitlement` has shipped, or is far enough along that its mixed-source concept rule is settled (design D11). Do not merge this change before it.
-- [ ] 1.2 Set the roadmap item to `in-progress` once the owner approves.
+- [x] 1.2 Set the roadmap item to `in-progress` once the owner approves. Approved 2026-12-09.
 
 ## 2. Schema (`infra/postgres/init/100_ontology.sql`)
 

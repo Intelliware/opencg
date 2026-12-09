@@ -336,12 +336,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-domain-ontology
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** knowledge-graph, ingestion
 - **Depends on:** add-graph-entitlement
 - **Source:** owner review of the graph screens (2026-12-08); open-source ontology landscape review (2026-12-08)
-- **Owner:** emphilip
+- **Owner:** `emphilip`
 
 **Problem:** the graph is a flat list of extracted names joined by generic relations. Concepts have no kind (system, product, control, policy and so on), so nobody can browse a domain's vocabulary. They can't be tied to the code, documents or services that implement or describe them. Apart from edge evidence, nobody can trace where a concept came from.
 
