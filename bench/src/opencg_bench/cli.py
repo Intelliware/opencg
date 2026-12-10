@@ -14,6 +14,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from secrets import token_hex
 
 import httpx
 
@@ -110,6 +111,12 @@ class LiveStack:
         return dirty_paths()
 
 
+def new_run_id(now: dt.datetime, sha: str) -> str:
+    """The start time, the commit and a random suffix: two runs started in the same second
+    on the same commit get different IDs (and the run folder is claimed exclusively)."""
+    return f"{now.strftime('%Y%m%dT%H%M%SZ')}-{sha[:8]}-{token_hex(3)}"
+
+
 def cost_gate_options() -> dict:
     """The cost gate's settings (D9): BENCH_MAX_USD moves the cap and keeps the gate on;
     BENCH_CONFIRM=1 switches the gate off for this run, whatever the cap."""
@@ -166,9 +173,7 @@ async def _run(args: argparse.Namespace) -> int:
     accounts = division_accounts()
     keys = read_env(KEY_NAMES)
     ep = endpoints()
-    run_id = args.resume or (
-        dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + head_sha()[:8]
-    )
+    run_id = args.resume or new_run_id(dt.datetime.now(dt.UTC), head_sha())
     try:
         check_keys(cfg, model_keys, keys)  # a missing key fails here, with no network call
     except ModelSetupError as exc:

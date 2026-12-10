@@ -414,7 +414,10 @@ async def start(
         runner.pack_state = pf.pack_state
         return _resume(runner, previous, pf, digest, input_files, started)
     runner.pack_state = pf.pack_state
-    runner.store.create()
+    try:
+        runner.store.claim()
+    except FileExistsError as exc:
+        raise RunError(f"{exc}: another run took this run ID; start again") from exc
     inputs = runner.store.copy_inputs(input_files)
     from opencg_bench.manifest import head_sha
     from opencg_bench.report import split_hash

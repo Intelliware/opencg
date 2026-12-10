@@ -79,6 +79,15 @@ class RunStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.inputs.mkdir(exist_ok=True)
 
+    def claim(self) -> None:
+        """Create a new run's folder, failing if it exists: two runs never share one."""
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.dir.mkdir()
+        except FileExistsError:
+            raise FileExistsError(f"the run folder {self.dir} already exists") from None
+        self.inputs.mkdir()
+
     # --- records -------------------------------------------------------------------
 
     def append(self, record: dict) -> None:

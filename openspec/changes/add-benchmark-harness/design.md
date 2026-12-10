@@ -396,7 +396,7 @@ This changes the in-flight `demo-corpus` requirement "Corpus leak and coverage c
 
 ### D14. Runner operation, CI check and sanity checks
 
-- **Results:** JSON Lines per conversation, keyed by (question, identity, arm, model, run). By default 8 conversations are in flight, with the SDK's retries.
+- **Results:** JSON Lines per conversation, keyed by (question, identity, arm, model, run). By default 8 conversations are in flight, with the SDK's retries. A run's ID is its UTC start time, the commit's short SHA and a random suffix, and a new run claims its folder exclusively, so two runs started in the same second never share one (PR review, 2026-12-10).
 - **Tokens for identities** come straight from Keycloak's token endpoint, by client credentials over `httpx`, not through `kcadm`. The endpoint must be on this machine or over HTTPS: an `OPENCG__KEYCLOAK__PUBLIC_URL` on another host over plain HTTP is refused before any secret is sent (PR review, 2026-12-10).
   - **Secrets once.** At start, the harness reads each needed service account's client secret once, one account after another, through `kcadm` (about 15 accounts). It holds the secrets in memory only, never logged or stored.
   - **One token per account,** cached until 30 seconds before it expires (tokens live 300 seconds).

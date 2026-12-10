@@ -57,3 +57,22 @@ def test_copy_inputs_hashes(tmp_path: Path) -> None:
     hashes = store.copy_inputs({"a.yaml": src, "missing.yaml": tmp_path / "nope"})
     assert hashes == {"a.yaml": sha256_file(src)}
     assert (store.inputs / "a.yaml").read_text() == "x: 1\n"
+
+
+def test_a_new_run_claims_its_folder_exclusively(tmp_path: Path) -> None:
+    import pytest
+
+    RunStore("r1", tmp_path).claim()
+    with pytest.raises(FileExistsError, match="already exists"):
+        RunStore("r1", tmp_path).claim()  # a second run with the same ID never shares it
+
+
+def test_runs_started_in_the_same_second_get_different_ids() -> None:
+    import datetime as dt
+
+    from opencg_bench.cli import new_run_id
+
+    now = dt.datetime(2026, 12, 10, 12, 0, 0, tzinfo=dt.UTC)
+    ids = {new_run_id(now, "48b9c525" + "0" * 32) for _ in range(50)}
+    assert len(ids) == 50
+    assert all(i.startswith("20261210T120000Z-48b9c525-") for i in ids)
