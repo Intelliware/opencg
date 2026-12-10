@@ -53,9 +53,10 @@ class _HeadingTracker:
         self._stack: list[tuple[int, str]] = []
         self._fences = FenceTracker()
         self._delimiters_left = 2 if front_matter else 0
+        self._path = ""
 
     def path(self) -> str:
-        return " > ".join(title for _, title in self._stack)
+        return self._path
 
     def feed(self, line: str) -> bool:
         """Update with one line; True when the line was a heading."""
@@ -72,15 +73,19 @@ class _HeadingTracker:
         level = len(m.group(1))
         self._stack = [(lv, t) for lv, t in self._stack if lv < level]
         self._stack.append((level, m.group(2)))
+        self._path = " > ".join(title for _, title in self._stack)
         return True
 
-    def paragraph(self, text: str, starts: Sequence[int] = (0,)) -> list[str]:
+    def paragraph(
+        self, text: str, starts: Sequence[int] = (0,), width: int | None = None
+    ) -> list[str]:
         """Feed a paragraph; return the path in force at each offset in `starts`.
 
         An offset is under the headings of the lines before it and of the line it
         falls in. When that line is a heading, the headings right after it count
         too, so a chunk that opens with `# Policy` then `## Services` is under
-        `Policy > Services`.
+        `Policy > Services`; with `width`, only those starting within the
+        `width` characters from the offset.
         """
         lines = text.split("\n")
         line_starts: list[int] = []
@@ -97,7 +102,13 @@ class _HeadingTracker:
             i = bisect.bisect_right(line_starts, start) - 1
             if start >= line_starts[i] + len(lines[i]) and i + 1 < len(lines):
                 i += 1  # the offset is on a newline: the slice opens with the next line
-            while is_heading[i] and i + 1 < len(lines) and is_heading[i + 1]:
+            end = len(text) if width is None else start + width
+            while (
+                is_heading[i]
+                and i + 1 < len(lines)
+                and is_heading[i + 1]
+                and line_starts[i + 1] < end
+            ):
                 i += 1
             paths.append(after[i])
         return paths
@@ -132,22 +143,26 @@ def chunk_text(
 
     step = max(1, target_chars - overlap_chars)
 
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     chunks: list[tuple[str, str]] = []  # (text, heading path at its start)
     buf = ""
     buf_path = ""
-    for p in paragraphs:
+    for raw in text.split("\n\n"):
+        p = raw.strip()
+        if not p:
+            continue
+        # The tracker sees the unstripped lines: indentation decides whether a line is a fence.
+        lead = len(raw) - len(raw.lstrip())
         if len(p) > target_chars:
             if buf:
                 chunks.append((buf, buf_path))
                 buf = ""
             starts = range(0, len(p), step)
-            paths = tracker.paragraph(p, starts)
+            paths = tracker.paragraph(raw, [lead + s for s in starts], width=target_chars)
             chunks.extend(
                 (p[s : s + target_chars], path) for s, path in zip(starts, paths, strict=True)
             )
             continue
-        path = tracker.paragraph(p)[0]
+        path = tracker.paragraph(raw, (lead,))[0]
         if not buf:
             buf, buf_path = p, path
         elif len(buf) + 2 + len(p) <= target_chars:

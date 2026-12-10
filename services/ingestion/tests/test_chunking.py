@@ -200,6 +200,37 @@ def test_hard_slice_opening_on_a_heading_line_is_under_it():
     assert paths[:2] == ["A", "A > B"]
 
 
+def test_slice_lookahead_stops_at_the_slice_end():
+    text = "# A\n" + "x" * 296 + "\n## " + "b" * 400 + "\n### C\n" + "y" * 400
+    # The second slice (300-600) opens on the long "## b..." line; "### C" starts past its end.
+    paths = _paths(text, target_chars=300, overlap_chars=0)
+    assert paths[1] == "A > " + "b" * 400
+
+
+def test_an_indented_fence_after_a_blank_line_stays_inside_the_code_block():
+    # Indented four spaces, the inner ``` is code, not a closing fence (CommonMark).
+    text = (
+        "# Policy\n\n```\ncode\n\n    ```\n## still inside\n```\n\n"
+        f"{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_heading_tracking_does_not_copy_the_path_per_line():
+    import tracemalloc
+
+    headings = "".join(f"{'#' * n} {'Title ' * 20}\n" for n in range(1, 5))
+    text = headings + "\n".join("word " * 3 for _ in range(3000))  # ~48 KB, one paragraph
+    tracemalloc.start()
+    try:
+        chunk_text(text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # A ~500-char path joined per line peaks above 2 MB here.
+    assert peak < 1_000_000
+
+
 def test_headings_off_gives_no_heading_path():
     text = f"# Policy\n\n{_filler('a')}\n\n{_filler('b')}"
     assert all(
