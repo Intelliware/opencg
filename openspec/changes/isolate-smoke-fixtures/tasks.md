@@ -47,7 +47,19 @@
 - [x] 5.10 `OPENCG_TEST_AUTH_MODE=none make smoke`, `make smoke && make e2e` (oidc) and `make smoke-obs` pass. **Result:** All four passed: open-mode smoke, `oidc` smoke, `make e2e` (23 passed, 1 skipped) and `make smoke-obs`; the observability containers were removed afterwards and the collector put back on its base config
 - [x] 5.11 `openspec validate isolate-smoke-fixtures --strict`, `make check-roadmap`, `make check-docs`, `make check-agent-guides`
 
-## 6. Ship
+## 6. Review follow-ups
 
-- [ ] 6.1 Add a CHANGELOG entry, commit and open the pull request
-- [ ] 6.2 After merge, `openspec archive isolate-smoke-fixtures` and delete its `ROADMAP.md` item in the same pull request
+- [x] 6.1 `fixture_token` appends the first 10 hex digits of the ID's SHA-256, so IDs that fold alike (`AB`, `A-B`, `ab`) get distinct tokens; unit test in `scripts/tests/test_smoke_lib.py`
+- [x] 6.2 Ownership (design D7): stub concepts linked by any edge, live or tombstoned, to evidence from a non-fixture entity are not owned; each round reselects its prefixes and lists directories again; each batch is selected again after the previous one; the entity tombstone compares the reply's `updated_at` with the one checked and stops on a mismatch; the Qdrant delete is a filter on point ID, chunk text and tenant. Tests in `test_smoke_prune.py`, `test_smoke_prune_selection.py` and `test_smoke_prune_ownership.py`
+- [x] 6.3 Order per round: Qdrant points, edges, concepts, aged directories, entities (design D2 step 3)
+- [x] 6.4 Qdrant URL read as `qdrant-client` reads it (no scheme is http, missing port is 6333, path ignored); a non-http(s) scheme is refused without printing the URL
+- [x] 6.5 Each prune tags its helper with its own tag, and stops only that helper
+- [x] 6.6 `fixture.sh adopt [--yes]` (design D8): lists unrecorded copies that match the fixture exactly and records them only after confirmation; documented in `docs/OPERATIONS.md`
+- [x] 6.7 `global-setup.ts`: a failure after the overlays are applied removes the run's copies and restores the overlays (unless `E2E_KEEP_OVERLAY=1`), then rethrows
+- [x] 6.8 `test_smoke_prune.py`: the malformed-response server is stopped and joined
+- [ ] 6.9 Rerun `make smoke` (both auth modes) and `make e2e` on the live stack with these changes
+
+## 7. Ship
+
+- [ ] 7.1 Add a CHANGELOG entry, commit and open the pull request
+- [ ] 7.2 After merge, `openspec archive isolate-smoke-fixtures` and delete its `ROADMAP.md` item in the same pull request
