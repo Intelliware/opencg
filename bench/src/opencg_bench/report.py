@@ -826,6 +826,7 @@ def ledger_rows(path: Path) -> list[dict]:
 
 
 SUPERSEDES = "; supersedes the earlier row"
+NO_DECISION = ("unpublishable: no decision", "partial plan: no decision")
 
 
 def ledger_append(path: Path, entry: dict) -> bool:
@@ -858,14 +859,17 @@ def reference_for(path: Path, own_run: str, runs: str, arms: str) -> str | None:
 
     If the ledger already logged that decision, the reference current just before its
     first row: a rebuild or a reproduction later still finds the same one, whatever
-    became the reference since. Otherwise the current one, skipping a reference that is
-    the run's own (`own_run`), such as a kept change being rebuilt."""
+    became the reference since. A row that decided nothing (a stopped or unpublishable
+    run) doesn't count: the run, finished later, is judged against the reference current
+    then. Otherwise the current one, skipping a reference that is the run's own
+    (`own_run`), such as a kept change being rebuilt."""
     rows = ledger_rows(path)
     first = next(
         (
             i
             for i, r in enumerate(rows)
             if (r["runs"], r["arms"], r["scorer"]) == (runs, arms, SCORER_VERSION)
+            and r["decision"].split(SUPERSEDES)[0] not in NO_DECISION
         ),
         None,
     )

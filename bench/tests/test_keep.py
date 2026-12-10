@@ -236,6 +236,34 @@ def test_a_row_under_another_scorer_is_not_the_logged_decision(tmp_path) -> None
     assert report.reference_for(ledger, "new", "new,base", "A4-x") == "z:A4-z"
 
 
+async def test_a_run_finished_after_a_later_reference_doesnt_replace_it(tmp_path, ds) -> None:
+    ledger = tmp_path / "LEDGER.md"
+    first = await _baseline(tmp_path, ds, run_id="first")
+    # "first" was scored while stopped part-way: its row decided nothing
+    report.ledger_append(
+        ledger,
+        {
+            "date": "2026-12-01",
+            "runs": "first",
+            "arms": "A0,A1,A2,A2b,A3",
+            "slice": "all",
+            "scorer": SCORER_VERSION,
+            "reference": "-",
+            "decision": "partial plan: no decision",
+        },
+    )
+    second = await _baseline(tmp_path, ds, run_id="second")
+    report.build(second.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert report.current_reference(ledger) == "second:A3"
+    # "first" resumes and completes: judged against the reference current now
+    assert report.reference_for(ledger, "first", "first", "A0,A1,A2,A2b,A3") == "second:A3"
+    report.build(first.store, ledger=ledger, resamples=50, corpus_dir=ds.root)
+    assert report.current_reference(ledger) == "second:A3"
+    first_card = (first.store.dir / "scorecard.json").read_bytes()
+    report.build(first.store, ledger=ledger, resamples=50, corpus_dir=ds.root, reproduce=True)
+    assert (first.store.dir / "scorecard.json").read_bytes() == first_card
+
+
 async def test_keep_arm_and_reference_arm_are_validated(tmp_path, ds) -> None:
     ledger = tmp_path / "LEDGER.md"
     base = await _baseline(tmp_path, ds)

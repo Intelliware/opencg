@@ -361,7 +361,7 @@ At the start of a scored run the harness:
 
 Later edits to `hypotheses.yaml` on `main` (task 9.3) therefore never break re-scoring an older run.
 
-**Ledger.** Every scorecard built on evaluation questions is recorded in `bench/scorecards/LEDGER.md`, with the run IDs, arms, slice, scorer version, the reference rows and the keep decision. Entries are keyed by (run IDs, arms, scorer version), so rebuilding a scorecard never adds a duplicate; `bench-report REPRODUCE=1` never writes to it, and judges the reference as of the row's first logging, so the card is the same after a later reference is installed (PR review, 2026-12-08). A change's target metric is also recorded here before its first scored run, as a row with no run IDs (D16 S5).
+**Ledger.** Every scorecard built on evaluation questions is recorded in `bench/scorecards/LEDGER.md`, with the run IDs, arms, slice, scorer version, the reference rows and the keep decision. Entries are keyed by (run IDs, arms, scorer version), so rebuilding a scorecard never adds a duplicate; `bench-report REPRODUCE=1` never writes to it, and judges the reference as of the row's first logging, so the card is the same after a later reference is installed (PR review, 2026-12-08). A row that decided nothing (a partial plan or an unpublishable run) is not that first logging: a run scored while stopped, then resumed and finished after another run became the reference, is judged against the reference current when it finishes, so it never replaces it (PR review, 2026-12-10). A change's target metric is also recorded here before its first scored run, as a row with no run IDs (D16 S5).
 
 ### D12. Keep decisions: mechanics
 
