@@ -89,7 +89,18 @@ A full sweep runs every arm on every question, three times, on gemma4:31b. It is
 
 Most of the cost is the long-context arm, which sends up to a division's documents with every question. Ollama Cloud also sells subscriptions, so what you pay depends on your plan.
 
-1. Raise the cost limit to US$150, because the estimate is over the default limit of US$50. The run starts when its estimate is at or under US$150, and refuses to start if the estimate has grown by more than half:
+**Don't start a full sweep yet.** Ollama Cloud ignores the structured-answer setting for gemma4:31b, so the two arms without a search tool (closed book and long context) get plain-text replies, which are scored as missing. The harness doesn't handle that yet. Until it does, a full sweep spends most of its budget on answers it can't score. Step 1 shows whether the version you have handles it.
+
+1. Check that closed-book and long-context answers parse, on a few development questions (well under US$1):
+
+   ```bash
+   make bench ARMS=A0,A1 MODELS=gemma SLICE=dev LIMIT=5 RUNS=1
+   make bench-report RUN=<run-id>
+   ```
+
+   Open `bench/results/<run-id>/scorecard.md`. Success is a "Missing, per gated subset" table whose A0 and A1 rows count no `unparseable` answers. If they count any, stop here: the full sweep would waste its budget.
+
+2. Raise the cost limit to US$150, because the estimate is over the default limit of US$50. The run starts when its estimate is at or under US$150, and refuses to start if the estimate has grown by more than half:
 
    ```bash
    BENCH_MAX_USD=150 make bench
@@ -97,13 +108,13 @@ Most of the cost is the long-context arm, which sends up to a division's documen
 
    Don't add `BENCH_CONFIRM=1` here. It switches the cost limit off for that run, whatever `BENCH_MAX_USD` says; use it only when you mean to run past the limit.
 
-2. If it stops part-way, resume it. Only conversations without a result run again:
+3. If it stops part-way, resume it. Only conversations without a result run again:
 
    ```bash
    make bench RESUME=<run-id>
    ```
 
-3. Rerun conversations that failed for a passing reason, such as a rate limit or a timeout, once:
+4. Rerun conversations that failed for a passing reason, such as a rate limit or a timeout, once:
 
    ```bash
    make bench RESUME=<run-id> RETRY_MISSING=1
