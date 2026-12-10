@@ -57,7 +57,7 @@ def test_fixture_token_keeps_ids_that_fold_alike_apart(tmp_path):
     tokens = run_lib(
         tmp_path, 'for id in "$@"; do fixture_token "$id"; echo; done', *ids
     ).splitlines()
-    assert len(set(tokens)) == len(ids), dict(zip(ids, tokens))
+    assert len(set(tokens)) == len(ids), dict(zip(ids, tokens, strict=True))
     assert all(re.fullmatch(r"smk[a-z0-9]+", t) for t in tokens), tokens
 
 

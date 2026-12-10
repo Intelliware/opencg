@@ -82,6 +82,8 @@ elif service == "postgres":
     if kind == "registry":
         print("f" if state.get("no_registry") else "t")
         sys.exit(0)
+    if kind in ("chunks", "edges", "concepts", "entities"):
+        log(["sql", kind])
     tenants = set(re.findall(r"tenant = '([^']*)'", sql))
     assert len(tenants) == 1, f"every prune query is tenant-scoped: {sql}"
     tenant = tenants.pop()
@@ -92,16 +94,32 @@ elif service == "postgres":
         "AND NOT EXISTS (SELECT 1 FROM owned o WHERE o.id = k.id AND o.entity_id = v.entity_id)"
         in flat
     )
+    by_links = "JOIN opencg.relationship_evidence v ON v.edge_id = e.edge_id" in flat
     only = re.search(r"AND r\.fixture_id IN \(([^)]*)\)", flat)
     only = set(re.findall(r"'([^']*)'", only.group(1))) if only else None
+    limit = re.search(r"LIMIT (\d+)", flat)
+    limit = int(limit.group(1)) if limit else None
+    # What the pipeline stub has tombstoned so far.
+    gone = set(open(os.environ["FAKE_TOMBSTONED"]).read().split())
     owned = [
         c for c in state["copies"]
         if c["tenant"] == tenant and copy_id(c["uri"])
         and (c["registered"] or not by_commit)
         and (only is None or copy_id(c["uri"]) in only)
     ]
-    concepts = lambda c: c["concepts"] + ([] if by_source else c["foreign_concepts"])
-    edges = lambda c: c["edges"] + ([] if by_evidence else c["foreign_edges"])
+    concepts = lambda c: [
+        k for k in c["concepts"] + ([] if by_source else c["foreign_concepts"])
+        + ([] if by_links else c["linked_concepts"]) if k not in gone
+    ]
+    edges = lambda c: [
+        e for e in c["edges"] + ([] if by_evidence else c["foreign_edges"]) if e not in gone
+    ]
+    entities = lambda c: [e for e in c["entities"] if e not in gone]
+
+    def rows(values):
+        values = sorted(values) if "ORDER BY" in flat else list(values)
+        print("\n".join(values[:limit] if limit else values))
+
     if kind == "select":
         # A run that makes its directory while the query runs.
         if state.get("dirs_appear"):
@@ -115,22 +133,26 @@ elif service == "postgres":
         if state.get("bad_row"):
             print("bad id; drop|12")
         for c in owned:
-            work = ((live_clause and c["entities"]) or (concept_clause and concepts(c))
+            work = ((live_clause and entities(c)) or (concept_clause and concepts(c))
                     or (edge_clause and edges(c)))
             if work:
                 print(f"{copy_id(c['uri'])}|{c['age']}")
     elif kind == "chunks":
+        assert "json_build_object('id', entity_id::text, 'text', body)" in flat, sql
         for c in owned:
-            print("\n".join(c["chunks"]))
+            for chunk in c["chunks"]:
+                print(json.dumps({"id": chunk, "text": f"text of {chunk}"}))
     elif kind == "edges":
-        for c in owned:
-            print("\n".join(edges(c)))
+        rows(e for c in owned for e in edges(c))
     elif kind == "concepts":
-        for c in owned:
-            print("\n".join(concepts(c)))
+        rows(k for c in owned for k in concepts(c))
     elif kind == "entities":
-        for c in owned:
-            print("\n".join(c["entities"]))
+        # A run that makes its directory once the first round's entities are done.
+        if state.get("dirs_appear_after_entities"):
+            state["dirs"] += state.pop("dirs_appear_after_entities")
+            json.dump(state, open(state_file, "w"))
+        assert "(extract(epoch FROM updated_at) * 1000000)::bigint" in flat, sql
+        rows(f"{e}|{os.environ['FAKE_MICROS']}" for c in owned for e in entities(c))
     else:
         sys.exit(f"unexpected SQL: {sql}")
 else:
@@ -138,8 +160,29 @@ else:
 """
 
 
+MICROS = 1_765_389_600_123_456
+UPDATED_AT = "2025-12-10T18:00:00.123456Z"  # MICROS, as the entity delete route returns it
+
+
+def qdrant_matches(point_id: str, payload: dict, condition: dict) -> bool:
+    """Evaluate the subset of Qdrant's filter language prune.py uses."""
+    if "must" in condition:
+        return all(qdrant_matches(point_id, payload, c) for c in condition["must"])
+    if "should" in condition:
+        return any(qdrant_matches(point_id, payload, c) for c in condition["should"])
+    if "has_id" in condition:
+        return point_id in condition["has_id"]
+    return payload.get(condition["key"]) == condition["match"]["value"]
+
+
 class Stub:
-    """Pipeline API, Qdrant and the token endpoint on one port."""
+    """Pipeline API, Qdrant and the token endpoint on one port.
+
+    Each successful tombstone is appended to `tombstoned` (the fake `docker`
+    leaves those rows out of later queries, as Postgres would). `rewritten`
+    entities reply with a newer updated_at: an ingest wrote them again after
+    the prune's check.
+    """
 
     def __init__(
         self,
@@ -147,9 +190,12 @@ class Stub:
         existing_points: set[str],
         fail_path: str | None,
         slow_path: str | None = None,
+        tombstoned: Path | None = None,
+        rewritten: frozenset[str] = frozenset(),
     ):
         stub = self
         self.calls: list[dict] = []
+        self.points = {i: {"text": f"text of {i}", "tenant": "default"} for i in existing_points}
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -189,8 +235,13 @@ class Stub:
                     time.sleep(20)
                 if fail_path and fail_path in self.path:
                     self._reply(500, {"detail": "boom"})
-                else:
-                    self._reply(200, {})
+                    return
+                row_id = self.path.rsplit("/", 1)[1]
+                if tombstoned is not None:
+                    with tombstoned.open("a") as f:
+                        f.write(row_id + "\n")
+                updated = "2025-12-10T18:05:00Z" if row_id in rewritten else UPDATED_AT
+                self._reply(200, {"updated_at": updated, "source_uri": f"git://x/{row_id}"})
 
             def do_GET(self):
                 self._record(None)
@@ -204,12 +255,17 @@ class Stub:
                 elif fail_path and fail_path in self.path:
                     self._reply(500, {"status": "boom"})
                 elif self.path.endswith("/points"):
-                    self._reply(
-                        200, {"result": [{"id": i} for i in body["ids"] if i in existing_points]}
-                    )
+                    found = [
+                        {"id": i, "payload": stub.points[i]}
+                        for i in body["ids"]
+                        if i in stub.points
+                    ]
+                    self._reply(200, {"result": found})
                 else:
-                    for point in body["points"]:
-                        existing_points.discard(point)
+                    for point_id in [
+                        i for i, pl in stub.points.items() if qdrant_matches(i, pl, body["filter"])
+                    ]:
+                        del stub.points[point_id]
                     self._reply(200, {"result": {"status": "completed"}})
 
             def log_message(self, *args):
@@ -236,6 +292,7 @@ def copy(
     edges: bool = True,
     registered: bool = True,
     foreign: bool = False,
+    linked: bool = False,
 ) -> dict:
     """A fixture copy; `age` is seconds since its newest entity changed (Postgres computes it).
 
@@ -254,6 +311,7 @@ def copy(
         "concepts": [f"concept-{cid}-a", f"concept-{cid}-b"] if concepts else [],
         "foreign_edges": [f"foreign-edge-{cid}"] if foreign else [],
         "foreign_concepts": [f"foreign-concept-{cid}"] if foreign else [],
+        "linked_concepts": [f"linked-concept-{cid}"] if linked else [],
         "chunks": [f"chunk-{cid}"],
         "entities": [f"entity-{cid}-{n}" for n in range(entities)],
     }
@@ -275,6 +333,7 @@ def env(tmp_path):
     fake = tmp_path / "fake_docker.py"
     fake.write_text(FAKE_DOCKER)
     log = tmp_path / "events.log"
+    tombstoned = tmp_path / "tombstoned"
     stubs: list[Stub] = []
 
     def run(
@@ -283,10 +342,12 @@ def env(tmp_path):
         max_age: str = "7200",
         fail_path: str | None = None,
         qdrant_scheme: bool = True,
+        rewritten: frozenset[str] = frozenset(),
     ):
         log.write_text("")
+        tombstoned.write_text("")
         points = {c for v in st["copies"] for c in v["chunks"]}
-        stub = Stub(log, points, fail_path)
+        stub = Stub(log, points, fail_path, tombstoned=tombstoned, rewritten=rewritten)
         stubs.append(stub)
         qdrant_url = stub.base if qdrant_scheme else stub.base.removeprefix("http://")
         st = {"qdrant_url": qdrant_url, **st}
@@ -309,6 +370,8 @@ def env(tmp_path):
                 "OPENCG__SMOKE__CLIENT_SECRET": "client-secret",
                 "FAKE_STATE": str(state_file),
                 "FAKE_LOG": str(log),
+                "FAKE_TOMBSTONED": str(tombstoned),
+                "FAKE_MICROS": str(MICROS),
                 "SMOKE_PRUNE_MAX_AGE_SECONDS": max_age,
             },
             capture_output=True,
@@ -413,6 +476,8 @@ def test_steps_run_in_order_with_payloads_and_paths(env):
     assert result.returncode == 0, result.stderr
     steps = []
     for event in events:
+        if event[0] == "sql":
+            continue
         if event[0] in ("rm", "qdrant-helper"):
             steps.append((event[0], event[1] if event[0] == "rm" else event[1][0]))
             continue
@@ -424,9 +489,25 @@ def test_steps_run_in_order_with_payloads_and_paths(env):
         (
             "POST",
             "/collections/acme__git/points",
-            {"ids": ["chunk-old"], "with_payload": False, "with_vector": False},
+            {"ids": ["chunk-old"], "with_payload": ["text", "tenant"], "with_vector": False},
         ),
-        ("POST", "/collections/acme__git/points/delete?wait=true", {"points": ["chunk-old"]}),
+        (
+            "POST",
+            "/collections/acme__git/points/delete?wait=true",
+            {
+                "filter": {
+                    "should": [
+                        {
+                            "must": [
+                                {"has_id": ["chunk-old"]},
+                                {"key": "text", "match": {"value": "text of chunk-old"}},
+                                {"key": "tenant", "match": {"value": "default"}},
+                            ]
+                        }
+                    ]
+                }
+            },
+        ),
         ("DELETE", "/graph/edges/edge-old", {"reason": "smoke: prune earlier runs"}),
         ("DELETE", "/graph/concepts/concept-old-a", {"reason": "smoke: prune earlier runs"}),
         ("DELETE", "/graph/concepts/concept-old-b", {"reason": "smoke: prune earlier runs"}),
@@ -517,6 +598,23 @@ def test_fixture_shaped_concepts_and_edges_it_does_not_own_survive(env):
     assert deletes(stub, "graph/edges") == ["edge-gone"]
 
 
+def test_a_stub_concept_linked_to_other_evidence_survives(env):
+    # First seen in the copy, but an edge (tombstoned or not) has evidence from
+    # a user's document: the concept is that document's too.
+    result, _, stub = env(state([copy("gone", 60, linked=True)], []))
+    assert result.returncode == 0, result.stderr
+    assert sorted(deletes(stub, "graph/concepts")) == ["concept-gone-a", "concept-gone-b"]
+    assert "linked-concept-gone" not in json.dumps(stub.calls)
+
+
+def test_a_linked_concept_alone_is_no_work(env):
+    leftover = copy("gone", 60, entities=0, concepts=False, edges=False, linked=True)
+    result, _, stub = env(state([leftover], []))
+    assert result.returncode == 0, result.stderr
+    assert "pruned 0 earlier fixture copies" in result.stdout
+    assert stub.calls == []
+
+
 def test_foreign_rows_alone_are_no_work(env):
     # Only a foreign concept and edge left live: nothing the copy owns.
     leftover = copy("gone", 60, entities=0, concepts=False, edges=False, foreign=True)
@@ -593,7 +691,9 @@ def test_fixture_sh_prune_stops_at_once_on_term(tmp_path):
     (bin_dir / "docker").chmod(0o755)
     log = tmp_path / "events.log"
     log.write_text("")
-    stub = Stub(log, {"chunk-gone"}, None, slow_path="/entities/")
+    tombstoned = tmp_path / "tombstoned"
+    tombstoned.write_text("")
+    stub = Stub(log, {"chunk-gone"}, None, slow_path="/entities/", tombstoned=tombstoned)
     try:
         st = state([copy("gone", 60)], [], qdrant_url=stub.base)
         (tmp_path / "state.json").write_text(json.dumps(st))
@@ -607,6 +707,8 @@ def test_fixture_sh_prune_stops_at_once_on_term(tmp_path):
                 "QDRANT_URL": UNUSED_URL,
                 "FAKE_STATE": str(tmp_path / "state.json"),
                 "FAKE_LOG": str(log),
+                "FAKE_TOMBSTONED": str(tombstoned),
+                "FAKE_MICROS": str(MICROS),
             },
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -639,6 +741,44 @@ def test_fixture_sh_prune_stops_at_once_on_term(tmp_path):
 
 
 # --- a run that starts during the prune --------------------------------------------
+
+
+def test_a_directory_made_during_an_earlier_round_keeps_the_copy(env):
+    # 26 copies: rounds of 25 and 1. The youngest copy's run recreates its
+    # directory while round one runs; round two selects again and leaves it.
+    copies = [copy(f"c{n:02d}", 100 - n) for n in range(26)]
+    result, _, stub = env(state(copies, [], dirs_appear_after_entities=["c25"]))
+    assert result.returncode == 0, result.stderr
+    assert pruned_copies(stub) == {f"c{n:02d}" for n in range(25)}
+    assert "edge-c25" not in json.dumps(stub.calls)
+    assert "pruned 25 earlier fixture copies" in result.stdout
+
+
+def test_each_tombstone_batch_is_selected_right_before_it_is_sent(env):
+    result, events, _ = env(state([copy("old", 60)], []))
+    assert result.returncode == 0, result.stderr
+    steps = [
+        e[1] if e[0] == "sql" else e[1]["path"].rsplit("/", 1)[0]
+        for e in events
+        if e[0] == "sql" or (e[0] == "http" and e[1]["method"] == "DELETE")
+    ]
+    # Every batch comes from a query run just before it, and each step queries
+    # again until nothing is left.
+    assert steps == [
+        "chunks",
+        "edges", "/graph/edges", "edges",
+        "concepts", "/graph/concepts", "/graph/concepts", "concepts",
+        "entities", "/entities", "/entities", "entities",
+    ]  # fmt: skip
+
+
+def test_an_entity_written_after_the_check_stops_the_prune(env):
+    # A real repository with the copy's name and path was ingested between the
+    # entity query and the tombstone: the tombstone's updated_at shows it.
+    result, _, stub = env(state([copy("gone", 60, entities=3)], []), rewritten={"entity-gone-1"})
+    assert result.returncode == 1
+    assert "(entity-gone-1) was written again after the prune checked it" in result.stderr
+    assert deletes(stub, "entities") == ["entity-gone-0", "entity-gone-1"]
 
 
 def test_a_directory_made_during_the_query_keeps_the_copy(env):

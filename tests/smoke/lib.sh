@@ -310,15 +310,22 @@ fixture_remove() {
 # fixture_prune [KEEP_ID...]: tombstone, through the pipeline API, what earlier
 # fixture copies left behind, and delete their Qdrant points. It touches only
 # what a copy provably owns (_prune_owned_sql): entities ingested from one of
-# its registered commits, the chat stub's two concepts named after it and first
-# seen in those entities, and edges at those concepts with evidence from those
-# entities only. A copy is pruned when it still has work (an owned live entity,
-# concept or edge) and it is finished: its directory is gone from the ingestion
-# container, or its newest owned entity is older than
-# SMOKE_PRUNE_MAX_AGE_SECONDS. Per copy, in order: Qdrant points, edges,
-# concepts, the directory of an age-pruned copy, entities. Each step leaves the
-# copy selectable until the last is done, so a stopped prune selects it again.
-# Safe to rerun.
+# its registered commits, the chat stub's two concepts named after it, first
+# seen in those entities and linked to no evidence from elsewhere, and edges at
+# those concepts with evidence from those entities only. A copy is pruned when
+# it still has work (an owned live entity, concept or edge) and it is finished:
+# its directory is gone from the ingestion container, or its newest owned
+# entity is older than SMOKE_PRUNE_MAX_AGE_SECONDS. Copies are pruned in rounds,
+# and each round selects its copies again first. Per round, in order: Qdrant
+# points, edges, concepts, the directories of age-pruned copies, entities. Each
+# step leaves a copy selectable until the last is done, so a stopped prune
+# selects it again. Ownership is checked again where each change is made: every
+# batch of tombstones is selected right before it is sent, an entity tombstone
+# fails if the row was written after that, and a Qdrant point is deleted only
+# while its payload still holds the owned chunk's text. Safe to rerun.
+#
+# fixture_adopt [--yes]: register copies made before the registry existed (see
+# below), so the prune can remove them.
 # ---------------------------------------------------------------------------
 
 SMOKE_PRUNE_MAX_AGE_SECONDS="${SMOKE_PRUNE_MAX_AGE_SECONDS:-7200}"
@@ -385,10 +392,13 @@ _prune_dirs() {
 # configured tenant (and, given IDS, only those copies). What a copy owns:
 #   owned          its entities, live or tombstoned, under its prefix AND at
 #                  one of its registered commits;
-#   stub_concepts  the chat stub's concepts named after it AND first seen in
+#   named          the chat stub's concepts named after it AND first seen in
 #                  one of its owned entities;
 #   stub_edges     edges at one of those concepts with evidence, all of it from
-#                  its owned entities.
+#                  its owned entities;
+#   stub_concepts  the named concepts no edge links to evidence from anywhere
+#                  else (edges and evidence counted whatever their state: a
+#                  tombstoned edge or entity is still another source's).
 # IDS must already match [A-Za-z0-9_-]+.
 _prune_owned_sql() {
   local id only=""
@@ -397,7 +407,7 @@ _prune_owned_sql() {
   done
   printf '%s' "
     owned AS (
-      SELECT r.fixture_id AS id, e.entity_id, e.parent_entity_id, e.tombstoned_at, e.updated_at
+      SELECT r.fixture_id AS id, e.entity_id, e.parent_entity_id, e.tombstoned_at, e.updated_at, e.body
       FROM opencg.entity e
       JOIN $FIXTURE_REGISTRY r
         ON r.fixture_id = substring(e.source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/')
@@ -405,7 +415,7 @@ _prune_owned_sql() {
       WHERE e.tenant = '$PRUNE_TENANT' AND starts_with(e.source_uri, 'git://opencg-smoke-')
         ${only:+AND r.fixture_id IN ($only)}
     ),
-    stub_concepts AS (
+    named AS (
       SELECT DISTINCT o.id, c.concept_id, c.state
       FROM owned o
       JOIN opencg.concept c ON c.source_entity_id = o.entity_id
@@ -414,7 +424,7 @@ _prune_owned_sql() {
     ),
     stub_edges AS (
       SELECT DISTINCT k.id, e.edge_id, e.state
-      FROM stub_concepts k
+      FROM named k
       JOIN opencg.relationship_edge e ON k.concept_id IN (e.from_concept_id, e.to_concept_id)
       WHERE e.tenant = '$PRUNE_TENANT'
         AND EXISTS (SELECT 1 FROM opencg.relationship_evidence v WHERE v.edge_id = e.edge_id)
@@ -422,21 +432,31 @@ _prune_owned_sql() {
           SELECT 1 FROM opencg.relationship_evidence v
           WHERE v.edge_id = e.edge_id
             AND NOT EXISTS (SELECT 1 FROM owned o WHERE o.id = k.id AND o.entity_id = v.entity_id))
+    ),
+    stub_concepts AS (
+      SELECT k.id, k.concept_id, k.state
+      FROM named k
+      WHERE NOT EXISTS (
+        SELECT 1 FROM opencg.relationship_edge e
+        JOIN opencg.relationship_evidence v ON v.edge_id = e.edge_id
+        WHERE e.tenant = '$PRUNE_TENANT' AND k.concept_id IN (e.from_concept_id, e.to_concept_id)
+          AND NOT EXISTS (SELECT 1 FROM owned o WHERE o.id = k.id AND o.entity_id = v.entity_id))
     )"
 }
 
-# _prune_qdrant: delete the points among the chunk IDs on stdin, with prune.py
-# run inside the pipeline container, so it reaches the Qdrant the pipeline
-# itself uses (its URL, its network). Prints the number deleted.
+# _prune_qdrant: delete the points of the chunks on stdin (JSON lines of id and
+# text), with prune.py run inside the pipeline container, so it reaches the
+# Qdrant the pipeline itself uses (its URL, its network). Prints the number deleted.
 _prune_qdrant() {
   "${COMPOSE[@]}" exec -T pipeline python3 -c "$(cat "$PRUNE_PY")" qdrant \
-    --tag "$PRUNE_HELPER_TAG" --base "$PRUNE_QDRANT_URL" --collection "$PRUNE_COLLECTION"
+    --tag "$PRUNE_HELPER_TAG" --base "$PRUNE_QDRANT_URL" --collection "$PRUNE_COLLECTION" \
+    --tenant "$PRUNE_TENANT"
 }
 
-# kill_prune_helpers: stop any prune.py still running in the pipeline
-# container. `docker compose exec` passes no signal on, so stopping a prune on
-# the host leaves its in-container helper running. Best effort, and given at
-# most 5 s, so stopping a prune never hangs on an unreachable stack.
+# kill_prune_helpers: stop this run's prune.py if it is still running in the
+# pipeline container. `docker compose exec` passes no signal on, so stopping a
+# prune on the host leaves its in-container helper running. Best effort, and
+# given at most 5 s, so stopping a prune never hangs on an unreachable stack.
 kill_prune_helpers() {
   local pid tries=0
   "${COMPOSE[@]}" exec -T pipeline sh -c '
@@ -460,113 +480,52 @@ kill_prune_helpers() {
   wait "$pid" 2>/dev/null || true
 }
 
-# _prune_tombstone KIND: tombstone the IDs on stdin (one per line) through the
-# pipeline API, PRUNE_CALLS_PER_BATCH per prune.py run, each run with a fresh
-# token in oidc mode. Prints the number tombstoned.
+# _prune_tombstone KIND SQL [--expect-updated-at]: tombstone through the
+# pipeline API what SQL selects (one ID per line, at most PRUNE_CALLS_PER_BATCH
+# rows; with --expect-updated-at, `<id>|<updated_at µs>`), and run SQL again
+# until it selects nothing. So each batch is checked against the ownership
+# rules right before it is sent, and each prune.py run gets a fresh token in
+# oidc mode. Prints the number tombstoned.
 _prune_tombstone() {
-  local kind="$1" total=0 n=0 batch="" id count
-  while IFS= read -r id || [ -n "$id" ]; do
-    [ -n "$id" ] || continue
-    batch="${batch}${id}"$'\n'
-    n=$((n + 1))
-    if [ "$n" -ge "$PRUNE_CALLS_PER_BATCH" ]; then
-      count="$(_prune_tombstone_batch "$kind" "$batch")" || return 1
-      total=$((total + count))
-      batch="" n=0
+  local kind="$1" sql="$2" expect="${3:-}" total=0 rows previous="" count
+  while :; do
+    rows="$(psql_value "$sql")" || return 1
+    [ -n "$rows" ] || break
+    if [ "$rows" = "$previous" ]; then
+      echo "prune: $kind selected again right after they were tombstoned" >&2
+      return 1
     fi
-  done
-  if [ -n "$batch" ]; then
-    count="$(_prune_tombstone_batch "$kind" "$batch")" || return 1
+    count="$(_prune_tombstone_batch "$kind" "$rows" ${expect:+"$expect"})" || return 1
     total=$((total + count))
-  fi
+    previous="$rows"
+  done
   printf '%s' "$total"
 }
 
 _prune_tombstone_batch() {
   local kind="$1" batch="$2" file
+  shift 2
   local header=()
   if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
     file="$(auth_header_file opencg-smoke)" || return 1
     header=(--header-file "$file")
   fi
-  printf '%s' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
-    ${header[@]+"${header[@]}"}
+  printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
+    ${header[@]+"${header[@]}"} "$@"
 }
 
-# _prune_round IDS... (AGED IDS are in PRUNE_AGED): prune one round of copies.
-_prune_round() {
-  local owned ids count
-  owned="$(_prune_owned_sql "$@")"
-
-  # Points first: until the copy's graph objects and entities are tombstoned it
-  # stays selectable, so a failed delete is retried by the next prune. Chunk
-  # points only, live or tombstoned (parent rows never reach Qdrant).
-  ids="$(psql_value "-- prune: chunks
-    WITH $owned
-    SELECT entity_id FROM owned WHERE parent_entity_id IS NOT NULL
-  ")" || return 1
-  if [ -n "$ids" ]; then
-    count="$(_prune_qdrant <<<"$ids")" || return 1
-    PRUNED_POINTS=$((PRUNED_POINTS + count))
-  fi
-
-  ids="$(psql_value "-- prune: edges
-    WITH $owned
-    SELECT DISTINCT edge_id FROM stub_edges WHERE state <> 'tombstoned'
-  ")" || return 1
-  count="$(_prune_tombstone graph/edges <<<"$ids")" || return 1
-  PRUNED_EDGES=$((PRUNED_EDGES + count))
-
-  ids="$(psql_value "-- prune: concepts
-    WITH $owned
-    SELECT concept_id FROM stub_concepts WHERE state <> 'tombstoned'
-  ")" || return 1
-  count="$(_prune_tombstone graph/concepts <<<"$ids")" || return 1
-  PRUNED_CONCEPTS=$((PRUNED_CONCEPTS + count))
-
-  # An age-pruned copy's directory goes before its entities: if the prune stops
-  # in between, the missing directory still selects the copy next time. A failed
-  # removal stops the prune before the entities, so the copy stays selectable.
-  local id
-  for id in "$@"; do
-    case " $PRUNE_AGED " in
-      *" $id "*)
-        "${COMPOSE[@]}" exec -T ingestion rm -rf "$(fixture_dir "$id")" </dev/null \
-          || { echo "prune: could not remove $(fixture_dir "$id") in the ingestion container" >&2; return 1; }
-        ;;
-    esac
-  done
-
-  ids="$(psql_value "-- prune: entities
-    WITH $owned
-    SELECT entity_id FROM owned WHERE tombstoned_at IS NULL
-  ")" || return 1
-  count="$(_prune_tombstone entities <<<"$ids")" || return 1
-  PRUNED_ENTITIES=$((PRUNED_ENTITIES + count))
-}
-
-fixture_prune() {
-  local keep=" $* " dirs rows registry id age selected=() round=()
-  local id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
-  for id in "$@"; do
-    [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
-  done
-  [[ "$SMOKE_PRUNE_MAX_AGE_SECONDS" =~ $num_re ]] || {
-    echo "prune: SMOKE_PRUNE_MAX_AGE_SECONDS must be a whole number of seconds (got '$SMOKE_PRUNE_MAX_AGE_SECONDS')" >&2
-    return 2
-  }
-  _prune_settings || return 1
-
-  registry="$(psql_value "-- prune: registry
-    SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
-  ")" || { echo "prune: could not look up $FIXTURE_REGISTRY" >&2; return 1; }
-  if [ "$registry" != t ]; then
-    echo "pruned 0 earlier fixture copies: no fixture has been registered on this stack yet"
-    return 0
-  fi
-
+# _prune_select [IDS...]: which copies (all, or only IDS) to prune now, oldest
+# first, into PRUNE_SELECTED; the age-pruned ones, whose directories go too,
+# into PRUNE_AGED. Leaves out the IDs in PRUNE_KEEP.
+PRUNE_KEEP=" "
+PRUNE_SELECTED=()
+PRUNE_AGED=""
+_prune_select() {
+  local rows dirs id age id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
+  PRUNE_SELECTED=()
+  PRUNE_AGED=""
   rows="$(psql_value "-- prune: select
-    WITH $(_prune_owned_sql),
+    WITH $(_prune_owned_sql "$@"),
     copies AS (
       SELECT id,
              bool_or(tombstoned_at IS NULL) AS live,
@@ -590,25 +549,112 @@ fixture_prune() {
     || { echo "prune: could not list fixture directories in the ingestion container" >&2; return 1; }
   dirs=" ${dirs//$'\n'/ } "
 
-  PRUNE_AGED=""
   while IFS='|' read -r id age; do
     [ -n "$id$age" ] || continue
     if ! [[ "$id" =~ $id_re && "$age" =~ $num_re ]]; then
       echo "prune: unexpected row from the copy query: '$id|$age'" >&2
       return 1
     fi
-    case "$keep" in *" $id "*) continue ;; esac
+    case "$PRUNE_KEEP" in *" $id "*) continue ;; esac
     case "$dirs" in
       *" $id "*)
         [ "$age" -ge "$SMOKE_PRUNE_MAX_AGE_SECONDS" ] || continue
         PRUNE_AGED="$PRUNE_AGED $id"
         ;;
     esac
-    selected+=("$id")
+    PRUNE_SELECTED+=("$id")
   done <<<"$rows"
+}
 
+# _prune_round IDS...: select IDS again (a run may have started since the
+# copies were first selected), then prune what is still selected.
+_prune_round() {
+  local owned ids count id
+  _prune_select "$@" || return 1
+  [ "${#PRUNE_SELECTED[@]}" -gt 0 ] || return 0
+  set -- "${PRUNE_SELECTED[@]}"
+  PRUNED_COPIES=$((PRUNED_COPIES + $#))
+  PRUNED_AGED=$((PRUNED_AGED + $(wc -w <<<"$PRUNE_AGED")))
+  owned="$(_prune_owned_sql "$@")"
+
+  # Points first: until the copy's graph objects and entities are tombstoned it
+  # stays selectable, so a failed delete is retried by the next prune. Chunk
+  # points only, live or tombstoned (parent rows never reach Qdrant), each with
+  # its text, which the delete matches against the point's payload.
+  ids="$(psql_value "-- prune: chunks
+    WITH $owned
+    SELECT json_build_object('id', entity_id::text, 'text', body)
+    FROM owned WHERE parent_entity_id IS NOT NULL
+  ")" || return 1
+  if [ -n "$ids" ]; then
+    count="$(_prune_qdrant <<<"$ids")" || return 1
+    PRUNED_POINTS=$((PRUNED_POINTS + count))
+  fi
+
+  count="$(_prune_tombstone graph/edges "-- prune: edges
+    WITH $owned
+    SELECT DISTINCT edge_id FROM stub_edges WHERE state <> 'tombstoned'
+    ORDER BY edge_id LIMIT $PRUNE_CALLS_PER_BATCH
+  ")" || return 1
+  PRUNED_EDGES=$((PRUNED_EDGES + count))
+
+  count="$(_prune_tombstone graph/concepts "-- prune: concepts
+    WITH $owned
+    SELECT DISTINCT concept_id FROM stub_concepts WHERE state <> 'tombstoned'
+    ORDER BY concept_id LIMIT $PRUNE_CALLS_PER_BATCH
+  ")" || return 1
+  PRUNED_CONCEPTS=$((PRUNED_CONCEPTS + count))
+
+  # An age-pruned copy's directory goes before its entities: if the prune stops
+  # in between, the missing directory still selects the copy next time. A failed
+  # removal stops the prune before the entities, so the copy stays selectable.
+  for id in "$@"; do
+    case " $PRUNE_AGED " in
+      *" $id "*)
+        "${COMPOSE[@]}" exec -T ingestion rm -rf "$(fixture_dir "$id")" </dev/null \
+          || { echo "prune: could not remove $(fixture_dir "$id") in the ingestion container" >&2; return 1; }
+        ;;
+    esac
+  done
+
+  # Each with the updated_at it has now: the tombstone returns the row's
+  # updated_at from the same UPDATE, so prune.py stops on a row written since.
+  count="$(_prune_tombstone entities "-- prune: entities
+    WITH $owned
+    SELECT entity_id, (extract(epoch FROM updated_at) * 1000000)::bigint
+    FROM owned WHERE tombstoned_at IS NULL
+    ORDER BY entity_id LIMIT $PRUNE_CALLS_PER_BATCH
+  " --expect-updated-at)" || return 1
+  PRUNED_ENTITIES=$((PRUNED_ENTITIES + count))
+}
+
+fixture_prune() {
+  local id registry candidates=() round=()
+  local id_re='^[A-Za-z0-9_-]+$' num_re='^[0-9]+$'
+  for id in "$@"; do
+    [[ "$id" =~ $id_re ]] || { echo "prune: bad fixture ID '$id'" >&2; return 2; }
+  done
+  [[ "$SMOKE_PRUNE_MAX_AGE_SECONDS" =~ $num_re ]] || {
+    echo "prune: SMOKE_PRUNE_MAX_AGE_SECONDS must be a whole number of seconds (got '$SMOKE_PRUNE_MAX_AGE_SECONDS')" >&2
+    return 2
+  }
+  PRUNE_KEEP=" $* "
+  _prune_settings || return 1
+
+  registry="$(psql_value "-- prune: registry
+    SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
+  ")" || { echo "prune: could not look up $FIXTURE_REGISTRY" >&2; return 1; }
+  if [ "$registry" != t ]; then
+    echo "pruned 0 earlier fixture copies: no fixture has been registered on this stack yet"
+    return 0
+  fi
+
+  _prune_select || return 1
+  candidates=(${PRUNE_SELECTED[@]+"${PRUNE_SELECTED[@]}"})
+
+  PRUNED_COPIES=0 PRUNED_AGED=0
   PRUNED_EDGES=0 PRUNED_CONCEPTS=0 PRUNED_POINTS=0 PRUNED_ENTITIES=0
-  for id in ${selected[@]+"${selected[@]}"}; do
+  for id in ${candidates[@]+"${candidates[@]}"}; do
     round+=("$id")
     if [ "${#round[@]}" -ge "$PRUNE_COPIES_PER_ROUND" ]; then
       _prune_round "${round[@]}" || return 1
@@ -619,7 +665,7 @@ fixture_prune() {
     _prune_round "${round[@]}" || return 1
   fi
   printf 'pruned %s earlier fixture copies (%s past the %ss age limit): %s entities, %s concepts, %s edges, %s Qdrant points\n' \
-    "${#selected[@]}" "$(wc -w <<<"$PRUNE_AGED" | tr -d ' ')" "$SMOKE_PRUNE_MAX_AGE_SECONDS" \
+    "$PRUNED_COPIES" "$PRUNED_AGED" "$SMOKE_PRUNE_MAX_AGE_SECONDS" \
     "$PRUNED_ENTITIES" "$PRUNED_CONCEPTS" "$PRUNED_EDGES" "$PRUNED_POINTS"
 }
 

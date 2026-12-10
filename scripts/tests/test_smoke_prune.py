@@ -144,6 +144,93 @@ def test_tombstone_graph_sends_reason(make_stub):
     assert "authorization" not in stub.requests[0][3]
 
 
+MICROS = 1_765_389_600_123_456  # 2025-12-10T18:00:00.123456Z
+
+
+@pytest.mark.parametrize(
+    ("text", "micros"),
+    [
+        ("2025-12-10T18:00:00.123456Z", MICROS),
+        ("2025-12-10T18:00:00.123456+00:00", MICROS),
+        ("2025-12-10 13:00:00.123456-05", MICROS),
+        ("2025-12-10T18:00:00.12Z", MICROS - 3456),
+        ("2025-12-10T18:00:00Z", MICROS - 123456),
+        ("2025-12-10T23:30:00.123456+05:30", MICROS),
+    ],
+)
+def test_timestamp_micros(text, micros):
+    assert prune.timestamp_micros(text) == micros
+
+
+@pytest.mark.parametrize("text", ["2025-12-10T18:00:00", "yesterday", ""])
+def test_timestamp_micros_needs_a_zone(text):
+    with pytest.raises(ValueError):
+        prune.timestamp_micros(text)
+
+
+def entity_reply(updated_at: dict[str, str]):
+    """The entity delete route: the row as the UPDATE returned it."""
+
+    def respond(method, path, body):
+        entity_id = path.rsplit("/", 1)[1]
+        return 200, {
+            "entity_id": entity_id,
+            "source_uri": f"git://opencg-smoke-x/{entity_id}.md",
+            "updated_at": updated_at.get(entity_id, "2025-12-10T18:00:00.123456Z"),
+        }
+
+    return respond
+
+
+def test_expected_updated_at_matches(make_stub):
+    stub = make_stub(entity_reply({}))
+    result = run_prune(
+        "tombstone", "--base", stub.base, "--kind", "entities", "--expect-updated-at",
+        ids=[f"a|{MICROS}", f"b|{MICROS}"],
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "2"
+    assert [p for _, p, _, _ in stub.requests] == ["/entities/a", "/entities/b"]
+
+
+def test_a_row_written_after_the_check_stops_the_prune(make_stub):
+    # An ingest rewrote `b` (same ID: same tenant and source URI) between the
+    # prune's check and its tombstone; the tombstone's own result shows it.
+    stub = make_stub(entity_reply({"b": "2025-12-10T18:05:00.000001Z"}))
+    result = run_prune(
+        "tombstone", "--base", stub.base, "--kind", "entities", "--expect-updated-at",
+        ids=[f"a|{MICROS}", f"b|{MICROS}", f"c|{MICROS}"],
+    )  # fmt: skip
+    assert result.returncode == 1
+    assert "git://opencg-smoke-x/b.md (b) was written again after the prune checked it" in (
+        result.stderr
+    )
+    assert "ingest that repository again" in result.stderr
+    assert [p for _, p, _, _ in stub.requests] == ["/entities/a", "/entities/b"]
+
+
+@pytest.mark.parametrize("line", ["a", "a|", "a|soon", "|123"])
+def test_expected_updated_at_refuses_malformed_lines(make_stub, line):
+    stub = make_stub(entity_reply({}))
+    result = run_prune(
+        "tombstone", "--base", stub.base, "--kind", "entities", "--expect-updated-at", ids=[line]
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert stub.requests == []
+
+
+def test_expected_updated_at_needs_it_in_the_reply(make_stub):
+    stub = make_stub(ok)
+    result = run_prune(
+        "tombstone", "--base", stub.base, "--kind", "entities", "--expect-updated-at",
+        ids=[f"a|{MICROS}"],
+    )  # fmt: skip
+    assert result.returncode == 1
+    assert "unexpected response" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_non_2xx_fails(make_stub):
     stub = make_stub(
         lambda m, p, b: (404, {"detail": "entity not found"}) if p.endswith("/b") else (200, {})
@@ -261,26 +348,61 @@ def test_sigterm_exits_143_and_sends_nothing_more(make_stub):
 # --- qdrant ------------------------------------------------------------------
 
 
-def qdrant_stub(existing: set[str], *, collection_status: int = 200):
+def text(point_id: str) -> str:
+    return f'chunk text of {point_id}\nsmk token "quoted" | piped'
+
+
+def chunks(ids: list[str]) -> list[str]:
+    """prune.py qdrant's input: one JSON chunk per line, with its catalogue text."""
+    return [json.dumps({"id": i, "text": text(i)}) for i in ids]
+
+
+def matches(point_id: str, payload: dict, condition: dict) -> bool:
+    """Evaluate the subset of Qdrant's filter language prune.py uses."""
+    if "must" in condition:
+        return all(matches(point_id, payload, c) for c in condition["must"])
+    if "should" in condition:
+        return any(matches(point_id, payload, c) for c in condition["should"])
+    if "has_id" in condition:
+        return point_id in condition["has_id"]
+    return payload.get(condition["key"]) == condition["match"]["value"]
+
+
+def qdrant_stub(existing, *, collection_status: int = 200, tenant: str = "default"):
+    """Qdrant with `existing` points: a set of IDs (payload text(id) in `tenant`)
+    or a dict of ID -> payload."""
+    if isinstance(existing, dict):
+        points = existing
+    else:
+        points = {i: {"text": text(i), "tenant": tenant} for i in existing}
+
     def respond(method, path, body):
         if method == "GET":
             return collection_status, {"result": {}}
         if path.endswith("/points"):
-            return 200, {"result": [{"id": i} for i in body["ids"] if i in existing]}
+            return 200, {
+                "result": [{"id": i, "payload": points[i]} for i in body["ids"] if i in points]
+            }
         if "/points/delete" in path:
-            for i in body["points"]:
-                existing.discard(i)
+            for i in [i for i in points if matches(i, points[i], body["filter"])]:
+                del points[i]
             return 200, {"result": {"status": "completed"}}
         return 500, {}
 
+    respond.points = points
     return respond
+
+
+def run_qdrant(base: str, ids: list[str], *extra: str, collection: str = "c"):
+    return run_prune(
+        "qdrant", "--base", base, "--collection", collection, "--tenant", "default", *extra,
+        ids=chunks(ids),
+    )  # fmt: skip
 
 
 def test_qdrant_missing_collection_is_zero(make_stub):
     stub = make_stub(qdrant_stub(set(), collection_status=404))
-    result = run_prune(
-        "qdrant", "--base", stub.base, "--collection", "default__git", ids=["a", "b"]
-    )
+    result = run_qdrant(stub.base, ["a", "b"], collection="default__git")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "0"
     assert [m for m, *_ in stub.requests] == ["GET"]
@@ -290,27 +412,86 @@ def test_qdrant_deletes_only_existing_points_in_batches(make_stub):
     ids = [f"id-{n:04d}" for n in range(1200)]
     existing = {i for n, i in enumerate(ids) if n % 3 == 0 and n < 1000}
     expected = len(existing)
-    stub = make_stub(qdrant_stub(existing))
-    result = run_prune("qdrant", "--base", stub.base, "--collection", "default__git", ids=ids)
+    respond = qdrant_stub(existing)
+    stub = make_stub(respond)
+    result = run_qdrant(stub.base, ids, collection="default__git")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == str(expected)
+    assert respond.points == {}
     lookups = [b for m, p, b, _ in stub.requests if p == "/collections/default__git/points"]
     assert [len(b["ids"]) for b in lookups] == [500, 500, 200]
-    assert all(b["with_payload"] is False and b["with_vector"] is False for b in lookups)
+    assert all(b["with_payload"] == ["text", "tenant"] for b in lookups)
+    assert all(b["with_vector"] is False for b in lookups)
     deletes = [(p, b) for m, p, b, _ in stub.requests if "/points/delete" in p]
     # The last lookup batch (ids 1000-1199) has no existing point, so no delete.
     assert len(deletes) == 2
     assert all(p.endswith("?wait=true") for p, _ in deletes)
-    assert all(len(b["points"]) <= 500 for _, b in deletes)
-    assert sum(len(b["points"]) for _, b in deletes) == expected
+    # Each point is deleted by a filter on its ID, its text and the tenant.
+    conditions = [c for _, b in deletes for c in b["filter"]["should"]]
+    assert len(conditions) == expected
+    assert all(
+        c["must"][1:]
+        == [
+            {"key": "text", "match": {"value": text(c["must"][0]["has_id"][0])}},
+            {"key": "tenant", "match": {"value": "default"}},
+        ]
+        for c in conditions
+    )
 
 
 def test_qdrant_second_run_deletes_nothing(make_stub):
-    existing = {"a", "b"}
-    stub = make_stub(qdrant_stub(existing))
-    first = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a", "b", "x"])
-    second = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a", "b", "x"])
+    stub = make_stub(qdrant_stub({"a", "b"}))
+    first = run_qdrant(stub.base, ["a", "b", "x"])
+    second = run_qdrant(stub.base, ["a", "b", "x"])
     assert (first.stdout.strip(), second.stdout.strip()) == ("2", "0")
+
+
+def test_qdrant_leaves_points_an_ingest_rewrote(make_stub):
+    # `rewritten` was ingested again (by a real repository with the same name
+    # and path) after the prune read the chunk's text; `elsewhere` is another
+    # tenant's point with the same ID.
+    points = {
+        "owned": {"text": text("owned"), "tenant": "default"},
+        "rewritten": {"text": "a real repository's text", "tenant": "default"},
+        "elsewhere": {"text": text("elsewhere"), "tenant": "other"},
+    }
+    respond = qdrant_stub(points)
+    stub = make_stub(respond)
+    result = run_qdrant(stub.base, ["owned", "rewritten", "elsewhere"])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "1"
+    assert set(respond.points) == {"rewritten", "elsewhere"}
+    assert "left 2 points whose text or tenant no longer match" in result.stderr
+
+
+def test_qdrant_filter_holds_even_if_the_point_changes_after_the_lookup(make_stub):
+    # The point is rewritten between the lookup and the delete: the delete's
+    # own filter, not the lookup, decides.
+    points = {"a": {"text": text("a"), "tenant": "default"}}
+    inner = qdrant_stub(points)
+
+    def respond(method, path, body):
+        if path.endswith("/points"):
+            reply = inner(method, path, body)
+            points["a"] = {"text": "rewritten", "tenant": "default"}
+            return reply
+        return inner(method, path, body)
+
+    stub = make_stub(respond)
+    result = run_qdrant(stub.base, ["a"])
+    assert result.returncode == 0, result.stderr
+    assert points == {"a": {"text": "rewritten", "tenant": "default"}}
+
+
+@pytest.mark.parametrize("line", ["a", '{"id": "a"}', '{"id": 1, "text": "t"}', "[1]"])
+def test_qdrant_refuses_malformed_chunks(make_stub, line):
+    stub = make_stub(qdrant_stub({"a"}))
+    result = run_prune(
+        "qdrant", "--base", stub.base, "--collection", "c", "--tenant", "default", ids=[line]
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert stub.requests == []
 
 
 @pytest.mark.parametrize(
@@ -340,14 +521,14 @@ def test_qdrant_base_refuses_other_urls_without_repeating_them(url):
 def test_qdrant_accepts_host_port_without_a_scheme(make_stub):
     stub = make_stub(qdrant_stub({"a"}))
     schemeless = stub.base.removeprefix("http://")
-    result = run_prune("qdrant", "--base", schemeless, "--collection", "c", ids=["a", "b"])
+    result = run_qdrant(schemeless, ["a", "b"])
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "1"
 
 
 def test_qdrant_error_fails(make_stub):
     stub = make_stub(lambda m, p, b: (200, {}) if m == "GET" else (500, {"status": "error"}))
-    result = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a"])
+    result = run_qdrant(stub.base, ["a"])
     assert result.returncode == 1
     assert "HTTP 500" in result.stderr
 
@@ -454,7 +635,7 @@ def test_unexpected_qdrant_lookup_fails_cleanly(make_stub, lookup_payload):
         return 200, lookup_payload if lookup_payload is not None else b"not json {"
 
     stub = make_stub(respond)
-    result = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a"])
+    result = run_qdrant(stub.base, ["a"])
     assert result.returncode == 1
     assert "Traceback" not in result.stderr
     assert "points lookup" in result.stderr
@@ -464,12 +645,12 @@ def test_unexpected_qdrant_lookup_fails_cleanly(make_stub, lookup_payload):
 @pytest.mark.parametrize(
     "args",
     [
-        ["qdrant", "--base", "http://x", "--collection", "c", "--batch", "0"],
-        ["qdrant", "--base", "http://x", "--collection", "c", "--batch", "-5"],
-        ["qdrant", "--base", "http://x", "--collection", "c", "--timeout", "0"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--tenant", "t", "--batch", "0"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--tenant", "t", "--batch", "-5"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--tenant", "t", "--timeout", "0"],
         ["tombstone", "--base", "http://x", "--kind", "entities", "--timeout", "-1"],
         ["tombstone", "--base", "http://x", "--kind", "entities", "--timeout", "inf"],
-        ["qdrant", "--base", "http://x", "--collection", "c", "--timeout", "nan"],
+        ["qdrant", "--base", "http://x", "--collection", "c", "--tenant", "t", "--timeout", "nan"],
     ],
 )
 def test_non_positive_batch_or_timeout_is_refused(args):
