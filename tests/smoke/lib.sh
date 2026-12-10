@@ -205,14 +205,7 @@ SMOKE_FIXTURE_STAMPED="README.md context_tools.py"
 # real repository that happens to be named opencg-smoke-<something> is never
 # pruned (isolate-smoke-fixtures, design D7).
 FIXTURE_REGISTRY=opencg_smoke.fixture_copy
-
-# fixture_register ID REVISION: record a fixture commit.
-fixture_register() {
-  local id="$1" revision="${2//$'\r'/}"
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad fixture ID '$id'" >&2; return 2; }
-  [[ "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
-    || { echo "fixture $id: '$revision' is not a Git commit ID" >&2; return 1; }
-  psql_value "
+FIXTURE_REGISTRY_DDL="
     SET client_min_messages = warning;
     CREATE SCHEMA IF NOT EXISTS opencg_smoke;
     CREATE TABLE IF NOT EXISTS $FIXTURE_REGISTRY (
@@ -220,7 +213,15 @@ fixture_register() {
       revision    TEXT NOT NULL,
       recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (fixture_id, revision)
-    );
+    );"
+
+# fixture_register ID REVISION: record a fixture commit.
+fixture_register() {
+  local id="$1" revision="${2//$'\r'/}"
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad fixture ID '$id'" >&2; return 2; }
+  [[ "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+    || { echo "fixture $id: '$revision' is not a Git commit ID" >&2; return 1; }
+  psql_value "$FIXTURE_REGISTRY_DDL
     INSERT INTO $FIXTURE_REGISTRY (fixture_id, revision) VALUES ('$id', '$revision')
     ON CONFLICT DO NOTHING;
   " >/dev/null || { echo "fixture $id: could not record commit $revision in $FIXTURE_REGISTRY" >&2; return 1; }
@@ -667,6 +668,119 @@ fixture_prune() {
   printf 'pruned %s earlier fixture copies (%s past the %ss age limit): %s entities, %s concepts, %s edges, %s Qdrant points\n' \
     "$PRUNED_COPIES" "$PRUNED_AGED" "$SMOKE_PRUNE_MAX_AGE_SECONDS" \
     "$PRUNED_ENTITIES" "$PRUNED_CONCEPTS" "$PRUNED_EDGES" "$PRUNED_POINTS"
+}
+
+# ---------------------------------------------------------------------------
+# Copies made before the registry. Fixture commits are registered only since
+# the registry exists, so the prune never touches copies older stacks left.
+# fixture_adopt [--yes] offers, once, the commits whose entities look exactly
+# like a fixture copy, in the configured tenant:
+#   - every entity at the commit is README.md or context_tools.py (or one of
+#     their chunks) under git://opencg-smoke-<id>/;
+#   - its README at that commit is stamped `Smoke run: <id>` on a line of its
+#     own (optionally followed by ` (token smk…)`) and has the fixture's
+#     `The amber-context protocol` paragraph.
+# It lists them and registers them only after a `y` at the terminal, or with
+# --yes; the insert checks the same rules again. The prune's own ownership
+# rules still apply after that.
+# ---------------------------------------------------------------------------
+
+_adoptable_sql() {
+  printf '%s' "
+    copies AS (
+      SELECT substring(e.source_uri FROM '^git://opencg-smoke-([A-Za-z0-9_-]+)/') AS id,
+             e.source_revision AS revision, e.source_uri, e.parent_entity_id, e.body, e.updated_at
+      FROM opencg.entity e
+      WHERE e.tenant = '$PRUNE_TENANT' AND starts_with(e.source_uri, 'git://opencg-smoke-')
+    ),
+    adoptable AS (
+      SELECT c.id, c.revision, count(*) AS entities,
+             GREATEST(0, extract(epoch FROM now() - max(c.updated_at)))::bigint AS age
+      FROM copies c
+      WHERE c.id IS NOT NULL AND c.revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?\$'
+      GROUP BY c.id, c.revision
+      HAVING bool_and(split_part(c.source_uri, '#', 1) IN (
+               'git://opencg-smoke-' || c.id || '/README.md',
+               'git://opencg-smoke-' || c.id || '/context_tools.py'))
+        AND bool_or(c.parent_entity_id IS NULL
+               AND c.source_uri = 'git://opencg-smoke-' || c.id || '/README.md'
+               AND c.body ~ ('(^|\n)Smoke run: ' || c.id || '( \(token smk[a-z0-9]+\))?(\n|\$)')
+               AND strpos(c.body, 'The amber-context protocol') > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM $FIXTURE_REGISTRY r WHERE r.fixture_id = c.id AND r.revision = c.revision)
+    )"
+}
+
+# _human_age SECONDS: 3d, 5h, 12m or 40s.
+_human_age() {
+  if [ "$1" -ge 86400 ]; then printf '%sd' $(($1 / 86400))
+  elif [ "$1" -ge 3600 ]; then printf '%sh' $(($1 / 3600))
+  elif [ "$1" -ge 60 ]; then printf '%sm' $(($1 / 60))
+  else printf '%ss' "$1"
+  fi
+}
+
+fixture_adopt() {
+  local yes=0 rows id revision entities age pairs="" n=0 answer count
+  local id_re='^[A-Za-z0-9_-]+$' rev_re='^[0-9a-f]{40}([0-9a-f]{24})?$' num_re='^[0-9]+$'
+  case "$*" in
+    "") ;;
+    --yes) yes=1 ;;
+    *) echo "adopt: the only option is --yes (got '$*')" >&2; return 2 ;;
+  esac
+  _prune_settings || return 1
+  psql_value "-- prune: ddl
+    $FIXTURE_REGISTRY_DDL" >/dev/null \
+    || { echo "adopt: could not create $FIXTURE_REGISTRY" >&2; return 1; }
+  rows="$(psql_value "-- prune: adoptable
+    WITH $(_adoptable_sql)
+    SELECT id, revision, entities, age FROM adoptable ORDER BY age DESC, id, revision
+  ")" || { echo "adopt: could not look for fixture copies" >&2; return 1; }
+
+  while IFS='|' read -r id revision entities age; do
+    [ -n "$id$revision" ] || continue
+    if ! [[ "$id" =~ $id_re && "$revision" =~ $rev_re && "$entities" =~ $num_re && "$age" =~ $num_re ]]; then
+      echo "adopt: unexpected row from the copy query: '$id|$revision|$entities|$age'" >&2
+      return 1
+    fi
+    [ "$n" -gt 0 ] || echo "Fixture copies in tenant $PRUNE_TENANT made before the registry:"
+    printf '  %s  commit %s  %s entities, last changed %s ago\n' \
+      "$id" "${revision:0:12}" "$entities" "$(_human_age "$age")"
+    pairs="${pairs:+$pairs, }('$id', '$revision')"
+    n=$((n + 1))
+  done <<<"$rows"
+  if [ "$n" -eq 0 ]; then
+    echo "adopted 0 fixture copies: none was made before the registry"
+    return 0
+  fi
+
+  if [ "$yes" != 1 ]; then
+    if [ ! -t 0 ]; then
+      echo "adopt: nothing registered; answer at a terminal, or run again with --yes" >&2
+      return 1
+    fi
+    printf 'Register these %s copies, so that the prune can remove them? [y/N] ' "$n"
+    read -r answer || answer=""
+    case "$answer" in
+      y | Y | yes | Yes | YES) ;;
+      *)
+        echo "adopted 0 fixture copies: not confirmed"
+        return 0
+        ;;
+    esac
+  fi
+
+  count="$(psql_value "-- prune: adopt
+    WITH $(_adoptable_sql),
+    added AS (
+      INSERT INTO $FIXTURE_REGISTRY (fixture_id, revision)
+      SELECT id, revision FROM adoptable WHERE (id, revision) IN ($pairs)
+      ON CONFLICT DO NOTHING
+      RETURNING 1
+    )
+    SELECT count(*) FROM added
+  ")" || { echo "adopt: could not register the copies" >&2; return 1; }
+  echo "adopted $count fixture copies; run tests/smoke/fixture.sh prune to prune them"
 }
 
 # ---------------------------------------------------------------------------

@@ -11,13 +11,15 @@
 #   tests/smoke/fixture.sh remove RUN_ID
 #   tests/smoke/fixture.sh paths  RUN_ID            # prints dir=… and prefix=…
 #   tests/smoke/fixture.sh prune  [KEEP_ID…]        # prune earlier copies (no deadline)
+#   tests/smoke/fixture.sh adopt  [--yes]           # once: let the prune remove copies made
+#                                                   # before fixture commits were recorded (asks first)
 set -euo pipefail
 
 # shellcheck source=tests/smoke/lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 usage() {
-  sed -n '2,13p' "$0" >&2
+  sed -n '2,15p' "$0" >&2
   exit 2
 }
 
@@ -81,6 +83,10 @@ case "$command" in
     wait "$prune_pid" || status=$?
     prune_pid=""
     exit "$status"
+    ;;
+  adopt)
+    fixture_adopt "$@"
+    exit 0
     ;;
   sql)
     [ $# -eq 1 ] || usage

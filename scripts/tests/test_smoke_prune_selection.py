@@ -17,6 +17,7 @@ same SQL against a real Postgres.
 from __future__ import annotations
 
 import json
+import os
 import re
 import signal
 import subprocess
@@ -82,7 +83,10 @@ elif service == "postgres":
     if kind == "registry":
         print("f" if state.get("no_registry") else "t")
         sys.exit(0)
-    if kind in ("chunks", "edges", "concepts", "entities"):
+    if kind == "ddl":
+        log(["sql", kind])
+        sys.exit(0)
+    if kind in ("chunks", "edges", "concepts", "entities", "adoptable"):
         log(["sql", kind])
     tenants = set(re.findall(r"tenant = '([^']*)'", sql))
     assert len(tenants) == 1, f"every prune query is tenant-scoped: {sql}"
@@ -153,6 +157,13 @@ elif service == "postgres":
             json.dump(state, open(state_file, "w"))
         assert "(extract(epoch FROM updated_at) * 1000000)::bigint" in flat, sql
         rows(f"{e}|{os.environ['FAKE_MICROS']}" for c in owned for e in entities(c))
+    elif kind == "adoptable":
+        for row in state.get("adoptable", []):
+            print(row)
+    elif kind == "adopt":
+        pairs = re.findall(r"\('([^']*)', '([^']*)'\)", flat)
+        log(["adopt", pairs])
+        print(len(pairs))
     else:
         sys.exit(f"unexpected SQL: {sql}")
 else:
@@ -884,3 +895,122 @@ def test_bad_pipeline_settings_change_nothing(env, override, message):
     assert result.returncode == 1
     assert message in result.stderr
     assert stub.calls == [] and events == []
+
+
+# --- adopting copies made before the registry -------------------------------------
+
+REV_A = "a" * 40
+REV_B = "b" * 40
+
+
+def run_adopt(tmp_path: Path, adoptable: list[str], *args: str, answer: str | None = None):
+    """fixture_adopt against the fake `docker`; `answer` is typed at a terminal."""
+    fake = tmp_path / "fake_docker.py"
+    fake.write_text(FAKE_DOCKER)
+    log = tmp_path / "events.log"
+    log.write_text("")
+    tombstoned = tmp_path / "tombstoned"
+    tombstoned.write_text("")
+    st = state([], [], qdrant_url=UNUSED_URL, adoptable=adoptable)
+    (tmp_path / "state.json").write_text(json.dumps(st))
+    (tmp_path / "root").mkdir(exist_ok=True)
+    command = [
+        "bash",
+        "-c",
+        f'source "{LIB}"; COMPOSE=("{sys.executable}" "{fake}"); fixture_adopt "$@"',
+        "bash",
+        *args,
+    ]
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        "OPENCG_ROOT": str(tmp_path / "root"),
+        "FAKE_STATE": str(tmp_path / "state.json"),
+        "FAKE_LOG": str(log),
+        "FAKE_TOMBSTONED": str(tombstoned),
+        "FAKE_MICROS": str(MICROS),
+    }
+    if answer is None:
+        result = subprocess.run(
+            command,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    else:
+        import pty
+
+        primary, terminal = pty.openpty()
+        process = subprocess.Popen(
+            command,
+            env=env,
+            stdin=terminal,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        os.close(terminal)
+        os.write(primary, (answer + "\n").encode())
+        stdout, stderr = process.communicate(timeout=60)
+        os.close(primary)
+        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    events = [json.loads(line)[1] for line in log.read_text().splitlines()]
+    return result, [e[1] for e in events if e[0] == "adopt"]
+
+
+LEGACY = [f"20261101090000-17|{REV_A}|4|90000", f"20261101090000-17-legal|{REV_B}|3|89000"]
+
+
+def test_adopt_lists_and_registers_with_yes(tmp_path):
+    result, adopted = run_adopt(tmp_path, LEGACY, "--yes")
+    assert result.returncode == 0, result.stderr
+    assert (
+        "20261101090000-17  commit aaaaaaaaaaaa  4 entities, last changed 1d ago" in result.stdout
+    )
+    assert adopted == [[["20261101090000-17", REV_A], ["20261101090000-17-legal", REV_B]]]
+    assert "adopted 2 fixture copies; run tests/smoke/fixture.sh prune" in result.stdout
+
+
+def test_adopt_without_a_terminal_or_yes_registers_nothing(tmp_path):
+    result, adopted = run_adopt(tmp_path, LEGACY)
+    assert result.returncode == 1
+    assert "nothing registered; answer at a terminal, or run again with --yes" in result.stderr
+    assert "20261101090000-17-legal" in result.stdout  # the list is still shown
+    assert adopted == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "registered"), [("y", True), ("yes", True), ("n", False), ("", False)]
+)
+def test_adopt_asks_at_a_terminal(tmp_path, answer, registered):
+    result, adopted = run_adopt(tmp_path, LEGACY, answer=answer)
+    assert result.returncode == 0, result.stderr
+    assert "Register these 2 copies, so that the prune can remove them? [y/N]" in result.stdout
+    assert bool(adopted) == registered
+    if not registered:
+        assert "adopted 0 fixture copies: not confirmed" in result.stdout
+
+
+def test_adopt_with_nothing_to_adopt(tmp_path):
+    result, adopted = run_adopt(tmp_path, [], "--yes")
+    assert result.returncode == 0, result.stderr
+    assert "adopted 0 fixture copies: none was made before the registry" in result.stdout
+    assert adopted == []
+
+
+@pytest.mark.parametrize(
+    ("rows", "args", "code"),
+    [
+        (LEGACY, ["--force"], 2),
+        (LEGACY, ["--yes", "extra"], 2),
+        ([f"bad id'|{REV_A}|1|1"], ["--yes"], 1),
+        (["ok|HEAD|1|1"], ["--yes"], 1),
+    ],
+    ids=["unknown-option", "extra-argument", "bad-id", "bad-commit"],
+)
+def test_adopt_refuses_bad_input(tmp_path, rows, args, code):
+    result, adopted = run_adopt(tmp_path, rows, *args)
+    assert result.returncode == code
+    assert adopted == []

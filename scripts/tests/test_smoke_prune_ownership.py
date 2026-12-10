@@ -499,3 +499,84 @@ def test_registering_is_idempotent_and_checks_the_commit(tmp_path, container):
         assert rows == f"own|{sha('own')}"
     finally:
         stub.close()
+
+
+def readme(stamp: str | None, *, amber: bool = True) -> str:
+    """A README body like the fixture's, as an old or a current version stamped it."""
+    lines = ["# openCG smoke knowledge", ""]
+    if stamp:
+        lines += [f"Smoke run: {stamp}", ""]
+    if amber:
+        lines += ["The amber-context protocol improves context windows by selecting concise"]
+    lines += ["private knowledge before an AI tool answers."]
+    return "\n".join(lines) + "\n"
+
+
+# (copy, tenant, files: {path: README body or None}). Only `legacy` and
+# `legacy-tok` look exactly like a fixture copy.
+LEGACY = [
+    ("legacy", "default", {"README.md": readme("legacy"), "context_tools.py": None}),
+    ("legacy-tok", "default", {"README.md": readme("legacy-tok (token smklegacytok0a1b2c3d4e)")}),
+    ("extra", "default", {"README.md": readme("extra"), "src/app.py": None}),
+    ("nostamp", "default", {"README.md": readme(None)}),
+    ("otherid", "default", {"README.md": readme("someone-else")}),
+    ("noamber", "default", {"README.md": readme("noamber", amber=False)}),
+    ("elsewhere", "other", {"README.md": readme("elsewhere")}),
+    ("known", "default", {"README.md": readme("known")}),
+]
+
+
+def seed_legacy(container: str) -> None:
+    psql(
+        container,
+        "TRUNCATE opencg.relationship_evidence, opencg.relationship_edge, opencg.concept,"
+        " opencg.entity CASCADE; DROP SCHEMA IF EXISTS opencg_smoke CASCADE;",
+    )
+    rows = []
+    for copy_id, tenant, files in LEGACY:
+        prefix = f"git://opencg-smoke-{copy_id}/"
+        for path, readme_body in files.items():
+            name = f"{copy_id}/{path}"
+            body = readme_body or f"body of {name}"
+            for suffix, parent in (("", "NULL"), ("#chunk=0", f"'{uid(name)}'")):
+                rows.append(
+                    f"('{uid(name + suffix)}', '{tenant}', 'git', '{prefix}{path}{suffix}',"
+                    f" '{sha(copy_id)}', {parent}, $b${body}$b$, '{sha(name)}',"
+                    " now() - interval '3 hours')"
+                )
+    psql(
+        container,
+        "INSERT INTO opencg.entity (entity_id, tenant, source, source_uri, source_revision,"
+        " parent_entity_id, body, content_hash, updated_at) VALUES " + ", ".join(rows),
+    )
+
+
+def test_adopt_registers_only_copies_that_look_exactly_like_the_fixture(tmp_path, container):
+    seed_legacy(container)
+    stub = Stub(container, {})
+    try:
+        known = run(tmp_path, container, stub, f"fixture_register known {sha('known')}")
+        assert known.returncode == 0, known.stderr
+
+        result = run(tmp_path, container, stub, "fixture_adopt --yes")
+        assert result.returncode == 0, result.stderr
+        assert "adopted 2 fixture copies" in result.stdout, result.stdout
+        rows = psql(
+            container, "SELECT fixture_id, revision FROM opencg_smoke.fixture_copy ORDER BY 1"
+        ).splitlines()
+        assert rows == [f"{i}|{sha(i)}" for i in ("known", "legacy", "legacy-tok")]
+
+        again = run(tmp_path, container, stub, "fixture_adopt --yes")
+        assert "adopted 0 fixture copies: none was made before the registry" in again.stdout
+
+        pruned = run(tmp_path, container, stub, "fixture_prune")
+        assert pruned.returncode == 0, pruned.stderr
+        assert "pruned 3 earlier fixture copies" in pruned.stdout, pruned.stdout
+        live = psql(
+            container,
+            "SELECT DISTINCT substring(source_uri FROM '^git://opencg-smoke-([^/]+)/')"
+            " FROM opencg.entity WHERE tombstoned_at IS NULL ORDER BY 1",
+        ).splitlines()
+        assert live == ["elsewhere", "extra", "noamber", "nostamp", "otherid"]
+    finally:
+        stub.close()

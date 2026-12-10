@@ -269,6 +269,22 @@ make smoke
 
 The prune is safe to rerun: each run picks up where the last stopped. Don't run `make smoke` and `make e2e` at the same time, because each recreates the ingestion container the other is using.
 
+The prune removes only copies that a smoke or e2e run recorded as its own: each run notes its fixture commits in a small table in the stack's Postgres. Copies that older versions of openCG left on your stack, before that record existed, are never pruned. To clear them, do this once:
+
+1. List them and confirm. The command shows each copy whose files and text match the smoke fixture exactly, then asks `Register these <n> copies, so that the prune can remove them? [y/N]`. Answer `y` only if every listed ID is a smoke or e2e run; in a script, pass `--yes` instead of answering.
+
+   ```bash
+   tests/smoke/fixture.sh adopt
+   ```
+
+2. Prune them. Success looks like `pruned <n> earlier fixture copies`.
+
+   ```bash
+   tests/smoke/fixture.sh prune
+   ```
+
+If a repository is ingested while the prune runs and rewrites a row the prune was about to tombstone, the prune stops and names that row. Ingest that repository again to restore it.
+
 The real-provider canary is explicit and bounded to one document and two
 chunks:
 
