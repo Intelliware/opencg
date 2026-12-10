@@ -124,8 +124,9 @@ def document_title(text: str, fallback: str) -> str:
         try:
             # BaseLoader keeps every scalar a string: safe_load builds dates and
             # raises ValueError on one that can't exist, such as 2025-02-30.
+            # An out-of-range escape such as "\U00110000" still raises ValueError.
             meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError):
             meta = None
         if isinstance(meta, dict):
             title = meta.get("title")

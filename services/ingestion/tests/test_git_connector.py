@@ -145,6 +145,7 @@ from opencg_ingestion.connectors.git import document_title  # noqa: E402
         ("---\nupdated: 2025-02-30\ntitle: Dated\n---\n", "Dated"),
         ("---\nupdated: 2025-02-30\n---\n# After the date\n", "After the date"),
         ("---\ntitle: 2024\n---\n", "2024"),
+        ('---\ntitle: "\\U00110000"\n---\n# After the bad escape\n', "After the bad escape"),
         ('---\r\ntitle: "CRLF Title"\r\n---\r\n\r\n# Other\r\n', "CRLF Title"),
         ("---\r\nid: x\r\n---\r\n# CRLF heading\r\n", "CRLF heading"),
         ("````\n```\n# inside the outer fence\n```\n````\n# After\n", "After"),
