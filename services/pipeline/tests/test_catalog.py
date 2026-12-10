@@ -344,3 +344,73 @@ def test_lexical_sql_filters_bind_as_text_arrays():
     assert args[3:] == [["git"], ["public", "internal"]]
     assert "source = ANY($4::text[])" in sql
     assert "classification = ANY($5::text[])" in sql
+
+
+def _entity_row(**overrides: Any) -> dict[str, Any]:
+    row = {
+        "entity_id": "new-id",
+        "source": "git",
+        "source_uri": "git://x/doc.md#chunk=0",
+        "body": "text",
+        "content_hash": "h2",
+        "classification": "public",
+    }
+    row.update(overrides)
+    return row
+
+
+def _graph_deletes(conn: _Conn) -> list[tuple[str, tuple[Any, ...]]]:
+    return [(sql, args) for kind, sql, args in conn.calls if sql.lstrip().startswith("DELETE")]
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_content_change_deletes_graph_contributions():
+    previous = {"entity_id": "kept-id", "content_hash": "h1", "classification": "public"}
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is True
+    deletes = _graph_deletes(conn)
+    assert [sql for sql, _ in deletes] == [
+        "DELETE FROM opencg.concept_source WHERE entity_id = $1",
+        "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1",
+        "DELETE FROM opencg.entity_graph_state WHERE entity_id = $1",
+    ]
+    # The upsert keeps the stored entity id, so the deletes use it.
+    assert all(args == ("kept-id",) for _, args in deletes)
+    assert "FOR UPDATE" in conn.calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_classification_change_deletes_graph_contributions():
+    previous = {
+        "entity_id": "kept-id",
+        "content_hash": "h2",
+        "classification": "confidential:legal",
+    }
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is True
+    assert len(_graph_deletes(conn)) == 3
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_unchanged_reingest_keeps_graph_contributions():
+    previous = {"entity_id": "kept-id", "content_hash": "h2", "classification": "public"}
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is False
+    assert _graph_deletes(conn) == []
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_new_row_deletes_nothing():
+    conn = _Conn(fetchrow_rows=[None])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is False
+    assert _graph_deletes(conn) == []
+    upsert = next(args for kind, sql, args in conn.calls if "INSERT INTO opencg.entity" in sql)
+    assert upsert[9] == "public"

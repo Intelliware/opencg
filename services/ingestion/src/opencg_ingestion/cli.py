@@ -83,9 +83,15 @@ def git(
     default=None,
     help="Only re-extract chunks updated on or after this timestamp.",
 )
-def re_extract(source: str | None, since: datetime | None) -> None:
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Re-extract every selected chunk, even ones with a current extraction record.",
+)
+def re_extract(source: str | None, since: datetime | None, force: bool) -> None:
     """Re-run graph extraction over existing text chunks."""
-    summary = reextract_sync(load_config(), source=source, since=since)
+    summary = reextract_sync(load_config(), source=source, since=since, force=force)
     click.echo(
         "Re-extract complete: "
         f"succeeded={summary.succeeded} failed={summary.failed} skipped={summary.skipped}"

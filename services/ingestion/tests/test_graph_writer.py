@@ -63,6 +63,9 @@ class _Pool:
         return _Acq(self._conn)
 
 
+BINDING = {"content_hash": "file-hash", "classification": "confidential:legal"}
+
+
 def _store_with(conn: _Conn) -> CatalogStore:
     s = CatalogStore("postgresql://unused")
     s._pool = _Pool(conn)  # type: ignore[assignment]
@@ -94,6 +97,7 @@ async def test_single_node_writes_one_concept():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     assert concepts == 1
     assert edges == 0
@@ -126,6 +130,7 @@ async def test_extracted_edge_lands_confirmed():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     assert concepts == 2
     assert edges == 1
@@ -167,6 +172,7 @@ async def test_ambiguous_edge_lands_candidate():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     assert edges == 1
     edge_inserts = [a for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s]
@@ -192,6 +198,7 @@ async def test_inferred_edge_confirmed_at_lower_confidence():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     assert edges == 1
     edge_args = next(a for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s)
@@ -223,6 +230,7 @@ async def test_relations_map_to_vocabulary():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     edge_args = [a for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s]
     types = [args[2] for args in edge_args]
@@ -250,6 +258,7 @@ async def test_unknown_relation_dropped():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     assert edges == 1  # unknown relation skipped
 
@@ -272,6 +281,7 @@ async def test_external_target_becomes_concept_on_the_fly():
         tenant="t",
         file_entity_id="file-uuid",
         graphify_result=result,
+        **BINDING,
     )
     # 1 node concept + 1 external target concept (os) = 2.
     assert concepts == 2
@@ -294,3 +304,67 @@ def test_confidence_map_covers_three_labels():
     assert set(_CONFIDENCE_MAP.keys()) == {"EXTRACTED", "INFERRED", "AMBIGUOUS"}
     assert _CONFIDENCE_MAP["EXTRACTED"] == ("confirmed", 1.0)
     assert _CONFIDENCE_MAP["AMBIGUOUS"][0] == "candidate"
+
+
+def _args_of(conn: _Conn, needle: str) -> list[tuple]:
+    return [args for sql, args in conn.statements if needle in sql]
+
+
+@pytest.mark.asyncio
+async def test_replaces_the_files_contribution_with_symbols_and_external_targets():
+    conn = _Conn()
+    result = {
+        "nodes": [
+            {"id": "mod_alpha", "label": "alpha()", "file_type": "code", "_origin": "ast"},
+        ],
+        "edges": [
+            {"source": "mod_alpha", "target": "os", "relation": "imports"},
+            {"source": "mod_alpha", "target": "os", "relation": "imports"},
+        ],
+    }
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result=result,
+        **BINDING,
+    )
+
+    assert conn.statements[0] == (
+        "DELETE FROM opencg.concept_source WHERE entity_id = $1",
+        ("file-uuid",),
+    )
+    assert conn.statements[1] == (
+        "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1",
+        ("file-uuid",),
+    )
+    sources = _args_of(conn, "INSERT INTO opencg.concept_source")
+    # (tenant, concept_id, entity_id, name, description, aliases, symbol_id,
+    #  symbol_kind, extractor_version, entity_content_hash, entity_classification)
+    assert [(a[2], a[3], a[6], a[7]) for a in sources] == [
+        ("file-uuid", "alpha()", "mod_alpha", "function"),
+        ("file-uuid", "os", None, None),
+    ]
+    assert all(a[9:] == ("file-hash", "confidential:legal") for a in sources)
+    evidence = _args_of(conn, "INSERT INTO opencg.relationship_evidence")
+    assert len(evidence) == 1
+    assert evidence[0][5:] == ("file-hash", "confidential:legal")
+    state = _args_of(conn, "INSERT INTO opencg.entity_graph_state")
+    assert len(state) == 1
+    assert state[0][:4] == ("file-uuid", "file-hash", "confidential:legal", "code")
+
+
+@pytest.mark.asyncio
+async def test_file_with_no_nodes_still_records_the_extraction():
+    conn = _Conn()
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result={"nodes": [], "edges": []},
+        **BINDING,
+    )
+
+    assert len(_args_of(conn, "DELETE FROM opencg.concept_source")) == 1
+    assert not _args_of(conn, "INSERT INTO opencg.concept_source")
+    assert len(_args_of(conn, "INSERT INTO opencg.entity_graph_state")) == 1

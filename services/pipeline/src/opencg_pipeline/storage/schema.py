@@ -18,6 +18,10 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "access_audit_log", None): "070_access_audit.sql",
     ("opencg", "audit_log", "auth_method"): "070_access_audit.sql",
     ("opencg", "entity", "search_tsv"): "080_retrieval_fts.sql",
+    ("opencg", "concept_source", None): "085_concept_source.sql",
+    ("opencg", "entity_graph_state", None): "085_concept_source.sql",
+    ("opencg", "concept", "owner_name"): "085_concept_source.sql",
+    ("opencg", "relationship_evidence", "entity_content_hash"): "085_concept_source.sql",
 }
 
 _PRESENT_SQL = """

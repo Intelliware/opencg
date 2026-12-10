@@ -46,7 +46,15 @@ class CatalogStore:
             raise RuntimeError("CatalogStore.connect() must be called first")
         return self._pool
 
-    async def insert_entity(self, *, tenant: str, **row: Any) -> None:
+    async def insert_entity(self, *, tenant: str, **row: Any) -> bool:
+        """Upsert one entity; True when an existing row's content or classification changed.
+
+        A change deletes the entity's graph contributions (`concept_source`,
+        `relationship_evidence`, `entity_graph_state`) in the same transaction, so
+        nothing extracted from the old revision survives a failed re-extraction
+        (add-graph-entitlement, design D10).
+        """
+        classification = row.get("classification", "internal")
         sql = """
         INSERT INTO opencg.entity (
           entity_id, tenant, source, source_uri, source_revision,
@@ -71,7 +79,18 @@ class CatalogStore:
           tombstoned_at = NULL
         """
         pool = self._require_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
+            previous = await conn.fetchrow(
+                """
+                SELECT entity_id::text, content_hash, classification
+                FROM opencg.entity
+                WHERE tenant = $1 AND source = $2 AND source_uri = $3
+                FOR UPDATE
+                """,
+                tenant,
+                row["source"],
+                row["source_uri"],
+            )
             await conn.execute(
                 sql,
                 row["entity_id"],
@@ -83,10 +102,17 @@ class CatalogStore:
                 row.get("title"),
                 row["body"],
                 row["content_hash"],
-                row.get("classification", "internal"),
+                classification,
                 row.get("owner"),
                 json.dumps(row.get("metadata") or {}),
             )
+            changed = previous is not None and (
+                previous["content_hash"] != row["content_hash"]
+                or previous["classification"] != classification
+            )
+            if changed:
+                await delete_graph_contributions(conn, previous["entity_id"])
+        return changed
 
     async def get_entity(self, *, tenant: str, entity_id: str) -> dict[str, Any] | None:
         pool = self._require_pool()
@@ -302,6 +328,13 @@ class CatalogStore:
             )
             for r in rows
         ]
+
+
+async def delete_graph_contributions(conn: Any, entity_id: str) -> None:
+    """Delete everything the graph writers recorded for one entity (design D1, D10)."""
+    await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
+    await conn.execute("DELETE FROM opencg.relationship_evidence WHERE entity_id = $1", entity_id)
+    await conn.execute("DELETE FROM opencg.entity_graph_state WHERE entity_id = $1", entity_id)
 
 
 # The query's English lexemes, and a tsquery matching any of them. The tsquery is

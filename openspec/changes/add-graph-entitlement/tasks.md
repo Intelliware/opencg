@@ -8,14 +8,14 @@
 
 - [ ] 2.1 Create `opencg.concept_source`, its entity index and `opencg.entity_graph_state`; add `concept.owner_name`, `owner_description` and `owner_aliases`, and the two revision columns on `relationship_evidence` (design D1, D10, D12). Verify on a fresh volume with `make up-d` and `\d opencg.concept_source`.
 - [ ] 2.2 Backfill and bind source and evidence rows as in D11. Verify by running `make db-apply SQL=085_concept_source.sql` twice on a stack with existing graph rows: the second run adds no rows and raises no error, and evidence created before its chunk's `updated_at` stays unbound.
-- [ ] 2.3 Add the new table and columns to `storage/schema.py REQUIRED`; `test_schema.py` covers the missing-script message.
+- [x] 2.3 Add the new table and columns to `storage/schema.py REQUIRED`; `test_schema.py` covers the missing-script message.
 
 ## 3. Ingestion: writers, invalidation and re-extract
 
-- [ ] 3.1 `text_graph_writer.py`: in one transaction, delete the chunk's `concept_source` and evidence rows, insert a row per concept (name, description, aliases) and per relation-only endpoint (name only), bind every row to the chunk's `content_hash` and `classification`, and upsert `entity_graph_state`, also when the result is empty. Fake `_Pool`/`_Conn` tests assert the SQL and arguments, including the empty-result case.
-- [ ] 3.2 `graph_writer.py`: the same for the file entity, with symbol concepts (`symbol_id`, `symbol_kind`) and external targets. Unit test as in 3.1.
-- [ ] 3.3 `storage/catalog.py insert_entity`: report whether `content_hash` or `classification` changed, and in that case delete the entity's `concept_source`, evidence and `entity_graph_state` rows in the same transaction (D10). Unit tests for a changed hash, a changed classification and an unchanged re-ingest.
-- [ ] 3.4 `reextract.py`: skip only chunks with a current `entity_graph_state` record; add `--force` (D11). Unit tests: a legacy chunk with concepts but no evidence is processed, a current record is skipped, `--force` processes it, a re-extracted chunk replaces its rows without duplicate evidence.
+- [x] 3.1 `text_graph_writer.py`: in one transaction, delete the chunk's `concept_source` and evidence rows, insert a row per concept (name, description, aliases) and per relation-only endpoint (name only), bind every row to the chunk's `content_hash` and `classification`, and upsert `entity_graph_state`, also when the result is empty. Fake `_Pool`/`_Conn` tests assert the SQL and arguments, including the empty-result case.
+- [x] 3.2 `graph_writer.py`: the same for the file entity, with symbol concepts (`symbol_id`, `symbol_kind`) and external targets. Unit test as in 3.1.
+- [x] 3.3 `storage/catalog.py insert_entity`: report whether `content_hash` or `classification` changed, and in that case delete the entity's `concept_source`, evidence and `entity_graph_state` rows in the same transaction (D10). Unit tests for a changed hash, a changed classification and an unchanged re-ingest.
+- [x] 3.4 `reextract.py`: skip only chunks with a current `entity_graph_state` record; add `--force` (D11). Unit tests: a legacy chunk with concepts but no evidence is processed, a current record is skipped, `--force` processes it, a re-extracted chunk replaces its rows without duplicate evidence.
 
 ## 4. Pipeline: entitlement helper and routes
 

@@ -264,14 +264,17 @@ async def ingest_documents(
                             min_confidence=cfg.providers.extraction.min_confidence,
                             timeout_seconds=cfg.providers.extraction.timeout_seconds,
                         )
-                        if result.concepts or result.relations:
-                            await write_text_graph(
-                                catalog=catalog,
-                                tenant=cfg.tenant,
-                                chunk_entity_id=chunk_id,
-                                result=result,
-                                extractor_version=current_extractor_version(chat.model),
-                            )
+                        # Written even when empty: it records the extraction
+                        # and replaces the chunk's earlier contribution.
+                        await write_text_graph(
+                            catalog=catalog,
+                            tenant=cfg.tenant,
+                            chunk_entity_id=chunk_id,
+                            result=result,
+                            extractor_version=current_extractor_version(chat.model),
+                            content_hash=doc.content_hash,
+                            classification=classification,
+                        )
                     except Exception as exc:
                         log.info(
                             "text extractor skipped for %s chunk %d: %s",
@@ -289,6 +292,8 @@ async def ingest_documents(
                         tenant=cfg.tenant,
                         file_entity_id=doc.entity_id,
                         graphify_result=code_graph,
+                        content_hash=doc.content_hash,
+                        classification=classification,
                     )
                 except Exception as exc:
                     log.warning("graph_writer failed for %s: %s", doc.source_uri, exc)
