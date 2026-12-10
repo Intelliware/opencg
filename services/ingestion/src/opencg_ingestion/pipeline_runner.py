@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from string import Formatter
 
 import httpx
 from opencg_pipeline.graph.extract import extract_for_chunk
@@ -29,6 +30,7 @@ from opentelemetry import trace
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.graph_writer import write_code_graph
+from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
 
@@ -47,6 +49,30 @@ class IngestionSummary:
     def __iter__(self):
         yield self.parents
         yield self.chunks
+
+
+def embedding_input(cfg: openCGConfig, *, title: str, heading_path: str, text: str) -> str:
+    """The text embedded for one chunk (improve-retrieval-basics, design D3).
+
+    With `retrieval.basics.document_profile` on: the profile's document prefix and
+    template, filled with the title, heading path and chunk text. A line whose
+    fields all come out empty is left out, and so is a blank line before any
+    text; literal lines are kept. Off: the raw chunk text, as before. The stored
+    text is always the raw chunk. The config loader has already checked the
+    template's fields.
+    """
+    if not cfg.retrieval.basics.document_profile:
+        return text
+    profile = cfg.embeddings.profile
+    values = {"title": title or "", "heading_path": heading_path or "", "text": text}
+    lines: list[str] = []
+    for line in profile.document_template.split("\n"):
+        has_fields = any(name is not None for _, name, _, _ in Formatter().parse(line))
+        filled = line.format_map(values)
+        if not filled.strip() and (has_fields or not lines):
+            continue
+        lines.append(filled)
+    return profile.document_prefix + "\n".join(lines)
 
 
 async def ingest_documents(
@@ -144,7 +170,7 @@ async def ingest_documents(
                 # ingest does not abort.
                 chunks, code_graph = await _extract_code(tracer, doc, path)
             else:
-                chunks = chunk_text(doc.body)
+                chunks = chunk_text(doc.body, headings=path.suffix.lower() in MARKDOWN_EXTS)
                 code_graph = None
 
             for ch_index, ch in enumerate(chunks):
@@ -177,7 +203,14 @@ async def ingest_documents(
                     metadata=meta,
                 )
                 try:
-                    emb = await embeddings.embed(ch.text)
+                    emb = await embeddings.embed(
+                        embedding_input(
+                            cfg,
+                            title=doc.title,
+                            heading_path=ch.metadata.get("heading_path", ""),
+                            text=ch.text,
+                        )
+                    )
                 except httpx.HTTPError as exc:
                     log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
                     continue
@@ -200,6 +233,11 @@ async def ingest_documents(
                     "classification": classification,
                     "chunk_index": ch_index,
                 }
+                if cfg.retrieval.basics.document_profile:
+                    payload["embed_profile"] = cfg.embeddings.profile.name
+                    payload["embed_profile_fingerprint"] = (
+                        cfg.embeddings.profile.document_fingerprint
+                    )
                 if ch.metadata.get("symbol_id"):
                     payload["symbol_id"] = ch.metadata["symbol_id"]
                 await vector.upsert(
@@ -344,7 +382,7 @@ async def _extract_code(
         except Exception as exc:
             log.warning("graphifyy failed for %s: %s; using text chunker", doc.source_uri, exc)
             span.record_exception(exc)
-            return chunk_text(doc.body), None
+            return chunk_text(doc.body, headings=False), None
         span.set_attribute("latency_ms", int((time.perf_counter() - start) * 1000))
         return chunks, graphify_result
 
@@ -387,7 +425,9 @@ async def run(
 
     started = time.perf_counter()
     try:
-        docs = list(ingest_repo(repo_url, cfg.tenant))
+        docs = list(
+            ingest_repo(repo_url, cfg.tenant, content_titles=cfg.retrieval.basics.document_profile)
+        )
         log.info("ingesting %d documents from %s", len(docs), repo_url)
         summary = await ingest_documents(
             docs,

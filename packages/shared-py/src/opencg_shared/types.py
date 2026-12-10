@@ -20,7 +20,8 @@ class RetrievalRequest(BaseModel):
     identity: IdentityContext
     tool: str
     query: str
-    top_k: int = 20
+    # The 200 ceiling bounds the candidate list, the OPA batch and the audit row.
+    top_k: int = Field(default=20, ge=1, le=200)
     token_budget: int = 4000
     filters: dict[str, Any] = Field(default_factory=dict)
 

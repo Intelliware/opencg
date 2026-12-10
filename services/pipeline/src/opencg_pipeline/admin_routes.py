@@ -185,7 +185,9 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
     ) as span:
         span.set_attribute("correlation_id", correlation_id)
         t0 = time.perf_counter()
-        emb = await embeddings.embed(payload.query)
+        # Same query embedding profile as /retrieve, so both search the same space.
+        prefix = cfg.embeddings.profile.query_prefix if cfg.retrieval.basics.query_prefix else ""
+        emb = await embeddings.embed(f"{prefix}{payload.query}")
         hits = await vector_index.search_all(
             vector=emb.vector, limit=overfetch_limit(payload.top_k), filters=payload.filters
         )

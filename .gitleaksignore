@@ -1,0 +1,2 @@
+# False positive: a set of SQL script names in a test assertion matched generic-api-key.
+c003ee4fae87dc9b15ce3522ab100b353f353373:services/pipeline/tests/test_schema.py:generic-api-key:63

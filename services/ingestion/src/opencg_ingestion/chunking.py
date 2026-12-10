@@ -9,13 +9,18 @@ back without re-parsing.
 
 from __future__ import annotations
 
+import bisect
 import logging
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import graphify
 import graphify.extract as gex
+
+from opencg_ingestion.markdown import FenceTracker, front_matter, is_front_matter_delimiter
 
 log = logging.getLogger(__name__)
 
@@ -38,48 +43,137 @@ class Chunk:
 # ---------------------------------------------------------------------------
 
 
+_HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+class _HeadingTracker:
+    """Markdown ATX headings (levels 1-4) in force, ignoring fenced code and front matter."""
+
+    def __init__(self, *, front_matter: bool) -> None:
+        self._stack: list[tuple[int, str]] = []
+        self._fences = FenceTracker()
+        self._delimiters_left = 2 if front_matter else 0
+        self._path = ""
+
+    def path(self) -> str:
+        return self._path
+
+    def feed(self, line: str) -> bool:
+        """Update with one line; True when the line was a heading."""
+        line = line.rstrip("\r")
+        if self._delimiters_left:
+            if is_front_matter_delimiter(line):
+                self._delimiters_left -= 1
+            return False
+        if self._fences.feed(line):
+            return False
+        m = _HEADING.match(line)
+        if not m:
+            return False
+        level = len(m.group(1))
+        self._stack = [(lv, t) for lv, t in self._stack if lv < level]
+        self._stack.append((level, m.group(2)))
+        self._path = " > ".join(title for _, title in self._stack)
+        return True
+
+    def paragraph(
+        self, text: str, starts: Sequence[int] = (0,), width: int | None = None
+    ) -> list[str]:
+        """Feed a paragraph; return the path in force at each offset in `starts`.
+
+        An offset is under the headings of the lines before it and of the line it
+        falls in. When that line is a heading, the headings right after it count
+        too, so a chunk that opens with `# Policy` then `## Services` is under
+        `Policy > Services`; with `width`, only those starting within the
+        `width` characters from the offset.
+        """
+        lines = text.split("\n")
+        line_starts: list[int] = []
+        after: list[str] = []  # the path once each line is fed
+        is_heading: list[bool] = []
+        offset = 0
+        for line in lines:
+            line_starts.append(offset)
+            is_heading.append(self.feed(line))
+            after.append(self.path())
+            offset += len(line) + 1
+        paths: list[str] = []
+        for start in starts:
+            i = bisect.bisect_right(line_starts, start) - 1
+            if start >= line_starts[i] + len(lines[i]) and i + 1 < len(lines):
+                i += 1  # the offset is on a newline: the slice opens with the next line
+            end = len(text) if width is None else start + width
+            while (
+                is_heading[i]
+                and i + 1 < len(lines)
+                and is_heading[i + 1]
+                and line_starts[i + 1] < end
+            ):
+                i += 1
+            paths.append(after[i])
+        return paths
+
+
 def chunk_text(
     text: str,
     *,
     target_chars: int = DEFAULT_TARGET_CHARS,
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
+    headings: bool = True,
 ) -> list[Chunk]:
     """Split text into ~target_chars windows with `overlap_chars` overlap.
 
     Splits on paragraph boundaries (blank lines) when possible to avoid
-    breaking sentences mid-thought; falls back to hard slicing.
+    breaking sentences mid-thought; falls back to hard slicing. With `headings`
+    (Markdown only), each chunk's metadata carries `heading_path`, the Markdown
+    headings in force at its start (improve-retrieval-basics, design D4), when
+    there are any.
     """
     text = text.strip()
     if not text:
         return []
+    tracker = _HeadingTracker(front_matter=front_matter(text)[0] is not None)
+
+    def meta(path: str) -> dict[str, Any]:
+        return {"heading_path": path} if headings and path else {}
+
     if len(text) <= target_chars:
-        return [Chunk(index=0, text=text)]
+        first = tracker.paragraph(text.split("\n\n", 1)[0])[0]
+        return [Chunk(index=0, text=text, metadata=meta(first))]
 
-    def hard_slice(s: str) -> list[str]:
-        step = max(1, target_chars - overlap_chars)
-        return [s[i : i + target_chars] for i in range(0, len(s), step)]
+    step = max(1, target_chars - overlap_chars)
 
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    chunks: list[str] = []
+    chunks: list[tuple[str, str]] = []  # (text, heading path at its start)
     buf = ""
-    for p in paragraphs:
+    buf_path = ""
+    for raw in text.split("\n\n"):
+        p = raw.strip()
+        if not p:
+            continue
+        # The tracker sees the unstripped lines: indentation decides whether a line is a fence.
+        lead = len(raw) - len(raw.lstrip())
         if len(p) > target_chars:
             if buf:
-                chunks.append(buf)
+                chunks.append((buf, buf_path))
                 buf = ""
-            chunks.extend(hard_slice(p))
+            starts = range(0, len(p), step)
+            paths = tracker.paragraph(raw, [lead + s for s in starts], width=target_chars)
+            chunks.extend(
+                (p[s : s + target_chars], path) for s, path in zip(starts, paths, strict=True)
+            )
             continue
+        path = tracker.paragraph(raw, (lead,))[0]
         if not buf:
-            buf = p
+            buf, buf_path = p, path
         elif len(buf) + 2 + len(p) <= target_chars:
             buf = f"{buf}\n\n{p}"
         else:
-            chunks.append(buf)
-            buf = p
+            chunks.append((buf, buf_path))
+            buf, buf_path = p, path
     if buf:
-        chunks.append(buf)
+        chunks.append((buf, buf_path))
 
-    return [Chunk(index=i, text=c) for i, c in enumerate(chunks)]
+    return [Chunk(index=i, text=c, metadata=meta(path)) for i, (c, path) in enumerate(chunks)]
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +275,9 @@ def chunk_code_by_symbols(
         result = gex.extract([path], parallel=False)
     except Exception as exc:
         log.warning("graphifyy.extract failed on %s: %s; falling back to text", path, exc)
-        return chunk_text(source_text, target_chars=target_chars, overlap_chars=overlap_chars)
+        return chunk_text(
+            source_text, target_chars=target_chars, overlap_chars=overlap_chars, headings=False
+        )
 
     raw_nodes = [
         n
@@ -202,7 +298,9 @@ def chunk_code_by_symbols(
     ]
 
     if not symbol_nodes:
-        return chunk_text(source_text, target_chars=target_chars, overlap_chars=overlap_chars)
+        return chunk_text(
+            source_text, target_chars=target_chars, overlap_chars=overlap_chars, headings=False
+        )
 
     lines = source_text.splitlines(keepends=True)
     n_lines = len(lines)

@@ -19,7 +19,11 @@ class _Embedding:
 
 
 class _Embeddings:
+    def __init__(self) -> None:
+        self.inputs: list[str] = []
+
     async def embed(self, text: str) -> _Embedding:
+        self.inputs.append(text)
         return _Embedding(vector=[0.1, 0.2])
 
 
@@ -27,9 +31,13 @@ class _Vector:
     def __init__(self, hits: list[VectorHit]) -> None:
         self._hits = hits
         self.limits: list[int] = []
+        self.filters: list[Any] = []
 
-    async def search(self, *, sources: Any, vector: list[float], limit: int) -> list[VectorHit]:
+    async def search(
+        self, *, sources: Any, vector: list[float], limit: int, filters: Any = None
+    ) -> list[VectorHit]:
         self.limits.append(limit)
+        self.filters.append(filters)
         return self._hits[:limit]
 
 
@@ -37,31 +45,42 @@ class _Catalog:
     def __init__(self, *, tombstoned: set[str], lexical: list[CatalogHit] | None = None) -> None:
         self._tombstoned = tombstoned
         self._lexical = lexical or []
+        self.lexical_calls: list[dict[str, Any]] = []
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return {eid for eid in entity_ids if eid not in self._tombstoned}
 
-    async def lexical_search(self, *, tenant: str, query: str, limit: int) -> list[CatalogHit]:
+    async def lexical_search(self, *, tenant: str, query: str, limit: int, **kwargs: Any):
+        self.lexical_calls.append({"query": query, "limit": limit, **kwargs})
         return self._lexical
 
 
-def _hit(eid: str, score: float) -> VectorHit:
-    return VectorHit(
-        entity_id=eid,
-        score=score,
-        payload={"source": "git", "source_uri": f"git://r/{eid}", "text": eid},
-        collection="default__git",
-    )
+def _hit(
+    eid: str, score: float, profile: str | None = None, fingerprint: str | None = None
+) -> VectorHit:
+    payload = {"source": "git", "source_uri": f"git://r/{eid}", "text": eid}
+    if profile:
+        payload["embed_profile"] = profile
+    if fingerprint:
+        payload["embed_profile_fingerprint"] = fingerprint
+    return VectorHit(entity_id=eid, score=score, payload=payload, collection="default__git")
 
 
-async def _run(vector: _Vector, catalog: _Catalog, top_k: int = 3):
+async def _run(
+    vector: _Vector,
+    catalog: _Catalog,
+    top_k: int = 3,
+    embeddings: _Embeddings | None = None,
+    **kwargs: Any,
+):
     return await hybrid_retrieval.run(
         tenant="default",
         query="amber-context protocol",
         top_k=top_k,
         catalog=catalog,  # type: ignore[arg-type]
         vector=vector,  # type: ignore[arg-type]
-        embeddings=_Embeddings(),  # type: ignore[arg-type]
+        embeddings=embeddings or _Embeddings(),  # type: ignore[arg-type]
+        **kwargs,
     )
 
 
@@ -105,3 +124,108 @@ def test_overfetch_limit_is_capped_but_never_below_top_k():
     assert hybrid_retrieval.overfetch_limit(10) == 20
     assert hybrid_retrieval.overfetch_limit(150) == 200
     assert hybrid_retrieval.overfetch_limit(300) == 300
+
+
+# --- improve-retrieval-basics ----------------------------------------------
+
+
+def test_candidate_limit_overfetches_for_backfill_and_caps_at_200():
+    assert hybrid_retrieval.candidate_limit(10, backfill=True, overfetch=3) == 30
+    assert hybrid_retrieval.candidate_limit(100, backfill=True, overfetch=3) == 200
+    assert hybrid_retrieval.candidate_limit(250, backfill=True, overfetch=3) == 200
+    assert hybrid_retrieval.candidate_limit(250, backfill=True, overfetch=1) == 200
+    assert hybrid_retrieval.candidate_limit(10, backfill=True, overfetch=1) == 10
+    assert hybrid_retrieval.candidate_limit(10, backfill=False, overfetch=3) == 10
+    assert hybrid_retrieval.candidate_limit(250, backfill=False, overfetch=3) == 200
+
+
+@pytest.mark.asyncio
+async def test_limit_widens_both_legs_and_the_fused_list():
+    vector = _Vector([_hit(str(i), 1 - i / 100) for i in range(40)])
+    catalog = _Catalog(tombstoned=set())
+    candidates, _ = await _run(vector, catalog, top_k=3, limit=9)
+    assert len(candidates) == 9
+    assert vector.limits == [18]
+    assert catalog.lexical_calls[0]["limit"] == 9
+
+
+@pytest.mark.asyncio
+async def test_query_prefix_is_embedded_and_lexical_query_is_not_prefixed():
+    embeddings = _Embeddings()
+    catalog = _Catalog(tombstoned=set())
+    opts = hybrid_retrieval.RetrievalOptions(query_prefix="search_query: ")
+    await _run(_Vector([]), catalog, embeddings=embeddings, options=opts)
+    assert embeddings.inputs == ["search_query: amber-context protocol"]
+    assert catalog.lexical_calls[0]["query"] == "amber-context protocol"
+
+
+@pytest.mark.asyncio
+async def test_switches_and_filters_reach_both_legs():
+    vector = _Vector([])
+    catalog = _Catalog(tombstoned=set())
+    opts = hybrid_retrieval.RetrievalOptions(
+        chunks_only=False, english_fts=False, filters={"classification": ["public"]}
+    )
+    await _run(vector, catalog, options=opts)
+    assert vector.filters == [{"classification": ["public"]}]
+    call = catalog.lexical_calls[0]
+    assert call["chunks_only"] is False
+    assert call["english"] is False
+    assert call["filters"] == {"classification": ["public"]}
+
+
+@pytest.mark.asyncio
+async def test_no_filters_means_no_vector_filter():
+    vector = _Vector([])
+    await _run(vector, _Catalog(tombstoned=set()))
+    assert vector.filters == [None]
+
+
+@pytest.mark.asyncio
+async def test_profile_mismatch_counts_hits_from_another_or_no_profile():
+    vector = _Vector([_hit("a", 0.9, "nomic-v1"), _hit("b", 0.8, "old"), _hit("c", 0.7)])
+    opts = hybrid_retrieval.RetrievalOptions(profile_name="nomic-v1")
+    _, telemetry = await _run(vector, _Catalog(tombstoned=set()), options=opts)
+    assert telemetry["profile_mismatch"] == 2
+
+
+@pytest.mark.asyncio
+async def test_profile_mismatch_counts_hits_from_an_edited_template():
+    vector = _Vector(
+        [
+            _hit("a", 0.9, "nomic-v1", "abc"),
+            _hit("b", 0.8, "nomic-v1", "edited"),
+            _hit("c", 0.7, "nomic-v1"),
+        ]
+    )
+    opts = hybrid_retrieval.RetrievalOptions(profile_name="nomic-v1", profile_fingerprint="abc")
+    _, telemetry = await _run(vector, _Catalog(tombstoned=set()), options=opts)
+    assert telemetry["profile_mismatch"] == 2
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        (None, {}),
+        ({}, {}),
+        ({"source": "git"}, {"source": ["git"]}),
+        ({"classification": ["public", "internal"]}, {"classification": ["public", "internal"]}),
+    ],
+)
+def test_parse_filters_accepts_declared_keys(filters, expected):
+    assert hybrid_retrieval.parse_filters(filters) == expected
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"owner": "x"},
+        {"source": 3},
+        {"source": []},
+        {"classification": ["public", 1]},
+        {"classification": ""},
+    ],
+)
+def test_parse_filters_rejects_unknown_keys_and_bad_values(filters):
+    with pytest.raises(hybrid_retrieval.InvalidFilters):
+        hybrid_retrieval.parse_filters(filters)
