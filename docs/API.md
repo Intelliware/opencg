@@ -40,16 +40,25 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | Method and path | Purpose |
 |---|---|
 | `GET /graph/vocab` · `POST /graph/vocab` · `PATCH /graph/vocab/{name}` · `POST /graph/vocab/{name}/deprecate` | Relationship vocabulary (the same for every caller) |
-| `GET /graph/concepts?state=&search=&limit=&offset=` · `GET /graph/concepts/{id}` | Concept list and search; one concept with confirmed and candidate neighbours |
-| `POST /graph/concepts/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/concepts/{id}` · `POST /graph/concepts/merge` | Concept review: confirm, back to candidate, edit, tombstone, merge |
+| `GET /graph/concepts?state=&search=&kind_id=&unkinded=&limit=&offset=` · `GET /graph/concepts/{id}` | Concept list and search, optionally by kind or only unkinded concepts; one concept with confirmed and candidate neighbours |
+| `POST /graph/concepts/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/concepts/{id}` · `POST /graph/concepts/merge` | Concept review: confirm, back to candidate, edit (including `kind_id`, or `null` to clear it), tombstone, merge |
 | `GET /graph/edges?state=&type=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), ordered by confidence |
 | `POST /graph/edges/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/edges/{id}` | Edge review; `DELETE` tombstones |
 | `GET /graph/traverse?concept_id=&depth=&types=&limit=&include_candidates=` | Neighbourhood traversal (depth 1–4, default 2; the map offers 1–3) |
+| `GET /graph/kinds?state=&limit=&offset=` · `GET /graph/kinds/{id}` | Concept kinds (default states `confirmed,candidate`); one kind with its name, definition, confirmed aliases, and for writers its candidate aliases |
+| `POST /graph/kinds` · `PATCH` · `POST /graph/kinds/{id}/promote` · `/demote` · `DELETE /graph/kinds/{id}` · `POST /graph/kinds/merge` | Kind review: create `{name, definition?, parent_kind_id?, iri?}`, rename (the old name becomes an alias), confirm, back to candidate, tombstone, merge `{into_id, from_ids}` |
+| `POST /graph/kinds/{id}/aliases/{label_id}/promote` · `DELETE /graph/kinds/{id}/aliases/{label_id}` | Alias review: publish or reject a candidate alias; a rejected alias isn't proposed again |
+| `POST /graph/kinds/induce` | Start kind induction for `{source}` in the background; returns `202` |
+| `GET /graph/concepts/{id}/links` · `POST /graph/concepts/{id}/links` | A concept's links; add one `{link_type, entity_id or target_iri, label?}` (exactly one target, otherwise `422`; a duplicate is `409`) |
+| `PATCH /graph/links/{id}` · `POST /graph/links/{id}/promote` · `/demote` · `DELETE /graph/links/{id}` | Link review: retarget or relabel, confirm, back to candidate, tombstone |
+| `GET /graph/link-vocab` · `POST /graph/link-vocab` | Link types; adding one needs the vocabulary permission |
+| `GET /graph/lineage/{target_kind}/{id}` | Lineage of a `concept`, `kind`, `kind_label`, `edge` or `link`: each activity, its agent, and the documents it used as they stood then; rows from merged-away elements carry `via` |
 
 What each caller gets:
 
 - **Fields.** A concept's name, description, aliases and code symbol come from the caller's readable documents, plus any value a reviewer set by hand. An edge lists only the caller's readable evidence in `evidence_entity_ids`, and its `confidence` is the highest among those.
 - **Hidden items.** A concept or edge you can't see answers exactly as a missing one: `404` on `GET /graph/concepts/{id}` and on traversal from it. A traversal never passes through a hidden concept.
+- **Kinds, links and lineage.** A kind you can't see is a `404`, and a concept whose kind assignment you can't see has `kind_id: null`. Links and lineage rows that cite a document you can't read are left out, with no count or marker; `total` counts what you can see.
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
 

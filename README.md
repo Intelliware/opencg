@@ -131,7 +131,7 @@ Every request from an AI tool runs the same stages. Each one answers a single qu
 | Assemble | What fits? | Keeps the best allowed fragments that fit the token budget |
 | Audit | What happened? | Writes one append-only row with every decision, the policy revision, tokens and cost |
 
-Ingestion feeds the catalogue. It clones a repository, splits code by symbol and text by paragraph, embeds each chunk with a local Ollama model, and stores it in Postgres and Qdrant. Each run stamps a classification on what it ingests: `public`, `internal` or `confidential:<domain>`. Code relationships go straight into the knowledge graph. Relationships a chat model finds in text wait as candidates until someone confirms them in the admin UI.
+Ingestion feeds the catalogue. It clones a repository, splits code by symbol and text by paragraph, embeds each chunk with a local Ollama model, and stores it in Postgres and Qdrant. Each run stamps a classification on what it ingests: `public`, `internal` or `confidential:<domain>`. Code relationships go straight into the knowledge graph. Relationships a chat model finds in text wait as candidates until someone confirms them in the admin UI. The model also sorts concepts into kinds, such as "Payment rail", and openCG records which document every graph fact came from.
 
 ```mermaid
 flowchart LR
@@ -228,6 +228,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - git ingestion with code and text knowledge-graph extraction;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
 - knowledge-graph reads and edits under the same entitlement, so each person sees only concepts and edges backed by documents they may read (since 2026-12-10). This adds a database script, `085_concept_source.sql`, with two tables that record what each document said about each concept and when each document was last extracted. A stack created before then needs that script and a re-extraction; see [upgrading a stack that already has a graph](./docs/OPERATIONS.md#upgrading-a-stack-that-already-has-a-graph);
+- a domain ontology on the knowledge graph (since 2026-12-10): concepts sorted into kinds a chat model proposes and you review, links from concepts to the documents and code behind them, `implemented_by` edges from concepts to matching code symbols, and lineage for every graph fact, all under the same entitlement. This adds a database script, `100_ontology.sql`, with tables for kinds and their labels, links, and an append-only lineage log. A stack created before then needs that script; see [concept kinds, links and lineage](./docs/OPERATIONS.md#concept-kinds-links-and-lineage);
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, and optional Prometheus, Tempo and Grafana dashboards (`make up-obs`).
 
