@@ -123,11 +123,11 @@ The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
 - `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
-Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
+Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed), `GET /entities/{id}` (a denied entity is a `404`, like a missing one) and every graph route. Graph concepts and edges are judged by the documents behind them, so a reader sees only what readable documents say; see [Who sees which graph items](./ARCHITECTURE.md#who-sees-which-graph-items). There is no bypass for `admin`: an admin without the `legal` role doesn't see a concept that only `confidential:legal` documents mention.
 
 OPA's own REST API is locked down: OPA runs with `--authorization=basic` and `infra/opa/policies/system_authz.rego` allows only `POST /v1/data/opencg/...` decision queries and `GET /health`. Any attempt to change policy or data through the API (`PUT /v1/data/...`, `PUT /v1/policies/...`) gets `401`. The debugging port (`OPENCG__OPA__HOST_PORT`, default 8281) is always bound to `127.0.0.1`, whatever `OPENCG__BIND_ADDRESS` is.
 
-To change the rules, edit `infra/opa/policies/*.rego` or `infra/opa/data/opencg.json`, run `make opa-revision` (the revision is a hash of the policy and data files and is written into every audit decision), then `make opa-test`, and restart `opa`. If OPA is down, slow (`OPENCG__OPA__TIMEOUT_MS`, default 2000) or returns a partial answer, requests are **denied**: `/retrieve` returns `503 policy_unavailable` and still writes an `outcome = "error"` audit row.
+To change the rules, edit `infra/opa/policies/*.rego` or `infra/opa/data/opencg.json`, run `make opa-revision` (the revision is a hash of the policy and data files and is written into every audit decision), then `make opa-test`, and restart `opa`. If OPA is down, slow (`OPENCG__OPA__TIMEOUT_MS`, default 2000) or returns a partial answer, requests are **denied**: `/retrieve` returns `503 policy_unavailable` and still writes an `outcome = "error"` audit row, and the entity and graph routes return `503` with the same generic body, never the policy client's error text. The admin UI's graph pages then say the access policy is unavailable instead of showing an empty graph.
 
 To label content, ingest with a classification: `opencg-ingest git <url> --classification confidential:legal` (CLI) or `{"repo_url": …, "classification": "confidential:legal"}` on `POST /run/git` (admin UI "Run now").
 
@@ -168,6 +168,7 @@ A single `opencg.yaml` file is the source of truth. Environment variables overri
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
+| `OPENCG__GRAPH__LIST_SCAN_LIMIT` | `1000` | Most rows a graph concept or edge list reads before filtering to what the caller may see. `total` and paging cover only those rows. |
 | `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
 | `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
 
@@ -194,6 +195,29 @@ Text extraction is controlled by:
 | `OPENCG__PROVIDERS__EXTRACTION__CHAT_QPS` | empty | Reserved rate limit; empty means unbounded. |
 
 The active prompt and JSON response contract are documented in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+
+### Upgrading a stack that already has a graph
+
+openCG records which document contributed each concept name, description, alias and edge, so it can show each caller only what their readable documents say. A volume created before that record existed needs one script, and its graph shows names only until you re-extract.
+
+1. Apply the script. It is safe to run twice:
+
+   ```bash
+   make db-apply SQL=085_concept_source.sql
+   ```
+
+   Until you do, the pipeline's and the ingestion service's `/readyz` return `503` and name `085_concept_source.sql`.
+2. Re-run text extraction, so descriptions and aliases come back. It processes every chunk that has no extraction record yet:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml exec ingestion \
+     uv run --package opencg-ingestion \
+     python -m opencg_ingestion.cli re-extract
+   ```
+
+3. Re-ingest each code repository with `make ingest-git REPO=<repo-url>`, so code symbols come back.
+
+Success looks like concepts in `/graph` showing their descriptions again. Re-extraction calls the chat model once per chunk; scope it with `--source` and `--since` on a large catalogue. A concept learned from a document that has changed since it was extracted stays hidden until that document is extracted again.
 
 ## Ingestion
 
@@ -234,7 +258,7 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
   python -m opencg_ingestion.cli re-extract --source git --since 2026-06-01
 ```
 
-Chunks already processed by the current extractor version are skipped. Failures are counted and the command continues with later chunks.
+A chunk is skipped when it was already extracted from its current text and classification by the current extractor version. Add `--force` to re-extract every selected chunk anyway. Failures are counted and the command continues with later chunks.
 
 ### Bounded ingestion
 

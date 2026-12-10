@@ -35,16 +35,25 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 ### Knowledge graph
 
+Every graph route answers for the caller only. Each concept and edge is built from the documents behind it that the caller may read, so two callers can get different names, descriptions or confidence for the same concept, and a concept or edge with nothing readable behind it is not there at all. [`ARCHITECTURE.md`](./ARCHITECTURE.md#who-sees-which-graph-items) explains the rule.
+
 | Method and path | Purpose |
 |---|---|
-| `GET /graph/vocab` · `POST /graph/vocab` · `PATCH /graph/vocab/{name}` · `POST /graph/vocab/{name}/deprecate` | Relationship vocabulary |
+| `GET /graph/vocab` · `POST /graph/vocab` · `PATCH /graph/vocab/{name}` · `POST /graph/vocab/{name}/deprecate` | Relationship vocabulary (the same for every caller) |
 | `GET /graph/concepts?state=&search=&limit=&offset=` · `GET /graph/concepts/{id}` | Concept list and search; one concept with confirmed and candidate neighbours |
 | `POST /graph/concepts/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/concepts/{id}` · `POST /graph/concepts/merge` | Concept review: confirm, back to candidate, edit, tombstone, merge |
 | `GET /graph/edges?state=&type=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), ordered by confidence |
 | `POST /graph/edges/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/edges/{id}` | Edge review; `DELETE` tombstones |
 | `GET /graph/traverse?concept_id=&depth=&types=&limit=&include_candidates=` | Neighbourhood traversal (depth 1–4, default 2; the map offers 1–3) |
 
-Every graph write accepts an optional `{"reason": "…"}` and records a row in `opencg.graph_audit_log`.
+What each caller gets:
+
+- **Fields.** A concept's name, description, aliases and code symbol come from the caller's readable documents, plus any value a reviewer set by hand. An edge lists only the caller's readable evidence in `evidence_entity_ids`, and its `confidence` is the highest among those.
+- **Hidden items.** A concept or edge you can't see answers exactly as a missing one: `404` on `GET /graph/concepts/{id}` and on traversal from it. A traversal never passes through a hidden concept.
+- **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
+- **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
+
+Every graph write accepts an optional `{"reason": "…"}` and records a row in `opencg.graph_audit_log`. A write first checks the request itself (`400` for an empty patch or an unknown relationship type), then gives a hidden target, merge member or new edge endpoint the same response as a missing one. It changes nothing, and `opencg.access_audit_log` gets a `deny` row with reason `item_not_entitled` for each hidden ID. A successful write returns the item as you would read it.
 
 ## Ingestion service (`http://localhost:8100`)
 

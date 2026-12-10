@@ -6,8 +6,8 @@
 
 ## 2. Schema (`infra/postgres/init/085_concept_source.sql`)
 
-- [ ] 2.1 Create `opencg.concept_source`, its entity index and `opencg.entity_graph_state`; add `concept.owner_name`, `owner_description` and `owner_aliases`, and the two revision columns on `relationship_evidence` (design D1, D10, D12). Verify on a fresh volume with `make up-d` and `\d opencg.concept_source`.
-- [ ] 2.2 Backfill and bind source and evidence rows as in D11. Verify by running `make db-apply SQL=085_concept_source.sql` twice on a stack with existing graph rows: the second run adds no rows and raises no error, and evidence created before its chunk's `updated_at` stays unbound.
+- [x] 2.1 Create `opencg.concept_source`, its entity index and `opencg.entity_graph_state`; add `concept.owner_name`, `owner_description` and `owner_aliases`, and the two revision columns on `relationship_evidence` (design D1, D10, D12). Verify on a fresh volume with `make up-d` and `\d opencg.concept_source`. Verified 2026-12-10 on a fresh volume in a throwaway container built from `infra/postgres` (the shared dev volume was kept): both tables, the index and the five columns are present.
+- [x] 2.2 Backfill and bind source and evidence rows as in D11. Verify by running `make db-apply SQL=085_concept_source.sql` twice on a stack with existing graph rows: the second run adds no rows and raises no error, and evidence created before its chunk's `updated_at` stays unbound. Verified 2026-12-10 on the dev volume (619 concepts, 3,123 evidence rows): the first run added 1,662 source rows and bound 1,523 evidence rows; the second added and bound none; none of the 1,600 evidence rows older than their entity's `updated_at` was bound.
 - [x] 2.3 Add the new table and columns to `storage/schema.py REQUIRED`; `test_schema.py` covers the missing-script message.
 
 ## 3. Ingestion: writers, invalidation and re-extract
@@ -44,9 +44,9 @@
 
 ## 8. Documentation
 
-- [ ] 8.1 `docs/API.md`: what each graph route returns per caller, projection, `404` for hidden items, the generic `503`, and `total` and `has_more`. `docs/ARCHITECTURE.md`: graph entitlement, `concept_source` and revision binding. `docs/OPERATIONS.md`: applying `085_concept_source.sql`, then `re-extract` and re-ingesting code repositories. `make check-docs` passes.
-- [ ] 8.2 `SECURITY.md`: replace the "graph concepts and edges have no per-item entitlement" text; README feature status with the date; `CHANGELOG.md` entry.
-- [ ] 8.3 Comment on #20 that its design D11 must drop the withheld-lineage count, and that its provenance reads must use current, entitled contributions only.
+- [x] 8.1 `docs/API.md`: what each graph route returns per caller, projection, `404` for hidden items, the generic `503`, and `total` and `has_more`. `docs/ARCHITECTURE.md`: graph entitlement, `concept_source` and revision binding. `docs/OPERATIONS.md`: applying `085_concept_source.sql`, then `re-extract` and re-ingesting code repositories. `make check-docs` passes.
+- [x] 8.2 `SECURITY.md`: replace the "graph concepts and edges have no per-item entitlement" text; README feature status with the date; `CHANGELOG.md` entry.
+- [x] 8.3 Comment on #20 that its design D11 must drop the withheld-lineage count, and that its provenance reads must use current, entitled contributions only. Posted 2026-12-10: https://github.com/Intelliware/opencg/pull/20#issuecomment-7602422122 (#20 had already dropped the count; the comment asks it to keep that and to drop inputs from superseded revisions).
 
 ## 9. Ship
 
