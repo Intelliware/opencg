@@ -596,7 +596,7 @@ assert not hits, f"vector search returned confidential:legal hits to opencg-smok
       \"correlation_id\": \"smoke-$RUN_ID-backfill\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 2,
       \"token_budget\": 4000
     }")" || fail "backfill retrieve as opencg-smoke failed"
