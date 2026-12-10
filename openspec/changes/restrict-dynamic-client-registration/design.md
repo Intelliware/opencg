@@ -175,7 +175,7 @@ Recorded while building, 2026-12-08. Where an entry contradicts earlier text, th
 
 ### Rebased onto `split-keycloak-env`
 
-The build order puts this change after `split-keycloak-env` (draft PR #17), which moved the bundled Keycloak's secrets from `.env` into `.env.keycloak`. The rebase had no conflicts. What the split changes here:
+The build order puts this change after `split-keycloak-env` (draft PR #17), which moved the bundled Keycloak's secrets from `.env` into `.env.keycloak`. The first rebase had no conflicts. The rebase onto the split's review round 3 (2026-12-10) had one, in `docs/OPERATIONS.md`, where both sides added text after the plain-compose paragraph; both were kept. What the split changes here:
 
 - **Where the admin password lives.** `KC_BOOTSTRAP_ADMIN_PASSWORD` now comes from `OPENCG__KEYCLOAK__ADMIN_PASSWORD` in `.env.keycloak`. The remediation reads it from the container's environment, as planned, so only the compose command matters: `make idp-restrict-registration` uses the Makefile's `$(COMPOSE)`, which adds `--env-file .env.keycloak` when the file exists, and `$(PROFILES_ALL)` (both profiles, for the reason in D5 item 3).
 - **The production check's env files.** It writes the `.env`/`.env.keycloak` pair (D5 item 1). It never runs `scripts/keycloak-env.sh`: that preflight guards the repository's `.env`, which the check never reads, and the Keycloak database comes from Postgres's first-start init instead.
