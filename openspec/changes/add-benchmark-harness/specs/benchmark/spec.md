@@ -190,7 +190,7 @@ A0 SHALL give the model no documents and no tools. Its one completion per questi
 
 ### Requirement: Long-context arm
 
-A1 SHALL give the corpus and pack documents the identity may read from the divisions of the question's answering, supporting and near documents, interleaved round-robin across division and classification groups in a fixed order and added while they fit, skipping any that don't. It MUST record what was included, and for gemma4:31b set and record the context window on every request. The scorecard MUST label A1's division routing as an oracle.
+A1 SHALL give the corpus and pack documents the identity may read from the divisions of the question's answering, supporting and near documents, interleaved round-robin across division and classification groups in a fixed order and added while they fit, skipping any that don't, with each group's smallest document added first. It MUST record what was included, and for gemma4:31b set and record the context window on every request. The scorecard MUST label A1's division routing as an oracle.
 
 #### Scenario: Truncation keeps every group
 

@@ -60,6 +60,22 @@ def test_a1_truncation_keeps_every_group(ds) -> None:
     assert {"public", "internal", "confidential:retail"} <= classes | {"pack"}
 
 
+def test_a1_leaves_no_group_empty_when_one_document_each_fits(ds) -> None:
+    # retail's public and internal groups lead with a large document; the round-robin
+    # alone took the public one and two small ones, then had no room for an internal one
+    big = {"retail-overview", "mortgage-guide"}
+    read = lambda d: "x" * (3500 if d.id in big else 35)  # noqa: E731
+    small = arms.estimate_doc_tokens("x" * 35, 3.5)
+    large = arms.estimate_doc_tokens("x" * 3500, 3.5)
+    full = arms.build_a1_context(ds, q(ds, "q-lookup"), "retail", 10**9, 0, read=read)
+    window = large + 2 * small  # room for one small document from each of the 3 groups
+    ctx = arms.build_a1_context(ds, q(ds, "q-lookup"), "retail", window, 0, read=read)
+    assert ctx.empty_groups == []
+    assert ctx.tokens <= window
+    # the context keeps the round-robin order of the full one
+    assert ctx.included == [i for i in full.included if i in ctx.included]
+
+
 def test_a1_window_smaller_than_the_groups(ds) -> None:
     read = lambda d: "x" * 350  # noqa: E731
     per_doc = arms.estimate_doc_tokens("x" * 350, 3.5)

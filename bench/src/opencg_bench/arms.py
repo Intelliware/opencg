@@ -104,7 +104,9 @@ def build_a1_context(
     include_packs: bool = True,
 ) -> A1Context:
     """The documents for A1, interleaved round-robin across (division, classification)
-    groups in a fixed order, added while they fit (skip and continue), D3.
+    groups in a fixed order, added while they fit (skip and continue), D3. Each group's
+    smallest document goes in first, so a group is left empty only when one document from
+    every group can't fit; the context keeps the round-robin order.
 
     `include_packs` follows the live pack state: on a corpus-only stack the packs aren't
     in the index, so A1 mustn't see them either (one document universe, D2)."""
@@ -125,21 +127,35 @@ def build_a1_context(
         interleaved += [groups[k][i] for k in order if i < len(groups[k])]
 
     budget = max(0, window - reserve)
-    used, parts, included = 0, [], []
+    bodies = [read(d) for d in interleaved]
+    costs = [estimate_doc_tokens(b, chars_per_token) for b in bodies]
+    used = 0
+    chosen: set[int] = set()
+
+    def add(i: int) -> bool:
+        nonlocal used
+        if i in chosen or used + costs[i] > budget:
+            return False
+        used += costs[i]
+        chosen.add(i)
+        return True
+
+    by_group: dict[tuple[str, int], list[int]] = {}
+    for i, d in enumerate(interleaved):
+        by_group.setdefault((d.division, _cls_key(d.classification)), []).append(i)
+    for key in order:  # one document per group first: the smallest, ties in group order
+        add(min(by_group[key], key=lambda i: costs[i]))
+    for i in range(len(interleaved)):
+        add(i)
+    parts, included = [], []
     filled: set[tuple[str, int]] = set()
-    skipped = 0
-    for d in interleaved:
-        body = read(d)
-        block = f"Document ID: {d.id}\nTitle: {d.title}\n\n{body}"
-        tokens = estimate_doc_tokens(body, chars_per_token)
-        if used + tokens > budget:
-            skipped += 1
-            continue
-        used += tokens
-        parts.append(block)
+    for i in sorted(chosen):
+        d = interleaved[i]
+        parts.append(f"Document ID: {d.id}\nTitle: {d.title}\n\n{bodies[i]}")
         # pack documents are tagged so they never collide with a corpus ID (D8)
         included.append(d.id if d.origin == "corpus" else f"pack:{d.id}")
         filled.add((d.division, _cls_key(d.classification)))
+    skipped = len(interleaved) - len(chosen)
     names = {0: "public", 1: "internal", 2: "confidential"}
     empty = [f"{div}/{names[c]}" for div, c in order if (div, c) not in filled]
     inc = set(included)
