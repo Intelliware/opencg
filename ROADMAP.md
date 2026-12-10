@@ -118,15 +118,15 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 ### add-graph-entitlement
 
 - **Status:** proposed
-- **Size:** M
-- **Capabilities:** knowledge-graph, entitlement-audit, smoke-testing, admin-ui
+- **Size:** L
+- **Capabilities:** knowledge-graph, ingestion, entitlement-audit, smoke-testing, admin-ui
 - **Depends on:** none
 - **Source:** add-identity-and-opa task 15.10
 - **Owner:** `emphilip`
 
 **Problem:** `/graph/*` applies no entitlement. Any caller with `graph.read` (the `reader` role) sees concepts, model-written descriptions and relationships extracted from confidential entities, and the IDs of those entities.
 
-**Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Cover it in smoke and e2e for each role.
+**Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Drop a chunk's graph contributions when its content or classification changes, and let `re-extract` refill legacy chunks, since a reclassified chunk otherwise keeps its old confidential contributions. Show a policy outage on the graph pages. Cover it in smoke and e2e for each role.
 
 ### add-document-links
 
