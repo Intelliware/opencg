@@ -66,6 +66,11 @@
 - [x] 9.7 `docs/OPERATIONS.md`: `make up-d` (rebuild and recreate) after a profile change, and `increase(…)` rather than the cumulative counter
 - [x] 9.8 MCP schema: `minLength: 1` and `minItems: 1` on the filter values, matching the call-time check. Tests
 - [ ] 9.9 Re-run 8.1 once the stack is rebuilt from this branch: vectors written before 9.4 carry no fingerprint and count as mismatched until re-ingested
+- [x] 9.10 Heading paths, second review: the tracker caches the joined path and rejoins only on a heading line (peak `tracemalloc` on a 48 KB one-paragraph file with four long headings: 2.1 MB before, 0.4 MB after, guarded by a 1 MB test bound); paragraphs reach the tracker unstripped, so a fence indented four spaces after a blank line inside fenced code stays code; the heading lookahead stops at the slice's end. Tests
+- [x] 9.11 Front matter: `ValueError` from an out-of-range escape (`"\U00110000"`), which `BaseLoader` still raises, falls back like invalid YAML. Test
+- [x] 9.12 Document template: a field with a conversion or format spec (`{text!x}`, `{text:d}`, `{text:.0}`, `{text:{missing}}`) fails at config load. Tests
+- [x] 9.13 `top_k`: 1 to 200 on `RetrievalRequest` (HTTP 422 otherwise) and at MCP call time, as advertised; `candidate_limit` caps at 200 with backfill off too. Tests
+- [x] 9.14 `docs/OPERATIONS.md`: `make up-d` does not rebuild, so an `opencg.yaml` edit needs `docker compose … build pipeline ingestion` first (profile and pricing); the zero-mismatch check applies only with `document_profile` on. `docs/API.md`: the `top_k` range
 
 ## 10. Verify and ship
 
