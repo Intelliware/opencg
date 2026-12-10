@@ -8,7 +8,7 @@
 
 ## 2. Reads and proxy wording
 
-- [ ] 2.1 Add `listKinds`, `getKind`, `listConceptsByKind`, `getConceptLinks`, `getLineage` and `listLinkVocab` to `src/lib/api.ts`, each in `pageRead()` and returning `ok`, `missing` or `policy_unavailable` (D11); `listKinds` wrapped in `cache()`. Verify with a vitest per reader for 200, 404, 503 `policy_unavailable`, another 503 (throws) and 403 (goes to `pageRead()`).
+- [ ] 2.1 Add `listKinds`, `getKind`, `listConceptsByKind`, `getConceptLinks`, `getLineage` and `listLinkVocab` to `src/lib/api.ts`, each in `pageRead()` and returning `ok`, `missing` or `policy_unavailable` (D11), detecting the outage with `src/lib/policy.ts` from `add-graph-entitlement`; `listKinds` wrapped in `cache()`. Verify with a vitest per reader for 200, 404, 503 `policy_unavailable`, another 503 (throws) and 403 (goes to `pageRead()`).
 - [ ] 2.2 Teach `src/lib/graph-actions.ts` the kind, alias and link nouns and the merge and alias-review verbs. Verify with a vitest covering every write route in `add-domain-ontology` D12 (for example "confirm this kind", "reject this alias", "edit this link").
 - [ ] 2.3 Add pure helpers: the kind trail (stops at a missing parent or a repeat), the kind tree (nested by visible parent), search grouping by kind, and lineage grouping (document folds, merge nesting). Verify each with vitest, including a hidden parent and a parent cycle.
 
