@@ -54,37 +54,51 @@ export default async function globalSetup() {
   const runId = `e2e-${stamp}-${process.pid}`;
   const uiRunId = `${runId}-ui`;
 
-  console.log(`[e2e] run ${runId}: applying the smoke + e2e overlays (auth mode ${TEST_AUTH_MODE})`);
-  fixture("up");
-  const ready = [waitFor(`${PIPELINE_URL}/readyz`), waitFor(`${ADMIN_URL}/api/healthz`)];
-  if (TEST_AUTH_MODE === "oidc") ready.push(waitFor(`${OIDC_ISSUER}/.well-known/openid-configuration`));
-  await Promise.all(ready);
-
-  if (TEST_AUTH_MODE === "oidc") {
-    console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin) and bob (reader)`);
-    await saveSignedInState("alice", ALICE_STATE);
-    await saveSignedInState("bob", BOB_STATE);
-  }
-
-  // Prune what earlier smoke and e2e runs left, so their identical copies don't
-  // crowd this run's lookups. Output arrives when it finishes (spawnSync).
-  console.log("[e2e] pruning earlier smoke fixture copies");
-  console.log(fixture("prune").trim());
-  fixture("create", runId);
-  const summary = fixture("ingest", runId);
-  if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(summary)) {
-    throw new Error(`fixture ingest produced no chunks:\n${summary}`);
-  }
-  // A second copy for ingestion.spec.ts to ingest through the UI, so that run
-  // never touches the entities the other specs assert on.
-  fixture("create", uiRunId);
-
-  process.env.E2E_RUN_ID = runId;
-  process.env.E2E_UI_RUN_ID = uiRunId;
-
-  return async () => {
+  const teardown = async () => {
     fixture("remove", runId);
     fixture("remove", uiRunId);
     if (process.env.E2E_KEEP_OVERLAY !== "1") fixture("restore");
   };
+
+  console.log(`[e2e] run ${runId}: applying the smoke + e2e overlays (auth mode ${TEST_AUTH_MODE})`);
+  try {
+    fixture("up");
+    const ready = [waitFor(`${PIPELINE_URL}/readyz`), waitFor(`${ADMIN_URL}/api/healthz`)];
+    if (TEST_AUTH_MODE === "oidc") ready.push(waitFor(`${OIDC_ISSUER}/.well-known/openid-configuration`));
+    await Promise.all(ready);
+
+    if (TEST_AUTH_MODE === "oidc") {
+      console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin) and bob (reader)`);
+      await saveSignedInState("alice", ALICE_STATE);
+      await saveSignedInState("bob", BOB_STATE);
+    }
+
+    // Prune what earlier smoke and e2e runs left, so their identical copies don't
+    // crowd this run's lookups. Output arrives when it finishes (spawnSync).
+    console.log("[e2e] pruning earlier smoke fixture copies");
+    console.log(fixture("prune").trim());
+    fixture("create", runId);
+    const summary = fixture("ingest", runId);
+    if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(summary)) {
+      throw new Error(`fixture ingest produced no chunks:\n${summary}`);
+    }
+    // A second copy for ingestion.spec.ts to ingest through the UI, so that run
+    // never touches the entities the other specs assert on.
+    fixture("create", uiRunId);
+  } catch (error) {
+    // Playwright runs no teardown when global setup throws, so a failed setup
+    // would otherwise leave the stack on the test overlays.
+    console.error("[e2e] setup failed; removing this run's fixture copies and restoring the stack");
+    try {
+      await teardown();
+    } catch (cleanupError) {
+      console.error(`[e2e] could not restore the stack: ${String(cleanupError)}`);
+    }
+    throw error;
+  }
+
+  process.env.E2E_RUN_ID = runId;
+  process.env.E2E_UI_RUN_ID = uiRunId;
+
+  return teardown;
 }
