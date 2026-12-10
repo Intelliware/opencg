@@ -41,6 +41,7 @@ from opencg_bench.leaks import (
     tool_context,
 )
 from opencg_bench.prices import Price, Usage
+from opencg_bench.providers import ANSWER_SCHEMA
 from opencg_bench.results import RunStore
 from opencg_bench.scoring import scattershot, score
 from opencg_bench.settings import BENCH
@@ -134,8 +135,9 @@ def answer_text(rec: dict) -> str:
 
 def _readable_arguments(raw: str) -> str:
     """A malformed call's JSON arguments as text: escapes decoded, so "\\nHarbour" reads
-    as a line break and "Harbour", not a word glued to an "n". Clipped JSON that won't
-    parse has its common escapes decoded by hand."""
+    as a line break and "Harbour", not a word glued to an "n". An object's keys are text
+    too ({"Harbour team": true}). Clipped JSON that won't parse has its common escapes
+    decoded by hand."""
     try:
         value = json.loads(raw)
     except json.JSONDecodeError:
@@ -147,12 +149,15 @@ def _readable_arguments(raw: str) -> str:
             raw,
         )
     strings: list[str] = []
+    fields = set(ANSWER_SCHEMA["properties"])
 
-    def walk(v) -> None:
+    def walk(v, top: bool = False) -> None:
         if isinstance(v, str):
             strings.append(v)
         elif isinstance(v, dict):
-            for x in v.values():
+            for k, x in v.items():
+                if not (top and k in fields):  # the schema's own names say nothing
+                    strings.append(str(k))
                 walk(x)
         elif isinstance(v, list):
             for x in v:
@@ -160,7 +165,7 @@ def _readable_arguments(raw: str) -> str:
         elif v is not None:
             strings.append(str(v))
 
-    walk(value)
+    walk(value, top=True)
     return "\n".join(strings)
 
 

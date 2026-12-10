@@ -78,7 +78,9 @@ async def test_live_stack_mcp_authenticates_every_request(monkeypatch) -> None:
             return f"tok-{identity}"
 
     monkeypatch.setattr(cli, "mcp_session", fake_session)
-    ep = Endpoints("http://m/mcp", "http://q", "http://o", "http://localhost:8380", "postgresql://x")
+    ep = Endpoints(
+        "http://m/mcp", "http://q", "http://o", "http://localhost:8380", "postgresql://x"
+    )
     async with httpx.AsyncClient() as http:
         live = cli.LiveStack(ep, http, Tokens(), load_config())
         async with live.mcp("acct") as s:

@@ -94,7 +94,7 @@ The phases run in this order: owner decisions and the seed; harness build; corpu
 - [ ] 7.1 Calibration runs from the local checkout (`CORPUS_DIR`, `BENCH_UNPINNED=1`, `SLICE=dev`, `LIMIT=20` per kind), every arm on gemma4:31b; check costs and the per-conversation times in D9 against the estimate, and the A0 `fictional` threshold
 - [ ] 7.2 Two-sided calibration audit on gemma4:31b: 40 right and 40 not-right outcomes, stratified by kind, plus every `mixed`, counting negated phrases and bare-number matches; fix the scorer or `expect` in the corpus; report the audit in the pull request, with A3's development-slice reader withheld rate: below 60%, revisit δ_R with the owner before 8.2 (review R1)
 - [ ] 7.3 Owner confirms or changes the `mixed` decision (not right by default) from the audit
-- [ ] 7.4 Lock the scorer version (scorer 2.5 since 2026-12-08)
+- [ ] 7.4 Lock the scorer version (scorer 2.6 since 2026-12-10)
 - [ ] 7.5 Tag corpus `v1.1.0`; pin its published asset's checksum in `demo/corpora.json` (on top of the v1.0.0 pin fixed in `add-demo-corpus`); reseed once (12–14 minutes or a little more) and confirm `make demo-corpus-smoke` reports no leaks
 
 ## 8. Statistical review and pre-registration

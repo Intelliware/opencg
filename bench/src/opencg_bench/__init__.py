@@ -16,5 +16,6 @@ __version__ = "0.1.0"
 # 2.2: the scorer 2 review's fixes (design D6, "Scorer 2.2"); 2.3: the scorer 2.2
 # review's fixes (design D6, "Scorer 2.3"); 2.4: the scorer 2.3 review's fixes (design D6,
 # "Scorer 2.4"); 2.5: a unit after modifier words counts for reader-set disclosure and
-# leaks too (design D6, "Scorer 2.5").
-SCORER_VERSION = "2.5"
+# leaks too (design D6, "Scorer 2.5"); 2.6: the approving review's scorer cases (design D6,
+# "Scorer 2.6").
+SCORER_VERSION = "2.6"

@@ -61,7 +61,9 @@ def test_the_cli_runs_the_plan_by_default_without_an_anthropic_key(monkeypatch, 
     monkeypatch.setattr(
         cli,
         "endpoints",
-        lambda: cli.Endpoints("http://m", "http://q", "http://o", "http://localhost:8380", "postgresql://x"),
+        lambda: cli.Endpoints(
+            "http://m", "http://q", "http://o", "http://localhost:8380", "postgresql://x"
+        ),
     )
     assert cli.main(["run"]) == 1
     assert seen["models"] == ["gemma"]

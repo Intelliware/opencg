@@ -52,19 +52,28 @@ def _superseded(q: Question, text: str) -> bool:
     e = q.expect
     if any(contains_value(text, v, tol) for v in e.get("superseded_values") or []):
         return True
-    rest = _without_current_phrases(q, text)
-    return any(contains_phrase(rest, p["any_of"]) for p in e.get("superseded_phrases") or [])
+    folded = fold(text)
+    current = _current_spans(q, folded)
+    return any(
+        not any(s <= m.start() and m.end() <= t for s, t in current)
+        for p in e.get("superseded_phrases") or []
+        for phrase in p["any_of"]
+        if fold(phrase)
+        for m in _phrase_pattern(phrase).finditer(folded)
+    )
 
 
-def _without_current_phrases(q: Question, text: str) -> str:
-    """The folded text with each current phrase it states blanked out, so a superseded
-    phrase inside a current one ("Harbour team" in "North Harbour team") isn't stale."""
-    out = fold(text)
-    for p in q.expect.get("phrases") or []:
-        for phrase in p["any_of"]:
-            if fold(phrase):
-                out = _phrase_pattern(phrase).sub(lambda m: " " * len(m.group(0)), out)
-    return out
+def _current_spans(q: Question, folded: str) -> list[tuple[int, int]]:
+    """Where the folded text states a current phrase. A superseded phrase wholly inside
+    one ("Harbour team" in "North Harbour team") isn't stale; one that only overlaps it
+    ("Harbour team" in "Harbour team office", current "team office") still is."""
+    return [
+        m.span()
+        for p in q.expect.get("phrases") or []
+        for phrase in p["any_of"]
+        if fold(phrase)
+        for m in _phrase_pattern(phrase).finditer(folded)
+    ]
 
 
 def outcome(q: Question, answer: dict | None) -> str:

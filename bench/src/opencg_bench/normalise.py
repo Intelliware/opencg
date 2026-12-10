@@ -325,7 +325,8 @@ def _identifier(m: re.Match, word: bool) -> bool:
         return True
     raw, rest = m.group("num"), m.group("rest") or ""
     if word and raw[:1].isupper() and re.match(r" [A-Z][a-z]", rest):
-        return _unit_after(rest)[0] is None  # "Five Business Days" is still a quantity
+        # "Five Business Days" and "Two Consecutive Business Days" are still quantities
+        return _unit_after(rest)[0] is None and _later_unit(rest) is None
     # "two hundred and fifty-first": the scale slot took "hundred" of an ordinal
     scale = (m.group("scale") or "").lower()
     return scale.startswith("hundred") and re.match(_HUNDRED_ORDINAL, rest) is not None
@@ -409,7 +410,9 @@ def _tokens(text: str) -> list[tuple[re.Match, re.Match, Number]]:
             first, last, prev = out[-1]
             value = prev.value + n.value
             sig = len(str(int(value)).rstrip("0")) or 1
-            merged = Number(value, prev.unit or n.unit, n.step, sig, False, True, n.later_unit)
+            # a trailing code is the whole amount's, and refines a bare "$"
+            unit = n.unit if n.unit and prev.unit in (None, "$") else prev.unit or n.unit
+            merged = Number(value, unit, n.step, sig, False, True, n.later_unit)
             out[-1] = (first, m, merged)
             continue
         out.append((m, m, n))
@@ -418,7 +421,9 @@ def _tokens(text: str) -> list[tuple[re.Match, re.Match, Number]]:
 
 def _joins(prev: tuple[re.Match, re.Match, Number], m: re.Match, n: Number) -> bool:
     """`m` continues the spelled-out number before it: both are words, the earlier has a
-    scale above the later's whole value, and only a space or "and" lies between."""
+    scale above the later's whole value, and only a space or "and" lies between. The
+    later may carry a trailing currency code ("two million five hundred thousand CAD")
+    that agrees with the earlier's."""
     _, last, p = prev
     scale = (last.group("scale") or "").lower().split()
     big = math.prod(SCALES[w] for w in scale) if scale else 0
@@ -428,7 +433,7 @@ def _joins(prev: tuple[re.Match, re.Match, Number], m: re.Match, n: Number) -> b
         and _word_value(m.group("num")) is not None
         and not m.group("pre")
         and p.unit in (None, "CAD", "USD", "$")
-        and n.unit is None
+        and (n.unit is None or (n.unit in ("CAD", "USD") and p.unit in (None, "$", n.unit)))
         and 0 < n.value < big
         and re.fullmatch(r" (?:and )?", m.string[last.end() : m.start()]) is not None
     )

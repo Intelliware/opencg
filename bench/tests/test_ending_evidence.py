@@ -242,6 +242,16 @@ def test_escaped_arguments_keep_word_boundaries() -> None:
     assert contains_phrase(text, ["Harbour team"])
 
 
+def test_a_malformed_calls_object_keys_are_read() -> None:
+    from opencg_bench.normalise import contains_phrase
+
+    for value in ({"answer": {"Harbour team": True}, "abstain": False}, {"Harbour team": True}):
+        ending = {"submit_answer": {"arguments": json.dumps(value)}}
+        text = report.answer_text({"answer": None, "ending": ending})
+        assert contains_phrase(text, ["Harbour team"])
+        assert "abstain" not in text  # the schema's own field names aren't answer text
+
+
 async def test_every_malformed_submit_answer_in_a_turn_is_kept() -> None:
     first = {"answer": "x", "abstain": "no", "citations": []}
     second = {"answer": "The limit is CAD 41 million.", "abstain": "maybe", "citations": []}

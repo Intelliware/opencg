@@ -22,7 +22,7 @@ from opencg_bench.scoring import discloses, outcome, score
 
 
 def test_the_scorer_version_is_2_5() -> None:
-    assert SCORER_VERSION == "2.5"
+    assert SCORER_VERSION == "2.6"
 
 
 # 1. percentage points are "percentage points" or "pp"; a bare "points" is a count
@@ -888,12 +888,16 @@ def test_one_and_1_consecutive_business_day_score_alike() -> None:
         # but an amount, a quantity in title case or a plain count still counts
         ("USD1,000", [(1000.0, "USD")]),
         ("Five Business Days", [(5.0, "business days")]),
+        ("Two Consecutive Business Days", [(2.0, None)]),
         ("in 2 tiers", [(2.0, None)]),
         # ordinals and spelled-out compounds
         ("the two hundred and fifty-first", []),
         ("the two hundredth", []),
         ("2 hundred months", [(200.0, "months")]),
         ("CAD two million five hundred thousand", [(2_500_000.0, "CAD")]),
+        ("Two million five hundred thousand CAD", [(2_500_000.0, "CAD")]),
+        ("$two million five hundred thousand USD", [(2_500_000.0, "USD")]),
+        ("CAD two million five hundred thousand USD", [(2_000_000.0, "CAD"), (500_000.0, "USD")]),
         ("two million and fifty thousand", [(2_050_000.0, None)]),
         ("three million, two hundred", [(3_000_000.0, None), (200.0, None)]),
         # runs of spaces
@@ -913,6 +917,34 @@ def test_a_spelled_out_compound_is_one_value() -> None:
     q = quantity(text)
     assert q is not None and q.value == 2_500_000
     assert not contains_value("Tier 2 support", {"value": 2})
+
+
+def test_a_title_cased_modifier_keeps_the_later_unit() -> None:
+    (n,) = numbers("Two Consecutive Business Days")
+    assert n.later_unit == "business days"
+    assert contains_value("Within Two Consecutive Business Days.", {"value": 2, "unit": "days"})
+
+
+@pytest.mark.parametrize(
+    ("answer", "out"),
+    [
+        ("The team office handles it.", "correct"),
+        # "Harbour team" only overlaps the current "team office": it is still stated
+        ("The Harbour team office handles it.", "mixed"),
+    ],
+)
+def test_a_superseded_phrase_overlapping_a_current_one_is_stated(answer, out) -> None:
+    q = Question(
+        "s",
+        "supersession",
+        "Who handles it?",
+        {
+            "phrases": [{"any_of": ["team office"]}],
+            "superseded_phrases": [{"any_of": ["Harbour team"]}],
+        },
+        "x",
+    )
+    assert outcome(q, {"answer": answer, "abstain": False}) == out
 
 
 @pytest.mark.parametrize(
