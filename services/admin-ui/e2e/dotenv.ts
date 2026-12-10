@@ -2,16 +2,22 @@
 // follows Compose's rules. Both are tested against values Docker Compose itself
 // resolved: scripts/tests/fixtures/compose-env-cases.json (e2e/dotenv.unit.ts here).
 //   - `NAME=value` or `NAME: value`, an optional `export `, whitespace around the
-//     name and the separator, `#` comment lines, a trailing CR; the last
-//     assignment wins;
-//   - unquoted: an inline ` #` comment and surrounding whitespace are dropped;
-//   - "...": \" \\ \n \t \r and \$ are unescaped (others kept); may span lines;
+//     name and the separator, `#` comment lines, a trailing CR, a UTF-8 byte
+//     order mark before the first line; the last assignment wins;
+//   - a bare `NAME` takes the value NAME already has (environment first, then
+//     earlier assignments), and assigns nothing if it has none;
+//   - unquoted: an inline comment starting at a space followed by `#` (not a
+//     tab) and trailing whitespace are dropped;
+//   - "...": \" \\ \n \t \r \a \b \f \v \$ and \0NNN (octal) are unescaped
+//     (others kept; \0 before anything but three octal digits drops the 0); may
+//     span lines;
 //   - '...': only \' is unescaped, nothing is interpolated; may span lines;
 //   - unquoted and "..." values are interpolated: $$ is a `$`; $NAME, ${NAME},
 //     ${NAME:-w}, ${NAME-w}, ${NAME:+w}, ${NAME+w} (nested), ${NAME:?w} and
 //     ${NAME?w}, looking up the environment first, then earlier assignments;
-//   - unterminated quotes or templates, a missing required variable and a name
-//     with a space throw an EnvFileError, which never contains a value.
+//   - unterminated quotes or templates, a missing required variable, a name with
+//     a space and a name with ASCII punctuation other than `_ . - [ ]` throw an
+//     EnvFileError, which never contains a value.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -28,8 +34,33 @@ export class EnvFileError extends Error {
 }
 
 const ESCAPED_DOLLAR = "\u0001";
+const DQ_ESCAPES: Record<string, string> = {
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  a: "\u0007",
+  b: "\b",
+  f: "\f",
+  v: "\v",
+  '"': '"',
+  "\\": "\\",
+  $: ESCAPED_DOLLAR,
+};
 
 class TemplateError extends Error {}
+
+/** An own property only: `constructor` or `__proto__` must not come from Object.prototype. */
+function own(map: Env, name: string): string | undefined {
+  return Object.hasOwn(map, name) ? map[name] : undefined;
+}
+
+/** False to skip NAME (non-ASCII, which Compose accepts as a letter); throws where Compose fails. */
+function isName(name: string, line: number): boolean {
+  if (/[ \t]/.test(name)) throw new EnvFileError(line, "", "a name with a space");
+  if (/^[A-Za-z0-9_.[\]-]+$/.test(name)) return true;
+  if (/[!"#$%&'()*+,\/;<>?@\\^`{|}~]/.test(name)) throw new EnvFileError(line, "", "an invalid name");
+  return false;
+}
 
 function interpolate(s: string, lookup: (name: string) => string | undefined): string {
   let out = "";
@@ -98,11 +129,12 @@ export function parseEnvFile(
   env: Env = process.env,
   earlier: Record<string, string> = {},
 ): Record<string, string> {
-  const vars: Record<string, string> = { ...earlier };
-  const values: Record<string, string> = {};
-  const lookup = (name: string) => (env[name] !== undefined ? env[name] : vars[name]);
+  const vars: Record<string, string> = Object.assign(Object.create(null), earlier);
+  const values: Record<string, string> = Object.create(null);
+  const lookup = (name: string) => own(env, name) ?? own(vars, name);
   const lines = text.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > 0) lines[0] = lines[0].replace(/^\uFEFF/, "");
   let k = 0;
   while (k < lines.length) {
     const start = k + 1;
@@ -112,10 +144,15 @@ export function parseEnvFile(
     const e = line.indexOf("=");
     const c = line.indexOf(":");
     const sep = e >= 0 && (c < 0 || e < c) ? e : c;
-    if (sep < 0) continue;
+    if (sep < 0) {
+      const bare = line.replace(/[ \t]+$/, "");
+      if (!isName(bare, start)) continue;
+      const inherited = lookup(bare);
+      if (inherited !== undefined) vars[bare] = values[bare] = inherited;
+      continue;
+    }
     const name = line.slice(0, sep).replace(/[ \t]+$/, "");
-    if (/[ \t]/.test(name)) throw new EnvFileError(start, "", "a name with a space");
-    if (!/^[A-Za-z0-9_.-]+$/.test(name)) continue;
+    if (!isName(name, start)) continue;
     const v = line.slice(sep + 1).replace(/^[ \t]+/, "");
     const q = v[0];
     let value: string;
@@ -130,12 +167,13 @@ export function parseEnvFile(
             if (ch === "\\" && i < body.length - 1) {
               const nx = body[++i];
               if (q === "'") out += nx === "'" ? "'" : `\\${nx}`;
-              else if (nx === "n") out += "\n";
-              else if (nx === "t") out += "\t";
-              else if (nx === "r") out += "\r";
-              else if (nx === '"' || nx === "\\") out += nx;
-              else if (nx === "$") out += ESCAPED_DOLLAR;
-              else out += `\\${nx}`;
+              else if (Object.hasOwn(DQ_ESCAPES, nx)) out += DQ_ESCAPES[nx];
+              else if (nx === "0") {
+                const d = /^[0-9]{0,3}/.exec(body.slice(i + 1))?.[0] ?? "";
+                i += d.length;
+                const code = parseInt(d, 8);
+                out += /^[0-7]{3}$/.test(d) && code > 0 && code < 256 ? String.fromCharCode(code) : `\\${d}`;
+              } else out += `\\${nx}`;
               continue;
             }
             if (ch === q) {
@@ -156,8 +194,8 @@ export function parseEnvFile(
         }
         value = q === '"' ? interpolate(out, lookup) : out;
       } else {
-        const comment = /[ \t]#/.exec(v);
-        const raw = (comment ? v.slice(0, comment.index) : v).replace(/[ \t]+$/, "");
+        const comment = v.indexOf(" #");
+        const raw = (comment >= 0 ? v.slice(0, comment) : v).replace(/[ \t\r\v\f]+$/, "");
         value = interpolate(raw.replaceAll("$$", ESCAPED_DOLLAR), lookup);
       }
     } catch (err) {
@@ -181,7 +219,7 @@ export function readEnvFile(
   try {
     text = readFileSync(file, "utf8");
   } catch {
-    return {};
+    return Object.create(null);
   }
   try {
     return parseEnvFile(text, env, earlier);
@@ -200,5 +238,5 @@ export function readEnvFile(
 export function settingFrom(root: string, env: Env = process.env): (key: string, fallback?: string) => string {
   const fromEnvFile = readEnvFile(path.join(root, ".env"), env);
   return (key, fallback = "") =>
-    env[key] || readEnvFile(path.join(root, ".env.keycloak"), env, fromEnvFile)[key] || fromEnvFile[key] || fallback;
+    own(env, key) || readEnvFile(path.join(root, ".env.keycloak"), env, fromEnvFile)[key] || fromEnvFile[key] || fallback;
 }

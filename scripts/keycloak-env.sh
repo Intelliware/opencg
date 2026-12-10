@@ -43,21 +43,28 @@
 # itself resolved (scripts/tests/fixtures/compose-env-cases.json; the e2e suite's
 # services/admin-ui/e2e/dotenv.ts is a copy tested against the same file):
 #   - `NAME=value` or `NAME: value`, an optional `export `, whitespace around the
-#     name and the separator, `#` comment lines, a trailing CR; the last
-#     assignment wins;
-#   - unquoted: an inline ` #` comment and surrounding whitespace are dropped;
-#   - "...": \" \\ \n \t \r and \$ are unescaped (others kept), and the value
-#     may span lines;
+#     name and the separator, `#` comment lines, a trailing CR, a UTF-8 byte
+#     order mark before the first line; the last assignment wins;
+#   - a bare `NAME` takes the value NAME already has (shell first, then earlier
+#     assignments), and assigns nothing if it has none;
+#   - unquoted: an inline comment starting at a space followed by `#` (not a
+#     tab) and trailing whitespace are dropped;
+#   - "...": \" \\ \n \t \r \a \b \f \v \$ and \0NNN (octal) are unescaped
+#     (others kept; \0 before anything but three octal digits drops the 0), and
+#     the value may span lines;
 #   - '...': only \' is unescaped, nothing is interpolated, and it may span lines;
 #   - unquoted and "..." values are interpolated: $$ is a `$`; $NAME, ${NAME},
 #     ${NAME:-w}, ${NAME-w}, ${NAME:+w}, ${NAME+w} (nested), ${NAME:?w} and
 #     ${NAME?w}, looking up the shell first, then earlier assignments in this and
 #     earlier files;
-#   - unterminated quotes or templates, a missing required variable and a name
-#     with a space are errors.
+#   - unterminated quotes or templates, a missing required variable, a name with
+#     a space and a name with ASCII punctuation other than `_ . - [ ]` are errors.
 # Files are passed in KENV_FILES (one per line; the last is read, the earlier
 # ones only feed interpolation), never as awk operands, so a path with `=` is safe.
-_kenv_run() { # MODE (get|names|check) WANT FILE...
+# Modes: get (print WANT's value), names, check, dump ("NAME<TAB>VALUE" per name,
+# with \001 doubled and newline and tab written as \001n and \001t), and split
+# (KENV_MOVED and KENV_KEPT, see _kenv_split).
+_kenv_run() { # MODE WANT FILE...
 	local mode="$1" want="$2" files
 	shift 2
 	files="$(printf '%s\n' "$@")"
@@ -113,9 +120,34 @@ _kenv_run() { # MODE (get|names|check) WANT FILE...
 		if (mode == "check") printf "%d\t%s\t%s\n", line, name, kind
 		exit 3
 	}
+	# 0: a name; 1: not one, skipped (non-ASCII, which Compose accepts as a
+	# letter); fails on a space or ASCII punctuation, which Compose rejects.
+	function badname(s, line,    x) {
+		if (s ~ /[ \t]/) fail(line, "", "a name with a space")
+		if (s ~ /^[A-Za-z0-9_.\[\]-]+$/) return 0
+		for (x = 1; x <= length(s); x++)
+			if (index("!\"#$%&\047()*+,/;<>?@\\^`{|}~", substr(s, x, 1))) fail(line, "", "an invalid name")
+		return 1
+	}
+	function oct(d) { return substr(d, 1, 1) * 64 + substr(d, 2, 1) * 8 + substr(d, 3, 1) }
+	function enc(s) {
+		gsub(/\001/, "\001\001", s); gsub(/\n/, "\001n", s); gsub(/\t/, "\001t", s)
+		return s
+	}
+	function assign(name, value) {
+		vars[name] = value; isset[name] = 1
+		if (f == nf) got[name] = value
+	}
+	function own(name, from, to,    x) {
+		if (f != nf) return
+		for (x = from; x <= to; x++) owner[x] = name
+		if (!(name in listed)) { listed[name] = 1; order[++count] = name }
+		if (to > from && !multi) { multi = 1; multiname = name; multiline = from }
+	}
 	BEGIN {
 		nf = split(ENVIRON["KENV_FILES"], files, "\n")
 		mode = ENVIRON["KENV_MODE"]; want = ENVIRON["KENV_WANT"]
+		trail = "[ \t\r\013\014]+$"
 		for (f = 1; f <= nf; f++) {
 			n = 0
 			while ((r = (getline raw < files[f])) > 0) L[++n] = raw
@@ -124,15 +156,22 @@ _kenv_run() { # MODE (get|names|check) WANT FILE...
 			k = 1
 			while (k <= n) {
 				start = k; line = L[k++]; sub(/\r$/, "", line)
+				if (start == 1 && substr(line, 1, 3) == "\357\273\277") line = substr(line, 4)
 				if (line ~ /^[ \t]*(#|$)/) continue
 				sub(/^[ \t]+/, "", line)
 				if (line ~ /^export[ \t]+/) sub(/^export[ \t]+/, "", line)
 				e = index(line, "="); c = index(line, ":")
 				sep = (e && (!c || e < c)) ? e : c
-				if (!sep) continue
+				if (!sep) {
+					sub(/[ \t]+$/, "", line)
+					if (badname(line, start)) continue
+					val = lookup(line)
+					if (known) assign(line, val)
+					own(line, start, start)
+					continue
+				}
 				name = substr(line, 1, sep - 1); sub(/[ \t]+$/, "", name)
-				if (name ~ /[ \t]/) fail(start, "", "a name with a space")
-				if (name !~ /^[A-Za-z0-9_.-]+$/) continue
+				if (badname(name, start)) continue
 				v = substr(line, sep + 1); sub(/^[ \t]+/, "", v)
 				q = substr(v, 1, 1); err = ""
 				if (q == "\"" || q == "\047") {
@@ -147,8 +186,17 @@ _kenv_run() { # MODE (get|names|check) WANT FILE...
 								else if (nx == "n") out = out "\n"
 								else if (nx == "t") out = out "\t"
 								else if (nx == "r") out = out "\r"
+								else if (nx == "a") out = out "\007"
+								else if (nx == "b") out = out "\010"
+								else if (nx == "f") out = out "\014"
+								else if (nx == "v") out = out "\013"
 								else if (nx == "\"" || nx == "\\") out = out nx
 								else if (nx == "$") out = out "\001"
+								else if (nx == "0") {
+									d = substr(body, i + 1, 3); sub(/[^0-9].*$/, "", d); i += length(d)
+									if (d ~ /^[0-7][0-7][0-7]$/ && oct(d) > 0 && oct(d) < 256) out = out sprintf("%c", oct(d))
+									else out = out "\\" d
+								}
 								else out = out "\\" nx
 								continue
 							}
@@ -162,22 +210,33 @@ _kenv_run() { # MODE (get|names|check) WANT FILE...
 					}
 					value = (q == "\"") ? interp(out) : out
 				} else {
-					if (match(v, /[ \t]#/)) v = substr(v, 1, RSTART - 1)
-					sub(/[ \t]+$/, "", v)
+					if (match(v, / #/)) v = substr(v, 1, RSTART - 1)
+					sub(trail, "", v)
 					gsub(/\$\$/, "\001", v)
 					value = interp(v)
 				}
 				if (err != "") fail(start, name, err)
 				gsub(/\001/, "$", value)
-				vars[name] = value; isset[name] = 1
-				if (f == nf) {
-					if (!(name in got)) order[++count] = name
-					got[name] = value
-				}
+				assign(name, value)
+				own(name, start, k - 1)
 			}
 		}
 		if (mode == "get") { if (!(want in got)) exit 1; printf "%s", got[want]; exit 0 }
 		if (mode == "names") for (x = 1; x <= count; x++) print order[x]
+		if (mode == "dump") for (x = 1; x <= count; x++) if (order[x] in got) printf "%s\t%s\n", order[x], enc(got[order[x]])
+		if (mode == "split") {
+			if (multi) { printf "%s %d\n", multiname, multiline; exit 4 }
+			nw = split(want, wl, " ")
+			for (x = 1; x <= nw; x++) wanted[wl[x]] = 1
+			moved = ENVIRON["KENV_MOVED"]; kept = ENVIRON["KENV_KEPT"]
+			printf "" > moved; printf "" > kept
+			for (x = 1; x <= n; x++) {
+				eol = (x < n || ENVIRON["KENV_NOEOL"] != "1") ? "\n" : ""
+				dest = ((x in owner) && (owner[x] in wanted)) ? moved : kept
+				printf "%s%s", L[x], eol > dest
+			}
+			if (close(moved) != 0 || close(kept) != 0) exit 2
+		}
 		exit 0
 	}'
 }

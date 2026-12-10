@@ -744,7 +744,9 @@ def test_parser_matches_compose(tmp_path: Path, case: dict) -> None:
     )
     got = p.stdout.decode() if p.returncode == 0 else None
     assert got == case["expected"], p.stderr
-    if case["expected"] is None and len(paths) == 1:
+    if case.get("unset"):
+        assert p.returncode == 1, "unset, not an error"
+    elif case["expected"] is None and len(paths) == 1:
         check = subprocess.run(
             ["bash", "-c", 'source "$1"; kenv_check "$2"', "_", str(SCRIPT), paths[0]],
             capture_output=True,

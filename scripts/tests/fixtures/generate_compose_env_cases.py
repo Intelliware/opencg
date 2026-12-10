@@ -2,7 +2,8 @@
 
 Each case is one or more env files (passed with --env-file, in order), the shell
 variables Compose sees, and the variable to read. `expected` is the value
-`docker compose config` resolves for it, or null when Compose rejects the files.
+`docker compose config` resolves for it, or null when Compose rejects the files
+or (with `"unset": true`) leaves the variable unset.
 The shell parser (scripts/keycloak-env.sh) and the e2e copy
 (services/admin-ui/e2e/dotenv.ts) are both tested against this file.
 
@@ -80,9 +81,32 @@ CASES: list[tuple[str, list[str], dict[str, str], str]] = [
     ("unterminated-template", ["A=${dummy-secret"], {}, "A"),
     ("required-missing", ["A=${NOPE:?dummy-secret}"], {}, "A"),
     ("key-with-space", ["foo dummy-secret=x\nA=ok"], {}, "A"),
+    ("bom", ["\ufeffA=bom"], {}, "A"),
+    ("bom-before-comment", ["\ufeff# c\nA=after"], {}, "A"),
+    ("unquoted-tab-hash", ["A=v\t# c"], {}, "A"),
+    ("unquoted-space-tab-hash", ["A=v \t# c"], {}, "A"),
+    ("unquoted-trailing-vertical-tab", ["A=v\x0b"], {}, "A"),
+    ("dq-go-escapes", [r'A="a\ab\bf\fv\v"'], {}, "A"),
+    ("dq-octal", [r'A="\0101"'], {}, "A"),
+    ("dq-octal-not-three-digits", [r'A="x\01y\0z\08"'], {}, "A"),
+    ("dq-octal-too-big", [r'A="x\0777y"'], {}, "A"),
+    ("dq-octal-without-zero", [r'A="\101"'], {}, "A"),
+    ("dq-octal-then-digit", [r'A="x\01011y"'], {}, "A"),
+    ("sq-octal", [r"A='\0101'"], {}, "A"),
+    ("bare-name-from-shell", ["A"], {"A": "fromshell"}, "A"),
+    ("bare-name-unset", ["A"], {}, "A"),
+    ("bare-name-shell-empty", ["A"], {"A": ""}, "A"),
+    ("bare-name-export", ["  export A  "], {"A": "fromshell"}, "A"),
+    ("bare-name-earlier-file", ["A=one", "A"], {}, "A"),
+    ("bare-name-with-space", ["foo dummy-secret\nA=ok"], {}, "A"),
+    ("name-punctuation", ["dummy/secret=x\nA=ok"], {}, "A"),
+    ("name-brackets", ["B[0]=x\nA=ok"], {}, "A"),
+    ("prototype-names", ["A=${constructor:-fallback}${toString-}${__proto__:+set}"], {}, "A"),
+    ("second-file-empty-default", ["DB_BASE=base", "A=${DB_BASE:-}-kc"], {}, "A"),
 ]
 
-COMPOSE = "services:\n  x:\n    image: alpine\n    environment:\n      V: ${%s-UNSET}\n"
+UNSET = "__UNSET__"
+COMPOSE = "services:\n  x:\n    image: alpine\n    environment:\n      V: ${%s-" + UNSET + "}\n"
 
 
 def resolve(files: list[str], shell: dict[str, str], name: str) -> str | None:
@@ -124,10 +148,15 @@ def main() -> None:
     version = subprocess.run(
         ["docker", "compose", "version", "--short"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    cases = [
-        {"name": n, "files": f, "shell": s, "variable": v, "expected": resolve(f, s, v)}
-        for n, f, s, v in CASES
-    ]
+    cases = []
+    for n, f, s, v in CASES:
+        value = resolve(f, s, v)
+        case = {"name": n, "files": f, "shell": s, "variable": v}
+        if value == UNSET:
+            case.update(expected=None, unset=True)
+        else:
+            case["expected"] = value
+        cases.append(case)
     OUT.write_text(json.dumps({"compose": version, "cases": cases}, indent=2) + "\n")
     print(f"wrote {len(cases)} cases from Docker Compose {version} to {OUT}")
 

@@ -15,6 +15,7 @@ interface ComposeCase {
   shell: Record<string, string>;
   variable: string;
   expected: string | null;
+  unset?: boolean;
 }
 
 // Values Docker Compose itself resolved (scripts/tests/fixtures/generate_compose_env_cases.py).
@@ -33,12 +34,13 @@ describe("parseEnvFile matches Docker Compose", () => {
       }
       return last[c.variable];
     };
-    if (c.expected === null) expect(resolve).toThrow(EnvFileError);
+    if (c.unset) expect(resolve()).toBeUndefined();
+    else if (c.expected === null) expect(resolve).toThrow(EnvFileError);
     else expect(resolve()).toBe(c.expected);
   });
 
   it("never puts a value in an error", () => {
-    for (const c of COMPOSE_CASES.filter((x) => x.expected === null)) {
+    for (const c of COMPOSE_CASES.filter((x) => x.expected === null && !x.unset)) {
       try {
         for (const body of c.files) parseEnvFile(`${body}\n`, c.shell);
       } catch (err) {
@@ -74,6 +76,13 @@ describe("parseEnvFile", () => {
     expect(parseEnvFile(`${line}\n`).A).toBe(value);
   });
 
+  it("never finds a variable on Object.prototype", () => {
+    const env = parseEnvFile("A=${constructor:-fb}|${toString-unset}|${__proto__:+set}\nhasOwnProperty\n", {});
+    expect(env.A).toBe("fb|unset|");
+    expect(Object.hasOwn(env, "hasOwnProperty")).toBe(false);
+    expect(parseEnvFile("B=$constructor.\n", {}).B).toBe(".");
+  });
+
   it("lets the last assignment win and skips comments", () => {
     const env = parseEnvFile("A=first\n# A=commented\n  # A=indented comment\nA=second\nB=other\n");
     expect(env).toEqual({ A: "second", B: "other" });
@@ -98,6 +107,7 @@ describe("settingFrom", () => {
     expect(setting("ENV_ONLY")).toBe("env only");
     expect(setting("SHELL_EMPTY")).toBe("env");
     expect(setting("MISSING", "fallback")).toBe("fallback");
+    expect(setting("constructor", "fallback")).toBe("fallback");
   });
 
   it("reads .env.keycloak after .env, so it can refer to .env's variables", () => {

@@ -510,6 +510,213 @@
       "shell": {},
       "variable": "A",
       "expected": null
+    },
+    {
+      "name": "bom",
+      "files": [
+        "\ufeffA=bom"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "bom"
+    },
+    {
+      "name": "bom-before-comment",
+      "files": [
+        "\ufeff# c\nA=after"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "after"
+    },
+    {
+      "name": "unquoted-tab-hash",
+      "files": [
+        "A=v\t# c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v\t# c"
+    },
+    {
+      "name": "unquoted-space-tab-hash",
+      "files": [
+        "A=v \t# c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v \t# c"
+    },
+    {
+      "name": "unquoted-trailing-vertical-tab",
+      "files": [
+        "A=v\u000b"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v"
+    },
+    {
+      "name": "dq-go-escapes",
+      "files": [
+        "A=\"a\\ab\\bf\\fv\\v\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\u0007b\bf\fv\u000b"
+    },
+    {
+      "name": "dq-octal",
+      "files": [
+        "A=\"\\0101\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "A"
+    },
+    {
+      "name": "dq-octal-not-three-digits",
+      "files": [
+        "A=\"x\\01y\\0z\\08\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x\\1y\\z\\8"
+    },
+    {
+      "name": "dq-octal-too-big",
+      "files": [
+        "A=\"x\\0777y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x\\777y"
+    },
+    {
+      "name": "dq-octal-without-zero",
+      "files": [
+        "A=\"\\101\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "\\101"
+    },
+    {
+      "name": "dq-octal-then-digit",
+      "files": [
+        "A=\"x\\01011y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "xA1y"
+    },
+    {
+      "name": "sq-octal",
+      "files": [
+        "A='\\0101'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "\\0101"
+    },
+    {
+      "name": "bare-name-from-shell",
+      "files": [
+        "A"
+      ],
+      "shell": {
+        "A": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "bare-name-unset",
+      "files": [
+        "A"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null,
+      "unset": true
+    },
+    {
+      "name": "bare-name-shell-empty",
+      "files": [
+        "A"
+      ],
+      "shell": {
+        "A": ""
+      },
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "bare-name-export",
+      "files": [
+        "  export A  "
+      ],
+      "shell": {
+        "A": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "bare-name-earlier-file",
+      "files": [
+        "A=one",
+        "A"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "one"
+    },
+    {
+      "name": "bare-name-with-space",
+      "files": [
+        "foo dummy-secret\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "name-punctuation",
+      "files": [
+        "dummy/secret=x\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "name-brackets",
+      "files": [
+        "B[0]=x\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "ok"
+    },
+    {
+      "name": "prototype-names",
+      "files": [
+        "A=${constructor:-fallback}${toString-}${__proto__:+set}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "fallback"
+    },
+    {
+      "name": "second-file-empty-default",
+      "files": [
+        "DB_BASE=base",
+        "A=${DB_BASE:-}-kc"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "base-kc"
     }
   ]
 }
