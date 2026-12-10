@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import subprocess
 import tempfile
 import uuid
@@ -20,7 +21,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
 from graphify import collect_files
+
+from opencg_ingestion.markdown import MARKDOWN_EXTS, FenceTracker, front_matter
 
 log = logging.getLogger(__name__)
 
@@ -106,14 +110,52 @@ def _discover_files(repo_path: Path) -> list[Path]:
     return merged
 
 
+_H1 = re.compile(r"^#[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+def document_title(text: str, fallback: str) -> str:
+    """A Markdown document's title (improve-retrieval-basics, design D4).
+
+    The YAML front-matter `title`, else the first level-1 heading outside fenced
+    code, else `fallback` (the relative path). Source URIs never use it.
+    """
+    meta_text, body_start = front_matter(text)
+    if meta_text is not None:
+        try:
+            # BaseLoader keeps every scalar a string: safe_load builds dates and
+            # raises ValueError on one that can't exist, such as 2025-02-30.
+            # An out-of-range escape such as "\U00110000" still raises ValueError.
+            meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
+        except (yaml.YAMLError, ValueError):
+            meta = None
+        if isinstance(meta, dict):
+            title = meta.get("title")
+            if isinstance(title, str) and title.strip():
+                return title.strip()
+    fences = FenceTracker()
+    for line in text[body_start:].splitlines():
+        if fences.feed(line):
+            continue
+        h1 = _H1.match(line)
+        if h1:
+            return h1.group(1)
+    return fallback
+
+
 def walk_repo(
-    *, tenant: str, repo_url: str, repo_path: Path, revision: str
+    *,
+    tenant: str,
+    repo_url: str,
+    repo_path: Path,
+    revision: str,
+    content_titles: bool = True,
 ) -> Iterator[GitDocument]:
     """Walk the cloned repo via graphifyy + text fallback, yield GitDocuments.
 
     Per-file errors (unreadable, non-utf8, oversize) skip the offending file
     with a structured log and continue the iteration — the ingest must not
-    fail on a single bad file.
+    fail on a single bad file. `content_titles` off (the
+    `retrieval.basics.document_profile` switch) titles every file by its path.
     """
     repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
     try:
@@ -140,9 +182,10 @@ def walk_repo(
             continue
         rel = path.relative_to(repo_path).as_posix()
         source_uri = f"git://{repo_name}/{rel}"
+        markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
-            title=rel,
+            title=document_title(text, rel) if markdown else rel,
             body=text,
             source="git",
             source_uri=source_uri,
@@ -152,10 +195,18 @@ def walk_repo(
         )
 
 
-def ingest_repo(repo_url: str, tenant: str) -> Iterator[GitDocument]:
+def ingest_repo(
+    repo_url: str, tenant: str, *, content_titles: bool = True
+) -> Iterator[GitDocument]:
     """High-level: clone into a temp dir and walk it."""
     with tempfile.TemporaryDirectory(prefix="opencg-git-") as tmp:
         dest = Path(tmp)
         sha = clone(repo_url, dest)
         log.info("cloned %s @ %s", repo_url, sha[:7])
-        yield from walk_repo(tenant=tenant, repo_url=repo_url, repo_path=dest, revision=sha)
+        yield from walk_repo(
+            tenant=tenant,
+            repo_url=repo_url,
+            repo_path=dest,
+            revision=sha,
+            content_titles=content_titles,
+        )

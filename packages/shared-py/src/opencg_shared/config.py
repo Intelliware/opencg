@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import string
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -98,10 +100,86 @@ class ProvidersCfg(BaseModel):
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
 
+class RetrievalBasicsCfg(BaseModel):
+    """One switch per retrieval fix (improve-retrieval-basics, design D8).
+
+    Each exists so the benchmark can run a fix as its own ablation row; all
+    default on. `document_profile` covers the embedded text and the content-derived
+    document titles; it is read at ingest time, so changing it needs a re-ingest.
+    """
+
+    lexical_chunks_only: bool = True
+    english_fts: bool = True
+    query_prefix: bool = True
+    document_profile: bool = True
+    entitle_backfill: bool = True
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
     tokens_per_char: float = 0.25
+    # Hybrid retrieval returns up to top_k x this many candidates so the entitle
+    # stage can backfill denied ones (capped at 200).
+    entitle_overfetch: int = Field(default=3, ge=1)
+    basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+
+
+DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
+
+
+class EmbeddingProfileCfg(BaseModel):
+    """How text is wrapped before it is embedded (design D3).
+
+    `name` and `document_fingerprint` are stored on every vector, so retrieval
+    can spot vectors embedded under another profile, or under an edited document
+    prefix or template. Change any field and re-ingest every source.
+    """
+
+    name: str = "nomic-v1"
+    query_prefix: str = "search_query: "
+    document_prefix: str = "search_document: "
+    document_template: str = "{title}\n{heading_path}\n\n{text}"
+
+    @field_validator("document_template")
+    @classmethod
+    def _known_fields_only(cls, value: str) -> str:
+        """Fail at startup, not mid-ingest: only the three named fields, plain, and `{text}`."""
+        try:
+            fields = [
+                (name, spec, conversion)
+                for _, name, spec, conversion in string.Formatter().parse(value)
+                if name is not None
+            ]
+        except ValueError as exc:
+            raise ValueError(f"document_template is not a valid template: {exc}") from None
+        names = [name for name, _, _ in fields]
+        # A conversion or format spec can raise or truncate when ingest fills in the text.
+        formatted = sorted({name for name, spec, conversion in fields if spec or conversion})
+        if formatted:
+            raise ValueError(
+                f"document_template fields {formatted} have a conversion or format spec; "
+                "write each field plain, such as {text}"
+            )
+        unknown = sorted({n for n in names if n not in DOCUMENT_TEMPLATE_FIELDS})
+        if unknown:
+            raise ValueError(
+                f"document_template has unknown fields {unknown}; "
+                f"allowed: {', '.join('{' + f + '}' for f in DOCUMENT_TEMPLATE_FIELDS)}"
+            )
+        if "text" not in names:
+            raise ValueError("document_template must contain {text}")
+        return value
+
+    @property
+    def document_fingerprint(self) -> str:
+        """A short hash of the document prefix and template, the ingest-side text shape."""
+        digest = hashlib.sha256(f"{self.document_prefix}\0{self.document_template}".encode())
+        return digest.hexdigest()[:12]
+
+
+class EmbeddingsCfg(BaseModel):
+    profile: EmbeddingProfileCfg = Field(default_factory=EmbeddingProfileCfg)
 
 
 class AuditCfg(BaseModel):
@@ -157,6 +235,7 @@ class openCGConfig(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     providers: ProvidersCfg = Field(default_factory=ProvidersCfg)
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     audit: AuditCfg = Field(default_factory=AuditCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)

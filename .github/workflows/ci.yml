@@ -46,6 +46,11 @@ jobs:
       - run: make lint
       - run: make typecheck
       - run: make test
+      # The benchmark harness's offline tests (no stack, keys or model calls) and a
+      # check that no workflow ever runs the benchmark or the bulk corpus.
+      - run: uv sync --project bench --frozen
+      - run: make test-bench
+      - run: make check-bench-workflows
       - run: make opa-test # Rego tests + policy revision check, via the pinned OPA image
       - run: make storybook
       - run: make check-agent-guides

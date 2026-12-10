@@ -9,8 +9,8 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Stage | Question it answers | In openCG today |
 |---|---|---|
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
-| Hybrid retrieval | What is relevant? | Dense search in Qdrant and full-text search in Postgres, run in parallel and fused by reciprocal rank fusion |
-| Entitle | What may they see? | One OPA decision per candidate, based on its classification and the caller's roles. Denied candidates are removed |
+| Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
+| Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
@@ -101,7 +101,9 @@ Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPE
 The `git` connector is the only one so far. It clones a repository and splits it two ways:
 
 - **Code files** become one chunk per AST symbol (class, function or method), using [graphifyy](https://github.com/safishamsi/graphify). The same pass writes a deterministic code graph (`calls`, `imports`, `uses`) as confirmed edges.
-- **Text files** become paragraph chunks. After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+- **Text files** become paragraph chunks. Each chunk records the Markdown headings it sits under. A Markdown document's title comes from its front-matter `title` or its first `# ` heading.
+- **Embedding.** Each chunk is embedded with its document title and heading path in front, and with the embedding model's document prefix (`search_document: ` for `nomic-embed-text`); queries get the query prefix. The stored text is the chunk alone. The wrapping is the **embedding profile** (`embeddings.profile` in `opencg.yaml`), and each vector records the profile's name and a fingerprint of its document prefix and template.
+- **Graph extraction.** After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
 
 Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`.
 

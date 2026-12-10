@@ -167,6 +167,22 @@ def test_fetch_verifies_and_unpacks(tmp_path, monkeypatch):
     assert (root / "corpus/hr/public/x.md").is_file()
     assert (root / ".verified-sha256").read_text().strip() == digest
     assert not (tmp_path / "cache" / "juniper-bay-9.9.9.tar.gz").exists()
+    from corpus_tree import tree_sha256
+
+    assert (root / ".tree-sha256").read_text().strip() == tree_sha256(root)
+
+
+def test_fetch_downloads_again_when_an_unpacked_file_changed(tmp_path, monkeypatch, capsys):
+    archive, digest = _archive(tmp_path)
+    monkeypatch.setattr(corpus, "CACHE", tmp_path / "cache")
+    pinned = {"url": archive.as_uri(), "sha256": digest}
+    root = corpus._fetch("juniper-bay", "9.9.9", pinned)
+    corpus._fetch("juniper-bay", "9.9.9", pinned)
+    assert "verified copy" in capsys.readouterr().err
+    (root / "corpus/hr/public/x.md").write_text("edited\n")
+    corpus._fetch("juniper-bay", "9.9.9", pinned)
+    assert "downloading" in capsys.readouterr().err
+    assert (root / "corpus/hr/public/x.md").read_text() == "---\nid: x\n---\n"
 
 
 def test_fetch_checksum_mismatch_deletes_and_stops(tmp_path, monkeypatch, capsys):
@@ -197,6 +213,36 @@ def test_concurrent_fetches_share_one_complete_copy(tmp_path, monkeypatch):
     assert {r.name for r in roots} == {"juniper-bay-9.9.9"}
     assert (cache / "juniper-bay-9.9.9/corpus/hr/public/x.md").is_file()
     assert [p.name for p in cache.iterdir()] == ["juniper-bay-9.9.9"]
+
+
+def test_concurrent_repairs_never_remove_the_fresh_copy(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    archive, digest = _archive(tmp_path)
+    monkeypatch.setattr(corpus, "CACHE", tmp_path / "cache")
+    pinned = {"url": archive.as_uri(), "sha256": digest}
+    root = corpus._fetch("juniper-bay", "9.9.9", pinned)
+    (root / "corpus/hr/public/x.md").write_text("edited\n")  # both runs find it to repair
+    real, gate, downloads = corpus.urllib.request.urlopen, threading.Event(), []
+
+    def slow_urlopen(*args, **kwargs):
+        downloads.append(1)
+        gate.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(corpus.urllib.request, "urlopen", slow_urlopen)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(corpus._fetch, "juniper-bay", "9.9.9", pinned)
+        while not downloads:
+            time.sleep(0.01)
+        second = pool.submit(corpus._fetch, "juniper-bay", "9.9.9", pinned)
+        time.sleep(0.3)  # the second run reaches the repair while the first downloads
+        gate.set()
+        first.result(), second.result()
+    assert len(downloads) == 1  # the second run waited, then found the repaired copy
+    assert (root / "corpus/hr/public/x.md").read_text() == "---\nid: x\n---\n"
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == ["juniper-bay-9.9.9"]
 
 
 def test_publish_keeps_a_copy_another_run_published(tmp_path):
@@ -308,3 +354,32 @@ def test_estimate_prices_the_services_provider_and_model(tmp_path, capsys):
 def test_estimate_does_not_price_a_model_under_another_provider(tmp_path, capsys):
     corpus.cmd_estimate(_checkout(tmp_path, DOCS), "on", "ollama", "gemma4:31b")
     assert "unknown (no price for ollama gemma4:31b" in capsys.readouterr().err
+
+
+def test_leak_terms_carry_the_fact_source():
+    facts = [
+        {
+            "facts": [
+                {
+                    "id": "rate",
+                    "classification": "confidential:retail",
+                    "terms": ["4.54%"],
+                    "source": "mortgage-payment-calculation-parameters",
+                }
+            ]
+        }
+    ]
+    (term,) = lt.leak_terms(facts)
+    assert term.source == "mortgage-payment-calculation-parameters"
+    assert lt.leak_terms(FACTS)[0].source == ""  # a fact without a source
+
+
+def test_hit_rate_counts_only_questions_with_an_answering_document():
+    # unanswerable questions never enter `hits`, so they can't dilute the rate
+    lines = corpus.hit_rate_lines({"retail": [3, 4], "hr": [1, 1]})
+    assert lines[-1].split()[1:] == ["4/5", "80.0%"]
+    assert any(line.split()[0] == "retail" and "75.0%" in line for line in lines)
+
+
+def test_hit_rate_with_no_answerable_questions_is_not_a_division_by_zero():
+    assert corpus.hit_rate_lines({})[-1].split()[1:] == ["0/0", "n/a"]

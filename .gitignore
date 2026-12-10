@@ -66,3 +66,6 @@ services/admin-ui/e2e/.auth/
 demo/.api-keys.json
 demo/.persona-keys
 demo/.corpus/
+
+# Benchmark run folders (raw results; published archives go to a release)
+bench/results/

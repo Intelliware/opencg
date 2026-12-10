@@ -130,3 +130,133 @@ def test_extractor_version_recorded_on_chunks(tmp_path):
     assert versions
     for v in versions:
         assert v and v.startswith("graphifyy/")
+
+
+# --- heading paths (improve-retrieval-basics, design D4) ---------------------
+
+
+def _paths(text: str, **kwargs) -> list[str]:
+    return [c.metadata.get("heading_path", "") for c in chunk_text(text, **kwargs)]
+
+
+def _filler(ch: str) -> str:
+    return " ".join([ch] * 150)  # ~300 chars
+
+
+def test_nested_headings_give_the_path():
+    text = f"# Policy\n\n## Limits\n\n### Wire transfers\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Limits > Wire transfers"
+
+
+def test_a_heading_resets_deeper_levels():
+    text = (
+        f"# Policy\n\n## Limits\n\n### Wire transfers\n\n{_filler('a')}\n\n"
+        f"## Exceptions\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Exceptions"
+
+
+def test_chunk_starting_with_a_heading_is_under_it():
+    text = f"# Policy\n\n{_filler('a')}\n\n## Services\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy > Services"
+
+
+def test_heading_like_lines_in_code_fences_and_front_matter_are_ignored():
+    text = (
+        "---\ntitle: X\n# yaml comment\n---\n\n# Policy\n\n"
+        f"```\n# shell comment\n```\n\n{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_crlf_front_matter_is_not_a_heading_source():
+    text = f"---\r\ntitle: X\r\n# yaml comment\r\n---\r\n\r\n{_filler('a')}\n\n{_filler('b')}"
+    assert _paths(text, target_chars=320, overlap_chars=0) == ["", "", ""]
+
+
+def test_a_longer_fence_holds_a_shorter_one():
+    text = (
+        "# Policy\n\n````md\n```\n# inside\n```\n## still inside\n````\n\n"
+        f"{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_hard_slices_take_the_heading_in_force_at_their_own_start():
+    # One paragraph (no blank lines) longer than the target, with a heading inside.
+    first = "# Policy\n" + "a " * 200
+    second = "## Exceptions\n" + "b " * 200
+    paths = _paths(first + "\n" + second, target_chars=300, overlap_chars=0)
+    assert paths[0] == "Policy"
+    assert paths[-1] == "Policy > Exceptions"
+    # A slice before the heading line stays under the earlier path.
+    assert paths[1] == "Policy"
+
+
+def test_hard_slice_opening_on_a_heading_line_is_under_it():
+    text = "# A\n" + "x" * 296 + "\n## B\n" + "y" * 400
+    # The second slice starts on the newline before "## B".
+    paths = _paths(text, target_chars=300, overlap_chars=0)
+    assert paths[:2] == ["A", "A > B"]
+
+
+def test_slice_lookahead_stops_at_the_slice_end():
+    text = "# A\n" + "x" * 296 + "\n## " + "b" * 400 + "\n### C\n" + "y" * 400
+    # The second slice (300-600) opens on the long "## b..." line; "### C" starts past its end.
+    paths = _paths(text, target_chars=300, overlap_chars=0)
+    assert paths[1] == "A > " + "b" * 400
+
+
+def test_an_indented_fence_after_a_blank_line_stays_inside_the_code_block():
+    # Indented four spaces, the inner ``` is code, not a closing fence (CommonMark).
+    text = (
+        "# Policy\n\n```\ncode\n\n    ```\n## still inside\n```\n\n"
+        f"{_filler('a')}\n\n{_filler('b')}"
+    )
+    assert _paths(text, target_chars=320, overlap_chars=0)[-1] == "Policy"
+
+
+def test_heading_tracking_does_not_copy_the_path_per_line():
+    import tracemalloc
+
+    headings = "".join(f"{'#' * n} {'Title ' * 20}\n" for n in range(1, 5))
+    text = headings + "\n".join("word " * 3 for _ in range(3000))  # ~48 KB, one paragraph
+    tracemalloc.start()
+    try:
+        chunk_text(text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # A ~500-char path joined per line peaks above 2 MB here.
+    assert peak < 1_000_000
+
+
+def test_headings_off_gives_no_heading_path():
+    text = f"# Policy\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert all(
+        c.metadata == {}
+        for c in chunk_text(text, target_chars=320, overlap_chars=0, headings=False)
+    )
+
+
+def test_code_fallback_chunks_get_no_heading_path(tmp_path, monkeypatch):
+    import opencg_ingestion.chunking as chunking
+
+    monkeypatch.setattr(chunking.gex, "extract", lambda paths, parallel: {"nodes": []})
+    p = tmp_path / "script.py"
+    source = "# Configure the thing\nX = 1\n"
+    p.write_text(source)
+    assert [c.metadata for c in chunk_code_by_symbols(p, source)] == [{}]
+
+
+def test_no_headings_means_no_heading_path():
+    assert chunk_text("plain words only")[0].metadata == {}
+    assert all(p == "" for p in _paths(f"{_filler('a')}\n\n{_filler('b')}", target_chars=320))
+
+
+def test_chunk_text_is_unchanged_by_heading_tracking():
+    text = f"# T\n\n{_filler('a')}\n\n{_filler('b')}"
+    assert [c.text for c in chunk_text(text, target_chars=320, overlap_chars=0)] == [
+        f"# T\n\n{_filler('a')}",
+        _filler("b"),
+    ]
