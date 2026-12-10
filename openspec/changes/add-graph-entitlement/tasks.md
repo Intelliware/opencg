@@ -33,9 +33,9 @@
 
 ## 6. Smoke and e2e
 
-- [ ] 6.1 `tests/smoke/run.sh` (oidc only, skipped with a reason in `none` mode): as `opencg-smoke`, the legal run's concepts are not listed, by-ID and traversal return `404`, no edge cites a legal entity, and promoting a legal-only edge returns `404` with an `item_not_entitled` deny row naming the edge; as `opencg-smoke-legal`, the concept and its edges are returned. `make smoke` passes.
-- [ ] 6.2 e2e global setup ingests a `confidential:legal` fixture copy and writes a `carol` storage state; remove the copy on teardown.
-- [ ] 6.3 `services/admin-ui/e2e/graph.spec.ts`: `bob` sees no legal-run concepts in search, and nothing from the legal run by `concept_id` or map `focus` URL; `carol` sees and opens them; skipped with a reason in `none` mode. A test with a routed `503` checks the outage message. `make e2e` passes.
+- [x] 6.1 `tests/smoke/run.sh` (oidc only, skipped with a reason in `none` mode): as `opencg-smoke`, the legal run's concepts are not listed, by-ID and traversal return `404`, no edge cites a legal entity, and promoting a legal-only edge returns `404` with an `item_not_entitled` deny row naming the edge; as `opencg-smoke-legal`, the concept and its edges are returned. `make smoke` passes. Passed 2026-12-10 (oidc, run 20261210222401-31201).
+- [x] 6.2 e2e global setup ingests a `confidential:legal` fixture copy and writes a `carol` storage state; remove the copy on teardown. Verified by `make e2e` 2026-12-10.
+- [x] 6.3 `services/admin-ui/e2e/graph.spec.ts`: `bob` sees no legal-run concepts in search, and nothing from the legal run by `concept_id` or map `focus` URL; `carol` sees and opens them; skipped with a reason in `none` mode. A test with a routed `503` checks the outage message. `make e2e` passes. Passed 2026-12-10 (oidc: 28 passed, 1 none-mode test skipped).
 
 ## 7. Verification on the demo packs (design D14)
 

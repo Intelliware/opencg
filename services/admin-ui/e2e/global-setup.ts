@@ -6,6 +6,7 @@ import {
   ADMIN_URL,
   ALICE_STATE,
   BOB_STATE,
+  CAROL_STATE,
   OIDC_ISSUER,
   PIPELINE_URL,
   TEST_AUTH_MODE,
@@ -53,6 +54,8 @@ export default async function globalSetup() {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   const runId = `e2e-${stamp}-${process.pid}`;
   const uiRunId = `${runId}-ui`;
+  // A confidential:legal copy for the graph entitlement checks (oidc mode only).
+  const legalRunId = `${runId}-legal`;
 
   console.log(`[e2e] run ${runId}: applying the smoke + e2e overlays (auth mode ${TEST_AUTH_MODE})`);
   fixture("up");
@@ -61,9 +64,10 @@ export default async function globalSetup() {
   await Promise.all(ready);
 
   if (TEST_AUTH_MODE === "oidc") {
-    console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin) and bob (reader)`);
+    console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin), bob (reader) and carol (reader, legal)`);
     await saveSignedInState("alice", ALICE_STATE);
     await saveSignedInState("bob", BOB_STATE);
+    await saveSignedInState("carol", CAROL_STATE);
   }
 
   fixture("create", runId);
@@ -75,12 +79,22 @@ export default async function globalSetup() {
   // never touches the entities the other specs assert on.
   fixture("create", uiRunId);
 
+  if (TEST_AUTH_MODE === "oidc") {
+    fixture("create", legalRunId);
+    const legal = fixture("ingest", legalRunId, "stub", "confidential:legal");
+    if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(legal)) {
+      throw new Error(`confidential:legal fixture ingest produced no chunks:\n${legal}`);
+    }
+    process.env.E2E_LEGAL_RUN_ID = legalRunId;
+  }
+
   process.env.E2E_RUN_ID = runId;
   process.env.E2E_UI_RUN_ID = uiRunId;
 
   return async () => {
     fixture("remove", runId);
     fixture("remove", uiRunId);
+    if (TEST_AUTH_MODE === "oidc") fixture("remove", legalRunId);
     if (process.env.E2E_KEEP_OVERLAY !== "1") fixture("restore");
   };
 }

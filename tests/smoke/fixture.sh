@@ -7,7 +7,7 @@
 #   tests/smoke/fixture.sh restore                  # drop them again (services back to .env settings)
 #   tests/smoke/fixture.sh sql QUERY                # run a query in Postgres, print rows (tA, "|")
 #   tests/smoke/fixture.sh create RUN_ID [stub|cloud]
-#   tests/smoke/fixture.sh ingest RUN_ID [stub|cloud]
+#   tests/smoke/fixture.sh ingest RUN_ID [stub|cloud] [CLASSIFICATION]
 #   tests/smoke/fixture.sh remove RUN_ID
 #   tests/smoke/fixture.sh paths  RUN_ID            # prints dir=… and prefix=…
 set -euo pipefail
@@ -52,13 +52,13 @@ case "$command" in
 esac
 
 [ $# -ge 1 ] || usage
-run_id="$1" mode="${2:-stub}"
+run_id="$1" mode="${2:-stub}" classification="${3:-internal}"
 [[ "$run_id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "RUN_ID must match [A-Za-z0-9_-]+" >&2; exit 2; }
 case "$mode" in stub | cloud) ;; *) usage ;; esac
 
 case "$command" in
   create) fixture_create "$run_id" "$mode" ;;
-  ingest) fixture_ingest "$run_id" "$mode" ;;
+  ingest) fixture_ingest "$run_id" "$mode" "$classification" ;;
   remove) fixture_remove "$run_id" ;;
   paths) printf 'dir=%s\nprefix=%s\n' "$(fixture_dir "$run_id")" "$(fixture_prefix "$run_id")" ;;
   *) usage ;;
