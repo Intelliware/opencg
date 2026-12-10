@@ -33,12 +33,18 @@ When `retrieval.basics.document_profile` is on, every point's payload MUST carry
 
 ### Requirement: Document template fields
 
-The document template MUST use only the fields `{title}`, `{heading_path}` and `{text}`, and MUST contain `{text}`. The configuration loader MUST reject any other template, so ingestion never starts with it.
+The document template MUST use only the fields `{title}`, `{heading_path}` and `{text}`, each without a conversion or format spec, and MUST contain `{text}`. The configuration loader MUST reject any other template, so ingestion never starts with it.
 
 #### Scenario: Unknown template field
 
 - **WHEN** the template contains `{section}`
 - **THEN** the configuration fails to load, naming the unknown field
+- **AND** no ingest starts
+
+#### Scenario: Template field with a conversion or format spec
+
+- **WHEN** the template contains `{text!x}`, `{text:d}`, `{text:.0}` or `{text:{missing}}`
+- **THEN** the configuration fails to load, naming the field
 - **AND** no ingest starts
 
 ### Requirement: Markdown heading path on text chunks

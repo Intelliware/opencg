@@ -112,6 +112,11 @@ def test_retrieval_switches_and_profile_env_overrides(tmp_path, monkeypatch):
         ("{title}\n{}", "unknown fields ['']"),
         ("{title}\n{heading_path}", "must contain {text}"),
         ("{title\n{text}", "not a valid template"),
+        ("{title}\n{text:{missing}}", "fields ['text'] have a conversion or format spec"),
+        ("{text!x}", "fields ['text'] have a conversion or format spec"),
+        ("{text!r}", "fields ['text'] have a conversion or format spec"),
+        ("{text:d}", "fields ['text'] have a conversion or format spec"),
+        ("{title:.0}\n{text}", "fields ['title'] have a conversion or format spec"),
     ],
 )
 def test_document_template_fields_are_checked_at_load(tmp_path, monkeypatch, template, message):

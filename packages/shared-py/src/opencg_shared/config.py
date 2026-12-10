@@ -144,11 +144,23 @@ class EmbeddingProfileCfg(BaseModel):
     @field_validator("document_template")
     @classmethod
     def _known_fields_only(cls, value: str) -> str:
-        """Fail at startup, not mid-ingest: only the three named fields, and `{text}`."""
+        """Fail at startup, not mid-ingest: only the three named fields, plain, and `{text}`."""
         try:
-            names = [name for _, name, _, _ in string.Formatter().parse(value) if name is not None]
+            fields = [
+                (name, spec, conversion)
+                for _, name, spec, conversion in string.Formatter().parse(value)
+                if name is not None
+            ]
         except ValueError as exc:
             raise ValueError(f"document_template is not a valid template: {exc}") from None
+        names = [name for name, _, _ in fields]
+        # A conversion or format spec can raise or truncate when ingest fills in the text.
+        formatted = sorted({name for name, spec, conversion in fields if spec or conversion})
+        if formatted:
+            raise ValueError(
+                f"document_template fields {formatted} have a conversion or format spec; "
+                "write each field plain, such as {text}"
+            )
         unknown = sorted({n for n in names if n not in DOCUMENT_TEMPLATE_FIELDS})
         if unknown:
             raise ValueError(
