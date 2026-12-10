@@ -1,0 +1,59 @@
+# Benchmark run configuration (add-benchmark-harness, design D3, D4, D9, D14).
+# openCG's retrieval defaults (top_k, token budget, tokens_per_char, embedding
+# model, collection prefix) are read from opencg.yaml, so A2 matches A3.
+
+arms: [A0, A1, A2, A2b, A3]
+
+# The split seed (task 0.4). Calibration runs use it before pre-registration;
+# bench/hypotheses.yaml must repeat it.
+split_seed: "3880b80951acde74"
+
+# Six tool calls of any kind except submit_answer, then one final turn (D4).
+call_limit: 6
+
+# Conversations in flight. 16 is approved for the baseline if rate limits allow.
+concurrency: 8
+
+# Above this estimate a run needs BENCH_CONFIRM=1 (D9). The gemma4:31b baseline is
+# estimated at about US$101, and runs with BENCH_MAX_USD=150 (owner decision, 2026-12-08).
+max_usd: 50
+
+# A1 keeps this many tokens free for the conversation (D3).
+a1_reserve_tokens: 16000
+
+# How retrieval arms get their final answer: "tool" (a strict submit_answer tool,
+# offered alike in A2, A2b and A3) or "structured" (structured outputs alongside
+# tools). "tool" until task 3.1 shows Ollama Cloud accepts structured outputs with
+# tools for gemma4:31b (D4).
+retrieval_final_answer: tool
+
+# The pre-registered plan's answering models, and the default when MODELS isn't given
+# (decided by the owner, 2026-12-07: gemma4:31b only). Any other model below runs only
+# when named with MODELS=, outside the plan: such a run is never publishable, never
+# confirms a hypothesis and never becomes the reference row (D16 S4).
+plan_models: [gemma]
+
+models:
+  # Outside the pre-registered plan; needs ANTHROPIC_API_KEY only when selected.
+  opus:
+    provider: anthropic
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 16000
+  gemma:
+    provider: ollama-cloud
+    model: gemma4:31b
+    base_url: https://ollama.com
+    # num_ctx is set on every request; read from /api/show at start (D3).
+    num_ctx: null
+
+# Per-conversation planning values for the estimate (D9), replaced by measured
+# values after calibration (task 7.1).
+planning:
+  seconds_per_conversation: {A0: 10, A1: 15, A2: 30, A2b: 30, A3: 30}
+  tokens_per_conversation:
+    A0: {input: 400, output: 800}
+    A1: {input: 150000, cached_fraction: 0.97, output: 800}
+    A2: {input: 18000, output: 1500}
+    A2b: {input: 18000, output: 1500}
+    A3: {input: 18000, output: 1500}

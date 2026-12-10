@@ -27,23 +27,22 @@ These are known, deliberate stopgaps. Reports that only restate them are welcome
 | Area | Current behaviour | Planned replacement |
 |---|---|---|
 | **`none` auth mode (the default)** | Every request runs as the stub identity set in the environment (`OPENCG__IDENTITY__*`, default `local-dev` / `admin,reader` / `default`), and the admin UI shows an "Unauthenticated mode" banner. Services refuse to start in this mode unless `OPENCG__BIND_ADDRESS` is a loopback address. OPA policy still applies. | Use `OPENCG__AUTH__MODE=oidc` with your identity provider for anything shared (see `docs/OPERATIONS.md`). |
-| **Bundled Keycloak** | For local, smoke, e2e and CI use. `.env.example` ships public `dev-only-…` passwords and client secrets, and dev users are imported in `dev`/`test`. | Change every value before Keycloak is reachable from a network, or use your own IdP. |
+| **Bundled Keycloak** | For local, smoke, e2e and CI use. `.env.keycloak.example` ships public `dev-only-…` passwords and client secrets, and dev users are imported in `dev`/`test`. Its secrets live in `.env.keycloak`, which reaches Keycloak and (the database password only) Postgres, never an openCG service. | Change every value in `.env.keycloak` before Keycloak is reachable from a network, or use your own IdP. |
 | **API keys** | Named static keys (`ock_…`) and the legacy `OPENCG__MCP__HTTP_TOKEN` are accepted **only** when `OPENCG__ENVIRONMENT=dev`; outside `dev` the services refuse to start if any are configured. | Client-credentials tokens from your IdP. |
 | **Entitlement scope** | OPA decides retrieval candidates and every API action. Graph concepts and edges have no per-item entitlement (graph reads need only `graph.read`). Source-system permissions are not inherited. | Follow-up changes. |
 | **Multi-tenancy** | Single tenant per deployment; `tenant` comes from configuration or one token claim. | Planned: [`add-multi-tenancy`](./ROADMAP.md#add-multi-tenancy). |
 | **Ingestion URL guard** | "Run now" accepts `https`, `ssh`, `git` and `user@host:path` URLs that resolve to public addresses, plus local paths under `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. DNS is checked when the URL is submitted, so DNS rebinding between the check and the clone is not covered. The ingestion CLI is operator-driven and unrestricted. | Network-level egress policy. |
 | **Transport security** | Services speak plain HTTP inside the compose network and on loopback. | Terminate TLS at a reverse proxy before exposing anything. |
-| **Default credentials** | `.env.example` ships the Postgres password `opencg` and the dev-only Keycloak values. | Change them in `.env` before any shared use. |
+| **Default credentials** | `.env.example` ships the Postgres password `opencg`, and `.env.keycloak.example` the dev-only Keycloak values. | Change them in `.env` and `.env.keycloak` before any shared use. |
 
 ## Dependency advisories
 
-CI fails a pull request that introduces a high or critical advisory (`dependency-review`), and Dependabot raises updates weekly. As of 2026-11-10 these moderate and low advisories remain, each needing a major-version upgrade. Most are in development tooling that never ships in an image; the table says which ship:
+CI fails a pull request that introduces a high or critical advisory (`dependency-review`), and Dependabot raises updates weekly. Fixes for transitive npm packages are pinned with `pnpm.overrides` in the root `package.json`. As of 2026-12-10 these advisories remain; the table says which ship in an image:
 
 | Package | Severity | Advisory | Why it remains |
 |---|---|---|---|
-| `esbuild` (Storybook, `tsx`) | moderate, low | [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99), [GHSA-g7r4-m6w7-qqqr](https://github.com/advisories/GHSA-g7r4-m6w7-qqqr) | Development only; affects esbuild's dev server. |
-| `uuid` (Storybook addon-actions) | moderate | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) | Development only; the fix is in v11. |
-| `glob` (Storybook docgen) | moderate | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) | Development only; the fix is in v14. |
-| `minimatch` (Storybook docgen, ESLint) | moderate | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | Development only; the fix is in v11. |
-| `@hono/node-server` (MCP server, via the MCP SDK) | moderate | [GHSA-rmxm-3fg6-px4f](https://github.com/advisories/GHSA-rmxm-3fg6-px4f) | Ships in the MCP server image, but neither the SDK nor openCG calls the vulnerable `serveStatic`; the fix is in v2. |
 | `graphifyy` (ingestion) | moderate | [GHSA-pcc4-rvhr-2pr8](https://github.com/advisories/GHSA-pcc4-rvhr-2pr8) (its Fortran extractor's `#include` handling) | Ships in the ingestion image and can be reached by ingesting a repository with Fortran sources. The `<0.9` pin is the archived `adopt-graphifyy` contract, so the upgrade needs its own OpenSpec change. |
+| `ws` 8.18.1, bundled inside `vite` 6.4.6 (Storybook's dev server) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach a copy compiled into Vite's own files, and no Vite 6 release has the fix. Storybook 8.6 accepts Vite 6 at most, so this clears with a Storybook upgrade that allows a newer Vite. |
+| `ws` 8.21.0, bundled inside `playwright-core` 1.65 (admin UI end-to-end tests) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach Playwright's bundled copy, and 1.65.2, the latest release, still bundles 8.21.0. This clears with the first Playwright release that bundles `ws` 8.23.0 or later. |
+
+`pnpm audit` and Dependabot read only `pnpm-lock.yaml`, so they don't report the bundled `ws` copies. Check the version a parent bundles when you upgrade it.

@@ -46,7 +46,10 @@ services:
       POSTGRES_PASSWORD: ${OPENCG__POSTGRES__PASSWORD:-opencg}
       POSTGRES_DB: ${OPENCG__POSTGRES__DB:-opencg}
       # Read by init/015_keycloak_db.sh to create the bundled Keycloak's own
-      # database and role. Unset (the `none`-mode default) skips it.
+      # database and role. It comes from .env.keycloak (never .env), and is the
+      # only .env.keycloak value Postgres receives. Unset (the `none`-mode
+      # default) skips it; scripts/keycloak-env.sh sets it up whenever the
+      # tooling starts the bundled Keycloak.
       OPENCG__KEYCLOAK__DB_PASSWORD:
     ports:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__POSTGRES__HOST_PORT:-5432}:5432"
@@ -145,6 +148,11 @@ services:
   # stack's Postgres (init/015_keycloak_db.sh). infra/keycloak/entrypoint.sh
   # picks dev mode + dev users (OPENCG__ENVIRONMENT dev/test) or production
   # mode without users (staging/production).
+  # Its secrets come from .env.keycloak (template .env.keycloak.example), which
+  # compose reads only to fill in the variables below, by name: no openCG
+  # service receives them. The admin UI client secret is the one exception: it
+  # stays in .env because the admin UI uses it too. Every compose command adds
+  # `--env-file .env.keycloak` when the file exists (Compose v2.17.0+).
   keycloak:
     # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images").
     image: quay.io/keycloak/keycloak:26.8.1-1

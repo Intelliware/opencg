@@ -27,18 +27,35 @@ export interface ToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
+/** One filter value: the same rule `validateFilters` applies at call time. */
+const FILTER_VALUE_SCHEMA = {
+  oneOf: [
+    { type: "string", minLength: 1 },
+    { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+  ],
+};
+
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: "opencg/retrieve_for_context",
     description:
-      "Retrieve context fragments from the knowledge catalogue for a natural language query. Returns ordered fragments fitting a token budget, plus per-stage usage telemetry and a correlation_id that links back to the immutable audit record.",
+      "Retrieve context fragments from the knowledge catalogue for a natural language query. Returns ordered fragments fitting a token budget, and a correlation_id that links back to the immutable audit record.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Natural language query." },
         top_k: { type: "integer", minimum: 1, maximum: 200, default: 20 },
         token_budget: { type: "integer", minimum: 100, default: 4000 },
-        filters: { type: "object", additionalProperties: true },
+        filters: {
+          type: "object",
+          description:
+            "Narrow the search. Each key takes one value or a list; access control still applies.",
+          properties: {
+            source: FILTER_VALUE_SCHEMA,
+            classification: FILTER_VALUE_SCHEMA,
+          },
+          additionalProperties: false,
+        },
       },
       required: ["query"],
       additionalProperties: false,
@@ -206,6 +223,8 @@ async function retrieveForContext(
   if (!args || typeof args.query !== "string" || !args.query.trim()) {
     throw new ToolValidationError("query is required and must be a non-empty string");
   }
+  validateTopK(args.top_k);
+  validateFilters(args.filters);
   const correlation_id = ctx.correlationId || randomUUID();
   const caller = callerOf(ctx);
   // In `none` mode this is the stub identity the pipeline uses; with a
@@ -220,4 +239,39 @@ async function retrieveForContext(
     ...(args.filters !== undefined ? { filters: args.filters } : {}),
   };
   return await ctx.pipeline.retrieve(req, caller.authorization);
+}
+
+/** The advertised `top_k` range, which the pipeline also enforces. */
+function validateTopK(topK: unknown): void {
+  if (topK === undefined) return;
+  if (!Number.isInteger(topK) || (topK as number) < 1 || (topK as number) > 200) {
+    throw new ToolValidationError("top_k must be an integer from 1 to 200");
+  }
+}
+
+const FILTER_KEYS = new Set(["source", "classification"]);
+
+/** The declared `filters` keys, each a non-empty string or list of them (design D6). */
+function validateFilters(filters: unknown): void {
+  if (filters === undefined) return;
+  if (filters === null || typeof filters !== "object" || Array.isArray(filters)) {
+    throw new ToolValidationError("filters must be an object");
+  }
+  for (const [key, value] of Object.entries(filters)) {
+    if (!FILTER_KEYS.has(key)) {
+      throw new ToolValidationError(
+        `unknown filter "${key}"; supported filters: ${[...FILTER_KEYS].join(", ")}`,
+      );
+    }
+    const values = typeof value === "string" ? [value] : value;
+    if (
+      !Array.isArray(values) ||
+      values.length === 0 ||
+      !values.every((v) => typeof v === "string" && v.length > 0)
+    ) {
+      throw new ToolValidationError(
+        `filter "${key}" must be a non-empty string or a non-empty list of strings`,
+      );
+    }
+  }
 }

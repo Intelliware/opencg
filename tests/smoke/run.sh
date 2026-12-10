@@ -106,6 +106,11 @@ cleanup() {
   return "$status"
 }
 
+# Before the cleanup trap and the overall timer: a refused preflight (Keycloak
+# secrets left in .env, a missing .env.keycloak outside dev/test) runs no
+# compose command at all.
+smoke_preflight || exit 1
+
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 auth_init
@@ -218,6 +223,12 @@ if [ "$SMOKE_OBS" = "1" ]; then
 else
   say "Apply the smoke overlay (auth=$TEST_AUTH_MODE; chat stub, fixture mount)"
   "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}"
+fi
+
+if oidc; then
+  say "Keycloak secrets reach only Keycloak and Postgres (names only)"
+  check_keycloak_secret_isolation || fail "a container holds the wrong Keycloak secrets (see above)"
+  pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
 fi
 
 if oidc; then
@@ -466,6 +477,33 @@ hits = [h["entity_id"] for h in json.load(sys.stdin)["hits"] if h["source_uri"].
 assert not hits, f"vector search returned confidential:legal hits to opencg-smoke: {hits}"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke saw confidential:legal hits in /search/vector"
   pass "legal copy excluded from /retrieve ($DENY_DECISIONS deny decision(s) audited with package + revision) and /search/vector"
+
+  # Entitlement before the cut (improve-retrieval-basics D5): the legal copy has the
+  # same text, so its chunks rank beside the internal copy's. With backfill,
+  # opencg-smoke still gets top_k = 2 allowed fragments, from one policy call over
+  # an overfetched candidate list.
+  say "Entitlement backfill: opencg-smoke gets top_k allowed fragments"
+  BACKFILL="$(acurl_as opencg-smoke -fsS -X POST "$PIPELINE_URL/retrieve" -H 'content-type: application/json' -d "{
+      \"correlation_id\": \"smoke-$RUN_ID-backfill\",
+      \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
+      \"tool\": \"retrieve_for_context\",
+      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"top_k\": 2,
+      \"token_budget\": 4000
+    }")" || fail "backfill retrieve as opencg-smoke failed"
+  printf '%s' "$BACKFILL" | python3 -c '
+import json, sys
+frags = json.load(sys.stdin)["fragments"]
+assert len(frags) == 2, f"expected 2 allowed fragments, got {len(frags)}"
+assert not any(f["source_uri"].startswith(sys.argv[1]) for f in frags), "legal copy leaked"
+' "$LEGAL_PREFIX" || fail "opencg-smoke did not get top_k allowed fragments"
+  BACKFILL_CANDIDATES="$(psql_value "
+    SELECT cardinality(candidate_ids) FROM opencg.audit_log
+    WHERE correlation_id = 'smoke-$RUN_ID-backfill' ORDER BY id DESC LIMIT 1
+  ")"
+  [ "${BACKFILL_CANDIDATES:-0}" -gt 2 ] \
+    || fail "audit_log for smoke-$RUN_ID-backfill shows no overfetch (${BACKFILL_CANDIDATES:-0} candidates for top_k 2)"
+  pass "backfill: 2 allowed fragments from $BACKFILL_CANDIDATES candidates"
 
   say "Entitlement: opencg-smoke-legal gets the confidential:legal copy"
   ALLOWED="$(legal_retrieve opencg-smoke-legal "smoke-$RUN_ID-legal-allow")" || fail "retrieve as opencg-smoke-legal failed"

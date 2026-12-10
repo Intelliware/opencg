@@ -9,6 +9,7 @@ from opencg_ingestion.chunking import Chunk
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_shared import openCGConfig
+from opencg_shared.config import EmbeddingProfileCfg
 
 
 class _Catalog:
@@ -113,7 +114,7 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [Chunk(index=0, text="one"), Chunk(index=1, text="two")],
+        lambda text, **kwargs: [Chunk(index=0, text="one"), Chunk(index=1, text="two")],
     )
 
     doc = GitDocument(
@@ -151,7 +152,7 @@ async def test_document_limit_stops_before_second_parent(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [Chunk(index=0, text=text)],
+        lambda text, **kwargs: [Chunk(index=0, text=text)],
     )
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
@@ -205,7 +206,7 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
     monkeypatch.setattr(
         pipeline_runner,
         "chunk_text",
-        lambda text: [
+        lambda text, **kwargs: [
             Chunk(index=0, text="one"),
             Chunk(index=1, text="two"),
             Chunk(index=2, text="three"),
@@ -255,7 +256,9 @@ def _text_only(monkeypatch):
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
-    monkeypatch.setattr(pipeline_runner, "chunk_text", lambda text: [Chunk(index=0, text=text)])
+    monkeypatch.setattr(
+        pipeline_runner, "chunk_text", lambda text, **kwargs: [Chunk(index=0, text=text)]
+    )
 
 
 def _doc(index: int) -> GitDocument:
@@ -302,18 +305,57 @@ async def test_run_counts_success_and_failure(monkeypatch):
     failed_before = _sample("opencg_ingestion_runs_total", failed)
     chunks_before = _sample("opencg_ingestion_chunks_total", {"connector": "git"})
 
-    monkeypatch.setattr(git_connector, "ingest_repo", lambda url, tenant: [_doc(0)])
+    monkeypatch.setattr(git_connector, "ingest_repo", lambda url, tenant, **kwargs: [_doc(0)])
     await pipeline_runner.run("https://example.com/repo.git", cfg, run_id="run-1")
     assert _sample("opencg_ingestion_runs_total", ok) == ok_before + 1
     assert _sample("opencg_ingestion_chunks_total", {"connector": "git"}) == chunks_before + 1
 
-    def refuse(url, tenant):
+    def refuse(url, tenant, **kwargs):
         raise RuntimeError("clone refused")
 
     monkeypatch.setattr(git_connector, "ingest_repo", refuse)
     with pytest.raises(RuntimeError):
         await pipeline_runner.run("https://example.com/repo.git", cfg)
     assert _sample("opencg_ingestion_runs_total", failed) == failed_before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_on", [True, False])
+async def test_document_profile_switch_reaches_the_connector_titles(monkeypatch, profile_on):
+    from opencg_ingestion.connectors import git as git_connector
+
+    _text_only(monkeypatch)
+    seen: list[bool] = []
+
+    def ingest_repo(url, tenant, *, content_titles):
+        seen.append(content_titles)
+        return []
+
+    monkeypatch.setattr(git_connector, "ingest_repo", ingest_repo)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    cfg.retrieval.basics.document_profile = profile_on
+    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    assert seen == [profile_on]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "headings"), [("guide.md", True), ("config.yaml", False)])
+async def test_only_markdown_text_gets_heading_paths(monkeypatch, path, headings):
+    _text_only(monkeypatch)
+    calls: list[bool] = []
+
+    def chunk_text(text, **kwargs):
+        calls.append(kwargs["headings"])
+        return [Chunk(index=0, text=text)]
+
+    monkeypatch.setattr(pipeline_runner, "chunk_text", chunk_text)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    doc = _doc(0)
+    doc.metadata = {"path": path}
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    assert calls == [headings]
 
 
 @pytest.mark.asyncio
@@ -337,3 +379,103 @@ async def test_classification_reaches_catalogue_and_vector_payload(monkeypatch):
     await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, classification="confidential:legal")
     assert classes and set(classes) == {"confidential:legal"}  # parent and chunk rows
     assert payloads and {p["classification"] for p in payloads} == {"confidential:legal"}
+
+
+# --- embedded text and profile (improve-retrieval-basics, design D3) ---------
+
+
+def test_embedding_input_fills_the_profile_template():
+    cfg = openCGConfig()
+    assert (
+        pipeline_runner.embedding_input(cfg, title="NSF Fee", heading_path="Fees > NSF", text="x")
+        == "search_document: NSF Fee\nFees > NSF\n\nx"
+    )
+    assert (
+        pipeline_runner.embedding_input(cfg, title="NSF Fee", heading_path="", text="x")
+        == "search_document: NSF Fee\n\nx"
+    )
+    assert pipeline_runner.embedding_input(cfg, title="", heading_path="", text="x") == (
+        "search_document: x"
+    )
+
+
+@pytest.mark.parametrize(
+    ("template", "title", "expected"),
+    [
+        ("Passage:\n{text}", "", "Passage:\nx"),  # a leading literal line is kept
+        ("{title}\nPassage: {text}", "", "Passage: x"),
+        ("Title: {title}\n\n{text}", "", "Title: \n\nx"),  # a literal with a field is kept
+        ("{{tag}} {title}\n{text}", "T", "{tag} T\nx"),  # escaped braces are literal
+    ],
+)
+def test_embedding_input_keeps_literal_text(template, title, expected):
+    cfg = openCGConfig()
+    cfg.embeddings.profile = EmbeddingProfileCfg(document_prefix="", document_template=template)
+    assert pipeline_runner.embedding_input(cfg, title=title, heading_path="", text="x") == expected
+
+
+def test_embedding_input_off_is_the_raw_chunk():
+    cfg = openCGConfig()
+    cfg.retrieval.basics.document_profile = False
+    assert pipeline_runner.embedding_input(cfg, title="T", heading_path="H", text="x") == "x"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_on", [True, False])
+async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch, profile_on):
+    embedded: list[str] = []
+    payloads: list[dict] = []
+    bodies: list[str] = []
+
+    class _RecordingEmbeddings(_Embeddings):
+        async def embed(self, text: str) -> EmbeddingResult:
+            embedded.append(text)
+            return await super().embed(text)
+
+    class _RecordingVector(_Vector):
+        async def upsert(self, *, entity_id: str, **kwargs) -> None:
+            payloads.append(kwargs["payload"])
+
+    class _RecordingCatalog(_Catalog):
+        async def insert_entity(self, **kwargs) -> None:
+            bodies.append(kwargs["body"])
+
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", _RecordingCatalog)
+    monkeypatch.setattr(pipeline_runner, "VectorIndex", _RecordingVector)
+    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _RecordingEmbeddings)
+    monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
+    monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
+    monkeypatch.setattr(
+        pipeline_runner,
+        "chunk_text",
+        lambda text, **kwargs: [
+            Chunk(index=0, text="the fee is ten", metadata={"heading_path": "Fees"})
+        ],
+    )
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    cfg.retrieval.basics.document_profile = profile_on
+    doc = GitDocument(
+        entity_id="parent",
+        title="NSF Fee Procedure",
+        body="the fee is ten",
+        source="git",
+        source_uri="git://repo/nsf.md",
+        source_revision="abc",
+        content_hash="hash",
+        metadata={"path": "nsf.md"},
+    )
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+
+    if profile_on:
+        assert embedded == ["search_document: NSF Fee Procedure\nFees\n\nthe fee is ten"]
+        assert payloads[0]["embed_profile"] == "nomic-v1"
+        assert payloads[0]["embed_profile_fingerprint"] == (
+            cfg.embeddings.profile.document_fingerprint
+        )
+    else:
+        assert embedded == ["the fee is ten"]
+        assert "embed_profile" not in payloads[0]
+        assert "embed_profile_fingerprint" not in payloads[0]
+    assert payloads[0]["text"] == "the fee is ten"
+    assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text

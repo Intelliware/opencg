@@ -6,6 +6,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Breaking
 
+- **The bundled Keycloak's secrets moved from `.env` to `.env.keycloak`** (`split-keycloak-env`). This affects **every existing checkout**, in every auth mode, because the old `.env.example` set the nine lines uncommented. `make up-d`, smoke, e2e and the demo targets stop and list any of `OPENCG__KEYCLOAK__DB_PASSWORD`, `OPENCG__KEYCLOAK__ADMIN_PASSWORD`, `OPENCG__SMOKE__CLIENT_SECRET`, `OPENCG__SMOKE_READER__CLIENT_SECRET`, `OPENCG__SMOKE_LEGAL__CLIENT_SECRET`, `OPENCG__IDP__ALICE_PASSWORD`, `OPENCG__IDP__BOB_PASSWORD`, `OPENCG__IDP__CAROL_PASSWORD` or `OPENCG__DEMO__PASSWORD` still in `.env` (names only). Without the bundled Keycloak (`none` mode or your own IdP), delete those lines. With it, move them to `.env.keycloak`, keeping their values: `scripts/keycloak-env.sh --move` does it. Outside `dev` and `test`, the pipeline, ingestion, MCP server and admin UI refuse to start when one of them reaches their environment. Compose v2.17 or later is required. See `docs/OPERATIONS.md` "Moving Keycloak secrets to .env.keycloak".
 - **Removed the shared-secret stopgaps** (`add-identity-and-opa`): the admin UI password gate (`OPENCG__ADMIN_UI__PASSWORD`, `/login`, `/api/auth/login`, `/api/auth/logout`) and the MCP server's built-in OAuth server (`OPENCG__MCP__OAUTH_PASSWORD`, `/authorize`, `/token`, `/register`, `/revoke`, `/.well-known/oauth-authorization-server`, `POST /oauth/approve`). Services **refuse to start** if either variable is set. See `docs/OPERATIONS.md` "Migrating from the stopgaps".
 - `OPENCG__MCP__HTTP_TOKEN` is accepted only when `OPENCG__ENVIRONMENT=dev`. An **unset `OPENCG__ENVIRONMENT` means `production`**, in the services and in compose; `.env.example` sets `dev`. Add `OPENCG__ENVIRONMENT=dev` to an existing local `.env` that lacks it.
 - `none` auth mode refuses to start when `OPENCG__BIND_ADDRESS` is not a loopback address.
@@ -15,9 +16,19 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - OPA's REST API accepts only decision queries and `/health` (`--authorization=basic`, `infra/opa/policies/system_authz.rego`), and its debugging port is always loopback.
 - The admin UI refuses cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests to `/api/**` (`403 cross_origin`).
 - The pipeline's and ingestion service's `/readyz` return `503` until `060_audit_cost.sql` and `070_access_audit.sql` are applied to an existing volume.
+- `retrieve_for_context`'s text content holds only `correlation_id` and `fragments`; per-stage usage and the context hash moved to the result's `_meta` (`improve-retrieval-basics`). `/retrieve` and `retrieve_for_context` reject `filters` keys other than `source` and `classification` with `invalid_arguments`, where they were ignored. The pipeline's and ingestion service's `/readyz` return `503` until `080_retrieval_fts.sql` is applied.
 - Retrieval entitlement moved from a role map in the pipeline to OPA. `confidential:<domain>` content now needs the `<domain>` role, and unknown classifications are denied.
 
 ### Added
+
+- **Retrieval fixes** (`improve-retrieval-basics`):
+  - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
+  - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;
+  - access control decides an overfetched candidate list (at most 200) and keeps the first `top_k` allowed, so a user with less access still gets a full set;
+  - `filters` works, with `source` and `classification`, and unknown keys are rejected;
+  - `retrieve_for_context` puts usage in the MCP result's `_meta`, not in the text the model reads.
+
+  Each fix has a switch under `retrieval.basics` for benchmark comparisons. An existing stack applies `080_retrieval_fts.sql` (`/readyz` names it) and re-ingests every source. See `docs/OPERATIONS.md` "Changing the embedding profile".
 
 - **Bank-scale demo corpus** (`add-demo-corpus`): `make demo-seed CORPUS=juniper-bay[@<version>]` downloads a release of the synthetic Juniper Bay corpus (about 1,500 documents, 14 divisions, 345 questions), verifies the SHA-256 pinned in `demo/corpora.json`, and loads each division's folders with their classification. Text extraction is off for the corpus unless `CORPUS_EXTRACT=1`. `make demo-corpus-smoke` fails on any confidential fragment returned to `demo-reader`, or any corpus fragment carrying a confidential fact's leak term (pack text isn't matched for leak terms), and reports how often each question's answering document is retrieved. Each division is a confidential domain with a demo role and an `opencg-demo-<division>` service account; `demo-compliance` holds every domain role. The demo's confidential domains, the packs' included, now live in a demo-only OPA data file, `infra/opa/demo/opencg-demo.json`, which only the demo overlay loads: the base policy data lists only `legal`, so a real group called `hr` or `finance` opens nothing. See `docs/DEMO.md` step 7.
 
@@ -42,6 +53,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Changed
 
+- Whenever the stack starts the bundled Keycloak, it creates Keycloak's database first (`split-keycloak-env`), so `make db-apply SQL=015_keycloak_db.sh` is no longer a manual step. The first time on a stack that ran without Keycloak, Postgres is recreated once to get the database password; its volume is kept. `015_keycloak_db.sh` reads the password with `psql`'s `\getenv`, so it is on no command line. Smoke checks that no openCG container holds a Keycloak-only variable.
 - **Admin UI on Next.js 16.4.5 and React 19** (`upgrade-admin-ui-next-16`). 16.4.5 is taken as a recorded exception to the two-week rule because it is a security release. `middleware.ts` is now `proxy.ts` (Node runtime). Contributors need Node 20.9 or newer.
 - New `make hydration-stress` check; CI runs a smaller pass nightly.
 - The default chat model (used by knowledge-graph text extraction) is now Ollama Cloud `gemma4:31b` instead of `gemma3:4b`, which has no published per-token price. Set `OPENCG__PROVIDERS__CHAT__MODEL` to keep the old model.
@@ -52,6 +64,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Fixed
 
+- The Makefile reads `.env` the way Compose does: `export`, spaces around `=`, one layer of quotes and inline ` #` comments now give the value the containers get. Before, `OPENCG__AUTH__MODE=oidc # bundled` left the bundled Keycloak out of `make up-d` while the services started in `oidc` mode, and quotes inside a value were deleted.
 - Intermittent React hydration error #418 in the admin UI under load (#2): 0 in 1,680 stressed loads on Next 16 vs 34 in 560 on 15.5.29. The e2e reload workaround is removed.
 
 ## [0.1.0] - 2026-11-10

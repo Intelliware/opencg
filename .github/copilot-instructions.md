@@ -124,6 +124,7 @@ docs/                               README's reference: ARCHITECTURE, API, MCP, 
 ## Secrets
 
 - `.env` is gitignored. NEVER commit it.
+- `.env.keycloak` (the bundled Keycloak's secrets, template `.env.keycloak.example`) is gitignored too. NEVER commit it. Never open, print or copy either file: work from `.env.example` and `.env.keycloak.example`. Keycloak-only secrets never go in `.env`, because compose loads `.env` into every openCG service.
 - The Ollama Cloud API key in `.env` is **chat-only** — Cloud's `/api/embed` is gated on the reference account (probe documented in `openspec/changes/archive/2026-11-10-bootstrap-thin-mvp/design.md` D1). Don't try to use it for embeddings.
 - Run `git diff --cached | grep -iE "bearer [a-zA-Z0-9]{20,}|sk-[a-zA-Z0-9]{20,}|<your-known-key>"` before pushing.
 

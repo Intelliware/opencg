@@ -8,7 +8,7 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Authenticator } from "./auth.js";
-import { ConfigError, loadConfig, type McpConfig } from "./config.js";
+import { ConfigError, keycloakOnlyWarning, loadConfig, type McpConfig } from "./config.js";
 import { createHttpApp } from "./http-app.js";
 import { PipelineClient } from "./pipeline-client.js";
 import { buildMcpServer, type McpServerContext } from "./server.js";
@@ -35,6 +35,10 @@ async function main() {
   // Config first: an unsafe configuration must stop the process before any
   // listener or exporter starts.
   const config = loadConfigOrExit();
+  // Keycloak-only secrets in dev/test (loadConfig refuses them elsewhere). stderr only:
+  // stdout is the stdio JSON-RPC stream.
+  const keycloakWarning = keycloakOnlyWarning();
+  if (keycloakWarning) log(`WARNING: ${keycloakWarning}`);
 
   // Before anything else, so every transport's tool calls are traced.
   initTelemetry();

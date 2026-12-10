@@ -69,6 +69,27 @@ retrieval:
   default_token_budget: 4000
   # Approx tokens-per-char fallback when a real tokenizer is unavailable.
   tokens_per_char: 0.25
+  # Hybrid retrieval fetches top_k x this many candidates so access control can
+  # backfill the ones it denies (capped at 200).
+  entitle_overfetch: 3
+  # One switch per retrieval fix, for benchmark ablation rows. Leave them on.
+  basics:
+    lexical_chunks_only: true
+    english_fts: true
+    query_prefix: true
+    document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
+    entitle_backfill: true
+
+embeddings:
+  # How text is wrapped before embedding. Vectors record the profile name and a
+  # fingerprint of the document prefix and template; change any field and
+  # re-ingest every source (docs/OPERATIONS.md). The template may use only
+  # {title}, {heading_path} and {text}, and must use {text}.
+  profile:
+    name: nomic-v1
+    query_prefix: "search_query: "
+    document_prefix: "search_document: "
+    document_template: "{title}\n{heading_path}\n\n{text}"
 
 audit:
   # Retention in days. 0 disables pruning.

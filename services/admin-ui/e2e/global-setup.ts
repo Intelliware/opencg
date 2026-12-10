@@ -33,7 +33,7 @@ async function waitFor(url: string, timeoutMs = 180_000): Promise<void> {
 /** Sign in through the Keycloak login page and save the browser's storage state. */
 async function saveSignedInState(user: keyof typeof USERS, file: string): Promise<void> {
   const password = USERS[user].password();
-  if (!password) throw new Error(`no password for ${user}: set the OPENCG__IDP__* values from .env.example in .env`);
+  if (!password) throw new Error(`no password for ${user}: set the OPENCG__IDP__* values from .env.keycloak.example in .env.keycloak`);
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({ baseURL: ADMIN_URL });

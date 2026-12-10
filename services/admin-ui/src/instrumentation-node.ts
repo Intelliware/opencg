@@ -1,6 +1,6 @@
 // Node-only startup checks, loaded from instrumentation.ts. Refuses unsafe
 // configuration (design D1, D12) and warns when the UI runs unauthenticated.
-import { authMode, startupProblems } from "./lib/auth/config";
+import { authMode, keycloakOnlyWarning, startupProblems } from "./lib/auth/config";
 
 const problems = startupProblems();
 if (problems.length > 0) {
@@ -9,6 +9,8 @@ if (problems.length > 0) {
   // deployment silently runs with unsafe configuration.
   process.exit(1);
 }
+const keycloakWarning = keycloakOnlyWarning();
+if (keycloakWarning) console.warn(`[opencg/admin-ui] WARNING: ${keycloakWarning}`);
 if (authMode() === "none") {
   console.warn(
     "[opencg/admin-ui] WARNING: OPENCG__AUTH__MODE=none — the admin UI is UNAUTHENTICATED " +

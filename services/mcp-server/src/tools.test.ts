@@ -148,3 +148,88 @@ describe("traverse_graph", () => {
     ).rejects.toThrow(/concept_id/);
   });
 });
+
+describe("retrieve_for_context top_k", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("advertises 1 to 200", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const topK = (tool.inputSchema.properties as any).top_k;
+    expect([topK.minimum, topK.maximum]).toEqual([1, 200]);
+  });
+
+  it.each([1, 200])("forwards %j", async (top_k) => {
+    const pipeline = new FakePipeline();
+    await callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline));
+    expect(pipeline.lastRequest.top_k).toBe(top_k);
+  });
+
+  it.each([0, 201, 2.5, "10"])("rejects %j without calling the pipeline", async (top_k) => {
+    const pipeline = new FakePipeline();
+    await expect(
+      callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline)),
+    ).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(pipeline.lastRequest).toBeNull();
+  });
+});
+
+describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("declares only source and classification", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const filters = (tool.inputSchema.properties as any).filters;
+    expect(Object.keys(filters.properties).sort()).toEqual(["classification", "source"]);
+    expect(filters.additionalProperties).toBe(false);
+  });
+
+  it("advertises the same non-empty rule the call enforces", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const filters = (tool.inputSchema.properties as any).filters;
+    for (const key of ["source", "classification"]) {
+      expect(filters.properties[key]).toEqual({
+        oneOf: [
+          { type: "string", minLength: 1 },
+          { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+        ],
+      });
+    }
+  });
+
+  it("forwards valid filters", async () => {
+    const pipeline = new FakePipeline();
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q", filters: { classification: ["public", "internal"], source: "git" } },
+      ctx(pipeline),
+    );
+    expect(pipeline.lastRequest.filters).toEqual({
+      classification: ["public", "internal"],
+      source: "git",
+    });
+  });
+
+  it.each([
+    [{ owner: "x" }],
+    [{ source: 3 }],
+    [{ source: "" }],
+    [{ classification: [] }],
+    [{ classification: ["public", ""] }],
+    [["source"]],
+  ])(
+    "rejects %j without calling the pipeline",
+    async (filters) => {
+      const pipeline = new FakePipeline();
+      await expect(
+        callTool("opencg/retrieve_for_context", { query: "q", filters }, ctx(pipeline)),
+      ).rejects.toMatchObject({ code: "invalid_arguments" });
+      expect(pipeline.lastRequest).toBeNull();
+    },
+  );
+});

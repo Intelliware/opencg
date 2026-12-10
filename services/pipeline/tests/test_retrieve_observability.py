@@ -68,7 +68,7 @@ class _Embeddings:
 
 
 class _Catalog:
-    async def lexical_search(self, *, tenant: str, query: str, limit: int):
+    async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return []
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
@@ -76,7 +76,7 @@ class _Catalog:
 
 
 class _Vector:
-    async def search(self, *, sources: Any, vector: list[float], limit: int):
+    async def search(self, *, sources: Any, vector: list[float], limit: int, **_kwargs):
         return []
 
 
@@ -219,6 +219,17 @@ def test_retrieve_error_and_rejected_outcomes():
     assert _requests("error") == err_before + 1
     assert client.post("/retrieve", json={"query": "missing fields"}).status_code == 422
     assert _requests("rejected") == rej_before + 1
+
+
+@pytest.mark.parametrize("top_k", [0, -1, 201, 10_000])
+def test_retrieve_rejects_top_k_outside_1_to_200(top_k):
+    client, _ = _client()
+    assert client.post("/retrieve", json={**_body(), "top_k": top_k}).status_code == 422
+
+
+def test_retrieve_accepts_top_k_of_200():
+    client, _ = _client()
+    assert client.post("/retrieve", json={**_body(), "top_k": 200}).status_code == 200
 
 
 # --- model-call spans and provider errors ------------------------------------------
