@@ -22,6 +22,16 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "entity_graph_state", None): "085_concept_source.sql",
     ("opencg", "concept", "owner_name"): "085_concept_source.sql",
     ("opencg", "relationship_evidence", "entity_content_hash"): "085_concept_source.sql",
+    ("opencg", "concept_kind", None): "100_ontology.sql",
+    ("opencg", "kind_label", None): "100_ontology.sql",
+    ("opencg", "graph_provenance", None): "100_ontology.sql",
+    ("opencg", "graph_provenance_input", None): "100_ontology.sql",
+    ("opencg", "concept_link", None): "100_ontology.sql",
+    ("opencg", "concept_link_vocab", None): "100_ontology.sql",
+    ("opencg", "concept_link_evidence", None): "100_ontology.sql",
+    ("opencg", "concept", "kind_id"): "100_ontology.sql",
+    ("opencg", "concept", "kind_provenance_id"): "100_ontology.sql",
+    ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
 }
 
 _PRESENT_SQL = """

@@ -8,7 +8,7 @@ import os
 import string
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -206,10 +206,28 @@ class TelemetryCfg(BaseModel):
     service_namespace: str = "opencg"
 
 
+class OntologyCfg(BaseModel):
+    """Concept kinds: induction, consolidation and grounding (add-domain-ontology, D13).
+
+    `min_new_concepts` and `max_kinds_per_run` apply per chunk classification.
+    Induction also needs `providers.extraction.enabled`.
+    """
+
+    induction_enabled: bool = True
+    min_new_concepts: int = Field(default=20, ge=1)
+    sample_chunks: int = Field(default=40, ge=1)
+    sample_tokens: int = Field(default=8000, ge=100)
+    max_kinds_per_run: int = Field(default=15, ge=1)
+    kind_similarity: float = Field(default=0.85, ge=0.0, le=1.0)
+    kinds_per_chunk: int = Field(default=8, ge=0)
+    grounding: Literal["annotate", "strict"] = "annotate"
+
+
 class GraphCfg(BaseModel):
     # Graph lists filter by entitlement in a bounded window of matching rows
     # (add-graph-entitlement, design D7); `total` counts visible rows in it.
     list_scan_limit: int = Field(default=1000, ge=1)
+    ontology: OntologyCfg = Field(default_factory=OntologyCfg)
 
 
 class IngestionGitCfg(BaseModel):

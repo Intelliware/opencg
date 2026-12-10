@@ -64,6 +64,25 @@ providers:
     timeout_seconds: 30
     chat_qps: null
 
+graph:
+  # Concept kinds (docs/OPERATIONS.md, "Concept kinds"). Each key can be set with
+  # OPENCG__GRAPH__ONTOLOGY__<KEY>. Induction also needs providers.extraction.enabled.
+  ontology:
+    induction_enabled: true
+    # Per chunk classification: a run must first create this many concepts from
+    # chunks of one classification before induction runs for it.
+    min_new_concepts: 20
+    sample_chunks: 40
+    sample_tokens: 8000
+    max_kinds_per_run: 15
+    # Cosine similarity at which a proposed kind reuses an existing one.
+    kind_similarity: 0.85
+    # Kinds offered to the extractor per chunk.
+    kinds_per_chunk: 8
+    # annotate: an unknown kind name becomes a candidate kind.
+    # strict: only confirmed kinds are assigned.
+    grounding: annotate
+
 retrieval:
   default_top_k: 20
   default_token_budget: 4000
