@@ -323,35 +323,55 @@ def test_qdrant_error_fails(make_stub):
 # --- errors become clean failures (no tracebacks) -----------------------------
 
 
-def _garbage_server() -> tuple[str, threading.Thread]:
-    """A server that answers every connection with a line that isn't HTTP."""
+@pytest.fixture
+def garbage_server():
+    """A server that answers every connection with a line that isn't HTTP.
+
+    Yields (base URL, connections served); stopped and joined afterwards.
+    """
     import socket
 
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen()
+    listener.settimeout(0.1)
+    stop = threading.Event()
+    served: list[int] = []
 
     def serve():
-        for _ in range(2):  # the first try and the retry-free failure
-            conn, _ = listener.accept()
-            conn.recv(65536)
-            conn.sendall(b"NOT-HTTP garbage\r\n\r\n")
-            conn.close()
-        listener.close()
+        while not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b"NOT-HTTP garbage\r\n\r\n")
+            served.append(1)
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
-    return f"http://127.0.0.1:{listener.getsockname()[1]}", thread
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}", served
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+        listener.close()
+        assert not thread.is_alive(), "the garbage server's thread did not stop"
 
 
-def test_malformed_http_response_fails_cleanly():
-    base, _ = _garbage_server()
+def test_malformed_http_response_fails_cleanly(garbage_server):
+    base, served = garbage_server
     result = run_prune(
         "tombstone", "--base", base, "--kind", "entities", "--timeout", "5", ids=["a"]
     )
     assert result.returncode == 1
     assert "Traceback" not in result.stderr
     assert "prune.py tombstone:" in result.stderr
+    # A malformed status line is not a closed idle socket: no retry.
+    assert len(served) == 1
 
 
 def test_bad_port_fails_cleanly():

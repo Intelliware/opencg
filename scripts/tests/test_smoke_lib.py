@@ -6,8 +6,10 @@ reads the repository's .env.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -33,23 +35,30 @@ def run_lib(tmp_path: Path, script: str, *args: str) -> str:
     return result.stdout
 
 
+def _sha10(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:10]
+
+
 @pytest.mark.parametrize(
-    ("run_id", "token"),
+    ("run_id", "folded"),
     [
-        ("20261202101500-4242", "smk202612021015004242"),
-        ("20261202101500-4242-legal", "smk202612021015004242legal"),
-        ("e2e-20261202101500-77-ui", "smke2e2026120210150077ui"),
-        ("Mixed_Case-ID", "smkmixedcaseid"),
+        ("20261202101500-4242", "202612021015004242"),
+        ("20261202101500-4242-legal", "202612021015004242legal"),
+        ("e2e-20261202101500-77-ui", "e2e2026120210150077ui"),
+        ("Mixed_Case-ID", "mixedcaseid"),
     ],
 )
-def test_fixture_token(tmp_path, run_id, token):
-    assert run_lib(tmp_path, 'fixture_token "$1"', run_id) == token
+def test_fixture_token(tmp_path, run_id, folded):
+    assert run_lib(tmp_path, 'fixture_token "$1"', run_id) == f"smk{folded}{_sha10(run_id)}"
 
 
-def test_fixture_token_keeps_mixed_case_ids_apart(tmp_path):
-    foo = run_lib(tmp_path, 'fixture_token "$1"', "FOO")
-    bar = run_lib(tmp_path, 'fixture_token "$1"', "BAR")
-    assert (foo, bar) == ("smkfoo", "smkbar")
+def test_fixture_token_keeps_ids_that_fold_alike_apart(tmp_path):
+    ids = ["FOO", "BAR", "foo", "Foo", "AB", "A-B", "A_B", "ab", "a-b", "a_b"]
+    tokens = run_lib(
+        tmp_path, 'for id in "$@"; do fixture_token "$id"; echo; done', *ids
+    ).splitlines()
+    assert len(set(tokens)) == len(ids), dict(zip(ids, tokens))
+    assert all(re.fullmatch(r"smk[a-z0-9]+", t) for t in tokens), tokens
 
 
 FAKE_COMPOSE = r"""

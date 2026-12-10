@@ -179,10 +179,15 @@ fixture_prefix() { printf 'git://opencg-smoke-%s/' "$1"; }
 
 # fixture_token ID: the copy's run token, one word that only this copy's text
 # and queries carry: `smk` + the ID folded to lowercase, keeping only letters
-# and digits (so the text search can't split it on hyphens). Match it as a
-# whole word: one copy's token can start another's (smk…4242, smk…4242legal).
+# and digits (so the text search can't split it on hyphens), + the first 10
+# hex digits of the raw ID's SHA-256 (so IDs that fold alike, such as `AB`,
+# `a-b` and `a_b`, still get different tokens). Match it as a whole word.
 fixture_token() {
-  printf 'smk%s' "$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
+  local folded hash
+  folded="$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
+  hash="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:10])' "$1")" \
+    || return
+  printf 'smk%s%s' "$folded" "$hash"
 }
 
 # fixture_create RUN_ID [stub|cloud]: copy the committed fixture, stamp the run
