@@ -191,14 +191,17 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
     async def task() -> None:
         try:
             await runs.update(run.run_id, status="running")
-            parents, chunks = await ingest_run(
+            summary = await ingest_run(
                 req.repo_url, cfg, run_id=run.run_id, classification=req.classification
             )
             await runs.update(
                 run.run_id,
                 status="succeeded",
-                parents=parents,
-                chunks=chunks,
+                parents=summary.parents,
+                chunks=summary.chunks,
+                kinds_created=summary.kinds_created,
+                kinds_reused=summary.kinds_reused,
+                concepts_kinded=summary.concepts_kinded,
                 finished=True,
             )
         except Exception as exc:

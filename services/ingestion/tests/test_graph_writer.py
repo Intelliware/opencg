@@ -17,6 +17,8 @@ from opencg_pipeline.storage.catalog import CatalogStore
 
 # --- fakes -----------------------------------------------------------------
 
+CODE_KEYS = ("code", "module", "class", "function", "method")
+
 
 class _Tx:
     def __init__(self, conn: _Conn) -> None:
@@ -39,6 +41,18 @@ class _Conn:
 
     async def execute(self, sql: str, *args: object) -> None:
         self.statements.append((sql, args))
+
+    async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
+        self.statements.append((sql, args))
+        if "origin = 'code'" in sql:
+            return [{"dedupe_key": k, "kind_id": f"kind-{k}"} for k in CODE_KEYS]
+        return []
+
+    async def fetchval(self, sql: str, *args: object) -> object:
+        self.statements.append((sql, args))
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        return None
 
     def transaction(self) -> _Tx:
         return _Tx(self)

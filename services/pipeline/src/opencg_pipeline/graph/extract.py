@@ -19,7 +19,9 @@ import logging
 import re
 import time
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from opencg_shared import ExtractionResult
 from opencg_shared.metrics import (
@@ -33,9 +35,15 @@ from opentelemetry import trace
 
 from opencg_pipeline.providers import OllamaChat
 
+if TYPE_CHECKING:
+    from opencg_pipeline.graph.kinds import KindEntry
+
 log = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
 _STAGE = "graph_extract_text"
+# Bumped when the prompt or response schema changes; part of the extractor
+# version `re-extract` compares, and of each lineage row's agent.
+PROMPT_VERSION = "text-extractor/v2"
 
 # Output schema we ask the model to produce. Kept loose-but-typed; the
 # `format=json` flag the chat client passes encourages valid JSON.
@@ -50,6 +58,7 @@ _RESPONSE_SCHEMA = {
                     "name": {"type": "string"},
                     "description": {"type": "string"},
                     "aliases": {"type": "array", "items": {"type": "string"}},
+                    "kind": {"type": "string"},
                 },
                 "required": ["name"],
             },
@@ -87,21 +96,46 @@ class ExtractionTelemetry:
     parse_failed: bool
 
 
-def build_prompt(text: str, vocabulary: list[str]) -> tuple[str, str]:
+def build_prompt(
+    text: str,
+    vocabulary: list[str],
+    kinds: Sequence[KindEntry] = (),
+    *,
+    allow_new_kinds: bool = True,
+) -> tuple[str, str]:
     """Construct the (system, user) prompt pair.
 
     The system prompt names the in-vocabulary relation set so the model picks
     valid types most of the time; out-of-vocab relations still get dropped
-    downstream as a defence-in-depth.
+    downstream as a defence-in-depth. `kinds` is the chunk's kind subset
+    (add-domain-ontology, D5): the caller has already bounded it and kept only
+    kinds whose text may appear in this chunk's prompt.
     """
     vocab_str = ", ".join(sorted(vocabulary))
+    kind_lines = ""
+    if kinds:
+        rule = (
+            "or a short new kind name when none fits"
+            if allow_new_kinds
+            else "and leave `kind` out when none fits"
+        )
+        kind_lines = (
+            "Each concept may give its `kind`: copy a name from this list, "
+            f"{rule}:\n" + "\n".join(k.prompt_line() for k in kinds) + "\n"
+        )
+    elif allow_new_kinds:
+        kind_lines = (
+            "Each concept may give its `kind`: a short singular noun phrase saying "
+            "what sort of thing it is (for example 'Payment rail').\n"
+        )
     system = (
         "You are a careful information extractor. From the user's text, "
         "produce ONLY a JSON object with two arrays:\n"
-        '  "concepts": [{"name", "description"?, "aliases"?[]}],\n'
+        '  "concepts": [{"name", "description"?, "aliases"?[], "kind"?}],\n'
         '  "relations": [{"from","relation","to","evidence_span"?,"confidence"}].\n'
         "Each relation `confidence` is a number in [0,1].\n"
         f"Use relation names from this vocabulary only: {vocab_str}.\n"
+        f"{kind_lines}"
         "Concept names are short noun phrases (1-4 words). Be conservative — "
         "only emit relations the text clearly supports. Output JSON only, "
         "no commentary."
@@ -191,6 +225,8 @@ async def extract_for_chunk(
     tenant: str = "default",
     min_confidence: float = 0.6,
     timeout_seconds: float = 30.0,
+    kinds: Sequence[KindEntry] = (),
+    allow_new_kinds: bool = True,
 ) -> tuple[ExtractionResult, ExtractionTelemetry]:
     """Run the LLM extractor against one chunk.
 
@@ -200,7 +236,7 @@ async def extract_for_chunk(
     caller can decide whether to log-and-continue (the typical case) or
     propagate.
     """
-    system, user = build_prompt(chunk_text, vocabulary)
+    system, user = build_prompt(chunk_text, vocabulary, kinds, allow_new_kinds=allow_new_kinds)
     started = time.perf_counter()
     with tracer.start_as_current_span("pipeline.graph_extract_text") as span:
         correlation_id = current_correlation_id()
@@ -208,6 +244,8 @@ async def extract_for_chunk(
             span.set_attribute("correlation_id", correlation_id)
         span.set_attribute("stage", _STAGE)
         span.set_attribute("tenant", tenant)
+        span.set_attribute("prompt_version", PROMPT_VERSION)
+        span.set_attribute("kinds_in_prompt", len(kinds))
         if chunk_entity_id:
             span.set_attribute("chunk_entity_id", chunk_entity_id)
         try:

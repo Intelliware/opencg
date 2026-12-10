@@ -120,6 +120,16 @@ class _Conn:
             return {"edge_id": str(args[0]), "state": "candidate", "confidence": args[6]}
         return {"concept_id": str(args[0]), "state": "candidate"}
 
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        self.statements.append((sql, args))
+        if "parent_entity_id" in sql:
+            return "doc"
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        if "INSERT INTO opencg.concept_link " in sql:
+            return str(args[0])
+        return None
+
     def transaction(self) -> _Tx:
         return _Tx()
 

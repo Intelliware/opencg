@@ -24,6 +24,10 @@ Each call replaces the file entity's whole contribution (`concept_source`,
 evidence and `entity_graph_state`, see graph_sources.py). Auto-confirmation
 says nothing about who may see a symbol: graph reads show it only to callers
 entitled to a current source.
+
+Each symbol gets its built-in code kind (Module, Class, Function or Method)
+unless it already has a non-code kind, and each concept and edge gets a
+`code_extraction` lineage row citing the file (add-domain-ontology, D2, D7).
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ from typing import Any
 
 import graphify
 from opencg_pipeline.graph.age import reflect_concept, reflect_edge
+from opencg_pipeline.graph.kinds import code_kind_ids
+from opencg_pipeline.graph.lineage import ref, write_provenance
 from opencg_pipeline.storage.catalog import CatalogStore
 
 from opencg_ingestion.graph_sources import (
@@ -96,6 +102,34 @@ def _kind_from_label(label: str | None) -> str | None:
     return "class"
 
 
+_MODULE_LABEL = re.compile(r"\.[A-Za-z0-9]+$")
+
+
+def _code_kind(label: str, symbol_kind: str | None) -> str:
+    """The built-in kind of a symbol: mirrors the backfill in 100_ontology.sql."""
+    if symbol_kind in ("method", "function"):
+        return symbol_kind
+    if _MODULE_LABEL.search(label):
+        return "module"
+    return "class" if symbol_kind == "class" else "module"
+
+
+async def _set_code_kind(
+    conn: Any, concept_id: str, kind_id: str, provenance_id: int, code_kinds: list[str]
+) -> None:
+    await conn.execute(
+        """
+        UPDATE opencg.concept SET kind_id = $2, kind_provenance_id = $3
+        WHERE concept_id = $1
+          AND (kind_id IS NULL OR (kind_id = ANY($4::uuid[]) AND kind_id <> $2))
+        """,
+        concept_id,
+        kind_id,
+        provenance_id,
+        code_kinds,
+    )
+
+
 async def write_code_graph(
     *,
     catalog: CatalogStore,
@@ -126,11 +160,29 @@ async def write_code_graph(
     concepts_written = 0
     edges_written = 0
     version = _extractor_version()
+    agent = f"extractor:{version}"
+    activity_id = str(uuid.uuid4())
     evidenced: set[str] = set()
 
     async with pool.acquire() as conn:
         async with conn.transaction():
             await clear_contribution(conn, file_entity_id)
+            kind_ids = await code_kind_ids(conn, tenant)
+            all_code_kinds = list(kind_ids.values())
+
+            async def lineage(target_kind: str, target_id: str, detail: dict | None = None) -> int:
+                return await write_provenance(
+                    conn,
+                    tenant=tenant,
+                    target_kind=target_kind,
+                    target_id=target_id,
+                    activity="code_extraction",
+                    agent=agent,
+                    activity_id=activity_id,
+                    entity_ids=[file_entity_id],
+                    detail=detail,
+                )
+
             for node in nodes:
                 label = node.get("label") or node.get("id") or ""
                 if not label:
@@ -189,6 +241,11 @@ async def write_code_graph(
                     content_hash=content_hash,
                     classification=classification,
                 )
+                code_kind = kind_ids[_code_kind(label, kind)]
+                pid = await lineage(
+                    "concept", concept_id, {"kind_id": code_kind, "refs": [ref("kind", code_kind)]}
+                )
+                await _set_code_kind(conn, concept_id, code_kind, pid, all_code_kinds)
                 concepts_written += 1
 
             for edge in edges:
@@ -242,6 +299,7 @@ async def write_code_graph(
                         content_hash=content_hash,
                         classification=classification,
                     )
+                    await lineage("concept", target_concept_id)
                     to_node = (target_concept_id, target_label)
                     id_to_concept[edge["target"]] = to_node
                     concepts_written += 1
@@ -295,6 +353,7 @@ async def write_code_graph(
                         content_hash=content_hash,
                         classification=classification,
                     )
+                    await lineage("edge", edge_id)
                 edges_written += 1
             await record_graph_state(
                 conn,

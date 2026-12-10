@@ -12,6 +12,7 @@ from collections.abc import Callable
 import pytest
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
+from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_ingestion.runs import RunStore
 from opencg_shared import openCGConfig
 from opencg_shared.testing import install
@@ -25,7 +26,7 @@ def make_client(monkeypatch):
         app = srv.app
 
         async def default_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
-            return (1, 2)
+            return IngestionSummary(parents=1, chunks=2)
 
         async def chosen_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
             if ingest is None:
@@ -153,7 +154,7 @@ def test_classified_run_records_classification_and_requester(make_client):
 
     async def ingest(repo_url, cfg, **kwargs):
         seen.update(kwargs)
-        return (1, 2)
+        return IngestionSummary(parents=1, chunks=2)
 
     client = make_client(ingest=None)
     from opencg_ingestion import server as srv

@@ -28,6 +28,16 @@ class _Catalog:
     async def insert_entity(self, **kwargs) -> None:
         self.inserted.append(kwargs["entity_id"])
 
+    def _require_pool(self):
+        return _NoPool()
+
+
+class _NoPool:
+    """Ontology reads and the name-match pass are best-effort: an unusable pool."""
+
+    def acquire(self):
+        raise RuntimeError("no database in this test")
+
 
 class _Vector:
     upserts: ClassVar[list[str]] = []

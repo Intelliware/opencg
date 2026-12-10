@@ -52,6 +52,9 @@ class RunStore:
         chunks: int | None = None,
         error: str | None = None,
         finished: bool = False,
+        kinds_created: int | None = None,
+        kinds_reused: int | None = None,
+        concepts_kinded: int | None = None,
     ) -> IngestionRun | None:
         async with self._lock:
             for i, r in enumerate(self._runs):
@@ -68,6 +71,13 @@ class RunStore:
                     updates["chunks"] = chunks
                 if error is not None:
                     updates["error"] = error
+                for key, value in (
+                    ("kinds_created", kinds_created),
+                    ("kinds_reused", kinds_reused),
+                    ("concepts_kinded", concepts_kinded),
+                ):
+                    if value is not None:
+                        updates[key] = value
                 if finished:
                     updates["finished_at"] = datetime.now(tz=UTC)
                 new = r.model_copy(update=updates)

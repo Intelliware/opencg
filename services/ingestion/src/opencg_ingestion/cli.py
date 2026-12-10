@@ -98,5 +98,36 @@ def re_extract(source: str | None, since: datetime | None, force: bool) -> None:
     )
 
 
+@main.command("induce-kinds")
+@click.option(
+    "--source",
+    required=True,
+    help="The source to induce kinds from: a repository name or git://<repo>/.",
+)
+def induce_kinds(source: str) -> None:
+    """Propose concept kinds from a source's concepts (one pass per classification)."""
+    from opencg_ingestion.ontology import ChatNotConfigured, describe, induce_sync
+
+    try:
+        summary = induce_sync(load_config(), source)
+    except ChatNotConfigured as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Kind induction complete: {describe(summary)}")
+
+
+@main.command("classify-concepts")
+@click.option("--source", default=None, help="Only concepts from this source.")
+@click.option("--limit", type=click.IntRange(min=1), default=None, help="At most N concepts.")
+def classify_concepts(source: str | None, limit: int | None) -> None:
+    """Assign kinds to unkinded concepts with the chat model."""
+    from opencg_ingestion.ontology import ChatNotConfigured, classify_sync, describe
+
+    try:
+        summary = classify_sync(load_config(), source, limit)
+    except ChatNotConfigured as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Classification complete: {describe(summary)}")
+
+
 if __name__ == "__main__":  # pragma: no cover
     main()

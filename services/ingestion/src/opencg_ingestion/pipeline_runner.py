@@ -18,7 +18,15 @@ from pathlib import Path
 from string import Formatter
 
 import httpx
-from opencg_pipeline.graph.extract import extract_for_chunk
+from opencg_pipeline.graph.extract import PROMPT_VERSION, extract_for_chunk
+from opencg_pipeline.graph.kinds import (
+    ExtractionKinds,
+    KindStore,
+    OntologyRunner,
+    OntologySummary,
+    load_extraction_kinds,
+)
+from opencg_pipeline.graph.lineage import model_agent
 from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
@@ -31,6 +39,7 @@ from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.graph_writer import write_code_graph
 from opencg_ingestion.markdown import MARKDOWN_EXTS
+from opencg_ingestion.name_match import run_name_match
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
 
@@ -45,6 +54,9 @@ class IngestionSummary:
     chunk_limit: int | None = None
     documents_truncated: bool = False
     chunks_truncated: bool = False
+    kinds_created: int = 0
+    kinds_reused: int = 0
+    concepts_kinded: int = 0
 
     def __iter__(self):
         yield self.parents
@@ -127,6 +139,17 @@ async def ingest_documents(
         except Exception as exc:
             log.warning("could not load relationship vocabulary: %s", exc)
             chat = None  # without vocab the extractor would emit garbage
+    kinds: ExtractionKinds | None = None
+    agent: str | None = None
+    run_started = None
+    source_prefix: str | None = None
+    ontology = OntologySummary()
+    if chat is not None:
+        kinds = await load_extraction_kinds(catalog._require_pool(), cfg, embeddings)
+        agent = model_agent(chat_cfg.provider, chat_cfg.model, PROMPT_VERSION)
+        with contextlib.suppress(Exception):
+            async with catalog._require_pool().acquire() as conn:
+                run_started = await conn.fetchval("SELECT now()")
     parents = 0
     chunks_total = 0
     documents_truncated = False
@@ -147,6 +170,8 @@ async def ingest_documents(
                 chunks_truncated = True
                 break
             parents += 1
+            if source_prefix is None:
+                source_prefix = _source_prefix(doc)
             # Write parent entity (the whole file row).
             await catalog.insert_entity(
                 tenant=cfg.tenant,
@@ -263,6 +288,8 @@ async def ingest_documents(
                             tenant=cfg.tenant,
                             min_confidence=cfg.providers.extraction.min_confidence,
                             timeout_seconds=cfg.providers.extraction.timeout_seconds,
+                            kinds=kinds.subset(emb.vector, classification) if kinds else (),
+                            allow_new_kinds=cfg.graph.ontology.grounding == "annotate",
                         )
                         # Written even when empty: it records the extraction
                         # and replaces the chunk's earlier contribution.
@@ -274,6 +301,8 @@ async def ingest_documents(
                             extractor_version=current_extractor_version(chat.model),
                             content_hash=doc.content_hash,
                             classification=classification,
+                            agent=agent,
+                            kinds=kinds,
                         )
                     except Exception as exc:
                         log.info(
@@ -297,6 +326,17 @@ async def ingest_documents(
                     )
                 except Exception as exc:
                     log.warning("graph_writer failed for %s: %s", doc.source_uri, exc)
+        if parents:
+            await run_name_match(catalog._require_pool(), cfg.tenant)
+        if (
+            chat is not None
+            and kinds is not None
+            and cfg.graph.ontology.induction_enabled
+            and source_prefix
+        ):
+            ontology = await _induce_after_run(
+                catalog, cfg, chat, embeddings, source_prefix, run_started
+            )
     finally:
         run_span.set_attribute("documents", parents)
         run_span.set_attribute("chunks", chunks_total)
@@ -313,7 +353,49 @@ async def ingest_documents(
         chunk_limit=max_chunks,
         documents_truncated=documents_truncated,
         chunks_truncated=chunks_truncated,
+        kinds_created=ontology.kinds_created,
+        kinds_reused=ontology.kinds_reused,
+        concepts_kinded=ontology.concepts_kinded,
     )
+
+
+def _source_prefix(doc: GitDocument) -> str:
+    """`git://<repo>/`: the run's source, from a document's URI and relative path."""
+    rel = str(doc.metadata.get("path") or "")
+    if rel and doc.source_uri.endswith(rel):
+        return doc.source_uri[: -len(rel)]
+    return doc.source_uri.rsplit("/", 1)[0] + "/"
+
+
+async def _induce_after_run(
+    catalog: CatalogStore,
+    cfg: openCGConfig,
+    chat: OllamaChat,
+    embeddings: OllamaEmbeddings,
+    source_prefix: str,
+    run_started,
+) -> OntologySummary:
+    """Kind induction over the concepts the run first created (D3); never fails the run."""
+    runner = OntologyRunner(
+        store=KindStore(catalog._require_pool(), cfg.tenant),
+        cfg=cfg,
+        chat=chat,
+        embedder=embeddings,
+    )
+    try:
+        summary = await runner.induce(source_prefix=source_prefix, since=run_started)
+    except Exception as exc:
+        log.warning("kind induction failed for %s: %s", source_prefix, exc)
+        return OntologySummary(errors=1)
+    log.info(
+        "kind induction for %s: %d created, %d reused, %d concepts kinded, %d skipped",
+        source_prefix,
+        summary.kinds_created,
+        summary.kinds_reused,
+        summary.concepts_kinded,
+        summary.skipped,
+    )
+    return summary
 
 
 def _safe_relpath(doc: GitDocument, path: Path) -> Path:

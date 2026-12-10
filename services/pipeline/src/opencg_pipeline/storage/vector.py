@@ -50,6 +50,19 @@ class VectorIndex:
             ],
         )
 
+    async def vector_of(self, *, source: str, entity_id: str) -> list[float] | None:
+        """The stored vector of one point (point id = entity id), or None."""
+        coll = self._collection(source)
+        if not await self._client.collection_exists(coll):
+            return None
+        points = await self._client.retrieve(
+            collection_name=coll, ids=[entity_id], with_vectors=True, with_payload=False
+        )
+        if not points or points[0].vector is None:
+            return None
+        vec = points[0].vector
+        return [float(x) for x in vec] if isinstance(vec, list) else None
+
     async def search(
         self,
         *,

@@ -50,6 +50,20 @@ class _Conn:
             return self.returned_concepts.pop(0)
         return {"concept_id": str(args[0]), "state": "candidate"}
 
+    async def fetchval(self, sql: str, *args: object) -> object:
+        self.statements.append((sql, args))
+        if "parent_entity_id" in sql:
+            return "doc-1"
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        if "INSERT INTO opencg.concept_link " in sql:
+            return str(args[0])
+        return None
+
+    async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
+        self.statements.append((sql, args))
+        return []
+
     def transaction(self) -> _Tx:
         return _Tx(self)
 
