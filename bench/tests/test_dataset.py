@@ -191,6 +191,14 @@ def test_values_must_be_a_list(tmp_path: Path) -> None:
     assert any("q-lookup: values must be a list" in p for p in dataset.validate(ds, NO_MINIMUMS))
 
 
+@pytest.mark.parametrize("field", ["superseded_phrases", "superseded_values", "phrases"])
+@pytest.mark.parametrize("bad", [False, {}, 0, ""])
+def test_a_falsey_non_list_is_refused_not_read_as_empty(tmp_path: Path, field, bad) -> None:
+    expect = {"values": [{"value": 15, "unit": "bps"}], field: bad}
+    ds = _with(tmp_path, **{"q-super": {"expect": expect}})
+    assert any(f"q-super: {field} must be a list" in p for p in dataset.validate(ds, NO_MINIMUMS))
+
+
 def test_the_mini_corpus_still_validates(tmp_path: Path) -> None:
     assert dataset.validate(_with(tmp_path), NO_MINIMUMS) == []
 

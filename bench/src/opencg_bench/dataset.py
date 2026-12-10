@@ -288,17 +288,24 @@ def _numeric_value(v: object) -> bool:
     )
 
 
+def _list_field(q: Question, name: str, out: list[str]) -> list:
+    """`expect[name]` as a list: absent or null is empty; anything else that isn't a list,
+    falsey or not (`false`, `{}`, `0`, `""`), is a problem, never an empty list."""
+    entries = q.expect.get(name)
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        out.append(f"{q.id}: {name} must be a list")
+        return []
+    return entries
+
+
 def _expect_problems(q: Question) -> list[str]:
     e = q.expect
     if not isinstance(e, dict) or not e:
         return [f"{q.id}: no expect block"]
     out: list[str] = []
-    values, phrases = e.get("values") or [], e.get("phrases") or []
-    for name, entries in (("values", values), ("phrases", phrases)):
-        if not isinstance(entries, list):
-            out.append(f"{q.id}: {name} must be a list")
-    values = values if isinstance(values, list) else []
-    phrases = phrases if isinstance(phrases, list) else []
+    values, phrases = _list_field(q, "values", out), _list_field(q, "phrases", out)
     if q.kind == "unanswerable":
         if e.get("abstain") is not True:
             out.append(f"{q.id}: unanswerable expect needs abstain: true")
@@ -312,20 +319,14 @@ def _expect_problems(q: Question) -> list[str]:
         return out
     if not values and not phrases:
         out.append(f"{q.id}: expect has no values and no phrases")
-    superseded = e.get("superseded_values") or []
-    if not isinstance(superseded, list):
-        out.append(f"{q.id}: superseded_values must be a list")
-        superseded = []
+    superseded = _list_field(q, "superseded_values", out)
     for name, entries in (("expected value", values), ("superseded value", superseded)):
         for v in entries:
             if not _numeric_value(v):
                 out.append(f"{q.id}: each {name} needs a numeric value")
             elif canon_unit(v.get("unit")) == UNKNOWN_UNIT:
                 out.append(f"{q.id}: unknown unit {v.get('unit')!r}")
-    old_phrases = e.get("superseded_phrases") or []
-    if not isinstance(old_phrases, list):
-        out.append(f"{q.id}: superseded_phrases must be a list")
-        old_phrases = []
+    old_phrases = _list_field(q, "superseded_phrases", out)
     for name, entries in (("phrase", phrases), ("superseded phrase", old_phrases)):
         for p in entries:
             any_of = p.get("any_of") if isinstance(p, dict) else None
