@@ -229,6 +229,9 @@ case "$*" in
   "get users -r opencg -q username="*)
     user="${6#username=}"
     if [ -f "$FAKE_DIR/user-$user.json" ]; then cat "$FAKE_DIR/user-$user.json"; else printf '[ ]'; fi ;;
+  "get users -r opencg -q email="*)
+    email="${6#email=}"
+    if [ -f "$FAKE_DIR/email-$email.json" ]; then cat "$FAKE_DIR/email-$email.json"; else printf '[ ]'; fi ;;
   *) echo "fake kcadm: unexpected $*" >&2; exit 3 ;;
 esac
 """
@@ -298,10 +301,14 @@ def write_clients(fake: Path, objects: list[dict[str, object]]) -> None:
     (fake / "clients.json").write_text(kcadm_json(objects))
 
 
-def write_user(fake: Path, username: str, email: str) -> None:
-    (fake / f"user-{username}.json").write_text(
-        kcadm_json([{"username": username, "email": email}])
-    )
+def write_user(fake: Path, username: str, email: str | None) -> None:
+    """A user both of the script's lookups (exact username, exact email) find."""
+    user: dict[str, object] = {"id": f"uuid-user-{username}", "username": username}
+    if email is not None:
+        user["email"] = email
+    (fake / f"user-{username}.json").write_text(kcadm_json([user]))
+    if email is not None:
+        (fake / f"email-{email}.json").write_text(kcadm_json([user]))
 
 
 @pytest.fixture
@@ -382,9 +389,35 @@ def test_restrict_lists_every_hostile_client_by_internal_id(fake: Path) -> None:
     names = dict((cid, name) for name, cid in listed)
     assert names["uuid-h1"] == "account\\nbroker"
     assert names["uuid-h3"] == "\\u001B[2K\\u001B[1Aaccount"
-    assert names["uuid-h4"] == "evil??x"
-    assert names["uuid-h5"] == "???account"
+    assert names["uuid-h4"] == "evil\\xC2\\x85x"
+    assert names["uuid-h5"] == "\\xE2\\x80\\xAEaccount"
+    assert names["uuid-h8"] == "account\\tbroker\\u001Fx"
     assert "realm holds only" not in p.stdout
+
+
+def test_restrict_prints_distinct_ids_distinctly(fake: Path) -> None:
+    write_clients(
+        fake,
+        realm_clients(
+            client("audit-\u00e9", cid="uuid-e"),
+            client("audit-\u00f1", cid="uuid-n"),
+            client("audit-\x7f", cid="uuid-del"),
+            client("audit-\\xC3\\xA9", cid="uuid-literal"),
+            client("audit-\u00e9", cid="caf\u00e9"),
+        ),
+    )
+    p = run_restrict(fake)
+    assert p.returncode == 0, p.stderr
+    listed = re.findall(r"^  (.*) \(internal ID (.*)\)$", p.stdout, re.M)
+    assert listed == [
+        ("audit-\\xC3\\xA9", "uuid-e"),
+        ("audit-\\xC3\\xB1", "uuid-n"),
+        ("audit-\\x7F", "uuid-del"),
+        # A literal backslash stays JSON-escaped, so it never reads as \xHH.
+        ("audit-\\\\xC3\\\\xA9", "uuid-literal"),
+        ("audit-\\xC3\\xA9", "caf\\xC3\\xA9"),
+    ]
+    assert len(set(listed)) == len(listed)
 
 
 def test_restrict_prints_only_printable_ascii(fake: Path) -> None:
@@ -438,6 +471,7 @@ def test_restrict_fails_on_an_unexpected_line(fake: Path) -> None:
     assert p.returncode == 1
     assert "unexpected line in Keycloak's client list" in p.stderr
     assert "\x1b" not in p.stderr
+    assert '"weird\\x1B" : true' in p.stderr
 
 
 def test_restrict_notes_a_missing_expected_client(fake: Path) -> None:
@@ -591,8 +625,32 @@ def test_restrict_catches_a_surviving_dev_user(fake: Path) -> None:
     assert "users -r opencg -q username=bob -q exact=true" in log(fake)
 
 
-def test_restrict_leaves_a_real_user_with_a_dev_name_alone(fake: Path) -> None:
-    write_user(fake, "alice", "alice@corp.example.org")
+@pytest.mark.parametrize("email", ["alice@corp.example.org", None])
+def test_restrict_catches_a_dev_user_whose_email_changed(fake: Path, email: str | None) -> None:
+    write_user(fake, "alice", email)
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "user alice" in p.stderr
+    assert "imported in dev or test" in p.stderr
+
+
+def test_restrict_catches_a_dev_user_whose_username_changed(fake: Path) -> None:
+    write_user(fake, "carol.renamed", "carol@example.com")
+    p = run_restrict(fake)
+    assert p.returncode == 1
+    assert "user with email carol@example.com" in p.stderr
+    assert "users -r opencg -q email=carol@example.com -q exact=true" in log(fake)
+
+
+def test_restrict_checks_every_seeded_dev_user() -> None:
+    seeded = json.loads((REPO / "infra" / "keycloak" / "realm-opencg-dev-users.json").read_text())
+    users = [(u["username"], u["email"]) for u in seeded["users"]]
+    assert users == [(n, f"{n}@example.com") for n in ("alice", "bob", "carol")]
+    assert "for user in alice bob carol; do" in RESTRICT.read_text()
+
+
+def test_restrict_leaves_other_users_alone(fake: Path) -> None:
+    write_user(fake, "dave", "alice@corp.example.org")
     p = run_restrict(fake)
     assert p.returncode == 0, p.stderr
 
@@ -620,10 +678,16 @@ DOCKER_STUB = r"""#!/bin/bash
 # Logs every compose call with the OPENCG__/KC_/COMPOSE_ names it can see, keeps
 # a copy of the env files `up` receives, and makes `up` fail so the run is short.
 # STUB_UP_SLEEP / STUB_DOWN_SLEEP slow those calls down; DONE marks a finished one.
+# STUB_LEFTOVER_VOLUME is a volume `down` left behind; STUB_NO_IMAGE means the
+# Postgres image was never built.
 version="${STUB_COMPOSE_VERSION:-2.30.0}"
 [ "$*" = "compose version --short" ] && { echo "$version"; exit 0; }
 leaked=$(compgen -e | grep -E '^(OPENCG__|KC_|COMPOSE_)' | tr '\n' ' ')
 printf 'CALL %s\nLEAKED %s\nPWD %s\n' "$*" "$leaked" "$PWD" >>"$STUB_LOG"
+case "$1 $2" in
+  "volume ls") [ -z "${STUB_LEFTOVER_VOLUME:-}" ] || echo "$STUB_LEFTOVER_VOLUME"; exit 0 ;;
+  "image inspect") [ -z "${STUB_NO_IMAGE:-}" ] || exit 1; exit 0 ;;
+esac
 case " $* " in
   *" up "*)
     n=0; prev=""
@@ -701,7 +765,7 @@ def test_prod_check_isolates_each_run(stub: Path) -> None:
     assert "compose could not start postgres and keycloak" in p.stderr
     calls = (stub / "calls.log").read_text()
     assert set(re.findall(r"^LEAKED (.*)$", calls, re.M)) == {""}
-    compose_calls = re.findall(r"^CALL (.*)$", calls, re.M)
+    compose_calls = re.findall(r"^CALL (compose .*)$", calls, re.M)
     assert compose_calls
     for call in compose_calls:
         assert re.match(r"compose -p opencg-idp-prod-check-production-[0-9a-f]{8} ", call), call
@@ -723,8 +787,10 @@ def test_prod_check_isolates_each_run(stub: Path) -> None:
         REPO / "infra" / "compose" / "docker-compose.yml"
     ).read_text()
     override = (stub / "compose-file-2").read_text()
+    (project,) = project_names(stub)
+    run_id = project.rsplit("-", 1)[1]
     assert re.search(
-        r"^  postgres:\n    image: opencg/postgres-age:idp-prod-check$", override, re.M
+        rf"^  postgres:\n    image: opencg/postgres-age:idp-prod-check-{run_id}$", override, re.M
     )
     for service in ("pipeline", "ingestion", "mcp-server", "admin-ui"):
         assert re.search(rf"^  {service}:\n    env_file: !override \[\]$", override, re.M), service
@@ -769,16 +835,62 @@ def project_names(stub: Path) -> set[str]:
     return set(re.findall(r"^CALL compose -p (\S+) ", (stub / "calls.log").read_text(), re.M))
 
 
+def postgres_image(stub: Path) -> str:
+    match = re.search(r"^    image: (\S+)$", (stub / "compose-file-2").read_text(), re.M)
+    assert match is not None
+    return match.group(1)
+
+
 def test_prod_check_names_each_run_apart(tmp_path: Path) -> None:
-    names = []
+    names, images = [], []
     for run in ("first", "second"):
         d = tmp_path / run
         d.mkdir()
         executable(d / "docker", DOCKER_STUB)
         run_prod_check(d, IDP_PROD_CHECK_ENVIRONMENTS="production")
         names.append(project_names(d))
+        images.append(postgres_image(d))
     assert len(names[0]) == len(names[1]) == 1
     assert names[0] != names[1]
+    assert images[0] != images[1]
+
+
+def test_prod_check_checks_for_leftovers_after_each_teardown(stub: Path) -> None:
+    run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production")
+    calls = re.findall(r"^CALL (.*)$", (stub / "calls.log").read_text(), re.M)
+    (project,) = project_names(stub)
+    label = f"--filter label=com.docker.compose.project={project}"
+    down = next(i for i, c in enumerate(calls) if c.endswith(" down -v --remove-orphans"))
+    after = calls[down + 1 :]
+    assert f"ps -a {label} --format {{{{.Names}}}}" in after
+    assert f"volume ls -q {label}" in after
+    assert f"network ls -q {label}" in after
+
+
+def test_prod_check_fails_when_teardown_leaves_a_volume(stub: Path) -> None:
+    p = run_prod_check(
+        stub, IDP_PROD_CHECK_ENVIRONMENTS="production", STUB_LEFTOVER_VOLUME="pgdata-left"
+    )
+    assert p.returncode == 1
+    (project,) = project_names(stub)
+    assert f"compose project {project} left behind: volume pgdata-left" in p.stderr
+    assert "production: teardown failed" in p.stderr
+    # cleanup retries a project something was left of
+    assert (stub / "calls.log").read_text().count(" down -v --remove-orphans") == 2
+
+
+def test_prod_check_removes_its_postgres_image_last(stub: Path) -> None:
+    run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production unset")
+    calls = re.findall(r"^CALL (.*)$", (stub / "calls.log").read_text(), re.M)
+    image = postgres_image(stub)
+    assert calls[-1] == f"image rm {image}"
+    assert calls.count(f"image rm {image}") == 1
+
+
+def test_prod_check_skips_removing_an_image_it_never_built(stub: Path) -> None:
+    p = run_prod_check(stub, IDP_PROD_CHECK_ENVIRONMENTS="production", STUB_NO_IMAGE="1")
+    assert "image rm" not in (stub / "calls.log").read_text()
+    assert "could not remove image" not in p.stderr
 
 
 def test_prod_check_fails_and_says_how_when_teardown_fails(stub: Path) -> None:

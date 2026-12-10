@@ -15,8 +15,9 @@
 #      removed, so none of them (or COMPOSE_PROFILES, COMPOSE_PROJECT_NAME) leaks in.
 #   3. An override clears every openCG service's env_file (`!override`, Compose
 #      2.24.4+; compose reads them even for services it never starts) and builds
-#      Postgres from this checkout under its own tag, so the dev stack's
-#      opencg/postgres-age:local is never retagged. Only postgres and keycloak start.
+#      Postgres from this checkout under a tag of its own run, so neither the dev
+#      stack's opencg/postgres-age:local nor another check's image is retagged.
+#      Only postgres and keycloak start.
 #   4. Assertions, each independent: the realm was freshly imported; the
 #      entrypoint logged registration off; five anonymous requests (a localhost
 #      redirect URI, and a no-URI client-credentials client, on the OpenID
@@ -24,8 +25,10 @@
 #      localhost ACS URL on the SAML endpoint) get 403 from the Max Clients Limit; the
 #      realm's client count is unchanged; an administrator creates a public
 #      client with PKCE S256; an initial access token registers a client.
-#   5. Teardown with both profiles and -v, after each run and on exit. A failed
-#      teardown fails the check and prints the command that finishes it.
+#   5. Teardown with both profiles and -v, after each run and on exit, then a
+#      look for any container, volume or network still labelled with the
+#      project (compose can warn and exit 0). The run's Postgres tag is removed
+#      on exit. A failed teardown fails the check and prints what finishes it.
 #
 # The admin token and the initial access token go through mode-600 header
 # files, the admin password through a mode-600 file read by curl; none is ever
@@ -78,6 +81,7 @@ version_ge "$compose_version" "$MIN_COMPOSE" ||
 command -v python3 >/dev/null || die "python3 is required"
 command -v curl >/dev/null || die "curl is required"
 RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(4))')" || die "python3 could not make a run ID"
+POSTGRES_IMAGE="opencg/postgres-age:idp-prod-check-$RUN_ID"
 
 WORK="$(mktemp -d)" && [ -d "$WORK" ] || die "could not create a temporary directory"
 chmod 700 "$WORK"
@@ -85,35 +89,79 @@ PROJECTS=()
 # Projects already torn down, so cleanup only retries the others.
 DOWN=" "
 
-# dc PROJECT ARGS...: docker compose for one throwaway project, with the
-# caller's OPENCG__*, KC_* and COMPOSE_* variables removed.
-dc() {
-  local project="$1" dir="$WORK/$1" name
-  shift
+# docker_ ARGS...: docker with the caller's OPENCG__*, KC_* and COMPOSE_*
+# variables removed.
+docker_() {
   (
+    local name
     while IFS= read -r name; do
       case "$name" in OPENCG__* | KC_* | COMPOSE_*) unset "$name" ;; esac
     done < <(compgen -e)
+    "$DOCKER" "$@"
+  )
+}
+
+# dc PROJECT ARGS...: docker compose for one throwaway project.
+dc() {
+  local project="$1" dir="$WORK/$1"
+  shift
+  (
     cd "$ROOT" &&
-      "$DOCKER" compose -p "$project" \
+      docker_ compose -p "$project" \
         -f infra/compose/docker-compose.yml -f "$WORK/override.yml" \
         --env-file "$dir/env" --env-file "$dir/env.keycloak" \
         --profile dev --profile idp "$@"
   )
 }
 
-# teardown PROJECT: remove its containers, network and volumes. On failure,
-# print compose's output and the command that finishes the job, and return 1.
+# leftovers PROJECT: the containers, volumes and networks still labelled with
+# the compose project, one "<kind> <name>" per line; fails if docker can't list.
+leftovers() {
+  local label="label=com.docker.compose.project=$1" kind name names
+  for kind in container volume network; do
+    if [ "$kind" = container ]; then
+      names="$(docker_ ps -a --filter "$label" --format '{{.Names}}')" || return 1
+    else
+      names="$(docker_ "$kind" ls -q --filter "$label")" || return 1
+    fi
+    while IFS= read -r name; do
+      [ -z "$name" ] || printf '%s %s\n' "$kind" "$name"
+    done <<<"$names"
+  done
+}
+
+# teardown PROJECT: remove its containers, network and volumes, and check none
+# is left. On failure, print what went wrong and the command that finishes the
+# job, and return 1.
 teardown() {
-  local project="$1" log="$WORK/teardown-$1.log"
+  local project="$1" log="$WORK/teardown-$1.log" left
   case "$DOWN" in *" $project "*) return 0 ;; esac
-  if dc "$project" down -v --remove-orphans >"$log" 2>&1; then
-    DOWN="$DOWN$project "
-    return 0
+  if ! dc "$project" down -v --remove-orphans >"$log" 2>&1; then
+    cat "$log" >&2
+    printf '✗ could not tear down compose project %s; finish with: docker compose -p %s down -v --remove-orphans\n' \
+      "$project" "$project" >&2
+    return 1
   fi
-  cat "$log" >&2
-  printf '✗ could not tear down compose project %s; finish with: docker compose -p %s down -v --remove-orphans\n' \
-    "$project" "$project" >&2
+  if ! left="$(leftovers "$project")"; then
+    printf '✗ could not list what compose project %s left behind; check with: docker volume ls --filter label=com.docker.compose.project=%s (and docker ps -a, docker network ls)\n' \
+      "$project" "$project" >&2
+    return 1
+  fi
+  if [ -n "$left" ]; then
+    cat "$log" >&2
+    printf '✗ compose project %s left behind: %s; remove them with docker rm -f, docker volume rm and docker network rm\n' \
+      "$project" "$(tr '\n' ',' <<<"$left" | sed 's/,$//; s/,/, /g')" >&2
+    return 1
+  fi
+  DOWN="$DOWN$project "
+}
+
+# remove_image: drop this run's Postgres tag (its layers stay in the build cache).
+remove_image() {
+  docker_ image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1 || return 0
+  docker_ image rm "$POSTGRES_IMAGE" >/dev/null 2>"$WORK/image-rm.log" && return 0
+  cat "$WORK/image-rm.log" >&2
+  printf '✗ could not remove image %s; remove it with: docker image rm %s\n' "$POSTGRES_IMAGE" "$POSTGRES_IMAGE" >&2
   return 1
 }
 
@@ -131,6 +179,7 @@ cleanup() {
   for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
     teardown "$project" || [ "$status" -ne 0 ] || status=1
   done
+  remove_image || [ "$status" -ne 0 ] || status=1
   rm -rf "$WORK"
   exit "$status"
 }
@@ -145,12 +194,12 @@ free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
 
-cat >"$WORK/override.yml" <<'YAML'
+cat >"$WORK/override.yml" <<YAML
 # Written by tests/smoke/idp-prod-check.sh: no openCG service's env_file (the
-# repository's .env) is read, and Postgres is built under its own tag.
+# repository's .env) is read, and Postgres is built under this run's own tag.
 services:
   postgres:
-    image: opencg/postgres-age:idp-prod-check
+    image: $POSTGRES_IMAGE
   pipeline:
     env_file: !override []
   ingestion:

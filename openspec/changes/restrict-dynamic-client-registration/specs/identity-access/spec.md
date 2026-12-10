@@ -117,10 +117,11 @@ A realm administrator SHALL be able to register clients through the Keycloak adm
 
 #### Scenario: Remediation refuses to pass a dev-imported realm
 
-- **WHEN** the documented command runs against a realm that still holds any enabled smoke client (`opencg-smoke`, `opencg-smoke-reader` or `opencg-smoke-legal`) or any seeded dev user (`alice`, `bob` or `carol` with an `example.com` email), even with `opencg-smoke` itself disabled
+- **WHEN** the documented command runs against a realm that still holds any enabled smoke client (`opencg-smoke`, `opencg-smoke-reader` or `opencg-smoke-legal`) or any seeded dev user (a user named `alice`, `bob` or `carol`, or one whose email is `alice@example.com`, `bob@example.com` or `carol@example.com`, even if the other was edited), even with `opencg-smoke` itself disabled
 - **THEN** it sets the anonymous limit to 0, then exits non-zero, names each one it found, and says the `keycloak` database must be recreated
 
 #### Scenario: A hostile client name can't hide in the review
 
 - **WHEN** a client was registered with a `clientId` or internal ID containing a line break, a terminal escape or other non-printable characters, for example `account\nbroker`
 - **THEN** the review lists that client by its internal ID, and everything it prints is printable ASCII
+- **AND** two clients whose names or internal IDs differ, for example `audit-é` and `audit-ñ`, print differently, each byte outside printable ASCII written as a reversible escape

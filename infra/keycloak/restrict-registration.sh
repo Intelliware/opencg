@@ -37,7 +37,8 @@ realm-management
 security-admin-console'
 
 die() {
-	echo "idp-restrict-registration: $*" >&2
+	# Not echo: some sh builds expand the backslashes clean() prints.
+	printf 'idp-restrict-registration: %s\n' "$*" >&2
 	exit 1
 }
 
@@ -96,10 +97,22 @@ fi
 # on one line, and compared one client (internal id) at a time: never by sorting
 # lines, which a name such as "account\nbroker" would split into two expected
 # names. The number of clients read must equal the number of objects listed.
-# Names are printed with every byte outside printable ASCII replaced by `?`.
+# Names are printed with every byte outside printable ASCII written as \xHH.
 
-# clean VALUE: VALUE with every byte outside printable ASCII replaced by `?`.
-clean() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?'; }
+# A sed script writing every byte outside printable ASCII (but newline, which
+# never reaches it) as \xHH. The values are still JSON-escaped, where a
+# backslash is never followed by x, so the output is reversible: distinct IDs
+# print distinctly.
+i=1
+while [ "$i" -le 255 ]; do
+	if [ "$i" -ne 10 ] && { [ "$i" -lt 32 ] || [ "$i" -gt 126 ]; }; then
+		printf 's/%b/\\\\x%02X/g\n' "\\0$(printf %03o "$i")" "$i"
+	fi
+	i=$((i + 1))
+done >"$work/escape.sed"
+
+# clean VALUE: VALUE with every byte outside printable ASCII written as \xHH.
+clean() { printf '%s\n' "$1" | LC_ALL=C sed -f "$work/escape.sed"; }
 
 # json_value LINE KEY: the raw (still JSON-escaped) value of `"KEY" : ...` on LINE.
 json_value() {
@@ -160,15 +173,24 @@ printf '%s\n' "$expected" | while IFS= read -r want; do
 done
 
 # --- A realm imported in dev or test ----------------------------------------------
-# The three smoke clients and the three dev users (alice, bob and carol at
-# example.com) exist only in a realm imported in dev or test, with public secrets.
+# The three smoke clients and the users infra/keycloak/realm-opencg-dev-users.json
+# seeds exist only in a realm imported in dev or test, with public secrets. A
+# seeded user is matched by username or by email, since either may have been
+# edited while the dev-only password stayed.
 dev=""
 for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal; do
 	LC_ALL=C grep -qx "[^$sep]*$sep$smoke${sep}true" "$work/clients" && dev="$dev client $smoke (enabled),"
 done
 for user in alice bob carol; do
-	kc get users -r "$realm" -q "username=$user" -q exact=true --fields username,email --format json >"$work/user.json"
-	grep -qx "  \"email\" : \"$user@example.com\",\{0,1\}" "$work/user.json" && dev="$dev user $user,"
+	kc get users -r "$realm" -q "username=$user" -q exact=true --fields id --format json >"$work/user.json"
+	if grep -q '"id"' "$work/user.json"; then
+		dev="$dev user $user,"
+		continue
+	fi
+	kc get users -r "$realm" -q "email=$user@example.com" -q exact=true --fields username --format json >"$work/user.json"
+	if grep -q '"username"' "$work/user.json"; then
+		dev="$dev user with email $user@example.com,"
+	fi
 done
 if [ -n "$dev" ]; then
 	die "this realm was imported in dev or test: it still holds${dev%,}, with their public dev-only secrets and passwords. Anonymous registration is off, but the realm is not fit for staging or production: recreate the keycloak database (docs/OPERATIONS.md, \"Turning off registration in an existing realm\")"
