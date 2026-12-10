@@ -325,8 +325,10 @@ SMOKE_PRUNE_MAX_AGE_SECONDS="${SMOKE_PRUNE_MAX_AGE_SECONDS:-7200}"
 PRUNE_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prune.py"
 PRUNE_COPIES_PER_ROUND=25 # copies pruned together, step by step
 PRUNE_CALLS_PER_BATCH=200 # API calls per prune.py run (one fresh token each)
-# Marks the prune.py runs in the pipeline container, for kill_prune_helpers.
-PRUNE_HELPER_TAG=opencg-smoke-prune
+# Marks this run's prune.py in the pipeline container, for kill_prune_helpers.
+# Unique per sourcing shell (its subshells share it), so stopping one prune
+# never stops another's helper.
+PRUNE_HELPER_TAG="opencg-smoke-prune-$$-${RANDOM}${RANDOM}"
 PRUNE_TENANT=""
 PRUNE_COLLECTION=""
 PRUNE_QDRANT_URL=""
@@ -353,8 +355,14 @@ print((os.environ.get("OPENCG__AUTH__MODE") or "none").strip().lower())
   PRUNE_AUTH_MODE="$(sed -n 4p <<<"$out")"
   [[ "$PRUNE_TENANT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected tenant '$PRUNE_TENANT'" >&2; return 1; }
   [[ "$PRUNE_COLLECTION" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "prune: unexpected collection '$PRUNE_COLLECTION'" >&2; return 1; }
-  # Not printed: a URL can carry credentials.
-  [[ "$PRUNE_QDRANT_URL" =~ ^https?://[^[:space:]]+$ ]] || { echo "prune: the pipeline's Qdrant URL is not an http(s) URL" >&2; return 1; }
+  # Not printed: a URL can carry credentials. Like qdrant-client, accept
+  # `host:port` with no scheme (prune.py reads it as http, port 6333 if none).
+  if [[ ! "$PRUNE_QDRANT_URL" =~ ^[^[:space:]]+$ ]] \
+    || [[ "$PRUNE_QDRANT_URL" == *://* && ! "$PRUNE_QDRANT_URL" =~ ^https?://[^/] ]] \
+    || [[ "$PRUNE_QDRANT_URL" == /* ]]; then
+    echo "prune: the pipeline's Qdrant URL is not an http(s) URL" >&2
+    return 1
+  fi
   case "$PRUNE_AUTH_MODE" in
     oidc | none) ;;
     *) echo "prune: unexpected auth mode '$PRUNE_AUTH_MODE'" >&2; return 1 ;;

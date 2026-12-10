@@ -277,12 +277,19 @@ def env(tmp_path):
     log = tmp_path / "events.log"
     stubs: list[Stub] = []
 
-    def run(st: dict, *keep: str, max_age: str = "7200", fail_path: str | None = None):
+    def run(
+        st: dict,
+        *keep: str,
+        max_age: str = "7200",
+        fail_path: str | None = None,
+        qdrant_scheme: bool = True,
+    ):
         log.write_text("")
         points = {c for v in st["copies"] for c in v["chunks"]}
         stub = Stub(log, points, fail_path)
         stubs.append(stub)
-        st = {"qdrant_url": stub.base, **st}
+        qdrant_url = stub.base if qdrant_scheme else stub.base.removeprefix("http://")
+        st = {"qdrant_url": qdrant_url, **st}
         state_file = tmp_path / "state.json"
         state_file.write_text(json.dumps(st))
         root = tmp_path / "root"  # no .env here, so lib.sh never reads the repository's
@@ -535,24 +542,37 @@ def test_qdrant_runs_in_the_pipeline_container_at_its_url(env):
     result, events, stub = env(state([copy("gone", 60)], []))
     assert result.returncode == 0, result.stderr
     (helper,) = [e[1] for e in events if e[0] == "qdrant-helper"]
-    assert helper == [
-        "qdrant",
-        "--tag",
-        "opencg-smoke-prune",
-        "--base",
-        stub.base,
-        "--collection",
-        "acme__git",
-    ]
+    assert helper[:2] == ["qdrant", "--tag"]
+    assert re.fullmatch(r"opencg-smoke-prune-\d+-\d+", helper[2]), helper[2]
+    assert helper[3:7] == ["--base", stub.base, "--collection", "acme__git"]
     assert "1 Qdrant points" in result.stdout
 
 
-def test_a_non_http_qdrant_url_changes_nothing(env):
-    st = state([copy("gone", 60)], [], qdrant_url="qdrant:6333")
+def test_each_prune_tags_its_own_helper(env):
+    tags = []
+    for _ in range(2):
+        result, events, _ = env(state([copy("gone", 60)], []))
+        assert result.returncode == 0, result.stderr
+        (helper,) = [e[1] for e in events if e[0] == "qdrant-helper"]
+        tags.append(helper[2])
+    assert tags[0] != tags[1]
+
+
+def test_a_qdrant_url_without_a_scheme_reaches_qdrant(env):
+    # qdrant-client reads `host:port` as http; so does the prune.
+    result, events, stub = env(state([copy("gone", 60)], []), qdrant_scheme=False)
+    assert result.returncode == 0, result.stderr
+    assert "1 Qdrant points" in result.stdout
+    assert any(c["path"].endswith("/points/delete?wait=true") for c in stub.calls)
+
+
+@pytest.mark.parametrize("url", ["ftp://qdrant:6333", "grpc://qdrant", "/qdrant", "qdrant 6333"])
+def test_a_non_http_qdrant_url_changes_nothing(env, url):
+    st = state([copy("gone", 60)], [], qdrant_url=url)
     result, events, stub = env(st)
     assert result.returncode == 1
     assert "Qdrant URL is not an http(s) URL" in result.stderr
-    assert "qdrant:6333" not in result.stderr
+    assert url not in result.stderr
     assert stub.calls == [] and events == []
 
 
@@ -611,7 +631,9 @@ def test_fixture_sh_prune_stops_at_once_on_term(tmp_path):
         time.sleep(0.5)
         assert len(stub.calls) == calls, "a request after the prune was stopped"
         events = [json.loads(line)[1] for line in log.read_text().splitlines()]
-        assert ["kill-helpers", ["sh", "opencg-smoke-prune"]] in events
+        # It stops its own helper: the tag it started that helper with.
+        (helper,) = [e[1] for e in events if e[0] == "qdrant-helper"]
+        assert ["kill-helpers", ["sh", helper[2]]] in events
     finally:
         stub.close()
 

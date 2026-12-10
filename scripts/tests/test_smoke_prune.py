@@ -313,6 +313,38 @@ def test_qdrant_second_run_deletes_nothing(make_stub):
     assert (first.stdout.strip(), second.stdout.strip()) == ("2", "0")
 
 
+@pytest.mark.parametrize(
+    ("url", "base"),
+    [
+        ("http://qdrant:6333", "http://qdrant:6333"),
+        ("qdrant:6333", "http://qdrant:6333"),
+        ("localhost:7000", "http://localhost:7000"),
+        ("http://qdrant", "http://qdrant:6333"),
+        ("https://qdrant.example.com", "https://qdrant.example.com:6333"),
+        ("qdrant", "http://qdrant:6333"),
+        ("http://qdrant:6333/ignored/path", "http://qdrant:6333"),
+        ("http://[::1]:7000", "http://[::1]:7000"),
+    ],
+)
+def test_qdrant_base_reads_the_url_as_qdrant_client_does(url, base):
+    assert prune.qdrant_base(url) == base
+
+
+@pytest.mark.parametrize("url", ["ftp://qdrant:6333", "grpc://qdrant", "http://", "qdrant:port"])
+def test_qdrant_base_refuses_other_urls_without_repeating_them(url):
+    with pytest.raises(prune.CallFailed) as error:
+        prune.qdrant_base(url)
+    assert url not in str(error.value)
+
+
+def test_qdrant_accepts_host_port_without_a_scheme(make_stub):
+    stub = make_stub(qdrant_stub({"a"}))
+    schemeless = stub.base.removeprefix("http://")
+    result = run_prune("qdrant", "--base", schemeless, "--collection", "c", ids=["a", "b"])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "1"
+
+
 def test_qdrant_error_fails(make_stub):
     stub = make_stub(lambda m, p, b: (200, {}) if m == "GET" else (500, {"status": "error"}))
     result = run_prune("qdrant", "--base", stub.base, "--collection", "c", ids=["a"])

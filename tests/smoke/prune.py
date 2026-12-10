@@ -13,8 +13,9 @@ objects changed is printed on stdout. Exit 0 on success, 1 on any failed call,
       [--tag TEXT]
       Delete the points that exist among the IDs, waiting for each delete to
       apply. A missing collection (404) means no points. lib.sh runs this one
-      inside the pipeline container, against the pipeline's own Qdrant URL;
-      --tag only marks that process so it can be found and stopped.
+      inside the pipeline container, against the pipeline's own Qdrant URL,
+      read as qdrant-client reads it (`host:port` is http, the port defaults
+      to 6333); --tag only marks that process so it can be found and stopped.
 
 One keep-alive connection per invocation; on RemoteDisconnected,
 ConnectionResetError or BrokenPipeError (a server closed an idle socket) it
@@ -93,6 +94,32 @@ class Client:
         raise AssertionError("unreachable")
 
 
+QDRANT_DEFAULT_PORT = 6333
+
+
+def qdrant_base(url: str) -> str:
+    """The REST base qdrant-client derives from the pipeline's `url`.
+
+    As `QdrantRemote` does: no scheme means http, no port means 6333 (for https
+    too), and a path is ignored. Errors never repeat the URL (it can hold
+    credentials).
+    """
+    text = url.strip()
+    if "://" not in text:
+        # urlsplit would read `host:port` as scheme `host`, path `port`.
+        text = f"//{text}"
+    try:
+        parsed = urllib.parse.urlsplit(text)
+        port = parsed.port
+    except ValueError:
+        raise CallFailed("the Qdrant URL has a bad port") from None
+    scheme = parsed.scheme or "http"
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise CallFailed("the Qdrant URL is not an http(s) URL")
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"{scheme}://{host}:{port or QDRANT_DEFAULT_PORT}"
+
+
 def read_header_file(path: str | None) -> dict[str, str]:
     headers: dict[str, str] = {}
     if not path:
@@ -130,7 +157,7 @@ def tombstone(args, ids: list[str]) -> int:
 
 
 def qdrant(args, ids: list[str]) -> int:
-    client = Client(args.base, timeout=args.timeout)
+    client = Client(qdrant_base(args.base), timeout=args.timeout)
     collection = urllib.parse.quote(args.collection, safe="")
     deleted = 0
     try:
