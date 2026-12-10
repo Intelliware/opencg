@@ -4,7 +4,8 @@
 Pull-request CI must never call an answering model, download the corpus, or
 check it. This flags a workflow that runs `make bench`, `bench-report`,
 `demo-corpus-smoke`, the harness module, or `demo-seed` with `CORPUS=` or
-`CORPUS_DIR=`. `make demo-smoke` (the pack check) is allowed.
+`CORPUS_DIR=`, or that sets `CORPUS` or `CORPUS_DIR` for later commands (an `env:`
+block, `export`, or `$GITHUB_ENV`). `make demo-smoke` (the pack check) is allowed.
 
 Usage: check-bench-workflows.py [WORKFLOW_DIR]
 """
@@ -24,6 +25,15 @@ PATTERNS = [
     (re.compile(r"\bopencg_bench\b"), "runs the benchmark harness"),
     (re.compile(r"\bdemo-seed\b[^\n]*\bCORPUS(?:_DIR)?="), "seeds the bulk corpus"),
     (re.compile(r"\bCORPUS(?:_DIR)?=[^\n]*\bdemo-seed\b"), "seeds the bulk corpus"),
+    # set for a whole workflow, job or step, a plain `make demo-seed` seeds the corpus
+    (
+        re.compile(
+            r"""^\s*["']?CORPUS(?:_DIR)?["']?[ \t]*:[ \t]*(?![ \t]|$|#|""[ \t]*$|''[ \t]*$)"""
+        ),
+        "sets CORPUS in an env block",
+    ),
+    (re.compile(r"\bexport\s+CORPUS(?:_DIR)?="), "exports CORPUS"),
+    (re.compile(r"\bCORPUS(?:_DIR)?=[^\n]*\bGITHUB_ENV\b"), "sets CORPUS for later steps"),
 ]
 
 

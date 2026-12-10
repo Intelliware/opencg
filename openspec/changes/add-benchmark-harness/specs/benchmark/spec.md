@@ -80,6 +80,11 @@ No pull-request CI job SHALL run the benchmark, call an answering model for it, 
 - **WHEN** a workflow file invokes `make bench` or `make demo-seed CORPUS=juniper-bay`
 - **THEN** the check fails and names the workflow
 
+#### Scenario: Corpus set in an env block
+
+- **WHEN** a workflow sets `CORPUS` or `CORPUS_DIR` in an `env:` block, with `export`, or through `$GITHUB_ENV`, and a later step runs `make demo-seed`
+- **THEN** the check fails and names the workflow
+
 #### Scenario: Pack smoke is allowed
 
 - **WHEN** a workflow file invokes `make demo-smoke`

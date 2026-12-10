@@ -47,6 +47,29 @@ def test_flags_benchmark_and_corpus(tmp_path: Path, line: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        "env:\n  CORPUS: juniper-bay@1.1.0\njobs:\n  stack:\n    steps:\n      - run: make demo-seed\n",
+        "jobs:\n  stack:\n    env:\n      CORPUS_DIR: ../corpus\n    steps:\n"
+        "      - run: make demo-seed\n",
+        "jobs:\n  stack:\n    steps:\n      - run: make demo-seed\n        env:\n"
+        '          "CORPUS": juniper-bay\n',
+        "jobs:\n  stack:\n    steps:\n      - run: |\n          export CORPUS=juniper-bay\n"
+        "          make demo-seed\n",
+        'jobs:\n  stack:\n    steps:\n      - run: echo "CORPUS=juniper-bay" >> "$GITHUB_ENV"\n'
+        "      - run: make demo-seed\n",
+    ],
+)
+def test_flags_corpus_set_for_later_commands(tmp_path: Path, body: str) -> None:
+    assert run_on(tmp_path, body) == 1
+
+
+def test_allows_an_empty_corpus_in_an_env_block(tmp_path: Path) -> None:
+    body = 'jobs:\n  stack:\n    env:\n      CORPUS: ""\n    steps:\n      - run: make demo-seed\n'
+    assert run_on(tmp_path, body) == 0
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "      - run: make demo-smoke",
