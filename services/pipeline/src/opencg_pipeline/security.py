@@ -69,6 +69,27 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/graph/vocab"): "vocab.write",
     ("PATCH", "/graph/vocab/{name}"): "vocab.write",
     ("POST", "/graph/vocab/{name}/deprecate"): "vocab.write",
+    # add-domain-ontology (D12): kinds, links and lineage reuse the graph actions.
+    ("GET", "/graph/kinds"): "graph.read",
+    ("GET", "/graph/kinds/{kind_id}"): "graph.read",
+    ("POST", "/graph/kinds"): "graph.write",
+    ("PATCH", "/graph/kinds/{kind_id}"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/promote"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/demote"): "graph.write",
+    ("DELETE", "/graph/kinds/{kind_id}"): "graph.write",
+    ("POST", "/graph/kinds/merge"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/aliases/{label_id}/promote"): "graph.write",
+    ("DELETE", "/graph/kinds/{kind_id}/aliases/{label_id}"): "graph.write",
+    ("POST", "/graph/kinds/induce"): "graph.write",
+    ("GET", "/graph/concepts/{concept_id}/links"): "graph.read",
+    ("POST", "/graph/concepts/{concept_id}/links"): "graph.write",
+    ("PATCH", "/graph/links/{link_id}"): "graph.write",
+    ("POST", "/graph/links/{link_id}/promote"): "graph.write",
+    ("POST", "/graph/links/{link_id}/demote"): "graph.write",
+    ("DELETE", "/graph/links/{link_id}"): "graph.write",
+    ("GET", "/graph/lineage/{target_kind}/{target_id}"): "graph.read",
+    ("GET", "/graph/link-vocab"): "graph.read",
+    ("POST", "/graph/link-vocab"): "vocab.write",
 }
 
 # The pending allow row for the current request's state-changing action.

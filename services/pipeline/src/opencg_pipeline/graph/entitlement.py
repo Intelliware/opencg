@@ -38,15 +38,37 @@ Rules:
   `extractor_version` come from those evidence rows only.
 - Nothing in a projection says that anything was withheld.
 
-`add-domain-ontology` and later graph readers should build on `entitle_graph`
-rather than reading `concept_source` themselves.
+`add-domain-ontology` extends the same call (keyword arguments `kind_ids`,
+`links`, `provenance_ids`, `entity_ids`, `merged_concept_ids`; existing callers
+are unchanged). Its inputs join the one decision: link evidence and target
+entities by entity id, and each lineage input twice, as the entity's current
+row and as its write-time snapshot under a synthetic candidate id, so both
+must allow (D17). Its rules:
+
+- A lineage row is *entitled* when every entity input is (snapshot and, if the
+  entity still exists, current row); a row with no inputs is.
+- A kind label is visible unless rejected, and when written by a model only
+  with an entitled lineage row (D14). A kind is visible when its name or a
+  confirmed alias is; a concept's `kind_id` is shown only when its kind is
+  visible and live and its assignment row is entitled.
+- An edge with `role`-tagged (name-match) evidence needs an entitled untagged
+  row, or an entitled `symbol` row and an entitled `concept` row (D18).
+- A link is visible when its concept is, its target entity (if any) is
+  entitled, and it is `manual` or has an entitled current evidence row.
+- A tombstoned concept absorbed by a merge is visible through its merge rows'
+  entity inputs (lineage references only).
+
+Later graph readers should build on `entitle_graph` rather than reading
+`concept_source` themselves.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 import unicodedata
+import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -57,7 +79,16 @@ from opentelemetry import trace
 from opencg_pipeline.policy import Entitlement, entitle_entities
 
 GRAPH_TOOLS = frozenset(
-    {"graph.concepts", "graph.concept", "graph.edges", "graph.traverse", "graph.write"}
+    {
+        "graph.concepts",
+        "graph.concept",
+        "graph.edges",
+        "graph.traverse",
+        "graph.write",
+        "graph.kinds",
+        "graph.links",
+        "graph.lineage",
+    }
 )
 
 # Stored columns a projection replaces, and owner columns it never returns.
@@ -77,6 +108,24 @@ def _is_current(row: Mapping[str, Any]) -> bool:
     )
 
 
+def snapshot_candidate_id(row: Mapping[str, Any]) -> str:
+    """The synthetic candidate id of a lineage input's write-time snapshot."""
+    key = "|".join(str(row.get(k) or "") for k in ("classification", "source", "source_uri"))
+    return "snapshot:" + hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def _empty_ontology() -> dict[str, Any]:
+    return {
+        "kinds": {},
+        "labels": {},
+        "links": {},
+        "link_evidence": [],
+        "inputs": {},
+        "entities": {},
+        "merges": {},
+    }
+
+
 def _sort_key(value: Any) -> Any:
     # Newest first; rows without a timestamp sort last.
     return (value is not None, value)
@@ -92,10 +141,32 @@ class GraphView:
         sources: Iterable[Mapping[str, Any]],
         evidence: Iterable[Mapping[str, Any]],
         entitlement: Entitlement,
+        ontology: Mapping[str, Any] | None = None,
+        links: Iterable[Mapping[str, Any]] = (),
+        edges: Iterable[Mapping[str, Any]] = (),
     ) -> None:
         self._heads = dict(heads)
         self._entitlement = entitlement
         allowed = entitlement.allowed
+        onto = {**_empty_ontology(), **(ontology or {})}
+        self._kinds: dict[str, Mapping[str, Any]] = dict(onto["kinds"])
+        self._labels: dict[str, list[Mapping[str, Any]]] = {
+            k: list(v) for k, v in onto["labels"].items()
+        }
+        self._inputs: dict[int, list[Mapping[str, Any]]] = {
+            int(k): list(v) for k, v in onto["inputs"].items()
+        }
+        self._entities: dict[str, Mapping[str, Any]] = dict(onto["entities"])
+        self._merges: dict[str, list[int]] = {k: list(v) for k, v in onto["merges"].items()}
+        self._links: dict[str, Mapping[str, Any]] = {
+            **onto["links"],
+            **{str(r["link_id"]): r for r in links},
+        }
+        self._edge_rows: dict[str, Mapping[str, Any]] = {str(e["edge_id"]): e for e in edges}
+        self._link_evidence: dict[str, list[Mapping[str, Any]]] = {}
+        for row in onto["link_evidence"]:
+            if _is_current(row) and str(row["entity_id"]) in allowed:
+                self._link_evidence.setdefault(str(row["link_id"]), []).append(row)
         self._sources: dict[str, list[Mapping[str, Any]]] = {}
         for row in sources:
             if _is_current(row) and str(row["entity_id"]) in allowed:
@@ -149,10 +220,12 @@ class GraphView:
         return projected
 
     def edge_visible(self, edge: Mapping[str, Any]) -> bool:
+        rows = self._evidence.get(str(edge["edge_id"])) or []
+        roles = {r.get("role") for r in rows}
         return (
             self.concept_visible(str(edge["from_concept_id"]))
             and self.concept_visible(str(edge["to_concept_id"]))
-            and bool(self._evidence.get(str(edge["edge_id"])))
+            and (None in roles or {"symbol", "concept"} <= roles)
         )
 
     def project_edge(self, edge: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -166,6 +239,153 @@ class GraphView:
         projected["confidence"] = max(confidences) if confidences else 0.0
         projected["extractor_version"] = rows[0].get("extractor_version")
         return projected
+
+    # --- add-domain-ontology -------------------------------------------------
+
+    def entity_entitled(self, entity_id: str | None) -> bool:
+        return entity_id is not None and str(entity_id) in self._entitlement.allowed
+
+    def input_entitled(self, row: Mapping[str, Any]) -> bool:
+        """A lineage input: snapshot and current entity must both allow (D17)."""
+        if row.get("entity_id") is None:
+            kind, element_id = row.get("element_kind"), row.get("element_id")
+            return bool(kind and element_id) and self.element_visible(str(kind), str(element_id))
+        if snapshot_candidate_id(row) not in self._entitlement.allowed:
+            return False
+        return not row.get("entity_exists") or self.entity_entitled(row["entity_id"])
+
+    def provenance_entitled(self, provenance_id: int | None) -> bool:
+        """Every input of the lineage row is entitled; None (owner-made) always is."""
+        if provenance_id is None:
+            return True
+        rows = self._inputs.get(int(provenance_id))
+        if rows is None:
+            return False
+        return all(self.input_entitled(r) for r in rows)
+
+    def provenance_inputs(self, provenance_id: int) -> list[Mapping[str, Any]]:
+        return list(self._inputs.get(int(provenance_id), []))
+
+    def label_visible(self, label: Mapping[str, Any]) -> bool:
+        if label.get("state") == "rejected":
+            return False
+        return self.provenance_entitled(label.get("provenance_id"))
+
+    def kind_exists(self, kind_id: str | None) -> bool:
+        return kind_id is not None and str(kind_id) in self._kinds
+
+    def kind_visible(self, kind_id: str | None) -> bool:
+        if not self.kind_exists(kind_id):
+            return False
+        return self._kind_display_name(str(kind_id)) is not None
+
+    def _kind_display_name(self, kind_id: str) -> str | None:
+        labels = self._labels.get(kind_id, [])
+        name = next((lb for lb in labels if lb["field"] == "name" and self.label_visible(lb)), None)
+        if name is not None:
+            return str(name["value"])
+        alias = next(
+            (
+                lb
+                for lb in sorted(labels, key=lambda lb: _sort_key(lb.get("created_at")))
+                if lb["field"] == "alias" and lb["state"] == "confirmed" and self.label_visible(lb)
+            ),
+            None,
+        )
+        return str(alias["value"]) if alias is not None else None
+
+    def project_kind(self, kind_id: str, *, writer: bool = False) -> dict[str, Any] | None:
+        """The kind as this caller sees it (`ConceptKind`), or None when hidden."""
+        kind_id = str(kind_id)
+        row = self._kinds.get(kind_id)
+        name = self._kind_display_name(kind_id) if row else None
+        if row is None or name is None:
+            return None
+        labels = [lb for lb in self._labels.get(kind_id, []) if self.label_visible(lb)]
+        definition = next((lb["value"] for lb in labels if lb["field"] == "definition"), None)
+        aliases = list(
+            dict.fromkeys(
+                lb["value"]
+                for lb in labels
+                if lb["field"] == "alias" and lb["state"] == "confirmed" and lb["value"] != name
+            )
+        )
+        parent = row.get("parent_kind_id")
+        projected: dict[str, Any] = {
+            "kind_id": kind_id,
+            "tenant": row.get("tenant"),
+            "name": name,
+            "definition": definition,
+            "aliases": aliases,
+            "parent_kind_id": str(parent) if parent and self.kind_visible(parent) else None,
+            "origin": row["origin"],
+            "state": row["state"],
+            "iri": row.get("iri"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "tombstoned_at": row.get("tombstoned_at"),
+        }
+        if writer:
+            projected["candidate_aliases"] = [
+                {"label_id": str(lb["label_id"]), "value": lb["value"]}
+                for lb in labels
+                if lb["field"] == "alias" and lb["state"] == "candidate"
+            ]
+        return projected
+
+    def assignment_visible(self, kind_id: str | None, provenance_id: int | None) -> bool:
+        if not kind_id or not self.kind_visible(kind_id):
+            return False
+        if self._kinds[str(kind_id)]["state"] == "tombstoned":
+            return False
+        return self.provenance_entitled(provenance_id)
+
+    def link_visible(self, link: Mapping[str, Any]) -> bool:
+        if not self.concept_visible(str(link["concept_id"])):
+            return False
+        if link.get("entity_id") and not self.entity_entitled(str(link["entity_id"])):
+            return False
+        return link.get("origin") == "manual" or bool(self._link_evidence.get(str(link["link_id"])))
+
+    def project_link(self, link: Mapping[str, Any]) -> dict[str, Any] | None:
+        if not self.link_visible(link):
+            return None
+        projected = {k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in link.items()}
+        projected["evidence_entity_ids"] = list(
+            dict.fromkeys(
+                str(r["entity_id"]) for r in self._link_evidence.get(str(link["link_id"]), [])
+            )
+        )
+        return projected
+
+    def concept_visible_or_merged(self, concept_id: str) -> bool:
+        """Visible, or absorbed by a merge whose snapshotted sources are entitled."""
+        if self.concept_visible(concept_id):
+            return True
+        return any(
+            self._inputs.get(int(pid)) and self.provenance_entitled(pid)
+            for pid in self._merges.get(str(concept_id), [])
+        )
+
+    def element_visible(self, element_kind: str, element_id: str) -> bool:
+        """A graph element a lineage row references (D17)."""
+        if element_kind == "concept":
+            return self.concept_visible_or_merged(element_id)
+        if element_kind == "kind":
+            return self.kind_visible(element_id)
+        if element_kind == "edge":
+            edge = self._edge_rows.get(str(element_id))
+            return edge is not None and self.edge_visible(edge)
+        if element_kind == "link":
+            link = self._links.get(str(element_id))
+            return link is not None and self.link_visible(link)
+        if element_kind == "kind_label":
+            for kind_id, labels in self._labels.items():
+                for label in labels:
+                    if str(label["label_id"]) == str(element_id):
+                        return self.kind_visible(kind_id) and self.label_visible(label)
+            return False
+        return False
 
     def _fields(self, concept_id: str) -> dict[str, Any] | None:
         if concept_id not in self._projections:
@@ -211,7 +431,11 @@ class GraphView:
         symbol = next((s for s in sources if s.get("symbol_id")), None)
         entity_ids = {str(s["entity_id"]) for s in sources}
         first_seen = head.get("source_entity_id")
+        kind_id = head.get("kind_id")
         return {
+            "kind_id": str(kind_id)
+            if self.assignment_visible(kind_id, head.get("kind_provenance_id"))
+            else None,
             "name": name,
             "dedupe_key": normalise_name(name),
             "description": description,
@@ -231,16 +455,28 @@ async def entitle_graph(
     tool: str,
     concept_ids: Iterable[str] = (),
     edges: Iterable[Mapping[str, Any]] = (),
+    kind_ids: Iterable[str] = (),
+    links: Iterable[Mapping[str, Any]] = (),
+    provenance_ids: Iterable[int] = (),
+    entity_ids: Iterable[str] = (),
+    merged_concept_ids: Iterable[str] = (),
 ) -> GraphView:
-    """Load the inputs for `concept_ids` and `edges` (and their endpoints) and decide once."""
+    """Load the inputs for `concept_ids` and `edges` (and their endpoints) and decide once.
+
+    The ontology arguments add kinds (with their parents and the kinds the
+    loaded concepts are assigned), links (with their concepts), lineage rows,
+    entities and merged-away concepts to the same decision.
+    """
     if tool not in GRAPH_TOOLS:
         raise ValueError(f"unknown graph tool {tool!r}")
     edge_rows = list(edges)
+    link_rows = list(links)
     ids = list(
         dict.fromkeys(
             [
                 *(str(c) for c in concept_ids),
                 *(str(e[k]) for e in edge_rows for k in ("from_concept_id", "to_concept_id")),
+                *(str(link["concept_id"]) for link in link_rows),
             ]
         )
     )
@@ -249,15 +485,53 @@ async def entitle_graph(
     tracer = getattr(request.app.state, "tracer", None) or trace.get_tracer("opencg.pipeline")
     with tracer.start_as_current_span("pipeline.graph_entitle") as span:
         span.set_attribute("tool", tool)
+        tenant = request.app.state.cfg.tenant
         heads, sources, evidence = await graph.load_entitlement_inputs(
-            tenant=request.app.state.cfg.tenant, concept_ids=ids, edge_ids=edge_ids
+            tenant=tenant, concept_ids=ids, edge_ids=edge_ids
         )
+        kinds = [
+            *(str(k) for k in kind_ids if k),
+            *(str(h["kind_id"]) for h in heads.values() if h.get("kind_id")),
+        ]
+        pids = [
+            *(int(p) for p in provenance_ids if p is not None),
+            *(int(h["kind_provenance_id"]) for h in heads.values() if h.get("kind_provenance_id")),
+        ]
+        ontology = _empty_ontology()
+        if kinds or link_rows or pids or list(entity_ids) or list(merged_concept_ids):
+            ontology = await graph.load_ontology_inputs(
+                tenant=tenant,
+                kind_ids=kinds,
+                link_ids=[str(link["link_id"]) for link in link_rows],
+                provenance_ids=pids,
+                entity_ids=[str(e) for e in entity_ids],
+                merged_concept_ids=[str(c) for c in merged_concept_ids],
+            )
         candidates: dict[str, Mapping[str, Any]] = {}
-        for row in [*sources, *evidence]:
+        for row in [*sources, *evidence, *ontology["link_evidence"]]:
             if _is_current(row):
                 candidates.setdefault(str(row["entity_id"]), row)
+        for eid, row in ontology["entities"].items():
+            candidates.setdefault(str(eid), row)
+        for rows in ontology["inputs"].values():
+            for row in rows:
+                if row.get("entity_id") is None:
+                    continue
+                if row.get("entity_exists"):
+                    candidates.setdefault(
+                        str(row["entity_id"]),
+                        {
+                            "classification": row.get("current_classification"),
+                            "source": row.get("current_source"),
+                            "source_uri": row.get("current_source_uri"),
+                        },
+                    )
+                candidates.setdefault(snapshot_candidate_id(row), row)
         span.set_attribute("concepts", len(ids))
         span.set_attribute("edges", len(edge_ids))
+        span.set_attribute("kinds", len(ontology["kinds"]))
+        span.set_attribute("links", len(link_rows))
+        span.set_attribute("lineage_rows", len(ontology["inputs"]))
         span.set_attribute("entities", len(candidates))
         t0 = time.perf_counter()
         entitlement = await entitle_entities(
@@ -270,4 +544,12 @@ async def entitle_graph(
         span.set_attribute("decision_latency_ms", int(elapsed * 1000))
         span.set_attribute("entities_allowed", len(entitlement.allowed))
     observe_stage("graph_entitle", elapsed)
-    return GraphView(heads=heads, sources=sources, evidence=evidence, entitlement=entitlement)
+    return GraphView(
+        heads=heads,
+        sources=sources,
+        evidence=evidence,
+        entitlement=entitlement,
+        ontology=ontology,
+        links=link_rows,
+        edges=edge_rows,
+    )

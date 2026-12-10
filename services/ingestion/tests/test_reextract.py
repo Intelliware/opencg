@@ -250,3 +250,7 @@ async def test_a_failed_chunk_writes_nothing_and_the_run_continues(extracted):
     assert (summary.succeeded, summary.failed) == (1, 1)
     written = {args[0] for sql, args in conn.statements if "entity_graph_state" in sql}
     assert written == {"ok"}
+
+
+def test_the_kind_prompt_moves_the_extractor_version():
+    assert reextract.current_extractor_version("gemma4:31b") == "text-extractor/v2/gemma4:31b"

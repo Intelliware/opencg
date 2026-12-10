@@ -489,3 +489,57 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
         assert "embed_profile_fingerprint" not in payloads[0]
     assert payloads[0]["text"] == "the fee is ten"
     assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text
+
+
+class _FailingRunner:
+    def __init__(self, **kwargs) -> None:
+        pass
+
+    async def induce(self, **kwargs):
+        raise RuntimeError("model down")
+
+
+class _CountingRunner:
+    calls: ClassVar[list[dict]] = []
+
+    def __init__(self, **kwargs) -> None:
+        pass
+
+    async def induce(self, **kwargs):
+        _CountingRunner.calls.append(kwargs)
+        return pipeline_runner.OntologySummary(kinds_created=2, concepts_kinded=5)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_induction_leaves_the_run_succeeded(monkeypatch):
+    monkeypatch.setattr(pipeline_runner, "OntologyRunner", _FailingRunner)
+    monkeypatch.setattr(pipeline_runner, "KindStore", lambda pool, tenant: None)
+    summary = await pipeline_runner._induce_after_run(
+        _Catalog("dsn"), openCGConfig(), object(), object(), "git://repo/", None
+    )
+    assert summary.errors == 1 and summary.kinds_created == 0
+
+
+@pytest.mark.asyncio
+async def test_induction_covers_only_the_concepts_this_run_created(monkeypatch):
+    monkeypatch.setattr(pipeline_runner, "OntologyRunner", _CountingRunner)
+    monkeypatch.setattr(pipeline_runner, "KindStore", lambda pool, tenant: None)
+    summary = await pipeline_runner._induce_after_run(
+        _Catalog("dsn"), openCGConfig(), object(), object(), "git://repo/", "t0"
+    )
+    assert _CountingRunner.calls == [{"source_prefix": "git://repo/", "since": "t0"}]
+    assert summary.kinds_created == 2 and summary.concepts_kinded == 5
+
+
+def test_the_source_prefix_is_the_repository_root():
+    doc = GitDocument(
+        entity_id="e",
+        title="a",
+        body="",
+        source="git",
+        source_uri="git://github.com/acme/repo/docs/a.md",
+        source_revision="r1",
+        content_hash="h",
+        metadata={"path": "docs/a.md"},
+    )
+    assert pipeline_runner._source_prefix(doc) == "git://github.com/acme/repo/"

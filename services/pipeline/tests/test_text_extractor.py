@@ -5,11 +5,13 @@ import json
 
 import pytest
 from opencg_pipeline.graph.extract import (
+    PROMPT_VERSION,
     build_prompt,
     extract_for_chunk,
     filter_result,
     parse_response,
 )
+from opencg_pipeline.graph.kinds import KindEntry
 from opencg_pipeline.providers import ChatResult
 from opencg_shared import ExtractionResult
 
@@ -26,6 +28,34 @@ def test_prompt_includes_vocabulary_names():
     for name in VOCAB:
         assert name in system
     assert "the auth middleware" in user
+
+
+def _kind(name: str, definition: str | None = None) -> KindEntry:
+    return KindEntry(
+        kind_id=name,
+        state="confirmed",
+        origin="manual",
+        name=name,
+        name_key=name.lower(),
+        definition=definition,
+    )
+
+
+def test_prompt_lists_the_kind_subset_it_is_given():
+    system, _ = build_prompt("text", VOCAB, [_kind("Payment rail", "How money moves")])
+    assert "Payment rail" in system and "How money moves" in system
+    assert "short new kind name" in system
+
+
+def test_strict_prompt_does_not_invite_new_kinds():
+    system, _ = build_prompt("text", VOCAB, [_kind("Payment rail")], allow_new_kinds=False)
+    assert "leave `kind` out" in system and "new kind" not in system
+    bare, _ = build_prompt("text", VOCAB, allow_new_kinds=False)
+    assert "kind" not in bare.split("Concept names")[0].split("vocabulary only")[1]
+
+
+def test_the_prompt_change_moves_the_extractor_version():
+    assert PROMPT_VERSION == "text-extractor/v2"
 
 
 def test_prompt_truncates_oversize_user_text():

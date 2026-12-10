@@ -15,12 +15,14 @@ from opencg_pipeline.graph.age import (
     reflect_concept,
     reflect_edge,
 )
+from opencg_pipeline.graph.lineage import principal_agent, ref, write_provenance
+from opencg_pipeline.storage.ontology import OntologyStoreMixin
 
 _RELATION_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _AGE_SERVER_SETTINGS = {"search_path": 'ag_catalog, "$user", public'}
 
 
-class GraphStore:
+class GraphStore(OntologyStoreMixin):
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
         self._pool: asyncpg.Pool | None = None
@@ -90,7 +92,8 @@ class GraphStore:
             rows = await conn.fetch(
                 f"""
                 SELECT concept_id::text, tenant, name, dedupe_key, state, confidence,
-                       aliases, symbol_id, symbol_kind, updated_at, tombstoned_at
+                       aliases, symbol_id, symbol_kind, updated_at, tombstoned_at,
+                       kind_id::text
                 FROM opencg.concept
                 WHERE {where}
                 ORDER BY updated_at DESC, concept_id
@@ -354,6 +357,8 @@ class GraphStore:
                     SELECT c.concept_id::text, c.name AS concept_name, c.dedupe_key,
                            c.source_entity_id::text AS concept_source_entity_id,
                            c.owner_name, c.owner_description, c.owner_aliases,
+                           c.state AS concept_state, c.kind_id::text AS concept_kind_id,
+                           c.kind_provenance_id AS concept_kind_provenance_id,
                            cs.entity_id::text, cs.name, cs.description, cs.aliases,
                            cs.symbol_id, cs.symbol_kind, cs.extractor_version,
                            cs.last_seen_at, cs.entity_content_hash, cs.entity_classification,
@@ -377,6 +382,9 @@ class GraphStore:
                             "owner_name": data["owner_name"],
                             "owner_description": data["owner_description"],
                             "owner_aliases": list(data["owner_aliases"] or []),
+                            "state": data.get("concept_state"),
+                            "kind_id": data.get("concept_kind_id"),
+                            "kind_provenance_id": data.get("concept_kind_provenance_id"),
                         },
                     )
                     if data["entity_id"] is not None:
@@ -386,7 +394,7 @@ class GraphStore:
                     """
                     SELECT ev.evidence_id, ev.edge_id::text, ev.entity_id::text,
                            ev.confidence, ev.extractor_version, ev.created_at,
-                           ev.entity_content_hash, ev.entity_classification,
+                           ev.entity_content_hash, ev.entity_classification, ev.role,
                            e.content_hash, e.classification, e.source, e.source_uri
                     FROM opencg.relationship_evidence ev
                     JOIN opencg.entity e ON e.entity_id = ev.entity_id
@@ -477,6 +485,14 @@ class GraphStore:
                     before=before_data,
                     after=after,
                 )
+                await _edit_lineage(
+                    conn,
+                    tenant=tenant,
+                    actor=actor,
+                    target_kind="concept",
+                    target_id=concept_id,
+                    detail={"from_state": before_data["state"], "to_state": state},
+                )
                 return after
 
     async def patch_concept(
@@ -491,10 +507,12 @@ class GraphStore:
         allowed = {
             key: value
             for key, value in changes.items()
-            if key in {"name", "description", "aliases"}
+            if key in {"name", "description", "aliases", "kind_id"}
         }
         if not allowed:
             raise ValueError("no editable concept fields supplied")
+        kind_change = "kind_id" in allowed
+        new_kind = allowed.pop("kind_id", None)
         async with self._require_pool().acquire() as conn:
             async with conn.transaction():
                 before = await conn.fetchrow(
@@ -505,6 +523,17 @@ class GraphStore:
                 if before is None:
                     return None
                 current = dict(before)
+                if kind_change and new_kind is not None:
+                    live = await conn.fetchval(
+                        """
+                        SELECT true FROM opencg.concept_kind
+                        WHERE tenant = $1 AND kind_id = $2 AND state <> 'tombstoned'
+                        """,
+                        tenant,
+                        new_kind,
+                    )
+                    if not live:
+                        raise ValueError("kind not found")
                 name = allowed.get("name", current["name"])
                 dedupe_key = _normalise_name(name)
                 # Owner-set text reaches every caller who can see the concept
@@ -541,6 +570,33 @@ class GraphStore:
                     name=after["name"],
                     state=after["state"],
                 )
+                fields = sorted([*allowed, *(["kind_id"] if kind_change else [])])
+                detail: dict[str, Any] = {"fields": fields}
+                if kind_change:
+                    detail["kind_id"] = new_kind
+                    if new_kind:
+                        detail["refs"] = [ref("kind", new_kind)]
+                pid = await _edit_lineage(
+                    conn,
+                    tenant=tenant,
+                    actor=actor,
+                    target_kind="concept",
+                    target_id=concept_id,
+                    detail=detail,
+                )
+                if kind_change:
+                    kinded = await conn.fetchrow(
+                        """
+                        UPDATE opencg.concept SET kind_id = $2, kind_provenance_id = $3
+                        WHERE concept_id = $1
+                        RETURNING *
+                        """,
+                        concept_id,
+                        new_kind,
+                        pid if new_kind else None,
+                    )
+                    if kinded is not None:
+                        after = dict(kinded)
                 await _write_audit(
                     conn,
                     actor=actor,
@@ -611,6 +667,14 @@ class GraphStore:
                     reason=reason,
                     before=before_data,
                     after=after,
+                )
+                await _edit_lineage(
+                    conn,
+                    tenant=tenant,
+                    actor=actor,
+                    target_kind="edge",
+                    target_id=edge_id,
+                    detail={"from_state": before_data["state"], "to_state": state},
                 )
                 return after
 
@@ -683,6 +747,19 @@ class GraphStore:
                     reason=reason or "edge patched",
                     before=current,
                     after=after,
+                )
+                refs = [
+                    ref("concept", str(after[k]))
+                    for k in ("from_concept_id", "to_concept_id")
+                    if k in allowed
+                ]
+                await _edit_lineage(
+                    conn,
+                    tenant=tenant,
+                    actor=actor,
+                    target_kind="edge",
+                    target_id=edge_id,
+                    detail={"fields": sorted(allowed), "refs": refs},
                 )
                 return after
 
@@ -934,6 +1011,7 @@ class GraphStore:
                         confidence=float(updated["confidence"]),
                     )
 
+                merged_inputs = await _current_source_entities(conn, source_ids)
                 await _move_concept_sources(conn, into_id=into_id, from_ids=source_ids)
 
                 into_before = dict(into_row)
@@ -980,6 +1058,34 @@ class GraphStore:
                     before=into_before,
                     after=into_after,
                 )
+                agent = principal_agent(actor)
+                activity_id = str(uuid.uuid4())
+                await write_provenance(
+                    conn,
+                    tenant=tenant,
+                    target_kind="concept",
+                    target_id=into_id,
+                    activity="merge",
+                    agent=agent,
+                    activity_id=activity_id,
+                    entity_ids=sorted({e for ids in merged_inputs.values() for e in ids}),
+                    detail={
+                        "merged_ids": source_ids,
+                        "refs": [ref("concept", c) for c in source_ids],
+                    },
+                )
+                for absorbed in source_ids:
+                    await write_provenance(
+                        conn,
+                        tenant=tenant,
+                        target_kind="concept",
+                        target_id=absorbed,
+                        activity="merge",
+                        agent=agent,
+                        activity_id=activity_id,
+                        entity_ids=sorted(merged_inputs.get(absorbed, ())),
+                        detail={"into_id": into_id, "refs": [ref("concept", into_id)]},
+                    )
 
                 for source in sources:
                     before = dict(source)
@@ -1017,6 +1123,46 @@ class GraphStore:
                         after=after,
                     )
                 return into_after
+
+
+async def _edit_lineage(
+    conn: Any,
+    *,
+    tenant: str,
+    actor: str,
+    target_kind: str,
+    target_id: str,
+    detail: dict[str, Any],
+) -> int:
+    """An owner's change as an `edit` lineage row (add-domain-ontology, D7)."""
+    return await write_provenance(
+        conn,
+        tenant=tenant,
+        target_kind=target_kind,
+        target_id=target_id,
+        activity="edit",
+        agent=principal_agent(actor),
+        detail=detail,
+    )
+
+
+async def _current_source_entities(conn: Any, concept_ids: list[str]) -> dict[str, list[str]]:
+    """Each concept's current source entities, snapshotted by its merge lineage row."""
+    rows = await conn.fetch(
+        """
+        SELECT cs.concept_id::text, cs.entity_id::text
+        FROM opencg.concept_source cs
+        JOIN opencg.entity e ON e.entity_id = cs.entity_id
+        WHERE cs.concept_id = ANY($1::uuid[])
+          AND cs.entity_content_hash = e.content_hash
+          AND cs.entity_classification = e.classification
+        """,
+        concept_ids,
+    )
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        out.setdefault(str(row["concept_id"]), []).append(str(row["entity_id"]))
+    return out
 
 
 def _is_uuid(value: str) -> bool:
