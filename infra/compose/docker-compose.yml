@@ -154,7 +154,10 @@ services:
   # stays in .env because the admin UI uses it too. Every compose command adds
   # `--env-file .env.keycloak` when the file exists (Compose v2.17.0+).
   keycloak:
-    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images").
+    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images"). When bumping it,
+    # run `make idp-prod-check`: production refuses anonymous client registration
+    # through the Max Clients Limit, whose semantics a new version could change
+    # (CI runs it on pull requests that touch this file).
     image: quay.io/keycloak/keycloak:26.8.1-1
     entrypoint: ["/bin/bash", "/opt/opencg/keycloak/entrypoint.sh"]
     environment:

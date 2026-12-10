@@ -217,6 +217,95 @@ auth_cleanup() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Anonymous dynamic client registration (oidc mode, bundled Keycloak). Bodies
+# and registration access tokens stay in AUTH_HEADER_DIR (mode 700), never on a
+# command line.
+# ---------------------------------------------------------------------------
+
+# idp_registration_setting: what infra/keycloak/entrypoint.sh logged the realm
+# import sets ("off", "on for local URIs, max 200 clients"), from the whole
+# container log: the line is written once per container start. Empty when the
+# container predates that line.
+idp_registration_setting() {
+  "${COMPOSE[@]}" logs --no-color keycloak 2>/dev/null |
+    sed -n 's/.*keycloak-entrypoint: realm import sets anonymous client registration \(.*\) (applies on first import only.*/\1/p' |
+    tail -n 1
+}
+
+# idp_registration_verdict SETTING: `pass`, `skip` or `fail` for what the dev
+# smoke expects from idp_registration_setting. No line at all is a container
+# that predates it: skipped locally, but a failure in CI (CI=true), which always
+# starts Keycloak fresh.
+idp_registration_verdict() {
+  case "$1" in
+    "on for local URIs"*) echo pass ;;
+    "") if [ "${CI:-}" = true ]; then echo fail; else echo skip; fi ;;
+    *) echo fail ;;
+  esac
+}
+
+# dcr_register NAME REDIRECT_URI: anonymously register a public client on the
+# OpenID Connect registration endpoint; print the HTTP status. The response
+# body is kept as $AUTH_HEADER_DIR/dcr-NAME.json.
+dcr_register() {
+  local name="$1" uri="$2"
+  [ -n "$AUTH_HEADER_DIR" ] || { echo "auth_init has not run" >&2; return 1; }
+  (umask 077 && curl -sS --max-time 15 -o "$AUTH_HEADER_DIR/dcr-$name.json" -w '%{http_code}' \
+    -H 'content-type: application/json' \
+    -d "{\"client_name\":\"opencg-smoke-dcr-$name\",\"redirect_uris\":[\"$uri\"],\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}" \
+    "$OIDC_ISSUER/clients-registrations/openid-connect") || true
+}
+
+# dcr_client_id NAME: the client_id in dcr_register's response, or nothing.
+dcr_client_id() {
+  python3 -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("client_id") or "")
+except Exception:
+    pass
+' "$AUTH_HEADER_DIR/dcr-$1.json"
+}
+
+# dcr_delete NAME: delete the client dcr_register created, with its registration
+# access token; print the HTTP status.
+dcr_delete() {
+  local name="$1" client header="$AUTH_HEADER_DIR/dcr-$1.header"
+  client="$(dcr_client_id "$name")"
+  [ -n "$client" ] || { echo "no client_id in the registration response" >&2; return 1; }
+  (umask 077 && python3 -c '
+import json, sys
+print("authorization: Bearer " + json.load(open(sys.argv[1]))["registration_access_token"])
+' "$AUTH_HEADER_DIR/dcr-$name.json" >"$header") || return 1
+  local code
+  code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X DELETE -H "@$header" \
+    "$OIDC_ISSUER/clients-registrations/openid-connect/$client" || true)"
+  rm -f "$header"
+  # Deleted: the response (and its token) is no longer needed by dcr_cleanup.
+  [ "$code" != 204 ] || rm -f "$AUTH_HEADER_DIR/dcr-$name.json"
+  printf '%s' "$code"
+}
+
+# dcr_cleanup: delete every probe client dcr_register created that is still
+# registered (a probe that unexpectedly succeeded, or a run interrupted before
+# its delete), each with its own registration access token. The exit trap
+# runs it before auth_cleanup, which removes the responses holding those
+# tokens. Best effort and quiet.
+dcr_cleanup() {
+  local file name
+  [ -n "$AUTH_HEADER_DIR" ] && [ -d "$AUTH_HEADER_DIR" ] || return 0
+  for file in "$AUTH_HEADER_DIR"/dcr-*.json; do
+    [ -f "$file" ] || continue
+    name="${file##*/dcr-}"
+    name="${name%.json}"
+    if [ -n "$(dcr_client_id "$name")" ]; then
+      dcr_delete "$name" >/dev/null 2>&1 || true
+    fi
+    rm -f "$file"
+  done
+}
+
 # acurl_as CLIENT_ID CURL_ARGS...: curl with CLIENT_ID's bearer token in oidc
 # mode, plain curl in none mode.
 acurl_as() {

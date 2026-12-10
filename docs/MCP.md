@@ -96,15 +96,46 @@ In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cur
 { "mcpServers": { "opencg": { "url": "http://localhost:8181/mcp" } } }
 ```
 
-With the bundled Keycloak, clients on `localhost` register themselves automatically. Entra ID has no dynamic registration, so pre-register a client and enter its ID; see [`OPERATIONS.md`](./OPERATIONS.md#connecting-your-own-idp-entra-id-okta-auth0-keycloak).
+With the bundled Keycloak in `dev` or `test`, clients on `localhost` register themselves, so that is all you need. Everywhere else they need a client ID: the bundled Keycloak refuses self-registration in `staging` and `production`, Entra ID has none, and other IdPs should restrict it. An administrator creates one client per kind of MCP client, as [`OPERATIONS.md`](./OPERATIONS.md#registering-mcp-clients-by-hand) describes, and gives you its client ID. A `403` from Keycloak's `/clients-registrations/` endpoint during sign-in means you need one.
+
+Claude Code takes the client ID and a fixed callback port. The port must match the client's redirect URI, `http://localhost:<port>/callback`. If you already added `opencg` without a client ID, run `claude mcp remove opencg` first:
+
+```bash
+claude mcp add --transport http --client-id <client-id> --callback-port <port> opencg <mcp-url>
+```
+
+Cursor takes it in an `auth` object in `.cursor/mcp.json` (or `~/.cursor/mcp.json`). The client's redirect URI is `http://localhost:8787/callback`:
+
+```json
+{ "mcpServers": { "opencg": { "url": "<mcp-url>", "auth": { "CLIENT_ID": "<client-id>" } } } }
+```
+
+Claude Desktop's own connectors (Settings → Connectors) work like claude.ai; see the next section. A `claude_desktop_config.json` entry reaches a remote server through the `mcp-remote` bridge, which takes the callback port after the URL and the client ID as JSON. The client's redirect URI is then `http://localhost:<port>/oauth/callback`:
+
+```json
+{
+  "mcpServers": {
+    "opencg": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "<mcp-url>", "<port>", "--transport", "http-only",
+        "--static-oauth-client-info", "{\"client_id\":\"<client-id>\"}"]
+    }
+  }
+}
+```
+
+In each, `<mcp-url>` is `${OPENCG__MCP__PUBLIC_URL}/mcp`, for example `https://opencg-mcp.example.com/mcp`.
 
 ## Connect from claude.ai
 
-claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS URL it can reach, and `oidc` mode.
+claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS URL it can reach, and `oidc` mode. claude.ai runs the sign-in from its own servers and returns to `https://claude.ai/api/mcp/auth_callback`, which is not a local address. So with the bundled Keycloak, claude.ai always needs a client an administrator created for it, in `dev` too. Claude Desktop's connectors are the same connectors and use the same client.
 
-1. Expose the MCP port, for example through a tunnel.
-2. Set `OPENCG__MCP__PUBLIC_URL` to that base URL and restart the stack.
-3. Add `https://<your-host>/mcp` as the connector. claude.ai discovers your IdP from the protected-resource metadata and runs the sign-in.
+1. Expose the MCP port over HTTPS, for example through a tunnel, and set `OPENCG__MCP__PUBLIC_URL` to that base URL.
+2. With the bundled Keycloak, expose it over HTTPS as well, because claude.ai fetches tokens from it. Set `OPENCG__KEYCLOAK__PUBLIC_URL` to its base URL and `OPENCG__AUTH__OIDC__ISSUER` to that URL plus `/realms/opencg`, then restart the stack with the two-file compose command in [Using the bundled Keycloak](./OPERATIONS.md#using-the-bundled-keycloak). Not with `make up-d`: once the issuer is a public URL, it no longer starts the bundled Keycloak.
+3. Have an administrator create a confidential client for claude.ai, as in [Registering MCP clients by hand](./OPERATIONS.md#registering-mcp-clients-by-hand), and give you its client ID and secret. With your own IdP, register claude.ai there with the same redirect URI.
+4. In claude.ai, add `https://<your-host>/mcp` as the connector. Under the OAuth client choice, pick **Your own OAuth client** (older dialogs: **Advanced settings**, **OAuth Client ID** and **OAuth Client Secret**), and enter the client ID and secret.
+
+Success looks like claude.ai sending you to Keycloak's sign-in page, then listing openCG's tools under the connector.
 
 Never expose a `none`-mode stack this way. The services refuse to start in `none` mode on a non-loopback bind address for that reason.
 
@@ -129,4 +160,5 @@ Either way, OPA decides what each identity may retrieve and do. See [`OPERATIONS
 
 - **Connection error in the client.** Check the stack is up (`make ps`) and the MCP server is ready: `curl -s http://localhost:8181/readyz`.
 - **`401` from `/mcp`.** The stack is in `oidc` mode: authenticate in the client, or use a dev API key.
+- **Sign-in fails with `403` from `/clients-registrations/`.** The IdP refuses self-registration: give the client a client ID, as in [Signed-in mode](#signed-in-mode-opencg__auth__modeoidc).
 - **Port 8181 is taken.** Set `OPENCG__MCP__HOST_PORT` in `.env`, restart, and use the new port in the client config.

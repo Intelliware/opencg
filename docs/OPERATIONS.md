@@ -56,7 +56,7 @@ openCG has two auth modes, set once for every service with `OPENCG__AUTH__MODE`:
 
 Policy runs in **both** modes: OPA decides what each identity may see and do, so turning on OIDC changes who you are, not which rules apply.
 
-`OPENCG__ENVIRONMENT` (`dev`, `test`, `staging` or `production`) names the deployment. An **unset value means `production`**, in every service and in the compose stack; `.env.example` sets `dev`. An `.env` written from scratch without this line therefore gets no dev users, no API keys and no dev-only secrets.
+`OPENCG__ENVIRONMENT` (`dev`, `test`, `staging` or `production`) names the deployment. An **unset value means `production`**, in every service and in the compose stack; `.env.example` sets `dev`. An `.env` written from scratch without this line therefore gets no dev users, no API keys, no dev-only secrets and, in the bundled Keycloak, no anonymous client registration.
 
 ### Using the bundled Keycloak
 
@@ -73,6 +73,7 @@ Then `make up-d` (it adds the `idp` profile itself). Keycloak is at <http://loca
 
 - **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts.
 - **Dev users** `alice` (admin, reader), `bob` (reader) and `carol` (reader, legal) are imported **only** when `OPENCG__ENVIRONMENT` is `dev` or `test`. In `staging`/`production` the realm has no users and the smoke clients are disabled.
+- **Client registration:** MCP clients such as Claude Code sign in by registering an OAuth client on the fly, with no credentials ("anonymous dynamic client registration"). The realm allows that **only** when it was imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, and only for clients whose URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal`. Imported for `staging` or `production` (or unset), it refuses every anonymous registration, and an administrator registers each MCP client type once; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand). Keycloak's log says which setting the import applies. A realm imported before this rule existed keeps its old policy; see [Turning off registration in an existing realm](#turning-off-registration-in-an-existing-realm).
 - **Secrets:** Keycloak's passwords and client secrets live in a second file, `.env.keycloak` (template: `.env.keycloak.example`, gitignored like `.env`). Compose reads it only to fill in variables: Keycloak gets its secrets by name, Postgres gets only `OPENCG__KEYCLOAK__DB_PASSWORD`, and no openCG service gets any of them. The admin UI's client secret, `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`, stays in `.env`, because the admin UI needs it. With `OPENCG__ENVIRONMENT=dev` or `test`, `make up-d`, `make smoke`, `make e2e` and `make demo-up` copy the example the first time they start Keycloak. In any other environment they stop and ask you to create it.
 - **Public values:** the `dev-only-…` values in both example files are public; change all of them before Keycloak is reachable from any network. Outside `OPENCG__ENVIRONMENT=dev` or `test` (an unset value means `production`), each process **refuses to start** while a variable in its own environment still starts with `dev-only-`, and the message names the variables. Keycloak checks every `OPENCG__*` and `KC_*` variable it gets, including those from `.env.keycloak`. Keycloak reads them at the first realm import, so changing them later needs `make down-v` or the Keycloak console.
 - **Production with the bundled Keycloak:** delete or replace the six smoke and dev-user lines in `.env.keycloak` (`OPENCG__SMOKE__*`, `OPENCG__SMOKE_READER__*`, `OPENCG__SMOKE_LEGAL__*` and `OPENCG__IDP__*`). Keycloak doesn't use them there, but it still refuses their public values.
@@ -89,6 +90,87 @@ docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .e
 A plain compose command skips the checks that `make` runs first. In `dev` or `test`, a Keycloak line still left in `.env` then keeps reaching every openCG service, which only logs a warning. Outside `dev` and `test` the services refuse to start; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 
 It also skips the Keycloak database step. If your stack has already run without the bundled Keycloak, its Postgres has neither the database password nor the `keycloak` role, so run `make db-apply SQL=015_keycloak_db.sh` once before your first two-file command. It gives Postgres the password and creates the role and database; Keycloak then starts against them.
+
+### Registering MCP clients by hand
+
+Read this if you run the bundled Keycloak in `staging` or `production`, or connect claude.ai to it. There, MCP clients can't register themselves, so you create one Keycloak client per kind of MCP client, once, and every user of that kind shares it. Each user still signs in as themselves, and their roles decide what they see. The kind decides two settings, client authentication and the redirect URI, which is where Keycloak sends the browser back after sign-in:
+
+| MCP client | Client authentication | Redirect URI |
+|---|---|---|
+| Claude Code | Off (a public client) | `http://localhost:<port>/callback`, with the port you pass as `--callback-port` |
+| Cursor (desktop app) | Off | `http://localhost:8787/callback`; releases before mid-2026 use `cursor://anysphere.cursor-mcp/oauth/callback` |
+| Claude Desktop, through a `claude_desktop_config.json` entry that runs `mcp-remote` | Off | `http://localhost:<port>/oauth/callback`, with the port you give `mcp-remote` |
+| claude.ai, and Claude Desktop's connectors (Settings → Connectors) | On (a confidential client, with a secret) | `https://claude.ai/api/mcp/auth_callback` |
+
+claude.ai's callback is not a local address, so with the bundled Keycloak it always needs a client created this way, in `dev` too. Clients change these URIs from time to time: if sign-in fails with a redirect URI mismatch, compare the `redirect_uri` in the browser's address bar with the client's list.
+
+Before you start, the realm needs users. A realm imported for `staging` or `production` has none: in the admin console, open realm `opencg` → **Users** → **Add user**, set a password on the **Credentials** tab, and on **Role mapping** assign `reader` (and `admin`, or a confidential domain role such as `legal`, where needed). You can connect a directory under **User federation** instead; see [Keycloak's user management guide](https://www.keycloak.org/docs/latest/server_admin/index.html#assembly-managing-users_server_administration_guide).
+
+Then, for each kind of MCP client:
+
+1. In the admin console (`OPENCG__KEYCLOAK__PUBLIC_URL`/admin, user `admin`), open realm `opencg` → **Clients** → **Create client**. Keep **OpenID Connect**, enter a **Client ID** such as `opencg-mcp-claude-code`, and click **Next**.
+2. Set **Client authentication** as the table says. Under **Authentication flow**, leave **Standard flow** as the only flow. In particular keep **Direct access grants** off: it would let anyone holding the client ID send a user's password straight to Keycloak, skipping the browser sign-in. Turn **Require PKCE** on and keep **PKCE Method** at `S256`. Click **Next**.
+3. Enter the client's **Valid redirect URIs** from the table, and click **Save**.
+4. On the **Client scopes** tab, open `<client-id>-dedicated` → **Scope**, and turn **Full scope allowed** off. Keycloak turns it on for every new client, and then the token's `roles` claim also carries built-in roles such as `offline_access` and `default-roles-opencg`.
+5. Leave the default client scopes as they are: they include `opencg`, which puts the `opencg` audience and the user's roles in the token.
+6. For claude.ai, copy the secret from the **Credentials** tab.
+7. Enter the client ID (and, for claude.ai, the secret) in the MCP client, as [`MCP.md`](./MCP.md#signed-in-mode-opencg__auth__modeoidc) shows for each one.
+
+Success looks like a user signing in through the client, the client listing openCG's tools, and a `retrieve_for_context` call returning results. The token's `roles` claim then holds only that user's openCG roles, for example `["reader"]`.
+
+The `opencg` client scope passes on only the roles it maps, which are `admin`, `reader` and `legal`. If you add a confidential domain role, also map it into that scope (**Client scopes** → `opencg` → **Scope** → **Assign role**), or tokens silently lack it and the user is denied that domain.
+
+### Turning off registration in an existing realm
+
+Read this if your bundled Keycloak runs in `staging` or `production` and its realm was imported by an openCG version that allowed anonymous registration everywhere. Keycloak imports the realm only once, so that realm still accepts self-registration from anyone who can reach it, and clients registered that way stay active. Do this once:
+
+1. With the stack running, run `make idp-restrict-registration`. It signs in as the bootstrap admin from the Keycloak container's environment, sets the realm's anonymous **Max Clients Limit** to 0, and prints `anonymous client registration is now off` (or `already off`). It never deletes anything. If you replaced the bootstrap admin, name your administrator instead and type their password at the silent prompt. The parentheses run it in a subshell, so the password doesn't stay in your shell afterwards:
+
+   ```bash
+   (printf 'Keycloak admin password: ' && IFS= read -rs IDP_ADMIN_PASSWORD && echo && export IDP_ADMIN_PASSWORD && IDP_ADMIN_USER=<admin-user> make idp-restrict-registration)
+   ```
+
+2. Check that registration is off. This must print `403`:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'content-type: application/json' \
+     -d '{"redirect_uris":["http://localhost:33418/callback"],"token_endpoint_auth_method":"none"}' \
+     "<keycloak-public-url>/realms/opencg/clients-registrations/openid-connect"
+   ```
+
+3. Review the clients the command listed as ones a fresh import doesn't create. A fresh import creates exactly these: `account`, `account-console`, `admin-cli`, `broker`, `opencg-admin-ui`, `opencg-smoke`, `opencg-smoke-legal`, `opencg-smoke-reader`, `realm-management` and `security-admin-console`. Self-registered clients usually have a random ID. Each listed client shows its name and its internal ID, the one in the client's admin console URL. A registrant chooses both, so the command prints them as Keycloak escapes them (`\n`, `\u001B`), with any other unusual byte shown as `\xHH` (so `é` prints as `\xC3\xA9`); use the internal ID to find the client. Delete every listed client you didn't create on purpose: **Clients** → the client → **Action** → **Delete**. Lowering the limit doesn't remove them, and they keep working until you do.
+
+In the admin console instead, open realm `opencg` → **Clients** → the **Client registration** tab. Under **Anonymous access polices** (Keycloak's spelling), open **Max Clients Limit**, set the limit to `0` and save, then do steps 2 and 3. **Don't delete the anonymous access policies** to turn registration off: with no anonymous policies, Keycloak applies none and accepts every registration.
+
+A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob` and `carol` at `example.com`) and the three smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
+
+The command counts a user as a dev user if its username is `alice`, `bob` or `carol`, or its email is one of theirs at `example.com`, because either may have been edited while the dev password stayed. If the error names only a real user of yours, such as your own `alice`, your realm wasn't imported in dev: registration is already off, and you can ignore the error.
+
+To keep the catalogue, recreate only Keycloak's database. First set `OPENCG__ENVIRONMENT` in `.env` to the environment the realm is for, and give `.env.keycloak` real values without the smoke and dev-user lines. Then, from the repository root:
+
+1. Stop Keycloak:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp stop keycloak
+   ```
+
+2. Drop its database:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev \
+     exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE keycloak"'
+   ```
+
+3. Create an empty one, with the password from `.env.keycloak`: `make db-apply SQL=015_keycloak_db.sh`.
+4. Start a new Keycloak container, which imports the realm:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp up -d --force-recreate keycloak
+   ```
+
+Don't use `make up-d` for steps 3 and 4. It starts the bundled Keycloak only when the issuer is unset or points at `localhost`, `127.0.0.1` or `keycloak`. With a public issuer, as in `staging` and `production`, it neither recreates the database nor starts Keycloak.
+
+Success is Keycloak's log (`docker compose … logs keycloak`) showing `realm import sets anonymous client registration off` and `Realm 'opencg' imported`, and the `curl` check earlier in this section printing `403`. Every Keycloak user, client and session is gone, so create users and MCP clients as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
 
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
@@ -111,7 +193,7 @@ Register with the IdP:
 
 1. **An API / resource with audience `opencg`.** Access tokens must carry it in `aud`, be signed with RS256 or ES256, and include the roles claim you configured. Role values must match the policy data (`admin`, `reader`, and one per confidential domain, e.g. `legal`).
 2. **The admin UI** as a confidential web client: authorization code with PKCE, redirect URI `${OPENCG__ADMIN_UI__PUBLIC_URL}/api/auth/callback`, post-logout redirect `${OPENCG__ADMIN_UI__PUBLIC_URL}/`, refresh tokens on.
-3. **MCP clients.** The MCP server publishes `/.well-known/oauth-protected-resource`, which points OAuth clients (claude.ai, Claude Code) at your issuer. With an IdP that supports dynamic client registration (Keycloak, Okta, Auth0), clients register themselves. **Entra ID does not**, so pre-register one app registration per MCP client and enter its client ID in the client:
+3. **MCP clients.** The MCP server publishes `/.well-known/oauth-protected-resource`, which points OAuth clients (claude.ai, Claude Code) at your issuer. For a shared deployment, pre-register one client per kind of MCP client and enter its client ID in the client, as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand): public clients with PKCE for tools on the user's machine, a confidential client for claude.ai. Rely on your IdP's anonymous dynamic client registration (Keycloak, Okta and Auth0 offer it) only if you restrict who and what may register, for example to known redirect hosts; otherwise anyone who reaches the IdP can create clients. Blocking the registration endpoint at a proxy also blocks registration with an initial access token and clients updating themselves. **Entra ID has no dynamic registration**, so there you always pre-register an app registration per MCP client:
    - In Entra ID, create an app registration (public client for Claude Code / Cursor; web for claude.ai with its documented redirect URI), add the API permission for the `opencg` API, and assign app roles `reader`/`admin` to users or groups.
    - Set `OPENCG__AUTH__OIDC__ROLES_CLAIM=roles` (Entra puts app roles there).
    - In the client, add the MCP server URL `${OPENCG__MCP__PUBLIC_URL}/mcp` and supply the client ID when asked.
@@ -538,7 +620,7 @@ The admin UI's `/queries` page consumes these.
 - **`make e2e` says Chromium is missing**: `make bootstrap` installs it, or run `pnpm --filter @opencg/admin-ui exec playwright install chromium`. On Linux add `--with-deps` for the system libraries.
 - **Images rebuild slowly or the build context is huge**: the repo-root `.dockerignore` keeps `node_modules`, `.venv` and build output out of the context. If you vendor something large, add it there.
 
-### Keycloak env file
+### Bundled Keycloak
 
 - **`keycloak-env: … still assigned in .env`**: `.env` holds Keycloak secrets that now belong in `.env.keycloak`. Delete them, or move them if you use the bundled Keycloak; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 - **A service stops with `… reached this service, which never uses them`**: the same lines reached a service through a compose command or orchestration that skipped `make`. Fix `.env` as above, then recreate the services.
@@ -549,6 +631,7 @@ The admin UI's `/queries` page consumes these.
 - **`keycloak-env: OPENCG__KEYCLOAK__DB_PASSWORD … still has a public dev-only- value`**: outside `dev` and `test`, set a real password in `.env.keycloak`, or unset a shell variable with that name. Postgres is left untouched until you do.
 - **`keycloak-env: Postgres did not accept TCP connections within …`**: Postgres is still starting, often the first start of a new volume. Check `make logs`, then run the command again, or set `KEYCLOAK_ENV_PG_WAIT` to a longer wait in seconds.
 - **Keycloak stops with `… must be set (see .env.keycloak.example)`**: compose ran without `--env-file .env.keycloak`. Use `make`, or the two-file command in [Using the bundled Keycloak](#using-the-bundled-keycloak).
+- **MCP sign-in fails with `403` from `/clients-registrations/`**: the realm refuses anonymous registration, as it does outside `dev` and `test`. Keycloak still advertises the registration endpoint, because administrators use it with initial access tokens, so clients without a client ID try it and get `403`. Create a client for that MCP client and give it the client ID; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
 
 ### Hydration stress check
 
