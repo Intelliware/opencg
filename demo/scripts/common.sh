@@ -69,9 +69,16 @@ PIPELINE_URL="http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)"
 die() { echo "✗ $*" >&2; exit 1; }
 say() { echo "• $*"; }
 
+# require_dev: the environment the demo stack runs as. Compose gives every service
+# ${OPENCG__ENVIRONMENT:-production}, so a shell value wins over .env even when
+# empty, and empty means production (as in `make demo-up`); cfg would fall through.
 require_dev() {
   local env
-  env="$(cfg OPENCG__ENVIRONMENT production)"
+  if [ -n "${OPENCG__ENVIRONMENT+set}" ]; then
+    env="${OPENCG__ENVIRONMENT:-production}"
+  else
+    env="$(cfg OPENCG__ENVIRONMENT production)"
+  fi
   [ "$env" = "dev" ] || die "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$env')"
 }
 

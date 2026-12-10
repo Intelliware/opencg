@@ -100,6 +100,20 @@ def test_require_dev_accepts_compose_forms(tree: Path) -> None:
     assert (p.returncode, p.stdout) == (0, "ok\n"), p.stderr
 
 
+def test_require_dev_empty_shell_value_means_production(tree: Path) -> None:
+    # Compose resolves ${OPENCG__ENVIRONMENT:-production} with the empty shell
+    # value, never .env's, so the demo stack would run as production.
+    p = run(tree, "export OPENCG__ENVIRONMENT=; " + src(tree) + "require_dev; echo ok")
+    assert p.returncode != 0 and "ok" not in p.stdout
+    assert "(got 'production')" in p.stderr
+
+
+def test_require_dev_shell_value_wins_over_env(tree: Path) -> None:
+    (tree / ".env").write_text("OPENCG__ENVIRONMENT=production\n")
+    p = run(tree, "export OPENCG__ENVIRONMENT=dev; " + src(tree) + "require_dev; echo ok")
+    assert (p.returncode, p.stdout) == (0, "ok\n"), p.stderr
+
+
 def test_cfg_missing_name_under_errexit(tree: Path) -> None:
     # common.sh sets `set -euo pipefail` itself (bash 3.2 on macOS): a name in
     # neither file must give the default, called in a substitution and bare.
