@@ -269,6 +269,18 @@ Each item has:
 
 **Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
+### upgrade-graphifyy
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** ingestion, knowledge-graph
+- **Depends on:** none
+- **Source:** Dependabot alert 109 (GHSA-pcc4-rvhr-2pr8), PR #22 (2026-12-09)
+
+**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, duplicating entities and orphaning confirmed graph concepts (`test_extract_code_symbol_ids_are_stable` fails).
+
+**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from repository-relative paths. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
+
 ### add-sharepoint-connector
 
 - **Status:** ready
