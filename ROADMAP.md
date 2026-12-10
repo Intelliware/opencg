@@ -117,7 +117,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-graph-entitlement
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** L
 - **Capabilities:** knowledge-graph, ingestion, entitlement-audit, smoke-testing, admin-ui
 - **Depends on:** none

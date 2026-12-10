@@ -2,7 +2,7 @@
 
 - [x] 1.1 Set the `add-graph-entitlement` roadmap item to `proposed` with `Owner`; `make check-roadmap` passes.
 - [x] 1.2 Widen the item's Scope and Capabilities to cover re-ingest invalidation, re-extraction and the admin UI's outage state (review of #25); `make check-roadmap` passes.
-- [ ] 1.3 On owner approval, set the item to `in-progress`; `make check-roadmap` passes.
+- [x] 1.3 On owner approval, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-10.
 
 ## 2. Schema (`infra/postgres/init/085_concept_source.sql`)
 
