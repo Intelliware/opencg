@@ -39,8 +39,8 @@
 
 ## 7. Verification on the demo packs (design D14)
 
-- [ ] 7.1 Seed the three showcase packs with extraction on. As `demo-reader`, count concepts whose current sources are all `confidential:*`: the count is zero. As `demo-advisor`, `demo-payments-ops` and `demo-branch`, each sees its own domain's concepts. Record the counts here.
-- [ ] 7.2 Measure p95 of `GET /graph/traverse?depth=2&limit=50` and `GET /graph/concepts?limit=50` over 100 requests on `main` and on this branch; each rises by at most 50 ms. Record the numbers here.
+- [x] 7.1 Seed the three showcase packs with extraction on. As `demo-reader`, count concepts whose current sources are all `confidential:*`: the count is zero. As `demo-advisor`, `demo-payments-ops` and `demo-branch`, each sees its own domain's concepts. Record the counts here. Verified 2026-12-10 (`make demo-up && make demo-seed PACK=all`, extraction on, oidc), with each persona's service account and ground truth from current `concept_source` rows. Of the 96 pack concepts whose current sources are all `confidential:*`, `GET /graph/concepts/{id}` returned 0 to `demo-reader`, 28 to `demo-advisor`, 34 to `demo-payments-ops` and 34 to `demo-branch`; none of those was a concept whose only sources belong to another domain. Each domain persona saw every concept with a current source in its domain: wealth 41 of 41, payments 54 of 54, retail 50 of 50. Across the stack, `demo-reader`'s full concept list (312 rows, exactly the non-tombstoned concepts with a current public or internal source), its first 200 edges and 40 depth-2 traversals contained none of the 166 all-confidential concepts.
+- [x] 7.2 Measure p95 of `GET /graph/traverse?depth=2&limit=50` and `GET /graph/concepts?limit=50` over 100 requests on `main` and on this branch; each rises by at most 50 ms. Record the numbers here. Measured 2026-12-10 on the seeded packs as `demo-reader`, 100 requests after 10 warm-up, swapping only the pipeline image (`main` at 981328b) on the same database; traversal from "Juniper Bay Bank". Traverse p95: `main` 16.4 and 13.1 ms, branch 18.7, 16.2 and 17.2 ms (about +3 ms). Concept list p95: `main` 4.7 and 4.5 ms, branch 40.0, 37.6 and 39.7 ms (about +35 ms), the cost of deciding over the whole scan window (D7) rather than one page.
 
 ## 8. Documentation
 
@@ -50,7 +50,7 @@
 
 ## 9. Ship
 
-- [ ] 9.1 `make ci-static`, the pipeline, ingestion and admin UI test suites, `make smoke` and `make e2e` pass on the branch; open the pull request.
+- [x] 9.1 `make ci-static`, the pipeline, ingestion and admin UI test suites, `make smoke` and `make e2e` pass on the branch; open the pull request. 2026-12-10: `make ci-static` passed (pipeline 224, ingestion 153, admin UI 175, MCP server 85, shared 88, scripts 120 and bench 780 tests). Its gitleaks step scans no commits from a git worktree, so the secret scan rests on CI's `static` job and the pre-push grep. `make smoke` passed again on the final images (oidc, run 20261210224234-51935). `make e2e` passed on the same service and test code before the demo packs were seeded (28 passed, 1 skipped). After seeding, "promote one run candidate and reject the other" fails, on `main`'s pipeline as on this branch: 262 demo candidate edges at confidence 1.0 outrank the run's 0.99 edges, so they fall off the candidate tab's 50-row page and, on `main`, off the fixture's 200-row read. Every other e2e test, including the graph entitlement ones, passed. The pull request is #25.
 
 ## Workflow follow-up
 
