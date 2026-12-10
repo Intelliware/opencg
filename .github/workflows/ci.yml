@@ -208,10 +208,14 @@ jobs:
           # shellcheck disable=SC2086 # one argument per image
           docker save -o "$IDP_IMAGES_TAR" $IMAGES
 
+      # No .env.keycloak here: this job starts from a fresh clone's .env only, and
+      # `make smoke` creates it. Compose exits on a missing --env-file, and needs
+      # the flag before the subcommand.
       - name: Start the stack and wait for health
         run: |
           make up-d
-          docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev \
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          docker compose -f infra/compose/docker-compose.yml --env-file .env "${extra[@]}" --profile dev \
             up -d --wait --wait-timeout 900
 
       - name: Save the Ollama models to the cache
@@ -256,10 +260,11 @@ jobs:
       - name: Collect compose logs
         if: failure()
         run: |
-          $COMPOSE_TEST logs --no-color --timestamps > compose-logs.txt 2>&1 || true
-          $COMPOSE_TEST ps -a >> compose-logs.txt 2>&1 || true
-          $COMPOSE_TEST logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
-          $COMPOSE_TEST logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          $COMPOSE_TEST "${extra[@]}" logs --no-color --timestamps > compose-logs.txt 2>&1 || true
+          $COMPOSE_TEST "${extra[@]}" ps -a >> compose-logs.txt 2>&1 || true
+          $COMPOSE_TEST "${extra[@]}" logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
+          $COMPOSE_TEST "${extra[@]}" logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -375,25 +380,29 @@ jobs:
 
       - name: Pull the observability images (with retries)
         run: |
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
           for attempt in 1 2 3; do
-            $COMPOSE_OBS pull --quiet prometheus tempo grafana otel-collector && exit 0
+            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus tempo grafana otel-collector && exit 0
             echo "pull failed (attempt $attempt of 3); retrying in 15 s"
             sleep 15
           done
           exit 1
 
       - name: Start the stack with the observability overlay and wait for health
-        run: $COMPOSE_OBS up -d --wait --wait-timeout 900
+        run: |
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          $COMPOSE_OBS "${extra[@]}" up -d --wait --wait-timeout 900
 
       - run: make smoke-obs
 
       - name: Collect compose logs and Prometheus target state
         if: failure()
         run: |
-          $COMPOSE_OBS_TEST logs --no-color --timestamps > compose-logs.txt 2>&1 || true
-          $COMPOSE_OBS_TEST ps -a >> compose-logs.txt 2>&1 || true
-          $COMPOSE_OBS_TEST logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
-          $COMPOSE_OBS_TEST logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps > compose-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" ps -a >> compose-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
           curl -fsS http://localhost:9090/api/v1/targets > prometheus-targets.json 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()

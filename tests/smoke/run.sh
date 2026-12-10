@@ -106,6 +106,11 @@ cleanup() {
   return "$status"
 }
 
+# Before the cleanup trap and the overall timer: a refused preflight (Keycloak
+# secrets left in .env, a missing .env.keycloak outside dev/test) runs no
+# compose command at all.
+smoke_preflight || exit 1
+
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 auth_init
@@ -218,6 +223,12 @@ if [ "$SMOKE_OBS" = "1" ]; then
 else
   say "Apply the smoke overlay (auth=$TEST_AUTH_MODE; chat stub, fixture mount)"
   "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}"
+fi
+
+if oidc; then
+  say "Keycloak secrets reach only Keycloak and Postgres (names only)"
+  check_keycloak_secret_isolation || fail "a container holds the wrong Keycloak secrets (see above)"
+  pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
 fi
 
 if oidc; then
