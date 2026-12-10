@@ -54,7 +54,7 @@ You need:
 1. The demo stack running with sign-in on: `make demo-up`.
 2. The corpus loaded at a pinned version: `make demo-seed CORPUS=juniper-bay@<version>` (12 to 14 minutes; see [DEMO.md](./DEMO.md#7-load-the-bank-scale-corpus)). Load it once per corpus version. Re-seed without `CORPUS` otherwise, because every corpus seed embeds every document again.
 3. Nothing else loaded: the benchmark refuses to run if documents other than the corpus and the showcase packs are in the index.
-4. The Ollama Cloud key (`OPENCG__PROVIDERS__CHAT__API_KEY`) in `.env`. You need `ANTHROPIC_API_KEY` too only if you select Opus with `MODELS=`. The harness never prints or stores keys.
+4. The Ollama Cloud key (`OPENCG__PROVIDERS__CHAT__API_KEY`) in `.env`. The harness sends it only to openCG's chat endpoint (`OPENCG__PROVIDERS__CHAT__BASE_URL`, Ollama Cloud by default); if you point chat elsewhere, put the Ollama Cloud key in `OPENCG__OLLAMA__API_KEY` instead. You need `ANTHROPIC_API_KEY` too only if you select Opus with `MODELS=`. The harness never prints or stores keys.
 5. `split_seed` set in `bench/config.yaml`.
 
 ## Run a small slice

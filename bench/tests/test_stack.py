@@ -189,7 +189,7 @@ async def test_mcp_requests_refresh_the_bearer_token() -> None:
     from opencg_bench.identities import TokenCache
 
     tokens = iter(["t1", "t2"])
-    respx.post("http://kc.test/token").mock(
+    respx.post("https://kc.test/token").mock(
         side_effect=lambda req: httpx.Response(
             200, json={"access_token": next(tokens), "expires_in": 60}
         )
@@ -202,7 +202,7 @@ async def test_mcp_requests_refresh_the_bearer_token() -> None:
         return httpx2.Response(200, json={})
 
     async with httpx.AsyncClient() as http:
-        cache = TokenCache("http://kc.test/token", {"acct": "s"}, http, clock=lambda: now[0])
+        cache = TokenCache("https://kc.test/token", {"acct": "s"}, http, clock=lambda: now[0])
         auth = stack.BearerAuth(lambda: cache.token("acct"))
         async with httpx2.AsyncClient(auth=auth, transport=httpx2.MockTransport(mcp)) as client:
             await client.post("http://m.test/mcp")

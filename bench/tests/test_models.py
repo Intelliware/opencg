@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 from fakes import ollama_body
-from opencg_bench.models import ModelSetupError, check_keys, setup_models
+from opencg_bench.models import ModelSetupError, check_keys, ollama_key, setup_models
 from opencg_bench.providers import OllamaClient
 from opencg_bench.settings import load_config
 
@@ -34,7 +34,8 @@ class FakeSdk:
         self.messages = None
 
 
-SHOW = "https://ollama.com/api/show"
+OLLAMA = "https://ollama.com"
+SHOW = f"{OLLAMA}/api/show"
 
 
 def show_body(ctx=131072, digest="sha256:abc"):
@@ -89,6 +90,36 @@ def test_missing_keys_fail_early() -> None:
         check_keys(CFG, ["opus"], {})
     with pytest.raises(ModelSetupError, match="Ollama Cloud key"):
         check_keys(CFG, ["gemma"], {"ANTHROPIC_API_KEY": "x"})
+
+
+def test_the_chat_key_goes_only_to_the_chat_endpoint() -> None:
+    chat = "OPENCG__PROVIDERS__CHAT__API_KEY"
+    cloud = "OPENCG__OLLAMA__API_KEY"
+    base = "OPENCG__PROVIDERS__CHAT__BASE_URL"
+    # opencg.yaml's chat endpoint is Ollama Cloud, bench/config.yaml's too
+    assert ollama_key({chat: "c"}, "https://ollama.com") == "c"
+    assert ollama_key({chat: "c", base: "https://ollama.com/"}, "https://ollama.com:443") == "c"
+    # the chat key belongs to another endpoint: never sent to ollama.com
+    assert ollama_key({chat: "c", base: "https://chat.example"}, "https://ollama.com") is None
+    assert ollama_key({chat: "c", base: "https://chat.example", cloud: "o"}, OLLAMA) == "o"
+    # neither key goes to a host that is neither its own nor over HTTPS
+    assert ollama_key({chat: "c", cloud: "o"}, "https://elsewhere.example") is None
+    assert ollama_key({chat: "c", base: "http://ollama.com"}, "http://ollama.com") is None
+    with pytest.raises(ModelSetupError, match="goes only to"):
+        check_keys(CFG, ["gemma"], {chat: "c", base: "https://chat.example"})
+
+
+@respx.mock
+async def test_a_mismatched_chat_key_is_never_sent() -> None:
+    route = respx.post(SHOW).respond(200, json=show_body())
+    keys = {
+        "OPENCG__PROVIDERS__CHAT__API_KEY": "c",
+        "OPENCG__PROVIDERS__CHAT__BASE_URL": "https://x",
+    }
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(ModelSetupError):
+            await setup_models(CFG, ["gemma"], keys, http, lambda k: None)
+    assert not route.called
 
 
 @respx.mock

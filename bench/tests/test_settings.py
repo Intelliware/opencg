@@ -44,6 +44,21 @@ def test_config_reads_opencg_retrieval_defaults() -> None:
     assert cfg["call_limit"] == 6
 
 
+def test_config_follows_opencgs_env_overrides(tmp_path: Path, monkeypatch) -> None:
+    for name, _ in settings.RETRIEVAL_ENV.values():
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("OPENCG__RETRIEVAL__DEFAULT_TOP_K=8\nOPENCG__OLLAMA__EMBEDDING_MODEL=other\n")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET", "2500")
+    r = settings.load_config(dotenv=env)["retrieval"]
+    assert r["default_top_k"] == 8 and r["default_token_budget"] == 2500
+    assert r["embedding_model"] == "other"
+    assert r["tokens_per_char"] == pytest.approx(0.25)  # opencg.yaml's, not overridden
+    env.write_text("OPENCG__RETRIEVAL__DEFAULT_TOP_K=lots\n")
+    with pytest.raises(ValueError, match="OPENCG__RETRIEVAL__DEFAULT_TOP_K"):
+        settings.load_config(dotenv=env)
+
+
 def test_read_env_accepts_export_lines(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("OPENCG__MCP__HOST_PORT", raising=False)
     env = tmp_path / ".env"

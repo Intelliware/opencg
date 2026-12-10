@@ -117,12 +117,31 @@ def plan_models(cfg: dict) -> list[str]:
     return plan
 
 
-def load_config(path: Path | None = None) -> dict:
-    """`bench/config.yaml`, with openCG's retrieval defaults read from `opencg.yaml`."""
+# openCG's own overrides of the retrieval settings, as its services read them (the
+# environment, then `.env`, over `opencg.yaml`), so A2 and A2b match the live A3.
+RETRIEVAL_ENV = {
+    "default_top_k": ("OPENCG__RETRIEVAL__DEFAULT_TOP_K", int),
+    "default_token_budget": ("OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET", int),
+    "tokens_per_char": ("OPENCG__RETRIEVAL__TOKENS_PER_CHAR", float),
+    "collection_prefix": ("OPENCG__QDRANT__COLLECTION_PREFIX", str),
+    "embedding_model": ("OPENCG__OLLAMA__EMBEDDING_MODEL", str),
+}
+
+
+def load_config(path: Path | None = None, dotenv: Path | None = None) -> dict:
+    """`bench/config.yaml`, with openCG's retrieval defaults: an explicit value in
+    `bench/config.yaml`, else openCG's `OPENCG__*` override, else `opencg.yaml`."""
     cfg = load_yaml(path or BENCH / "config.yaml")
     opencg = load_yaml(ROOT / "opencg.yaml")
     retrieval = opencg.get("retrieval", {})
+    env = read_env([name for name, _ in RETRIEVAL_ENV.values()], dotenv)
     cfg.setdefault("retrieval", {})
+    for key, (name, cast) in RETRIEVAL_ENV.items():
+        if name in env:
+            try:
+                cfg["retrieval"].setdefault(key, cast(env[name]))
+            except ValueError as exc:
+                raise ValueError(f"{name}={env[name]!r} is not a valid {cast.__name__}") from exc
     cfg["retrieval"].setdefault("default_top_k", retrieval.get("default_top_k", 20))
     cfg["retrieval"].setdefault("default_token_budget", retrieval.get("default_token_budget", 4000))
     cfg["retrieval"].setdefault("tokens_per_char", retrieval.get("tokens_per_char", 0.25))

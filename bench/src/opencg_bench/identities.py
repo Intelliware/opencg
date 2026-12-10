@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -83,6 +84,23 @@ class _Cached:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def check_token_url(url: str) -> None:
+    """Client secrets go only to this machine or over HTTPS: an `OPENCG__KEYCLOAK__PUBLIC_URL`
+    on another host over plain HTTP would send them in the clear."""
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return
+    if parts.scheme == "http" and (parts.hostname or "").lower() in LOOPBACK_HOSTS:
+        return
+    raise SecretError(
+        f"the token endpoint {parts.scheme}://{parts.hostname or ''} is neither HTTPS nor "
+        "this machine: set OPENCG__KEYCLOAK__PUBLIC_URL to an https:// or localhost URL"
+    )
+
+
 class TokenCache:
     """Client-credentials tokens from Keycloak's token endpoint, one per account."""
 
@@ -93,6 +111,7 @@ class TokenCache:
         client: httpx.AsyncClient,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        check_token_url(token_url)
         self._url = token_url
         self._secrets = secrets
         self._client = client

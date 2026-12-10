@@ -10,7 +10,7 @@ import respx
 from opencg_bench import identities
 from opencg_bench.identities import TokenCache, division_accounts, load_secrets
 
-TOKEN_URL = "http://kc.test/realms/opencg/protocol/openid-connect/token"
+TOKEN_URL = "https://kc.test/realms/opencg/protocol/openid-connect/token"
 
 
 def test_division_accounts_from_personas_file() -> None:
@@ -105,6 +105,28 @@ async def test_unknown_account_has_no_secret() -> None:
         cache = TokenCache(TOKEN_URL, {}, client, Clock())
         with pytest.raises(identities.SecretError, match="no secret loaded"):
             await cache.token("nobody")
+
+
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [
+        ("http://localhost:8380/realms/opencg/protocol/openid-connect/token", True),
+        ("http://127.0.0.1:8380/token", True),
+        ("https://sso.example/realms/opencg/protocol/openid-connect/token", True),
+        ("http://sso.example/realms/opencg/protocol/openid-connect/token", False),
+        ("ftp://localhost/token", False),
+    ],
+)
+def test_secrets_go_only_to_this_machine_or_over_https(url: str, ok: bool) -> None:
+    async def never(request):  # pragma: no cover - the cache refuses before any request
+        raise AssertionError("posted")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(never))
+    if ok:
+        TokenCache(url, {"a": "s"}, client)
+    else:
+        with pytest.raises(identities.SecretError, match="OPENCG__KEYCLOAK__PUBLIC_URL"):
+            TokenCache(url, {"a": "s"}, client)
 
 
 def test_personas_file_is_json() -> None:

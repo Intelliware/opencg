@@ -45,7 +45,13 @@ from opencg_bench.stack import (
 # Flags that fix a run's plan; a resumed run restores them from its manifest.
 RUN_OPTION_FLAGS = ("arms", "models", "runs", "kinds", "slice", "limit", "corpus")
 
-KEY_NAMES = ["ANTHROPIC_API_KEY", "OPENCG__PROVIDERS__CHAT__API_KEY", "OPENCG__OLLAMA__API_KEY"]
+# the keys, and the chat endpoint that decides where the chat key may go
+KEY_NAMES = [
+    "ANTHROPIC_API_KEY",
+    "OPENCG__PROVIDERS__CHAT__API_KEY",
+    "OPENCG__OLLAMA__API_KEY",
+    "OPENCG__PROVIDERS__CHAT__BASE_URL",
+]
 
 
 class LiveStack:
