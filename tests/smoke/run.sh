@@ -701,6 +701,34 @@ else
   skip_auth "graph_audit_log actor is the service account"
 fi
 
+say "Ontology: the run's concepts are kinded and their lineage reaches a document"
+KIND_ID="$(psql_value "
+  SELECT c.kind_id FROM opencg.concept c
+  JOIN opencg.concept_kind k ON k.kind_id = c.kind_id AND k.state <> 'tombstoned'
+  WHERE c.name = 'Smoke catalogue $RUN_ID'
+")"
+[ -n "$KIND_ID" ] || fail "extraction gave 'Smoke catalogue $RUN_ID' no kind"
+acurl -fsS "$PIPELINE_URL/graph/concepts?kind_id=$KIND_ID&limit=200" | python3 -c '
+import json, sys
+names = {c["name"] for c in json.load(sys.stdin)["items"]}
+run = sys.argv[1]
+missing = {f"Smoke catalogue {run}", f"Context windows {run}"} - names
+assert not missing, f"concepts not kinded: {missing}"
+' "$RUN_ID" || fail "the run's concepts are not listed under kind $KIND_ID"
+acurl -fsS "$PIPELINE_URL/graph/lineage/concept/$CONCEPT_ID" | python3 -c '
+import json, sys
+body = json.load(sys.stdin)
+prefix = sys.argv[1]
+inputs = [i for row in body["items"] for i in row["inputs"] if i.get("entity_id")]
+hits = [
+    i for i in inputs
+    if (i.get("source_uri") or "").startswith(prefix) and i.get("source_revision") and i.get("parent_entity_id")
+]
+assert hits, f"no lineage input from {prefix} with a revision and a parent document: {body}"
+assert {"items", "total"} <= set(body) and "withheld" not in json.dumps(body), body
+' "$SOURCE_PREFIX" || fail "lineage of $CONCEPT_ID does not reach a $SOURCE_PREFIX document"
+pass "kind $KIND_ID lists the run's concepts; lineage of $CONCEPT_ID cites a chunk with its source URI, revision and document"
+
 if oidc; then
   say "Graph entitlement: opencg-smoke does not see the confidential:legal run's graph"
   LEGAL_CONCEPTS="$(psql_value "
@@ -724,7 +752,7 @@ if oidc; then
   ")"
   [ -n "$LEGAL_EDGE" ] || fail "no edge evidenced only by the confidential:legal copy"
 
-  graph_status() { acurl_as "$1" -s -o /dev/null -w '%{http_code}' "$PIPELINE_URL$2"; }
+  graph_status() { acurl_as "$1" -s -o /dev/null -w '%{http_code}' "${@:3}" "$PIPELINE_URL$2"; }
   # Same body shape as for a run ID nobody ingested.
   acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/concepts?search=$LEGAL_RUN_ID&limit=200" | python3 -c '
 import json, sys
@@ -778,6 +806,48 @@ assert body["concept_id"] == sys.argv[1], body
 assert body["neighbours_confirmed"] or body["neighbours_candidate"], body
 ' "$LEGAL_CONCEPT" || fail "opencg-smoke-legal could not open $LEGAL_CONCEPT with its edges"
   pass "legal run's concepts and edges returned to opencg-smoke-legal"
+
+  say "Ontology entitlement: a kind grown only from confidential:legal chunks stays hidden"
+  LEGAL_KIND="$(psql_value "
+    SELECT kind_id FROM opencg.concept WHERE name = 'Smoke catalogue $LEGAL_RUN_ID'
+  ")"
+  [ -n "$LEGAL_KIND" ] || fail "the confidential:legal copy's concept has no kind"
+  LEGAL_ONLY="$(psql_value "
+    SELECT count(*) FROM opencg.kind_label l
+    JOIN opencg.graph_provenance_input i ON i.provenance_id = l.provenance_id
+    WHERE l.kind_id = '$LEGAL_KIND' AND l.field = 'name'
+      AND i.entity_id IS NOT NULL AND i.classification <> 'confidential:legal'
+  ")"
+  [ "$LEGAL_ONLY" = 0 ] || fail "the legal copy's kind $LEGAL_KIND has a name from non-legal content"
+  # No smoke account holds both admin and legal, so the review step is a direct
+  # state change here; route tests cover the promote route for such a reviewer.
+  set_legal_kind_state() {
+    psql_value "
+      UPDATE opencg.concept_kind SET state = '$1' WHERE kind_id = '$LEGAL_KIND';
+      UPDATE opencg.kind_label SET state = '$2'
+      WHERE kind_id = '$LEGAL_KIND' AND field IN ('name', 'definition') AND state <> 'rejected';
+    " >/dev/null || fail "could not set the legal kind to $1"
+  }
+  set_legal_kind_state candidate candidate
+  legal_kind_hidden() {
+    [ "$(graph_status opencg-smoke "/graph/kinds/$LEGAL_KIND")" = 404 ] \
+      || fail "opencg-smoke got the legal kind $LEGAL_KIND by ID ($1)"
+    acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/kinds?limit=500" | python3 -c '
+import json, sys
+ids = [k["kind_id"] for k in json.load(sys.stdin)["items"]]
+assert sys.argv[1] not in ids, ids
+' "$LEGAL_KIND" || fail "opencg-smoke's kind list includes the legal kind ($1)"
+    [ "$(graph_status opencg-smoke "/graph/lineage/kind/$LEGAL_KIND")" = 404 ] \
+      || fail "opencg-smoke read the legal kind's lineage ($1)"
+  }
+  legal_kind_hidden "candidate"
+  [ "$(graph_status opencg-smoke-legal "/graph/kinds/$LEGAL_KIND")" = 200 ] \
+    || fail "opencg-smoke-legal could not open the legal kind $LEGAL_KIND"
+  [ "$(graph_status opencg-smoke-legal "/graph/kinds/$LEGAL_KIND/promote" -X POST)" = 403 ] \
+    || fail "opencg-smoke-legal (no admin role) was not refused graph.write on the legal kind"
+  set_legal_kind_state confirmed confirmed
+  legal_kind_hidden "confirmed"
+  pass "legal kind $LEGAL_KIND hidden from opencg-smoke as a candidate and once confirmed; opencg-smoke-legal sees it"
 else
   skip_auth "graph entitlement: legal run hidden from opencg-smoke and returned to opencg-smoke-legal"
 fi
@@ -828,6 +898,24 @@ ROWS_AFTER="$(psql_value "SELECT count(*) FROM opencg.access_audit_log")"
 UNCHANGED="$(psql_value "SELECT reason IS DISTINCT FROM 'tampered' FROM opencg.access_audit_log WHERE id = $AUDIT_ROW_ID")"
 [ "$UNCHANGED" = t ] || fail "access_audit_log row $AUDIT_ROW_ID changed"
 pass "UPDATE, DELETE and TRUNCATE rejected; 070_access_audit.sql re-applied with rows intact"
+
+say "Graph lineage tables are append-only"
+LINEAGE_ID="$(psql_value "SELECT max(provenance_id) FROM opencg.graph_provenance")"
+INPUT_ID="$(psql_value "SELECT max(input_id) FROM opencg.graph_provenance_input")"
+[ -n "$LINEAGE_ID" ] && [ -n "$INPUT_ID" ] || fail "no graph lineage rows"
+for statement in \
+  "UPDATE opencg.graph_provenance SET agent = 'tampered' WHERE provenance_id = $LINEAGE_ID" \
+  "DELETE FROM opencg.graph_provenance WHERE provenance_id = $LINEAGE_ID" \
+  "TRUNCATE opencg.graph_provenance CASCADE" \
+  "UPDATE opencg.graph_provenance_input SET source_uri = 'tampered' WHERE input_id = $INPUT_ID" \
+  "DELETE FROM opencg.graph_provenance_input WHERE input_id = $INPUT_ID" \
+  "TRUNCATE opencg.graph_provenance_input"; do
+  if OUT="$(psql_value "BEGIN; $statement; ROLLBACK;" 2>&1)"; then
+    fail "lineage table accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+pass "UPDATE, DELETE and TRUNCATE rejected on graph_provenance and graph_provenance_input"
 
 # Required families per service (observability spec). These need no
 # Prometheus, Tempo or Grafana, and run even with OTLP export disabled.

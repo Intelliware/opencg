@@ -17,6 +17,9 @@ def build_content(user_text: str) -> str:
     run_id = match.group(1) if match else "unknown"
     catalogue = f"Smoke catalogue {run_id}"
     context = f"Context windows {run_id}"
+    # The confidential copy's kind must stay apart from the public one (kinds
+    # close in meaning are reused), so it derives only from confidential chunks.
+    kind = "Privileged settlement matter" if run_id.endswith("-legal") else "Context catalogue"
     return json.dumps(
         {
             "concepts": [
@@ -24,11 +27,13 @@ def build_content(user_text: str) -> str:
                     "name": catalogue,
                     "description": "Private knowledge selected for an AI tool.",
                     "aliases": [],
+                    "kind": kind,
                 },
                 {
                     "name": context,
                     "description": "The bounded context supplied to a model.",
                     "aliases": [],
+                    "kind": kind,
                 },
             ],
             "relations": [

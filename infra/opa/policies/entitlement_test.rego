@@ -185,6 +185,23 @@ test_batch_decides_each_candidate_and_echoes_package_and_revision if {
 	}
 }
 
+# Graph lineage joins each cited entity twice: as it stands now and as a
+# snapshot under a synthetic `snapshot:<hash>` id with the classification it had
+# when the row was written. Both are decided on classification alone, so a chunk
+# reclassified to public after extraction still withholds the row.
+test_graph_lineage_snapshot_is_decided_on_its_own_classification if {
+	result := entitlement.decisions with input as {
+		"principal": principal(["reader"]),
+		"request": {"tool": "graph.lineage", "correlation_id": "c-1"},
+		"candidates": [
+			candidate("e1", "public"),
+			candidate("snapshot:0123456789abcdef0123456789abcdef", "confidential:legal"),
+		],
+	}
+	result.decisions.e1 == {"allow": true, "reason": "allowed"}
+	result.decisions["snapshot:0123456789abcdef0123456789abcdef"] == {"allow": false, "reason": "classification_restricted"}
+}
+
 test_revision_is_the_base_one_without_the_demo_overlay if {
 	result := entitlement.decisions with input as {"principal": principal(["reader"]), "candidates": []}
 		with data.demo as {}
