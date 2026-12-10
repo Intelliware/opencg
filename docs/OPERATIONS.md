@@ -331,12 +331,20 @@ Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity
 
 The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `retrieval.basics.document_profile` switch, means re-embedding everything.
 
-Every vector records the profile's name and a fingerprint of its document prefix and template. Retrieval counts the hits whose name or fingerprint differs from the running configuration, so an edited template shows up even if you keep the name. The template may use only `{title}`, `{heading_path}` and `{text}`, and must contain `{text}`; any other field stops the services from starting.
+Every vector records the profile's name and a fingerprint of its document prefix and template. Retrieval counts the hits whose name or fingerprint differs from the running configuration, so an edited template shows up even if you keep the name. The template may use only `{title}`, `{heading_path}` and `{text}`, written plain, and must contain `{text}`. Any other field, or a field with a conversion or format spec such as `{text:.100}`, stops the services from starting.
 
 1. Change `embeddings.profile` in `opencg.yaml`, or its `OPENCG__EMBEDDINGS__PROFILE__*` variables in `.env`.
-2. Run `make up-d`. It rebuilds the images, which carry a copy of `opencg.yaml`, and recreates the pipeline and ingestion containers with the new environment. A plain `docker compose restart` picks up neither change.
-3. Re-ingest every source with the same commands you first used. Entity IDs are stable, so re-ingesting creates no duplicates. For the demo, run `make demo-seed`, with `CORPUS=…` if the corpus is loaded.
-4. Run a few retrievals and check the `pipeline.hybrid_retrieval` span's `profile_mismatch` attribute, which is zero on each request once every source is re-embedded. The counter `opencg_retrieval_profile_mismatch_total` only ever grows, so check that `increase(opencg_retrieval_profile_mismatch_total[15m])` is zero rather than the counter itself.
+2. Rebuild the pipeline and ingestion images, which carry a copy of `opencg.yaml`:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build pipeline ingestion
+   ```
+
+3. Run `make up-d` to recreate both containers with the new images and `.env`. On its own, `make up-d` does not rebuild, so it keeps the old `opencg.yaml`; a plain `docker compose restart` picks up neither change.
+4. Re-ingest every source with the same commands you first used. Entity IDs are stable, so re-ingesting creates no duplicates. For the demo, run `make demo-seed`, with `CORPUS=…` if the corpus is loaded.
+5. Run a few retrievals and check the `pipeline.hybrid_retrieval` span's `profile_mismatch` attribute, which is zero on each request once every source is re-embedded. The counter `opencg_retrieval_profile_mismatch_total` only ever grows, so check that `increase(opencg_retrieval_profile_mismatch_total[15m])` is zero rather than the counter itself.
+
+This zero check applies only with `retrieval.basics.document_profile` on. With it off, vectors record no profile, so every dense hit counts as a mismatch and the count never reaches zero.
 
 Until then, retrieval works but ranks worse. Each pipeline process logs one warning naming the current profile.
 
@@ -467,7 +475,7 @@ Cost is an estimate from the `observability.pricing` table in `opencg.yaml`: USD
 - Ollama Cloud rows use the per-token rates published at <https://ollama.com/pricing>. The default chat model `gemma4:31b` is priced at the published `gemma4` rate ($0.14 input / $0.40 output per million tokens on 2026-11-12). A model missing from the list shows as **unpriced**, never as $0.
 - A pair with no row is never counted as free: its tokens go to `opencg_cost_unpriced_tokens_total`, its `cost_usd` is `null`, `cost_complete` is `false`, the admin UI shows "unpriced", and each process logs one warning per pair.
 
-To refresh a rate: check the provider's price page, update `input_usd_per_1k` / `output_usd_per_1k` (the page lists USD per million tokens; divide by 1,000), set `source` and `as_of` to today, and restart the pipeline and ingestion (`make up-d`, or `make up-obs` with the overlay). Prices apply from the restart on; counters and audit rows already written keep the old figures.
+To refresh a rate: check the provider's price page, update `input_usd_per_1k` / `output_usd_per_1k` (the page lists USD per million tokens; divide by 1,000), set `source` and `as_of` to today, then rebuild and recreate the pipeline and ingestion as in steps 2 and 3 of [Changing the embedding profile](#changing-the-embedding-profile) (with the overlay, run `make up-obs` instead of `make up-d`). Prices apply from the restart on; counters and audit rows already written keep the old figures.
 
 **Existing databases.** Cost columns on the audit log come from `infra/postgres/init/060_audit_cost.sql`, which Postgres runs only on an empty volume. On an existing volume apply it once (it is idempotent):
 
