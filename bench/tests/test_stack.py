@@ -142,7 +142,45 @@ async def test_access_control_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert probe.unauthenticated_status == 401 and "resource_metadata" in probe.www_authenticate
     assert probe.entitled_classifications == ["confidential:retail"]
     assert probe.reader_classifications == ["public"]
+    assert probe.entitled_error is None and probe.reader_error is None
     assert seen == ["Bearer e", "Bearer r"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("reply", "why"),
+    [
+        ((json.dumps({"code": "policy_unavailable", "message": "pipeline 503"}), True), "error"),
+        (("not json", False), "no fragments list"),
+    ],
+)
+async def test_a_failed_reader_probe_is_an_error_not_an_empty_list(
+    monkeypatch: pytest.MonkeyPatch, reply, why
+) -> None:
+    respx.post("http://m.test/mcp").respond(401, headers={"www-authenticate": "Bearer x"})
+
+    @contextlib.asynccontextmanager
+    async def fake_session(url, headers):
+        class S:
+            async def call_tool(self, name, args):
+                if headers["Authorization"] == "Bearer e":
+                    frag = {"source_uri": "u", "classification": "confidential:retail"}
+                    return json.dumps({"fragments": [frag]}), False
+                return reply
+
+        yield S()
+
+    monkeypatch.setattr(stack, "mcp_session", fake_session)
+    async with httpx.AsyncClient() as http:
+        probe = await stack.probe_access_control(
+            http,
+            "http://m.test/mcp",
+            {"Authorization": "Bearer e"},
+            {"Authorization": "Bearer r"},
+            "q",
+        )
+    assert probe.reader_classifications == [] and why in (probe.reader_error or "")
+    assert probe.entitled_error is None
 
 
 @respx.mock

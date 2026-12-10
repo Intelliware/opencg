@@ -7,6 +7,7 @@ Postgres is queried read-only. Used by the runner; tests use fakes instead.
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 import httpx
@@ -218,18 +219,30 @@ async def probe_access_control(
         timeout=30,
     )
 
-    async def classes(headers: dict[str, str]) -> list[str]:
+    async def classes(headers: dict[str, str]) -> tuple[list[str], str | None]:
+        """The fragments' classifications, or why the call showed nothing: an error or an
+        unreadable result is never an empty, filtered answer."""
         async with mcp_session(mcp_url, headers) as s:
             text, is_error, *_ = await s.call_tool(
                 "opencg/retrieve_for_context", {"query": question}
             )
         if is_error:
-            return []
-        return [f["classification"] for f in parse_retrieval_result(text)["fragments"]]
+            return [], f"the tool returned an error: {text[:200]}"
+        try:
+            body = json.loads(text)
+        except json.JSONDecodeError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("fragments"), list):
+            return [], f"the tool's result has no fragments list: {text[:200]}"
+        return [f["classification"] for f in parse_retrieval_result(text)["fragments"]], None
 
+    entitled, entitled_error = await classes(entitled_headers)
+    reader, reader_error = await classes(reader_headers)
     return ProbeResult(
         unauthenticated_status=resp.status_code,
         www_authenticate=resp.headers.get("www-authenticate", ""),
-        entitled_classifications=await classes(entitled_headers),
-        reader_classifications=await classes(reader_headers),
+        entitled_classifications=entitled,
+        reader_classifications=reader,
+        entitled_error=entitled_error,
+        reader_error=reader_error,
     )

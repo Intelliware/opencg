@@ -33,6 +33,11 @@ Before any model call the runner SHALL confirm that the MCP server enforces OIDC
 - **WHEN** the fixed confidential question returns no confidential fragment to its division's account
 - **THEN** the runner exits non-zero, because the probe can't show that `demo-reader` is being filtered
 
+#### Scenario: A failed reader probe is not filtering
+
+- **WHEN** the fixed confidential question, asked as `demo-reader`, returns an MCP tool error (such as `policy_unavailable`) or a result with no fragments list
+- **THEN** the runner exits non-zero and names the error, because a failed call can't show that `demo-reader` is being filtered
+
 #### Scenario: Moved ports
 
 - **WHEN** `.env` sets a non-default host port for the MCP server, Qdrant, Ollama or Postgres

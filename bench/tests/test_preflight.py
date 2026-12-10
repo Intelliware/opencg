@@ -108,6 +108,18 @@ def test_reader_seeing_confidential_fails(ds) -> None:
         run(ds, dataset.expected_universe(ds), probe=probe)
 
 
+def test_a_failed_reader_probe_is_not_filtering(ds) -> None:
+    probe = ProbeResult(
+        401,
+        "Bearer resource_metadata=x",
+        ["confidential:retail"],
+        [],
+        reader_error='the tool returned an error: {"code": "policy_unavailable"}',
+    )
+    with pytest.raises(PreflightError, match="failed for demo-reader.*policy_unavailable"):
+        run(ds, dataset.expected_universe(ds), probe=probe)
+
+
 def test_bad_question_set_is_not_waivable(tmp_path: Path) -> None:
     ds = dataset.load(
         build(

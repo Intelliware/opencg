@@ -457,8 +457,12 @@ class ToolUnavailable(Exception):
     status_code = 503  # read by agent.transient_reason
 
 
+# Node's own socket errors, and Undici's (the MCP server's fetch), whose messages carry
+# no errno: "other side closed", "Headers Timeout Error", "UND_ERR_SOCKET" and the like.
 _OUTAGE_MESSAGE = re.compile(
-    r"^pipeline 5\d\d\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed", re.I
+    r"^pipeline 5\d\d\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed"
+    r"|other side closed|(?:Headers|Body|Connect) Timeout Error|\bUND_ERR_\w+",
+    re.I,
 )
 
 

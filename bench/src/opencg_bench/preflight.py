@@ -83,6 +83,9 @@ class ProbeResult:
     www_authenticate: str
     entitled_classifications: list[str]
     reader_classifications: list[str]
+    # why a probe call showed nothing (a tool error or an unreadable result), or None
+    entitled_error: str | None = None
+    reader_error: str | None = None
 
 
 def check_access_control(probe: ProbeResult, division: str) -> list[str]:
@@ -93,8 +96,17 @@ def check_access_control(probe: ProbeResult, division: str) -> list[str]:
             "the MCP server accepted an unauthenticated request or gave no resource_metadata "
             "challenge: access control is off (OPENCG__AUTH__MODE must be oidc)"
         )
+    if probe.reader_error:
+        problems.append(
+            f"the probe question failed for demo-reader ({probe.reader_error}), so it can't "
+            "show that demo-reader is being filtered"
+        )
     want = f"confidential:{division}"
-    if want not in probe.entitled_classifications:
+    if probe.entitled_error:
+        problems.append(
+            f"the probe question failed for its division's account ({probe.entitled_error})"
+        )
+    elif want not in probe.entitled_classifications:
         problems.append(
             f"the probe question returned no {want} fragment to its division's account, so it "
             "can't show that demo-reader is being filtered"
