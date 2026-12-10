@@ -6,6 +6,8 @@
 set -euo pipefail
 # shellcheck source=demo/scripts/common.sh
 source "$(cd "$(dirname "$0")" && pwd)/common.sh"
+# refuse before anything else, so a secret never reaches a terminal or its scrollback
+[ ! -t 1 ] || die "client-secret.sh prints a credential: pipe it to a program, not a terminal"
 require_dev
 [ -n "${1:-}" ] || die "usage: client-secret.sh CLIENT_ID"
 client_secret "$1"
