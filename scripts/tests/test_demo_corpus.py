@@ -215,6 +215,36 @@ def test_concurrent_fetches_share_one_complete_copy(tmp_path, monkeypatch):
     assert [p.name for p in cache.iterdir()] == ["juniper-bay-9.9.9"]
 
 
+def test_concurrent_repairs_never_remove_the_fresh_copy(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    archive, digest = _archive(tmp_path)
+    monkeypatch.setattr(corpus, "CACHE", tmp_path / "cache")
+    pinned = {"url": archive.as_uri(), "sha256": digest}
+    root = corpus._fetch("juniper-bay", "9.9.9", pinned)
+    (root / "corpus/hr/public/x.md").write_text("edited\n")  # both runs find it to repair
+    real, gate, downloads = corpus.urllib.request.urlopen, threading.Event(), []
+
+    def slow_urlopen(*args, **kwargs):
+        downloads.append(1)
+        gate.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(corpus.urllib.request, "urlopen", slow_urlopen)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(corpus._fetch, "juniper-bay", "9.9.9", pinned)
+        while not downloads:
+            time.sleep(0.01)
+        second = pool.submit(corpus._fetch, "juniper-bay", "9.9.9", pinned)
+        time.sleep(0.3)  # the second run reaches the repair while the first downloads
+        gate.set()
+        first.result(), second.result()
+    assert len(downloads) == 1  # the second run waited, then found the repaired copy
+    assert (root / "corpus/hr/public/x.md").read_text() == "---\nid: x\n---\n"
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == ["juniper-bay-9.9.9"]
+
+
 def test_publish_keeps_a_copy_another_run_published(tmp_path):
     digest = "a" * 64
     dest, mine = tmp_path / "dest", tmp_path / "mine"

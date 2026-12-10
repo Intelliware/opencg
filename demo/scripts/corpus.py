@@ -21,6 +21,8 @@ in memory.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -123,8 +125,27 @@ def _publish(tree: Path, dest: Path, digest: str) -> None:
             raise
 
 
+@contextlib.contextmanager
+def _cache_locked():
+    """Hold an exclusive lock on the cache folder: a seed and a corpus check that both
+    find a copy to repair would otherwise each move it aside, and the later one could
+    delete the fresh copy the earlier one had just published and was using."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fd = os.open(CACHE, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
 def _fetch(name: str, version: str, pinned: dict) -> Path:
     """Download, verify and unpack a pinned release; return the unpacked root."""
+    with _cache_locked():
+        return _fetch_locked(name, version, pinned)
+
+
+def _fetch_locked(name: str, version: str, pinned: dict) -> Path:
     label = f"{name}-{version}"
     unpacked = CACHE / label
     if _verified(unpacked, pinned["sha256"]):
