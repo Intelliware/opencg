@@ -127,6 +127,43 @@ test.describe("the command palette", () => {
     expect(clientSearches).toEqual([]);
   });
 
+  test("a repeated hand-off replaces a search typed on the page since", async ({ page, run }) => {
+    const handedOff = `Smoke run: ${run.id} amber-context protocol, fee schedule and card limits`;
+    await page.goto(`/vectors?q=${encodeURIComponent(handedOff)}`);
+    const field = page.getByPlaceholder("Search the catalogue…");
+    await expect(field).toHaveValue(handedOff);
+    const handedOffSummary = await page.getByText(/^tokens_in: \d+$/).textContent();
+
+    // Typed on the page, so the URL keeps the hand-off's q.
+    await field.fill(run.id);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText(/^tokens_in: \d+$/)).not.toHaveText(handedOffSummary ?? "");
+
+    await runFromPalette(page, handedOff);
+    await expect(field).toHaveValue(handedOff);
+    await expect(page.getByText(/^tokens_in: \d+$/)).toHaveText(handedOffSummary ?? "");
+  });
+
+  test("closes with its Close button, for touch screens with no Esc key", async ({ page }) => {
+    await page.goto("/");
+    await sidebarSearch(page).click();
+    await palette(page).getByRole("button", { name: "Close" }).click();
+    await expect(palette(page)).toHaveCount(0);
+    await expect(sidebarSearch(page)).toBeFocused();
+  });
+
+  test("Keyboard shortcuts from the palette hands back to the opener on Esc", async ({ page }) => {
+    await page.goto("/");
+    await sidebarSearch(page).click();
+    await paletteInput(page).fill("keyboard shortcuts");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(sidebarSearch(page)).toBeFocused();
+  });
+
   test("hands typed text to the Concepts tab's search", async ({ page }) => {
     await page.goto("/");
     await openPalette(page);

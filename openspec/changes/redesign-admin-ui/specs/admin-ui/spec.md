@@ -54,6 +54,16 @@ The admin UI SHALL provide a command palette, opened from every page with `⌘K`
 - **WHEN** a user opens the palette from a focused button and presses `Esc`
 - **THEN** the palette closes and focus returns to that button
 
+#### Scenario: A Close button for touch screens
+
+- **WHEN** a screen-reader or touch user opens the palette
+- **THEN** it contains a button named "Close", and activating it closes the palette and returns focus to the control that opened it
+
+#### Scenario: Keyboard shortcuts from the palette keeps the opener
+
+- **WHEN** a user opens the palette from the sidebar's "Search or jump to…" button, runs "Keyboard shortcuts" and then presses `Esc` in the shortcuts dialog
+- **THEN** the dialog closes and focus returns to the sidebar button, not to `main`
+
 #### Scenario: Opening is instant and offline
 
 - **WHEN** the palette is opened and a query is typed
@@ -84,6 +94,17 @@ The palette SHALL offer, from one command registry: go to each of the six pages 
 
 - **WHEN** a user on `/vectors?q=fee%20schedule` runs "Search vectors for “card limits”" from the palette
 - **THEN** the page shows the results for `card limits`, not the previous query's
+
+#### Scenario: A repeated hand-off replaces a search typed since
+
+- **WHEN** a user on `/vectors?q=fee%20schedule` searches for `card limits` in the page's form, so the URL keeps `?q=fee%20schedule`, and then runs "Search vectors for “fee schedule”" from the palette
+- **THEN** the form shows `fee schedule` and its results, not `card limits`
+
+#### Scenario: A hand-off link from another site does not search
+
+- **WHEN** the browser opens `/vectors?q=fee%20schedule` from a page on another origin, including a sibling subdomain or another localhost port, or sends no `Sec-Fetch-Site` header
+- **THEN** the page fills in the search field and says the search hasn't run, and no embedding or vector search request is made until the user presses Search
+- **AND** opening the same URL from the admin UI, the address bar or a bookmark runs the search as above
 
 #### Scenario: Find a concept by name
 
@@ -120,6 +141,11 @@ The admin UI SHALL provide these shortcuts: `G` then `O`, `G`, `V`, `E`, `Q`, `I
 
 - **WHEN** a user presses `?`
 - **THEN** a dialog lists every shortcut in the shortcut map with its keys and effect
+
+#### Scenario: The shortcuts dialog fits a short viewport
+
+- **WHEN** the shortcuts dialog opens on a landscape phone or at high zoom, where its content is taller than the viewport
+- **THEN** the dialog is no taller than the viewport and scrolls inside itself, so its Close button and the single-key switch can be reached
 
 #### Scenario: Documentation matches the shortcut map
 
@@ -341,6 +367,7 @@ The admin UI SHALL serve `/help`, which works without internet access and shows 
 
 - **WHEN** `OPENCG__MCP__PUBLIC_URL` is `http://localhost:8181` or `http://localhost:8181/` and a user opens `/help#connect`
 - **THEN** the page shows `http://localhost:8181/mcp`, the Streamable HTTP endpoint, with a copy control and steps for Claude Code, Claude Desktop and Cursor
+- **AND** the Claude Desktop step configures the `mcp-remote` bridge (`npx mcp-remote <endpoint>`), as `docs/DEMO.md` does, while Cursor's uses the `url` form
 - **AND** when the setting is unset, the page says where to find the URL instead
 
 #### Scenario: Guidance links stay inside the app

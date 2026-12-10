@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { type VectorSearchResult, getReadyz, vectorSearch } from "@/lib/api";
 import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
+import { isOwnNavigation } from "@/lib/auth/request";
 import { PAGES } from "@/lib/pages";
 import { VECTOR_SEARCH_FAILED, VECTOR_TOP_K } from "@/lib/search";
 
@@ -20,7 +21,7 @@ interface FirstSearch {
 
 /**
  * The search the palette handed over with `?q=`, run here so its results are
- * in the first render (design D5). A 403 stays on the page as the inline
+ * in the first render (design D5), when the request came from the admin UI. A 403 stays on the page as the inline
  * permission notice; a 401 is left to pageRead, which sends the user to sign
  * in; anything else is shown as a failed search.
  */
@@ -40,9 +41,12 @@ function firstSearch(query: string): Promise<FirstSearch> {
 export default async function VectorsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const { q: raw } = await searchParams;
   const query = (Array.isArray(raw) ? raw[0] : raw)?.trim() || undefined;
+  // A `?q=` link from another site only fills in the field: the search, and
+  // its embedding call, wait for the user to press Search.
+  const held = Boolean(query) && !(await isOwnNavigation());
   // The readyz shows the active embedding model in the header before any
   // client-side request fires.
-  const [readyz, initial] = await Promise.all([getReadyz(), query ? firstSearch(query) : null]);
+  const [readyz, initial] = await Promise.all([getReadyz(), query && !held ? firstSearch(query) : null]);
   return (
     <>
       <PageHeader {...PAGES.vectors} />
@@ -54,11 +58,13 @@ export default async function VectorsPage({ searchParams }: { searchParams: Prom
         </span>
         <span>dimensions: {readyz?.vector_size ?? "?"}</span>
       </p>
-      {/* Keyed by the query, so a second hand-off while on this page remounts
-          the explorer with its own results rather than keeping the last ones. */}
+      {/* A new key on every server render, so each hand-off remounts the
+          explorer with its own results, even one whose `q` is already in the
+          URL while the form shows a search typed since. */}
       <VectorExplorer
-        key={query ?? ""}
+        key={crypto.randomUUID()}
         initialQuery={query}
+        initialHeld={held}
         initialResult={initial?.result}
         initialError={initial?.error}
         initialDenied={initial?.denied}

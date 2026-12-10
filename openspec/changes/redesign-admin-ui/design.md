@@ -269,7 +269,8 @@ Its commands are static, which keeps it instant and safe in both auth modes.
 
 **Focus after a command.** The palette is a Radix `Dialog`, whose `onCloseAutoFocus` returns focus to the opener. That's right for `Esc` and outside clicks, but wrong after a command that moves focus on purpose.
 - When the palette closes because a command ran, `onCloseAutoFocus` calls `event.preventDefault()`, so focus goes where the command put it: the shortcuts dialog, the repository field, or the new page's `main`.
-- `Esc` and outside clicks keep the default restore.
+- `Esc`, outside clicks and the palette's own Close button (for touch and screen-reader users, who may have no `Esc` key) keep the default restore.
+- "Keyboard shortcuts" closes the palette to open another dialog, and by the time that dialog looks for its opener the palette is gone and focus is on the body. So the command first hands the palette's saved opener over (`handOver()` from `useReturnFocus`), and `Esc` in the shortcuts dialog returns focus to the sidebar button.
 
 **Navigation without prefetch.** Palette items aren't `next/link` `Link`s. A `Link` in the open dialog would be prefetched as soon as it renders, which is a network request. Items navigate with `router.push()` in `onSelect`, so opening and filtering the palette loads nothing.
 
@@ -286,7 +287,9 @@ Its commands are static, which keeps it instant and safe in both auth modes.
   - `vectors/page.tsx` reads `q`. When it's present, it runs the search through `vectorSearch` (`src/lib/api.ts:154`) inside `pageRead()`.
   - A 403 is caught inside the read's callback and returned as `initialDenied`, so it shows the inline `PermissionDenied`, not the forbidden page. A 401 is left to `pageRead()`, which sends the user to sign in.
   - Other failures become `initialError`.
-  - The page renders `<VectorExplorer key={q ?? ""} initialQuery={q} initialResult={…} initialError={…} initialDenied={…} />`.
+  - The page renders `<VectorExplorer key={crypto.randomUUID()} initialQuery={q} initialHeld={…} initialResult={…} initialError={…} initialDenied={…} />`. The key is new on every server render, not the query: a search typed in the form leaves `?q=` unchanged, so a palette hand-off of that same `q` (a same-page navigation, which Next 16 refetches) would otherwise keep the typed search. A router refresh on `/vectors` also remounts it, with the server's results for `q`.
+- **Only the admin UI or the user starts it.** A page GET carries no `Origin`, so the proxy's origin check passes it, and the `SameSite=Lax` cookie rides along on a cross-site top-level navigation (in `none` mode there is no cookie at all). A link on another site could otherwise make the admin UI spend an embedding call and write a query log row as the user. So the page searches only when `Sec-Fetch-Site` is `same-origin` (the palette's `router.push()`) or `none` (address bar, bookmark, reload), through `isOwnNavigation()` in `src/lib/auth/request.ts`. Otherwise, including `same-site` and a missing header, it passes `initialHeld`: the field is filled in, a line says the search hasn't run, and Search runs it through the proxy's checked POST.
+  - *Alternative considered:* moving the hand-off to a POST (a form action or route handler). It would give up the server-rendered first results, or need a redirect carrying them, for no more protection than the header check gives the GET.
 - **Why the server:**
   - There's no client effect, so StrictMode's double mount, abort races and `react-hooks/set-state-in-effect` don't apply.
   - The results are in the first render, so nothing shifts after mount. A client search would insert the results below a rendered page.
@@ -295,8 +298,8 @@ Its commands are static, which keeps it instant and safe in both auth modes.
   - A keyed client effect would fix the double request, but not the post-mount shift.
 - **Later searches typed on the page** stay client-side through `/api/proxy/search/vector`, as today.
 - **Tests:**
-  - vitest renders the page with `q`, and checks one `vectorSearch` call and the results in the server output;
-  - e2e runs two palette searches in a row from `/vectors` and checks that each shows its own results.
+  - vitest renders the page with `q`, and checks one `vectorSearch` call and the results in the server output; that a `cross-site`, `same-site` or missing `Sec-Fetch-Site` only fills in the field; and that two renders give the explorer different keys;
+  - e2e runs two palette searches in a row from `/vectors` and checks that each shows its own results, and repeats a hand-off after a search typed in the form.
 
 The open palette:
 
@@ -343,6 +346,7 @@ Settled while the palette and shortcuts were built:
 - **The palette orders results itself.** cmdk's filter is off; its scorer ranks the registry. Matching commands come first, best match first, and the hand-offs follow. So `ent` makes "Go to Entities" the active result, as the spec's scenario needs, while text that matches nothing leaves "Search vectors for …" at the top, as D5's sketch shows. The footer reads "esc to close", not "? for all shortcuts": in the palette's field, `?` is typed.
 - **The palette and the shortcuts dialog return focus themselves.** A Radix dialog only returns focus to its own `Dialog.Trigger`, and these open from shortcuts, the sidebar, menus and each other. Without this, Esc left focus on the page body. Each remembers what had focus when it opened. A menu item is gone by the time the dialog closes, so its menu's trigger stands in; the page's `main` is the fallback. A command that does not move focus itself, such as a theme switch, hands it back to the opener too. A dialog opened as another closes (the palette over the shortcuts dialog) takes over that one's opener, and the one closing leaves focus alone. The phone drawer's trigger stops naming the drawer as soon as it starts to close, so the shell hands its menu button over when it opens the palette or the shortcuts dialog from the drawer.
 - **The shortcuts dialog opens with focus on itself.** Its first control is the single-key switch, and a Space pressed straight after `?` would have turned shortcuts off.
+- **The shortcuts dialog fits the viewport.** It is centred and fixed, so on a landscape phone or at high zoom its Close button and switch would clip off screen. It is capped at `calc(100dvh - 2rem)` and scrolls inside itself.
 - **Tooltips are not animated.** Radix keeps a closing tooltip mounted until its running animation ends, and while mounted it takes Esc. A dialog opened by `?` or ⌘K within about 120 ms of focus landing on a control with a tooltip then needed Esc twice. The e2e suite moves that fast; so can a keyboard user.
 - **The platform script stays inline,** as D6 planned. `next/script`'s `beforeInteractive` would run it only once Next's runtime loads, after first paint, so a Mac would see "Ctrl K" flip to "⌘K". When a server error makes React re-render the whole document in the browser, an inline script does not run again and React warns about it in development. `next-themes`' own script already does the same. Task 5.3 confirmed when that happens: an error boundary cannot catch on the server, so a render error goes to the nearest `<Suspense>` boundary, and only with none below the root is the whole document rendered in the browser. Every route has one (its `loading.tsx`, or the overview's own), so the document is kept; the shell also re-marks the platform after hydration if the attribute is ever missing.
 
@@ -437,7 +441,7 @@ The UI's guidance has to work where the admin UI runs. That can be an air-gapped
     - Compose passes the admin UI the same defaulted expression the MCP server uses (`docker-compose.yml:268`): `${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}`. So it's set on default and CI stacks, although `.env.example:39` leaves the variable commented out.
     - The unset case (the admin UI run outside compose) is covered by vitest.
   - Otherwise, where to find it.
-  - Short steps for Claude Code, Claude Desktop and Cursor, written to match `docs/MCP.md`.
+  - Short steps for Claude Code, Claude Desktop and Cursor, written to match `docs/MCP.md` and `docs/DEMO.md`. Claude Desktop's configuration file takes only local commands, so its step uses the `mcp-remote` bridge (`npx mcp-remote <endpoint>`); Cursor's takes the `url` form.
 - **Keyboard shortcuts:** rendered from the shortcut map.
 - **Optional external links:** the hosted `docs/DEMO.md#3-connect-an-ai-tool` and `docs/OPERATIONS.md#running-stack`. Both anchors were checked against today's headings, and they're marked as external.
 

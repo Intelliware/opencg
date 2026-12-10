@@ -2,7 +2,7 @@
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command as Cmdk, defaultFilter } from "cmdk";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useMemo, useRef, useState } from "react";
@@ -41,7 +41,7 @@ export function CommandPalette({
   const router = useRouter();
   const pathname = usePathname();
   const { setTheme } = useTheme();
-  const { remember, restore } = useReturnFocus();
+  const { remember, restore, handOver } = useReturnFocus();
   // What to do once the dialog has closed, set only when a command ran. Esc
   // and outside clicks instead return focus to what opened the palette.
   const afterClose = useRef<(() => void) | null>(null);
@@ -56,7 +56,10 @@ export function CommandPalette({
         push: (href) => router.push(href),
         setTheme,
         toggleSidebar: onToggleSidebar,
-        openShortcuts: onOpenShortcuts,
+        openShortcuts: () => {
+          handOver();
+          onOpenShortcuts();
+        },
         signOut: submitSignOut,
       };
       // Deferred until the focus trap is gone, or a command that focuses
@@ -154,7 +157,11 @@ function PaletteBody({
           placeholder="Search or jump to…"
           className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
         />
-        <Kbd keys="esc" aria-hidden />
+        {/* The only way out on a touch screen, where there is no Esc key. */}
+        <DialogPrimitive.Close className="-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <X className="h-4 w-4" aria-hidden />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
       </div>
       <Cmdk.List className="max-h-[min(24rem,60vh)] overflow-y-auto overscroll-contain p-1">
         {sections.map((section) => (

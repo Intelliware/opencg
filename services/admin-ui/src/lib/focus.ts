@@ -79,5 +79,16 @@ export function useReturnFocus() {
     else document.getElementById(MAIN_ID)?.focus();
   }, []);
 
-  return { remember, restore };
+  /**
+   * Instead of `restore`, for a dialog that closes to open another: the next
+   * one returns focus to this one's opener. The palette is gone, focus on the
+   * body, by the time the shortcuts dialog it opens looks for an opener.
+   */
+  const handOver = useCallback(() => {
+    const container = self.current;
+    self.current = null;
+    handOverFocus(container ? (openers.get(container) ?? null) : null);
+  }, []);
+
+  return { remember, restore, handOver };
 }

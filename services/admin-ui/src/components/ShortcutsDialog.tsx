@@ -21,7 +21,9 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-md gap-5"
+        // Scrolls inside itself on a landscape phone or at high zoom, so the
+        // switch and Close stay reachable.
+        className="max-h-[calc(100dvh-2rem)] max-w-md gap-5 overflow-y-auto overscroll-contain"
         onOpenAutoFocus={(event) => {
           remember(event);
           // The dialog itself, not its first control: that is the switch, and

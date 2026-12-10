@@ -30,6 +30,14 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByRole("switch")).not.toHaveFocus();
   });
 
+  it("fits the viewport and scrolls inside itself, so Close and the switch stay reachable", () => {
+    render(<ShortcutsDialog open onOpenChange={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("max-h-[calc(100dvh-2rem)]");
+    expect(dialog.className).toContain("overflow-y-auto");
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   it("shows each shortcut's keys beside it", () => {
     render(<ShortcutsDialog open onOpenChange={() => {}} />);
     const row = screen.getByText("Go to Entities").closest("div");

@@ -2,6 +2,11 @@
 // cumulative layout shift of 0.1 or more; prints every score and flags each
 // one at 0.01 or more, the target. At 360 x 740 the page must not scroll
 // sideways, and the drawer must open, navigate and close.
+import { mkdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
 import type { Page } from "@playwright/test";
 
 import { ADMIN_URL } from "./env";
@@ -22,6 +27,24 @@ import {
 
 const HARD_LIMIT = 0.1;
 const TARGET = 0.01;
+
+/**
+ * Waits for, then takes, a lock shared by every worker on this machine: a
+ * directory, since creating one either succeeds or fails with EEXIST. The
+ * caller removes it. Its path names the suite run, so a crashed run's lock
+ * never blocks the next.
+ */
+async function takeLock(dir: string): Promise<string> {
+  for (;;) {
+    try {
+      mkdirSync(dir);
+      return dir;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      await sleep(250);
+    }
+  }
+}
 
 interface ShiftSource {
   node: string;
@@ -138,7 +161,13 @@ test.describe("an entity whose title wraps to three lines at 360 px", () => {
   /** The original title as hex, so a "|" or a line break in it survives the round trip; null if unset. */
   let originalHex: string | null;
 
+  /** Held from setting the title to restoring it, so browser projects take turns (E2E_ALL_BROWSERS=1). */
+  let lock: string | undefined;
+
   test.beforeAll(async ({ pipeline, run }) => {
+    // Waits for every other browser project's turn: three runs of the test below.
+    test.setTimeout(240_000);
+    lock = await takeLock(path.join(os.tmpdir(), `opencg-e2e-${run.id}-long-title.lock`));
     // The smoke fixture's README is one chunk, ingested last, so that chunk is
     // the run's first entity, whose title frame.spec.ts reads. Its parent
     // document sorts first here; no other spec reads its title or tombstones it.
@@ -155,9 +184,13 @@ test.describe("an entity whose title wraps to three lines at 360 px", () => {
   });
 
   test.afterAll(() => {
-    if (!entityId) return;
-    const title = originalHex === null ? "NULL" : `convert_from(decode(${lit(originalHex)}, 'hex'), 'UTF8')`;
-    sql(`UPDATE opencg.entity SET title = ${title} WHERE entity_id = ${lit(entityId)}`);
+    try {
+      if (!entityId) return;
+      const title = originalHex === null ? "NULL" : `convert_from(decode(${lit(originalHex)}, 'hex'), 'UTF8')`;
+      sql(`UPDATE opencg.entity SET title = ${title} WHERE entity_id = ${lit(entityId)}`);
+    } finally {
+      if (lock) rmSync(lock, { recursive: true, force: true });
+    }
   });
 
   test("shows at most two lines, keeps the full title, and doesn't move the body", async ({ context }) => {

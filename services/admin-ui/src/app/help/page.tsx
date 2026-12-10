@@ -67,13 +67,21 @@ export default async function HelpPage() {
               </p>
             ) : null}
           </Step>
-          <Step title="Claude Desktop and Cursor">
+          <Step title="Claude Desktop">
             <p>
-              Add this entry to Claude Desktop&rsquo;s <code className="font-mono">claude_desktop_config.json</code>, or
-              to Cursor&rsquo;s <code className="font-mono">.cursor/mcp.json</code>, then restart the app.
-              {signedIn ? " The app asks you to sign in the first time it connects." : ""}
+              Claude Desktop reaches a remote server through the <code className="font-mono">mcp-remote</code> bridge,
+              which needs Node.js. Add this entry to <code className="font-mono">claude_desktop_config.json</code>,
+              then restart the app.
+              {signedIn ? " A browser opens for you to sign in the first time it connects." : ""}
             </p>
-            <Code label="Claude Desktop and Cursor configuration">{`{ "mcpServers": { "opencg": { "url": "${url}" } } }`}</Code>
+            <Code label="Claude Desktop configuration">{`{ "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "${url}"] } } }`}</Code>
+          </Step>
+          <Step title="Cursor">
+            <p>
+              Add this entry to <code className="font-mono">~/.cursor/mcp.json</code>, then restart Cursor.
+              {signedIn ? " Cursor asks you to sign in the first time it connects." : ""}
+            </p>
+            <Code label="Cursor configuration">{`{ "mcpServers": { "opencg": { "url": "${url}" } } }`}</Code>
           </Step>
         </Section>
 

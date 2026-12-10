@@ -57,6 +57,8 @@ export interface VectorExplorerProps {
   initialError?: string;
   /** The action a 403 named, for the inline permission notice. */
   initialDenied?: string;
+  /** `initialQuery` came from a link outside the admin UI, so it was not run. */
+  initialHeld?: boolean;
 }
 
 export function VectorExplorer({
@@ -64,8 +66,10 @@ export function VectorExplorer({
   initialResult,
   initialError,
   initialDenied,
+  initialHeld = false,
 }: VectorExplorerProps = {}) {
   const [query, setQuery] = useState(initialQuery);
+  const [held, setHeld] = useState(initialHeld);
   const [topK, setTopK] = useState(VECTOR_TOP_K);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
@@ -75,6 +79,7 @@ export function VectorExplorer({
   const executeSearch = async (searchQuery: string) => {
     if (!searchQuery.trim()) return;
     setBusy(true);
+    setHeld(false);
     setError(null);
     setDenied(null);
     const outcome = await runSearch(searchQuery.trim(), topK);
@@ -131,6 +136,11 @@ export function VectorExplorer({
         </Button>
       </form>
 
+      {held ? (
+        <p className="mb-3 text-sm text-fg-muted">
+          This search came from a link outside the admin UI, so it hasn&rsquo;t run. Press Search to run it.
+        </p>
+      ) : null}
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
         <div className="p-3 text-danger-fg">{error}</div>

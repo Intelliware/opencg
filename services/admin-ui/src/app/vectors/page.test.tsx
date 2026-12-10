@@ -12,6 +12,10 @@ vi.mock("@/lib/api", () => ({
 // pageRead turns a 401 or 403 into navigation; here it only has to pass reads through.
 vi.mock("@/lib/auth/interrupts", () => ({ pageRead: <T,>(read: () => Promise<T>) => read() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+const fetchSite = { value: "same-origin" as string | null };
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers(fetchSite.value ? { "sec-fetch-site": fetchSite.value } : {}),
+}));
 
 import VectorsPage from "./page";
 
@@ -39,6 +43,7 @@ async function renderPage(searchParams: { q?: string | string[] }) {
 
 beforeEach(() => {
   vectorSearch.mockReset();
+  fetchSite.value = "same-origin";
 });
 
 describe("the vector page with a hand-off", () => {
@@ -79,5 +84,37 @@ describe("the vector page with a hand-off", () => {
     expect(await renderPage({ q: "fees" })).toContain("Search failed — see pipeline logs.");
     vectorSearch.mockResolvedValue(null);
     expect(await renderPage({ q: "fees" })).toContain("Search failed — see pipeline logs.");
+  });
+
+  it("runs a search the user asked for from the address bar or a bookmark", async () => {
+    fetchSite.value = "none";
+    vectorSearch.mockResolvedValue(result);
+    await renderPage({ q: "fees" });
+    expect(vectorSearch).toHaveBeenCalledOnce();
+  });
+
+  it.each(["cross-site", "same-site", null])(
+    "only fills in a search from a %s link, without running it",
+    async (site) => {
+      fetchSite.value = site;
+      const html = await renderPage({ q: "fees" });
+      expect(vectorSearch).not.toHaveBeenCalled();
+      expect(html).toContain('value="fees"');
+      expect(html).toContain("Press Search to run it.");
+      expect(html).not.toContain("tokens_in:");
+    },
+  );
+
+  it("keys the explorer afresh on every render, so a repeated hand-off replaces a search typed since", async () => {
+    vectorSearch.mockResolvedValue(result);
+    const keys = await Promise.all(
+      [1, 2].map(async () => {
+        const tree = await VectorsPage({ searchParams: Promise.resolve({ q: "fees" }) });
+        const explorer = (tree.props.children as { key: string | null }[]).find((child) => child?.key);
+        return explorer?.key;
+      }),
+    );
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).not.toBe(keys[1]);
   });
 });

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), usePathname: ()
 vi.mock("next-themes", () => ({ useTheme: () => ({ setTheme }) }));
 
 import { CommandPalette, paletteSections } from "./CommandPalette";
+import { ShortcutsDialog } from "./ShortcutsDialog";
+import { handOverFocus } from "@/lib/focus";
 import { MAIN_ID } from "@/lib/shell";
 
 beforeEach(() => {
@@ -21,6 +23,8 @@ beforeEach(() => {
 const extras: Element[] = [];
 afterEach(() => {
   extras.splice(0).forEach((element) => element.remove());
+  // A test whose onOpenShortcuts opens no dialog leaves the palette's hand-over unclaimed.
+  handOverFocus(null);
 });
 
 // Radix hands focus back, or over, in a timeout after the dialog unmounts, and
@@ -107,6 +111,14 @@ describe("CommandPalette", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await settled(() => expect(document.activeElement).toBe(opener));
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("has a Close button, for touch screens with no Esc key, that returns focus to the opener", async () => {
+    render(<Harness />);
+    const { opener } = await openFromButton();
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" })));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await settled(() => expect(document.activeElement).toBe(opener));
   });
 
   it("makes no request to open or filter", async () => {
@@ -200,6 +212,45 @@ describe("actions", () => {
     await type(input, "keyboard");
     await pressEnter(input);
     await settled(() => expect(onOpenShortcuts).toHaveBeenCalledOnce());
+  });
+});
+
+/** The palette and the shortcuts dialog, as the shell wires them. */
+function ShellHarness() {
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setPaletteOpen(true)}>
+        Search or jump to…
+      </button>
+      <main id={MAIN_ID} tabIndex={-1} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        signedIn={false}
+        onToggleSidebar={() => {}}
+        onOpenShortcuts={() => {
+          setPaletteOpen(false);
+          setShortcutsOpen(true);
+        }}
+      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+    </>
+  );
+}
+
+describe("opening Keyboard shortcuts from the palette", () => {
+  it("hands the palette's opener to the dialog, so Esc returns focus there", async () => {
+    render(<ShellHarness />);
+    const { opener, input } = await openFromButton();
+    await type(input, "keyboard");
+    await pressEnter(input);
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await settled(() => expect(document.activeElement).toBe(dialog));
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await settled(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await settled(() => expect(document.activeElement).toBe(opener));
   });
 });
 

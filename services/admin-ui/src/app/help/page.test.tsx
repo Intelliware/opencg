@@ -73,9 +73,19 @@ describe("the help page", () => {
     vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
     pipelineWith(async () => Response.json([]));
     const html = await page();
-    for (const label of ["Claude Code command", "Claude Desktop and Cursor configuration"]) {
+    for (const label of ["Claude Code command", "Claude Desktop configuration", "Cursor configuration"]) {
       expect(html).toMatch(new RegExp(`<pre[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="${label}"`));
     }
+  });
+
+  it("gives Claude Desktop the mcp-remote bridge and Cursor the URL, as docs/DEMO.md does", async () => {
+    vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
+    pipelineWith(async () => Response.json([]));
+    const html = await page();
+    expect(html).toContain(
+      "{ &quot;mcpServers&quot;: { &quot;opencg&quot;: { &quot;command&quot;: &quot;npx&quot;, &quot;args&quot;: [&quot;mcp-remote&quot;, &quot;http://localhost:8181/mcp&quot;] } } }",
+    );
+    expect(html).toContain("{ &quot;mcpServers&quot;: { &quot;opencg&quot;: { &quot;url&quot;: &quot;http://localhost:8181/mcp&quot; } } }");
   });
 
   it("says where to find the URL when the setting is unset", async () => {

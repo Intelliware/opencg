@@ -90,10 +90,16 @@ To lock it down in `dev`, create an API key with `make api-key NAME=claude-code`
 claude mcp add --transport http opencg http://localhost:8181/mcp
 ```
 
-In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor and Claude Desktop use the `url` form:
+In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor uses the `url` form:
 
 ```json
 { "mcpServers": { "opencg": { "url": "http://localhost:8181/mcp" } } }
+```
+
+Claude Desktop reaches a server by URL through the `mcp-remote` bridge, which needs Node.js. A browser opens for you to sign in the first time it connects:
+
+```json
+{ "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "http://localhost:8181/mcp"] } } }
 ```
 
 With the bundled Keycloak, clients on `localhost` register themselves automatically. Entra ID has no dynamic registration, so pre-register a client and enter its ID; see [`OPERATIONS.md`](./OPERATIONS.md#connecting-your-own-idp-entra-id-okta-auth0-keycloak).
