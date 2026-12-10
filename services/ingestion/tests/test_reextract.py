@@ -254,3 +254,58 @@ async def test_a_failed_chunk_writes_nothing_and_the_run_continues(extracted):
 
 def test_the_kind_prompt_moves_the_extractor_version():
     assert reextract.current_extractor_version("gemma4:31b") == "text-extractor/v2/gemma4:31b"
+
+
+class _Vectors:
+    def __init__(self, stored: list[float] | None) -> None:
+        self.stored = stored
+        self.calls: list[tuple[str, str]] = []
+
+    async def vector_of(self, *, source: str, entity_id: str):
+        self.calls.append((source, entity_id))
+        return self.stored
+
+
+class _Embedder:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        self.texts.append(text)
+        return EmbeddingResult(
+            vector=[0.5, 0.5], tokens_in=4, model="nomic-embed-text", provider="ollama"
+        )
+
+
+@pytest.mark.asyncio
+async def test_re_extract_reads_the_chunks_stored_vector():
+    vectors, embedder = _Vectors([0.1, 0.2]), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.1, 0.2]
+    assert vectors.calls == [("git", "chunk-1")] and embedder.texts == []
+
+
+@pytest.mark.asyncio
+async def test_re_extract_embeds_a_chunk_whose_vector_is_missing():
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "ingest_embed",
+        "model": "nomic-embed-text",
+        "provider": "ollama",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    vectors, embedder = _Vectors(None), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.5, 0.5] and embedder.texts == ["text"]
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 4

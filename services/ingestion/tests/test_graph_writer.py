@@ -382,3 +382,47 @@ async def test_file_with_no_nodes_still_records_the_extraction():
     assert len(_args_of(conn, "DELETE FROM opencg.concept_source")) == 1
     assert not _args_of(conn, "INSERT INTO opencg.concept_source")
     assert len(_args_of(conn, "INSERT INTO opencg.entity_graph_state")) == 1
+
+
+@pytest.mark.asyncio
+async def test_code_concepts_get_their_code_kind_and_a_code_extraction_row():
+    conn = _Conn()
+    result = {
+        "nodes": [
+            {"id": "f", "label": "settle()", "file_type": "code", "_origin": "ast"},
+            {"id": "m", "label": ".refund()", "file_type": "code", "_origin": "ast"},
+        ],
+        "edges": [{"source": "f", "target": "m", "relation": "calls", "confidence": "EXTRACTED"}],
+    }
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result=result,
+        **BINDING,
+    )
+    kinds = [args[1] for sql, args in conn.statements if "SET kind_id = $2" in sql]
+    assert kinds == ["kind-function", "kind-method"]
+    rows = [args for sql, args in conn.statements if "INSERT INTO opencg.graph_provenance (" in sql]
+    assert sorted(r[1] for r in rows) == ["concept", "concept", "edge"]
+    assert {r[3] for r in rows} == {"code_extraction"}
+    assert all(str(r[5]).startswith("extractor:graphifyy/") for r in rows)
+    snapshots = [args for sql, args in conn.statements if "FROM opencg.entity e" in sql]
+    assert snapshots and all(args[2] == ["file-uuid"] for args in snapshots)
+
+
+@pytest.mark.asyncio
+async def test_a_domain_kind_set_by_an_owner_is_not_overwritten():
+    conn = _Conn()
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result={
+            "nodes": [{"id": "f", "label": "settle()", "file_type": "code", "_origin": "ast"}],
+            "edges": [],
+        },
+        **BINDING,
+    )
+    [update] = [sql for sql, _ in conn.statements if "SET kind_id = $2" in sql]
+    assert "kind_id IS NULL" in update and "kind_id = ANY(" in update
