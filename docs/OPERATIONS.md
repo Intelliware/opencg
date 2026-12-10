@@ -88,6 +88,8 @@ docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .e
 
 A plain compose command skips the checks that `make` runs first. In `dev` or `test`, a Keycloak line still left in `.env` then keeps reaching every openCG service, which only logs a warning. Outside `dev` and `test` the services refuse to start; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 
+It also skips the Keycloak database step. If your stack has already run without the bundled Keycloak, its Postgres has neither the database password nor the `keycloak` role, so run `make db-apply SQL=015_keycloak_db.sh` once before your first two-file command. It gives Postgres the password and creates the role and database; Keycloak then starts against them.
+
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
 Set the public issuer and leave `INTERNAL_URL` unset:
@@ -169,6 +171,8 @@ The nine names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOA
 3. **Without the bundled Keycloak** (`none` mode, or your own IdP): delete those lines from `.env`. You need no `.env.keycloak`. Skip to step 6.
 4. **With the bundled Keycloak:** run `scripts/keycloak-env.sh --move`. It copies `.env` to `.env.bak-keycloak-split` with the same permissions (gitignored), moves the lines word for word into a new `.env.keycloak` that only you can read, and prints the names it moved, never the values. If it stops before it replaces `.env`, whether by an error or Ctrl-C, it removes what it created, so you can run it again. In a Git checkout it first checks that Git ignores `.env.keycloak` and `.env.bak*`; if it doesn't, add both lines to `.gitignore` or to the repository's `.git/info/exclude`, which covers every worktree. In `dev` or `test`, if you never changed the `dev-only-…` values, you can delete the lines instead, and the next `make up-d` copies the example for you; then skip to step 6.
 5. Read what `--move` printed after "not in .env, so not moved". In `dev` or `test`, copy those lines from `.env.keycloak.example` into `.env.keycloak`. In `staging` or `production`, Keycloak needs only `OPENCG__KEYCLOAK__DB_PASSWORD` and `OPENCG__KEYCLOAK__ADMIN_PASSWORD`, set to real values: leave the smoke, dev-user and demo lines out, because Keycloak refuses their `dev-only-…` values.
+
+   `--move` also stops, changing nothing, when moving the lines would change a value Compose resolves: for example a moved line that uses a variable assigned later in `.env`, or a line left in `.env` that uses a moved one. Move those lines by hand then. If an editor saves `.env` while `--move` runs, `--move` leaves your saved file as it is; run it again.
 
    If `.env` is a symlink, as in a worktree that shares another checkout's `.env`, `--move` stops and prints the command to run against the checkout that holds the file. Afterwards, link `.env.keycloak` into each worktree the way you link `.env`. To move the lines by hand instead, create `.env.keycloak` with `touch .env.keycloak && chmod 600 .env.keycloak`, cut the lines into it in your editor, and run `scripts/keycloak-env.sh`, which prints nothing when `.env` holds none of the nine names.
 6. Run `make up-d` again. Compose recreates the openCG services without the Keycloak variables. With the bundled Keycloak, it recreates Postgres once if Postgres lacked the database password; the data volume is kept, and Keycloak keeps its realm and users. Success is `make ps` showing every service healthy, and `make smoke` passing.
@@ -541,6 +545,9 @@ The admin UI's `/queries` page consumes these.
 - **`keycloak-env: .env.keycloak not found, and the bundled Keycloak needs it`**: outside `dev` and `test` the stack never copies the example. Copy `.env.keycloak.example` to `.env.keycloak` and set real values.
 - **`keycloak-env: OPENCG__KEYCLOAK__DB_PASSWORD is empty`**: set it in `.env.keycloak`. A shell variable with that name wins over the file even when it is empty, so also check `env | grep -c OPENCG__KEYCLOAK__DB_PASSWORD` prints `0`, and `unset` it if not.
 - **`keycloak-env: Docker Compose … is too old`**: upgrade to Docker Compose v2.17 or later.
+- **`keycloak-env: line … of .env.keycloak … so Compose can't read the file`** (or `.env`): fix the named line, often a quote that is never closed. The check runs before Compose, whose own error message could show the value.
+- **`keycloak-env: OPENCG__KEYCLOAK__DB_PASSWORD … still has a public dev-only- value`**: outside `dev` and `test`, set a real password in `.env.keycloak`, or unset a shell variable with that name. Postgres is left untouched until you do.
+- **`keycloak-env: Postgres did not accept TCP connections within …`**: Postgres is still starting, often the first start of a new volume. Check `make logs`, then run the command again, or set `KEYCLOAK_ENV_PG_WAIT` to a longer wait in seconds.
 - **Keycloak stops with `… must be set (see .env.keycloak.example)`**: compose ran without `--env-file .env.keycloak`. Use `make`, or the two-file command in [Using the bundled Keycloak](#using-the-bundled-keycloak).
 
 ### Hydration stress check

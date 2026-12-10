@@ -67,6 +67,11 @@ When a command is about to start the bundled Keycloak and `.env.keycloak` is mis
 - **THEN** it exits non-zero with the dev-only demo message
 - **AND** no `.env.keycloak` is created and no container is started or changed
 
+#### Scenario: Empty shell environment counts as production for the demo
+
+- **WHEN** `.env` has `OPENCG__ENVIRONMENT=dev`, the shell exports `OPENCG__ENVIRONMENT` as an empty string, and an operator runs `./demo/scripts/smoke.sh`
+- **THEN** it exits non-zero with the dev-only demo message, because Compose would run the stack as `production`
+
 #### Scenario: Missing file outside dev and test stops the stack
 
 - **WHEN** an operator runs `make up-d` with `OPENCG__ENVIRONMENT=production`, the bundled issuer and no `.env.keycloak`
@@ -75,7 +80,7 @@ When a command is about to start the bundled Keycloak and `.env.keycloak` is mis
 
 ### Requirement: Keycloak database prepared before Keycloak starts
 
-Before the tooling starts the bundled Keycloak, it SHALL give the Postgres container the Keycloak database password (shell first, then `.env.keycloak`) and make sure Keycloak's database and role exist with it, even when the Postgres volume or container was created without it. An empty password MUST stop the command. The password MUST NOT appear on any command line or in any output.
+Before the tooling starts the bundled Keycloak, it SHALL give the Postgres container the Keycloak database password (shell first, then `.env.keycloak` read after `.env`) and make sure Keycloak's database and role exist with it, even when the Postgres volume or container was created without it. An empty password, or one starting `dev-only-` outside `dev` and `test`, MUST stop the command before Postgres is touched. The password MUST NOT appear on any command line or in any output.
 
 #### Scenario: Fresh clone from open mode to OIDC smoke
 
@@ -88,6 +93,16 @@ Before the tooling starts the bundled Keycloak, it SHALL give the Postgres conta
 - **WHEN** `.env.keycloak` has `OPENCG__KEYCLOAK__DB_PASSWORD=` and the shell does not set it, and an operator runs `make up-d` with the bundled issuer
 - **THEN** it exits non-zero naming `OPENCG__KEYCLOAK__DB_PASSWORD` and `.env.keycloak.example` before starting Keycloak
 
+#### Scenario: Public database password refused outside dev and test
+
+- **WHEN** `OPENCG__ENVIRONMENT=production`, `.env.keycloak` (or the shell) still has `OPENCG__KEYCLOAK__DB_PASSWORD=dev-only-keycloak-db`, and an operator runs `make up-d` with the bundled issuer
+- **THEN** it exits non-zero naming `OPENCG__KEYCLOAK__DB_PASSWORD`, without its value, before any Postgres container is started, changed or sent the database script
+
+#### Scenario: Database password that refers to the shared env file
+
+- **WHEN** `.env` has `DB_BASE=<value>` and `.env.keycloak` has `OPENCG__KEYCLOAK__DB_PASSWORD=${DB_BASE:-}`
+- **THEN** the password resolves to `<value>`, as Compose resolves it, and the command proceeds
+
 #### Scenario: Preflight output never reaches stdout
 
 - **WHEN** `demo/scripts/smoke.sh` or `tests/smoke/fixture.sh up` runs the preflight and it copies the example or sets up the database
@@ -98,10 +113,18 @@ Before the tooling starts the bundled Keycloak, it SHALL give the Postgres conta
 - **WHEN** an operator runs `make db-apply SQL=015_keycloak_db.sh` on a Postgres container created before `.env.keycloak` existed
 - **THEN** it runs the same checks as any command that starts Keycloak, gives Postgres the password, and creates the role and database instead of skipping them
 
+### Requirement: Keycloak database script runs on the final Postgres server
+
+The tooling SHALL run the Keycloak database script only once Postgres accepts TCP connections, so the script never runs against the temporary server that initialises a new volume and listens only on the Unix socket. It MUST stop, naming `KEYCLOAK_ENV_PG_WAIT`, if Postgres doesn't accept TCP connections within that many seconds (default 60).
+
+#### Scenario: New Postgres volume
+
+- **WHEN** the tooling starts Postgres on a new volume and its healthcheck passes on the temporary server's socket
+- **THEN** the database script runs only after Postgres accepts a TCP connection
+
 ### Requirement: Keycloak secrets left in the shared env file are refused by the tooling
 
-Every repository command that starts the stack (the `make` targets, the smoke runner and the demo smoke) SHALL exit non-zero, in every environment and auth mode, when `.env` has an active assignment (`NAME=` or `export NAME=`, empty values included) of a variable named in `.env.keycloak.example`. Commented lines MUST be ignored. The message MUST name each variable, MUST NOT print its value, and MUST point to the migration section of `docs/OPERATIONS.md`.
-
+Every repository command that starts the stack (the `make` targets, the smoke runner and the demo smoke) SHALL exit non-zero, in every environment and auth mode, when `.env` has an active assignment of a variable named in `.env.keycloak.example`, in any form Compose reads, empty values included. Commented lines MUST be ignored. The message MUST name each variable, MUST NOT print its value, and MUST point to the migration section of `docs/OPERATIONS.md`.
 #### Scenario: Leftover line refused
 
 - **WHEN** `.env` contains an `OPENCG__KEYCLOAK__ADMIN_PASSWORD=` line and an operator runs `make up-d`
@@ -118,9 +141,24 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 - **WHEN** `.env` contains `# OPENCG__KEYCLOAK__ADMIN_PASSWORD=old` and no active assignment of a moved variable
 - **THEN** the command proceeds
 
+#### Scenario: Every form Compose reads
+
+- **WHEN** `.env` contains `OPENCG__KEYCLOAK__DB_PASSWORD: <value>`, or a bare `OPENCG__KEYCLOAK__DB_PASSWORD` line (which passes the shell's value through), and an operator runs `make up-d`
+- **THEN** it exits non-zero naming `OPENCG__KEYCLOAK__DB_PASSWORD`
+
+### Requirement: Env files Compose can't read are stopped before Compose
+
+Before running Compose, every repository command that starts the stack SHALL exit non-zero when Compose could not read `.env`, or `.env.keycloak` if it exists, naming the file, the line and the variable but never the value, because Compose's own error can print it.
+
+#### Scenario: Unreadable Keycloak env file stopped before Compose
+
+- **WHEN** `.env.keycloak` has `OPENCG__KEYCLOAK__DB_PASSWORD='<secret>` with no closing quote and an operator runs `make up-d`
+- **THEN** it exits non-zero naming `.env.keycloak`, the line and `OPENCG__KEYCLOAK__DB_PASSWORD`, before any Compose command runs
+- **AND** `<secret>` appears in no output
+
 ### Requirement: One command moves the Keycloak secrets out of the shared env file
 
-`scripts/keycloak-env.sh --move` SHALL move the active assignments in `.env` of the variables named in `.env.keycloak.example` into a new `.env.keycloak` (mode 600), word for word, after backing up `.env`. It MUST print names only, never values, and MUST NOT touch any container. A refusal MUST exit non-zero and change no file.
+`scripts/keycloak-env.sh --move` SHALL move the active assignments in `.env` of the variables named in `.env.keycloak.example`, found by the same rule as the leftover check, into a new `.env.keycloak` (mode 600), word for word, after backing up `.env`. Every variable MUST resolve to the same value afterwards as Compose reads the two files. It MUST print names only, never values, and MUST NOT touch any container. A refusal MUST exit non-zero and change no file.
 
 #### Scenario: Operator moves the lines
 
@@ -142,6 +180,27 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 - **THEN** it finishes the move, because `.env.keycloak` holds exactly the lines it would move
 - **AND** it removes the temporary copies of `.env` that the killed run left behind
 
+#### Scenario: Re-run after a move killed after replacing the env file
+
+- **WHEN** an earlier `--move` was killed with SIGKILL just after replacing `.env`, leaving its temporary copies of `.env` and its lock, and the operator runs it again
+- **THEN** it says there is nothing to move, removes those temporary files and the stale lock, and exits 0
+
+#### Scenario: Colon and bare-name lines
+
+- **WHEN** `.env` holds `OPENCG__KEYCLOAK__DB_PASSWORD: <value>` and a bare `export OPENCG__SMOKE__CLIENT_SECRET` line
+- **THEN** `--move` moves both lines to `.env.keycloak`
+
+#### Scenario: A move that would change a value
+
+- **WHEN** `.env` holds `OPENCG__KEYCLOAK__DB_PASSWORD=${LATER:-original}` followed by `LATER=new`, or a kept line such as `URL=x${OPENCG__KEYCLOAK__DB_PASSWORD}`, so that Compose would resolve a variable differently once the moved lines are read after `.env`
+- **THEN** `--move` exits non-zero naming the variables whose value would change, without their values, and every file is as it was
+
+#### Scenario: The env file is saved while the move runs
+
+- **WHEN** another program saves `.env` after `--move` read it and before `--move` replaces it
+- **THEN** `--move` exits non-zero and leaves the saved `.env` as it is
+- **AND** it removes the `.env.keycloak` and backup it created if the saved `.env` still holds the lines it moved, and otherwise keeps them and says so
+
 #### Scenario: Interrupted or failing move
 
 - **WHEN** `--move` receives INT (Ctrl-C), TERM or HUP, or a step fails, before it replaces `.env`
@@ -150,7 +209,7 @@ Every repository command that starts the stack (the `make` targets, the smoke ru
 
 #### Scenario: Move refused
 
-- **WHEN** `.env` is missing, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or either of those two paths is a symlink or not a regular file, or `.env` has a quoted value that continues on the next line, or the checkout's directory is not writable, or Git in the checkout does not ignore (or tracks) `.env.keycloak`, the backup or a `.env.bak-keycloak-split.tmp-*` file, or Git can't answer, or an extra argument is given, or another `--move` is running in the checkout
+- **WHEN** `.env` is missing, or Compose could not read it, or `.env.keycloak` exists with other content, or `.env.bak-keycloak-split` exists and differs from `.env`, or either of those two paths is a symlink or not a regular file, or `.env` has a quoted value that continues on the next line (including a single-quoted value with an escaped `\'`), or the checkout's directory is not writable, or Git in the checkout does not ignore (or tracks) `.env.keycloak`, the backup or a `.env.bak-keycloak-split.tmp-*` file, or Git can't answer, or an extra argument is given, or another `--move` is running in the checkout (its process exists, even under another user), or the lock path holds something other than a lock `--move` made, or another run is taking over a stale lock
 - **THEN** `--move` exits non-zero with a message saying what to do, and every file's bytes and mode are as they were
 
 #### Scenario: Symlinked env file
