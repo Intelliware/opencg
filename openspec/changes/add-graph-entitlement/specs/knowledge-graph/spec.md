@@ -85,7 +85,7 @@ Every `/graph` route that returns a concept or edge SHALL decide what to return 
 
 ### Requirement: Graph routes fail closed with a generic body
 
-When the entitlement decision is unavailable or leaves a candidate undecided, a graph route SHALL respond `503` with `{"code": "policy_unavailable", "message": "access policy unavailable"}` and no graph data. The body MUST NOT include the policy client's exception text or any entity ID.
+When the entitlement decision is unavailable or leaves a candidate undecided, a graph route SHALL respond `503` with `detail` set to `{"code": "policy_unavailable", "message": "access policy unavailable"}` and no graph data, whether the action check or the entitlement decision failed. The body MUST NOT include the policy client's exception text or any entity ID.
 
 #### Scenario: OPA down blocks graph reads
 

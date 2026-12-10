@@ -10,6 +10,7 @@ import pytest
 from authfakes import FakeOpa, authenticator, guarded_app, install
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from graphfakes import FakeGraphStore
 from opencg_pipeline import app as app_module
 from opencg_pipeline import security
 from opencg_pipeline.graph import routes as graph_routes
@@ -291,26 +292,21 @@ def test_reader_forbidden_from_retrieve_is_audited():
 # --- graph writes and access audit --------------------------------------------------------
 
 
-class _Graph:
+class _Graph(FakeGraphStore):
+    """Two public concepts joined by edge e1; records each transition's arguments."""
+
     def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
+        super().__init__()
+        self.add_entity("doc")
+        for concept_id in ("c1", "c2"):
+            self.add_concept(concept_id, concept_id.upper())
+            self.add_source(concept_id, "doc")
+        self.add_edge("e1", "c1", "c2", evidence=[("doc", 0.9)])
+        self.transitions: list[dict[str, Any]] = []
 
     async def transition_edge(self, **kwargs):
-        self.calls.append(kwargs)
-        return {
-            "edge_id": kwargs["edge_id"],
-            "tenant": "default",
-            "from_concept_id": "c1",
-            "to_concept_id": "c2",
-            "type": "depends_on",
-            "state": kwargs["state"],
-            "confidence": 0.9,
-            "evidence_uri": "x",
-            "extractor_version": "t",
-            "created_at": "2026-11-12T00:00:00Z",
-            "updated_at": "2026-11-12T00:00:00Z",
-            "reason": kwargs.get("reason"),
-        }
+        self.transitions.append(kwargs)
+        return await super().transition_edge(**kwargs)
 
 
 def _graph_client(opa: FakeOpa) -> tuple[TestClient, _Graph]:
@@ -327,7 +323,7 @@ def test_reader_cannot_promote_edge():
     resp = client.post("/graph/edges/e1/promote", json={})
     assert resp.status_code == 403
     assert resp.json()["detail"] == {"code": "forbidden", "reason": "forbidden"}
-    assert graph.calls == []  # no change, so no graph_audit_log row
+    assert graph.transitions == []  # no change, so no graph_audit_log row
     assert client.app.state.audit_pool.actions() == [("local-dev", "graph.write", "deny")]
 
 
@@ -335,23 +331,15 @@ def test_allowed_write_records_the_real_actor():
     client, graph = _graph_client(FakeOpa())
     resp = client.post("/graph/edges/e1/promote", json={})
     assert resp.status_code == 200, resp.text
-    assert graph.calls[0]["actor"] == "local-dev"
+    assert graph.transitions[0]["actor"] == "local-dev"
     # The fake graph store does not claim the pending row, so the guard writes it.
     assert client.app.state.audit_pool.actions() == [("local-dev", "graph.write", "allow")]
 
 
 def test_reads_are_not_access_audited():
     client, _ = _graph_client(FakeOpa())
-    client.app.state.graph.list_edges = _async_return({"items": [], "total": 0})
-    client.get("/graph/edges")
+    assert client.get("/graph/edges").status_code == 200
     assert client.app.state.audit_pool.rows == []
-
-
-def _async_return(value):
-    async def fn(**_kwargs):
-        return value
-
-    return fn
 
 
 @pytest.mark.asyncio

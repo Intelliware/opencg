@@ -18,6 +18,7 @@ from opencg_pipeline import admin_routes
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_pipeline.storage.vector import VectorHit
 from opencg_shared import openCGConfig
+from opencg_shared.authz import PolicyUnavailable
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -280,8 +281,32 @@ def test_entities_fail_closed_when_policy_unavailable():
     client = _mount(
         catalog=FakeCatalog(get_result=_legal_row()), opa=FakeOpa(entitle_unavailable=True)
     )
-    assert client.get("/entities/secret").status_code == 503
-    assert client.get("/entities").status_code == 503
+    for path in ("/entities/secret", "/entities"):
+        resp = client.get(path)
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == {
+            "code": "policy_unavailable",
+            "message": "access policy unavailable",
+        }
+
+
+class _UndecidedOpa(FakeOpa):
+    """The real client's failure when OPA leaves a candidate without a decision."""
+
+    async def entitle(self, *, identity, auth_method, request, candidates):
+        cands = list(candidates)
+        self.entitle_calls.append({"candidates": cands})
+        raise PolicyUnavailable(f"OPA gave no decision for candidate {cands[0]['entity_id']}")
+
+
+def test_undecided_candidate_id_is_not_in_the_503_body():
+    client = _mount(
+        catalog=FakeCatalog(get_result=_legal_row("5f0c2c1e-undecided")), opa=_UndecidedOpa()
+    )
+    resp = client.get("/entities/5f0c2c1e-undecided")
+    assert resp.status_code == 503
+    assert "5f0c2c1e-undecided" not in resp.text
+    assert resp.json()["detail"]["message"] == "access policy unavailable"
 
 
 def test_get_entity_404():

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from opencg_pipeline.storage.graph import GraphStore, _reachable_ids
+from opencg_pipeline.storage.graph import GraphStore, combine_sources, reachable_ids
 
 
 class _Tx:
@@ -21,8 +21,16 @@ class _Tx:
 
 
 class _Conn:
-    def __init__(self, rows: list[dict[str, Any] | None]) -> None:
+    def __init__(
+        self,
+        rows: list[dict[str, Any] | None],
+        *,
+        fetch_rows: list[list[dict[str, Any]]] | None = None,
+        fetchval_rows: list[Any] | None = None,
+    ) -> None:
         self.rows = list(rows)
+        self.fetch_rows = list(fetch_rows or [])
+        self.fetchval_rows = list(fetchval_rows or [])
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.tx_started = False
         self.tx_finished = False
@@ -34,6 +42,14 @@ class _Conn:
 
     async def execute(self, sql: str, *args: Any):
         self.calls.append((sql, args))
+
+    async def fetch(self, sql: str, *args: Any):
+        self.calls.append((sql, args))
+        return self.fetch_rows.pop(0) if self.fetch_rows else []
+
+    async def fetchval(self, sql: str, *args: Any):
+        self.calls.append((sql, args))
+        return self.fetchval_rows.pop(0) if self.fetchval_rows else None
 
     def transaction(self) -> _Tx:
         return _Tx(self)
@@ -151,14 +167,14 @@ async def test_age_failure_rolls_back_transition(monkeypatch):
     assert conn.rolled_back
 
 
-def test_reachable_ids_supports_mixed_edge_states_after_sql_filtering():
+def testreachable_ids_supports_mixed_edge_states_after_sql_filtering():
     edges = [
         {"from_concept_id": "c1", "to_concept_id": "c2"},
         {"from_concept_id": "c2", "to_concept_id": "c3"},
         {"from_concept_id": "unreachable", "to_concept_id": "c4"},
     ]
 
-    assert _reachable_ids(
+    assert reachable_ids(
         concept_id="c1",
         edges=edges,
         depth=2,
@@ -166,22 +182,267 @@ def test_reachable_ids_supports_mixed_edge_states_after_sql_filtering():
     ) == ["c1", "c2", "c3"]
 
 
-def test_reachable_ids_respects_depth_and_limit():
+def testreachable_ids_respects_depth_and_limit():
     edges = [
         {"from_concept_id": "c1", "to_concept_id": "c2"},
         {"from_concept_id": "c1", "to_concept_id": "c3"},
         {"from_concept_id": "c2", "to_concept_id": "c4"},
     ]
 
-    assert _reachable_ids(
+    assert reachable_ids(
         concept_id="c1",
         edges=edges,
         depth=1,
         limit=2,
     ) == ["c1", "c2"]
-    assert _reachable_ids(
+    assert reachable_ids(
         concept_id="c1",
         edges=edges,
         depth=4,
         limit=1,
     ) == ["c1"]
+
+
+C1 = "11111111-1111-1111-1111-111111111111"
+C2 = "22222222-2222-2222-2222-222222222222"
+E1 = "33333333-3333-3333-3333-333333333333"
+
+
+def _source_row(concept_id: str, entity_id: str | None, **fields: Any) -> dict[str, Any]:
+    return {
+        "concept_id": concept_id,
+        "concept_name": "Payments API",
+        "dedupe_key": "payments api",
+        "concept_source_entity_id": "pub",
+        "owner_name": None,
+        "owner_description": None,
+        "owner_aliases": [],
+        "entity_id": entity_id,
+        **fields,
+    }
+
+
+@pytest.mark.asyncio
+async def test_load_entitlement_inputs_uses_two_queries():
+    conn = _Conn(
+        [],
+        fetch_rows=[
+            [_source_row(C1, "pub", name="Payments API"), _source_row(C2, None)],
+            [{"edge_id": E1, "entity_id": "pub", "confidence": 0.6}],
+        ],
+    )
+    heads, sources, evidence = await _store(conn).load_entitlement_inputs(
+        tenant="default", concept_ids=[C1, C2, "not-a-uuid"], edge_ids=[E1]
+    )
+
+    assert len(conn.calls) == 2
+    concept_sql, concept_args = conn.calls[0]
+    assert "LEFT JOIN opencg.concept_source" in concept_sql
+    assert "JOIN opencg.entity" in concept_sql
+    assert concept_args == ("default", [C1, C2])
+    evidence_sql, evidence_args = conn.calls[1]
+    assert "FROM opencg.relationship_evidence" in evidence_sql
+    assert "ev.entity_content_hash" in evidence_sql
+    assert evidence_args == ([E1],)
+    # A concept with no sources still has a head (it exists, and is hidden).
+    assert set(heads) == {C1, C2}
+    assert heads[C1]["dedupe_key"] == "payments api"
+    assert [s["entity_id"] for s in sources] == ["pub"]
+    assert evidence == [{"edge_id": E1, "entity_id": "pub", "confidence": 0.6}]
+
+
+@pytest.mark.asyncio
+async def test_load_entitlement_inputs_skips_the_database_for_nothing():
+    conn = _Conn([])
+    assert await _store(conn).load_entitlement_inputs(
+        tenant="default", concept_ids=[], edge_ids=[]
+    ) == ({}, [], [])
+    assert conn.calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_concepts_reads_a_window_and_searches_every_surface_name():
+    conn = _Conn([], fetch_rows=[[{"concept_id": C1}]])
+    rows = await _store(conn).list_concepts(
+        tenant="default",
+        states=["confirmed"],
+        search="falcon",
+        include_tombstoned=False,
+        scan_limit=1000,
+    )
+    sql, args = conn.calls[0]
+    assert rows == [{"concept_id": C1}]
+    assert len(conn.calls) == 1  # no separate count(*): totals come from visible rows
+    assert "OFFSET" not in sql
+    assert "owner_name ILIKE $3" in sql and "cs.name ILIKE $3" in sql
+    assert args == ("default", ["confirmed"], "%falcon%", 1000)
+
+
+@pytest.mark.asyncio
+async def test_list_edges_reads_a_window():
+    conn = _Conn([], fetch_rows=[[]])
+    await _store(conn).list_edges(
+        tenant="default", state="candidate", relationship_type=None, scan_limit=500
+    )
+    sql, args = conn.calls[0]
+    assert "OFFSET" not in sql and "array_agg" not in sql
+    assert args == ("default", "candidate", 500)
+
+
+@pytest.mark.asyncio
+async def test_traverse_validates_types_before_the_start():
+    conn = _Conn([], fetch_rows=[[{"name": "depends_on"}]], fetchval_rows=[False])
+    with pytest.raises(ValueError, match="unknown relationship type"):
+        await _store(conn).traverse(
+            tenant="default",
+            concept_id=C1,
+            types=["depends_on", "bogus"],
+            depth=2,
+            limit=50,
+            include_candidates=False,
+        )
+    assert len(conn.calls) == 1 and "relationship_vocab" in conn.calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_traverse_returns_candidates_without_reachability():
+    edge = {"edge_id": E1, "from_concept_id": C1, "to_concept_id": C2}
+    conn = _Conn(
+        [],
+        fetch_rows=[
+            [{"concept_id": f'"{C2}"'}],
+            [{"concept_id": C1}, {"concept_id": C2}],
+            [edge],
+        ],
+        fetchval_rows=[True],
+    )
+    result = await _store(conn).traverse(
+        tenant="default", concept_id=C1, types=None, depth=2, limit=50, include_candidates=False
+    )
+    assert [n["concept_id"] for n in result["nodes"]] == [C1, C2]
+    assert result["edges"] == [edge]
+
+
+def _concept_row(**overrides: Any) -> dict[str, Any]:
+    row = {
+        "concept_id": C1,
+        "tenant": "default",
+        "name": "Payments API",
+        "dedupe_key": "payments api",
+        "description": "merged",
+        "aliases": ["a"],
+        "state": "candidate",
+        "owner_name": None,
+        "owner_description": None,
+        "owner_aliases": [],
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_patch_concept_writes_owner_fields():
+    conn = _Conn([_concept_row(), _concept_row(owner_description="Payments platform API")])
+    await _store(conn).patch_concept(
+        tenant="default",
+        concept_id=C1,
+        actor="alice",
+        reason=None,
+        changes={"description": "Payments platform API"},
+    )
+    sql, args = next(c for c in conn.calls if "UPDATE opencg.concept" in c[0])
+    assert "owner_name = $7, owner_description = $8, owner_aliases = $9" in sql
+    # Only the patched field becomes owner-set.
+    assert args[6:] == (None, "Payments platform API", [])
+
+
+@pytest.mark.asyncio
+async def test_merge_moves_and_combines_sources():
+    now = datetime(2026, 12, 1)
+    later = datetime(2026, 12, 2)
+    moving = [
+        {
+            "tenant": "default",
+            "entity_id": "pub",
+            "name": "Payments API",
+            "description": "older",
+            "aliases": ["x"],
+            "symbol_id": None,
+            "symbol_kind": None,
+            "extractor_version": "v1",
+            "entity_content_hash": "h",
+            "entity_classification": "public",
+            "first_seen_at": now,
+            "last_seen_at": now,
+            "current": True,
+        },
+        {
+            "tenant": "default",
+            "entity_id": "pub",
+            "name": "Payments",
+            "description": "newer",
+            "aliases": ["y"],
+            "symbol_id": None,
+            "symbol_kind": None,
+            "extractor_version": "v1",
+            "entity_content_hash": "h",
+            "entity_classification": "public",
+            "first_seen_at": later,
+            "last_seen_at": later,
+            "current": True,
+        },
+    ]
+    into = _concept_row()
+    source = _concept_row(concept_id=C2, name="Payments")
+    conn = _Conn(
+        [into, into, source],
+        fetch_rows=[[source], [], moving],
+    )
+    await _store(conn).merge_concepts(
+        tenant="default", into_id=C1, from_ids=[C2], actor="alice", reason=None
+    )
+
+    statements = [sql for sql, _ in conn.calls]
+    select = next(i for i, sql in enumerate(statements) if "FROM opencg.concept_source cs" in sql)
+    delete = next(
+        i for i, sql in enumerate(statements) if "DELETE FROM opencg.concept_source" in sql
+    )
+    inserts = [args for sql, args in conn.calls if "INSERT INTO opencg.concept_source" in sql]
+    assert select < delete
+    assert conn.calls[delete][1] == ([C1, C2],)
+    assert len(inserts) == 1  # one row per entity on the target
+    row = inserts[0]
+    assert row[1] == C1 and row[2] == "pub"
+    assert row[4] == "newer" and sorted(row[5]) == ["x", "y"]
+
+
+def test_combine_sources_drops_rows_bound_to_another_revision():
+    rows = [
+        {
+            "entity_id": "e",
+            "name": "Old",
+            "description": "stale confidential text",
+            "aliases": ["stale"],
+            "entity_content_hash": "h1",
+            "entity_classification": "confidential:legal",
+            "last_seen_at": datetime(2026, 12, 3),
+            "first_seen_at": datetime(2026, 12, 3),
+            "current": False,
+        },
+        {
+            "entity_id": "e",
+            "name": "New",
+            "description": None,
+            "aliases": ["fresh"],
+            "entity_content_hash": "h2",
+            "entity_classification": "public",
+            "last_seen_at": datetime(2026, 12, 1),
+            "first_seen_at": datetime(2026, 12, 1),
+            "current": True,
+        },
+    ]
+    [combined] = combine_sources(rows)
+    assert combined["name"] == "New"
+    assert combined["description"] is None
+    assert combined["aliases"] == ["fresh"]
+    assert combined["entity_content_hash"] == "h2"

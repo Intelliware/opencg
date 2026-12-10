@@ -206,6 +206,12 @@ class TelemetryCfg(BaseModel):
     service_namespace: str = "opencg"
 
 
+class GraphCfg(BaseModel):
+    # Graph lists filter by entitlement in a bounded window of matching rows
+    # (add-graph-entitlement, design D7); `total` counts visible rows in it.
+    list_scan_limit: int = Field(default=1000, ge=1)
+
+
 class IngestionGitCfg(BaseModel):
     repos: list[str] = Field(default_factory=list)
     # Guards for URLs submitted over the HTTP API (admin UI "Run now").
@@ -240,6 +246,7 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+    graph: GraphCfg = Field(default_factory=GraphCfg)
 
     def embeddings_endpoint(self) -> ProviderEndpoint:
         """The endpoint embedding clients use.

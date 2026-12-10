@@ -30,11 +30,11 @@ from opencg_shared import (
     record_stage_tokens,
     summarise_by_provider,
 )
-from opencg_shared.authz import PolicyUnavailable
 from opencg_shared.metrics import observe_stage
 from pydantic import BaseModel, Field
 
 from opencg_pipeline import security
+from opencg_pipeline.policy import entitle_entities
 from opencg_pipeline.stages.hybrid_retrieval import drop_tombstoned, overfetch_limit
 
 router = APIRouter()
@@ -125,39 +125,15 @@ async def tombstone_entity(request: Request, entity_id: str) -> EntityListItem:
 async def _allowed_ids(
     request: Request, candidates: list[dict], tool: str, correlation_id: str | None = None
 ) -> set[str]:
-    """Entity ids the caller may see (one OPA call); 503 when policy is unavailable.
+    """Entity ids the caller may see (one OPA call); generic 503 when policy is unavailable.
 
     Every route that returns catalog content goes through this, not only
     `/retrieve`: `/search/vector`, `GET /entities` and `GET /entities/{id}`.
     """
-    if not candidates:
-        return set()
-    auth = security.auth_of(request)
-    try:
-        result = await request.app.state.opa.entitle(
-            identity=auth.identity,
-            auth_method=auth.auth_method,
-            request={
-                "tool": tool,
-                "correlation_id": correlation_id
-                or request.headers.get("x-correlation-id")
-                or f"req-{uuid.uuid4()}",
-            },
-            candidates=[
-                {
-                    "entity_id": str(c["entity_id"]),
-                    "classification": str(c.get("classification") or "internal"),
-                    "source": str(c.get("source") or ""),
-                    "source_uri": str(c.get("source_uri") or ""),
-                }
-                for c in candidates
-            ],
-        )
-    except PolicyUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
-        ) from None
-    return {eid for eid, d in result.decisions.items() if d.allow}
+    entitlement = await entitle_entities(
+        request, candidates, tool=tool, correlation_id=correlation_id
+    )
+    return set(entitlement.allowed)
 
 
 async def _entitled_hits(request: Request, hits: list, correlation_id: str) -> tuple[list, int]:

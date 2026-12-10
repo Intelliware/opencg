@@ -1,21 +1,36 @@
-"""Knowledge graph read and administration HTTP routes."""
+"""Knowledge graph read and administration HTTP routes.
+
+Every route that returns a concept or an edge filters and projects it for the
+caller through `graph/entitlement.py` (add-graph-entitlement): a hidden item
+gets exactly the response a missing one gets, reads and writes alike, and a
+write refused because of a hidden item records an `access_audit_log` deny row
+per hidden id.
+"""
 
 from __future__ import annotations
 
 import time
+import uuid
+from collections.abc import Iterable
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from opencg_shared import (
+    Concept,
     ConceptDetail,
     ConceptListItem,
+    RelationshipEdge,
     TraverseResponse,
     extract_context,
     stage_span,
 )
+from opencg_shared.authz import AdminDecision, access_audit_row
 from opencg_shared.metrics import observe_stage
 from pydantic import BaseModel, Field
 
 from opencg_pipeline import security
+from opencg_pipeline.graph.entitlement import GraphView, entitle_graph
+from opencg_pipeline.storage.graph import reachable_ids
 
 router = APIRouter(prefix="/graph", tags=["graph"])
 
@@ -68,6 +83,31 @@ async def list_vocabulary(request: Request) -> dict:
     return {"items": await request.app.state.graph.list_vocabulary()}
 
 
+def _text_ids(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in row.items()}
+
+
+def _matches(search: str | None, row: dict[str, Any]) -> bool:
+    if not search:
+        return True
+    needle = search.lower()
+    return needle in row["name"].lower() or any(needle in a.lower() for a in row["aliases"])
+
+
+def _scan_limit(request: Request) -> int:
+    return request.app.state.cfg.graph.list_scan_limit
+
+
+def _page(visible: list, limit: int, offset: int) -> dict:
+    return {
+        "items": visible[offset : offset + limit],
+        "total": len(visible),
+        "has_more": len(visible) > offset + limit,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.get("/concepts")
 async def list_concepts(
     request: Request,
@@ -80,20 +120,22 @@ async def list_concepts(
     states = _csv(state)
     if any(item not in _VALID_STATES for item in states):
         raise HTTPException(status_code=400, detail="invalid concept state")
-    rows, total = await request.app.state.graph.list_concepts(
+    rows = await request.app.state.graph.list_concepts(
         tenant=request.app.state.cfg.tenant,
         states=states,
         search=search,
         include_tombstoned=include_tombstoned,
-        limit=limit,
-        offset=offset,
+        scan_limit=_scan_limit(request),
     )
-    return {
-        "items": [ConceptListItem.model_validate(row) for row in rows],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+    view = await entitle_graph(
+        request, tool="graph.concepts", concept_ids=[r["concept_id"] for r in rows]
+    )
+    visible = []
+    for row in rows:
+        projected = view.project_concept(row)
+        if projected is not None and _matches(search, projected):
+            visible.append(ConceptListItem.model_validate(projected))
+    return _page(visible, limit, offset)
 
 
 @router.get("/concepts/{concept_id}", response_model=ConceptDetail)
@@ -104,7 +146,32 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     )
     if row is None:
         raise HTTPException(status_code=404, detail="concept not found")
-    return ConceptDetail.model_validate(row)
+    neighbours = [*row["neighbours_confirmed"], *row["neighbours_candidate"]]
+    view = await entitle_graph(
+        request,
+        tool="graph.concept",
+        concept_ids=[concept_id],
+        edges=[n["edge"] for n in neighbours],
+    )
+    projected = view.project_concept(row)
+    if projected is None:
+        raise HTTPException(status_code=404, detail="concept not found")
+    for key in ("neighbours_confirmed", "neighbours_candidate"):
+        kept = []
+        for neighbour in row[key]:
+            edge = view.project_edge(neighbour["edge"])
+            peer = view.project_concept(neighbour["peer"])
+            if edge is None or peer is None:
+                continue
+            kept.append(
+                {
+                    "edge": edge,
+                    "peer": peer,
+                    "evidence_entity_ids": edge.pop("evidence_entity_ids"),
+                }
+            )
+        projected[key] = kept
+    return ConceptDetail.model_validate(projected)
 
 
 @router.get("/edges")
@@ -117,14 +184,17 @@ async def list_edges(
 ) -> dict:
     if state is not None and state not in _VALID_STATES:
         raise HTTPException(status_code=400, detail="invalid edge state")
-    rows, total = await request.app.state.graph.list_edges(
+    rows = await request.app.state.graph.list_edges(
         tenant=request.app.state.cfg.tenant,
         state=state,
         relationship_type=type,
-        limit=limit,
-        offset=offset,
+        scan_limit=_scan_limit(request),
     )
-    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+    view = await entitle_graph(request, tool="graph.edges", edges=rows)
+    visible = [edge for edge in (view.project_edge(row) for row in rows) if edge is not None]
+    # Order by what the caller sees, not by confidence from withheld evidence.
+    visible.sort(key=lambda e: e["confidence"], reverse=True)
+    return _page(visible, limit, offset)
 
 
 @router.get("/traverse", response_model=TraverseResponse)
@@ -168,7 +238,7 @@ async def traverse(
 
 
 async def _run_traverse(request, concept_id, types, depth, limit, include_candidates):
-    return await request.app.state.graph.traverse(
+    candidates = await request.app.state.graph.traverse(
         tenant=request.app.state.cfg.tenant,
         concept_id=concept_id,
         types=_csv(types) or None,
@@ -176,12 +246,115 @@ async def _run_traverse(request, concept_id, types, depth, limit, include_candid
         limit=limit,
         include_candidates=include_candidates,
     )
+    if candidates is None:
+        return None
+    view = await entitle_graph(
+        request,
+        tool="graph.traverse",
+        concept_ids=[n["concept_id"] for n in candidates["nodes"]],
+        edges=candidates["edges"],
+    )
+    if not view.concept_visible(concept_id):
+        return None
+    nodes = {
+        str(n["concept_id"]): projected
+        for n in candidates["nodes"]
+        if (projected := view.project_concept(n)) is not None
+    }
+    edges = [e for e in (view.project_edge(row) for row in candidates["edges"]) if e is not None]
+    # Reachability over visible concepts and edges only: a hidden concept never
+    # joins two visible ones.
+    reachable = reachable_ids(concept_id=concept_id, edges=edges, depth=depth, limit=limit)
+    reachable_set = set(reachable)
+    return {
+        "nodes": [nodes[node_id] for node_id in reachable],
+        "edges": [
+            edge
+            for edge in edges
+            if edge["from_concept_id"] in reachable_set and edge["to_concept_id"] in reachable_set
+        ],
+    }
+
+
+# --- Writes ------------------------------------------------------------------
+
+
+async def _deny_hidden(request: Request, view: GraphView, hidden: Iterable[str]) -> None:
+    """One `access_audit_log` deny row per hidden id, before the missing-item response."""
+    auth = security.auth_of(request)
+    decision = AdminDecision(
+        allow=False,
+        reason="item_not_entitled",
+        package=view.package,
+        revision=view.revision,
+    )
+    for item_id in dict.fromkeys(hidden):
+        await security.write_access_row(
+            request.app.state.audit_pool,
+            access_audit_row(
+                correlation_id=request.headers.get("x-correlation-id") or f"req-{uuid.uuid4()}",
+                service=security.SERVICE,
+                identity=auth.identity,
+                auth_method=auth.auth_method,
+                action="graph.write",
+                resource=item_id,
+                decision=decision,
+            ),
+        )
+
+
+def _concept_response(view: GraphView, row: dict[str, Any], **kwargs: Any) -> dict:
+    projected = view.project_concept(_text_ids(row), **kwargs)
+    if projected is None:
+        # The write itself can't hide a concept the caller could see.
+        raise HTTPException(status_code=404, detail="concept not found")
+    return Concept.model_validate(projected).model_dump(mode="json")
+
+
+def _edge_response(view: GraphView, row: dict[str, Any]) -> dict:
+    projected = view.project_edge(_text_ids(row))
+    if projected is None:
+        raise HTTPException(status_code=404, detail="edge not found")
+    evidence = projected.pop("evidence_entity_ids")
+    return {
+        **RelationshipEdge.model_validate(projected).model_dump(mode="json"),
+        "evidence_entity_ids": evidence,
+    }
+
+
+async def _visible_concept(
+    request: Request, concept_id: str, *, missing: HTTPException
+) -> GraphView:
+    """The write view for one concept; the missing-item response when hidden or absent."""
+    view = await entitle_graph(request, tool="graph.write", concept_ids=[concept_id])
+    if not view.concept_visible(concept_id):
+        if view.concept_exists(concept_id):
+            await _deny_hidden(request, view, [concept_id])
+        raise missing
+    return view
+
+
+async def _visible_edge(
+    request: Request, edge_id: str, *, new_endpoints: Iterable[str] = ()
+) -> tuple[GraphView, dict[str, Any]]:
+    cfg = request.app.state.cfg
+    edge = await request.app.state.graph.get_edge_row(tenant=cfg.tenant, edge_id=edge_id)
+    if edge is None:
+        raise HTTPException(status_code=404, detail="edge not found")
+    endpoints = list(new_endpoints)
+    view = await entitle_graph(request, tool="graph.write", concept_ids=endpoints, edges=[edge])
+    if not view.edge_visible(edge):
+        await _deny_hidden(request, view, [edge_id])
+        raise HTTPException(status_code=404, detail="edge not found")
+    return view, edge
 
 
 async def _transition_concept(
     request: Request, concept_id: str, state: str, body: ReasonBody | None
 ) -> dict:
     cfg = request.app.state.cfg
+    missing = HTTPException(status_code=404, detail="concept not found")
+    view = await _visible_concept(request, concept_id, missing=missing)
     row = await request.app.state.graph.transition_concept(
         tenant=cfg.tenant,
         concept_id=concept_id,
@@ -190,8 +363,8 @@ async def _transition_concept(
         reason=body.reason if body else None,
     )
     if row is None:
-        raise HTTPException(status_code=404, detail="concept not found")
-    return row
+        raise missing
+    return _concept_response(view, row)
 
 
 @router.post("/concepts/{concept_id}/promote")
@@ -216,29 +389,50 @@ async def tombstone_concept(
 @router.patch("/concepts/{concept_id}")
 async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -> dict:
     cfg = request.app.state.cfg
+    changes = body.model_dump(exclude_none=True, exclude={"reason"})
+    if not changes:
+        raise HTTPException(status_code=400, detail="no editable concept fields supplied")
+    missing = HTTPException(status_code=404, detail="concept not found")
+    view = await _visible_concept(request, concept_id, missing=missing)
     try:
         row = await request.app.state.graph.patch_concept(
             tenant=cfg.tenant,
             concept_id=concept_id,
             actor=security.principal_of(request),
             reason=body.reason,
-            changes=body.model_dump(exclude_none=True, exclude={"reason"}),
+            changes=changes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
-        raise HTTPException(status_code=404, detail="concept not found")
-    return row
+        raise missing
+    return _concept_response(view, row)
 
 
 @router.post("/concepts/merge")
 async def merge_concepts(request: Request, body: ConceptMerge) -> dict:
     cfg = request.app.state.cfg
+    from_ids = list(dict.fromkeys(item for item in body.from_ids if item != body.into_id))
+    if not from_ids:
+        raise HTTPException(
+            status_code=400, detail="from_ids must contain a concept other than into_id"
+        )
+    view = await entitle_graph(request, tool="graph.write", concept_ids=[body.into_id, *from_ids])
+    members = [body.into_id, *from_ids]
+    hidden = [c for c in members if view.concept_exists(c) and not view.concept_visible(c)]
+    if hidden:
+        await _deny_hidden(request, view, hidden)
+    if not view.concept_visible(body.into_id):
+        raise HTTPException(status_code=404, detail="merge target not found")
+    if not all(view.concept_visible(c) for c in from_ids):
+        raise HTTPException(
+            status_code=400, detail="one or more merge source concepts were not found"
+        )
     try:
         row = await request.app.state.graph.merge_concepts(
             tenant=cfg.tenant,
             into_id=body.into_id,
-            from_ids=body.from_ids,
+            from_ids=from_ids,
             actor=security.principal_of(request),
             reason=body.reason,
         )
@@ -246,13 +440,14 @@ async def merge_concepts(request: Request, body: ConceptMerge) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
         raise HTTPException(status_code=404, detail="merge target not found")
-    return row
+    return _concept_response(view, row, source_concepts=from_ids)
 
 
 async def _transition_edge(
     request: Request, edge_id: str, state: str, body: ReasonBody | None
 ) -> dict:
     cfg = request.app.state.cfg
+    view, _ = await _visible_edge(request, edge_id)
     row = await request.app.state.graph.transition_edge(
         tenant=cfg.tenant,
         edge_id=edge_id,
@@ -262,7 +457,7 @@ async def _transition_edge(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="edge not found")
-    return row
+    return _edge_response(view, row)
 
 
 @router.post("/edges/{edge_id}/promote")
@@ -283,19 +478,35 @@ async def tombstone_edge(request: Request, edge_id: str, body: ReasonBody | None
 @router.patch("/edges/{edge_id}")
 async def patch_edge(request: Request, edge_id: str, body: EdgePatch) -> dict:
     cfg = request.app.state.cfg
+    graph = request.app.state.graph
+    changes = body.model_dump(exclude_none=True, exclude={"reason"})
+    if not changes:
+        raise HTTPException(status_code=400, detail="no editable edge fields supplied")
+    if "type" in changes and not await graph.is_active_vocab(changes["type"]):
+        raise HTTPException(status_code=400, detail="vocab_deprecated_or_unknown")
+    endpoints = {k: changes[k] for k in ("from_concept_id", "to_concept_id") if k in changes}
+    view, _ = await _visible_edge(request, edge_id, new_endpoints=endpoints.values())
+    hidden = [
+        c for c in endpoints.values() if view.concept_exists(c) and not view.concept_visible(c)
+    ]
+    if hidden:
+        await _deny_hidden(request, view, hidden)
+    for key, concept_id in endpoints.items():
+        if not view.concept_visible(concept_id):
+            raise HTTPException(status_code=400, detail=f"{key} not found")
     try:
-        row = await request.app.state.graph.patch_edge(
+        row = await graph.patch_edge(
             tenant=cfg.tenant,
             edge_id=edge_id,
             actor=security.principal_of(request),
             reason=body.reason,
-            changes=body.model_dump(exclude_none=True, exclude={"reason"}),
+            changes=changes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
         raise HTTPException(status_code=404, detail="edge not found")
-    return row
+    return _edge_response(view, row)
 
 
 @router.post("/vocab", status_code=201)

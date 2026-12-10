@@ -219,3 +219,17 @@ It is not a benchmark row; it changes no retrieval result. It is kept when all o
 1. Merge with `085_concept_source.sql` in `infra/postgres/init/`; new volumes get it automatically.
 2. Existing stacks: `make db-apply SQL=085_concept_source.sql`, then `python -m opencg_ingestion.cli re-extract` and re-ingest code repositories to restore descriptions and symbols.
 3. Rollback: revert the pipeline and ingestion images. The new table and columns are unused by the old code and can stay; contributions written meanwhile remain in the merged columns as today.
+
+## Implementation record
+
+Deviations and details settled while implementing; the decisions above still hold.
+
+- **I1. One generic `503` body, also at the guard (D2).** The action guard in `security.py` used to put the OPA client's exception text in its `503`. It now raises the same `{"code": "policy_unavailable", "message": "access policy unavailable"}` as the entitlement call, so "OPA down" gives one body whichever check fails first. FastAPI wraps it as `{"detail": {...}}`, as every other pipeline error; the knowledge-graph spec says so. The shared call lives in `opencg_pipeline/policy.py` (`entitle_entities`), used by `/entities` and the graph helper.
+- **I2. `entitle_graph` always asks OPA (D2).** Even with no candidate entities, the graph helper makes its single call, so a request never succeeds while OPA is down and the "one call per request" rule has no exception. `/entities` keeps skipping the call for an empty page.
+- **I3. Search matches every name a caller might see (D7).** `?search=` matches the stored name, `owner_name` or any `concept_source.name` in SQL, then the route re-checks the term against the projected name and aliases. A term that only matches text the caller can't see therefore gives the same response as no match, and a concept whose projected name differs from the stored one is still found by that name.
+- **I4. Edge lists sort by projected confidence (D5).** `GET /graph/edges` re-sorts the visible page by the confidence computed from the caller's evidence, so the order doesn't reveal hidden evidence.
+- **I5. Re-pointing an edge at a missing concept is a `400` (D8).** `PATCH /graph/edges/{id}` with an unknown `from_concept_id` or `to_concept_id` used to fail on the foreign key with a `500`. It now returns `400 "<field> not found"`, which a hidden new endpoint also gets, with its deny row. Vocabulary is checked before any lookup, and an empty patch body is a `400` before the target is loaded, for concepts and edges.
+- **I6. Write responses are the projected wire models (D8).** Concept writes return `Concept`; edge writes return the edge with the caller's `evidence_entity_ids`, as the detail and list reads do. A write makes one entitlement decision, taken before the change; a merge projects the target with the moved sources included.
+- **I7. Writers record each edge's evidence once per write (D1).** A chunk that states the same relation twice gets one evidence row, so re-extraction never duplicates evidence.
+- **I8. Backfill is safe to re-run after new writes (D11, D12).** Each backfill step skips entities that already have an `entity_graph_state` record, so re-applying the script never rebinds rows that the writers have since replaced. Merge targets are found by the `graph_audit_log` "merge target updated" row, or a tombstone row with the same timestamp and actor for older merges.
+- **I9. Non-UUID IDs are missing.** Graph routes treat a malformed concept or edge ID as a missing item (`404`), instead of passing it to Postgres.
