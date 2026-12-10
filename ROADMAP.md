@@ -22,10 +22,10 @@ Each item has:
 
 ## Now
 
-**Current programme: prove that openCG beats a frontier model alone and plain RAG.** The items below build a public, reproducible benchmark, then raise openCG's score on it, in this order. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
+**Current programme: prove that openCG beats closed book, long context and plain RAG on the same open model, gemma4:31b; the comparison with a frontier model follows.** The items below build a public, reproducible benchmark on gemma4:31b, then raise openCG's score on it, in this order. The frontier-model comparison is `add-frontier-model-benchmark` (Later), which adds a frontier model as a second answering model with its own pre-registration. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
 
-- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the persona's entitled documents in the prompt); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
-- **Models:** Claude Opus 5.5 and gemma4:31b, so the result holds for banks that self-host.
+- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
+- **Models:** gemma4:31b, an open model, so the result holds for banks that self-host. A frontier model (Claude Opus 5.5 or its successor) joins in `add-frontier-model-benchmark`.
 - **Scored without an LLM judge:** answer accuracy, calculations, confidential leaks, abstention on unanswerable questions, current versus superseded values, citations, and tokens and cost per correct answer.
 - **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a no-tools control, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
 - **Targets**, committed before the first run and revisited after the baseline: at least 15 points over plain RAG overall and 25 on calculations, zero leaks, at least 90% abstention, and at most a quarter of the long-context arm's tokens per correct answer.
@@ -72,19 +72,22 @@ Each item has:
 
 ### add-benchmark-harness
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: benchmark
 - **Depends on:** add-demo-corpus
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
-**Problem:** nothing measures whether openCG answers better than a frontier model alone or plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
+**Problem:** nothing measures whether openCG answers better than the same model with no documents, with long context, or with plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
+
+This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an Anthropic API key for now), so it shows openCG against closed book, long context and plain RAG on one open model. The comparison with a frontier model alone is `add-frontier-model-benchmark`.
 
 **Scope:**
-- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand or nightly with keys, never in pull-request CI. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop; Claude Opus 5.5 and gemma4:31b.
-- Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leak terms (the corpus checker's regex), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
-- Every question asked as the entitled persona and as `demo-reader`. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
-- Corpus additions, in the corpus repository: about 60 unanswerable questions near real topics, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
+- A `bench/` runner and `make bench ARMS=… MODELS=…`, run by hand with keys, never in pull-request CI; the docs describe a nightly-sized slice an operator can schedule. One adapter per arm (A0–A3 above), all with the same answering model, prompt and agent loop. The pre-registered plan, the baseline and the confirmatory hypotheses use gemma4:31b on Ollama Cloud only; a Claude Opus 5.5 client stays for exploratory runs outside the plan, which never confirm a hypothesis or keep a change.
+- Scorers with no LLM judge: normalised answer match with numeric tolerance, calculation results, leaks (the corpus checker's regex and fragment classification for context; that regex plus a normalised number-and-unit match for answers), abstention, citations of `answer_doc`, tokens, cost and latency per correct answer, and recall@k from the audit row's `candidate_ids`.
+- Every question asked as the identity entitled to its answer, and, when that answer is confidential, again as `demo-reader`; entitled answers, reader refusals and unanswerable abstentions are scored separately. Three runs per arm, bootstrap intervals, McNemar's test, the list of flipped questions, and no headline when more than 5% of outputs are missing. Hypotheses and targets are committed before the first run.
+- Corpus additions, in the corpus repository: expected values or phrases on every question, for judge-free scoring; about 100 unanswerable questions near real topics, calculations grown to about 100, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
 - Ships with the published baseline scorecard of openCG as it is today.
 
 ### improve-retrieval-basics
@@ -188,12 +191,12 @@ Each item has:
 - **Status:** ready
 - **Size:** S
 - **Capabilities:** showcase-packs, new: benchmark
-- **Depends on:** add-benchmark-harness, add-graph-enriched-retrieval, add-answerability-check, add-supersession-aware-retrieval
+- **Depends on:** add-benchmark-harness, add-frontier-model-benchmark, add-graph-enriched-retrieval, add-answerability-check, add-supersession-aware-retrieval
 - **Source:** benchmark programme (2026-12-01)
 
-**Problem:** the demo shows the persona split, but not why openCG beats a frontier model alone or plain RAG.
+**Problem:** the demo shows the persona split, but not why openCG beats a frontier model alone or plain RAG. Only `add-frontier-model-benchmark` measures a frontier model alone; the gemma4:31b baseline compares openCG with the same open model alone.
 
-**Scope:** a scripted, recordable demo on Juniper Bay: the same question in three tabs (model alone, plain RAG, openCG with its audit trail and citations) for four scenes: a calculation that needs a methodology and its parameter schedule, a confidential question asked by two personas, a superseded value, and a question the corpus doesn't cover. It ends on the benchmark scorecard and the command to rerun it. A section in `docs/DEMO.md`.
+**Scope:** a scripted, recordable demo on Juniper Bay: the same question in three tabs (a frontier model alone, plain RAG, openCG with its audit trail and citations) for four scenes: a calculation that needs a methodology and its parameter schedule, a confidential question asked by two personas, a superseded value, and a question the corpus doesn't cover. It ends on the benchmark scorecards (the gemma4:31b baseline and the frontier-model extension) and the commands to rerun them. A section in `docs/DEMO.md`.
 
 ### add-structured-data-routing
 
@@ -546,3 +549,15 @@ Each item has:
 **Problem:** there is no architecture narrative and no guide for adding a connector or a model provider.
 
 **Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
+
+### add-frontier-model-benchmark
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** benchmark
+- **Depends on:** add-benchmark-harness
+- **Source:** owner decision (2026-12-07)
+
+**Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not whether openCG beats a frontier model used alone, the comparison the Now programme says follows.
+
+**Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.

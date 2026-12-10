@@ -18,3 +18,5 @@
 **/playwright-report
 **/test-results
 services/admin-ui/e2e/.auth
+# The benchmark harness never goes into a service image.
+bench/

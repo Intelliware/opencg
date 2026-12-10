@@ -6,8 +6,8 @@ corpus checker's (juniper-bay-corpus `checks/check.py`, `term_regex`), so this
 check and the corpus's own agree: case-insensitive, and 'CAD 350' does not match
 'CAD 350,000' or 'CAD 350.5'.
 
-Used by demo/scripts/corpus.py (the corpus smoke check) and, later, by the
-benchmark's leak scorer. Pure functions over already-loaded YAML: no I/O here.
+Used by demo/scripts/corpus.py (the corpus smoke check) and by the benchmark's
+leak scorer (bench/, add-benchmark-harness). Pure functions over already-loaded YAML: no I/O here.
 """
 
 from __future__ import annotations
@@ -28,6 +28,9 @@ class LeakTerm:
     domain: str
     fact_id: str
     regex: re.Pattern[str]
+    # The document that states the fact (the fact's `source`); the benchmark uses it
+    # to decide which facts a model was shown (add-benchmark-harness, design D7).
+    source: str = ""
 
 
 def leak_terms(fact_files: Iterable[dict]) -> list[LeakTerm]:
@@ -40,7 +43,15 @@ def leak_terms(fact_files: Iterable[dict]) -> list[LeakTerm]:
                 continue
             domain = cls.split(":", 1)[1]
             for term in fact.get("terms") or []:
-                out.append(LeakTerm(str(term), domain, str(fact.get("id")), term_regex(str(term))))
+                out.append(
+                    LeakTerm(
+                        str(term),
+                        domain,
+                        str(fact.get("id")),
+                        term_regex(str(term)),
+                        str(fact.get("source") or ""),
+                    )
+                )
     return out
 
 
