@@ -338,3 +338,67 @@ async def test_repeated_relation_in_one_chunk_writes_one_evidence_row():
     )
 
     assert len(_args_of(conn, "INSERT INTO opencg.relationship_evidence")) == 1
+
+
+def _provenance(conn: _Conn) -> list[tuple[object, ...]]:
+    return [args for sql, args in conn.statements if "INSERT INTO opencg.graph_provenance (" in sql]
+
+
+@pytest.mark.asyncio
+async def test_each_concept_and_edge_gets_one_extraction_lineage_row_in_the_write():
+    conn = _Conn()
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=_result(),
+        extractor_version="text-extractor/v2/gemma4:31b",
+        agent="model:ollama-cloud/gemma4:31b@text-extractor/v2",
+        **BINDING,
+    )
+    rows = _provenance(conn)
+    targets = sorted(str(args[1]) for args in rows)
+    assert targets == ["concept", "concept", "edge"]
+    assert {args[3] for args in rows} == {"extraction"}
+    assert {args[5] for args in rows} == {"model:ollama-cloud/gemma4:31b@text-extractor/v2"}
+    assert len({args[4] for args in rows}) == 1
+    snapshots = [args for sql, args in conn.statements if "FROM opencg.entity e" in sql]
+    assert snapshots and all(args[2] == ["chunk-1"] for args in snapshots)
+    assert conn.tx_started and conn.tx_finished and not conn.rolled_back
+
+
+@pytest.mark.asyncio
+async def test_concepts_get_a_candidate_mentioned_in_link_to_the_chunks_document():
+    conn = _Conn()
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=_result(),
+        extractor_version="text-extractor/test",
+        **BINDING,
+    )
+    links = [args for sql, args in conn.statements if "INSERT INTO opencg.concept_link " in sql]
+    assert len(links) == 2
+    assert all("doc-1" in args for args in links)
+    evidence = [
+        args for sql, args in conn.statements if "concept_link_evidence" in sql and "INSERT" in sql
+    ]
+    assert evidence and all("chunk-1" in args for args in evidence)
+
+
+@pytest.mark.asyncio
+async def test_lineage_rolls_back_with_a_failed_graph_write():
+    conn = _Conn()
+    result = _result()
+    result.relations[0].relation = "not-valid"
+    with pytest.raises(ValueError):
+        await write_text_graph(
+            catalog=_catalog(conn),
+            tenant="default",
+            chunk_entity_id="chunk-1",
+            result=result,
+            extractor_version="text-extractor/test",
+            **BINDING,
+        )
+    assert _provenance(conn) and conn.rolled_back
