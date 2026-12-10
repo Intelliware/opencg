@@ -44,6 +44,9 @@ case "$*" in
   inspect*) printf '%b' "${STUB_PG_ENV:-}" ;;
   *" up -d --wait postgres") echo "stub: postgres up" ;;
   *" exec -T postgres bash -s") cat > "$STUB_LOG.stdin"; echo "stub: 015 ran" ;;
+  *" exec -T postgres sh -c "*)
+    n=$(( $(cat "$STUB_LOG.pg" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_LOG.pg"
+    [ "$n" -gt "${STUB_PG_FAILS:-0}" ] ;;
 esac
 """
 
@@ -372,6 +375,95 @@ def test_shell_password_used_when_file_lacks_it(root: Path) -> None:
     p = run(root, "--keycloak", env={"OPENCG__KEYCLOAK__DB_PASSWORD": SECRET})
     assert p.returncode == 0, p.stderr
     assert SECRET not in p.stderr + p.stdout + "\n".join(docker_calls(root))
+
+
+def no_postgres_calls(root: Path) -> bool:
+    return not any(" up " in c or " exec " in c or " ps " in c for c in docker_calls(root))
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", ""])
+def test_public_database_password_refused_outside_dev(root: Path, environment: str) -> None:
+    # 015_keycloak_db.sh would set the live role's password to the public value.
+    (root / ".env").write_text(f"OPENCG__ENVIRONMENT={environment}\n")
+    shutil.copy(EXAMPLE, root / ".env.keycloak")
+    p = run(root, "--keycloak")
+    assert p.returncode == 1
+    assert "public dev-only- value" in p.stderr and "OPENCG__KEYCLOAK__DB_PASSWORD" in p.stderr
+    assert "dev-only-keycloak-db" not in p.stderr
+    assert no_postgres_calls(root)
+
+
+def test_public_database_password_from_the_shell_refused_outside_dev(root: Path) -> None:
+    (root / ".env.keycloak").write_text(f"OPENCG__KEYCLOAK__DB_PASSWORD={SECRET}\n")
+    p = run(
+        root,
+        "--keycloak",
+        env={"OPENCG__ENVIRONMENT": "production", "OPENCG__KEYCLOAK__DB_PASSWORD": "dev-only-x"},
+    )
+    assert p.returncode == 1 and "public dev-only- value" in p.stderr
+    assert no_postgres_calls(root)
+
+
+def test_real_database_password_accepted_in_production(root: Path) -> None:
+    (root / ".env").write_text("OPENCG__ENVIRONMENT=production\n")
+    (root / ".env.keycloak").write_text(f"OPENCG__KEYCLOAK__DB_PASSWORD={SECRET}\n")
+    p = run(root, "--keycloak")
+    assert p.returncode == 0, p.stderr
+    assert SECRET not in p.stderr
+
+
+def test_database_password_can_refer_to_env(root: Path) -> None:
+    # Compose reads .env.keycloak after .env, so ${DB_BASE:-} sees .env's value.
+    (root / ".env").write_text(f"OPENCG__ENVIRONMENT=dev\nDB_BASE={SECRET}\n")
+    (root / ".env.keycloak").write_text("OPENCG__KEYCLOAK__DB_PASSWORD=${DB_BASE:-}\n")
+    p = run(root, "--keycloak")
+    assert p.returncode == 0, p.stderr
+    assert "stub: 015 ran" in p.stderr
+
+
+@pytest.mark.parametrize("flag", ["--keycloak", ""])
+def test_unreadable_keycloak_file_stops_before_compose(root: Path, flag: str) -> None:
+    # Compose's parse error would print the value; the preflight names the line only.
+    (root / ".env.keycloak").write_text(
+        f"OPENCG__KEYCLOAK__ADMIN_PASSWORD=x\nOPENCG__KEYCLOAK__DB_PASSWORD='{SECRET}\n"
+    )
+    p = run(root, *([flag] if flag else []))
+    assert p.returncode == 1
+    assert (
+        "line 2 of .env.keycloak (OPENCG__KEYCLOAK__DB_PASSWORD) has a quoted value that is never closed"
+        in p.stderr
+    )
+    assert SECRET not in p.stderr + p.stdout
+    assert docker_calls(root) == []
+
+
+def test_unreadable_env_stops_before_compose(root: Path) -> None:
+    (root / ".env").write_text(f'OPENCG__ENVIRONMENT=dev\nOPENCG__X="{SECRET}\n')
+    p = run(root, "--keycloak")
+    assert p.returncode == 1
+    assert "line 2 of .env (OPENCG__X) has a quoted value that is never closed" in p.stderr
+    assert SECRET not in p.stderr
+    assert docker_calls(root) == []
+    assert not (root / ".env.keycloak").exists()
+
+
+def test_waits_for_postgres_over_tcp_before_the_database_script(root: Path) -> None:
+    # A fresh volume's temporary init server answers on the socket only.
+    p = run(root, "--keycloak", env={"STUB_PG_FAILS": "2"})
+    assert p.returncode == 0, p.stderr
+    calls = docker_calls(root)
+    up = next(i for i, c in enumerate(calls) if c.endswith(" up -d --wait postgres"))
+    probes = [i for i, c in enumerate(calls) if " exec -T postgres sh -c " in c]
+    script = next(i for i, c in enumerate(calls) if c.endswith(" exec -T postgres bash -s"))
+    assert len(probes) == 3 and up < probes[0] and probes[-1] < script
+    assert "pg_isready -q -h 127.0.0.1" in calls[probes[0]]
+
+
+def test_gives_up_when_postgres_never_accepts_tcp(root: Path) -> None:
+    p = run(root, "--keycloak", env={"STUB_PG_FAILS": "99", "KEYCLOAK_ENV_PG_WAIT": "0"})
+    assert p.returncode == 1
+    assert "did not accept TCP connections within 0s" in p.stderr
+    assert not any(c.endswith(" exec -T postgres bash -s") for c in docker_calls(root))
 
 
 def test_usage_error(root: Path) -> None:

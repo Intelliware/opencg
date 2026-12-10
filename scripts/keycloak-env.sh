@@ -14,17 +14,20 @@
 #                                       secrets out of `.env` into a new
 #                                       `.env.keycloak` (see move_lines below)
 #
-#   1. `.env` must exist.
+#   1. `.env` must exist, and Compose must be able to read it (a line Compose
+#      can't parse is named, never printed: Compose's own error can show it).
 #   2. `.env` must not assign any variable named in `.env.keycloak.example`
 #      (names are printed, never values).
 #   3. --keycloak and no `.env.keycloak`: copy the example in dev/test, stop
 #      otherwise.
-#   4. --keycloak: give Postgres the Keycloak database password (recreating the
-#      container once if it lacks it; the data volume is kept) and run
-#      infra/postgres/init/015_keycloak_db.sh, which creates Keycloak's role and
-#      database if they are missing.
-#   With `.env.keycloak` present it also refuses Compose older than v2.17.0,
-#   which silently uses only the last of several --env-file flags.
+#   4. --keycloak: refuse an empty database password, and a dev-only- one
+#      outside dev/test; give Postgres the password (recreating the container
+#      once if it lacks it; the data volume is kept), wait until it accepts TCP
+#      connections and run infra/postgres/init/015_keycloak_db.sh, which creates
+#      Keycloak's role and database if they are missing.
+#   With `.env.keycloak` present it also checks that Compose can read it, and
+#   refuses Compose older than v2.17.0, which silently uses only the last of
+#   several --env-file flags.
 #
 # Everything it prints goes to stderr: callers such as demo/scripts/smoke.sh and
 # tests/smoke/fixture.sh keep stdout for data.
@@ -293,87 +296,94 @@ die() {
 }
 say() { echo "keycloak-env: $*"; }
 inline() { printf '%s' "$1" | tr '\n' ' ' | sed 's/ *$//'; }
+# syntax_problem LABEL OUT: "line N of LABEL (NAME) has PROBLEM" from kenv_check's
+# OUT (split by hand: `read` would merge the tabs around an empty name).
+syntax_problem() {
+	local line="${2%%$'\t'*}" rest="${2#*$'\t'}" name problem
+	name="${rest%%$'\t'*}"
+	problem="${rest#*$'\t'}"
+	printf 'line %s of %s%s has %s' "${line:-?}" "$1" "${name:+ ($name)}" "${problem:-a problem}"
+}
 
 # --- --move (design D8) ---------------------------------------------------------
 
 # _kenv_split FILE NAMES: copy each line of FILE, byte for byte and in order, to
-# the file $KENV_MOVED if it is an active assignment (the rule in _kenv_parse) of
-# one of NAMES (one per line), otherwise to $KENV_KEPT; a missing final newline
-# stays missing. Exits 3, printing "NAME LINE", at an assignment whose quoted
-# value doesn't close on its line (Compose reads it as a multi-line value), and
-# 2 if an output can't be written.
+# the file $KENV_MOVED if it belongs to an assignment (as the parser above reads
+# it, bare `NAME` lines included) of one of NAMES (one per line), otherwise to
+# $KENV_KEPT; a missing final newline stays missing. Exits 3 if Compose couldn't
+# read FILE, 4, printing "NAME LINE", at an assignment whose quoted value spans
+# lines, and 2 if an output can't be written.
 _kenv_split() {
 	local noeol=0
 	[ ! -s "$1" ] || [ -z "$(tail -c 1 "$1")" ] || noeol=1
-	KENV_NAMES="$(inline "$2")" KENV_NOEOL="$noeol" LC_ALL=C awk '
-	function unclosed(v, q, i, c) {
-		q = substr(v, 1, 1)
-		if (q == "'\''") return index(substr(v, 2), "'\''") == 0
-		if (q != "\"") return 0
-		for (i = 2; i <= length(v); i++) {
-			c = substr(v, i, 1)
-			if (c == "\\") { i++; continue }
-			if (c == "\"") return 0
-		}
-		return 1
-	}
-	BEGIN {
-		n = split(ENVIRON["KENV_NAMES"], list, " ")
-		for (i = 1; i <= n; i++) want[list[i]] = 1
-		moved = ENVIRON["KENV_MOVED"]; kept = ENVIRON["KENV_KEPT"]
-		printf "" > moved; printf "" > kept
-	}
-	{
-		if (NR > 1) printf "%s\n", prev > dest
-		line = $0
-		sub(/\r$/, "", line)
-		name = ""
-		if (line !~ /^[ \t]*(#|$)/) {
-			sub(/^[ \t]+/, "", line)
-			if (line ~ /^export[ \t]+/) sub(/^export[ \t]+/, "", line)
-			eq = index(line, "=")
-			if (eq > 0) {
-				name = substr(line, 1, eq - 1); sub(/[ \t]+$/, "", name)
-				if (name !~ /^[A-Za-z_][A-Za-z0-9_.]*$/) name = ""
-				else {
-					value = substr(line, eq + 1); sub(/^[ \t]+/, "", value)
-					if (unclosed(value)) { printf "%s %d\n", name, NR; bad = 1; exit 3 }
-				}
-			}
-		}
-		prev = $0
-		dest = (name != "" && (name in want)) ? moved : kept
-	}
-	END {
-		if (bad) exit 3
-		if (NR > 0) printf "%s%s", prev, (ENVIRON["KENV_NOEOL"] == "1" ? "" : "\n") > dest
-		if (close(moved) != 0 || close(kept) != 0) exit 2
-	}' <"$1"
+	KENV_NOEOL="$noeol" _kenv_run split "$(inline "$2")" "$1"
 }
+
+# _kenv_dump [EARLIER] FILE: "NAME<TAB>VALUE" for each variable FILE assigns,
+# sorted, values encoded on one line (see _kenv_run). Holds secrets: keep it in a
+# variable, never print it.
+_kenv_dump() { _kenv_run dump "" "$@" | LC_ALL=C sort; }
 
 TMPS=()
 MOVE_CREATED=() # .env.keycloak and backup, if this run created them
 MOVE_DONE=0     # set once .env has been replaced
+MOVE_NAMES=""   # the names --move moves, and the files rollback_move compares
+MOVED_TMP=""
+CHK_MOVED=""
+CHK_KEPT=""
 LOCK="$BACKUP.lock"
+TAKEOVER="$LOCK.takeover"
 LOCKED=0
+TAKING=0
 cleanup_tmps() {
 	[ "${#TMPS[@]}" -eq 0 ] || rm -f -- "${TMPS[@]}"
-	[ "$LOCKED" = 0 ] || rm -f -- "$LOCK"
-	LOCKED=0
+	[ "$LOCKED" = 0 ] || ! lock_is_ours || rm -f -- "$LOCK"
+	[ "$TAKING" = 0 ] || rmdir -- "$TAKEOVER" 2>/dev/null || true
+	LOCKED=0 TAKING=0
+}
+lock_is_ours() { [ -L "$LOCK" ] && [ "$(readlink "$LOCK" 2>/dev/null)" = "$$" ]; }
+# make_lock: create $LOCK as a symlink to this process's ID, only if nothing is
+# there. `ln -s` would create the link inside a directory, so one is refused and
+# the result checked.
+make_lock() {
+	if [ -d "$LOCK" ] && [ ! -L "$LOCK" ]; then return 1; fi
+	ln -sn "$$" "$LOCK" 2>/dev/null || return 1
+	lock_is_ours && return 0
+	[ ! -L "$LOCK/$$" ] || rm -f -- "$LOCK/$$"
+	return 1
+}
+# process_alive PID: kill -0 fails with EPERM for another user's live process.
+process_alive() {
+	local out
+	out="$(LC_ALL=C kill -0 "$1" 2>&1)" && return 0
+	case "$out" in *"not permitted"*) return 0 ;; esac
+	return 1
 }
 # take_lock: a symlink whose target is this process's ID, created atomically
-# (gitignored by `.env.bak*`). A lock whose process is gone is taken over.
+# (gitignored by `.env.bak*`). A lock whose process is gone is taken over by the
+# one run that creates the directory $TAKEOVER, and only while the lock still
+# names that process, so two runs can't both take it.
 take_lock() {
 	local pid
-	if ln -s "$$" "$LOCK" 2>/dev/null; then LOCKED=1; return 0; fi
+	if { [ -e "$LOCK" ] || [ -L "$LOCK" ]; } && [ ! -L "$LOCK" ]; then
+		die "$LOCK is not a lock that --move made (it isn't a symlink). Move it aside, then run --move again. Nothing was changed."
+	fi
+	if make_lock; then LOCKED=1; return 0; fi
 	pid="$(readlink "$LOCK" 2>/dev/null || true)"
-	case "$pid" in "" | *[!0-9]*) pid="" ;; esac
-	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+	case "$pid" in
+	"" | *[!0-9]*) die "$LOCK is not a lock that --move made (its target isn't a process ID). If no --move is running, delete it, then run --move again. Nothing was changed." ;;
+	esac
+	if process_alive "$pid"; then
 		die "another --move (process $pid) is running in $ROOT. Wait for it; if none is running, delete $LOCK. Then run --move again. Nothing was changed."
 	fi
-	rm -f -- "$LOCK"
-	ln -s "$$" "$LOCK" 2>/dev/null || die "could not take the lock $LOCK. Nothing was changed."
+	mkdir -- "$TAKEOVER" 2>/dev/null ||
+		die "another --move is taking over the stale lock $LOCK. Wait for it; if none is running, delete the directory $TAKEOVER. Then run --move again. Nothing was changed."
+	TAKING=1
+	[ "$(readlink "$LOCK" 2>/dev/null || true)" != "$pid" ] || rm -f -- "$LOCK"
+	make_lock || die "could not take the lock $LOCK: another --move took it first. Nothing was changed."
 	LOCKED=1
+	rmdir -- "$TAKEOVER" 2>/dev/null || true
+	TAKING=0
 }
 # remove_leftovers: temporary files (copies of .env) that a run killed with
 # SIGKILL left behind; never this run's own.
@@ -390,12 +400,22 @@ remove_leftovers() {
 	done
 	[ "$n" = 0 ] || say "removed $n temporary file(s) left by an interrupted --move."
 }
+# env_holds_moved: .env, as it is now, still holds exactly the lines this run moved.
+env_holds_moved() {
+	[ -n "$MOVED_TMP" ] && [ -n "$CHK_MOVED" ] || return 1
+	KENV_MOVED="$CHK_MOVED" KENV_KEPT="$CHK_KEPT" _kenv_split "$ENV_FILE" "$MOVE_NAMES" >/dev/null 2>&1 &&
+		cmp -s "$CHK_MOVED" "$MOVED_TMP"
+}
 # Undo this run's .env.keycloak and backup, but only while .env still matches the
-# backup: once .env has been replaced they hold the only copy of the moved lines.
+# backup or still holds the moved lines: once .env has been replaced, or edited
+# to drop them, they may hold the only copy of the moved lines.
 rollback_move() {
 	local i
 	[ "$MOVE_DONE" = 0 ] && [ "${#MOVE_CREATED[@]}" -gt 0 ] || return 0
-	[ -f "$BACKUP" ] && [ ! -L "$BACKUP" ] && cmp -s "$ENV_FILE" "$BACKUP" || return 0
+	if ! { [ -f "$BACKUP" ] && [ ! -L "$BACKUP" ] && cmp -s "$ENV_FILE" "$BACKUP"; } && ! env_holds_moved; then
+		say "kept $(inline "$(printf '%s\n' "${MOVE_CREATED[@]}")"): .env no longer holds the lines this run moved, so these files may be their only copy. Compare them with .env by hand."
+		return 0
+	fi
 	for ((i = ${#MOVE_CREATED[@]} - 1; i >= 0; i--)); do rm -f -- "${MOVE_CREATED[$i]}"; done
 	MOVE_CREATED=()
 }
@@ -486,7 +506,8 @@ file_info() { stat -c '%a %g %h' "$1" 2>/dev/null || stat -f '%Lp %g %l' "$1" 2>
 #     after .env.keycloak was written, it finishes.
 move_lines() {
 	local example="$KC_EXAMPLE" names info status f fi env_mode env_group env_links
-	local moved_tmp kept_tmp bak_tmp kc_tmp env_tmp moved_names missing left resume=0
+	local snap_tmp kept_tmp bak_tmp kc_tmp env_tmp moved_names missing left resume=0
+	local all changed
 
 	[ ! -L "$ENV_FILE" ] || refuse_symlinked_env
 	[ -e "$ENV_FILE" ] || die "$ENV_FILE not found. Run \`cp .env.example .env\` first."
@@ -520,21 +541,34 @@ move_lines() {
 	trap 'move_on_signal TERM 143' TERM
 	trap 'move_on_signal HUP 129' HUP
 	take_lock
-	newtmp moved_tmp
+	newtmp snap_tmp
+	newtmp MOVED_TMP
 	newtmp kept_tmp
 	newtmp bak_tmp
 	newtmp kc_tmp
 	newtmp env_tmp
+	newtmp CHK_MOVED
+	newtmp CHK_KEPT
+	MOVE_NAMES="$names"
 
+	# Everything below works on this copy; .env must still match it when it is
+	# replaced, so an editor's save made meanwhile is never lost.
+	cat "$ENV_FILE" >"$snap_tmp" 2>/dev/null || die "could not read $ENV_FILE. Nothing was changed."
+	if ! info="$(kenv_check "$snap_tmp")"; then
+		die "$(syntax_problem .env "$info"), so Compose can't read the file. Fix that line, then run --move again. Nothing was changed."
+	fi
 	status=0
-	info="$(KENV_MOVED="$moved_tmp" KENV_KEPT="$kept_tmp" _kenv_split "$ENV_FILE" "$names")" || status=$?
-	if [ "$status" = 3 ]; then
+	info="$(KENV_MOVED="$MOVED_TMP" KENV_KEPT="$kept_tmp" _kenv_split "$snap_tmp" "$names")" || status=$?
+	if [ "$status" = 4 ]; then
 		die "line ${info##* } of .env (${info% *}) starts a quoted value that continues on the next line. --move only handles one-line values: move the Keycloak lines by hand (see $MIGRATION). Nothing was changed."
 	fi
 	[ "$status" = 0 ] || die "could not split $ENV_FILE. Nothing was changed."
-	[ $(($(wc -c <"$moved_tmp") + $(wc -c <"$kept_tmp"))) -eq "$(wc -c <"$ENV_FILE")" ] ||
+	[ $(($(wc -c <"$MOVED_TMP") + $(wc -c <"$kept_tmp"))) -eq "$(wc -c <"$snap_tmp")" ] ||
 		die "could not split $ENV_FILE without losing bytes (is the disk full?). Nothing was changed."
-	if [ ! -s "$moved_tmp" ]; then
+	if [ ! -s "$MOVED_TMP" ]; then
+		# A run killed after replacing .env leaves nothing to move, but may have
+		# left its temporary files.
+		remove_leftovers
 		if [ -e "$KC_FILE" ]; then
 			say "nothing to move: .env assigns none of the Keycloak secrets, and .env.keycloak exists."
 		else
@@ -542,19 +576,37 @@ move_lines() {
 		fi
 		return 0
 	fi
-	moved_names="$(kenv_names "$moved_tmp")"
+	moved_names="$(kenv_names "$MOVED_TMP")"
+
+	# Compose reads .env.keycloak after .env, so a moved line could see a variable
+	# assigned later in .env, and a line left in .env can't see a moved one. Every
+	# variable must resolve as before, with the shell's copies of the variables
+	# .env assigns left out so the files alone decide.
+	all="$(kenv_names "$snap_tmp")"
+	if ! changed="$(
+		while IFS= read -r f; do [ "$f" = PATH ] || unset "$f" 2>/dev/null || true; done <<<"$all"
+		before="$(_kenv_dump "$snap_tmp")" &&
+			after="$({ _kenv_dump "$kept_tmp" && _kenv_dump "$kept_tmp" "$MOVED_TMP"; } | LC_ALL=C sort)" || exit 1
+		LC_ALL=C comm -3 <(printf '%s\n' "$before") <(printf '%s\n' "$after") |
+			awk -F '\t' '{ print ($1 == "" ? $2 : $1) }' | LC_ALL=C sort -u
+	)"; then
+		die "could not check that moving the lines keeps every value. Nothing was changed."
+	fi
+	if [ -n "$changed" ]; then
+		die "moving the Keycloak lines would change the value Compose gives $(inline "$changed"): a moved line refers to a variable assigned later in .env, or a line left in .env refers to a moved variable. Move the Keycloak lines by hand and adjust those references (see $MIGRATION). Nothing was changed."
+	fi
 
 	# An existing .env.keycloak is only accepted when it holds exactly these lines,
 	# which means an earlier --move was killed before it replaced .env.
 	if [ -e "$KC_FILE" ]; then
-		if [ -O "$KC_FILE" ] && cmp -s "$moved_tmp" "$KC_FILE"; then
+		if [ -O "$KC_FILE" ] && cmp -s "$MOVED_TMP" "$KC_FILE"; then
 			resume=1
 		else
 			die ".env.keycloak already exists, and .env still assigns $(inline "$moved_names"). Merge them by hand: keep one line per name in .env.keycloak, delete them from .env, then run \`scripts/keycloak-env.sh\` to check. See $MIGRATION. Nothing was changed."
 		fi
 	fi
 	if [ -e "$BACKUP" ]; then
-		cmp -s "$ENV_FILE" "$BACKUP" ||
+		cmp -s "$snap_tmp" "$BACKUP" ||
 			die "$BACKUP already exists and differs from .env, so it may be the only copy of an older .env. Move it aside, then run --move again. Nothing was changed."
 	fi
 	remove_leftovers
@@ -563,18 +615,18 @@ move_lines() {
 	# and group, and renamed into place; `mv -n` never replaces a file that
 	# appeared meanwhile.
 	if [ ! -e "$BACKUP" ]; then
-		{ cat "$ENV_FILE" >"$bak_tmp" && chgrp "$env_group" "$bak_tmp" && chmod "$env_mode" "$bak_tmp"; } 2>/dev/null &&
+		{ cat "$snap_tmp" >"$bak_tmp" && chgrp "$env_group" "$bak_tmp" && chmod "$env_mode" "$bak_tmp"; } 2>/dev/null &&
 			mv -n "$bak_tmp" "$BACKUP" 2>/dev/null && [ ! -e "$bak_tmp" ] ||
 			die "could not back up .env to $BACKUP. Nothing was changed."
 		MOVE_CREATED+=("$BACKUP")
-		cmp -s "$ENV_FILE" "$BACKUP" || die "the backup $BACKUP does not match .env. Nothing was changed."
+		cmp -s "$snap_tmp" "$BACKUP" || die "the backup $BACKUP does not match .env. Nothing was changed."
 	fi
 	if [ "$resume" = 0 ]; then
-		{ cat "$moved_tmp" >"$kc_tmp" && chmod 600 "$kc_tmp"; } 2>/dev/null &&
+		{ cat "$MOVED_TMP" >"$kc_tmp" && chmod 600 "$kc_tmp"; } 2>/dev/null &&
 			mv -n "$kc_tmp" "$KC_FILE" 2>/dev/null && [ ! -e "$kc_tmp" ] ||
 			die "could not create $KC_FILE. Nothing was changed."
 		MOVE_CREATED+=("$KC_FILE")
-		cmp -s "$moved_tmp" "$KC_FILE" || die "$KC_FILE does not hold the moved lines. Nothing was changed."
+		cmp -s "$MOVED_TMP" "$KC_FILE" || die "$KC_FILE does not hold the moved lines. Nothing was changed."
 	fi
 	{ cat "$kept_tmp" >"$env_tmp" && chgrp "$env_group" "$env_tmp" && chmod "$env_mode" "$env_tmp"; } 2>/dev/null &&
 		cmp -s "$kept_tmp" "$env_tmp" || die "could not prepare the new .env. Nothing was changed."
@@ -586,6 +638,9 @@ move_lines() {
 	# old .env. Portable tools offer only a global sync: on Linux it waits for the
 	# writes; on macOS it starts them and doesn't flush the drive's cache.
 	sync
+	if ! cmp -s "$ENV_FILE" "$snap_tmp"; then
+		die "$ENV_FILE changed while --move ran (did an editor save it?), so it was left as it is. Run --move again."
+	fi
 	if ! mv -f "$env_tmp" "$ENV_FILE" 2>/dev/null; then
 		if [ "$resume" = 1 ]; then
 			die "could not replace $ENV_FILE (check its flags, such as uchg, and the filesystem). .env is unchanged and .env.keycloak still holds the moved lines; fix the cause and run --move again."
@@ -628,6 +683,15 @@ fi
 moved="$(kenv_names "$KC_EXAMPLE")"
 [ -n "$moved" ] || die "$KC_EXAMPLE assigns no variables"
 
+# check_syntax FILE [EARLIER]: stop where Compose couldn't read FILE, naming the
+# line and variable; Compose's own message can include the value.
+check_syntax() {
+	local out
+	out="$(kenv_check "$@")" && return 0
+	die "$(syntax_problem "$(basename "$1")" "$out"), so Compose can't read the file (and its error could show the value). Fix that line, then run this again."
+}
+check_syntax "$ENV_FILE"
+
 # 2. Leftover Keycloak secrets in .env (names only).
 leftover="$(LC_ALL=C comm -12 <(kenv_names "$ENV_FILE") <(printf '%s\n' "$moved"))"
 if [ -n "$leftover" ]; then
@@ -657,6 +721,7 @@ fi
 
 # Two --env-file flags need Compose v2.17.0+: older versions silently use only the last.
 if [ -f "$KC_FILE" ]; then
+	check_syntax "$KC_FILE" "$ENV_FILE"
 	version="$("$DOCKER" compose version --short 2>/dev/null || true)"
 	version="${version#v}"
 	if [ -n "$version" ] &&
@@ -668,14 +733,23 @@ fi
 [ "$keycloak" = 1 ] || exit 0
 
 # 4. Keycloak's database. Resolve the password as Compose does: a set shell
-# variable wins, even when empty; otherwise the last assignment in .env.keycloak.
+# variable wins, even when empty; otherwise the last assignment in .env.keycloak,
+# which can refer to variables in .env.
 if [ -n "${OPENCG__KEYCLOAK__DB_PASSWORD+set}" ]; then
 	db_password="$OPENCG__KEYCLOAK__DB_PASSWORD"
 else
-	db_password="$(kenv_get "$KC_FILE" OPENCG__KEYCLOAK__DB_PASSWORD || true)"
+	db_password="$(kenv_get_after "$ENV_FILE" "$KC_FILE" OPENCG__KEYCLOAK__DB_PASSWORD || true)"
 fi
 [ -n "$db_password" ] ||
 	die "OPENCG__KEYCLOAK__DB_PASSWORD is empty (shell or .env.keycloak). Set it as in .env.keycloak.example."
+# 015_keycloak_db.sh sets the role's password, so a public one must never reach
+# it outside dev and test, where Keycloak would refuse it only afterwards.
+case "$environment:$db_password" in
+dev:* | test:*) ;;
+*:dev-only-*)
+	die "OPENCG__KEYCLOAK__DB_PASSWORD (shell or .env.keycloak) still has a public dev-only- value from .env.keycloak.example, and OPENCG__ENVIRONMENT=$environment. Set a real password; Postgres was not touched."
+	;;
+esac
 unset db_password
 
 compose=("$DOCKER" compose -f "$ROOT/infra/compose/docker-compose.yml"
@@ -693,4 +767,15 @@ if [ -n "$pg_id" ]; then
 	esac
 fi
 "${compose[@]}" up -d --wait postgres
+# On a new volume, the image runs its init scripts on a temporary server that
+# listens only on the Unix socket, where the healthcheck can already pass. The
+# final server is the first to accept TCP connections.
+pg_wait="${KEYCLOAK_ENV_PG_WAIT:-60}"
+case "$pg_wait" in "" | *[!0-9]*) die "KEYCLOAK_ENV_PG_WAIT must be a number of seconds (got '$pg_wait')." ;; esac
+deadline=$((SECONDS + pg_wait))
+until "${compose[@]}" exec -T postgres sh -c 'exec pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' </dev/null; do
+	[ "$SECONDS" -lt "$deadline" ] ||
+		die "Postgres did not accept TCP connections within ${pg_wait}s (set KEYCLOAK_ENV_PG_WAIT to wait longer). Check \`make logs\`, then run this again."
+	sleep 1
+done
 "${compose[@]}" exec -T postgres bash -s <"$ROOT/infra/postgres/init/015_keycloak_db.sh"

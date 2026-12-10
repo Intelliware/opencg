@@ -333,14 +333,31 @@ def test_refuses_a_multi_line_quoted_value(root: Path, value: bytes) -> None:
     )
 
 
-def test_escaped_quotes_and_malformed_lines_are_not_multi_line(root: Path) -> None:
-    # A backslash-escaped quote doesn't close a double-quoted value; a line whose
-    # text before `=` isn't a name is no assignment, so it stays and is never echoed.
-    extra = b'OPENCG__X="a\\"b" # c\nnot a dummy-secret-name="unclosed\n'
+def test_escaped_quotes_are_not_multi_line(root: Path) -> None:
+    # A backslash-escaped quote doesn't close a double-quoted value.
+    extra = b'OPENCG__X="a\\"b" # c\n'
     (root / ".env").write_bytes(ORIGINAL + extra)
     p = move(root)
     assert p.returncode == 0, p.stderr
     assert (root / ".env").read_bytes() == KEPT + extra
+
+
+@pytest.mark.parametrize(
+    ("extra", "needle"),
+    [
+        (b'not a dummy-secret-name="unclosed\n', "line 10 of .env has a name with a space"),
+        (
+            b"OPENCG__KEYCLOAK__DB_PASSWORD='dummy-secret\n",
+            "line 10 of .env (OPENCG__KEYCLOAK__DB_PASSWORD) has a quoted value that is never closed",
+        ),
+        (b"dummy/secret=x\n", "line 10 of .env has an invalid name"),
+    ],
+    ids=["name-with-space", "unterminated-quote", "punctuation-in-name"],
+)
+def test_refuses_an_env_compose_cannot_read(root: Path, extra: bytes, needle: str) -> None:
+    # Compose would refuse the file too; the line is named, never echoed.
+    (root / ".env").write_bytes(ORIGINAL + extra)
+    refused(root, needle=needle)
 
 
 def test_refuses_a_read_only_directory(root: Path) -> None:
@@ -498,6 +515,160 @@ def test_takes_over_a_stale_lock(root: Path) -> None:
     p = move(root)
     assert p.returncode == 0, p.stderr
     assert not (root / ".env.bak-keycloak-split.lock").exists()
+    assert not (root / ".env.bak-keycloak-split.lock.takeover").exists()
+
+
+def test_a_lock_of_another_users_live_process_is_not_stale(root: Path) -> None:
+    # kill -0 on process 1 fails with EPERM (or succeeds as root): alive either way.
+    (root / ".env.bak-keycloak-split.lock").symlink_to("1")
+    refused(root, needle="another --move (process 1) is running")
+
+
+def test_refuses_a_directory_at_the_lock_path(root: Path) -> None:
+    # `ln -s` would create the lock inside it and succeed.
+    (root / ".env.bak-keycloak-split.lock").mkdir()
+    refused(root, needle="is not a lock that --move made (it isn't a symlink)")
+    assert list((root / ".env.bak-keycloak-split.lock").iterdir()) == []
+
+
+def test_refuses_a_lock_that_names_no_process(root: Path) -> None:
+    (root / ".env.bak-keycloak-split.lock").symlink_to("not-a-pid")
+    refused(root, needle="its target isn't a process ID")
+
+
+def test_a_stale_lock_being_taken_over_is_left_alone(root: Path) -> None:
+    # Only the run that creates the takeover directory may replace a stale lock.
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (root / ".env.bak-keycloak-split.lock").symlink_to(str(dead.pid))
+    (root / ".env.bak-keycloak-split.lock.takeover").mkdir()
+    refused(root, needle="another --move is taking over the stale lock")
+    assert os.readlink(root / ".env.bak-keycloak-split.lock") == str(dead.pid)
+
+
+def test_a_rerun_after_sigkill_past_the_rename_removes_the_leftovers(root: Path) -> None:
+    # What SIGKILL right after replacing .env leaves: the move is done, but its
+    # temporary copies of .env and its lock are still there.
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (root / ".env").write_bytes(KEPT)
+    (root / ".env.keycloak").write_bytes(MOVED)
+    (root / ".env.keycloak").chmod(0o600)
+    (root / ".env.bak-keycloak-split").write_bytes(ORIGINAL)
+    for suffix in ("AAAAAA", "BBBBBB"):
+        (root / f".env.bak-keycloak-split.tmp-{suffix}").write_bytes(ORIGINAL)
+    (root / ".env.bak-keycloak-split.lock").symlink_to(str(dead.pid))
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert "removed 2 temporary file(s) left by an interrupted --move." in p.stderr
+    assert "nothing to move" in p.stderr
+    assert not (root / ".env.bak-keycloak-split.lock").exists()
+    assert (root / ".env").read_bytes() == KEPT
+
+
+def test_moves_colon_and_bare_name_lines(root: Path) -> None:
+    # Compose reads `NAME: value` as an assignment, and a bare `NAME` passes the
+    # shell's value through, so both leak from .env the same way.
+    original = (
+        b"OPENCG__ENVIRONMENT=dev\n"
+        b"OPENCG__KEYCLOAK__DB_PASSWORD: dummy-secret-colon\n"
+        b"export OPENCG__SMOKE__CLIENT_SECRET\n"
+        b"OPENCG__A=1\n"
+    )
+    (root / ".env").write_bytes(original)
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert (root / ".env.keycloak").read_bytes() == (
+        b"OPENCG__KEYCLOAK__DB_PASSWORD: dummy-secret-colon\nexport OPENCG__SMOKE__CLIENT_SECRET\n"
+    )
+    assert (root / ".env").read_bytes() == b"OPENCG__ENVIRONMENT=dev\nOPENCG__A=1\n"
+    assert "OPENCG__KEYCLOAK__DB_PASSWORD OPENCG__SMOKE__CLIENT_SECRET" in p.stderr
+
+
+def test_moves_a_line_after_a_byte_order_mark(root: Path) -> None:
+    (root / ".env").write_bytes(
+        b"\xef\xbb\xbfOPENCG__KEYCLOAK__DB_PASSWORD=dummy-secret\nOPENCG__A=1\n"
+    )
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert (
+        root / ".env.keycloak"
+    ).read_bytes() == b"\xef\xbb\xbfOPENCG__KEYCLOAK__DB_PASSWORD=dummy-secret\n"
+    assert (root / ".env").read_bytes() == b"OPENCG__A=1\n"
+
+
+def test_refuses_a_multi_line_single_quoted_value_with_an_escaped_quote(root: Path) -> None:
+    # `\'` doesn't close the value, so the next line belongs to it.
+    (root / ".env").write_bytes(
+        b"OPENCG__KEYCLOAK__DB_PASSWORD='dummy-secret it\\'s\nOPENCG__A=dummy-secret-tail'\n"
+    )
+    refused(
+        root,
+        needle="line 1 of .env (OPENCG__KEYCLOAK__DB_PASSWORD) starts a quoted value that continues on the next line",
+    )
+
+
+@pytest.mark.parametrize(
+    ("original", "changed"),
+    [
+        (
+            b"OPENCG__KEYCLOAK__DB_PASSWORD=${LATER:-dummy-secret-original}\nLATER=dummy-secret-new\n",
+            "OPENCG__KEYCLOAK__DB_PASSWORD",
+        ),
+        (
+            b"OPENCG__KEYCLOAK__DB_PASSWORD=dummy-secret\nOPENCG__URL=x${OPENCG__KEYCLOAK__DB_PASSWORD}\n",
+            "OPENCG__URL",
+        ),
+    ],
+    ids=["moved-line-sees-a-later-line", "kept-line-refers-to-a-moved-one"],
+)
+def test_refuses_a_move_that_changes_a_value(root: Path, original: bytes, changed: str) -> None:
+    (root / ".env").write_bytes(original)
+    refused(root, needle=f"would change the value Compose gives {changed}:")
+
+
+def test_a_shell_copy_does_not_hide_a_changed_value(root: Path) -> None:
+    (root / ".env").write_bytes(
+        b"OPENCG__KEYCLOAK__DB_PASSWORD=${LATER:-dummy-secret-original}\nLATER=dummy-secret-new\n"
+    )
+    before = snapshot(root)
+    p = move(root, env={"LATER": "dummy-secret-shell"})
+    assert p.returncode == 1 and "would change the value" in p.stderr
+    assert snapshot(root) == before
+
+
+def test_a_moved_line_may_refer_to_an_earlier_line(root: Path) -> None:
+    original = b"DB_BASE=dummy-secret\nOPENCG__KEYCLOAK__DB_PASSWORD=${DB_BASE}-kc\n"
+    (root / ".env").write_bytes(original)
+    p = move(root)
+    assert p.returncode == 0, p.stderr
+    assert (root / ".env").read_bytes() == b"DB_BASE=dummy-secret\n"
+
+
+def test_an_edit_saved_during_the_move_is_kept(root: Path, tmp_path: Path) -> None:
+    # Paused at the check of the new .env; an editor saves .env meanwhile.
+    p = start_paused(root, tmp_path, 3, 2)
+    edited = ORIGINAL + b"OPENCG__NEW=1\n"
+    (root / ".env").write_bytes(edited)
+    _, err = p.communicate(timeout=20)
+    assert p.returncode == 1, err
+    assert ".env changed while --move ran" in err
+    no_leftovers(root, err)
+    assert (root / ".env").read_bytes() == edited
+    # .env still holds the moved lines, so this run's files are gone again.
+    assert not (root / ".env.keycloak").exists()
+    assert not (root / ".env.bak-keycloak-split").exists()
+
+
+def test_an_edit_that_drops_the_secrets_keeps_this_runs_copies(root: Path, tmp_path: Path) -> None:
+    p = start_paused(root, tmp_path, 3, 2)
+    (root / ".env").write_bytes(KEPT)
+    _, err = p.communicate(timeout=20)
+    assert p.returncode == 1, err
+    assert ".env changed while --move ran" in err and "may be their only copy" in err
+    no_leftovers(root, err)
+    assert (root / ".env.keycloak").read_bytes() == MOVED
+    assert (root / ".env.bak-keycloak-split").read_bytes() == ORIGINAL
 
 
 LOGGING = """#!/bin/bash
