@@ -29,7 +29,7 @@
 
 ## 5. Admin UI
 
-- [ ] 5.1 `lib/api.ts` graph reads distinguish `503 policy_unavailable` from an empty result; the concepts tab and `GraphExplorer` show a policy-unavailable message and no graph data. Vitest covers both; any changed shared component keeps its story.
+- [x] 5.1 `lib/api.ts` graph reads distinguish `503 policy_unavailable` from an empty result; the concepts tab and `GraphExplorer` show a policy-unavailable message and no graph data. Vitest covers both; any changed shared component keeps its story.
 
 ## 6. Smoke and e2e
 

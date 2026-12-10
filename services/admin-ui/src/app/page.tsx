@@ -9,6 +9,7 @@ import {
   listGraphEdges,
   listRecentAudits,
 } from "@/lib/api";
+import { PolicyUnavailableError } from "@/lib/policy";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,10 @@ export default async function HomePage() {
   const [audits, entities, candidateEdges, connectors] = await Promise.all([
     listRecentAudits(100),
     listEntities({ limit: 200 }),
-    listGraphEdges({ state: "candidate", limit: 1 }),
+    listGraphEdges({ state: "candidate", limit: 1 }).catch((error: unknown) => {
+      if (error instanceof PolicyUnavailableError) return null;
+      throw error;
+    }),
     listConnectors(),
   ]);
 
@@ -58,7 +62,11 @@ export default async function HomePage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Recent queries" value={audits.length} />
         <StatCard label="Entities" value={entities.total} />
-        <StatCard label="Candidate edges" value={candidateEdges.total} />
+        <StatCard
+          label="Candidate edges"
+          value={candidateEdges?.total ?? 0}
+          error={candidateEdges ? undefined : "Access policy unavailable"}
+        />
         <StatCard
           label="Connectors"
           value={supportedConnectors}
