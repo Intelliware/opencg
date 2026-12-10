@@ -6,6 +6,8 @@ The retrieval path SHALL run an entitle stage (span `pipeline.entitle`) between 
 
 When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval MUST return up to `min(top_k × retrieval.entitle_overfetch, 200)` fused candidates, and the entitle stage MUST keep the first `top_k` allowed candidates in fused order. Allowed candidates beyond `top_k` MUST be recorded in the audit row's decisions with `decision = "drop"` and `reason = "beyond_top_k"`. The span MUST also record `requested`, `allowed` and `short`, where `short` is `top_k` minus the number kept, floored at zero.
 
+`/retrieve` MUST reject a `top_k` outside 1 to 200 with HTTP 422, and the MCP tool MUST reject it as invalid arguments before calling the pipeline. Hybrid retrieval MUST NOT return more than 200 candidates, whether `retrieval.basics.entitle_backfill` is on or off.
+
 #### Scenario: Principal lacks entitlement
 
 - **WHEN** a retrieved document is classified `confidential:legal` and the principal does not have the `legal` role
@@ -40,9 +42,15 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 - **WHEN** more than `top_k` overfetched candidates are allowed
 - **THEN** each allowed candidate beyond `top_k` appears in the audit row's `candidate_decisions` with `decision = "drop"` and `reason = "beyond_top_k"`
 
-#### Scenario: The candidate cap holds above it
+#### Scenario: top_k outside the range is rejected
 
-- **WHEN** a `/retrieve` call asks for `top_k = 250` with backfill on
+- **WHEN** a `/retrieve` call asks for `top_k = 250` or `top_k = 0`
+- **THEN** the pipeline responds with HTTP 422
+- **AND** no OPA request is sent
+
+#### Scenario: The candidate cap holds with backfill off
+
+- **WHEN** a `/retrieve` call asks for `top_k = 200` with backfill off
 - **THEN** hybrid retrieval returns at most 200 candidates
 - **AND** the one OPA request decides at most 200 candidates
 

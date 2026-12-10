@@ -223,6 +223,7 @@ async function retrieveForContext(
   if (!args || typeof args.query !== "string" || !args.query.trim()) {
     throw new ToolValidationError("query is required and must be a non-empty string");
   }
+  validateTopK(args.top_k);
   validateFilters(args.filters);
   const correlation_id = ctx.correlationId || randomUUID();
   const caller = callerOf(ctx);
@@ -238,6 +239,14 @@ async function retrieveForContext(
     ...(args.filters !== undefined ? { filters: args.filters } : {}),
   };
   return await ctx.pipeline.retrieve(req, caller.authorization);
+}
+
+/** The advertised `top_k` range, which the pipeline also enforces. */
+function validateTopK(topK: unknown): void {
+  if (topK === undefined) return;
+  if (!Number.isInteger(topK) || (topK as number) < 1 || (topK as number) > 200) {
+    throw new ToolValidationError("top_k must be an integer from 1 to 200");
+  }
 }
 
 const FILTER_KEYS = new Set(["source", "classification"]);

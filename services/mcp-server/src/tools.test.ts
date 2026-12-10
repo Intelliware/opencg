@@ -149,6 +149,33 @@ describe("traverse_graph", () => {
   });
 });
 
+describe("retrieve_for_context top_k", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("advertises 1 to 200", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const topK = (tool.inputSchema.properties as any).top_k;
+    expect([topK.minimum, topK.maximum]).toEqual([1, 200]);
+  });
+
+  it.each([1, 200])("forwards %j", async (top_k) => {
+    const pipeline = new FakePipeline();
+    await callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline));
+    expect(pipeline.lastRequest.top_k).toBe(top_k);
+  });
+
+  it.each([0, 201, 2.5, "10"])("rejects %j without calling the pipeline", async (top_k) => {
+    const pipeline = new FakePipeline();
+    await expect(
+      callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline)),
+    ).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(pipeline.lastRequest).toBeNull();
+  });
+});
+
 describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
   const ctx = (pipeline: FakePipeline) => ({
     config,

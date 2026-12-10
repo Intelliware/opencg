@@ -108,7 +108,7 @@ The profile name is part of the configuration hash the harness records (D15 ther
 
 ### D5. Entitlement before the cut, with overfetch and backfill
 
-- The hybrid stage asks each leg for `n = min(top_k × entitle_overfetch, 200)` and returns up to `n` fused candidates (default `entitle_overfetch: 3`). The cap holds even when `top_k` is above 200, which `/retrieve` accepts (the MCP tool caps `top_k` at 200): such a request is decided on 200 candidates and reports the rest as `short`.
+- The hybrid stage asks each leg for `n = min(top_k × entitle_overfetch, 200)` and returns up to `n` fused candidates (default `entitle_overfetch: 3`). `top_k` is 1 to 200 on `/retrieve` (`RetrievalRequest`, HTTP 422 otherwise) and on the MCP tool (checked at call time, as advertised), and the 200 cap applies with backfill off too, so no request, direct or through MCP, reaches OPA with more than 200 candidates.
 - The entitle stage decides all `n` in **one** OPA call, as today, and keeps the first `top_k` allowed, in fused order.
 - Denied candidates are recorded as now. Allowed candidates beyond `top_k` are recorded as `{"decision": "drop", "reason": "beyond_top_k"}`, so the audit row still accounts for every candidate.
 - The span adds `requested`, `allowed` and `short` (`top_k − allowed`, floored at zero).

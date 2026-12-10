@@ -221,6 +221,17 @@ def test_retrieve_error_and_rejected_outcomes():
     assert _requests("rejected") == rej_before + 1
 
 
+@pytest.mark.parametrize("top_k", [0, -1, 201, 10_000])
+def test_retrieve_rejects_top_k_outside_1_to_200(top_k):
+    client, _ = _client()
+    assert client.post("/retrieve", json={**_body(), "top_k": top_k}).status_code == 422
+
+
+def test_retrieve_accepts_top_k_of_200():
+    client, _ = _client()
+    assert client.post("/retrieve", json={**_body(), "top_k": 200}).status_code == 200
+
+
 # --- model-call spans and provider errors ------------------------------------------
 
 

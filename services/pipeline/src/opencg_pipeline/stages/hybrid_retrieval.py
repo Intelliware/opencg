@@ -106,12 +106,10 @@ def parse_filters(filters: dict | None) -> dict[str, list[str]]:
 def candidate_limit(top_k: int, *, backfill: bool, overfetch: int) -> int:
     """How many fused candidates to return: extra ones let entitlement backfill.
 
-    With backfill, never more than 200, even when `top_k` is larger: the cap
-    bounds the OPA request and the audit row.
+    Never more than 200, with or without backfill, even when `top_k` is larger:
+    the cap bounds the OPA request and the audit row.
     """
-    if not backfill:
-        return top_k
-    return min(top_k * overfetch, _OVERFETCH_CAP)
+    return min(top_k * overfetch if backfill else top_k, _OVERFETCH_CAP)
 
 
 def count_profile_mismatch(

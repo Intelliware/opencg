@@ -12,6 +12,7 @@ export interface RetrievalRequest {
   identity: IdentityContext;
   tool: string;
   query: string;
+  /** An integer from 1 to 200. */
   top_k?: number;
   token_budget?: number;
   filters?: Record<string, unknown>;
