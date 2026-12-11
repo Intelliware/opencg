@@ -237,6 +237,93 @@ async def test_tombstone_missing_returns_none():
 
 
 @pytest.mark.asyncio
+async def test_tombstone_without_guard_keeps_the_admin_sql():
+    conn = _Conn(fetchrow_rows=[None])
+    await _store_with(conn).tombstone(tenant="default", entity_id="e1")
+    _, sql, args = conn.calls[0]
+    assert "updated_at <" not in sql and "tombstoned_at IS NULL" not in sql
+    assert args == ("default", "e1")
+
+
+@pytest.mark.asyncio
+async def test_tombstone_written_before_guards_live_older_rows_only():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(fetchrow_rows=[None])
+    audited: list[object] = []
+
+    async def on_conn(c):
+        audited.append(c)
+
+    out = await _store_with(conn).tombstone(
+        tenant="default", entity_id="e1", on_conn=on_conn, written_before=started
+    )
+    _, sql, args = conn.calls[0]
+    assert "AND tombstoned_at IS NULL AND updated_at < $3" in sql
+    assert args == ("default", "e1", started)
+    # A row rewritten (or tombstoned) since is not updated, so no audit row.
+    assert out is None and audited == []
+
+
+@pytest.mark.asyncio
+async def test_tombstone_runs_on_conn_inside_the_update_transaction():
+    conn = _Conn(fetchrow_rows=[{"entity_id": "e1", "tombstoned_at": datetime(2026, 12, 10)}])
+    audited: list[object] = []
+
+    async def on_conn(c):
+        audited.append(c)
+
+    await _store_with(conn).tombstone(
+        tenant="default", entity_id="e1", on_conn=on_conn, written_before=datetime(2026, 12, 11)
+    )
+    assert audited == [conn]
+
+
+@pytest.mark.asyncio
+async def test_now_reads_the_database_clock():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(fetchval_rows=[started])
+    assert await _store_with(conn).now() == started
+    assert conn.calls[0][1] == "SELECT now()"
+
+
+@pytest.mark.asyncio
+async def test_stale_entities_is_prefix_scoped_live_and_chunks_first():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(
+        fetch_rows=[
+            [
+                {"entity_id": "c1", "parent_entity_id": "p1"},
+                {"entity_id": "p1", "parent_entity_id": None},
+            ]
+        ]
+    )
+    rows = await _store_with(conn).stale_entities(
+        tenant="default", source="git", uri_prefix="git://my_repo%/", written_before=started
+    )
+    assert rows == [("c1", "p1"), ("p1", None)]
+    _, sql, args = conn.calls[0]
+    # starts_with takes `_` and `%` literally; LIKE would read them as wildcards.
+    assert "starts_with(source_uri, $3)" in sql and "LIKE" not in sql
+    assert "tombstoned_at IS NULL" in sql and "updated_at < $4" in sql
+    assert "ORDER BY (parent_entity_id IS NULL), entity_id" in sql
+    assert args == ("default", "git", "git://my_repo%/", started)
+
+
+@pytest.mark.asyncio
+async def test_tombstoned_chunk_ids_is_prefix_scoped():
+    conn = _Conn(fetch_rows=[[{"entity_id": "c1"}, {"entity_id": "c2"}]])
+    ids = await _store_with(conn).tombstoned_chunk_ids(
+        tenant="default", source="git", uri_prefix="git://a_b/"
+    )
+    assert ids == ["c1", "c2"]
+    _, sql, args = conn.calls[0]
+    assert "tenant = $1 AND source = $2" in sql
+    assert "starts_with(source_uri, $3)" in sql and "LIKE" not in sql
+    assert "parent_entity_id IS NOT NULL" in sql and "tombstoned_at IS NOT NULL" in sql
+    assert args == ("default", "git", "git://a_b/")
+
+
+@pytest.mark.asyncio
 async def test_get_evidence_chunks_returns_entity_refs():
     conn = _Conn(
         fetch_rows=[

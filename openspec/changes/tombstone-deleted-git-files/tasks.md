@@ -9,11 +9,11 @@
 
 ## 2. Catalogue and vector storage (`services/pipeline`)
 
-- [ ] 2.1 `CatalogStore.now()`: the database clock (`SELECT now()`)
-- [ ] 2.2 `CatalogStore.stale_entities(tenant, source, uri_prefix, written_before)`: the D1 candidate query with `starts_with`, returning `(entity_id, parent_entity_id)` with chunks first
-- [ ] 2.3 `CatalogStore.tombstone(..., written_before=None)`: with the argument, the `UPDATE` adds `AND tombstoned_at IS NULL AND updated_at < $3`; without it, the SQL is unchanged
-- [ ] 2.4 `CatalogStore.tombstoned_chunk_ids(tenant, source, uri_prefix)` for the D5 cleanup; `VectorIndex.delete(source, entity_ids)`: deletes points by ID in batches of 500; an empty list makes no call
-- [ ] 2.5 Tests (fake `_Pool`/`_Conn`, as in `tests/test_catalog.py`): the candidate SQL and the `tombstoned_chunk_ids` SQL with their arguments, both using `starts_with` with a prefix holding `_` and `%`; the guarded and unguarded tombstone SQL; `on_conn` runs only when a row is updated; `delete` batches and skips an empty list
+- [x] 2.1 `CatalogStore.now()`: the database clock (`SELECT now()`)
+- [x] 2.2 `CatalogStore.stale_entities(tenant, source, uri_prefix, written_before)`: the D1 candidate query with `starts_with`, returning `(entity_id, parent_entity_id)` with chunks first
+- [x] 2.3 `CatalogStore.tombstone(..., written_before=None)`: with the argument, the `UPDATE` adds `AND tombstoned_at IS NULL AND updated_at < $3`; without it, the SQL is unchanged
+- [x] 2.4 `CatalogStore.tombstoned_chunk_ids(tenant, source, uri_prefix)` for the D5 cleanup; `VectorIndex.delete(source, entity_ids)`: deletes points by ID in batches of 500; an empty list makes no call
+- [x] 2.5 Tests (fake `_Pool`/`_Conn`, as in `tests/test_catalog.py`): the candidate SQL and the `tombstoned_chunk_ids` SQL with their arguments, both using `starts_with` with a prefix holding `_` and `%`; the guarded and unguarded tombstone SQL; `on_conn` runs only when a row is updated; `delete` batches and skips an empty list
 
 ## 3. Metrics and wire types (`packages/`)
 
