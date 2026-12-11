@@ -192,6 +192,86 @@ Published baselines are in `bench/scorecards/`, and their raw results are attach
 
 The scorecard you get is identical, byte for byte, to the published one.
 
+## Public datasets
+
+Juniper Bay was written by the openCG project, so you may ask whether its questions suit openCG. Two public datasets that others already use give an outside check. Scripts download them from their published sources and check every file's SHA-256 against a pin in `demo/public-sets.json`. Nothing from either dataset is stored in this repository.
+
+| Dataset | What it is | How it's scored |
+|---|---|---|
+| MultiHop-RAG | 609 news articles from late 2023 and 2,556 questions whose answers span two to four articles, 301 of them unanswerable | Every arm, on gemma4:31b, with the rules below |
+| FiQA-2018, from the BEIR benchmark | 57,638 financial forum passages and 648 test questions with judged answers | Retrieval only: openCG (A3) against plain RAG (A2), with no answering model |
+
+### Licences
+
+- **MultiHop-RAG** is licensed ODC-BY 1.0 (Open Data Commons Attribution). Credit Yixuan Tang and Yi Yang, *MultiHop-RAG: Benchmarking Retrieval-Augmented Generation for Multi-Hop Queries* (COLM 2024). The articles' text belongs to their publishers.
+- **FiQA-2018** is released by its organisers "only for non-commercial use". BEIR's copy is labelled CC BY-SA 4.0, but BEIR says it grants no licence. The download stops until you confirm that your use meets the organisers' terms, and openCG publishes no FiQA result until its maintainers have decided whether they may.
+
+### What each public result means
+
+Public results describe; they decide nothing. They never confirm a pre-registered hypothesis, decide whether a change stays, or enter the ledger. The Juniper Bay rules above are unchanged.
+
+MultiHop-RAG answers are scored without a judge:
+
+- **A name or a phrase** must appear in the answer as whole words.
+- **A yes-or-no answer** is right when the first "yes" or "no" in the answer is the expected one.
+- **An unanswerable question** is right when the model declines.
+
+The scorecard also shows the dataset authors' own accuracy measure, which counts any shared word as right, so you can compare with published numbers. It is far more lenient, and never the headline.
+
+The long-context arm uses each article's category as its division. Most categories are larger than gemma4:31b's context window, so the arm often can't hold every article a question needs; the scorecard says how often it could.
+
+FiQA is scored by nDCG@10 (how high the judged passages rank in the first ten) and recall@10 and recall@100 (how many of them appear at all). openCG returns at most 200 fragments per query, so recall@100 is measured on that list.
+
+### Run a public dataset
+
+You need the demo stack with sign-in on, holding the public dataset and nothing else: no showcase packs and no Juniper Bay corpus. A public dataset has to be the only thing in the index, so that every arm searches the same documents. Loading one means starting from empty volumes, which deletes anything already loaded, including the corpus.
+
+1. Start a fresh stack:
+
+   ```bash
+   make down-v && make demo-up
+   ```
+
+2. Load the dataset. For FiQA, add `BENCH_ACCEPT_LICENCE=fiqa` in front, once you have read its terms:
+
+   ```bash
+   make demo-seed PUBLIC_SET=multihop-rag
+   ```
+
+   The seed downloads and checks the dataset, loads it with knowledge-graph extraction off so no chat model is called, and ends with `✓ public set seeded`. MultiHop-RAG takes about as long as the corpus, 12 to 15 minutes. FiQA is about eight times larger, so allow one to three hours.
+3. Try a few questions first (well under US$1):
+
+   ```bash
+   make bench-public SET=multihop-rag SAMPLE=5 RUNS=1
+   ```
+
+   The harness checks the stack first and stops with a reason if anything else is loaded, sign-in is off, or retrieval returns nothing. Closed-book and long-context answers are subject to the same structured-answer problem as Juniper Bay (see [Run a full sweep](#run-a-full-sweep)), so check that they parse before a full run.
+4. Score it:
+
+   ```bash
+   make bench-public-report RUN=<run-id>
+   ```
+
+   Replace `<run-id>` with the ID the run printed, then open `bench/results/<run-id>/scorecard.md`.
+5. Run the full MultiHop-RAG sample: 100 questions of each type, four arms, three runs, about 4,800 conversations, about US$50 and three to four hours at 8 in parallel. Its estimate is about the default cost limit, so raise it:
+
+   ```bash
+   BENCH_MAX_USD=75 make bench-public SET=multihop-rag
+   ```
+
+   `SAMPLE=all` asks every question instead, at about six times the cost.
+6. Run FiQA on its own fresh stack. It calls no model, costs nothing, and takes minutes once loaded:
+
+   ```bash
+   make bench-public SET=fiqa
+   ```
+
+7. Put the Juniper Bay corpus back when you're done: `make down-v && make demo-up && make demo-seed CORPUS=juniper-bay@<version>`.
+
+`RESUME=<run-id>` and `RETRY_MISSING=1` work as for Juniper Bay. To read a later openCG row against an earlier one on the same dataset, add `BASELINE=<run-id>` to `make bench-public-report`; it refuses runs that used a different sample, model, instruction or dataset version.
+
+A public run folder holds fragments of the datasets' text, so keep it local. Only the scorecard, which holds figures and IDs, is meant to be shared.
+
 ## Nightly slice
 
 There is no scheduled run. If you want a regular check, schedule this slice with your own keys:

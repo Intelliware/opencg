@@ -39,10 +39,10 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/BENCHMARK.md`: a "Public datasets" section following `docs/STYLE.md` (what each set measures, licences, one set per stack, seeding, running, cost and time, reading the public scorecard, what it can't show); `make check-docs`
-- [ ] 6.2 `docs/DEMO.md`: seeding a public set, pointing to the benchmark page
-- [ ] 6.3 `THIRD_PARTY_NOTICES.md`: the two datasets, downloaded at run time and not distributed, with their licences and attribution
-- [ ] 6.4 `CHANGELOG.md` entry
+- [x] 6.1 `docs/BENCHMARK.md`: a "Public datasets" section following `docs/STYLE.md` (what each set measures, licences, one set per stack, seeding, running, cost and time, reading the public scorecard, what it can't show); `make check-docs`
+- [x] 6.2 `docs/DEMO.md`: seeding a public set, pointing to the benchmark page
+- [x] 6.3 `THIRD_PARTY_NOTICES.md`: the two datasets, downloaded at run time and not distributed, with their licences and attribution
+- [x] 6.4 `CHANGELOG.md` entry
 
 ## 7. Offline checks
 
