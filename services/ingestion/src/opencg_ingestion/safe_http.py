@@ -202,8 +202,21 @@ def check_address(address: str | IPAddress, *, private_ok: bool) -> str | None:
     return None
 
 
+def _parse_allow_ip(value: str) -> IPAddress | None:
+    try:
+        return ipaddress.ip_address(value.strip("[]"))
+    except ValueError:
+        return None
+
+
 def _private_ok(host: str, policy: FetchPolicy) -> bool:
-    return host.lower() in policy.allow_private_hosts
+    lower = host.lower()
+    if lower in policy.allow_private_hosts:
+        return True
+    ip = _parse_allow_ip(lower)
+    if ip is None:
+        return False
+    return any(_parse_allow_ip(entry) == ip for entry in policy.allow_private_hosts)
 
 
 def _refuse(host: str, category: str) -> UnsafeUrlError:

@@ -454,6 +454,10 @@ class _Crawler:
                     self._fail(url, target_robots.error or "robots.txt unavailable")
                     return
                 if target_robots.allows(canonical):
+                    if not has_budget and canonical not in r.outcomes:
+                        r.truncated = True
+                        r.outcomes[url] = "canonical_deferred"
+                        return
                     r.outcomes[url] = "alias"
                     self.enqueue(canonical, depth, canonical=True, follow=follow)
                     self._follow(page.links, depth, follow and not nofollow)
@@ -650,6 +654,8 @@ class WebConnector(Connector):
                 bare = (
                     cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
                 )
+                add(bare, "<allowed host>")
+                add(bare.lower(), "<allowed host>")
                 try:
                     add(str(ipaddress.ip_address(bare)), "<allowed host>")
                 except ValueError:

@@ -970,7 +970,50 @@ def test_robots_txt_redirect_chain_shares_one_timeout_deadline(site):
     assert f"{START}robots1.txt" not in [u for u, _, _ in site.requests]
 
 
-def test_sensitive_strings_includes_normalised_bracketed_ipv6():
+def test_canonical_after_page_budget_with_cached_allowing_robots_does_not_tombstone_remembered(
+    site,
+):
+    site.robots("User-agent: *\nAllow: /\n")
+    site.page(START, "<p>Initial handbook page</p>")
+    with _connector(max_pages=2) as connector:
+        first = connector.list_changes(None)
+    assert _uris(first) == [f"web://handbook/{START}"]
+    assert first.complete is True
+    assert first.cursor is not None
+
+    site.page(
+        START,
+        _html(head=f'<link rel="canonical" href="{START}target">', body="index"),
+    )
+    site.page(f"{START}target", "<p>Canonical target</p>")
+    with _connector(max_pages=1) as connector:
+        second = connector.list_changes(first.cursor)
+    assert second.complete is False
+    assert second.changed == []
+    assert second.deleted == []
+    assert f"{PREFIX}{START}" in decode_cursor(second.cursor).pages
+    assert f"{START}target" not in [u for u, _, _ in site.requests]
+
+
+def test_allow_private_hosts_bracketed_ipv6_matches_uncompressed_host_and_redacts_errors(site):
+    from opencg_ingestion.sources import redact
+
+    v6_host = "https://[FD00::0001]"
+    v6_start = f"{v6_host}/handbook/"
+    site.robots("User-agent: *\nAllow: /\n", host="https://[fd00::0001]")
+    site.page("https://[fd00::0001]/handbook/", "<p>Private IPv6 handbook</p>")
+
+    with _connector(
+        start_urls=[v6_start],
+        allowed_prefixes=[v6_start],
+        allow_private_hosts=["[FD00::0001]"],
+    ) as connector:
+        changes = connector.list_changes(None)
+    assert _uris(changes) == ["web://handbook/https://[fd00::0001]/handbook/"]
+
     src = _source(allow_private_hosts=["[FD00::0001]"])
     strings = WebConnector.sensitive_strings(src)
     assert "fd00::1" in strings
+    assert "fd00::0001" in strings
+    redacted = redact("host fd00::0001 resolves to a private address", strings)
+    assert "fd00::0001" not in redacted
