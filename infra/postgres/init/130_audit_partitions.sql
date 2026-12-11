@@ -54,7 +54,7 @@ BEGIN
 
     BEGIN
       EXECUTE format(
-        'CREATE TABLE IF NOT EXISTS opencg.%I PARTITION OF opencg.audit_log FOR VALUES FROM (%L) TO (%L)',
+        'CREATE TABLE opencg.%I PARTITION OF opencg.audit_log FOR VALUES FROM (%L) TO (%L)',
         part_name,
         to_char(week_start_utc, 'YYYY-MM-DD HH24:MI:SS"+00"'),
         to_char(week_end_utc, 'YYYY-MM-DD HH24:MI:SS"+00"')
@@ -63,6 +63,11 @@ BEGIN
       action    := 'created';
       RETURN NEXT;
     EXCEPTION
+      WHEN duplicate_table THEN
+        -- Another caller created the partition after the existence check.
+        partition := part_name;
+        action    := 'exists';
+        RETURN NEXT;
       WHEN check_violation THEN
         -- A row landed in audit_log_default between the EXISTS check and DDL.
         partition := part_name;

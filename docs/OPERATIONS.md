@@ -586,6 +586,7 @@ DROP TABLE opencg.audit_log_p20260105;
 Never detach or drop a partition where `has_legal_hold = true`, and never drop `opencg.audit_log_default`.
 
 ## Known issues
+
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **Run history is in memory.** The ingestion run list clears when the service restarts.
 - **Moderate and low dependency advisories** remain, each needing a major-version upgrade. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
