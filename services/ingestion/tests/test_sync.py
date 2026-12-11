@@ -520,3 +520,13 @@ async def test_a_guard_rejection_does_not_expose_the_git_host(world, quiet_cfg, 
     assert "git.internal.example" not in str(info.value)
     assert "<options.repo_url host>" in str(info.value)
     assert "git.internal.example" not in _state(world, quiet_cfg, "handbook").last_error
+
+
+async def test_an_unmapped_document_ingested_earlier_is_withdrawn(world, quiet_cfg, fixture_plan):
+    ids = _ingested(world, PREFIX + "hr.md", chunks=1)
+    _items(fixture_plan, "hr.md", classification_key="hr")
+    summary = await _run(_source(classification_map={"finance": "confidential:finance"}), quiet_cfg)
+    assert summary.tombstoned == 2
+    assert all(world.entities[eid]["tombstoned"] for eid in ids)
+    reasons = {row["reason"] for row in world.audit if row["action"] == "entity.tombstone"}
+    assert reasons == {"unmapped_classification"}

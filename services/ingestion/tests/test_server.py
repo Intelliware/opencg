@@ -243,7 +243,7 @@ def _with_sources(client, *sources, states=None, error=None, scheduler=True):
         app.state.scheduler = Scheduler(
             [r.source for r in app.state.sources.values()],
             tenant=cfg.tenant,
-            load_states=app.state.state_store.load_all,
+            load_states=lambda: app.state.state_store.load_all(cfg.tenant),
             run_one=srv.run_configured,
         )
     return cfg

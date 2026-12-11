@@ -148,3 +148,19 @@ def test_redactions_cover_the_git_host_in_both_url_forms():
             "host 'git.internal.example' is private", sources.redactions(None, GitConnector, source)
         )
         assert "git.internal.example" not in out
+
+
+def test_redact_never_rescans_a_placeholder():
+    replacements = {"https://host/org/repo": "<options.repo_url>", "repo": "<repo>"}
+    assert sources.redact("cloning https://host/org/repo", replacements) == (
+        "cloning <options.repo_url>"
+    )
+
+
+def test_mixed_case_scp_host_is_redacted_as_the_guard_prints_it():
+    source = IngestionSourceCfg.model_validate(_git(url="git@Git.Internal.Example:org/docs.git"))
+    out = sources.redact(
+        "repository host 'git.internal.example' is private",
+        sources.redactions(None, GitConnector, source),
+    )
+    assert "git.internal.example" not in out

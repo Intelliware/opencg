@@ -65,6 +65,10 @@ _stable_id = stable_entity_id
 _content_hash = content_hash
 
 
+class DiscoveryError(RuntimeError):
+    """Listing the repository's files failed, so the run has no complete tree."""
+
+
 def clone(repo_url: str, dest: Path) -> str:
     """Clone repo, return the commit SHA."""
     subprocess.run(
@@ -146,7 +150,9 @@ def walk_repo(
 
     Per-file errors (unreadable, non-utf8, oversize) skip the offending file
     with a structured log and continue the iteration — the ingest must not
-    fail on a single bad file. `content_titles` off (the
+    fail on a single bad file. A failure to list the files at all raises
+    `DiscoveryError`: an empty stream would look like an empty tree, and a
+    configured source would save that commit as done. `content_titles` off (the
     `retrieval.basics.document_profile` switch) titles every file by its path.
     """
     repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
@@ -154,7 +160,7 @@ def walk_repo(
         paths = _discover_files(repo_path)
     except Exception as exc:
         log.error("file discovery failed for %s: %s", repo_path, exc)
-        return
+        raise DiscoveryError(f"file discovery failed for {repo_url}: {exc}") from exc
 
     for path in paths:
         try:
@@ -209,10 +215,11 @@ def _repo_name(repo_url: str) -> str:
 
 
 def _repo_host(repo_url: str) -> str | None:
+    # Lowercased, as the URL guard's errors print it.
     if "://" in repo_url:
         return urlsplit(repo_url).hostname
     match = SCP_LIKE.match(repo_url)
-    return match.group("host") if match else None
+    return match.group("host").lower() if match else None
 
 
 def remote_head(repo_url: str) -> str:

@@ -87,6 +87,8 @@ class _Collected:
     plans: dict[str, ChunkPlan]
     change_set: ChangeSet
     deleted: list[str]
+    # Items skipped for an unmapped classification key; any earlier copy is withdrawn.
+    unmapped: list[str]
     skipped: Counter
     # A changed item was not ingested for a reason that may pass: keep the cursor.
     held: bool
@@ -122,6 +124,7 @@ def _collect(
         plans: dict[str, ChunkPlan] = {}
         skipped: Counter = Counter()
         held = False
+        unmapped: list[str] = []
         seen: set[str] = set()
         for ref in change_set.changed:
             if ref.uri in seen:
@@ -161,11 +164,12 @@ def _collect(
                     meta.classification_key,
                 )
                 skipped["unmapped_classification"] += 1
+                unmapped.append(ref.uri)
                 continue
             document.classification = classification
             plans[document.source_uri] = connector.chunk(document)
             documents.append(document)
-    return _Collected(documents, plans, change_set, deleted, skipped, held)
+    return _Collected(documents, plans, change_set, deleted, unmapped, skipped, held)
 
 
 def _access_row(
@@ -188,10 +192,15 @@ def _access_row(
     }
 
 
-async def _tombstone_deleted(
-    catalog: CatalogStore, cfg: openCGConfig, uris: list[str], actor: RunActor, run_id: str
+async def _tombstone_uris(
+    catalog: CatalogStore,
+    cfg: openCGConfig,
+    uris: list[str],
+    actor: RunActor,
+    run_id: str,
+    reason: str,
 ) -> int:
-    """Tombstone each deleted URI's live chunks, then its document (design D6)."""
+    """Tombstone each URI's live chunks, then its document (design D6)."""
     tenant = cfg.tenant
     count = 0
     for uri in uris:
@@ -206,7 +215,7 @@ async def _tombstone_deleted(
                 run_id=run_id,
                 action="entity.tombstone",
                 resource=entity_id,
-                reason="source_deleted",
+                reason=reason,
             )
 
             async def audit(conn: Any, row: dict[str, Any] = row) -> None:
@@ -305,12 +314,16 @@ async def run_source(
                 span.set_attribute("embed_errors", 0)
 
             tombstoned = None
-            if collected.deleted:
+            if collected.deleted or collected.unmapped:
                 if catalog is None:
                     catalog = CatalogStore(cfg.postgres.url)
                     await catalog.connect()
-                tombstoned = await _tombstone_deleted(
-                    catalog, cfg, collected.deleted, actor, run_id
+                tombstoned = await _tombstone_uris(
+                    catalog, cfg, collected.deleted, actor, run_id, "source_deleted"
+                )
+                # A copy ingested before the map existed must not stay live at its old label.
+                tombstoned += await _tombstone_uris(
+                    catalog, cfg, collected.unmapped, actor, run_id, "unmapped_classification"
                 )
             change_set = collected.change_set
             summary = replace(

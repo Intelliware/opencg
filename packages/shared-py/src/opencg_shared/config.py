@@ -223,7 +223,7 @@ class IngestionGitCfg(BaseModel):
         return value
 
 
-SOURCE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+SOURCE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\Z")
 MIN_EVERY_MINUTES = 5
 MAX_RETRY_ATTEMPTS = 10
 MAX_BACKOFF_SECONDS = 86_400

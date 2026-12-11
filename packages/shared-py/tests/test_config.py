@@ -257,3 +257,10 @@ def test_secret_refs_can_be_built_in_code_and_blank_ones_fail():
     assert source.secrets["api_key"].env == "OPENCG_SOURCE_TEST_KEY"
     with pytest.raises(ValidationError):
         IngestionSourceCfg(name="f", connector="fixture", secrets={"api_key": {"env": ""}})
+
+
+def test_a_source_name_with_a_trailing_newline_is_rejected():
+    from opencg_shared.config import IngestionSourceCfg
+
+    with pytest.raises(ValidationError, match="name"):
+        IngestionSourceCfg(name="handbook\n", connector="git")

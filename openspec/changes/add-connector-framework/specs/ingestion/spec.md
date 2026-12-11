@@ -52,7 +52,7 @@ File discovery for git delegates to `graphify.collect_files(target_path)`, and c
 
 The git connector SHALL clone the repo, derive stable entity IDs from `(tenant, source_uri)`, compute content hashes, and emit `GitDocument`s (an alias of the framework's `Document`). The one exception is a configured git source whose stored cursor equals the repository's current `HEAD` SHA: that run MUST NOT clone, and MUST return an empty change set (see `Git connector on the framework`). One-off runs, and configured runs whose `HEAD` has moved, clone and walk as before.
 
-File discovery MUST use `graphify.collect_files(repo_path)` and honour `.graphifyignore`. Code files MUST use symbol-aware graphifyy chunking; non-code files MUST use the paragraph chunker. Per-file discovery or parse failures MUST log a structured warning and allow the ingest to continue.
+File discovery MUST use `graphify.collect_files(repo_path)` and honour `.graphifyignore`. Code files MUST use symbol-aware graphifyy chunking; non-code files MUST use the paragraph chunker. Per-file discovery or parse failures MUST log a structured warning and allow the ingest to continue. A failure to list the repository's files at all MUST fail the run, because an empty listing would look like an empty tree.
 
 The git connector's per-chunk pipeline SHALL gain a final step that calls `extract_for_chunk` after the chunk's vector is upserted into Qdrant. The extraction step MUST run synchronously in the same chunk loop and MUST be wrapped in try/except so a single failure does not abort the ingest.
 
@@ -87,6 +87,11 @@ The connector MUST NOT block on extraction longer than the configured `extractio
 - **THEN** chunk N's catalog row and Qdrant point remain in place
 - **AND** the connector continues to chunk N+1
 - **AND** a structured warning is logged naming the chunk's `entity_id`
+
+#### Scenario: A failed file listing fails the run
+
+- **WHEN** listing a configured git source's files raises
+- **THEN** the run fails and the source's stored cursor is unchanged
 
 #### Scenario: Unchanged configured source skips the clone
 
@@ -331,13 +336,18 @@ Every document a configured source ingests SHALL carry the source's `classificat
 
 ### Requirement: Unmapped classification keys are skipped
 
-When a source has a non-empty `classification_map`, a document whose classification key is missing from the map or `None` MUST NOT be ingested under any classification. It MUST be logged with its source URI and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`.
+When a source has a non-empty `classification_map`, a document whose classification key is missing from the map or `None` MUST NOT be ingested under any classification. It MUST be logged with its source URI and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`, and any live copy ingested earlier MUST be tombstoned through the audited path with `reason = unmapped_classification`.
 
 #### Scenario: Unmapped key is skipped
 
 - **WHEN** a source has a classification map and a document's key is not in it
 - **THEN** no entity or vector is written for the document
 - **AND** `opencg_ingestion_skipped_total{reason="unmapped_classification"}` increases by one
+
+#### Scenario: A copy from before the map is withdrawn
+
+- **WHEN** a document was ingested before its source had a map, and the new map doesn't cover its key
+- **THEN** its live document and chunks are tombstoned, each with an audit row whose `reason` is `unmapped_classification`
 
 ### Requirement: Reported deletions are tombstoned
 

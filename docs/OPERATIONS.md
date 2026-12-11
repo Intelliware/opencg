@@ -335,7 +335,7 @@ secrets:
 
 Secrets are read at the start of every run, so a rotated file is picked up without a restart. Their values never appear in logs, run records, metrics or API responses. The git connector needs none.
 
-**Classification maps.** A connector that reports a label per document (such as a space or a sensitivity label) can map labels to classifications with `classification_map`. A document whose label isn't in the map is skipped and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`, never ingested under a weaker label. The git connector reports no labels, so a git source uses its `classification`.
+**Classification maps.** A connector that reports a label per document (such as a space or a sensitivity label) can map labels to classifications with `classification_map`. A document whose label isn't in the map is skipped and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`, never ingested under a weaker label; a copy ingested before the map existed is tombstoned. The git connector reports no labels, so a git source uses its `classification`.
 
 **Deletions.** When a connector reports that an item was deleted at the source, ingestion tombstones its document and chunks, writing one `access_audit_log` row per entity with `reason = source_deleted`. The git connector doesn't report deletions yet.
 

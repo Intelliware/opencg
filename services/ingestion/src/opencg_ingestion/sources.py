@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,7 +60,7 @@ def _resolve(source: IngestionSourceCfg) -> ResolvedSource:
     except ValidationError as exc:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
-        raise fail(f"options.{where}", first["msg"]) from None
+        raise fail(f"options.{where}" if where else "options", first["msg"]) from None
     missing = sorted(connector.secret_names - set(source.secrets))
     if missing:
         raise fail(f"secrets.{missing[0]}", f"the {source.connector} connector needs this secret")
@@ -116,11 +117,13 @@ def redactions(
 
 
 def redact(text: str, replacements: dict[str, str]) -> str:
-    # Longest first, so a value that contains another is replaced whole.
-    for value in sorted(replacements, key=len, reverse=True):
-        if len(value) >= MIN_REDACT_LENGTH:
-            text = text.replace(value, replacements[value])
-    return text
+    # One pass, longest first: a value containing another is replaced whole, and
+    # no placeholder is rescanned.
+    keys = sorted((k for k in replacements if len(k) >= MIN_REDACT_LENGTH), key=len, reverse=True)
+    if not keys:
+        return text
+    pattern = re.compile("|".join(re.escape(k) for k in keys))
+    return pattern.sub(lambda match: replacements[match.group(0)], text)
 
 
 def settings_fingerprint(source: IngestionSourceCfg, cfg: openCGConfig) -> str:
