@@ -198,24 +198,54 @@ class CatalogStore:
             }
             return data
 
-    async def tombstone(
-        self, *, tenant: str, entity_id: str, on_conn: Any | None = None
+    async def get_entity_access_fields(
+        self, *, tenant: str, entity_id: str
     ) -> dict[str, Any] | None:
-        """Soft delete. Idempotent — re-tombstoning preserves the original timestamp.
+        """Minimal fields for an entitlement check, tombstoned rows included.
 
-        `on_conn(conn)` runs in the same transaction after a successful update
-        (the pipeline writes its access audit row there).
+        Returns no title or body so nothing sensitive is loaded before the
+        policy decides.
         """
         pool = self._require_pool()
         sql = """
+        SELECT entity_id::text, classification, source, source_uri
+        FROM opencg.entity
+        WHERE tenant = $1 AND entity_id = $2
+        """
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(sql, tenant, entity_id)
+        return dict(row) if row is not None else None
+
+    async def tombstone(
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        expected_classification: str | None = None,
+        on_conn: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Soft delete. Idempotent — re-tombstoning preserves the original timestamp.
+
+        When `expected_classification` is given, the update matches only if the
+        row still holds that classification; otherwise nothing changes and `None`
+        is returned. `on_conn(conn)` runs in the same transaction after a
+        successful update (the pipeline writes its access audit row there).
+        """
+        pool = self._require_pool()
+        args: list[Any] = [tenant, entity_id]
+        where = "tenant = $1 AND entity_id = $2"
+        if expected_classification is not None:
+            where += " AND classification = $3"
+            args.append(expected_classification)
+        sql = f"""
         UPDATE opencg.entity
         SET tombstoned_at = COALESCE(tombstoned_at, now())
-        WHERE tenant = $1 AND entity_id = $2
+        WHERE {where}
         RETURNING entity_id::text, tenant, source, source_uri, title,
                   classification, freshness_state, updated_at, tombstoned_at
         """
         async with pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(sql, tenant, entity_id)
+            row = await conn.fetchrow(sql, *args)
             if row is not None and on_conn is not None:
                 await on_conn(conn)
         return dict(row) if row else None

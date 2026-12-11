@@ -1,10 +1,11 @@
 """Admin-side HTTP endpoints for the pipeline service.
 
 These power the admin UI (`/vectors`, `/entities`, `/ingestion`). They are
-read-mostly: entity list/detail are pure reads, tombstone is a soft-delete,
-vector search uses the same embeddings client the retrieve path uses but
-writes no audit row, and the ingestion endpoints are thin proxies to the
-ingestion service over the compose network.
+read-mostly: entity list/detail are pure reads, tombstone is an entitlement-
+checked soft-delete (denied entities answer 404 and record an access audit
+deny row), vector search uses the same embeddings client the retrieve path
+uses but writes no audit row, and the ingestion endpoints are thin proxies to
+the ingestion service over the compose network.
 """
 
 from __future__ import annotations
@@ -30,7 +31,12 @@ from opencg_shared import (
     record_stage_tokens,
     summarise_by_provider,
 )
-from opencg_shared.authz import PolicyUnavailable
+from opencg_shared.authz import (
+    AdminDecision,
+    EntitlementResult,
+    PolicyUnavailable,
+    access_audit_row,
+)
 from opencg_shared.metrics import observe_stage
 from pydantic import BaseModel, Field
 
@@ -114,27 +120,69 @@ async def get_entity(request: Request, entity_id: str) -> Entity:
 @router.delete("/entities/{entity_id}", response_model=EntityListItem)
 async def tombstone_entity(request: Request, entity_id: str) -> EntityListItem:
     cfg = request.app.state.cfg
+    fields = await request.app.state.catalog.get_entity_access_fields(
+        tenant=cfg.tenant, entity_id=entity_id
+    )
+    if fields is None:
+        raise HTTPException(status_code=404, detail="entity not found")
+
+    correlation_id = request.headers.get("x-correlation-id") or f"req-{uuid.uuid4()}"
+    result = await _entitlement(
+        request, [fields], tool="entity.tombstone", correlation_id=correlation_id
+    )
+    eid = str(fields["entity_id"])
+    decision = result.decisions.get(eid)
+    if decision is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "policy_unavailable",
+                "message": f"OPA gave no decision for candidate {eid}",
+            },
+        )
+    if not decision.allow:
+        auth = security.auth_of(request)
+        deny_row = access_audit_row(
+            correlation_id=correlation_id,
+            service=security.SERVICE,
+            identity=auth.identity,
+            auth_method=auth.auth_method,
+            action="entity.tombstone",
+            resource=eid,
+            decision=AdminDecision(
+                allow=False,
+                reason=decision.reason,
+                package=result.package,
+                revision=result.revision,
+            ),
+        )
+        await security.write_access_row(request.app.state.audit_pool, deny_row)
+        raise HTTPException(status_code=404, detail="entity not found")
+
+    judged_classification = str(fields.get("classification") or "internal")
     row = await request.app.state.catalog.tombstone(
-        tenant=cfg.tenant, entity_id=entity_id, on_conn=security.insert_pending_access_row
+        tenant=cfg.tenant,
+        entity_id=entity_id,
+        expected_classification=judged_classification,
+        on_conn=security.insert_pending_access_row,
     )
     if row is None:
         raise HTTPException(status_code=404, detail="entity not found")
     return EntityListItem.model_validate(row)
 
 
-async def _allowed_ids(
+async def _entitlement(
     request: Request, candidates: list[dict], tool: str, correlation_id: str | None = None
-) -> set[str]:
-    """Entity ids the caller may see (one OPA call); 503 when policy is unavailable.
+) -> EntitlementResult:
+    """Ask `opencg.entitlement` for decisions on `candidates`; 503 when policy is unavailable.
 
-    Every route that returns catalog content goes through this, not only
-    `/retrieve`: `/search/vector`, `GET /entities` and `GET /entities/{id}`.
+    Every route that exposes or mutates catalog content goes through this, not
+    only `/retrieve`: `/search/vector`, `GET /entities`, `GET /entities/{id}`
+    and `DELETE /entities/{id}`.
     """
-    if not candidates:
-        return set()
     auth = security.auth_of(request)
     try:
-        result = await request.app.state.opa.entitle(
+        return await request.app.state.opa.entitle(
             identity=auth.identity,
             auth_method=auth.auth_method,
             request={
@@ -157,6 +205,20 @@ async def _allowed_ids(
         raise HTTPException(
             status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
         ) from None
+
+
+async def _allowed_ids(
+    request: Request, candidates: list[dict], tool: str, correlation_id: str | None = None
+) -> set[str]:
+    """Entity ids the caller may see (one OPA call); 503 when policy is unavailable.
+
+    Wraps `_entitlement` for the read routes (`/search/vector`, `GET /entities`,
+    `GET /entities/{id}`); `DELETE /entities/{id}` calls `_entitlement` directly
+    so it can audit the entitlement reason, package and revision on deny.
+    """
+    if not candidates:
+        return set()
+    result = await _entitlement(request, candidates, tool=tool, correlation_id=correlation_id)
     return {eid for eid, d in result.decisions.items() if d.allow}
 
 

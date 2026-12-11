@@ -237,6 +237,94 @@ async def test_tombstone_missing_returns_none():
 
 
 @pytest.mark.asyncio
+async def test_get_entity_access_fields_selects_four_columns_without_tombstone_filter():
+    row = {
+        "entity_id": "e1",
+        "classification": "confidential:legal",
+        "source": "git",
+        "source_uri": "git://x/contract.md",
+    }
+    conn = _Conn(fetchrow_rows=[row])
+    out = await _store_with(conn).get_entity_access_fields(tenant="default", entity_id="e1")
+    assert out == row
+    kind, sql, args = conn.calls[0]
+    assert kind == "fetchrow"
+    assert args == ("default", "e1")
+    lower = sql.lower()
+    assert "tombstoned_at" not in lower
+    assert "title" not in lower
+    assert "body" not in lower
+
+
+@pytest.mark.asyncio
+async def test_get_entity_access_fields_missing_returns_none():
+    conn = _Conn(fetchrow_rows=[None])
+    out = await _store_with(conn).get_entity_access_fields(tenant="default", entity_id="missing")
+    assert out is None
+
+
+@pytest.mark.asyncio
+async def test_tombstone_binds_expected_classification_only_when_given():
+    conn_without = _Conn(fetchrow_rows=[None])
+    await _store_with(conn_without).tombstone(tenant="default", entity_id="e1")
+    _, sql_without, args_without = conn_without.calls[0]
+    assert "classification =" not in sql_without
+    assert args_without == ("default", "e1")
+
+    called = False
+
+    async def on_conn(_conn):
+        nonlocal called
+        called = True
+
+    conn_with = _Conn(
+        fetchrow_rows=[
+            {
+                "entity_id": "e1",
+                "tenant": "default",
+                "source": "git",
+                "source_uri": "git://x/y",
+                "title": "y",
+                "classification": "internal",
+                "freshness_state": "fresh",
+                "updated_at": datetime(2026, 6, 11),
+                "tombstoned_at": datetime(2026, 6, 11),
+            }
+        ]
+    )
+    out = await _store_with(conn_with).tombstone(
+        tenant="default",
+        entity_id="e1",
+        expected_classification="internal",
+        on_conn=on_conn,
+    )
+    assert out is not None
+    assert called is True
+    _, sql_with, args_with = conn_with.calls[0]
+    assert "AND classification = $3" in sql_with
+    assert args_with == ("default", "e1", "internal")
+
+
+@pytest.mark.asyncio
+async def test_tombstone_classification_mismatch_returns_none_and_skips_on_conn():
+    called = False
+
+    async def on_conn(_conn):
+        nonlocal called
+        called = True
+
+    conn = _Conn(fetchrow_rows=[None])
+    out = await _store_with(conn).tombstone(
+        tenant="default",
+        entity_id="e1",
+        expected_classification="internal",
+        on_conn=on_conn,
+    )
+    assert out is None
+    assert called is False
+
+
+@pytest.mark.asyncio
 async def test_get_evidence_chunks_returns_entity_refs():
     conn = _Conn(
         fetch_rows=[
