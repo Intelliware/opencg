@@ -49,4 +49,14 @@ describe("EntityRow", () => {
     render(<EntityRow entity={base} />);
     expect(screen.getByRole("link")).toHaveAttribute("href", "/entities/e1");
   });
+
+  it("shows the quality badge beside a rated document's title", () => {
+    render(<EntityRow entity={{ ...base, quality_score: 4.2, quality_rating_count: 5 }} />);
+    expect(screen.getByTestId("quality-badge")).toHaveTextContent("4.2");
+  });
+
+  it("shows no badge for an unrated document", () => {
+    render(<EntityRow entity={base} />);
+    expect(screen.queryByTestId("quality-badge")).not.toBeInTheDocument();
+  });
 });

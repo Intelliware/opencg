@@ -59,3 +59,11 @@ export const WithoutDescription: Story = {
 
 export const Empty: Story = NoTitle;
 export const Error: Story = Tombstoned;
+
+export const Rated: Story = {
+  args: { entity: { ...base.entity, quality_score: 4.2, quality_rating_count: 5 } },
+};
+
+export const ProvisionalQuality: Story = {
+  args: { entity: { ...base.entity, quality_score: 2.5, quality_rating_count: 2 } },
+};

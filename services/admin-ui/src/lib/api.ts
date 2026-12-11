@@ -107,6 +107,10 @@ export interface ListEntitiesParams {
   source?: string;
   classification?: string;
   freshness_state?: string;
+  /** `updated` (newest first, the default) or `quality` (highest first, unrated last). */
+  sort?: "updated" | "quality";
+  /** Only documents whose quality score is at or below this. */
+  quality_max?: number;
   limit?: number;
   offset?: number;
 }

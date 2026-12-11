@@ -84,6 +84,51 @@ export const WithDescriptionForAdmin: Story = {
   },
 };
 
+const understanding =
+  "A whistleblowing policy that tells all employees how to report suspected wrongdoing in " +
+  "confidence, who receives reports and how fast they are escalated to the Audit Committee. " +
+  "It relies on the Code of Conduct and the Fraud Policy.";
+
+export const WithUnderstanding: Story = {
+  args: {
+    ...WithDescription.args,
+    entity: {
+      ...WithDescription.args!.entity!,
+      understanding,
+      understanding_meta: {
+        model: "gemma4:31b",
+        prompt_version: "understanding-v1",
+        generated_at: "2026-12-11T09:00:00Z",
+        input_truncated: false,
+        clipped: false,
+      },
+      quality_score: 4.2,
+      quality_rating_count: 5,
+      my_rating: { score: 4, comment: null, created_at: "2026-12-11T10:00:00Z" },
+    },
+    onRateUnderstanding: async (score: number) => ({
+      quality_score: 4.2,
+      quality_rating_count: 5,
+      my_rating: { score, comment: null, created_at: new Date().toISOString() },
+    }),
+  },
+};
+
+export const ChunkHasNoUnderstanding: Story = {
+  args: {
+    ...base,
+    entity: {
+      ...base.entity,
+      title: "Whistleblower Policy (chunk 0)",
+      parent_entity_id: "p0",
+      lineage: {
+        parent: { entity_id: "p0", title: "Whistleblower Policy", source_uri: "git://x" },
+        children: [],
+      },
+    },
+  },
+};
+
 export const WithoutDescription: Story = {
   args: { ...base, entity: { ...base.entity, description: null } },
 };

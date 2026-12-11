@@ -1,10 +1,11 @@
 import Link from "next/link";
-import type { Entity } from "@opencg/shared";
+import type { Entity, UnderstandingRatingResponse } from "@opencg/shared";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DescriptionEditor } from "@/components/DescriptionEditor";
+import { UnderstandingCard } from "@/components/UnderstandingCard";
 
 const BODY_PREVIEW_CHARS = 50_000;
 
@@ -36,6 +37,11 @@ export interface EntityDetailProps {
   canEditDescription?: boolean;
   /** Save (text) or reset (null) the description; resolve to an error message on failure. */
   onSaveDescription?: (text: string | null) => Promise<string | null | void>;
+  /** Rate the document's understanding; resolve to the response or an error message. */
+  onRateUnderstanding?: (
+    score: number,
+    comment: string | null,
+  ) => Promise<UnderstandingRatingResponse | string>;
 }
 
 function metaString(metadata: Record<string, unknown>, key: string): string | null {
@@ -59,8 +65,11 @@ export function EntityDetail({
   onTombstone,
   canEditDescription = false,
   onSaveDescription,
+  onRateUnderstanding,
 }: EntityDetailProps) {
   const tombstoned = entity.tombstoned_at != null;
+  // Only documents have an understanding; chunks are read in their document's context.
+  const isDocument = entity.parent_entity_id == null;
   const bodyTooLong = entity.body.length > BODY_PREVIEW_CHARS;
   const bodyShown = showFullBody ? entity.body : entity.body.slice(0, BODY_PREVIEW_CHARS);
 
@@ -92,6 +101,22 @@ export function EntityDetail({
               onSave={onSaveDescription}
             />
           </div>
+          {isDocument ? (
+            <section aria-labelledby="understanding-heading">
+              <div id="understanding-heading" className="mb-1 text-xs text-muted-foreground">
+                Understanding
+              </div>
+              <UnderstandingCard
+                key={entity.understanding_meta?.generated_at ?? entity.understanding ?? "none"}
+                understanding={entity.understanding}
+                meta={entity.understanding_meta}
+                qualityScore={entity.quality_score}
+                ratingCount={entity.quality_rating_count}
+                myRating={entity.my_rating}
+                onRate={tombstoned ? undefined : onRateUnderstanding}
+              />
+            </section>
+          ) : null}
           {entity.doc_type || entity.owner ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {entity.doc_type ? <Pair label="Document type" value={entity.doc_type} /> : null}
