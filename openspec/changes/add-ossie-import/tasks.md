@@ -27,13 +27,13 @@
 
 ## 5. The writer (`storage/ossie.py`)
 
-- [ ] 5.1 One transaction, in this order: an advisory lock on the tenant and URI; re-read the entity, tombstoned or not, and answer `409` when its classification isn't the one checked; the unchanged test, returning before anything is written (the guard then writes the allow row); insert the pending access-audit row; upsert the entity (D3, D4, D9, D10).
-- [ ] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
-- [ ] 5.3 Ossie kinds on first use, found by their fixed ids (a renamed kind is used, a tombstoned one neither used nor recreated); kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin, and no parent when `Semantic model` is unavailable (D7).
-- [ ] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
-- [ ] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence, keeping a manual link's origin, promoting a candidate and skipping a tombstoned one (D3, D8).
-- [ ] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
-- [ ] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
+- [x] 5.1 One transaction, in this order: an advisory lock on the tenant and URI; re-read the entity, tombstoned or not, and answer `409` when its classification isn't the one checked; the unchanged test, returning before anything is written (the guard then writes the allow row); insert the pending access-audit row; upsert the entity (D3, D4, D9, D10).
+- [x] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
+- [x] 5.3 Ossie kinds on first use, found by their fixed ids (a renamed kind is used, a tombstoned one neither used nor recreated); kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin, and no parent when `Semantic model` is unavailable (D7).
+- [x] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
+- [x] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence, keeping a manual link's origin, promoting a candidate and skipping a tombstoned one (D3, D8).
+- [x] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
+- [x] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
