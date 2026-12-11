@@ -48,7 +48,7 @@ from opencg_ingestion.safe_http import FetchPolicy, Resolver, UnsafeUrlError, ch
 log = logging.getLogger(__name__)
 
 NAME = "custom-api"
-ACCEPTED_TYPES = ("application/json", "+json")
+ACCEPTED_TYPES = ("application/json", "application/+json")
 MAX_ID_CHARS = 512
 MAX_TITLE_CHARS = 500
 MAX_LABEL_CHARS = 200
@@ -368,7 +368,8 @@ class CustomApiConnector(Connector):
     def _request_headers(self) -> tuple[dict[str, str], list[str]]:
         opts: CustomApiOptions = self.options
         headers = dict(opts.headers)
-        headers.setdefault("Accept", "application/json")
+        if not any(name.lower() == "accept" for name in headers):
+            headers["Accept"] = "application/json"
         if opts.auth is None:
             return headers, []
         secret = self.secrets.get(opts.auth.secret)
@@ -431,8 +432,16 @@ class CustomApiConnector(Connector):
         digest: list[tuple[str, str, str]] = []
         for index, record in enumerate(records):
             record_id = self._record_id(record) if isinstance(record, dict) else None
-            if record_id is None or record_id in seen:
-                why = "duplicate id" if record_id is not None else "no usable id"
+            if record_id is None:
+                why = "no usable id"
+            elif record_id in seen:
+                why = "duplicate id"
+            elif any(secret in record_id for secret in secrets):
+                # Never let a secret reach ItemRef.uri, the document or the logs.
+                why = "its id contains a secret of this source"
+            else:
+                why = ""
+            if why:
                 log.warning("skip record %d of source %r: %s", index, self.source.name, why)
                 self._invalid += 1
                 continue
@@ -523,7 +532,7 @@ class CustomApiConnector(Connector):
             return skip(f"its body is over {MAX_FILE_BYTES} bytes")
         if too_many:
             return skip(f"a metadata field has more than {MAX_METADATA_MATCHES} matches")
-        mapped = [title, body, revision, *(k for k in [key] if k), *_strings(metadata)]
+        mapped = [record_id, title, body, revision, *(k for k in [key] if k), *_strings(metadata)]
         if not all(_storable(text) for text in mapped):
             return skip("a mapped value has a NUL character or is not valid UTF-8")
         if len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) > MAX_METADATA_BYTES:

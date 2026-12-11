@@ -373,6 +373,28 @@ def test_an_echoed_token_is_not_ingested(api, caplog):
     assert TOKEN not in caplog.text
 
 
+def test_an_id_that_echoes_a_token_is_skipped_and_never_stored(api, caplog):
+    api.payload = {"items": [{"id": f"x-{TOKEN}", "content": "hi"}, ITEMS[1]]}
+    source = make_source(
+        {"auth": {"header": "Authorization", "secret": "api_token", "prefix": "Bearer "}},
+        secrets={"api_token": {"env": TOKEN_ENV}},
+    )
+    with caplog.at_level(logging.WARNING), connector(source, {"api_token": TOKEN}) as conn:
+        refs = conn.discover()
+        docs = docs_of(conn)
+    assert [r.uri for r in refs] == [PREFIX + "P-2"]
+    assert all(TOKEN not in uri for uri in docs)
+    assert TOKEN not in caplog.text
+
+
+def test_a_caller_accept_header_in_any_case_is_kept(api):
+    source = make_source({"headers": {"ACCEPT": "application/vnd.api+json"}})
+    with connector(source) as conn:
+        docs_of(conn)
+    sent = api.requests[0].headers.get_list("accept")
+    assert sent == ["application/vnd.api+json"]
+
+
 # --- document fields and metadata -----------------------------------------------------------
 
 

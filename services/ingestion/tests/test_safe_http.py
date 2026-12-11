@@ -74,6 +74,10 @@ def resolver_for(table: dict[str, list[str]]):
         ("64:ff9b::a9fe:a9fe", "a cloud metadata address"),
         ("2002:7f00:1::1", "a loopback address"),
         ("2001:0:4136:e378:8000:63bf:80ff:fffe", "a loopback address"),  # Teredo client 127.0.0.1
+        ("64:ff9b:1::7f00:1", "a loopback address"),  # local-use NAT64
+        ("::127.0.0.1", "a loopback address"),  # IPv4-compatible
+        ("::ffff:0:7f00:1", "a loopback address"),  # SIIT
+        ("::169.254.169.254", "a cloud metadata address"),
     ],
 )
 @pytest.mark.parametrize("private_ok", [False, True])
@@ -593,7 +597,7 @@ def test_unaccepted_media_types_are_refused(content_type):
     def handler(request):
         return httpx.Response(200, headers={"content-type": content_type}, content=b"%PDF")
 
-    policy = FetchPolicy(accept_content_types=("application/json", "+json"))
+    policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
     with pytest.raises(FetchError, match="content type"):
         safe_get("https://api.example.com/", policy, transport=mock(handler))
 
@@ -605,8 +609,36 @@ def test_json_media_types_are_accepted(content_type):
     def handler(request):
         return httpx.Response(200, headers={"content-type": content_type}, content=b"{}")
 
-    policy = FetchPolicy(accept_content_types=("application/json", "+json"))
+    policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
     assert safe_get("https://api.example.com/", policy, transport=mock(handler)).content == b"{}"
+
+
+@pytest.mark.parametrize("content_type", ["text/x+json", "text/html+json", "application/+json"])
+def test_plus_json_only_matches_application_types(content_type):
+    def handler(request):
+        return httpx.Response(200, headers={"content-type": content_type}, content=b"{}")
+
+    policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
+    with pytest.raises(FetchError, match="content type"):
+        safe_get("https://api.example.com/", policy, transport=mock(handler))
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "[::1]", "169.254.169.254", "10.0.0.5"])
+def test_the_pinned_backend_refuses_an_ip_literal_on_its_own(host):
+    backend = safe_http.PinnedBackend(
+        FetchPolicy(), safe_http.Deadline(5, time.monotonic), inner=FakeNetwork(OK_RESPONSE)
+    )
+    with pytest.raises(UnsafeUrlError):
+        backend.connect_tcp(host, 443)
+
+
+def test_the_pinned_backend_allows_a_public_ip_literal():
+    network = FakeNetwork(OK_RESPONSE)
+    backend = safe_http.PinnedBackend(
+        FetchPolicy(), safe_http.Deadline(5, time.monotonic), inner=network
+    )
+    backend.connect_tcp(PUBLIC, 443)
+    assert network.connects
 
 
 def test_a_failed_status_reports_its_number_only():
