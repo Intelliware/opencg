@@ -120,7 +120,10 @@ def test_defaults_are_an_unfiltered_first_page_of_fifty():
     assert client.get("/audit/search").status_code == 200
     call = audit.search_calls[0]
     assert call["limit"] == 50 and call["before"] is None
-    assert all(call[k] is None for k in ("correlation_id", "principal", "tool", "entity_id"))
+    assert all(
+        call[k] is None
+        for k in ("correlation_id", "principal", "tool", "entity_id", "since", "until")
+    )
 
 
 def test_cursor_is_decoded_before_the_store():
