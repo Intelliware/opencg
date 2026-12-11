@@ -44,7 +44,7 @@
 
 ## 7. Offline checks
 
-- [ ] 7.1 `make lint typecheck test test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate` (`test` covers the MCP server, shared, pipeline, ingestion, admin UI and scripts suites, since the shared packages and the OPA data feed all of them)
+- [x] 7.1 `make lint typecheck test test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate` (`test` covers the MCP server, shared, pipeline, ingestion, admin UI and scripts suites, since the shared packages and the OPA data feed all of them). All pass (2026-12-10): MCP 97, shared 132, pipeline 261, ingestion 141, UI 277, scripts 410, bench 780, OPA 40/40, and 21 of 21 OpenSpec items. `make secrets-scan` can't read a worktree's history from its container, so the same gitleaks image scanned the branch's diff through `stdin`: no leaks
 
 ## 8. Live stack and joint demo (owner)
 
