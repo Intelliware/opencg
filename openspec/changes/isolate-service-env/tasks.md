@@ -20,9 +20,9 @@
 
 ## 3. Smoke
 
-- [ ] 3.1 `tests/smoke/lib.sh`: `check_service_env`, defined after `check_keycloak_secret_isolation` (design D4): running services from `ps --services --status running` that `config` lists; expected names with a value from `config --format json` through a stdlib `python3` filter on stdin that prints names only; image names from the container's image ID; fail on an extra or a missing name, naming the service and the names only; fail when `ps` or `config` fails or the four openCG services aren't all running
-- [ ] 3.2 `tests/smoke/run.sh`: call it right after the Keycloak check, in both auth modes, with a `pass` line
-- [ ] 3.3 `scripts/tests/test_smoke_service_env.py`, with a stub `docker` as in `test_smoke_keycloak_env.py`: passes on a matching stack; an extra name; a name set by the image; a missing valued name (stale container); `HOSTNAME` in the container but not the image passes; a bare key with no value missing is fine, but held by the container fails; an orphan service not in the configuration is skipped; a failing `ps` and a stack without one of the four openCG services fail; no value from the stubbed `config` output or `inspect` reaches stdout or stderr; a failing `config` fails the check
+- [x] 3.1 `tests/smoke/lib.sh`: `check_service_env`, defined after `check_keycloak_secret_isolation` (design D4): running services from `ps --services --status running` that `config` lists; expected names with a value from `config --format json` through a stdlib `python3` filter on stdin that prints names only; image names from the container's image ID; fail on an extra or a missing name, naming the service and the names only; fail when `ps` or `config` fails or the four openCG services aren't all running
+- [x] 3.2 `tests/smoke/run.sh`: call it right after the Keycloak check, in both auth modes, with a `pass` line
+- [x] 3.3 `scripts/tests/test_smoke_service_env.py`, with a stub `docker` as in `test_smoke_keycloak_env.py`: passes on a matching stack; an extra name; a name set by the image; a missing valued name (stale container); `HOSTNAME` in the container but not the image passes; a bare key with no value missing is fine, but held by the container fails; an orphan service not in the configuration is skipped; a failing `ps` and a stack without one of the four openCG services fail; no value from the stubbed `config` output or `inspect` reaches stdout or stderr; a failing `config` fails the check
 
 ## 4. Messages
 

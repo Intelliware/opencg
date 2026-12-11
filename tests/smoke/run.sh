@@ -231,6 +231,10 @@ if oidc; then
   pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
 fi
 
+say "Each container holds only the settings compose gives it (names only)"
+check_service_env || fail "a container's environment doesn't match the compose configuration (see above)"
+pass "every running service holds exactly its compose settings and its image's"
+
 if oidc; then
   run_timed "token: client credentials for opencg-smoke, -reader, -legal" \
     "$SMOKE_TOKEN_TIMEOUT_SECONDS" fetch_tokens
