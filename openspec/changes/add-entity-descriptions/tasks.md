@@ -1,0 +1,67 @@
+## 1. Roadmap and approval
+
+- [x] 1.1 Add the `add-entity-descriptions` item to the Now band of `ROADMAP.md` with Status `proposed` and Owner `emphilip`; extend `add-document-links`' Scope with the "Related documents" sentence; `make check-roadmap` passes
+- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`
+- [ ] 1.3 Check `openspec list` and the open pull requests for `redesign-admin-data-pages` (PR #36) and `improve-retrieval-basics`; rebase on whichever has landed and re-check the file overlaps named in design.md
+
+## 2. Schema
+
+- [ ] 2.1 Add `infra/postgres/init/095_entity_description.sql` (`ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT`), with the re-runnable header comment used by `080_retrieval_fts.sql`
+- [ ] 2.2 Add `("opencg", "entity", "description") → "095_entity_description.sql"` to `storage/schema.py` `REQUIRED`; extend the readiness unit tests for the pipeline and ingestion
+- [ ] 2.3 Apply the script twice to a scratch volume and confirm both runs succeed
+
+## 3. Description and front-matter rules (ingestion)
+
+- [ ] 3.1 `markdown.py`: a `parse_front_matter(text) -> dict | None` using `yaml.BaseLoader`, and make `document_title()` use it; the existing title tests (including CRLF and the impossible date) pass unchanged
+- [ ] 3.2 New `describe.py`: `describe(text, path, *, front_matter) -> (description, source)` implementing precedence (D2), the prose-paragraph rule (D3), the code and comment rule (D4) and the plain-text clip (D5)
+- [ ] 3.3 `describe.py`: `front_matter_fields(meta) -> (front_matter, owner)` with the whitelist, value caps, 4 KB cap and the excluded keys (D7, D8)
+- [ ] 3.4 Unit tests for every scenario in `specs/ingestion/spec.md`: summary over description, the demo-pack label block, short and structural paragraphs, unparseable front matter, Python docstrings (module and single symbol), a licence header, the sentence clip and the ellipsis cut, inline Markdown, unknown and nested keys, the size cap, `classification` excluded
+- [ ] 3.5 Fixture tests on three real shapes copied into `tests/fixtures/`: one corpus document, one demo-pack document, the smoke Python file
+
+## 4. Ingestion wiring
+
+- [ ] 4.1 `connectors/git.py`: `GitDocument` gains `description`, `owner` and `metadata.front_matter` / `description_source`, independent of the `document_profile` switch
+- [ ] 4.2 `pipeline_runner.py`: pass `description` and `owner` to `insert_entity` for documents and chunks; derive each chunk's description from its own text; leave `front_matter` out of chunk metadata
+- [ ] 4.3 Wrap derivation per entity so an exception gives a null description, no front matter and a warning log (D15); test with a raising stub
+- [ ] 4.4 Test that the embedded text, the Qdrant payload and `content_hash` for a document with front matter are byte-for-byte unchanged (D14)
+
+## 5. Catalogue store and API (pipeline, shared)
+
+- [ ] 5.1 `storage/catalog.py`: `insert_entity` writes and upserts `description` and `owner`; `list_entities` selects `description`, `owner` and `metadata->'front_matter'->>'doc_type' AS doc_type`; `get_entity_with_lineage` selects `description` and `owner`, and lineage parent and children select `description`
+- [ ] 5.2 Fake `_Pool` / `_Conn` tests (the `test_catalog.py` pattern) asserting the SQL and bound arguments for insert, list and detail
+- [ ] 5.3 `opencg_shared/types.py`: `EntityListItem` gains `description`, `owner`, `doc_type`; `EntityRef` gains `description`; all optional
+- [ ] 5.4 `packages/shared/src`: the same fields on `EntityListItem` and `EntityRef`, optional; wire-type tests in both languages
+- [ ] 5.5 `admin_routes.py` tests: an allowed entity returns the fields; a denied entity is a 404 and is not listed (existing entitlement path, now with a description present)
+
+## 6. Backfill
+
+- [ ] 6.1 `cli.py`: `backfill-descriptions [--dry-run] [--batch-size 500]`, keyset batches by `entity_id`, tombstoned rows included, chunk owner from the parent row, `UPDATE` only when values differ, other columns and metadata keys untouched, counts by source printed
+- [ ] 6.2 Refuse to run, naming `095_entity_description.sql`, when the column is missing
+- [ ] 6.3 `Makefile`: `backfill-descriptions` target (with `DRY_RUN=1`), run in the ingestion container like `ingest-git`, and listed in `.PHONY`
+- [ ] 6.4 Fake `_Pool` / `_Conn` tests: a first pass updates changed rows only, a second pass updates none, `--dry-run` writes nothing, the missing-column error
+
+## 7. Minimal admin UI
+
+- [ ] 7.1 `EntityRow`: muted, truncated description line under the title with a tooltip; nothing extra when null
+- [ ] 7.2 `EntityDetail`: Description, Document type and Owner rows above the metadata; descriptions under lineage parent and children
+- [ ] 7.3 Stories with and without a description for both components; unit tests for both states
+- [ ] 7.4 If `redesign-admin-data-pages` has replaced these components before this lands, drop 7.1–7.3 and confirm the redesigned pages read the new fields instead
+
+## 8. Verification on the live stack
+
+- [ ] 8.1 Apply `095_entity_description.sql` with `make db-apply`, confirm `/readyz` goes from 503 to 200, run `make backfill-descriptions DRY_RUN=1`, then `make backfill-descriptions`, then again (0 rows changed)
+- [ ] 8.2 Record the judging SQL from design.md in the pull request: corpus front-matter coverage at least 95%, all 32 demo-pack documents from `first_paragraph`, corpus chunk coverage at least 85%, no description over 300 characters or with a newline, no forbidden `front_matter` keys, no chunk `front_matter`, and `content_hash`, `updated_at`, `body`, `title`, `classification` unchanged against a pre-backfill snapshot
+- [ ] 8.3 Smoke: assert the smoke Markdown and Python fixtures have a non-null description through `GET /entities/{id}`, and that the confidential fixture's detail is a 404 for the reader identity
+- [ ] 8.4 `make smoke` and `make e2e` pass; `make test`, `make lint` and `make typecheck` pass
+
+## 9. Documentation
+
+- [ ] 9.1 `docs/API.md`: the `description`, `owner` and `doc_type` fields on the entity routes, and `description` on lineage entries
+- [ ] 9.2 `docs/ARCHITECTURE.md`: the `description` column and the `owner` meaning in the `opencg.entity` table; add `095_entity_description` to the init script list; `metadata.front_matter` and `description_source` in the metadata notes
+- [ ] 9.3 `docs/OPERATIONS.md`: applying `095_entity_description.sql` to an existing volume, running and re-running the backfill, and rerunning it after an upgrade that changes the rule
+- [ ] 9.4 `make check-docs` passes
+
+## 10. Ship
+
+- [ ] 10.1 `openspec validate add-entity-descriptions --strict` and `make check-roadmap` pass; commit and push; pull request with green `static`, `stack`, `observability` and `dependency-review` checks and one approving review
+- [ ] 10.2 `openspec archive add-entity-descriptions` and delete its `ROADMAP.md` item in the same pull request
