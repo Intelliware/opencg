@@ -373,9 +373,9 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-web-indexer
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.5
 

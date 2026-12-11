@@ -1,0 +1,38 @@
+## 1. Approval
+
+- [ ] 1.1 Proposal passes blind review; approval recorded (owner's instruction to execute the whole roadmap; the owner's final approval is the merge)
+
+## 2. Safe HTTP
+
+- [ ] 2.1 `safe_http.py` (D3): `FetchPolicy`, `check_url`, `check_address` (embedded IPv4 forms, metadata addresses, always-refused and allow-listable categories), `resolve_checked` (every address must pass), `PinnedBackend`, `safe_client` (`trust_env=False`, pinned pool), `safe_get` (redirects re-checked, downgrade refused, sensitive headers dropped across origins, unfollowed redirect with `max_redirects = 0`, deadline, size caps, content type, status), the error classes and `SafeResponse`
+- [ ] 2.2 `test_safe_http.py`: every `Safe HTTP fetching` scenario, plus a test that requests go through `PinnedBackend`
+
+## 3. Page parsing
+
+- [ ] 3.1 `web_html.py` (D8): HTML to Markdown-style text, title fallbacks, charset detection, canonical URL with `<base href>`, robots meta, links with their `rel`, NUL and size rejection; `normalise_url` (D5)
+- [ ] 3.2 `test_web_html.py`: the `Web page content stays data` and normalisation scenarios, and each D8 rule
+
+## 4. The web connector
+
+- [ ] 4.1 Add `protego>=0.7,<0.8` to `services/ingestion/pyproject.toml`; `uv lock`
+- [ ] 4.2 `connectors/web.py`: `WebOptions` (D2) and `validate_source`; `uri_prefix_for`; `sensitive_strings` (D10); the crawl (D4) with injected clock and sleep, robots.txt (D6), canonical identity (D5), the cursor and remembered-page outcomes (D7), `discover`, `list_changes`, `fetch`, `chunk`, `metadata` (D9); the `ingestion.web.crawl` span
+- [ ] 4.3 Register `web` in `registry.CONNECTORS`, remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
+- [ ] 4.4 `test_web_connector.py`: `check_connector_contract`; every scenario of `Web connector`, `Web source options are checked at startup`, `Web crawl stays inside its allow-list`, `Web crawler obeys robots.txt`, `Web crawler is polite`, `Web crawler obeys nofollow and noindex`, `Canonical URLs decide web page identity`, `Web crawler skips binaries`, `Web crawl is bounded`, `Web change detection`, `Web pages that are gone are tombstoned`, `Web classification by host` and `Web errors don't expose hosts`; full runs through `sync.run_source` with the framework's fakes for deletion with audit rows, a failure holding the cursor, the host classification map and redaction
+- [ ] 4.5 `/connectors` test: `web` is supported and lists a configured web source without its URLs
+
+## 5. Documentation
+
+- [ ] 5.1 `docs/OPERATIONS.md`: configuring a web source (options, scope, private hosts, politeness, limits, the `User-Agent`), what is deleted and when, scope changes leaving old pages live, the egress-policy recommendation
+- [ ] 5.2 `docs/API.md`: `web` in the connectors list; `docs/ARCHITECTURE.md`: the connector list
+- [ ] 5.3 Commented `web` example in `opencg.yaml`
+- [ ] 5.4 `CHANGELOG.md` entry; `make check-docs`
+
+## 6. Verification
+
+- [ ] 6.1 Offline: `make lint typecheck test-ingestion test-shared check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-web-indexer --strict`
+- [ ] 6.2 Live stack (owner): rebuild the ingestion image, then `make smoke` and `make e2e`
+- [ ] 6.3 Live stack (owner): add a `web` source for a small public site you may crawl to `opencg.yaml`, rebuild and restart ingestion, run `opencg-ingest source <name>`, check that `/connectors` shows `web` supported with the source, that a second run prints `unchanged`, and that retrieval returns a crawled page
+
+## 7. Archive
+
+- [ ] 7.1 After `add-connector-framework` is archived and this change merges, `openspec archive add-web-indexer` and delete its `ROADMAP.md` item in the same pull request (rebase the MODIFIED blocks on `add-custom-api-connector`'s archived text if it archived first)
