@@ -261,14 +261,15 @@ A complete re-ingest also removes what the repository no longer holds. Every fil
 
 - a file deleted or renamed upstream, and every chunk under it;
 - a chunk that a changed file no longer produces, such as a removed section or function;
-- a file the run now skips: larger than 1 MB, no longer valid UTF-8, or newly listed in `.graphifyignore`.
+- a file the run now skips: larger than 1 MB, or no longer valid UTF-8;
+- a code file newly listed in `.graphifyignore`. Text files such as Markdown are discovered by extension and ignore entries don't apply to them, so they stay live.
 
 It then deletes the vector points of every tombstoned chunk under the prefix. The summary line ends with `tombstoned=<n>`, the number of entities tombstoned, and `GET /runs/recent` shows the same count as `tombstoned`.
 
 The sweep never runs when it can't trust the tree:
 
 - A run that fails, or whose file listing fails, tombstones nothing.
-- A run stopped early by `--max-documents` or `--max-chunks` skips the sweep and reports `tombstoned=skipped`.
+- A run stopped early by `--max-documents` or `--max-chunks` skips the sweep: the CLI prints `tombstoned=skipped`, and `GET /runs/recent` leaves `tombstoned` empty (`null`).
 - A file that is found but can't be read keeps its rows, in case the error is temporary.
 - A row another run wrote after this run started is kept.
 

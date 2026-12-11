@@ -279,8 +279,9 @@ class CatalogStore:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         """The subset of `entity_ids` that exist and are not tombstoned.
 
-        Tombstoning never touches Qdrant, so anything served from the vector
-        index must pass through this before it reaches a caller.
+        An admin tombstone leaves the Qdrant point in place, and the ingestion
+        sweep deletes points only best-effort, so anything served from the
+        vector index must pass through this before it reaches a caller.
         """
         if not entity_ids:
             return set()

@@ -52,8 +52,10 @@ class _Store:
     fail_audit: bool = False
     fail_cleanup_query: bool = False
     clock: datetime = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
-    # Called just before each guarded tombstone: lets a test play a concurrent writer.
+    # Called just before each guarded tombstone, and before the cleanup query:
+    # lets a test play a concurrent writer.
     before_tombstone: Any = None
+    before_cleanup: Any = None
 
     def tick(self) -> datetime:
         self.clock += timedelta(seconds=1)
@@ -105,6 +107,8 @@ class _Store:
         return {"entity_id": entity_id}
 
     async def tombstoned_chunk_ids(self, *, tenant, source, uri_prefix):
+        if self.before_cleanup is not None:
+            self.before_cleanup(self)
         if self.fail_cleanup_query:
             raise RuntimeError("postgres went away")
         return [
@@ -400,20 +404,24 @@ async def test_without_a_sweep_nothing_is_tombstoned(env):
 
 @pytest.mark.asyncio
 async def test_row_rewritten_before_its_tombstone_is_kept(env):
-    store, _, _, cfg = env
-    await _ingest(store, cfg, [_doc("a.md"), _doc("b.md")])
-    gone = store.id_of(f"{PREFIX}b.md")
+    store, vector, _, cfg = env
+    await _ingest(store, cfg, [_doc("a.md"), _doc("b.md", "one\n\ntwo")])
+    rewritten = {store.id_of(f"{PREFIX}b.md"), store.id_of(f"{PREFIX}b.md#chunk=0")}
+    swept = store.id_of(f"{PREFIX}b.md#chunk=1")
 
     def concurrent_writer(s: _Store, entity_id: str) -> None:
-        if entity_id == gone:
-            s.rows[gone].updated_at = s.tick()  # another run re-wrote b.md just now
+        if entity_id in rewritten:
+            s.rows[entity_id].updated_at = s.tick()  # another run re-wrote it just now
 
     store.before_tombstone = concurrent_writer
     summary = await _ingest(store, cfg, [_doc("a.md")])
 
-    assert f"{PREFIX}b.md" in store.live(PREFIX)
-    assert summary.tombstoned == 1  # only b.md's chunk
-    assert gone not in {a[7] for a in store.audit}
+    assert summary.tombstoned == 1  # only the chunk nobody rewrote
+    assert {f"{PREFIX}b.md", f"{PREFIX}b.md#chunk=0"} <= store.live(PREFIX)
+    assert {a[7] for a in store.audit} == {swept}
+    chunk = store.id_of(f"{PREFIX}b.md#chunk=0")
+    assert chunk in vector.points and chunk not in vector.deleted
+    assert swept not in vector.points
 
 
 @pytest.mark.asyncio
@@ -471,7 +479,25 @@ async def test_points_left_by_an_earlier_failed_cleanup_are_retried(env):
 
 
 @pytest.mark.asyncio
-async def test_restored_chunk_keeps_its_point(env):
+async def test_chunk_restored_before_the_cleanup_keeps_its_point(env):
+    store, vector, _, cfg = env
+    await _ingest(store, cfg, [_doc("a.md"), _doc("b.md")])
+    chunk = store.id_of(f"{PREFIX}b.md#chunk=0")
+
+    def concurrent_restore(s: _Store) -> None:
+        # Another run re-ingests b.md between this run's tombstones and its cleanup.
+        s.rows[chunk].tombstoned_at = None
+        s.rows[chunk].updated_at = s.tick()
+
+    store.before_cleanup = concurrent_restore
+    summary = await _ingest(store, cfg, [_doc("a.md")])
+
+    assert summary.tombstoned == 2  # b.md and its chunk were swept...
+    assert chunk in vector.points and chunk not in vector.deleted  # ...but the point stays
+
+
+@pytest.mark.asyncio
+async def test_file_that_comes_back_is_restored_with_its_point(env):
     store, vector, _, cfg = env
     await _ingest(store, cfg, [_doc("a.md"), _doc("b.md")])
     await _ingest(store, cfg, [_doc("a.md")])
@@ -480,6 +506,41 @@ async def test_restored_chunk_keeps_its_point(env):
     chunk = store.id_of(f"{PREFIX}b.md#chunk=0")
     assert f"{PREFIX}b.md#chunk=0" in store.live(PREFIX)
     assert chunk in vector.points
+
+
+# --- through the real walk: skipped and ignored files ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_files_the_walk_now_skips_or_ignores_are_swept(env, tmp_path):
+    store, _, _, cfg = env
+    repo = tmp_path / "repo"
+    (repo / "vendor").mkdir(parents=True)
+    (repo / "keep.md").write_text("keep")
+    (repo / "big.md").write_text("small for now")
+    (repo / "latin1.md").write_text("plain for now")
+    (repo / "vendor" / "lib.py").write_text("def vendored():\n    return 1\n")
+
+    def walk() -> list[GitDocument]:
+        return list(
+            git_connector.walk_repo(
+                tenant=TENANT,
+                repo_url="https://example.com/repo.git",
+                repo_path=repo,
+                revision="r",
+            )
+        )
+
+    await _ingest(store, cfg, walk())
+    assert f"{PREFIX}vendor/lib.py" in store.live(PREFIX)
+
+    (repo / "big.md").write_text("x" * (git_connector.MAX_FILE_BYTES + 1))
+    (repo / "latin1.md").write_bytes("caf\xe9".encode("latin-1"))
+    (repo / ".graphifyignore").write_text("vendor/\n")
+    summary = await _ingest(store, cfg, walk())
+
+    assert summary.tombstoned == 6  # three files and one chunk each
+    assert store.live(PREFIX) == {f"{PREFIX}keep.md", f"{PREFIX}keep.md#chunk=0"}
 
 
 # --- run(): clock before the clone, actor, metric ---------------------------------
