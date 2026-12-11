@@ -20,8 +20,8 @@
 
 ## 4. Compression stage (D7)
 
-- [ ] 4.1 `stages/compress.py`: duplicates, whole-fragment fit in order, truncation only when nothing fits (boundary rules and ` […]`), decisions and span counts
-- [ ] 4.2 Unit tests: each rule, the spec's 600/600/300 example, truncation boundaries (paragraph, line, sentence, hard cut), the marker that doesn't fit, and a randomised check that the kept fragments never exceed the budget
+- [x] 4.1 `stages/compress.py`: duplicates, whole-fragment fit in order, truncation only when nothing fits (boundary rules and ` […]`), decisions and span counts
+- [x] 4.2 Unit tests: each rule, the spec's 600/600/300 example, truncation boundaries (paragraph, line, sentence, hard cut), the marker that doesn't fit, and a randomised check that the kept fragments never exceed the budget
 
 ## 5. Wiring (D1)
 
