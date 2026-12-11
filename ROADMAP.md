@@ -384,15 +384,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-background-enrichment
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** L
+- **Owner:** `emphilip`
 - **Capabilities:** new: background-enrichment, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
 
 **Problem:** nothing happens after ingest: freshness is never updated and relationships are only extracted once.
 
-**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference.
+**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference over recently changed documents. Inference across the whole graph is `add-global-relationship-inference`.
 
 ### add-usage-feedback
 
@@ -539,6 +540,18 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 **Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
 
 ## Later
+
+### add-global-relationship-inference
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** background-enrichment, knowledge-graph
+- **Depends on:** add-background-enrichment
+- **Source:** add-foundation 11.4 (weekly global run); split from add-background-enrichment
+
+**Problem:** relationship inference only looks inside one recently changed document, so relations between concepts that never share a document are never proposed.
+
+**Scope:** a weekly worker schedule that picks candidate concept pairs across documents (shared neighbours or co-mention), asks the chat model for vocabulary relations with a token budget per run, and writes candidate edges with evidence, measured for review load before it is turned on by default.
 
 ### add-sharepoint-connector
 
