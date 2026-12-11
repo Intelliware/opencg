@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-supersession-aware-retrieval` (Now band, the benchmark programme). When a document is replaced by a newer version, both versions stay live in the catalogue and both compete in retrieval. An agent can then quote a superseded value, such as an old fee or an old recovery rate, next to the current one, or instead of it.
