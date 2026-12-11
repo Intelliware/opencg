@@ -2,11 +2,13 @@
 
 Documents declare versions in front matter (`supersedes`, `superseded_by`); ingestion
 records them in catalogue metadata and `CatalogStore.supersession_links` resolves them
-against live documents (design D3). This stage runs before entitle and moves superseded
-candidates after every current one, so entitlement backfill fills `top_k` with current
-versions while still deciding every candidate in one OPA call (D4). After entitle,
-`exclude` removes the superseded ones that were allowed, unless the request asked for
-history (D5). Fragments from versioned documents get a `version` object (D6).
+against live documents (design D3). By default this stage runs before entitle and moves
+superseded candidates after every current one, so entitlement backfill fills `top_k`
+with current versions while still deciding every candidate in one OPA call (D4); after
+entitle, `exclude` removes the superseded ones that were allowed. For history (D5),
+entitle cuts in fused order, so a relevant old version keeps its place in `top_k`, and
+the kept candidates are then put current first. Fragments from versioned documents get
+a `version` object (D6).
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ class VersionCatalog(Protocol):
 @dataclass(frozen=True)
 class SupersessionOutcome:
     mode: str  # EXCLUDE or HISTORY
-    ordered: list[Candidate]  # current candidates, then superseded ones, each in fused order
+    ordered: list[Candidate]  # what entitle gets: current first (exclude) or fused (history)
     superseded: dict[str, list[str]] = field(default_factory=dict)  # candidate -> successors
     versions: dict[str, FragmentVersion] = field(default_factory=dict)  # candidate -> version
 
@@ -93,23 +95,30 @@ async def run(
         or _strings(d.get("supersedes"))
         or _strings(d.get("superseded_by"))
     }
-    ordered = [c for c in candidates if c.entity_id not in superseded] + [
+    ordered = _current_first(candidates, superseded) if mode == EXCLUDE else list(candidates)
+    return SupersessionOutcome(mode=mode, ordered=ordered, superseded=superseded, versions=versions)
+
+
+def _current_first(candidates: list[Candidate], superseded: dict) -> list[Candidate]:
+    """Current candidates, then superseded ones, each group in the order given."""
+    return [c for c in candidates if c.entity_id not in superseded] + [
         c for c in candidates if c.entity_id in superseded
     ]
-    return SupersessionOutcome(mode=mode, ordered=ordered, superseded=superseded, versions=versions)
 
 
 def exclude(
     outcome: SupersessionOutcome, allowed: list[Candidate], overflow: list[dict]
 ) -> tuple[list[Candidate], list[dict], list[dict]]:
-    """Default mode, after entitle: drop allowed superseded candidates.
+    """After entitle: drop allowed superseded candidates, or for history rank them last.
 
     Returns (allowed, overflow, drops). An overflow (`beyond_top_k`) entry for a
     superseded candidate becomes a `superseded` drop; denied candidates are never
     passed in, so a policy decision always stands.
     """
-    if outcome.mode != EXCLUDE or not outcome.superseded:
+    if not outcome.superseded:
         return allowed, overflow, []
+    if outcome.mode == HISTORY:
+        return _current_first(allowed, outcome.superseded), overflow, []
 
     def drop(entity_id: str) -> dict:
         return {

@@ -50,7 +50,7 @@ None.
 - **Security:** no new route, so `ROUTE_ACTIONS` is unchanged. The OPA call, its input and the policy are unchanged; every candidate is still decided in one call. A link joins only documents of the same repository and classification, so one repository can't hide another repository's documents, and a fragment's `version` object holds only its own document's declared fields plus its status.
 - **Benchmark:** measured as an A4-onward row against the reference row on the evaluation set, under the harness's keep rule. The keep target is entitled accuracy, because the harness offers no supersession target. The scorecard's supersession accuracy and its `stale` and `mixed` shares are this item's own measure (design D10, open question 2). The run needs corpus v1.1.0, which `add-benchmark-harness` publishes, and the owner's paid gemma4:31b run.
 - **Neighbours:**
-  - `add-rerank-and-compression` also reorders candidates. A rerank must run before this stage, or it would undo the history ordering (design, Risks);
+  - `add-rerank-and-compression` also reorders candidates. A rerank must run before this stage's post-entitle step, or it would undo the history ordering (design, Risks);
   - `add-answerability-check` reads retrieval scores, which this change doesn't alter;
   - `add-document-links` imports declared links as graph edges, and could later import these too (open question 1);
   - `add-comparison-demo` uses this change for its superseded-value scene.

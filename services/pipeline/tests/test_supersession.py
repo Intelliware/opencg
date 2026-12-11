@@ -76,6 +76,38 @@ async def test_superseded_candidates_move_after_current_ones_in_fused_order():
 
 
 @pytest.mark.asyncio
+async def test_history_keeps_fused_order_for_entitle():
+    links = _Links({"old-0": OLD, "new-0": NEW}, successors={"doc-old": ["doc-new"]})
+    cands = [_candidate(e) for e in ("old-0", "a", "new-0")]
+    out = await supersession.run(
+        catalog=links, tenant="t", candidates=cands, include_superseded=True
+    )
+    assert [c.entity_id for c in out.ordered] == ["old-0", "a", "new-0"]
+    assert out.superseded == {"old-0": ["doc-new"]}
+
+
+@pytest.mark.asyncio
+async def test_a_chain_leaves_only_the_newest_current():
+    v1 = {"document": "doc-v1", "doc_id": "v1", "superseded_by": ["v2"]}
+    v2 = {"document": "doc-v2", "doc_id": "v2", "supersedes": ["v1"], "superseded_by": ["v3"]}
+    v3 = {"document": "doc-v3", "doc_id": "v3", "supersedes": ["v2"]}
+    links = _Links(
+        {"c1": v1, "c2": v2, "c3": v3},
+        successors={"doc-v1": ["doc-v2"], "doc-v2": ["doc-v3"]},
+    )
+    cands = [_candidate(e) for e in ("c1", "c2", "c3")]
+    out = await supersession.run(
+        catalog=links, tenant="t", candidates=cands, include_superseded=False
+    )
+    assert [c.entity_id for c in out.ordered] == ["c3", "c1", "c2"]
+    assert {e: v.status for e, v in out.versions.items()} == {
+        "c1": "superseded",
+        "c2": "superseded",
+        "c3": "current",
+    }
+
+
+@pytest.mark.asyncio
 async def test_versions_come_from_the_document_with_the_resolved_status():
     links = _Links({"old-0": OLD, "new-0": NEW}, successors={"doc-old": ["doc-new"]})
     out = await supersession.run(
@@ -144,10 +176,13 @@ def test_exclude_drops_allowed_and_overflow_superseded_candidates():
     ]
 
 
-def test_history_keeps_everything():
+def test_history_keeps_everything_and_ranks_superseded_last():
     out = supersession.SupersessionOutcome(mode="history", ordered=[], superseded={"s1": ["n"]})
-    allowed = [_candidate("c1"), _candidate("s1")]
-    assert supersession.exclude(out, allowed, []) == (allowed, [], [])
+    allowed = [_candidate("s1"), _candidate("c1")]
+    overflow = [{"entity_id": "c2", "decision": "drop", "reason": "beyond_top_k"}]
+    kept, rest, drops = supersession.exclude(out, allowed, overflow)
+    assert [c.entity_id for c in kept] == ["c1", "s1"]
+    assert (rest, drops) == (overflow, [])
 
 
 # --- through /retrieve ------------------------------------------------------------------
@@ -264,6 +299,7 @@ def test_the_superseded_version_is_left_out_and_audited():
     ]
     [row] = audit.rows
     assert row["candidate_ids"] == ["old-0", "new-0", "other"]  # fused order
+    assert [d["entity_id"] for d in row["candidate_decisions"]] == ["old-0", "new-0", "other"]
     assert _decisions(row)["old-0"] == {
         "entity_id": "old-0",
         "decision": "drop",
@@ -323,6 +359,22 @@ def test_history_ranks_the_old_version_after_its_replacement():
     assert sup.attributes["demoted"] == 1
 
 
+def test_history_keeps_a_relevant_old_version_within_top_k():
+    hits = [_hit(e) for e in ("new-0", "old-0", "c1", "c2", "c3")]
+    catalog = _versions_catalog(hits)
+    opa = FakeOpa()
+    client, audit = _client(catalog, opa)
+    demoted = _counted("demoted")
+    resp = client.post("/retrieve", json=_body(include_superseded=True, top_k=3))
+    frags = resp.json()["fragments"]
+    assert [f["entity_id"] for f in frags] == ["new-0", "c1", "old-0"]
+    assert frags[-1]["version"]["status"] == "superseded"
+    assert _counted("demoted") == demoted + 1
+    assert len(opa.entitle_calls) == 1
+    decisions = _decisions(audit.rows[0])
+    assert [decisions[e]["reason"] for e in ("c2", "c3")] == ["beyond_top_k", "beyond_top_k"]
+
+
 def test_history_counts_only_allowed_superseded_candidates():
     hits = [_hit("old-0", "confidential:payments"), _hit("old-1"), _hit("new-0")]
     catalog = _Catalog(
@@ -342,8 +394,10 @@ def test_history_counts_only_allowed_superseded_candidates():
 def test_a_denied_superseded_candidate_stays_denied():
     catalog = _versions_catalog([_hit("old-0", "confidential:payments"), _hit("new-0")])
     client, audit = _client(catalog, FakeOpa(deny_classifications={"confidential:payments"}))
+    excluded = _counted("excluded")
     resp = client.post("/retrieve", json=_body())
     assert [f["entity_id"] for f in resp.json()["fragments"]] == ["new-0"]
+    assert _counted("excluded") == excluded
     old = _decisions(audit.rows[0])["old-0"]
     assert (old["decision"], old["reason"]) == ("deny", "classification_restricted")
 

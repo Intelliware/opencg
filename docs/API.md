@@ -21,7 +21,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 | `POST /retrieve` | Run the retrieval pipeline (body below); returns fragments, a per-stage `usage` envelope and the context hash; writes one audit row |
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |
 
-`POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
+`POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?, include_superseded?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
 
 Superseded document versions are left out unless the body sets `include_superseded: true` (a boolean; any other value returns `422`), which ranks them after every current fragment instead. A fragment from a versioned document carries a `version` object (`document_id`, `version`, `effective`, `status`, `supersedes`, `superseded_by`); other fragments have no `version` key. See [`MCP.md`](./MCP.md#superseded-document-versions).
 

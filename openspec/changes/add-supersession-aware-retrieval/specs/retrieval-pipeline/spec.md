@@ -50,7 +50,7 @@ Document S SHALL supersede document D only when D's metadata `superseded_by` con
 
 ### Requirement: Superseded candidates ranked last
 
-The supersession stage SHALL move superseded candidates after every current candidate, keeping fused order within each group, before entitle. Entitle MUST still send every candidate to the `opencg.entitlement` policy in one request, and its first-`top_k`-allowed cut MUST follow this order instead of fused order. The audit row's `candidate_ids` MUST stay in fused order.
+Unless the request sets `include_superseded`, the supersession stage SHALL move superseded candidates after every current candidate, keeping fused order within each group, before entitle. Entitle MUST still send every candidate to the `opencg.entitlement` policy in one request, and its first-`top_k`-allowed cut MUST follow this order instead of fused order. The audit row's `candidate_ids` MUST stay in fused order.
 
 #### Scenario: One policy call over every candidate
 
@@ -84,13 +84,19 @@ Unless the request sets `include_superseded`, every allowed superseded candidate
 
 ### Requirement: Superseded versions on request
 
-When the request sets `include_superseded = true`, superseded candidates SHALL be kept, ranked after every current candidate. They MUST count towards `top_k` and the token budget like any other candidate. `include_superseded` MUST be a JSON boolean: `/retrieve` MUST reject any other value with HTTP 422.
+When the request sets `include_superseded = true`, entitle SHALL cut to `top_k` in fused order, and the kept superseded candidates MUST then be ranked after every kept current candidate, before the token budget. They MUST count towards `top_k` and the budget like any other candidate. `include_superseded` MUST be a JSON boolean: `/retrieve` MUST reject any other value with HTTP 422.
 
 #### Scenario: History ranks the old version below its replacement
 
 - **WHEN** a request sets `include_superseded = true` and retrieves chunks from both `fee-schedule` and `fee-schedule-v1`
 - **THEN** every superseded fragment, `fee-schedule-v1`'s included, comes after every current fragment
 - **AND** each `fee-schedule-v1` fragment's `version.status` is `superseded`
+
+#### Scenario: A relevant old version keeps its place in top_k
+
+- **WHEN** a request sets `include_superseded = true` and `top_k = 3`, and the fused order is `fee-schedule`, `fee-schedule-v1`, `c1`, `c2`, `c3`, all allowed
+- **THEN** the fragments are `fee-schedule`, `c1`, `fee-schedule-v1`, in that order
+- **AND** `c2` and `c3` are recorded as `beyond_top_k`
 
 #### Scenario: A non-boolean is rejected
 
@@ -143,7 +149,7 @@ When the supersession stage runs, a fragment from a document that declares neith
 
 ### Requirement: Supersession telemetry
 
-When the stage runs, the `pipeline.supersession` span SHALL record `mode`, `candidates_in`, `superseded` and `demoted` (candidates found superseded, and in history mode ranked last, before entitle) and `latency_ms`. After entitle succeeds, the `pipeline.retrieve` span MUST record `superseded_excluded`. Stage latency MUST go to `opencg_stage_latency_seconds{stage="supersession"}`, and `usage.by_stage` MUST include a zero-token `supersession` entry. The stage MUST NOT call a model.
+When the stage runs, the `pipeline.supersession` span SHALL record `mode`, `candidates_in`, `superseded` and `demoted` (in history mode, the superseded candidates found before entitle, else 0) and `latency_ms`. After entitle succeeds, the `pipeline.retrieve` span MUST record `superseded_excluded`. Stage latency MUST go to `opencg_stage_latency_seconds{stage="supersession"}`, and `usage.by_stage` MUST include a zero-token `supersession` entry. The stage MUST NOT call a model.
 
 #### Scenario: Exclusions are recorded
 
@@ -153,7 +159,7 @@ When the stage runs, the `pipeline.supersession` span SHALL record `mode`, `cand
 
 ### Requirement: Supersession counter
 
-`opencg_retrieval_superseded_total{tenant,action}` SHALL increase, after entitle succeeds, by the allowed superseded candidates removed (`action="excluded"`), or in history mode by the allowed superseded candidates kept within `top_k` (`action="demoted"`). Denied candidates MUST never be counted, and a request that fails before entitle completes MUST NOT increase it.
+`opencg_retrieval_superseded_total{tenant,action}` SHALL increase, after entitle succeeds, by the allowed superseded candidates removed (`action="excluded"`), or in history mode by the allowed superseded candidates kept within `top_k` and ranked last (`action="demoted"`). Denied candidates MUST never be counted, and a request that fails before entitle completes MUST NOT increase it.
 
 #### Scenario: Exclusions are counted
 
