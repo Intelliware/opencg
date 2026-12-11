@@ -1,6 +1,6 @@
 ## 0. Approval
 
-- [ ] 0.1 Blind proposal review passes; record approval in proposal.md under the owner's 2026-12-08 instruction (the owner's merge is the final approval, design open question 3) and set the `ROADMAP.md` item to `in-progress`
+- [x] 0.1 Blind proposal review passes; record approval in proposal.md under the owner's 2026-12-08 instruction (the owner's merge is the final approval, design open question 3) and set the `ROADMAP.md` item to `in-progress`
 
 ## 1. Schema, config and shared pieces
 

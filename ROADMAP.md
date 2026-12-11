@@ -130,7 +130,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-document-links
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** knowledge-graph, ingestion, mcp-server, entitlement-audit
 - **Depends on:** add-graph-entitlement
