@@ -115,12 +115,24 @@ export interface EntityListItem {
   freshness_state: string;
   updated_at: string;
   tombstoned_at?: string | null;
+  /** One plain line, at most 300 characters; null when the entity's text yields none. */
+  description?: string | null;
+  /** The front-matter `owner`, when the document declares one. */
+  owner?: string | null;
+  /** The front-matter `doc_type`, when the document declares one. */
+  doc_type?: string | null;
 }
 
 export interface EntityRef {
   entity_id: string;
   title?: string | null;
   source_uri: string;
+  description?: string | null;
+}
+
+/** `PATCH /entities/{id}` body: new text, or null to reset to the document's own text. */
+export interface EntityDescriptionEdit {
+  description: string | null;
 }
 
 export interface EntityLineage {

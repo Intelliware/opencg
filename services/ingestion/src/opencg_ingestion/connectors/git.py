@@ -21,10 +21,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
 from graphify import collect_files
 
-from opencg_ingestion.markdown import MARKDOWN_EXTS, FenceTracker, front_matter
+from opencg_ingestion.describe import document_fields
+from opencg_ingestion.markdown import (
+    MARKDOWN_EXTS,
+    FenceTracker,
+    front_matter,
+    parse_front_matter,
+)
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +66,9 @@ class GitDocument:
     source_revision: str
     content_hash: str
     metadata: dict
+    # add-entity-descriptions: derived from the text, never from a model.
+    description: str | None = None
+    owner: str | None = None
 
 
 def _stable_id(tenant: str, source_uri: str) -> str:
@@ -119,19 +127,12 @@ def document_title(text: str, fallback: str) -> str:
     The YAML front-matter `title`, else the first level-1 heading outside fenced
     code, else `fallback` (the relative path). Source URIs never use it.
     """
-    meta_text, body_start = front_matter(text)
-    if meta_text is not None:
-        try:
-            # BaseLoader keeps every scalar a string: safe_load builds dates and
-            # raises ValueError on one that can't exist, such as 2025-02-30.
-            # An out-of-range escape such as "\U00110000" still raises ValueError.
-            meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
-        except (yaml.YAMLError, ValueError):
-            meta = None
-        if isinstance(meta, dict):
-            title = meta.get("title")
-            if isinstance(title, str) and title.strip():
-                return title.strip()
+    meta = parse_front_matter(text)
+    if meta is not None:
+        title = meta.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    _, body_start = front_matter(text)
     fences = FenceTracker()
     for line in text[body_start:].splitlines():
         if fences.feed(line):
@@ -183,6 +184,9 @@ def walk_repo(
         rel = path.relative_to(repo_path).as_posix()
         source_uri = f"git://{repo_name}/{rel}"
         markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
+        # Descriptions don't depend on the `document_profile` switch: they never
+        # reach the embedded text (add-entity-descriptions, design D14).
+        fields = document_fields(text, rel, source_uri=source_uri)
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
             title=document_title(text, rel) if markdown else rel,
@@ -191,7 +195,14 @@ def walk_repo(
             source_uri=source_uri,
             source_revision=revision,
             content_hash=_content_hash(data),
-            metadata={"path": rel, "ext": path.suffix.lower(), "size": len(data)},
+            metadata={
+                "path": rel,
+                "ext": path.suffix.lower(),
+                "size": len(data),
+                **fields.metadata,
+            },
+            description=fields.description,
+            owner=fields.owner,
         )
 
 

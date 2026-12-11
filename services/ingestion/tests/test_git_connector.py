@@ -196,3 +196,83 @@ def test_non_markdown_keeps_the_path_as_title(tmp_path: Path):
     assert docs["notes.txt"].title == "notes.txt"
     assert docs["guide.md"].title == "The Guide"
     assert docs["guide.md"].source_uri == "git://x/guide.md"
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+import hashlib  # noqa: E402
+
+from opencg_ingestion import describe  # noqa: E402
+
+_FRONT = (
+    "---\ntitle: Whistleblower\nsummary: How employees report suspected wrongdoing.\n"
+    "owner: Chief Human Resources Officer\nclassification: confidential:hr\n"
+    "doc_type: policy\nrelated: [a, b]\n---\n# Whistleblower\n\nBody text.\n"
+)
+
+
+def test_walk_repo_sets_description_owner_and_front_matter(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    (repo / "data.json").write_text('{"a": 1}')
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    policy = docs["policy.md"]
+    assert policy.description == "How employees report suspected wrongdoing."
+    assert policy.owner == "Chief Human Resources Officer"
+    assert policy.metadata["description_source"] == "front_matter"
+    assert policy.metadata["description_derived"] == policy.description
+    assert policy.metadata["front_matter"] == {"doc_type": "policy", "related": ["a", "b"]}
+    # content_hash stays the SHA-256 of the file's bytes (design D10).
+    assert policy.content_hash == hashlib.sha256(_FRONT.encode()).hexdigest()
+    assert policy.body == _FRONT
+    data = docs["data.json"]
+    assert data.description is None
+    assert "description_source" not in data.metadata
+
+
+def test_descriptions_do_not_depend_on_the_document_profile_switch(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    [doc] = walk_repo(
+        tenant="t",
+        repo_url="https://example.com/x.git",
+        repo_path=repo,
+        revision="r",
+        content_titles=False,
+    )
+    assert doc.description == "How employees report suspected wrongdoing."
+
+
+def test_a_description_error_does_not_stop_the_walk(tmp_path: Path, monkeypatch, caplog):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for i in range(10):
+        (repo / f"doc{i}.md").write_text(
+            f"# Doc {i}\n\nA paragraph long enough to be the description of doc {i}.\n"
+        )
+    real = describe.describe
+
+    def flaky(text, path, *, front_matter):
+        if path == "doc3.md":
+            raise RuntimeError("bad rule")
+        return real(text, path, front_matter=front_matter)
+
+    monkeypatch.setattr(describe, "describe", flaky)
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    assert len(docs) == 10
+    assert docs["doc3.md"].description is None
+    assert "front_matter" not in docs["doc3.md"].metadata
+    assert docs["doc4.md"].description.startswith("A paragraph long enough")
+    assert "git://x/doc3.md" in caplog.text

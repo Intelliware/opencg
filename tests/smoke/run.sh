@@ -759,6 +759,21 @@ UNCHANGED="$(psql_value "SELECT reason IS DISTINCT FROM 'tampered' FROM opencg.a
 [ "$UNCHANGED" = t ] || fail "access_audit_log row $AUDIT_ROW_ID changed"
 pass "UPDATE, DELETE and TRUNCATE rejected; 070_access_audit.sql re-applied with rows intact"
 
+say "Entity edit log is append-only (add-entity-descriptions)"
+# Each statement runs after an INSERT in a transaction that is rolled back, so
+# the row triggers have a row to fire on and nothing is left behind.
+EDIT_LOG_INSERT="INSERT INTO opencg.entity_edit_log (tenant, entity_id, field, old_value, new_value, principal_id) VALUES ('smoke', '$ENTITY_ID', 'description', 'a', 'b', 'smoke')"
+for statement in \
+  "UPDATE opencg.entity_edit_log SET new_value = 'tampered'" \
+  "DELETE FROM opencg.entity_edit_log WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.entity_edit_log"; do
+  if OUT="$(psql_value "BEGIN; $EDIT_LOG_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "entity_edit_log accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+pass "entity_edit_log rejects UPDATE, DELETE and TRUNCATE"
+
 # Required families per service (observability spec). These need no
 # Prometheus, Tempo or Grafana, and run even with OTLP export disabled.
 # Ingestion serves a multiprocess registry, which only lists families that

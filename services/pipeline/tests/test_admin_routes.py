@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 import httpx
+import pytest
 from authfakes import FakeOpa, guarded_app
 from fastapi.testclient import TestClient
 from opencg_pipeline import admin_routes
@@ -22,6 +23,21 @@ from opencg_shared import openCGConfig
 # ---------------------------------------------------------------------------
 # Fakes
 # ---------------------------------------------------------------------------
+
+
+_LIST_KEYS = (
+    "entity_id",
+    "tenant",
+    "source",
+    "source_uri",
+    "title",
+    "classification",
+    "freshness_state",
+    "updated_at",
+    "tombstoned_at",
+    "owner",
+    "doc_type",
+)
 
 
 @dataclass
@@ -56,6 +72,20 @@ class FakeCatalog:
 
     async def tombstone(self, *, tenant: str, entity_id: str, on_conn=None):
         return self.tombstone_result
+
+    edits: list[dict[str, Any]] | None = None
+
+    async def edit_description(self, **kwargs):
+        if self.edits is None:
+            self.edits = []
+        self.edits.append(kwargs)
+        if self.get_result is None:
+            return None
+        text = kwargs["text"]
+        return {
+            **{k: self.get_result[k] for k in _LIST_KEYS if k in self.get_result},
+            "description": text if text is not None else "derived text",
+        }
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return {eid for eid in entity_ids if eid not in self.tombstoned}
@@ -316,6 +346,178 @@ def test_tombstone_404():
     client = _mount()  # tombstone_result is None by default
     resp = client.delete("/entities/missing")
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Descriptions (add-entity-descriptions)
+# ---------------------------------------------------------------------------
+
+
+def _described_row(**overrides: Any) -> dict[str, Any]:
+    row = {
+        "entity_id": "p1",
+        "tenant": "default",
+        "source": "git",
+        "source_uri": "git://x/policy.md",
+        "source_revision": "abc",
+        "parent_entity_id": None,
+        "title": "Policy",
+        "body": "full body",
+        "content_hash": "h",
+        "classification": "internal",
+        "freshness_state": "fresh",
+        "metadata": {"description_source": "front_matter", "front_matter": {"doc_type": "policy"}},
+        "description": "How employees report suspected wrongdoing.",
+        "owner": "Chief Human Resources Officer",
+        "doc_type": "policy",
+        "created_at": datetime(2026, 6, 11),
+        "updated_at": datetime(2026, 6, 11),
+        "ingested_at": datetime(2026, 6, 11),
+        "last_verified_at": datetime(2026, 6, 11),
+        "tombstoned_at": None,
+        "lineage": {
+            "parent": None,
+            "children": [
+                {
+                    "entity_id": "c1",
+                    "title": "Policy (chunk 0)",
+                    "source_uri": "git://x/policy.md#chunk=0",
+                    "description": "The chunk's own lead.",
+                },
+                {"entity_id": "c2", "title": "Policy (chunk 1)", "source_uri": "u#chunk=1"},
+            ],
+        },
+    }
+    row.update(overrides)
+    return row
+
+
+def test_entity_reads_return_description_owner_and_doc_type():
+    catalog = FakeCatalog(get_result=_described_row())
+    catalog.list_result = ([_described_row()], 1)
+    client = _mount(catalog=catalog)
+
+    detail = client.get("/entities/p1").json()
+    assert detail["description"] == "How employees report suspected wrongdoing."
+    assert detail["owner"] == "Chief Human Resources Officer"
+    assert detail["doc_type"] == "policy"
+    assert detail["lineage"]["children"][0]["description"] == "The chunk's own lead."
+    assert detail["lineage"]["children"][1]["description"] is None
+
+    item = client.get("/entities").json()["items"][0]
+    assert (item["description"], item["owner"], item["doc_type"]) == (
+        "How employees report suspected wrongdoing.",
+        "Chief Human Resources Officer",
+        "policy",
+    )
+
+
+def test_older_rows_return_null_descriptions():
+    # The default list row predates the change: no description, owner or doc_type keys.
+    item = _mount().get("/entities").json()["items"][0]
+    assert item["description"] is None and item["owner"] is None and item["doc_type"] is None
+
+
+def test_hidden_entity_hides_its_description():
+    secret = _described_row(
+        entity_id="secret",
+        classification="confidential:legal",
+        description="Settlement terms for the privileged matter.",
+    )
+    catalog = FakeCatalog(get_result=secret)
+    catalog.list_result = (catalog.list_result[0] + [secret], 2)
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_classifications={"confidential:legal"}))
+    detail = client.get("/entities/secret")
+    assert detail.status_code == 404
+    assert "Settlement" not in detail.text
+    listed = client.get("/entities")
+    assert [i["entity_id"] for i in listed.json()["items"]] == ["e1"]
+    assert "Settlement" not in listed.text
+
+
+def test_admin_edits_a_description():
+    catalog = FakeCatalog(get_result=_described_row())
+    opa = FakeOpa()
+    client = _mount(catalog=catalog, opa=opa)
+    resp = client.patch(
+        "/entities/p1",
+        json={"description": "  Steps for reversing an NSF fee.  "},
+        headers={"x-correlation-id": "corr-9"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["description"] == "Steps for reversing an NSF fee."
+    [edit] = catalog.edits
+    assert edit["text"] == "Steps for reversing an NSF fee."  # trimmed
+    assert edit["entity_id"] == "p1"
+    assert edit["correlation_id"] == "corr-9"
+    assert edit["principal"]
+    assert edit["on_conn"] is not None  # the access audit row joins the transaction
+    assert {"principal": edit["principal"], "action": "entity.edit"} in opa.decide_calls
+    assert opa.entitle_calls, "the entity's entitlement must be checked"
+
+
+def test_admin_resets_a_description():
+    catalog = FakeCatalog(get_result=_described_row())
+    resp = _mount(catalog=catalog).patch("/entities/p1", json={"description": None})
+    assert resp.status_code == 200
+    assert catalog.edits[0]["text"] is None
+    assert resp.json()["description"] == "derived text"
+
+
+def test_reader_cannot_edit():
+    catalog = FakeCatalog(get_result=_described_row())
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_actions={"entity.edit"}))
+    resp = client.patch("/entities/p1", json={"description": "New text for it."})
+    assert resp.status_code == 403
+    assert catalog.edits is None
+
+
+def test_hidden_entity_cannot_be_edited():
+    catalog = FakeCatalog(get_result=_described_row(classification="confidential:legal"))
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_classifications={"confidential:legal"}))
+    resp = client.patch("/entities/p1", json={"description": "New text for it."})
+    assert resp.status_code == 404
+    assert catalog.edits is None
+
+
+def test_missing_entity_edit_is_404():
+    resp = _mount().patch("/entities/missing", json={"description": "New text."})
+    assert resp.status_code == 404
+
+
+def test_tombstoned_entity_edit_is_409():
+    catalog = FakeCatalog(get_result=_described_row(tombstoned_at=datetime(2026, 6, 12)))
+    resp = _mount(catalog=catalog).patch("/entities/p1", json={"description": "New text."})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "tombstoned"
+    assert catalog.edits is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"description": "   "},
+        {"description": "x" * 301},
+        {"description": "two\nlines"},
+        {"description": 42},
+        {"description": "ok", "owner": "me"},
+        {},
+        ["description"],
+        None,
+    ],
+)
+def test_invalid_description_is_422(body):
+    catalog = FakeCatalog(get_result=_described_row())
+    resp = _mount(catalog=catalog).patch("/entities/p1", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "invalid_arguments"
+    assert catalog.edits is None
+
+
+def test_300_characters_is_accepted():
+    catalog = FakeCatalog(get_result=_described_row())
+    resp = _mount(catalog=catalog).patch("/entities/p1", json={"description": "x" * 300})
+    assert resp.status_code == 200
 
 
 # ---------------------------------------------------------------------------

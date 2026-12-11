@@ -6,39 +6,39 @@
 
 ## 2. Schema
 
-- [ ] 2.1 Add `infra/postgres/init/096_entity_description.sql` (`ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT`), with the re-runnable header comment used by `080_retrieval_fts.sql`
-- [ ] 2.2 Add `("opencg", "entity", "description") → "096_entity_description.sql"` to `storage/schema.py` `REQUIRED`; extend the readiness unit tests for the pipeline and ingestion
-- [ ] 2.3 Apply the script twice to a scratch volume and confirm both runs succeed
+- [x] 2.1 Add `infra/postgres/init/096_entity_description.sql` (`ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT`), with the re-runnable header comment used by `080_retrieval_fts.sql`
+- [x] 2.2 Add `("opencg", "entity", "description") → "096_entity_description.sql"` to `storage/schema.py` `REQUIRED`; extend the readiness unit tests for the pipeline and ingestion
+- [ ] 2.3 Apply the script twice to a scratch volume and confirm both runs succeed (not run: needs the Docker stack, which another agent was using; folds into 8.1)
 
 ## 3. Description and front-matter rules (ingestion)
 
-- [ ] 3.1 `markdown.py`: a `parse_front_matter(text) -> dict | None` using `yaml.BaseLoader`, and make `document_title()` use it; the existing title tests (including CRLF and the impossible date) pass unchanged
-- [ ] 3.2 New `describe.py`: `describe(text, path, *, front_matter) -> (description, source)` implementing precedence (D2), the prose-paragraph rule (D3), the code and comment rule (D4) and the plain-text clip (D5)
-- [ ] 3.3 `describe.py`: `front_matter_fields(meta) -> (front_matter, owner)` with the whitelist, value caps, 4 KB cap and the excluded keys (D7, D8)
-- [ ] 3.4 Unit tests for every scenario in `specs/ingestion/spec.md`: summary over description, the demo-pack label block, short and structural paragraphs, unparseable front matter, Python docstrings (module and single symbol), a licence header, the sentence clip and the ellipsis cut, inline Markdown, unknown and nested keys, the size cap, `classification` excluded
-- [ ] 3.5 Fixture tests on three real shapes copied into `tests/fixtures/`: one corpus document, one demo-pack document, the smoke Python file
+- [x] 3.1 `markdown.py`: a `parse_front_matter(text) -> dict | None` using `yaml.BaseLoader`, and make `document_title()` use it; the existing title tests (including CRLF and the impossible date) pass unchanged
+- [x] 3.2 New `describe.py`: `describe(text, path, *, front_matter) -> (description, source)` implementing precedence (D2), the prose-paragraph rule (D3), the code and comment rule (D4) and the plain-text clip (D5)
+- [x] 3.3 `describe.py`: `front_matter_fields(meta) -> (front_matter, owner)` with the whitelist, value caps, 4 KB cap and the excluded keys (D7, D8)
+- [x] 3.4 Unit tests for every scenario in `specs/ingestion/spec.md`: summary over description, the demo-pack label block, short and structural paragraphs, unparseable front matter, Python docstrings (module and single symbol), a licence header, the sentence clip and the ellipsis cut, inline Markdown, unknown and nested keys, the size cap, `classification` excluded
+- [x] 3.5 Fixture tests on three real shapes copied into `tests/fixtures/`: one corpus document, one demo-pack document, the smoke Python file
 
 ## 4. Ingestion wiring
 
-- [ ] 4.1 `connectors/git.py`: `GitDocument` gains `description`, `owner` and `metadata.front_matter` / `description_source`, independent of the `document_profile` switch
-- [ ] 4.2 `pipeline_runner.py`: pass `description` and `owner` to `insert_entity` for documents and chunks; derive each chunk's description from its own text; leave `front_matter` out of chunk metadata
-- [ ] 4.3 Wrap derivation per entity so an exception gives a null description, no front matter and a warning log (D15); test with a raising stub
-- [ ] 4.4 Test that the embedded text, the Qdrant payload and `content_hash` for a document with front matter are byte-for-byte unchanged (D14)
+- [x] 4.1 `connectors/git.py`: `GitDocument` gains `description`, `owner` and `metadata.front_matter` / `description_source`, independent of the `document_profile` switch
+- [x] 4.2 `pipeline_runner.py`: pass `description` and `owner` to `insert_entity` for documents and chunks; derive each chunk's description from its own text; leave `front_matter` out of chunk metadata
+- [x] 4.3 Wrap derivation per entity so an exception gives a null description, no front matter and a warning log (D15); test with a raising stub
+- [x] 4.4 Test that the embedded text, the Qdrant payload and `content_hash` for a document with front matter are byte-for-byte unchanged (D14)
 
 ## 5. Catalogue store and API (pipeline, shared)
 
-- [ ] 5.1 `storage/catalog.py`: `insert_entity` writes and upserts `description` and `owner`; `list_entities` selects `description`, `owner` and `metadata->'front_matter'->>'doc_type' AS doc_type`; `get_entity_with_lineage` selects `description` and `owner`, and lineage parent and children select `description`
-- [ ] 5.2 Fake `_Pool` / `_Conn` tests (the `test_catalog.py` pattern) asserting the SQL and bound arguments for insert, list and detail
-- [ ] 5.3 `opencg_shared/types.py`: `EntityListItem` gains `description`, `owner`, `doc_type`; `EntityRef` gains `description`; all optional
-- [ ] 5.4 `packages/shared/src`: the same fields on `EntityListItem` and `EntityRef`, optional; wire-type tests in both languages
-- [ ] 5.5 `admin_routes.py` tests: an allowed entity returns the fields; a denied entity is a 404 and is not listed (existing entitlement path, now with a description present)
+- [x] 5.1 `storage/catalog.py`: `insert_entity` writes and upserts `description` and `owner`; `list_entities` selects `description`, `owner` and `metadata->'front_matter'->>'doc_type' AS doc_type`; `get_entity_with_lineage` selects `description` and `owner`, and lineage parent and children select `description`
+- [x] 5.2 Fake `_Pool` / `_Conn` tests (the `test_catalog.py` pattern) asserting the SQL and bound arguments for insert, list and detail
+- [x] 5.3 `opencg_shared/types.py`: `EntityListItem` gains `description`, `owner`, `doc_type`; `EntityRef` gains `description`; all optional
+- [x] 5.4 `packages/shared/src`: the same fields on `EntityListItem` and `EntityRef`, optional; wire-type tests in both languages (TypeScript: `entity-wire.test.ts`, a compile-time check that the old and new shapes both satisfy the types; Python: the route tests validate both shapes through `EntityListItem`)
+- [x] 5.5 `admin_routes.py` tests: an allowed entity returns the fields; a denied entity is a 404 and is not listed (existing entitlement path, now with a description present)
 
 ## 6. Backfill
 
-- [ ] 6.1 `cli.py`: `backfill-descriptions [--dry-run] [--batch-size 500]`, keyset batches by `entity_id`, tombstoned rows included, chunk owner from the parent row, `UPDATE` only when values differ, other columns and metadata keys untouched, counts by source printed
-- [ ] 6.2 Refuse to run, naming `096_entity_description.sql`, when the column is missing
-- [ ] 6.3 `Makefile`: `backfill-descriptions` target (with `DRY_RUN=1`), run in the ingestion container like `ingest-git`, and listed in `.PHONY`
-- [ ] 6.4 Fake `_Pool` / `_Conn` tests: a first pass updates changed rows only, a second pass updates none, `--dry-run` writes nothing, the missing-column error
+- [x] 6.1 `cli.py`: `backfill-descriptions [--dry-run] [--batch-size 500]`, keyset batches by `entity_id`, tombstoned rows included, chunk owner from the parent row, `UPDATE` only when values differ, other columns and metadata keys untouched, counts by source printed
+- [x] 6.2 Refuse to run, naming `096_entity_description.sql`, when the column is missing
+- [x] 6.3 `Makefile`: `backfill-descriptions` target (with `DRY_RUN=1`), run in the ingestion container like `ingest-git`, and listed in `.PHONY`
+- [x] 6.4 Fake `_Pool` / `_Conn` tests: a first pass updates changed rows only, a second pass updates none, `--dry-run` writes nothing, the missing-column error
 
 ## 7. Minimal admin UI
 
@@ -49,11 +49,11 @@
 
 ## 7b. Editable descriptions
 
-- [ ] 7b.1 `096_entity_description.sql`: `opencg.entity_edit_log` with its append-only trigger; schema `REQUIRED` entry; a test that `UPDATE` and `DELETE` fail
-- [ ] 7b.2 Ingestion and backfill store `metadata.description_derived` always, and leave `description` alone when `description_source = 'edited'`; tests for both paths
-- [ ] 7b.3 `storage/catalog.py`: `edit_description(tenant, entity_id, text | None, principal, correlation_id)` updating the row and inserting the log row in one transaction; upsert keeps edited descriptions; fake `_Pool` / `_Conn` tests
-- [ ] 7b.4 `admin_routes.py`: `PATCH /entities/{entity_id}` with validation (D16), entitlement 404, tombstoned 409; `security.py` `ROUTE_ACTIONS` entry `entity.edit`; route tests for every scenario in `specs/retrieval-pipeline/spec.md`
-- [ ] 7b.5 `infra/opa/data/opencg.json`: `entity.edit` for `admin`; `admin_test.rego` cases; `make opa-revision && make opa-test`
+- [x] 7b.1 `096_entity_description.sql`: `opencg.entity_edit_log` with its append-only trigger; schema `REQUIRED` entry; a test that `UPDATE` and `DELETE` fail (a static unit test on the script, and a smoke block in `tests/smoke/run.sh` that tries `UPDATE`, `DELETE` and `TRUNCATE` after an `INSERT` in a rolled-back transaction; the smoke block runs with 8.4)
+- [x] 7b.2 Ingestion and backfill store `metadata.description_derived` always, and leave `description` alone when `description_source = 'edited'`; tests for both paths
+- [x] 7b.3 `storage/catalog.py`: `edit_description(tenant, entity_id, text | None, principal, correlation_id)` updating the row and inserting the log row in one transaction; upsert keeps edited descriptions; fake `_Pool` / `_Conn` tests. While a description is edited, `metadata.description_derived_source` keeps the rule's source so a reset can restore it without ingestion code in the pipeline
+- [x] 7b.4 `admin_routes.py`: `PATCH /entities/{entity_id}` with validation (D16), entitlement 404, tombstoned 409; `security.py` `ROUTE_ACTIONS` entry `entity.edit`; route tests for every scenario in `specs/retrieval-pipeline/spec.md`. `entity.edit` is also in `STATE_CHANGING`, so the allow row in `access_audit_log` is written in the edit's transaction, like a tombstone
+- [x] 7b.5 `infra/opa/data/opencg.json`: `entity.edit` for `admin`; `admin_test.rego` cases; `make opa-revision && make opa-test`
 - [ ] 7b.6 Admin UI: proxy route under `src/app/api/proxy/entities/[id]`, `DescriptionEditor` component with stories (view, editing, edited with derived text, error) and tests; wired into `EntityDetail` for admins
 - [ ] 7b.7 e2e: an admin edits and resets a description; a reader sees no Edit button
 

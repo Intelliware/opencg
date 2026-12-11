@@ -344,3 +344,164 @@ def test_lexical_sql_filters_bind_as_text_arrays():
     assert args[3:] == [["git"], ["public", "internal"]]
     assert "source = ANY($4::text[])" in sql
     assert "classification = ANY($5::text[])" in sql
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_binds_description_and_owner():
+    conn = _Conn()
+    await _store_with(conn).insert_entity(
+        tenant="default",
+        entity_id="e1",
+        source="git",
+        source_uri="git://x/policy.md",
+        title="P",
+        body="b",
+        content_hash="h",
+        owner="Chief Human Resources Officer",
+        description="How employees report suspected wrongdoing.",
+        metadata={"description_source": "front_matter", "front_matter": {"doc_type": "policy"}},
+    )
+    kind, sql, args = conn.calls[0]
+    assert kind == "execute"
+    assert "owner, metadata, description" in sql
+    assert args[10] == "Chief Human Resources Officer"
+    assert json.loads(args[11])["front_matter"] == {"doc_type": "policy"}  # JSONB as a string
+    assert args[12] == "How employees report suspected wrongdoing."
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_upsert_keeps_an_edited_description():
+    conn = _Conn()
+    await _store_with(conn).insert_entity(
+        tenant="default", entity_id="e1", source="git", source_uri="u", body="b", content_hash="h"
+    )
+    sql = conn.calls[0][1]
+    edited = "opencg.entity.metadata->>'description_source' = 'edited'"
+    assert f"description = CASE WHEN {edited}" in sql
+    assert "THEN opencg.entity.description" in sql
+    assert "ELSE EXCLUDED.description END" in sql
+    # The edit keys survive; the rule's text and source are refreshed beside them.
+    assert "'description_derived_source', EXCLUDED.metadata->'description_source'" in sql
+    assert "'description_edited_by', opencg.entity.metadata->'description_edited_by'" in sql
+    assert "owner = EXCLUDED.owner" in sql
+    assert conn.calls[0][2][12] is None  # no description given
+
+
+@pytest.mark.asyncio
+async def test_list_entities_selects_description_owner_and_doc_type_without_body():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(tenant="default")
+    sql = conn.calls[0][1]
+    assert "description, owner, metadata->'front_matter'->>'doc_type' AS doc_type" in sql
+    assert "body" not in sql
+
+
+@pytest.mark.asyncio
+async def test_detail_and_lineage_select_descriptions():
+    row = {"entity_id": "p1", "parent_entity_id": "p0", "metadata": "{}", "description": "d"}
+    conn = _Conn(fetchrow_rows=[row, {"entity_id": "p0", "description": "pd"}], fetch_rows=[[]])
+    out = await _store_with(conn).get_entity_with_lineage(tenant="default", entity_id="p1")
+    entity_sql, parent_sql, children_sql = (c[1] for c in conn.calls)
+    assert "description, owner" in entity_sql
+    assert "AS doc_type" in entity_sql
+    assert "source_uri, description" in parent_sql
+    assert "source_uri, description" in children_sql
+    assert out["lineage"]["parent"]["description"] == "pd"
+
+
+def _edit_conn(description: str | None, metadata: dict[str, Any]) -> _Conn:
+    return _Conn(
+        fetchrow_rows=[
+            {"description": description, "metadata": json.dumps(metadata)},
+            {"entity_id": "e1", "description": "returned"},
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_edit_description_updates_and_logs_in_one_transaction():
+    conn = _edit_conn(
+        "A", {"path": "p.md", "description_source": "front_matter", "description_derived": "A"}
+    )
+    hooked: list[Any] = []
+
+    async def on_conn(c):
+        hooked.append(c)
+
+    out = await _store_with(conn).edit_description(
+        tenant="default",
+        entity_id="e1",
+        text="B",
+        principal="alice",
+        correlation_id="corr-1",
+        on_conn=on_conn,
+    )
+    assert out == {"entity_id": "e1", "description": "returned"}
+    select, update, log = conn.calls
+    assert "FOR UPDATE" in select[1]
+    assert update[1].strip().startswith("UPDATE opencg.entity")
+    assert update[2][2] == "B"
+    meta = json.loads(update[2][3])
+    assert meta["description_source"] == "edited"
+    assert meta["description_derived_source"] == "front_matter"
+    assert meta["description_edited_by"] == "alice"
+    assert meta["description_edited_at"]
+    assert meta["description_derived"] == "A"
+    assert "INSERT INTO opencg.entity_edit_log" in log[1]
+    assert log[2] == ("default", "e1", "A", "B", "alice", "corr-1")
+    assert hooked == [conn]
+
+
+@pytest.mark.asyncio
+async def test_edit_description_reset_restores_the_derived_text_and_source():
+    conn = _edit_conn(
+        "B",
+        {
+            "description_source": "edited",
+            "description_derived": "A",
+            "description_derived_source": "first_paragraph",
+            "description_edited_by": "alice",
+            "description_edited_at": "2026-12-11T00:00:00+00:00",
+        },
+    )
+    await _store_with(conn).edit_description(
+        tenant="default", entity_id="e1", text=None, principal="bob", correlation_id=None
+    )
+    _, update, log = conn.calls
+    assert update[2][2] == "A"
+    assert json.loads(update[2][3]) == {
+        "description_source": "first_paragraph",
+        "description_derived": "A",
+    }
+    assert log[2][2:5] == ("B", "A", "bob")
+
+
+@pytest.mark.asyncio
+async def test_edit_description_reset_without_a_derived_source_drops_it():
+    conn = _edit_conn(
+        "B",
+        {
+            "description_source": "edited",
+            "description_derived": None,
+            "description_derived_source": None,
+        },
+    )
+    await _store_with(conn).edit_description(
+        tenant="default", entity_id="e1", text=None, principal="bob", correlation_id=None
+    )
+    update = conn.calls[1]
+    assert update[2][2] is None
+    assert "description_source" not in json.loads(update[2][3])
+
+
+@pytest.mark.asyncio
+async def test_edit_description_missing_row_returns_none():
+    conn = _Conn(fetchrow_rows=[None])
+    out = await _store_with(conn).edit_description(
+        tenant="default", entity_id="nope", text="B", principal="a", correlation_id=None
+    )
+    assert out is None
+    assert len(conn.calls) == 1  # no update, no log row

@@ -479,3 +479,125 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
         assert "embed_profile_fingerprint" not in payloads[0]
     assert payloads[0]["text"] == "the fee is ten"
     assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+_POLICY = (
+    "---\ntitle: Whistleblower\nsummary: How employees report suspected wrongdoing.\n"
+    "owner: Chief Human Resources Officer\ndoc_type: policy\n---\n"
+    "# Whistleblower\n\n"
+    "This policy explains how staff raise concerns in confidence and what happens next.\n\n"
+    "## Fees\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+)
+
+
+def _policy_doc(*, described: bool) -> GitDocument:
+    from opencg_ingestion.describe import document_fields
+
+    fields = document_fields(_POLICY, "policy.md")
+    return GitDocument(
+        entity_id="policy",
+        title="Whistleblower",
+        body=_POLICY,
+        source="git",
+        source_uri="git://repo/policy.md",
+        source_revision="abc",
+        content_hash="hash",
+        metadata={"path": "policy.md", "ext": ".md", **(fields.metadata if described else {})},
+        description=fields.description if described else None,
+        owner=fields.owner if described else None,
+    )
+
+
+async def _ingest_recording(monkeypatch, doc: GitDocument, *, chunks: list[Chunk]):
+    rows: list[dict] = []
+    embedded: list[str] = []
+    payloads: list[dict] = []
+
+    class Catalog(_Catalog):
+        async def insert_entity(self, **kwargs) -> None:
+            rows.append(kwargs)
+
+    class Embeddings(_Embeddings):
+        async def embed(self, text: str) -> EmbeddingResult:
+            embedded.append(text)
+            return await super().embed(text)
+
+    class Vector(_Vector):
+        async def upsert(self, *, entity_id: str, **kwargs) -> None:
+            payloads.append(kwargs["payload"])
+
+    _text_only(monkeypatch)
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", Catalog)
+    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", Embeddings)
+    monkeypatch.setattr(pipeline_runner, "VectorIndex", Vector)
+    monkeypatch.setattr(pipeline_runner, "chunk_text", lambda text, **kwargs: chunks)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    return rows, embedded, payloads
+
+
+_CHUNKS = [
+    Chunk(
+        index=0,
+        text="# Whistleblower\n\nThis policy explains how staff raise concerns in confidence.",
+        metadata={"heading_path": "Whistleblower"},
+    ),
+    Chunk(index=1, text="## Fees\n\n| a | b |\n|---|---|", metadata={"heading_path": "Fees"}),
+    Chunk(index=2, text="## More\n\nA second section that has a prose lead of its own here."),
+]
+
+
+@pytest.mark.asyncio
+async def test_document_and_chunks_get_description_and_owner(monkeypatch):
+    rows, _, _ = await _ingest_recording(monkeypatch, _policy_doc(described=True), chunks=_CHUNKS)
+    parent, *chunks = rows
+    assert parent["description"] == "How employees report suspected wrongdoing."
+    assert parent["owner"] == "Chief Human Resources Officer"
+    assert parent["metadata"]["front_matter"] == {"doc_type": "policy"}
+    assert parent["metadata"]["description_source"] == "front_matter"
+    # Owner on every chunk; each chunk describes itself, never from front matter.
+    assert [c["owner"] for c in chunks] == ["Chief Human Resources Officer"] * 3
+    assert (
+        chunks[0]["description"] == "This policy explains how staff raise concerns in confidence."
+    )
+    assert chunks[0]["metadata"]["description_source"] == "first_paragraph"
+    assert chunks[1]["description"] is None
+    assert "description_source" not in chunks[1]["metadata"]
+    assert chunks[1]["metadata"]["description_derived"] is None
+    assert chunks[2]["description"].startswith("A second section")
+    for chunk in chunks:
+        assert "front_matter" not in chunk["metadata"]
+        assert chunk["metadata"]["path"] == "policy.md"
+
+
+@pytest.mark.asyncio
+async def test_chunk_description_error_does_not_fail_the_ingest(monkeypatch):
+    from opencg_ingestion import describe
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bad rule")
+
+    monkeypatch.setattr(describe, "describe", boom)
+    rows, embedded, _ = await _ingest_recording(
+        monkeypatch, _policy_doc(described=True), chunks=_CHUNKS
+    )
+    assert len(rows) == 4 and len(embedded) == 3
+    assert all(r["description"] is None for r in rows[1:])
+
+
+@pytest.mark.asyncio
+async def test_descriptions_leave_embedded_text_and_payload_unchanged(monkeypatch):
+    """Design D14: the same bytes are embedded and stored in Qdrant with or without them."""
+    _, embedded_with, payloads_with = await _ingest_recording(
+        monkeypatch, _policy_doc(described=True), chunks=_CHUNKS
+    )
+    _, embedded_without, payloads_without = await _ingest_recording(
+        monkeypatch, _policy_doc(described=False), chunks=_CHUNKS
+    )
+    assert embedded_with == embedded_without
+    assert payloads_with == payloads_without
+    for payload in payloads_with:
+        assert not {"description", "owner", "front_matter", "doc_type"} & set(payload)

@@ -29,6 +29,7 @@ from opentelemetry import trace
 
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
 from opencg_ingestion.connectors.git import GitDocument
+from opencg_ingestion.describe import DOCUMENT_ONLY_KEYS, chunk_fields, description_metadata
 from opencg_ingestion.graph_writer import write_code_graph
 from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
@@ -158,11 +159,15 @@ async def ingest_documents(
                 body=doc.body,
                 content_hash=doc.content_hash,
                 classification=classification,
+                owner=doc.owner,
+                description=doc.description,
                 metadata=doc.metadata,
             )
 
             path = Path(doc.metadata.get("path", doc.title))
             code = is_code_path(path)
+            # Chunks describe themselves and carry no front matter (design D6, D7).
+            chunk_base = {k: v for k, v in doc.metadata.items() if k not in DOCUMENT_ONLY_KEYS}
 
             if code:
                 # Symbol-chunk + write the code graph. Failures fall back to
@@ -178,7 +183,16 @@ async def ingest_documents(
                     chunks_truncated = True
                     break
                 chunk_id = _chunk_id(doc, ch, ch_index, is_code=code)
-                meta = {**doc.metadata, **ch.metadata, "chunk_index": ch_index}
+                fragment_uri_for_log = f"{doc.source_uri}#chunk={ch_index}"
+                ch_description, ch_source = chunk_fields(
+                    ch.text, str(path), source_uri=fragment_uri_for_log
+                )
+                meta = {
+                    **chunk_base,
+                    **ch.metadata,
+                    "chunk_index": ch_index,
+                    **description_metadata(ch_description, ch_source),
+                }
                 fragment_uri = (
                     f"{doc.source_uri}#symbol={ch.metadata['symbol_id']}"
                     if ch.metadata.get("symbol_id")
@@ -200,6 +214,8 @@ async def ingest_documents(
                     body=ch.text,
                     content_hash=doc.content_hash,
                     classification=classification,
+                    owner=doc.owner,
+                    description=ch_description,
                     metadata=meta,
                 )
                 try:
