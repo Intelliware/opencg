@@ -14,11 +14,11 @@
 
 ## 4. The web connector
 
-- [ ] 4.1 Add `protego>=0.7,<0.8` to `services/ingestion/pyproject.toml`; `uv lock`
-- [ ] 4.2 `connectors/web.py`: `WebOptions` (D2) and `validate_source`; `uri_prefix_for`; `sensitive_strings` (D10); the crawl (D4) with injected clock and sleep, robots.txt (D6), canonical identity (D5), the cursor and remembered-page outcomes (D7), `discover`, `list_changes`, `fetch`, `chunk`, `metadata` (D9); the `ingestion.web.crawl` span
-- [ ] 4.3 Register `web` in `registry.CONNECTORS`, remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
-- [ ] 4.4 `test_web_connector.py`: `check_connector_contract`; every scenario of `Web connector`, `Web pages use the paragraph chunker`, `Web source URLs are checked at startup`, `Web source limits and defaults`, `Web crawl stays inside its allow-list`, `Web crawler obeys robots.txt`, `Unavailable robots.txt stops the site`, `Web crawler is polite`, `Web crawler obeys nofollow and noindex`, `Canonical URLs decide web page identity`, `Web crawler skips binaries`, `Web page content stays data`, `Web crawl is bounded`, `Web change detection`, `Web pages that are gone are tombstoned`, `Web pages that fail are kept`, `Web classification by host` and `Web errors don't expose hosts`; full runs through `sync.run_source` with the framework's fakes for deletion with audit rows, a failure holding the cursor, the host classification map and redaction
-- [ ] 4.5 `/connectors` test: `web` is supported and lists a configured web source without its URLs
+- [x] 4.1 Add `protego>=0.7,<0.8` to `services/ingestion/pyproject.toml`; `uv lock`
+- [x] 4.2 `connectors/web.py`: `WebOptions` (D2) and `validate_source`; `uri_prefix_for`; `sensitive_strings` (D10); the crawl (D4) with injected clock and sleep, robots.txt (D6), canonical identity (D5), the cursor and remembered-page outcomes (D7), `discover`, `list_changes`, `fetch`, `chunk`, `metadata` (D9); the `ingestion.web.crawl` span
+- [x] 4.3 Register `web` in `registry.CONNECTORS`, remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
+- [x] 4.4 `test_web_connector.py`: `check_connector_contract`; every scenario of `Web connector`, `Web pages use the paragraph chunker`, `Web source URLs are checked at startup`, `Web source limits and defaults`, `Web crawl stays inside its allow-list`, `Web crawler obeys robots.txt`, `Unavailable robots.txt stops the site`, `Web crawler is polite`, `Web crawler obeys nofollow and noindex`, `Canonical URLs decide web page identity`, `Web crawler skips binaries`, `Web page content stays data`, `Web crawl is bounded`, `Web change detection`, `Web pages that are gone are tombstoned`, `Web pages that fail are kept`, `Web classification by host` and `Web errors don't expose hosts`; full runs through `sync.run_source` with the framework's fakes for deletion with audit rows, a failure holding the cursor, the host classification map and redaction
+- [x] 4.5 `/connectors` test: `web` is supported and lists a configured web source without its URLs
 
 ## 5. Documentation
 

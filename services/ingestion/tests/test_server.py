@@ -60,13 +60,15 @@ def test_healthz(make_client):
     assert resp.json() == {"status": "ok"}
 
 
-def test_connectors_lists_git_supported_others_deferred(make_client):
+def test_connectors_lists_git_and_web_supported_others_deferred(make_client):
     client = make_client()
     resp = client.get("/connectors")
     assert resp.status_code == 200
     by_name = {c["name"]: c for c in resp.json()}
     assert by_name["git"]["supported"] is True
-    for n in ("confluence", "custom-api", "web"):
+    assert by_name["web"]["supported"] is True
+    assert by_name["web"]["sources"] == []
+    for n in ("confluence", "custom-api"):
         assert by_name[n]["supported"] is False
         assert by_name[n]["reason"].startswith("deferred:")
 
@@ -281,9 +283,29 @@ def test_connectors_list_configured_sources_with_status(make_client):
     assert source["embed_errors"] == 2
     next_run = datetime.fromisoformat(source["next_run_at"])
     assert abs((next_run - (finished + timedelta(minutes=60))).total_seconds()) < 1
-    for name in ("confluence", "custom-api", "web"):
+    for name in ("confluence", "custom-api"):
         assert by_name[name]["sources"] == []
     assert "git.internal.example" not in client.get("/connectors").text
+
+
+def test_web_sources_are_listed_without_their_urls(make_client):
+    client = make_client()
+    _with_sources(
+        client,
+        {
+            "name": "handbook-site",
+            "connector": "web",
+            "options": {
+                "start_urls": ["https://intranet.example.com/handbook/"],
+                "allowed_prefixes": ["https://intranet.example.com/"],
+            },
+        },
+    )
+    resp = client.get("/connectors")
+    by_name = {c["name"]: c for c in resp.json()}
+    assert by_name["web"]["supported"] is True
+    assert [s["name"] for s in by_name["web"]["sources"]] == ["handbook-site"]
+    assert "intranet.example.com" not in resp.text
 
 
 def test_retrying_source_shows_its_redacted_error(make_client):

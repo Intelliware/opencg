@@ -15,6 +15,9 @@ dependencies = [
   # (collect_files) + tree-sitter symbol extraction (extract). See
   # openspec/changes/adopt-graphifyy/ for the contract.
   "graphifyy>=0.8,<0.9",
+  # robots.txt for the web connector: RFC 9309 longest-match rules and wildcards
+  # (add-web-indexer, design D6). BSD-3-Clause, pure Python, no dependencies.
+  "protego>=0.7,<0.8",
 ]
 
 [project.scripts]

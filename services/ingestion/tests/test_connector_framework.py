@@ -91,9 +91,12 @@ def test_secrets_never_print_their_values():
     assert secrets["api_key"] == "s3cr3t-value"
 
 
-def test_registry_has_git_and_the_deferred_connectors():
+def test_registry_has_git_web_and_the_deferred_connectors():
+    from opencg_ingestion.connectors.web import WebConnector
+
     assert registry.CONNECTORS["git"] is GitConnector
-    assert set(registry.DEFERRED) == {"confluence", "custom-api", "web"}
+    assert registry.CONNECTORS["web"] is WebConnector
+    assert set(registry.DEFERRED) == {"confluence", "custom-api"}
     with pytest.raises(KeyError, match="unknown connector 'gopher'"):
         registry.connector_class("gopher")
 
