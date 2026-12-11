@@ -37,7 +37,9 @@ log = logging.getLogger(__name__)
 
 SERVICE = "pipeline"
 OPEN_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
-STATE_CHANGING = frozenset({"entity.tombstone", "graph.write", "vocab.write", "ingestion.run"})
+STATE_CHANGING = frozenset(
+    {"entity.tombstone", "graph.write", "graph.import", "vocab.write", "ingestion.run"}
+)
 
 # (method, route template) -> action. A route missing here fails
 # tests/test_security.py::test_every_route_has_an_action.
@@ -90,6 +92,9 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/graph/lineage/{target_kind}/{target_id}"): "graph.read",
     ("GET", "/graph/link-vocab"): "graph.read",
     ("POST", "/graph/link-vocab"): "vocab.write",
+    # add-ossie-import (D11): its own action, because an import also creates a
+    # catalogue entity and sets its classification.
+    ("POST", "/graph/import/ossie"): "graph.import",
 }
 
 # The pending allow row for the current request's state-changing action.

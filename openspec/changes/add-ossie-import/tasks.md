@@ -12,10 +12,10 @@
 
 ## 3. Shared types, policy and metrics
 
-- [ ] 3.1 `OssieImportResult` in `packages/shared` and `packages/shared-py`; `ossie` in `KindOrigin`, `import` in the link origin and in `LineageActivity`; `import` in `graph/lineage.py` `ACTIVITIES` (D10, D11).
-- [ ] 3.2 Counter `opencg_ossie_imports_total{outcome}` in `metrics.py` (D13).
-- [ ] 3.3 `graph.import` (admin) in `infra/opa/data/opencg.json`; policy tests that admin is allowed and reader denied; `make opa-revision && make opa-test` (D11).
-- [ ] 3.4 `security.py`: the route's `ROUTE_ACTIONS` entry and `graph.import` in `STATE_CHANGING`.
+- [x] 3.1 `OssieImportResult` in `packages/shared` and `packages/shared-py`; `ossie` in `KindOrigin`, `import` in the link origin and in `LineageActivity`; `import` in `graph/lineage.py` `ACTIVITIES` (D10, D11).
+- [x] 3.2 Counter `opencg_ossie_imports_total{outcome}` in `metrics.py` (D13).
+- [x] 3.3 `graph.import` (admin) in `infra/opa/data/opencg.json`; policy tests that admin is allowed and reader denied; `make opa-revision && make opa-test` (D11).
+- [x] 3.4 `security.py`: the route's `ROUTE_ACTIONS` entry and `graph.import` in `STATE_CHANGING`.
 
 ## 4. Parse, validate and map (`graph/ossie.py`)
 

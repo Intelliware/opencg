@@ -5,7 +5,7 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run"]
+write_actions := ["entity.tombstone", "graph.write", "graph.import", "vocab.write", "ingestion.run"]
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
