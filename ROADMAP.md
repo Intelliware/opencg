@@ -312,15 +312,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-audit-search
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
-- **Capabilities:** entitlement-audit, admin-ui
+- **Capabilities:** entitlement-audit
 - **Depends on:** none
 - **Source:** add-foundation 12.3, 12.5
+- **Owner:** emphilip
 
 **Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
 
-**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold.
+**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold. API only: the admin query pages are being rebuilt by `redesign-admin-ui` and `redesign-admin-data-pages`, so they can call this API once they settle.
 
 ### add-ossie-import
 
