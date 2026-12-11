@@ -130,11 +130,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-document-links
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** knowledge-graph, ingestion, mcp-server
 - **Depends on:** add-graph-entitlement
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
 
