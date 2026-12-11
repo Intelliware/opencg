@@ -1,0 +1,189 @@
+## ADDED Requirements
+
+### Requirement: Removed-source sweep
+
+After a complete git run, the ingestion service SHALL tombstone every live catalogue entity of the run's tenant with `source = "git"` whose `source_uri` starts with the run's repository prefix `git://<repo-name>/` and that the run did not write. `<repo-name>` MUST come from the same function that builds the run's source URIs. A run is complete when it processed every discovered file without reaching a document or chunk limit.
+
+#### Scenario: Deleted file and its chunks are tombstoned
+
+- **WHEN** a repository with `a.md` and `b.md` has been ingested, `b.md` is deleted upstream, and the repository is ingested again without limits
+- **THEN** the parent entity for `b.md` and every chunk under it have `tombstoned_at` set
+- **AND** `a.md` and its chunks stay live
+- **AND** `POST /retrieve` and `POST /search/vector` no longer return `b.md`'s chunks
+
+#### Scenario: Renamed file
+
+- **WHEN** `guide.md` is renamed to `docs/guide.md` upstream and the repository is ingested again
+- **THEN** the entities under `git://<repo>/guide.md` are tombstoned
+- **AND** live entities exist under `git://<repo>/docs/guide.md`
+
+#### Scenario: Unchanged re-run tombstones nothing
+
+- **WHEN** a repository is ingested twice with no upstream change
+- **THEN** the second run tombstones no entity and writes no `entity.tombstone` audit row
+
+#### Scenario: Chunk a changed file no longer produces
+
+- **WHEN** a Markdown file that produced three chunks is edited to produce two, and the repository is ingested again
+- **THEN** its third chunk is tombstoned
+- **AND** the file's parent entity and first two chunks stay live
+
+#### Scenario: Skipped file counts as removed
+
+- **WHEN** a previously ingested file grows past the 1 MB size cap and the repository is ingested again
+- **THEN** that file's parent entity and chunks are tombstoned
+
+#### Scenario: Other repositories are untouched
+
+- **WHEN** repositories `alpha` and `alpha_beta` have both been ingested, and `alpha` is re-ingested with a file removed
+- **THEN** no entity under `git://alpha_beta/` is tombstoned
+
+### Requirement: Sweep safety
+
+The sweep MUST NOT run when the run raised before every discovered file was processed, or when a document or chunk limit stopped the run. A failure to list the repository's files MUST fail the run instead of producing an empty file list. An entity whose row was written at or after the run's start, as read from the database clock, MUST NOT be tombstoned by that run, including a row another run writes between the candidate query and the tombstone.
+
+#### Scenario: Failed run tombstones nothing
+
+- **WHEN** a re-ingest raises part-way through the files, for example on a catalogue write
+- **THEN** the run fails
+- **AND** no entity is tombstoned and no `entity.tombstone` audit row is written
+
+#### Scenario: Truncated run skips the sweep
+
+- **WHEN** a repository is re-ingested with `--max-documents 1` and has more than one file
+- **THEN** no entity is tombstoned
+
+#### Scenario: File discovery failure fails the run
+
+- **WHEN** listing the cloned repository's files raises
+- **THEN** the run fails with an error
+- **AND** no entity from that repository is tombstoned
+
+#### Scenario: Row rewritten by a concurrent run is kept
+
+- **WHEN** an entity is a sweep candidate, and another run rewrites its row before the sweep's tombstone
+- **THEN** the sweep leaves the row live and writes no audit row for it
+
+### Requirement: Audited sweep tombstones
+
+Each sweep tombstone MUST use the catalogue's soft-delete operation and MUST insert one `opencg.access_audit_log` row in the same transaction: `service = "ingestion"`, `action = "entity.tombstone"`, `resource = <entity_id>`, `decision = "allow"`, `reason = "source_removed"`, `correlation_id = <run_id>`, the requester's principal, roles and auth method, and null policy columns. A failed audit insert MUST roll its tombstone back and fail the run. Chunks MUST be tombstoned before their parent.
+
+#### Scenario: CLI runs are attributed to the CLI
+
+- **WHEN** a sweep runs from the `opencg-ingest` CLI
+- **THEN** its audit rows record `principal = "opencg-ingest"`, an empty `roles` list and `auth_method = "cli"`
+
+#### Scenario: One audit row per tombstoned entity
+
+- **WHEN** a CLI re-ingest sweeps a removed file with two chunks
+- **THEN** three `access_audit_log` rows are written, one per entity, each with `action = "entity.tombstone"`, `reason = "source_removed"`, `principal = "opencg-ingest"`, `auth_method = "cli"` and the run's ID as `correlation_id`
+- **AND** both chunks are tombstoned before the parent
+
+#### Scenario: Audit insert failure fails the run
+
+- **WHEN** the `access_audit_log` insert for a swept entity fails
+- **THEN** that entity stays live
+- **AND** the run fails with an error
+
+### Requirement: Sweep vector cleanup
+
+After the sweep's Postgres tombstones commit, the run SHALL delete the Qdrant points of the swept chunks that are still tombstoned. A Qdrant failure MUST be logged as a warning and MUST NOT fail the run.
+
+#### Scenario: Swept chunks lose their points
+
+- **WHEN** a re-ingest sweeps a renamed file's old chunks
+- **THEN** those chunks' Qdrant points are deleted
+- **AND** the new path's points remain
+
+#### Scenario: Restored chunk keeps its point
+
+- **WHEN** a swept chunk is live again by the time the vector cleanup runs
+- **THEN** its Qdrant point is not deleted
+
+#### Scenario: Vector delete failure does not fail the run
+
+- **WHEN** the Qdrant delete for swept chunks raises
+- **THEN** the Postgres tombstones stay committed
+- **AND** the run succeeds and a warning is logged
+
+### Requirement: Sweep reporting
+
+The run SHALL report the number of entities its sweep tombstoned: in the CLI summary as `tombstoned=<n>`, or `tombstoned=skipped` when a limit stopped the run; as the `tombstoned` attribute of the `ingestion.run` span; and as an increment of the counter `opencg_ingestion_tombstoned_total{connector}`, defined in the shared metrics module.
+
+#### Scenario: Count in the CLI summary and the metric
+
+- **WHEN** a CLI re-ingest tombstones five entities
+- **THEN** the summary line ends with `tombstoned=5`
+- **AND** `opencg_ingestion_tombstoned_total{connector="git"}` rises by five
+
+#### Scenario: Skipped sweep is reported
+
+- **WHEN** a limit stops a CLI run early
+- **THEN** the summary line ends with `tombstoned=skipped`
+
+#### Scenario: Unchanged re-run reports zero
+
+- **WHEN** a repository is ingested twice with no upstream change
+- **THEN** the second summary line ends with `tombstoned=0`
+
+## MODIFIED Requirements
+
+### Requirement: Ingestion HTTP surface
+
+The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
+
+- `GET /healthz` - liveness, returns `{"status":"ok"}`.
+- `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
+- `GET /connectors` - returns a JSON array of `{name, supported, reason?}` entries. `git` MUST have `supported = true`. `confluence`, `custom-api`, and `web` MUST have `supported = false` with a `reason` naming the change that will implement them.
+- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task using the same `pipeline_runner.run` code path as the CLI.
+- `GET /runs/recent` - returns the most recent 100 runs as `[{run_id, connector, repo, started_at, finished_at, status, parents, chunks, tombstoned, error, classification, requested_by}]`, in-memory. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
+
+Run history MAY be in-memory only. Durability across container restarts is deferred to a follow-up change.
+
+`classification` MUST default to `internal` and MUST match `public`, `internal` or `confidential:<domain>` where `<domain>` is lowercase letters, digits and hyphens; any other value MUST be rejected with `400`. Every parent and chunk entity created by the run MUST carry that classification in the catalogue and in the vector payload. The CLI MUST accept the same value through a `--classification` option.
+
+In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors` and `GET /runs/recent` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode). The run's removal-sweep audit rows MUST carry that principal, its roles and its authentication method.
+
+#### Scenario: Health endpoints
+
+- **WHEN** the ingestion service is up
+- **THEN** `GET /healthz` returns `200` with `{"status":"ok"}`
+- **AND** `GET /readyz` returns `200` only when the storage backends are reachable
+
+#### Scenario: Connectors enumeration
+
+- **WHEN** a client calls `GET /connectors`
+- **THEN** the response contains `git` with `supported = true`
+- **AND** the response contains `confluence`, `custom-api`, and `web` with `supported = false` and a `reason` field
+
+#### Scenario: Run lifecycle observable via /runs/recent
+
+- **WHEN** a `POST /run/git` triggers a background run that eventually succeeds
+- **THEN** `GET /runs/recent` shows the run progressing through `queued → running → succeeded`
+- **AND** the final entry carries the populated `parents`, `chunks` and `tombstoned` counts
+
+#### Scenario: Run failure surfaces error
+
+- **WHEN** a `POST /run/git` triggers a background run that fails (e.g. unreachable repo)
+- **THEN** the `/runs/recent` entry for that run reaches `status = failed`
+- **AND** the entry carries a non-empty `error` string
+
+#### Scenario: Classified run
+
+- **WHEN** a client with `ingestion.run` permission posts `{"repo_url": "<fixture>", "classification": "confidential:legal"}`
+- **THEN** every entity created by the run has `classification = "confidential:legal"` in the catalogue and in its Qdrant payload
+
+#### Scenario: Invalid classification is rejected
+
+- **WHEN** a client posts `{"repo_url": "<fixture>", "classification": "Top Secret"}`
+- **THEN** the response is `400` and no run is queued
+
+#### Scenario: Direct call without permission is refused
+
+- **WHEN** in `oidc` mode a reader-only principal calls `POST /run/git` on port 8100 directly
+- **THEN** the response is `403`, no run is queued, and an `access_audit_log` row records the denial
+
+#### Scenario: Sweep audit rows name the requester
+
+- **WHEN** principal `alice` with role `admin` in `oidc` mode posts a run that tombstones a removed file
+- **THEN** each of the run's `entity.tombstone` audit rows records `principal = "alice"`, `roles` containing `admin`, `auth_method = "oidc"` and `service = "ingestion"`

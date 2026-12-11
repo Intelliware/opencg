@@ -276,15 +276,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### tombstone-deleted-git-files
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** ingestion
 - **Depends on:** none
 - **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
+- **Owner:** `emphilip`
 
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, and every chunk a still-present file no longer produces; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### upgrade-graphifyy
 
