@@ -156,6 +156,15 @@ DEFAULT_ROUTING_CUES = (
 ROUTING_LEVELS = ("none", "weak", "partial")
 
 
+def _http_url_with_host(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+
+
 class StructuredRoutingCfg(BaseModel):
     """One external structured-data MCP server (add-structured-data-routing, design D2).
 
@@ -185,6 +194,12 @@ class StructuredRoutingCfg(BaseModel):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
+    @field_validator("name", "description", "tool", "argument", "url", "audience", mode="before")
+    @classmethod
+    def _strip(cls, value: Any) -> Any:
+        # The audience test, the OPA resource and the URL checks compare these exactly.
+        return value.strip() if isinstance(value, str) else value
+
     def problems(self, coverage_enabled: bool) -> list[str]:
         """The shape checks that apply when routing is on (design D2), as messages."""
         if not self.enabled:
@@ -193,7 +208,7 @@ class StructuredRoutingCfg(BaseModel):
         if not coverage_enabled:
             out.append("routing.structured.enabled needs retrieval.coverage.enabled")
         for key in ("name", "tool", "argument"):
-            if not getattr(self, key).strip():
+            if not getattr(self, key):
                 out.append(f"routing.structured.{key} must be set when routing is enabled")
         bad = [lv for lv in self.levels if lv not in ROUTING_LEVELS]
         if not self.levels or bad:
@@ -202,10 +217,9 @@ class StructuredRoutingCfg(BaseModel):
                 + (f"; got {', '.join(bad)}" if bad else "")
             )
         if self.mode == "forward":
-            parsed = urlparse(self.url)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            if not _http_url_with_host(self.url):
                 out.append("routing.structured.url must be an http or https URL with a host")
-            if not self.audience.strip():
+            if not self.audience:
                 out.append("routing.structured.audience must be set in forward mode")
         return out
 

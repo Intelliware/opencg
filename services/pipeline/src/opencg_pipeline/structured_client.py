@@ -54,7 +54,7 @@ async def call_tool(
                 result = await session.call(tool, arguments)
         except (TimeoutError, httpx.TimeoutException):
             raise StructuredCallError("timeout") from None
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             raise StructuredCallError("transport") from None
         finally:
             await session.close()
@@ -92,9 +92,11 @@ class _Session:
 
     async def notify_initialized(self) -> None:
         message = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        resp = await self.client.post(self.url, json=message, headers=self._post_headers())
-        if resp.status_code not in (200, 202):
-            raise StructuredCallError(f"http_{resp.status_code}")
+        async with self.client.stream(
+            "POST", self.url, json=message, headers=self._post_headers()
+        ) as resp:
+            if resp.status_code not in (200, 202):
+                raise StructuredCallError(f"http_{resp.status_code}")
 
     async def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         result, _ = await self._request(2, "tools/call", {"name": tool, "arguments": arguments})
@@ -103,10 +105,12 @@ class _Session:
     async def close(self) -> None:
         if not self.session_id:
             return
-        with contextlib.suppress(httpx.HTTPError):
-            await self.client.delete(
-                self.url, headers=self._headers(), timeout=CLOSE_TIMEOUT_SECONDS
-            )
+        with contextlib.suppress(httpx.HTTPError, TimeoutError):
+            async with (
+                asyncio.timeout(CLOSE_TIMEOUT_SECONDS),
+                self.client.stream("DELETE", self.url, headers=self._headers()),
+            ):
+                pass
 
     def _post_headers(self) -> dict[str, str]:
         return {**self._headers(), "Content-Type": "application/json", "Accept": _ACCEPT}
@@ -154,7 +158,8 @@ def _matching(message: Any, request_id: int) -> dict[str, Any] | None:
     """`message` when it is the JSON-RPC response to `request_id`, else None."""
     if (
         isinstance(message, dict)
-        and message.get("id") == request_id
+        and type(message.get("id")) is int  # JSON true would otherwise equal 1
+        and message["id"] == request_id
         and ("result" in message or "error" in message)
     ):
         return message

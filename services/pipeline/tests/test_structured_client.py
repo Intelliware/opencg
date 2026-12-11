@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from fake_mcp import NEGOTIATED, SESSION, FakeMcp
@@ -133,9 +135,48 @@ async def test_unreachable_server_is_transport():
     assert "caller-token" not in str(err.value)
 
 
-async def test_unexpected_content_type_is_protocol():
-    def html(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="<html></html>", headers={"content-type": "text/html"})
+async def test_text_items_are_joined_with_blank_lines():
+    fake = FakeMcp(answer="Q3: 1,204", more_text=["Q2: 1,150"])
+    assert await _call(fake) == "Q3: 1,204\n\nQ2: 1,150"
+
+
+async def test_oversized_event_stream_is_protocol():
+    assert await _reason(FakeMcp(stream=True, oversize=True)) == "protocol"
+
+
+def _initialize_reply(body: bytes) -> httpx.Response | None:
+    """A good initialize answer; None for any other request."""
+    message = json.loads(body) if body else {}
+    if message.get("method") != "initialize":
+        return None
+    result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "m"}}
+    return httpx.Response(200, json={"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+
+@pytest.mark.parametrize(
+    "tools_call",
+    [
+        # Unexpected content type.
+        httpx.Response(200, text="<html></html>", headers={"content-type": "text/html"}),
+        # Malformed JSON.
+        httpx.Response(200, text="{not json", headers={"content-type": "application/json"}),
+        # A stream that closes without the response.
+        httpx.Response(
+            200,
+            text='data: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\n',
+            headers={"content-type": "text/event-stream"},
+        ),
+        # A string id "2" is not the request's integer id 2.
+        httpx.Response(200, json={"jsonrpc": "2.0", "id": "2", "result": {"content": []}}),
+    ],
+)
+async def test_malformed_answers_are_protocol(tools_call):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            return httpx.Response(200)
+        return _initialize_reply(request.content) or (
+            httpx.Response(202) if b"notifications/initialized" in request.content else tools_call
+        )
 
     with pytest.raises(StructuredCallError) as err:
         await call_tool(
@@ -146,6 +187,38 @@ async def test_unexpected_content_type_is_protocol():
             correlation_id="cid-1",
             timeout=1.0,
             client_version="0.0.0",
-            transport=httpx.MockTransport(html),
+            transport=httpx.MockTransport(handler),
         )
     assert err.value.reason == "protocol"
+
+
+async def test_a_boolean_id_does_not_match_request_one():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": True, "result": {}})
+
+    with pytest.raises(StructuredCallError) as err:
+        await call_tool(
+            url=URL,
+            tool="ask",
+            arguments={"question": "q"},
+            authorization=BEARER,
+            correlation_id="cid-1",
+            timeout=1.0,
+            client_version="0.0.0",
+            transport=httpx.MockTransport(handler),
+        )
+    assert err.value.reason == "protocol"
+
+
+async def test_invalid_url_is_transport_not_a_crash():
+    with pytest.raises(StructuredCallError) as err:
+        await call_tool(
+            url="https://warehouse.example:99999/mcp",
+            tool="ask",
+            arguments={"question": "q"},
+            authorization=BEARER,
+            correlation_id="cid-1",
+            timeout=1.0,
+            client_version="0.0.0",
+        )
+    assert err.value.reason == "transport"

@@ -125,6 +125,11 @@ def test_unsafe_forward_mode_refused(cfg, env, named):
         check_startup(replace_cfg(**cfg), _auth_settings(**env))
 
 
+def test_plain_http_refused_whatever_its_case():
+    with pytest.raises(ConfigError, match="routing.structured.url"):
+        check_startup(replace_cfg(mode="forward", url="HTTP://warehouse/mcp"), _auth_settings())
+
+
 def test_plain_http_allowed_in_dev():
     cfg = replace_cfg(mode="forward", url="http://fake-mcp:9000/mcp")
     check_startup(cfg, _auth_settings(OPENCG__ENVIRONMENT="dev"))
@@ -264,7 +269,9 @@ async def test_hint_for_an_allowed_caller():
     assert out.routing.status == "suggested"
     assert (out.routing.server, out.routing.tool) == ("auto-ontology", "ask")
     assert out.routing.result is None and out.routing.truncated is False
-    assert opa.decide_calls == [{"principal": "alice", "action": "route.structured"}]
+    assert opa.decide_calls == [
+        {"principal": "alice", "action": "route.structured", "resource": "auto-ontology"}
+    ]
     # A hint sends nothing and writes no allow row.
     assert fake.requests == [] and pool.rows == []
     assert out.audit == {"mode": "hint", "outcome": "suggested", "server": "auto-ontology"}

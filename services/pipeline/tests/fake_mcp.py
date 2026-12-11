@@ -36,6 +36,7 @@ class FakeMcp:
     rpc_error: bool = False
     tool_error: bool = False
     no_text: bool = False
+    more_text: list[str] = field(default_factory=list)  # extra text items after `answer`
     oversize: bool = False
     delay_seconds: float = 0.0  # before answering each POST
     status: dict[str, int] = field(default_factory=dict)  # method -> HTTP status
@@ -113,7 +114,7 @@ class FakeMcp:
         content: list[dict[str, Any]] = (
             [{"type": "image", "data": "", "mimeType": "image/png"}]
             if self.no_text
-            else [{"type": "text", "text": text}]
+            else [{"type": "text", "text": t} for t in [text, *self.more_text]]
         )
         result: dict[str, Any] = {"content": content, "isError": self.tool_error}
         message = {"jsonrpc": "2.0", "id": body["id"], "result": result}

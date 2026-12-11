@@ -277,6 +277,13 @@ def test_routing_env_overrides_and_lists(tmp_path, monkeypatch):
     assert s.timeout_seconds == 5.0
 
 
+def test_routing_strings_are_stripped():
+    s = _routing(
+        mode="forward", name=" auto-ontology ", url=" https://x/mcp ", audience="ao\n"
+    ).routing.structured
+    assert (s.name, s.url, s.audience) == ("auto-ontology", "https://x/mcp", "ao")
+
+
 def test_routing_hint_mode_needs_no_url():
     s = _routing().routing.structured
     assert (s.enabled, s.mode, s.url) == (True, "hint", "")
@@ -305,6 +312,14 @@ def test_routing_hint_mode_needs_no_url():
         ),
         (
             {"routing": {"structured": {"mode": "forward", "url": "ftp://x/mcp", "audience": "a"}}},
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https://x:99999/mcp", "audience": "a"}
+                }
+            },
             "routing.structured.url",
         ),
         (

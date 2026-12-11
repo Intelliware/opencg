@@ -14,6 +14,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from opencg_shared import Coverage, IdentityContext, Routing, StageUsage, stage_span
@@ -58,8 +59,8 @@ def has_cue(question: str, cues: list[str], terms: list[str]) -> bool:
 
 def note_for(status: str, cfg: StructuredRoutingCfg) -> str:
     """The sentence for the model. Quotes only configured strings, never the question."""
-    name, tool = cfg.name.strip(), cfg.tool.strip()
-    description = cfg.description.strip().rstrip(".")
+    name, tool = cfg.name, cfg.tool
+    description = cfg.description.rstrip(" .")
     detail = f": {description}" if description else ""
     if status == "forwarded":
         return (
@@ -81,9 +82,9 @@ def note_for(status: str, cfg: StructuredRoutingCfg) -> str:
 
 def _routing(cfg: StructuredRoutingCfg, status: str, **extra: Any) -> Routing:
     return Routing(
-        server=cfg.name.strip(),
-        tool=cfg.tool.strip(),
-        description=cfg.description.strip(),
+        server=cfg.name,
+        tool=cfg.tool,
+        description=cfg.description,
         status=status,
         note=note_for(status, cfg),
         **extra,
@@ -99,13 +100,13 @@ def check_startup(cfg: StructuredRoutingCfg, settings: AuthSettings) -> None:
             "routing.structured.mode=forward needs OPENCG__AUTH__MODE=oidc: in none mode no "
             "caller has a token to forward. Use mode=hint, or turn on OIDC"
         )
-    if cfg.url.lower().startswith("http://") and settings.environment not in ("dev", "test"):
+    if urlparse(cfg.url).scheme == "http" and settings.environment not in ("dev", "test"):
         raise ConfigError(
             "routing.structured.url uses plain http, which would send callers' tokens in clear; "
             f"use https (allowed only when OPENCG__ENVIRONMENT is dev or test, not "
             f"{settings.environment})"
         )
-    if cfg.audience.strip() == settings.audience:
+    if cfg.audience == settings.audience:
         raise ConfigError(
             "routing.structured.audience equals OPENCG__AUTH__OIDC__AUDIENCE, so every token "
             "openCG accepts would pass the audience test; give the structured-data server its "
