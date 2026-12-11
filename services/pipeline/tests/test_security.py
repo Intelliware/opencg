@@ -572,3 +572,159 @@ async def test_entitle_skips_opa_when_there_are_no_candidates():
     )
     assert out.allowed == [] and out.denied == []
     assert opa.entitle_calls == []
+
+
+# --- policy_unavailable counter -----------------------------------------------------------
+
+
+def _policy_unavail_count(service: str, action: str) -> float:
+    from opencg_shared.metrics import REGISTRY
+
+    return (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total", {"service": service, "action": action}
+        )
+        or 0.0
+    )
+
+
+@pytest.mark.parametrize("where", ["guard", "entitle"])
+def test_policy_unavailable_counter_increments_on_retrieve_branches(where):
+    opa = FakeOpa(unavailable=where == "guard", entitle_unavailable=where == "entitle")
+    client, _audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=opa)
+    before = _policy_unavail_count("pipeline", "retrieve")
+
+    resp = client.post("/retrieve", json=_body())
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    assert _policy_unavail_count("pipeline", "retrieve") == before + 1.0
+
+
+def test_policy_unavailable_counter_unchanged_on_allowed_retrieve():
+    client, _audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=FakeOpa())
+    before = _policy_unavail_count("pipeline", "retrieve")
+
+    resp = client.post("/retrieve", json=_body())
+
+    assert resp.status_code == 200
+    assert _policy_unavail_count("pipeline", "retrieve") == before
+
+
+def test_policy_unavailable_counter_increments_on_guard_admin_route():
+    from authfakes import guarded_app
+
+    app = guarded_app(opa=FakeOpa(unavailable=True))
+
+    @app.get("/audit/recent")
+    async def recent() -> dict:
+        return {"items": []}
+
+    before = _policy_unavail_count("pipeline", "audit.read")
+    resp = TestClient(app).get("/audit/recent")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    assert _policy_unavail_count("pipeline", "audit.read") == before + 1.0
+
+
+def test_policy_unavailable_counter_uses_route_action_on_entities_and_vector_search():
+    from authfakes import guarded_app
+    from opencg_pipeline import admin_routes
+    from opencg_pipeline.storage.vector import VectorHit
+
+    class _Catalog:
+        async def list_entities(self, **_kwargs):
+            return (
+                [
+                    {
+                        "entity_id": "11111111-1111-4111-8111-111111111111",
+                        "tenant": "default",
+                        "source": "git",
+                        "source_uri": "git://r/a.md",
+                        "title": "A",
+                        "classification": "internal",
+                        "kind": "document",
+                        "freshness_state": "fresh",
+                        "updated_at": "2026-06-01T00:00:00Z",
+                    }
+                ],
+                1,
+            )
+
+        async def live_entity_ids(self, *, tenant, entity_ids):
+            return set(entity_ids)
+
+        async def get_entity_with_lineage(self, **_kwargs):
+            return {
+                "entity_id": "11111111-1111-4111-8111-111111111111",
+                "tenant": "default",
+                "source": "git",
+                "source_uri": "git://r/a.md",
+                "title": "A",
+                "body": "hello",
+                "classification": "internal",
+                "kind": "document",
+                "freshness_state": "fresh",
+                "updated_at": "2026-06-01T00:00:00Z",
+            }
+
+    class _Vector:
+        async def search_all(self, *, vector, limit, filters=None):
+            return [
+                VectorHit(
+                    entity_id="e1",
+                    score=0.9,
+                    collection="c",
+                    payload={"classification": "internal", "source": "git"},
+                )
+            ]
+
+    class _Embed:
+        async def embed(self, _text):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(vector=[0.1, 0.2])
+
+    class _Tracer:
+        def start_as_current_span(self, _name, **_kw):
+            class _S:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *e):
+                    return None
+
+                def set_attribute(self, _k, _v):
+                    return None
+
+            return _S()
+
+    from opencg_shared import openCGConfig
+
+    app = guarded_app(opa=FakeOpa(entitle_unavailable=True))
+    app.include_router(admin_routes.router)
+    app.state.cfg = openCGConfig()
+    app.state.catalog = _Catalog()
+    app.state.vector = _Vector()
+    app.state.embeddings = _Embed()
+    app.state.tracer = _Tracer()
+    client = TestClient(app)
+
+    ent_before = _policy_unavail_count("pipeline", "entity.read")
+    ent_list_before = _policy_unavail_count("pipeline", "entity.list")
+    ent_get_before = _policy_unavail_count("pipeline", "entity.get")
+    vec_before = _policy_unavail_count("pipeline", "search.vector")
+
+    r_list = client.get("/entities")
+    r_get = client.get("/entities/11111111-1111-4111-8111-111111111111")
+    r_vec = client.post("/search/vector", json={"query": "hello", "top_k": 5})
+
+    assert r_list.status_code == 503 and r_list.json()["detail"]["code"] == "policy_unavailable"
+    assert r_get.status_code == 503 and r_get.json()["detail"]["code"] == "policy_unavailable"
+    assert r_vec.status_code == 503 and r_vec.json()["detail"]["code"] == "policy_unavailable"
+
+    assert _policy_unavail_count("pipeline", "entity.read") == ent_before + 2.0
+    assert _policy_unavail_count("pipeline", "entity.list") == ent_list_before
+    assert _policy_unavail_count("pipeline", "entity.get") == ent_get_before
+    assert _policy_unavail_count("pipeline", "search.vector") == vec_before + 1.0

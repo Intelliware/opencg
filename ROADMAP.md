@@ -588,15 +588,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-alerting
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** add-log-aggregation
 - **Source:** add-observability-stack non-goals; README "Not in v0"
 
 **Problem:** dashboards exist but nothing alerts on errors, latency or cost.
 
-**Scope:** Prometheus alert rules and Grafana contact points in the overlay for provider errors, policy-unavailable responses, latency and daily cost.
+**Scope:** Prometheus alert rules, tested offline, in the overlay for provider errors, policy-unavailable responses, latency and daily cost, plus scrape-target-down and request-error alerts so a dead or failing service isn't silent, an unpriced-tokens alert because the cost alert is blind to tokens the price table can't price, and an always-firing watchdog that proves delivery; Alertmanager in the overlay with safe default receivers, shown in Grafana (Alertmanager receivers replace Grafana contact points so rules stay testable with `promtool`).
 
 ### add-observability-negative-checks
 

@@ -83,6 +83,7 @@ jobs:
       - run: make check-agent-guides
       - run: make check-docs
       - run: make check-dashboards
+      - run: make check-alerts
       - run: make check-roadmap
       - run: make openspec-validate
       - run: make secrets-scan
@@ -409,7 +410,7 @@ jobs:
         run: |
           extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
           for attempt in 1 2 3; do
-            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus tempo loki grafana otel-collector && exit 0
+            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus alertmanager tempo loki grafana otel-collector && exit 0
             echo "pull failed (attempt $attempt of 3); retrying in 15 s"
             sleep 15
           done
@@ -432,6 +433,7 @@ jobs:
           $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
           curl -fsS http://localhost:9090/api/v1/targets > prometheus-targets.json 2>&1 || true
           curl -sS http://localhost:3100/ready > loki-ready.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps alertmanager > alertmanager-logs.txt 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -442,5 +444,6 @@ jobs:
             keycloak-logs.txt
             prometheus-targets.json
             loki-ready.txt
+            alertmanager-logs.txt
           retention-days: 14
           if-no-files-found: ignore

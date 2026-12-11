@@ -73,3 +73,13 @@ datasources:
           matcherRegex: trace_id
           datasourceUid: opencg-tempo
           url: "$${__value.raw}"
+
+  - name: Alertmanager
+    uid: opencg-alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 # (scripts/keycloak-env.sh) passes it on.
 KC_ENV_FILE := $$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')
 COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env $(KC_ENV_FILE)
-# OPTIONAL observability overlay (Prometheus, Tempo, Loki, Grafana): only `make up-obs`
+# OPTIONAL observability overlay (Prometheus, Alertmanager, Tempo, Loki, Grafana): only `make up-obs`
 # and `make smoke-obs` apply it. See docs/OPERATIONS.md § Observability.
 COMPOSE_OBS := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.observability.yml --env-file .env $(KC_ENV_FILE)
@@ -41,7 +41,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-alerts check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -59,7 +59,7 @@ up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode)
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
-up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
+up-obs: ## OPTIONAL: dev stack + Prometheus/Alertmanager/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
 	@./scripts/check-grafana-exposure.sh
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE_OBS) $(PROFILES) up -d --wait
@@ -70,7 +70,7 @@ up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached
 down: ## Stop the stack (and any overlay, incl. observability) and remove containers
 	$(COMPOSE_OBS) $(PROFILES_ALL) down --remove-orphans
 
-down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Loki/Grafana data
+down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Alertmanager/Tempo/Loki/Grafana data
 	$(COMPOSE_OBS) $(PROFILES_ALL) down -v --remove-orphans
 
 logs: ## Tail logs
@@ -145,7 +145,7 @@ smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_M
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
 
-smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Loki, Grafana)
+smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Alertmanager, Tempo, Loki, Grafana)
 	SMOKE_OBS=1 ./tests/smoke/run.sh
 
 e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST_AUTH_MODE=oidc (default) or none
@@ -248,6 +248,9 @@ check-bench-workflows: ## Fail if any CI workflow runs the benchmark or seeds or
 check-dashboards: ## Lint the Grafana dashboards (and promtool-check prometheus.yml when Docker is up)
 	uv run --package opencg-shared python scripts/check-dashboards.py
 
+check-alerts: ## Lint Prometheus alert rules, run promtool tests and check Alertmanager config
+	uv run --package opencg-shared python scripts/check-alerts.py
+
 openspec-validate: ## Strictly validate every OpenSpec change and spec
 	$(OPENSPEC) validate --all --strict
 
@@ -257,7 +260,7 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test test-bench opa-test storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test test-bench opa-test storybook-a11y check-agent-guides check-docs check-dashboards check-alerts check-roadmap check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
 	@$(KEYCLOAK_ENV) --keycloak

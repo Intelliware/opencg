@@ -229,7 +229,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - git ingestion with code and text knowledge-graph extraction;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
 - OIDC sign-in with any provider, and OPA policy;
-- the admin UI, structured JSON logs from every service, and optional Prometheus, Tempo, Loki and Grafana for metrics, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
+- the admin UI, structured JSON logs from every service, and optional Prometheus, Alertmanager, Tempo, Loki and Grafana for metrics, alert rules, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
 
 Not built yet: connectors beyond git, intent classification, reranking, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 

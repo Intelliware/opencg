@@ -15,6 +15,7 @@ SMOKE_OBS="${SMOKE_OBS:-0}"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://localhost:$(cfg OPENCG__PROMETHEUS__HOST_PORT 9090)}"
 TEMPO_URL="${TEMPO_URL:-http://localhost:$(cfg OPENCG__TEMPO__HOST_PORT 3200)}"
 LOKI_URL="${LOKI_URL:-http://localhost:$(cfg OPENCG__LOKI__HOST_PORT 3100)}"
+ALERTMANAGER_URL="${ALERTMANAGER_URL:-http://localhost:$(cfg OPENCG__ALERTMANAGER__HOST_PORT 9093)}"
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:$(cfg OPENCG__GRAFANA__HOST_PORT 3030)}"
 SMOKE_OBS_WAIT_SECONDS="${SMOKE_OBS_WAIT_SECONDS:-120}"
 if [ "$SMOKE_OBS" = "1" ]; then
@@ -954,8 +955,13 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Loki not ready at $LOKI_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
   pass "Loki is ready"
 
+  say "Observability: Alertmanager ready"
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" sh -c "curl -fsS '$ALERTMANAGER_URL/-/ready' >/dev/null 2>&1" \
+    || fail "Alertmanager not ready at $ALERTMANAGER_URL/-/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
+  pass "Alertmanager is ready"
+
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki"
+  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki alertmanager"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
@@ -1092,6 +1098,42 @@ print(" ".join(sorted(i["uid"] for i in items if i.get("folderTitle") == "openCG
   WIRING_RESULT="$(grafana_loki_wiring_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
   [ "$WIRING_RESULT" = ok ] || fail "Grafana Loki wiring: $WIRING_RESULT"
   pass "Grafana links Loki lines to Tempo traces and Tempo traces to Loki lines"
+
+  say "Observability: Prometheus alert rules, Alertmanager and watchdog"
+  RULES_RESULT=""
+  rules_loaded() {
+    RULES_RESULT="$(prom_rule_group_check "$PROMETHEUS_URL" opencg 8)"
+    case "$RULES_RESULT" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" rules_loaded \
+    || fail "Prometheus rules check failed: ${RULES_RESULT:-no result}"
+  AM_ACTIVE=""
+  am_active() {
+    AM_ACTIVE="$(prom_alertmanagers_check "$PROMETHEUS_URL")"
+    case "$AM_ACTIVE" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" am_active \
+    || fail "Prometheus alertmanagers check failed: ${AM_ACTIVE:-no result}"
+  WATCHDOG_RESULT=""
+  watchdog_active() {
+    WATCHDOG_RESULT="$(am_watchdog_check "$ALERTMANAGER_URL")"
+    [ "$WATCHDOG_RESULT" = ok ]
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" watchdog_active \
+    || fail "Alertmanager watchdog check failed: ${WATCHDOG_RESULT:-no result}"
+  pass "Prometheus loaded ${RULES_RESULT#ok } healthy opencg rules, ${AM_ACTIVE#ok } active Alertmanager, watchdog firing"
+
+  say "Observability: alerts carry no query text or bearer token"
+  AM_LEAK_RESULT="$(am_leak_check "$ALERTMANAGER_URL" "amber-context protocol")"
+  case "$AM_LEAK_RESULT" in
+    ok\ *) pass "alert content check: none of ${AM_LEAK_RESULT#ok } active alert(s) holds query text or a bearer token" ;;
+    *) fail "alert content check: $AM_LEAK_RESULT" ;;
+  esac
+
+  say "Observability: Grafana Alertmanager datasource"
+  AM_DS_RESULT="$(grafana_alertmanager_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
+  [ "$AM_DS_RESULT" = ok ] || fail "Grafana Alertmanager datasource: $AM_DS_RESULT"
+  pass "Grafana provisions opencg-alertmanager pointing at Alertmanager"
 fi
 
 TOTAL_SECONDS=$((SECONDS - START_SECONDS))

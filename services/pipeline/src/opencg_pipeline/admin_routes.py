@@ -154,8 +154,8 @@ async def _allowed_ids(
             ],
         )
     except PolicyUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
+        raise security.policy_unavailable_response(
+            security.SERVICE, security.route_action_of(request), str(exc)
         ) from None
     return {eid for eid, d in result.decisions.items() if d.allow}
 

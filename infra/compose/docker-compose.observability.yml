@@ -54,6 +54,25 @@ services:
     environment:
       <<: *export-logs
 
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ${OPENCG__ALERTMANAGER__CONFIG:-../alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      # Always loopback, whatever OPENCG__BIND_ADDRESS is: Alertmanager has no
+      # authentication and its API can create silences.
+      - "127.0.0.1:${OPENCG__ALERTMANAGER__HOST_PORT:-9093}:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    profiles: [dev]
+
   prometheus:
     image: prom/prometheus:v3.15.1
     command:
@@ -63,7 +82,10 @@ services:
       - --storage.tsdb.retention.size=2GB
     volumes:
       - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${OPENCG__PROMETHEUS__RULES_DIR:-../prometheus/rules}:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
+    depends_on:
+      alertmanager: { condition: service_healthy }
     ports:
       # Always loopback, whatever OPENCG__BIND_ADDRESS is: Prometheus has no
       # authentication. Reach it from another machine through an SSH tunnel.
@@ -125,6 +147,7 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       prometheus: { condition: service_healthy }
+      alertmanager: { condition: service_healthy }
       tempo: { condition: service_started }
       loki: { condition: service_started }
     ports:
@@ -141,6 +164,7 @@ services:
     profiles: [dev]
 
 volumes:
+  alertmanager-data:
   prometheus-data:
   tempo-data:
   loki-data:

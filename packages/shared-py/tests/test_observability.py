@@ -257,3 +257,15 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def test_policy_unavailable_counter_records_service_and_action():
+    before = _sample(
+        "opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"}
+    )
+    metrics.record_policy_unavailable("pipeline", "retrieve")
+    assert (
+        _sample("opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"})
+        == before + 1.0
+    )
+    assert metrics.POLICY_UNAVAILABLE._labelnames == ("service", "action")

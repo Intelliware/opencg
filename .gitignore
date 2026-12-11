@@ -70,3 +70,6 @@ demo/.corpus/
 
 # Benchmark run folders (raw results; published archives go to a release)
 bench/results/
+
+# Local Alertmanager configs (may reference operator receiver secrets)
+infra/alertmanager/*.local.yml

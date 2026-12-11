@@ -42,6 +42,7 @@ Each host port can be moved in `.env` to dodge a collision; the container ports 
 | Grafana (observability overlay only, `make up-obs`) | `OPENCG__GRAFANA__HOST_PORT` | 3030 | 3000 |
 | Prometheus (observability overlay only) | `OPENCG__PROMETHEUS__HOST_PORT` | 9090 | 9090 |
 | Tempo query API (observability overlay only) | `OPENCG__TEMPO__HOST_PORT` | 3200 | 3200 |
+| Alertmanager (observability overlay only) | `OPENCG__ALERTMANAGER__HOST_PORT` | 9093 | 9093 |
 
 Ollama defaults to 11435 so it doesn't shadow a native Ollama app on 11434. The `curl` examples below use the default ports; substitute yours if you moved them. `make smoke` and `make e2e` read the same host-port variables from `.env`, and the Keycloak credentials they sign in with from `.env.keycloak`.
 
@@ -478,14 +479,15 @@ As a second line of defence, every service passes each line through the same red
 
 ### What the overlay adds
 
-`infra/compose/docker-compose.observability.yml` adds four services and changes five:
+`infra/compose/docker-compose.observability.yml` adds five services and changes five:
 
 | Service | Image | What it does |
 |---|---|---|
-| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector, Tempo and Loki every 15 s ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
+| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector, Tempo, Loki and Alertmanager every 15 s, evaluates [`infra/prometheus/rules/opencg.rules.yml`](../infra/prometheus/rules/opencg.rules.yml) and sends firing alerts to Alertmanager ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
+| Alertmanager | `prom/alertmanager:v0.35.1` | Groups, silences and routes Prometheus alerts ([`infra/alertmanager/alertmanager.yml`](../infra/alertmanager/alertmanager.yml)). Safe by default: shipped receivers have no external integrations. |
 | Tempo | `grafana/tempo:3.1.1` | Stores traces (monolithic mode, local disk; [`infra/tempo/tempo.yaml`](../infra/tempo/tempo.yaml)). Its OTLP receiver is compose-internal; only the query API is published. |
 | Loki | `grafana/loki:3.7.11` | Stores log lines (single binary, local disk; [`infra/loki/loki.yaml`](../infra/loki/loki.yaml)). |
-| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder, and links between traces and their logs ([`infra/grafana/`](../infra/grafana/)). |
+| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder, trace-to-log links, and the `opencg-alertmanager` datasource for viewing and silencing alerts ([`infra/grafana/`](../infra/grafana/)). |
 | OTel Collector (changed) | unchanged image | Also loads [`infra/otel/otel-collector.tempo.yaml`](../infra/otel/otel-collector.tempo.yaml) (traces to Tempo as well as to its log, and its own metrics on `:8888`, internal only) and [`infra/otel/otel-collector.loki.yaml`](../infra/otel/otel-collector.loki.yaml) (logs to Loki). |
 | The four openCG services (changed) | unchanged images | `OPENCG__TELEMETRY__EXPORT_LOGS=true`: each also sends its log lines over OTLP to the collector. The default stack leaves this off, and its collector has no logs pipeline. |
 
@@ -494,21 +496,22 @@ As a second line of defence, every service passes each line through the same red
 ```bash
 make up-obs        # dev stack + overlay, detached; waits for health
 open http://localhost:3030   # Grafana (admin / admin unless you set a password)
-make smoke-obs     # optional: smoke + Prometheus/Tempo/Loki/Grafana checks
+make smoke-obs     # optional: smoke + Prometheus/Alertmanager/Tempo/Loki/Grafana checks
 make down          # stops everything, overlay containers included (keeps volumes)
-make down-v        # also DELETES the prometheus-data, tempo-data, loki-data and grafana-data volumes
+make down-v        # also DELETES the prometheus-data, alertmanager-data, tempo-data, loki-data and grafana-data volumes
 ```
 
-`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Tempo, Loki and Grafana running as orphans, and the services stop shipping logs; run `make down` or `make up-obs` to get back to a consistent state.
+`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Alertmanager, Tempo, Loki and Grafana running as orphans, and the services stop shipping logs; run `make down` or `make up-obs` to get back to a consistent state.
 
 | Port | Variable | Default | Notes |
 |---|---|---|---|
 | Grafana | `OPENCG__GRAFANA__HOST_PORT` | 3030 | Not 3000 (admin UI) or 3001 (the e2e overlay's gated admin UI). |
 | Prometheus | `OPENCG__PROMETHEUS__HOST_PORT` | 9090 | Web UI and HTTP API, no login. |
+| Alertmanager | `OPENCG__ALERTMANAGER__HOST_PORT` | 9093 | Web UI and HTTP API (can create silences), no login. |
 | Tempo | `OPENCG__TEMPO__HOST_PORT` | 3200 | Query API, no login. |
 | Loki | `OPENCG__LOKI__HOST_PORT` | 3100 | Query API, no login. |
 
-Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki have no authentication, and traces and logs carry principal, tenant and source names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
+Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus, Alertmanager, Tempo and Loki have no authentication, and traces and logs carry principal, tenant and source names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
 
 ### Grafana login
 
@@ -563,6 +566,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_cost_usd_total` | `provider`, `model`, `tenant` | pipeline, ingestion |
 | `opencg_cost_unpriced_tokens_total` | `provider`, `model` | pipeline, ingestion |
 | `opencg_provider_errors_total` | `provider`, `error_code` | pipeline, ingestion |
+| `opencg_policy_unavailable_total` | `service`, `action` | pipeline, ingestion |
 | `opencg_audit_writes_total` | `log` (`retrieval`, `graph`), `outcome` | pipeline |
 | `opencg_ingestion_runs_total` | `connector`, `status` | ingestion |
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
@@ -590,20 +594,91 @@ To refresh a rate: check the provider's price page, update `input_usd_per_1k` / 
 make db-apply SQL=060_audit_cost.sql
 ```
 
+### Alerts
+
+Alert rules live in [`infra/prometheus/rules/opencg.rules.yml`](../infra/prometheus/rules/opencg.rules.yml) (group `opencg`) and are evaluated by Prometheus only when the observability overlay is running (`make up-obs`). Every alert aggregates onto allowlisted labels only (`job`, `tool`, `stage`, `provider`, `model`, `error_code`, `action`) so notifications never carry query text, document text, tenants, principals, hostnames or secrets. Run `make check-alerts` to validate rules, unit tests (`promtool test rules`) and Alertmanager config offline.
+
+| Alert | Default threshold | For | Severity | Labels kept |
+|---|---|---|---|---|
+| `OpencgTargetDown` | `up == 0` for `pipeline`, `ingestion`, or `mcp-server` | 2m | `critical` | `job` |
+| `OpencgRequestErrors` | Error share > 5% over 10m (min 10 requests) | 10m | `warning` | `tool` |
+| `OpencgProviderErrors` | >= 5 provider errors in 10m | 5m | `warning` | `provider`, `error_code` |
+| `OpencgPolicyUnavailable` | Any 503 `policy_unavailable` in 5m | 2m | `critical` | `action` |
+| `OpencgToolLatencyHigh` | MCP tool p95 > 10s over 10m (min 10 calls) | 15m | `warning` | none |
+| `OpencgDailyCostHigh` | Rolling 24h estimated cost > USD 20 | 5m | `warning` | none |
+| `OpencgUnpricedTokens` | Any unpriced tokens in 1h | 15m | `info` | `provider`, `model` |
+| `OpencgAlertingWatchdog` | Always firing (`vector(1)`) | none | `none` | none |
+
+#### OpencgTargetDown
+
+Prometheus could not scrape `pipeline`, `ingestion` or `mcp-server` for two minutes. Likely causes: a crashed container, an out-of-memory kill, a startup failure after a bad config change, or a network disconnect. First steps: check `make ps` and `docker compose -f infra/compose/docker-compose.yml logs --tail=100 <service>`, then inspect `/healthz` and `/readyz` on that service.
+
+#### OpencgRequestErrors
+
+More than 5% of calls to one tool ended with `outcome="error"` over a 10-minute window with at least 10 calls. Likely causes: downstream dependency errors (Postgres, Qdrant, Ollama or OPA), invalid client requests or a regression after deploy. First steps: open the **openCG / Requests** dashboard in Grafana, filter Loki by `{service_name=~"opencg-.+"} | level="error"`, and inspect a failing trace in Tempo.
+
+#### OpencgProviderErrors
+
+A model provider returned at least five errors with the same `error_code` (HTTP status or `timeout`) in 10 minutes. Likely causes: upstream rate limits (429), expired API keys (401/403), provider outage (5xx) or an overloaded local Ollama container. First steps: open **openCG / Providers** in Grafana, verify credentials and endpoint health, and check whether retries or fallback models are absorbing the errors.
+
+#### OpencgPolicyUnavailable
+
+One or more requests were answered HTTP 503 `policy_unavailable` because OPA could not be reached or returned no decision. openCG fails closed by design, so affected users cannot read or write until OPA recovers. First steps: check `make ps`, inspect OPA logs (`docker compose -f infra/compose/docker-compose.yml logs --tail=100 opa`), verify OPA `/health`, and confirm the policy bundle loaded without errors.
+
+#### OpencgToolLatencyHigh
+
+The 95th-percentile latency of MCP tool calls (`stage="mcp"`) exceeded 10 seconds over 10 minutes with at least 10 calls. Likely causes: slow embedding or chat responses, Qdrant or Postgres contention, or a large retrieval budget. First steps: open **openCG / Requests** and **openCG / Retrieval**, compare stage latencies (`hybrid_retrieval`, `entitle`, `assemble`, `model.embed`), and inspect slow traces in Tempo.
+
+#### OpencgDailyCostHigh
+
+Total estimated model cost across all providers exceeded USD 20 over a **rolling 24-hour window** (`increase(opencg_cost_usd_total[24h])`, not a calendar day). Counter resets on service restart are handled by `increase()`, and after a burst stops the alert resolves once the burst ages out of the 24-hour window. First steps: open **openCG / Cost & Tokens** in Grafana to identify which provider, model and stage drove the spend, and check for runaway ingestion or retrieval loops.
+
+#### OpencgUnpricedTokens
+
+Tokens were spent on a `(provider, model)` pair missing from `observability.pricing` in `opencg.yaml`. Those tokens are excluded from `opencg_cost_usd_total`, so `OpencgDailyCostHigh` cannot see them. First steps: add a price entry with `source` and `as_of` following [Pricing](#pricing), then rebuild and restart the pipeline and ingestion services.
+
+#### OpencgAlertingWatchdog
+
+Always-firing dead-man's-switch alert with `severity="none"`, routed to the dedicated `watchdog` receiver (12-hour repeat interval). It confirms that Prometheus is evaluating the `opencg` rule group and delivering to Alertmanager. If you connect an external dead-man's-switch monitor, route only the `watchdog` receiver to it so regular receivers stay quiet.
+
+#### Adding receivers with secrets in files
+
+The shipped [`infra/alertmanager/alertmanager.yml`](../infra/alertmanager/alertmanager.yml) defines empty `default` and `watchdog` receivers so nothing leaves the machine by default. To send notifications, copy it to an ignored local file such as `infra/alertmanager/alertmanager.local.yml`, keep every secret in a mounted read-only file referenced via Alertmanager's `*_file` fields (`url_file`, `api_url_file`, `auth_password_file`), and set `OPENCG__ALERTMANAGER__CONFIG=../alertmanager/alertmanager.local.yml` in `.env`:
+
+```yaml
+receivers:
+  - name: default
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager-webhook-url
+        send_resolved: true
+  - name: watchdog
+```
+
+Never commit receiver URLs, tokens or passwords into `alertmanager.yml` or `.env`.
+
+#### Silencing alerts and changing thresholds
+
+To silence an alert during maintenance, open Alertmanager at `http://localhost:9093` (or **Alerting → Silences** in Grafana using the `opencg-alertmanager` datasource) and match on `alertname` and any allowlisted label.
+
+To change alert thresholds without dirtying git, copy [`infra/prometheus/rules/`](../infra/prometheus/rules/) to your own directory, edit the constants in `opencg.rules.yml`, point `OPENCG__PROMETHEUS__RULES_DIR` at that directory in `.env`, and run `make up-obs`.
+
 ### Retention, disk and RAM
 
 | Backend | Retention | Volume |
 |---|---|---|
 | Prometheus | `OPENCG__PROMETHEUS__RETENTION` (default `7d`), capped at 2 GB | `prometheus-data` |
+| Alertmanager | 120 h notification log and silences (Alertmanager default) | `alertmanager-data` |
 | Tempo | 48 h of trace blocks | `tempo-data` |
 | Loki | 72 h of log lines, so logs outlive the traces they link to ([`infra/loki/loki.yaml`](../infra/loki/loki.yaml)) | `loki-data` |
 | Grafana | users and preferences only (dashboards come from files) | `grafana-data` |
 
-The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `make smoke-obs`, Tempo used about 340 MB, Grafana about 260 MB and Prometheus about 70 MB; Loki is estimated at 150 to 300 MB. Tempo and Loki grow with volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all four volumes.
+The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `make smoke-obs`, Tempo used about 340 MB, Grafana about 260 MB and Prometheus about 70 MB; Loki is estimated at 150 to 300 MB and Alertmanager uses roughly 30 to 50 MB. Tempo and Loki grow with volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all five volumes.
 
 ### Observability troubleshooting
 
-- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200` and `loki` on `:3100`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200`, `loki` on `:3100` and `alertmanager` on `:9093`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **Rule group `opencg` missing in Prometheus**: verify `OPENCG__PROMETHEUS__RULES_DIR` points to a directory containing `opencg.rules.yml` (default `../prometheus/rules`), run `make check-alerts`, and check Prometheus logs for rule-loading errors.
+- **No active Alertmanager in Prometheus** (`curl -s localhost:9090/api/v1/alertmanagers`): check that the `alertmanager` container is healthy (`curl -s localhost:9093/-/ready`) and that `OPENCG__ALERTMANAGER__CONFIG` points to a valid Alertmanager YAML file (`amtool check-config`).
 - **No traces in Tempo**: check that the collector loaded all three configs (`otel-collector.yaml`, `otel-collector.tempo.yaml` and `otel-collector.loki.yaml`; `docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
 - **Grafana shows "No data"**: the time range may predate the first scrape, or a family has not been written yet (for example `opencg_provider_errors_total` stays empty until a provider call fails).
 - **No logs in Loki**: check that Loki is ready (`curl localhost:3100/ready`) and that the collector loaded all three configs (its log should show the `otlphttp/loki` exporter; run `make up-obs` again if not). A service only ships logs when the overlay set `OPENCG__TELEMETRY__EXPORT_LOGS=true` on it, so a service started with plain `make up-d` ships nothing until you run `make up-obs`. Lines can take a few seconds to appear. Query by label, for example `{service_name="opencg-pipeline"}`, before adding filters.

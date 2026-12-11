@@ -70,7 +70,8 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook accessibility | `make storybook-a11y` | no | Builds Storybook, then runs axe on every story in both themes; accepted findings are listed in `services/admin-ui/e2e/a11y-exceptions.ts` |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
-| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo, Loki and Grafana, including the log-to-trace links and a check that no log holds the query text |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Alertmanager, Tempo, Loki and Grafana, including alert rules, watchdog delivery, log-to-trace links and content checks |
+| Dashboards and alerts | `make check-dashboards`, `make check-alerts` | no (Docker for promtool/amtool) | Grafana dashboard metrics/UIDs, Prometheus alert rules, `promtool test rules` and `amtool check-config` |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
