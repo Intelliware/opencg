@@ -139,6 +139,11 @@ def test_cursor_is_decoded_before_the_store():
         {"until": "2026-12-01T00:00:00"},
         {"since": "1700000000"},  # pydantic alone reads a Unix timestamp as UTC
         {"until": "1700000000"},
+        {"since": "0001-01-01T00:00:00+05:00"},  # before year 1 in UTC
+        {"until": "9999-12-31T23:59:59-05:00"},  # after year 9999 in UTC
+        {"principal": "a\x00b"},  # Postgres text can't hold NUL
+        {"correlation_id": "\x00"},
+        {"tool": "x\x00"},
         {"since": "2026-12-02T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
         {"since": "2026-12-01T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
         {"principal": ""},

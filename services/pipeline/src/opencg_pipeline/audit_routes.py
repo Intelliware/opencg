@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from pydantic import AwareDatetime, BeforeValidator
+from pydantic import AfterValidator, AwareDatetime, BeforeValidator
 
 from opencg_pipeline import security
 from opencg_pipeline.storage.audit import MAX_AUDIT_ID, decode_cursor
@@ -37,7 +38,24 @@ def _iso_datetime(value: object) -> object:
     return value
 
 
-IsoTime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime)]
+def _in_utc_range(value: datetime) -> datetime:
+    # asyncpg converts to UTC when binding; "0001-01-01T00:00:00+05:00" can't be.
+    try:
+        value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("time is out of range in UTC") from None
+    return value
+
+
+def _no_nul(value: str) -> str:
+    # Postgres text can't hold NUL, so asyncpg would fail the query instead.
+    if "\x00" in value:
+        raise ValueError("NUL is not allowed")
+    return value
+
+
+IsoTime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime), AfterValidator(_in_utc_range)]
+Text = Annotated[str, AfterValidator(_no_nul)]
 
 
 def _invalid(message: str) -> HTTPException:
@@ -47,9 +65,9 @@ def _invalid(message: str) -> HTTPException:
 @router.get("/audit/search")
 async def search_audit(
     request: Request,
-    correlation_id: str | None = Query(default=None, min_length=1),
-    principal: str | None = Query(default=None, min_length=1),
-    tool: str | None = Query(default=None, min_length=1),
+    correlation_id: Annotated[Text | None, Query(min_length=1)] = None,
+    principal: Annotated[Text | None, Query(min_length=1)] = None,
+    tool: Annotated[Text | None, Query(min_length=1)] = None,
     entity_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[IsoTime | None, Query()] = None,
     until: Annotated[IsoTime | None, Query()] = None,

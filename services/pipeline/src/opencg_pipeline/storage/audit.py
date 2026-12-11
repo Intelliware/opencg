@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -49,7 +49,9 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
         stamp, sep, ident = raw.rpartition("|")
         created_at = datetime.fromisoformat(stamp)
         audit_id = int(ident)
-    except ValueError as exc:  # binascii.Error and UnicodeDecodeError included
+        if created_at.tzinfo is not None:
+            created_at.astimezone(UTC)  # asyncpg binds in UTC; year 1 at +05:00 can't be
+    except (ValueError, OverflowError) as exc:  # binascii.Error, UnicodeDecodeError too
         raise ValueError("malformed cursor") from exc
     # Only what encode_cursor writes: b64decode skips stray characters, int() takes
     # signs and underscores, and fromisoformat takes other separators.

@@ -191,6 +191,7 @@ def _b64(raw: bytes) -> str:
         _b64(b"2026-12-01T00:00:00+00:00|42") + "==",
         _b64(b"2026-12-01T00:00:00+00:00|42").replace("-", "+") + "/",  # standard alphabet
         _b64(b"2026-12-01 00:00:00+00:00|42"),  # fromisoformat would accept the space
+        _b64(b"0001-01-01T00:00:00+05:00|42"),  # before year 1 in UTC
     ],
 )
 def test_malformed_cursor_is_a_value_error(cursor):
