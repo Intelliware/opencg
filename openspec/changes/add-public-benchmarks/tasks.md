@@ -3,7 +3,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 ## 0. Roadmap
 
 - [x] 0.1 Set `add-public-benchmarks` in `ROADMAP.md` to `proposed`, with Owner; correct its Capabilities to `benchmark` (in flight in `add-benchmark-harness`)
-- [ ] 0.2 On approval, set it to `in-progress` and record the approval in `proposal.md`
+- [x] 0.2 On approval, set it to `in-progress` and record the approval in `proposal.md`
 
 ## 1. Pins and preparation
 

@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-public-benchmarks` (Now band, after `add-benchmark-harness`). openCG's benchmark runs on Juniper Bay, a synthetic corpus we wrote ourselves, with questions we wrote too. However careful the pre-registration, a result on our own ground invites the criticism that we chose it. Open-source credibility needs datasets that others already trust and can rerun.
