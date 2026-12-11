@@ -397,9 +397,10 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-usage-feedback
 
-- **Status:** ready
+- **Status:** proposed
+- **Owner:** `emphilip`
 - **Size:** M
-- **Capabilities:** mcp-server, catalog-store
+- **Capabilities:** mcp-server, catalog-store, retrieval-pipeline, background-enrichment
 - **Depends on:** add-background-enrichment
 - **Source:** add-foundation 2.2 (usage signals), 4.6, 11.5
 

@@ -1,0 +1,46 @@
+## 1. Schema, types and configuration
+
+- [ ] 1.1 `infra/postgres/init/160_usage_feedback.sql`: `opencg.usage_feedback` with its indexes and the append-only trigger, `opencg.usage_score`, and grants (design D3). Idempotent.
+- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: name both tables in the schema check; unit test.
+- [ ] 1.3 `packages/shared-py/src/opencg_shared/types.py`: `FeedbackRequest`, `FeedbackResponse`; mirror in `packages/shared/src/`.
+- [ ] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `UsageCfg` (`feedback.max_age_hours`, `score.interval_minutes`, `score.window_days`, `score.min_raters`) and `retrieval.usage_boost` (`enabled: false`, `weight: 0.2`); `opencg.yaml`; config tests.
+- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_feedback_total{rating,outcome}`, `opencg_retrieval_usage_boosted_total{outcome}`.
+
+## 2. Pipeline: `POST /feedback`
+
+- [ ] 2.1 `services/pipeline/src/opencg_pipeline/storage/feedback.py`: the audit-row lookup (design D1), the content-hash read, and the insert of one row per entity in one transaction. Fake `_Pool`/`_Conn` tests recording SQL and args.
+- [ ] 2.2 `app.py`: `POST /feedback` with the `404 retrieval_not_found` and `422 entity_not_in_retrieval` paths (design D2), the metric, and caller identity from `security.auth_of`.
+- [ ] 2.3 `security.py`: `ROUTE_ACTIONS[("POST", "/feedback")] = "feedback.submit"`; `infra/opa/data/opencg.json` grants it to `reader` and `admin`; a policy test; `make opa-revision && make opa-test`.
+- [ ] 2.4 Tests: own retrieval accepted; another principal's, another tenant's, expired and unknown IDs all `404`; a dropped candidate `422`; nothing written on error; `GET /audit/{id}` unchanged.
+
+## 3. MCP server
+
+- [ ] 3.1 `services/mcp-server/src/tools.ts`: the tool's schema (`entity_ids`, `notes` max 1,000) and description; argument validation; forward through a new `submitFeedback` in the pipeline client with the caller's authorization; map pipeline error codes.
+- [ ] 3.2 `tools.test.ts`, `server.test.ts`: the tool is functional; `search` and `get_entity` still `not_implemented_in_mvp`; invalid arguments rejected without a pipeline call; `retrieval_not_found` passed through.
+
+## 4. Worker: the usage score
+
+- [ ] 4.1 `services/ingestion/src/opencg_ingestion/enrichment/usage_score.py`: the per-tenant recompute in one transaction (design D4).
+- [ ] 4.2 Register `runtime.every("usage-score", …)` in `enrichment/worker.py`.
+- [ ] 4.3 Unit tests with a fake pool: latest rating per principal, the rater floor, the formula (0.6875 for three `useful`), content-hash change, tombstoned entities, rollback on error.
+
+## 5. Pipeline: the usage boost
+
+- [ ] 5.1 `services/pipeline/src/opencg_pipeline/stages/usage_boost.py` and its call in `app.py` after entitlement (and after rerank if present) and before `assemble` (design D7); span attributes and counter.
+- [ ] 5.2 Tests: off by default gives identical order; the reorder scenario (0.925 vs about 1.021); a denied candidate's score is never queried; a query error leaves the order unchanged.
+
+## 6. Docs
+
+- [ ] 6.1 `docs/MCP.md`, `docs/API.md`, `docs/OPERATIONS.md` (settings, `make db-apply SQL=160_usage_feedback.sql`, why the boost is off, how feedback stays inside entitlement), `docs/ARCHITECTURE.md`, CHANGELOG. Read `docs/STYLE.md` first; `make check-docs`.
+
+## 7. Benchmark row
+
+- [ ] 7.1 `bench/seed_feedback.py`: seed development-set feedback as each entitled persona (design D9), with an optional flip rate for the sensitivity seeding; unit tests with recorded responses.
+- [ ] 7.2 `bench/config.yaml`: the `usage-boost` row; the report prints coverage and development/evaluation answer-document overlap.
+
+## 8. Live-stack checks and archive
+
+- [ ] 8.1 `make db-apply SQL=160_usage_feedback.sql`; extend `tests/smoke/run.sh`: retrieve, rate as the same principal (`200`), rate as another persona (`404`), rate a dropped candidate (`422`), `UPDATE` on `usage_feedback` refused.
+- [ ] 8.2 `make smoke && make e2e` green, with the boost off.
+- [ ] 8.3 Run the `usage-boost` row on a reset demo stack and record it in the ledger; flip the default only in a follow-up pull request if it is kept.
+- [ ] 8.4 `openspec archive add-usage-feedback` and delete the `ROADMAP.md` item in the same pull request.
