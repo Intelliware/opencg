@@ -16,7 +16,7 @@
 ## 3. Rerank stage (D2, D3, D5, D6)
 
 - [ ] 3.1 `stages/rerank.py`: `run(...)` returning the kept candidates, `rerank_cut` decisions with scores, the score map and usage; no call under two candidates; stable ordering; fallback to fused order with `beyond_top_k` on any reranker error
-- [ ] 3.2 Unit tests with a fake `Reranker`: ordering, ties, the cut and its decisions, one call, the text cut to `max_chars` for scoring only, the under-two skip, and each fallback cause
+- [ ] 3.2 Unit tests with a fake `Reranker`: ordering, ties, the cut and its decisions, one call, the text cut to `max_chars` and the query to 1,000 characters for scoring only, the under-two skip, and each fallback cause
 
 ## 4. Compression stage (D7)
 
@@ -31,9 +31,9 @@
 
 ## 6. Local reranker service (D9)
 
-- [ ] 6.1 `infra/compose/docker-compose.yml`: the `reranker` service (pinned image and model URL, `--rerank`, no host port, `/health` healthcheck with interval 10 s, timeout 5 s, 60 retries and a 60 s start period, `rerank` profile) and its `reranker-models` volume; the two switches in the `pipeline` service's `environment:` block, defaulting to `false`
+- [ ] 6.1 `infra/compose/docker-compose.yml`: the `reranker` service (pinned image and model URL, `--rerank`, no host port, `/health` healthcheck with interval 10 s, timeout 5 s, 60 retries and a 60 s start period, `rerank` profile) and its `reranker-models` volume; the two switches in the `pipeline` service's `environment:` block as keys with no value (no Compose default, design D8)
 - [ ] 6.2 Makefile: `RERANK=1` (and only `1`, through `$(filter 1,$(RERANK))`) adds `--profile rerank` to `PROFILES` and the demo stack; `PROFILES_ALL` names it so `make down` removes it. `make help` mentions `RERANK=1`
-- [ ] 6.3 A test in `services/pipeline/tests/` that parses `infra/compose/docker-compose.yml`: `reranker` is only in the `rerank` profile, publishes no ports, pins its image and model revision; the `pipeline` service passes both switches with a `false` default. Run the pinned image once outside the stack (a throwaway container on a loopback port, with the service's command) and send it a full pool: confirm the response shape the adapter expects, a result per document, and the latency; then remove the container and its volume. **Done before implementation (2026-12-10), design Context:** 30 passages of up to 2,000 characters returned 30 results, 18,209 prompt tokens, 8.8–9.3 s. Re-run against the adapter itself in 6.3
+- [ ] 6.3 A test in `services/pipeline/tests/` that parses `infra/compose/docker-compose.yml`: `reranker` is only in the `rerank` profile, publishes no ports, pins its image and model revision; the `pipeline` service names both switches with no value. Run the pinned image once outside the stack (a throwaway container on a loopback port, with the service's command) and send it a full pool: confirm the response shape the adapter expects, a result per document, and the latency; then remove the container and its volume. **Done before implementation (2026-12-10), design Context:** 30 passages of up to 2,000 characters returned 30 results, 18,209 prompt tokens, 8.8–9.3 s. Re-run against the adapter itself in 6.3
 
 - [ ] 6.4 `bench/src/opencg_bench/manifest.py` `compose_config()`: `--env-file .env`, then `--env-file .env.keycloak` when each exists. A test in `bench/tests/test_manifest.py` on the command it builds
 

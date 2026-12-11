@@ -2,7 +2,7 @@
 
 ### Requirement: Provider-agnostic adapter interface
 
-The full protocol abstraction (`EmbeddingProvider` / `IntentClassifier` / `Reranker` / `Generator`) REMAINS deferred, except for `Reranker`, the third model caller. The rerank stage SHALL reach the reranker only through a `Reranker` protocol (`model`, `provider`, `rerank(query, documents)` returning one score per document in input order with usage, and `close()`). `OllamaEmbeddings` and `OllamaChat` stay concrete clients until the provider-adapter change. A shared `ProviderConfig` SHALL select `(provider, model, base_url, api_key)` per model caller.
+The full protocol abstraction (`EmbeddingProvider` / `IntentClassifier` / `Reranker` / `Generator`) REMAINS deferred, except for `Reranker`, the third model caller. The rerank stage SHALL reach the reranker only through a `Reranker` protocol (`model`, `provider`, `rerank(query, documents)` returning one score per document in input order with usage, and `close()`). `OllamaEmbeddings` and `OllamaChat` stay concrete clients until the provider-adapter change. A shared `ProviderEndpoint` config block SHALL select `(provider, model, base_url, api_key)` per model caller.
 
 #### Scenario: Two concrete model clients in this change
 
@@ -59,7 +59,7 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 
 ### Requirement: Rerank API adapter usage
 
-`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, else `max(1, n // 4)`, where `n` is the number of characters in the query and documents sent, as the embeddings client estimates, and MUST emit a `model.rerank` span on every call: with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` after a successful call, and with `error_code` and an error status after a failed one.
+`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, each used only when it is a positive integer and not a boolean, else `max(1, n // 4)`, where `n` is the number of characters in the query and documents sent, as the embeddings client estimates.
 
 #### Scenario: Tokens from the response
 
@@ -71,6 +71,16 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 
 - **WHEN** the response carries no `usage`
 - **THEN** the result's `tokens_in` is `max(1, n // 4)` for the `n` characters of query and documents sent
+
+### Requirement: Rerank API adapter span
+
+`RerankApiClient` MUST emit a `model.rerank` span on every call: with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` after a successful call, and with `error_code` and an error status after a failed one.
+
+#### Scenario: Span on success and on failure
+
+- **WHEN** one call succeeds and another gets HTTP 500
+- **THEN** the first `model.rerank` span has `tokens_in`, `latency_ms` and `cost_usd`
+- **AND** the second has `error_code = "500"` and an error status
 
 ### Requirement: Rerank endpoint configuration
 

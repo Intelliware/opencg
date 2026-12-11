@@ -8,7 +8,7 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 
 `/retrieve` MUST reject a `top_k` outside 1 to 200 with HTTP 422, and the MCP tool MUST reject it as invalid arguments before calling the pipeline. Hybrid retrieval MUST NOT return more than 200 candidates, whether `retrieval.basics.entitle_backfill` is on or off.
 
-When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval.rerank.candidates), 200)` SHALL take the place of `top_k` above in sizing hybrid retrieval's candidates and in the number of allowed candidates the entitle stage keeps, and only allowed candidates beyond the pool MUST be recorded as `beyond_top_k`. `short` MUST still be `top_k` minus the allowed candidates kept, floored at zero. The rerank stage then keeps `top_k`.
+When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval.rerank.candidates), 200)` SHALL take the place of `top_k` above in sizing hybrid retrieval's candidates, with backfill on or off, and in the number of allowed candidates the entitle stage keeps; with backfill off the entitle stage keeps every allowed candidate, as before. The entitle stage MUST record as `beyond_top_k` only allowed candidates beyond the pool; the rerank stage decides the rest. `short` MUST still be `top_k` minus the allowed candidates kept, floored at zero. The rerank stage then keeps `top_k`.
 
 #### Scenario: Principal lacks entitlement
 
@@ -65,9 +65,15 @@ When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval
 
 #### Scenario: Allowed overflow past the rerank pool
 
-- **WHEN** rerank is on with `retrieval.rerank.candidates = 20`, `top_k = 5`, and 25 overfetched candidates are allowed
+- **WHEN** rerank is on with `retrieval.rerank.candidates = 20`, `top_k = 5`, 25 overfetched candidates are allowed, and the rerank call succeeds
 - **THEN** the five allowed candidates beyond the first 20 appear in `candidate_decisions` with `reason = "beyond_top_k"`
-- **AND** none of the first 20 does
+- **AND** the 15 of the first 20 that rerank cuts appear with `reason = "rerank_cut"`
+
+#### Scenario: The rerank pool with backfill off
+
+- **WHEN** rerank is on with `retrieval.rerank.candidates = 20`, `top_k = 5` and backfill off
+- **THEN** hybrid retrieval returns up to 20 candidates
+- **AND** the entitle stage keeps every allowed one of them
 
 #### Scenario: Short is measured against top_k with rerank on
 
@@ -90,17 +96,18 @@ The pipeline SHALL read two switches, `retrieval.rerank.enabled` and `retrieval.
 
 ### Requirement: Switches in the compose configuration
 
-The compose `pipeline` service SHALL pass both switches through its `environment:` block, defaulting to `false`, and the benchmark harness MUST render the compose configuration it hashes with `--env-file .env` (and `--env-file .env.keycloak` when that file exists), as the demo stack is started, so the hash changes with the switches.
+The compose `pipeline` service SHALL name both switches in its `environment:` block as keys with no value, so each is passed through only when set in the shell or `.env`, and `opencg.yaml` governs when it is unset. A Compose default MUST NOT be given, because any value set there overrides `opencg.yaml`.
 
 #### Scenario: Switches in the rendered compose configuration
 
-- **WHEN** `.env` sets `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and the harness renders the compose configuration
+- **WHEN** `.env` sets `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and the compose configuration is rendered with `--env-file .env`
 - **THEN** the `pipeline` service's environment shows `OPENCG__RETRIEVAL__RERANK__ENABLED: "true"`
 
-#### Scenario: The harness passes the env files
+#### Scenario: Unset switches leave opencg.yaml in charge
 
-- **WHEN** the harness renders the compose configuration in a checkout that has `.env` and `.env.keycloak`
-- **THEN** its command passes `--env-file .env` and then `--env-file .env.keycloak`
+- **WHEN** neither switch is set in the shell or `.env`
+- **THEN** the pipeline container's environment has no `OPENCG__RETRIEVAL__RERANK__ENABLED` or `OPENCG__RETRIEVAL__COMPRESSION__ENABLED`
+- **AND** the switches take their values from `opencg.yaml`
 
 ### Requirement: Rerank needs an endpoint
 
@@ -150,6 +157,12 @@ When `retrieval.rerank.enabled` is `true`, the retrieval path SHALL run a rerank
 - **THEN** the reranker receives its first 100 characters
 - **AND** its fragment, if kept, carries all 300
 
+#### Scenario: The query is cut for scoring
+
+- **WHEN** rerank is on and the query is 1,500 characters long
+- **THEN** the reranker receives the query's first 1,000 characters
+- **AND** the returned fragments' text is unchanged
+
 #### Scenario: Ties keep fused order
 
 - **WHEN** the reranker gives two candidates the same score
@@ -190,7 +203,7 @@ The rerank stage MUST NOT change a fragment's `score`, which stays the fused sco
 
 ### Requirement: Rerank stage span
 
-The `pipeline.rerank` span SHALL always record `candidates_in`, `kept`, `cut`, `model`, `provider`, `latency_ms` and `fallback`. After a call that returned scores it MUST also record `tokens_in` and `cost_usd`, with `cost_usd = -1` and `cost_priced = false` when the model is unpriced; after a skip or a fallback, `tokens_in` MUST be 0 and `cost_usd` absent.
+The `pipeline.rerank` span SHALL always record `candidates_in`, `kept`, `cut`, `model`, `provider`, `latency_ms` and `fallback`. After a call that returned scores it MUST also record `tokens_in`, `cost_usd` and `cost_priced`: `cost_priced = true` when the model is priced, and `cost_usd = -1` with `cost_priced = false` when it isn't; after a skip or a fallback, `tokens_in` MUST be 0 and `cost_usd` absent.
 
 #### Scenario: Span attributes after a scored call
 
@@ -318,7 +331,7 @@ If not even one character of the top-ranked candidate plus ` […]` fits the bud
 
 ### Requirement: Compression reporting
 
-The `pipeline.compress` span SHALL record the integer counts `context_tokens_in`, `context_tokens_out`, `duplicates`, `dropped` and `truncated` (0 or 1); `usage.by_stage` MUST gain a `compress` entry with its latency and no model or provider; and the audit row's `retriever_versions` MUST carry `compress = "1"`, even when nothing was dropped.
+The `pipeline.compress` span SHALL record the integer counts `context_tokens_in`, `context_tokens_out`, `duplicates` (candidates dropped as `duplicate`), `dropped` (candidates dropped as `budget_exhausted`) and `truncated` (0 or 1); `usage.by_stage` MUST gain a `compress` entry with its latency and no model or provider; and the audit row's `retriever_versions` MUST carry `compress = "1"`, even when nothing was dropped.
 
 #### Scenario: Compression span, stage entry and audit marker
 
