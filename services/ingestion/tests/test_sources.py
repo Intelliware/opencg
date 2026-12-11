@@ -164,3 +164,21 @@ def test_mixed_case_scp_host_is_redacted_as_the_guard_prints_it():
         sources.redactions(None, GitConnector, source),
     )
     assert "git.internal.example" not in out
+
+
+def test_a_mixed_case_host_is_redacted_as_written_too():
+    source = IngestionSourceCfg.model_validate(
+        _git(url="https://Git.Internal.Example/org/docs.git")
+    )
+    out = sources.redact(
+        "ssh: Could not resolve hostname Git.Internal.Example",
+        sources.redactions(None, GitConnector, source),
+    )
+    assert "Internal.Example" not in out
+
+
+def test_a_secret_file_that_is_not_text(tmp_path):
+    path = tmp_path / "key"
+    path.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(sources.SecretError, match="is not UTF-8 text"):
+        sources.resolve_secrets(_with_secrets(api_key={"file": str(path)}))

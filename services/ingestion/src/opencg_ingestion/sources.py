@@ -99,6 +99,8 @@ def resolve_secrets(source: IngestionSourceCfg) -> Secrets:
                 raise SecretError(
                     f"secret {name!r}: cannot read file {ref.file} ({exc.strerror})"
                 ) from None
+            except UnicodeDecodeError:
+                raise SecretError(f"secret {name!r}: file {ref.file} is not UTF-8 text") from None
         values[name] = value
     return Secrets(values)
 

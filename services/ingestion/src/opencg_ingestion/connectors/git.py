@@ -214,12 +214,14 @@ def _repo_name(repo_url: str) -> str:
     return repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
 
-def _repo_host(repo_url: str) -> str | None:
-    # Lowercased, as the URL guard's errors print it.
+def _repo_hosts(repo_url: str) -> set[str]:
+    """The URL's host as written, and lowercased as the URL guard's errors print it."""
     if "://" in repo_url:
-        return urlsplit(repo_url).hostname
-    match = SCP_LIKE.match(repo_url)
-    return match.group("host").lower() if match else None
+        host = urlsplit(repo_url).netloc.rsplit("@", 1)[-1].split(":", 1)[0]
+    else:
+        match = SCP_LIKE.match(repo_url)
+        host = match.group("host") if match else ""
+    return {host, host.lower()} - {""}
 
 
 def remote_head(repo_url: str) -> str:
@@ -274,9 +276,9 @@ class GitConnector(Connector):
         strings = super().sensitive_strings(source)
         repo_url = str(source.options.get("repo_url", ""))
         # The URL guard's errors name only the host.
-        host = _repo_host(repo_url)
-        if host and len(host) >= 4:
-            strings.setdefault(host, "<options.repo_url host>")
+        for host in _repo_hosts(repo_url):
+            if len(host) >= 4:
+                strings.setdefault(host, "<options.repo_url host>")
         name = _repo_name(repo_url)
         if len(name) >= 4:
             strings.setdefault(name, "<repo>")

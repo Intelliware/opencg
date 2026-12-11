@@ -32,7 +32,7 @@ from opencg_ingestion.connectors.base import (
     valid_prefix,
 )
 
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 class ContractError(AssertionError):
@@ -79,7 +79,7 @@ def check_connector_contract(connector: Connector, *, tenant: str) -> None:
             raise ContractError(f"fetch({ref.uri!r}) returned an entity_id that isn't stable")
         if document.source != name:
             raise ContractError(f"fetch({ref.uri!r}) returned source {document.source!r}")
-        if not _HEX64.match(document.content_hash):
+        if not _HEX64.fullmatch(document.content_hash):
             raise ContractError(f"fetch({ref.uri!r}) content_hash is not a SHA-256 hex digest")
         second = connector.fetch(ref)
         if second is None or second.content_hash != document.content_hash:
