@@ -1,0 +1,30 @@
+## 1. Roadmap and approval
+
+- [x] 1.1 Add `add-admin-ui-guide` to the Now band of `ROADMAP.md`, Status `proposed`, Owner `emphilip`; `make check-roadmap` passes
+- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answers to the open questions
+
+## 2. Screenshot script
+
+- [ ] 2.1 `services/admin-ui/playwright.screenshots.config.ts` with the fixed conditions (D2), separate from the e2e config
+- [ ] 2.2 `e2e/screenshots/capture.ts`: sign in as `alice` (and `bob` for the reader shots), create the fixed query through the pipeline, find records by content, wait for ready markers, capture each page, fail on error, not-found or the unauthenticated banner
+- [ ] 2.3 `Makefile`: `screenshots` target, documented in `make help`, that checks the demo stack is up and the corpus is loaded first
+- [ ] 2.4 Run it on a fresh demo stack; commit `docs/images/admin-ui/*.png`; confirm each is at most 600 KB
+
+## 3. Guide and README
+
+- [ ] 3.1 `docs/ADMIN-UI.md`: one section per page with its screenshot, purpose, actions and role differences; the route table moved from the README
+- [ ] 3.2 README: `## See it in action` after `## Try the demo`, four to six screenshots with alt text and one line each, noting the data is synthetic; `## Admin UI` shortened to a summary and a link
+- [ ] 3.3 `docs/STYLE.md` outline and `scripts/check-docs.py` `README_SECTIONS` gain the section; image size check for `docs/images/`; tests in `scripts/tests/`
+- [ ] 3.4 README Documentation table gains `docs/ADMIN-UI.md`; `make check-docs` passes
+
+## 4. The rule and its check
+
+- [ ] 4.1 `scripts/check-ui-guide.py` (D3) with tests: UI change without guide (fail), with guide (pass), tests and stories only (pass), waiver trailer with reason (pass), waiver without reason (fail)
+- [ ] 4.2 `Makefile`: `check-ui-guide` (`BASE=` defaulting to `origin/main`); CI `static` job step on `pull_request` with `fetch-depth: 0`
+- [ ] 4.3 The rule in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md` (identical; `make check-agent-guides`), in `CONTRIBUTING.md` and in `.github/pull_request_template.md`
+
+## 5. Verify and ship
+
+- [ ] 5.1 `make ci-static` passes; this pull request passes its own check
+- [ ] 5.2 `openspec validate add-admin-ui-guide --strict`; pull request with green checks and one approving review
+- [ ] 5.3 `openspec archive add-admin-ui-guide` and delete its `ROADMAP.md` item in the same pull request
