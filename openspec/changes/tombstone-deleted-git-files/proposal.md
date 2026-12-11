@@ -1,5 +1,7 @@
 # Tombstone deleted git files
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `tombstone-deleted-git-files` (Next band; from `add-foundation` task 10.2 and the PR #7 review). Re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed. Their catalogue rows stay live, so `/retrieve`, MCP and `/search/vector` keep serving content that no longer exists in the source. A renamed file is worse: the old and the new path both stay live with the same text, so retrieval returns the file twice.

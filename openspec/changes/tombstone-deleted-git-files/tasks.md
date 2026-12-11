@@ -4,8 +4,8 @@
 
 - [x] 1.1 Proposal, design, `ingestion` spec delta and tasks; `openspec validate tombstone-deleted-git-files --strict` and `make check-roadmap` pass
 - [x] 1.2 `ROADMAP.md`: Status `proposed`, `Owner`, and the Scope widened to stale chunks of surviving files, to files the run no longer yields, and to the vector point cleanup (proposal Impact)
-- [ ] 1.3 Blind proposal review; every finding fixed or rejected with evidence
-- [ ] 1.4 Approval recorded (Status `in-progress`)
+- [x] 1.3 Blind proposal review; every finding fixed or rejected with evidence (three rounds, 2026-12-10)
+- [x] 1.4 Approval recorded (Status `in-progress`)
 
 ## 2. Catalogue and vector storage (`services/pipeline`)
 
