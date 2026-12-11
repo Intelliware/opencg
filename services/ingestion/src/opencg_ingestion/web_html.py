@@ -73,7 +73,7 @@ _CELLS = frozenset({"td", "th"})
 _COLON_DIRECTIVES = frozenset(
     {"unavailable_after", "max-snippet", "max-image-preview", "max-video-preview"}
 )
-_SPACES = re.compile(r"[ \t\r\f\v ]+")
+_SPACES = re.compile("[ \t\r\f\v\u00a0]+")
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.I)
 _HEADER_CHARSET = re.compile(r"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.I)
 
