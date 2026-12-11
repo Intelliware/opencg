@@ -7,9 +7,9 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 1. Pins and preparation
 
-- [ ] 1.1 `demo/public-sets.json`: MultiHop-RAG (`2024-01-30`, Hugging Face revision `71ac0d0…`, both files' SHA-256) and FiQA (`2021-02-11`, BEIR's `fiqa.zip` SHA-256), each with licence, licence URL, source and attribution; FiQA with `acknowledge: "non-commercial"` (D1, D2)
-- [ ] 1.2 `demo/scripts/public_sets.py` (standard library only): `prepare` (lock, download, checksum refusal, the FiQA acknowledgement, deterministic conversion, `.verified-sha256` and `.tree-sha256`, publish by rename, reuse or rebuild), `count` and `check` (D2)
-- [ ] 1.3 Tests in `scripts/tests/` on small fixtures in each source's shape served from a temporary directory: conversion output and determinism, metadata in the MultiHop-RAG text, evidence mapped by URL and deduplicated, checksum mismatch, unknown version, the acknowledgement, an edited tree rebuilt; nothing downloaded
+- [x] 1.1 `demo/public-sets.json`: MultiHop-RAG (`2024-01-30`, Hugging Face revision `71ac0d0…`, both files' SHA-256) and FiQA (`2021-02-11`, BEIR's `fiqa.zip` SHA-256), each with licence, licence URL, source and attribution; FiQA with `acknowledge: "non-commercial"` (D1, D2)
+- [x] 1.2 `demo/scripts/public_sets.py` (standard library only): `prepare` (lock, download, checksum refusal, the FiQA acknowledgement, deterministic conversion, `.verified-sha256` and `.tree-sha256`, publish by rename, reuse or rebuild), `count` and `check` (D2)
+- [x] 1.3 Tests in `scripts/tests/` on small fixtures in each source's shape served from a temporary directory: conversion output and determinism, metadata in the MultiHop-RAG text, evidence mapped by URL and deduplicated, checksum mismatch, unknown version, the acknowledgement, an edited tree rebuilt; nothing downloaded
 
 ## 2. Seeding and the CI guard
 
