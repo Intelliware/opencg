@@ -56,7 +56,7 @@
 
 ## 9. Checks
 
-- [ ] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
+- [x] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
 - [ ] 9.2 Live stack: `make db-apply SQL=110_ossie_import.sql` twice, then `/readyz` is `200`.
 - [ ] 9.3 Live stack: import a fixture model as `internal` as the smoke admin, re-import it (`unchanged`), and read an imported concept and its lineage as the admin and as the reader-only service account `opencg-smoke-reader`. Then try `confidential:legal` as the smoke admin (`403 not_entitled`: it lacks `legal`). Then create a dev key holding both roles (`make api-key NAME=ossie-legal ROLES=admin,legal`), add its entry to the file `OPENCG__AUTH__API_KEYS_FILE` names (set it if it isn't) and restart `pipeline`, since the file is read at start-up; import a second fixture as `confidential:legal` with it, and confirm `opencg-smoke-reader` sees none of it.
 - [ ] 9.4 Live stack: `make smoke` and `make e2e` pass.
