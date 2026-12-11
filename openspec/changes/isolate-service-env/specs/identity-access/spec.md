@@ -11,7 +11,7 @@ The compose files MUST NOT give any service an `env_file`. The `pipeline`, `inge
 
 ### Requirement: Each openCG service receives only the settings it reads
 
-The `environment:` list of each openCG service SHALL hold every `OPENCG__*` and `OTEL_*` setting its code reads and no setting its code doesn't read. A setting with no compose default SHALL be a bare key, so that it reaches the container only when the shell or an env file Compose reads sets it, and the service otherwise uses its `opencg.yaml` value or code default.
+The `environment:` list of each openCG service SHALL hold every `OPENCG__*` and `OTEL_*` setting its code reads, other than the names assigned in `.env.keycloak.example`, and no setting its code doesn't read. A setting with no compose default SHALL be a bare key, so that it reaches the container only when the shell or an env file Compose reads sets it, and the service otherwise uses its `opencg.yaml` value or code default.
 
 #### Scenario: Chat key reaches only ingestion
 
@@ -49,7 +49,8 @@ No openCG service SHALL receive a name assigned in `.env.keycloak.example`. Each
 #### Scenario: Removed stopgap still refused under compose
 
 - **WHEN** `.env` sets `OPENCG__ADMIN_UI__PASSWORD` and an operator runs `make up-d`
-- **THEN** the `admin-ui` container exits non-zero with the message that the shared-password gate was removed
+- **THEN** `make up-d` exits non-zero because the `pipeline` container exits with the message that the shared-password stopgap was removed
+- **AND** the `admin-ui` container, started on its own without its dependencies, exits non-zero with the same message
 
 #### Scenario: Keycloak secret never passed
 
@@ -67,7 +68,7 @@ The repository SHALL provide `make check-service-env`, part of `make ci-static` 
 
 ### Requirement: Static check compares each service's settings with its code
 
-`make check-service-env` SHALL derive the settings each openCG service reads from its source code. It SHALL exit non-zero, naming the file, the service and the setting, when the service's `environment:` in any compose file has a key the service doesn't read or a name from `.env.keycloak.example`, or when the base compose file doesn't give it an `OPENCG__*` or `OTEL_*` setting it reads.
+`make check-service-env` SHALL derive the settings each openCG service reads from its source code. It SHALL exit non-zero, naming the file, the service and the setting, when the service's `environment:` in any compose file has a key the service doesn't read or a name from `.env.keycloak.example`, or when the base compose file doesn't give it an `OPENCG__*` or `OTEL_*` setting it reads, other than the names assigned in `.env.keycloak.example`.
 
 #### Scenario: A setting given to a service that doesn't read it
 
@@ -119,7 +120,7 @@ The repository SHALL provide `make check-service-env`, part of `make ci-static` 
 
 ### Requirement: Smoke checks every container's environment against the compose file
 
-Smoke SHALL, in both test auth modes, compare each running service's container environment with the compose configuration it ran under. It SHALL fail when a container holds a variable name that neither its compose `environment:` nor its image sets, or when its compose `environment:` gives a value for a name the container lacks. It MUST read names only and MUST NOT print any value.
+Smoke SHALL, in both test auth modes, compare the container environment of each running service in the compose configuration it ran under with that configuration. It SHALL fail when a container holds a variable name that its image doesn't set and its compose `environment:` doesn't give a value, or when its compose `environment:` gives a value for a name the container lacks. It MUST read names only and MUST NOT print any value.
 
 #### Scenario: Smoke passes on a stack started by the tooling
 
@@ -130,6 +131,16 @@ Smoke SHALL, in both test auth modes, compare each running service's container e
 
 - **WHEN** a container of the `pipeline` service holds a variable its compose `environment:` and its image don't set
 - **THEN** smoke fails naming `pipeline` and the variable, without its value
+
+#### Scenario: Smoke catches a variable that is no longer set
+
+- **WHEN** `.env` no longer sets `OPENCG__OLLAMA__API_KEY` and a running `pipeline` container still holds it from before
+- **THEN** smoke fails naming `pipeline` and `OPENCG__OLLAMA__API_KEY`
+
+#### Scenario: Smoke skips an orphan container
+
+- **WHEN** a Grafana container from an earlier `make up-obs` is running and smoke runs without the observability overlay
+- **THEN** the container environment check doesn't judge the `grafana` container
 
 #### Scenario: Smoke catches a stale container
 
