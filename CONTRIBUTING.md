@@ -67,6 +67,7 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Type-check | `make typecheck` | no | Every TypeScript package, including the e2e suite |
 | Unit | `make test` | no | vitest (MCP server, admin UI) and pytest (shared, pipeline, ingestion) |
 | Storybook | `make storybook` | no | Static build of every component story |
+| Storybook accessibility | `make storybook-a11y` | no | Builds Storybook, then runs axe on every story in both themes; accepted findings are listed in `services/admin-ui/e2e/a11y-exceptions.ts` |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
 | Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |

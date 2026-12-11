@@ -41,7 +41,7 @@ async function saveSignedInState(user: keyof typeof USERS, file: string): Promis
     await page.goto("/");
     await signInThroughIdp(page, USERS[user].username, password);
     await page.waitForURL(`${ADMIN_URL}/`);
-    await page.getByLabel(`Signed in as ${USERS[user].username}`).first().waitFor();
+    await page.getByLabel(`Signed in as ${USERS[user].username}`).waitFor();
     mkdirSync(path.dirname(file), { recursive: true });
     await context.storageState({ path: file });
   } finally {
