@@ -2,12 +2,12 @@
 
 ### Requirement: Provider-agnostic adapter interface
 
-The pipeline SHALL define one provider protocol per model capability it calls: `EmbeddingProvider` (`model`, `provider`, `embed(text)` returning the vector with usage, and `close()`), `ChatProvider` (`model`, `provider`, `chat(system, user, response_schema)` returning the content with usage, and `close()`), and `Reranker` (`model`, `provider`, `rerank(query, documents)` returning one score per document in input order with usage, and `close()`). The query-embedding, vector-search, ingest-embedding, ingestion readiness, text-extraction, re-extraction and rerank call sites MUST depend only on these protocols and MUST obtain their clients from the provider registry, so that moving an endpoint to another adapter needs configuration only. Protocols for intent classification and answer generation are added by the changes that add those callers. A shared `ProviderEndpoint` config block SHALL select `(provider, adapter, model, base_url, api_key)` per model caller.
+The pipeline SHALL define one provider protocol per model capability it calls: `EmbeddingProvider` (`model`, `provider`, `embed(text)` returning the vector with usage, and `close()`), `ChatProvider` (`model`, `provider`, `chat(system, user, response_schema)` returning the content with usage, and `close()`), and `Reranker` (`model`, `provider`, `rerank(query, documents)` returning one score per document in input order with usage, and `close()`). The places that construct model clients (the pipeline's start-up, the ingestion readiness probe, the ingest run and the re-extraction CLI) MUST obtain them from the provider registry, and the code that uses them (hybrid retrieval, vector search, ingest embedding, text extraction, re-extraction and the rerank stage) MUST depend only on these protocols, so that moving an endpoint to another adapter needs configuration only. Protocols for intent classification and answer generation are added by the changes that add those callers. A shared `ProviderEndpoint` config block SHALL select `(provider, adapter, model, base_url, api_key)` per model caller.
 
 #### Scenario: Two concrete model clients in this change
 
 - **WHEN** the pipeline builds its embeddings client at start-up, and ingestion builds its embeddings and chat clients for an ingest run, with the default configuration
-- **THEN** they are `OllamaEmbeddings` and `OllamaChat`, built through the provider registry from the same `providers` config block
+- **THEN** they are `OllamaEmbeddings` and `OllamaChat`, built through the provider registry: chat from `providers.chat`, and embeddings from the resolved embeddings endpoint (the `ollama` block's wire settings with `providers.embeddings.provider` as the label)
 - **AND** each call site uses them only through `EmbeddingProvider` and `ChatProvider`
 
 #### Scenario: The extractor accepts any ChatProvider
@@ -122,7 +122,7 @@ The registry MUST log one INFO line the first time a process builds a client for
 
 ### Requirement: OpenAI-compatible embeddings request
 
-The pipeline SHALL provide `OpenAICompatibleEmbeddings`, which treats `base_url` as the API root including its version path, with one trailing slash removed, and sends `POST {base_url}/embeddings` with `{"model", "input"}`. It MUST take its `provider` label from configuration.
+The pipeline SHALL provide `OpenAICompatibleEmbeddings`, which treats `base_url` as the API root including its version path, with trailing slashes stripped, and sends `POST {base_url}/embeddings` with `{"model", "input"}`. It MUST take its `provider` label from configuration.
 
 #### Scenario: Embeddings request
 
@@ -131,7 +131,7 @@ The pipeline SHALL provide `OpenAICompatibleEmbeddings`, which treats `base_url`
 
 ### Requirement: OpenAI-compatible chat request
 
-The pipeline SHALL provide `OpenAICompatibleChat`, which treats `base_url` as the API root and sends `POST {base_url}/chat/completions` with `{"model", "messages", "stream": false}`. `messages` MUST hold the system message when one is given, then the user message. The body MUST add `"response_format": {"type": "json_object"}` when a `response_schema` is given. It MUST take its `provider` label from configuration.
+The pipeline SHALL provide `OpenAICompatibleChat`, which treats `base_url` as the API root, with trailing slashes stripped, and sends `POST {base_url}/chat/completions` with `{"model", "messages", "stream": false}`. `messages` MUST hold the system message when one is given, then the user message. The body MUST add `"response_format": {"type": "json_object"}` when a `response_schema` is given. It MUST take its `provider` label from configuration.
 
 #### Scenario: Chat request with JSON mode
 
@@ -146,12 +146,12 @@ The pipeline SHALL provide `OpenAICompatibleChat`, which treats `base_url` as th
 
 ### Requirement: OpenAI-compatible adapter authentication
 
-Both OpenAI-compatible clients MUST add `Authorization: Bearer <key>` when `api_key` is set, and MUST send no `Authorization` header when it is not.
+Both OpenAI-compatible clients MUST add `Authorization: Bearer <key>` when `api_key` is a non-empty string, and MUST send no `Authorization` header when it is `null` or empty, as the Ollama and rerank clients do.
 
 #### Scenario: Key handling
 
-- **WHEN** one client is configured with `api_key = "<API_KEY>"` and another with `api_key = null`
-- **THEN** the first sends `Authorization: Bearer <API_KEY>` and the second sends no `Authorization` header
+- **WHEN** one client is configured with `api_key = "<API_KEY>"`, another with `api_key = null` and a third with `api_key = ""`
+- **THEN** the first sends `Authorization: Bearer <API_KEY>` and the other two send no `Authorization` header
 
 ### Requirement: OpenAI-compatible embeddings response
 
@@ -193,10 +193,11 @@ A 200 response that an OpenAI-compatible client rejects MUST raise and increment
 - **THEN** the client raises
 - **AND** `opencg_provider_errors_total{error_code="429"}` increases by one
 
-#### Scenario: Ingest skips a chunk with an invalid embedding response
+#### Scenario: Ingest skips a chunk with an invalid OpenAI-compatible embedding response
 
-- **WHEN** during an ingest run the embeddings client raises because one chunk's 200 response is malformed
+- **WHEN** during an ingest run `OpenAICompatibleEmbeddings` raises `ProviderResponseError` because one chunk's 200 response is malformed
 - **THEN** that chunk is logged and skipped, and the run goes on to the next chunk
+- **AND** an `OllamaEmbeddings` response with no embedding still raises its `RuntimeError` and fails the run, as before
 
 ### Requirement: OpenAI-compatible adapter usage
 

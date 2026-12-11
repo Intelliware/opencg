@@ -133,7 +133,7 @@ Changing the embedding model still needs a matching `qdrant.vector_size`, an emb
 
 ### D5. The OpenAI-compatible adapter
 
-`services/pipeline/src/opencg_pipeline/openai_compatible.py` holds two clients. `base_url` includes the API version path, as the OpenAI SDKs expect (`https://api.openai.com/v1`, `http://vllm:8000/v1`, `http://ollama:11434/v1`); a trailing slash is stripped before the path is appended, as the Ollama clients do. Both take `provider` as a required keyword, so no label is hard-coded.
+`services/pipeline/src/opencg_pipeline/openai_compatible.py` holds two clients. `base_url` includes the API version path, as the OpenAI SDKs expect (`https://api.openai.com/v1`, `http://vllm:8000/v1`, `http://ollama:11434/v1`); trailing slashes are stripped before the path is appended, as the Ollama clients do. Both take `provider` as a required keyword, so no label is hard-coded.
 
 **Embeddings:** `POST {base_url}/embeddings` with `{"model", "input": text}`.
 - The response must be a JSON object whose `data` is a non-empty list of objects; the item whose `index` is the integer 0 (a boolean `false` doesn't count), else the first item, must carry `embedding`, a non-empty list of finite numbers (booleans aren't numbers). Anything else, a non-object item included, raises `ProviderResponseError`.
@@ -145,7 +145,7 @@ Changing the embedding model still needs a matching `qdrant.vector_size`, an emb
 - `tokens_in` is `usage.prompt_tokens` and `tokens_out` is `usage.completion_tokens`, each when a positive integer, else the estimates `OllamaChat` uses.
 
 **Both:**
-- `Authorization: Bearer <key>` only when `api_key` is set.
+- `Authorization: Bearer <key>` only when `api_key` is a non-empty string; `null` and `""` send no header, as the Ollama and rerank clients do.
 - `model.embed` / `model.chat` spans through the shared helpers in `providers.py`, with the same attributes as the Ollama clients.
 - HTTP errors, timeouts and transport errors raise as `httpx` errors and count in `opencg_provider_errors_total` (status code, `timeout`, `transport`); a body that isn't JSON, or fails the checks above, counts as `invalid_response`.
 - No retries, as for the existing clients. The extractor is best-effort and the retrieve path fails the request, as today.

@@ -2,7 +2,7 @@
 
 ## Why
 
-Roadmap item `add-provider-adapters` (Next band). Only Ollama adapters exist, local and Cloud. Every model call site names a concrete Ollama client: query embedding in the pipeline, chunk embedding and text extraction in ingestion, and re-extraction. A deployment that runs its models on vLLM, LM Studio, llama.cpp's chat server, OpenAI or another OpenAI-compatible server has to change code to use it.
+Roadmap item `add-provider-adapters` (Next band). Embeddings and chat have only an Ollama adapter, local and Cloud; rerank has its own rerank-API adapter from #39. Every embeddings and chat call site names a concrete Ollama client: query embedding in the pipeline, chunk embedding and text extraction in ingestion, and re-extraction. A deployment that runs its models on vLLM, LM Studio, llama.cpp's chat server, OpenAI or another OpenAI-compatible server has to change code to use it.
 
 `add-rerank-and-compression` (PR #39) added the first provider protocol, `Reranker`, as the minimal seam this item folds into a registry. The baseline spec defers the rest of the abstraction "until a third caller lands", and rerank is that third caller. `add-intent-classifier` (Next) will need a chat model through "a provider adapter" too, so the protocols and registry belong in place before it.
 
