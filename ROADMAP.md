@@ -301,15 +301,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-provider-adapters
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** model-providers
-- **Depends on:** none
-- **Source:** add-foundation 6.1, 6.3–6.5, 6.7
+- **Depends on:** add-rerank-and-compression
+- **Source:** add-foundation 6.1, 6.4, 6.5, 6.7
+- **Owner:** `emphilip`
 
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
-**Scope:** provider protocols, a registry resolving `provider:model`, Anthropic and OpenAI-compatible adapters with usage accounting, and recorded-response tests.
+**Scope:** provider protocols, a registry resolving `provider:model`, an OpenAI-compatible adapter with usage accounting, and recorded-response tests. The Anthropic adapter moved to `add-anthropic-adapter`, because the owner decided on 2026-12-07 not to use an Anthropic API key for now.
 
 ### add-audit-search
 
@@ -576,3 +577,15 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 **Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not whether openCG beats a frontier model used alone, the comparison the Now programme says follows.
 
 **Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.
+
+### add-anthropic-adapter
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** add-provider-adapters
+- **Source:** add-foundation 6.3; split from add-provider-adapters (2026-12-10)
+
+**Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
+
+**Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.
