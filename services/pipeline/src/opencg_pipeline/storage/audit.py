@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import base64
 import json
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 import asyncpg
 from opencg_shared.metrics import record_audit_write
+
+# audit_log.id is a BIGSERIAL.
+MAX_AUDIT_ID = 2**63 - 1
+
+# GET /audit/recent's columns, plus legal_hold.
+_SEARCH_COLUMNS = """
+id, created_at, correlation_id, tenant, principal, roles, tool,
+query, candidate_ids::text[] AS candidate_ids,
+final_entity_ids::text[] AS final_entity_ids,
+final_context_hash, tokens_in, tokens_out, latency_ms,
+outcome, error_code, estimated_cost_usd, usage_by_provider, auth_method,
+legal_hold
+"""
 
 
 def _cost_fields(row: dict[str, Any]) -> dict[str, Any]:
@@ -19,6 +34,26 @@ def _cost_fields(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(usage, str):
         row["usage_by_provider"] = json.loads(usage)
     return row
+
+
+def encode_cursor(created_at: datetime, audit_id: int) -> str:
+    """Keyset cursor: unpadded base64url of `<created_at ISO 8601>|<id>`."""
+    raw = f"{created_at.isoformat()}|{audit_id}".encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, int]:
+    """`(created_at, id)` from `encode_cursor`; ValueError when malformed."""
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        stamp, sep, ident = raw.rpartition("|")
+        created_at = datetime.fromisoformat(stamp)
+        audit_id = int(ident)
+    except ValueError as exc:  # binascii.Error and UnicodeDecodeError included
+        raise ValueError("malformed cursor") from exc
+    if not sep or created_at.tzinfo is None or not 1 <= audit_id <= MAX_AUDIT_ID:
+        raise ValueError("malformed cursor")
+    return created_at, audit_id
 
 
 class AuditStore:
@@ -131,6 +166,89 @@ class AuditStore:
                 tenant,
             )
         return _cost_fields(dict(row)) if row else None
+
+    async def search(
+        self,
+        *,
+        tenant: str,
+        correlation_id: str | None = None,
+        principal: str | None = None,
+        tool: str | None = None,
+        entity_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        before: tuple[datetime, int] | None = None,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """One page of the tenant's audit rows, newest first, and the next page's cursor."""
+        clauses = ["tenant = $1"]
+        params: list[Any] = [tenant]
+
+        def where(template: str, *values: Any) -> None:
+            first = len(params) + 1
+            params.extend(values)
+            clauses.append(template.format(*(f"${first + i}" for i in range(len(values)))))
+
+        if correlation_id is not None:
+            where("correlation_id = {}", correlation_id)
+        if principal is not None:
+            where("principal = {}", principal)
+        if tool is not None:
+            where("tool = {}", tool)
+        if entity_id is not None:
+            # Containment, so the GIN index on candidate_ids (115_audit_search.sql) serves it.
+            where("candidate_ids @> ARRAY[{}::uuid]", entity_id)
+        if since is not None:
+            where("created_at >= {}", since)
+        if until is not None:
+            where("created_at < {}", until)
+        if before is not None:
+            where("(created_at, id) < ({}, {})", *before)
+        params.append(limit + 1)
+        sql = f"""
+        SELECT {_SEARCH_COLUMNS}
+        FROM opencg.audit_log
+        WHERE {" AND ".join(clauses)}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${len(params)}
+        """
+        async with self._pool_required().acquire() as conn:
+            rows = [_cost_fields(dict(r)) for r in await conn.fetch(sql, *params)]
+        if len(rows) <= limit:
+            return rows, None
+        rows = rows[:limit]
+        return rows, encode_cursor(rows[-1]["created_at"], rows[-1]["id"])
+
+    async def place_legal_hold(
+        self, audit_id: int, *, tenant: str, on_conn: Any | None = None
+    ) -> dict[str, Any] | None:
+        """Set `legal_hold` on one of the tenant's rows; None when there is no such row.
+
+        `on_conn(conn)` runs in the same transaction (the pipeline writes its
+        access audit row there). Holding a held row changes nothing.
+        """
+        async with self._pool_required().acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """SELECT legal_hold, created_at FROM opencg.audit_log
+                   WHERE id = $1 AND tenant = $2 FOR UPDATE""",
+                audit_id,
+                tenant,
+            )
+            if row is None:
+                return None
+            if not row["legal_hold"]:
+                # The one UPDATE the immutability trigger (030_audit.sql) allows. The
+                # full primary key lets Postgres prune to the row's partition.
+                await conn.execute(
+                    """UPDATE opencg.audit_log SET legal_hold = TRUE
+                       WHERE id = $1 AND created_at = $2 AND tenant = $3""",
+                    audit_id,
+                    row["created_at"],
+                    tenant,
+                )
+            if on_conn is not None:
+                await on_conn(conn)
+        return {"id": audit_id, "legal_hold": True, "changed": not row["legal_hold"]}
 
     async def list_for_entity(
         self, *, tenant: str, entity_id: str, limit: int = 20
