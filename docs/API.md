@@ -53,6 +53,7 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | `PATCH /graph/links/{id}` · `POST /graph/links/{id}/promote` · `/demote` · `DELETE /graph/links/{id}` | Link review: retarget or relabel, confirm, back to candidate, tombstone |
 | `GET /graph/link-vocab` · `POST /graph/link-vocab` | Link types; adding one needs the vocabulary permission |
 | `GET /graph/lineage/{target_kind}/{id}` | Lineage of a `concept`, `kind`, `kind_label`, `edge` or `link`: each activity, its agent, and the documents it used as they stood then; rows from merged-away elements carry `via` |
+| `POST /graph/import/ossie` | Import one Apache Ossie semantic model `{document, classification, source_revision?}` as confirmed concepts, edges and links (see below) |
 
 What each caller gets:
 
@@ -61,6 +62,13 @@ What each caller gets:
 - **Kinds, links and lineage.** A kind you can't see is a `404`, and a concept whose kind assignment you can't see has `kind_id: null`. Links and lineage rows that cite a document you can't read are left out, with no count or marker; `total` counts what you can see.
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
+
+**Importing a semantic model.** `POST /graph/import/ossie` needs the `graph.import` permission (admin only by default). Send the model's YAML or JSON text as `document` and a `classification`, which has no default; you must be able to read that classification, and the model's current one if it was imported before. [`ARCHITECTURE.md`](./ARCHITECTURE.md#importing-a-semantic-model) explains what each part of the model becomes.
+
+- **`200`:** `{status, entity_id, source_uri, source_revision, content_hash, classification, model, ossie_version, datasets, fields, metrics, relationships, removed_concepts, removed_edges, removed_links}`. `status` is `unchanged` when the same document, classification and revision were already imported; nothing is written then. The counts describe the document, and the `removed_*` counts what its earlier version declared and this one doesn't.
+- **`400 invalid_classification`**, **`413 document_too_large`** (over 2 MiB), **`409 import_conflict`** (the model changed during the import; retry).
+- **`422`:** `invalid_ossie_document` with `errors: [{path, message}]`, or `unsupported_version`. Versions `0.1.1` and `0.3.0.dev0` are read.
+- **`403`:** `{"code": "forbidden", "reason": "not_entitled"}` when you can't read the classification or the stored model's, with a `deny` row (`classification_not_entitled`) in `opencg.access_audit_log`.
 
 Every graph write accepts an optional `{"reason": "…"}` and records a row in `opencg.graph_audit_log`. A write first checks the request itself (`400` for an empty patch or an unknown relationship type), then gives a hidden target, merge member or new edge endpoint the same response as a missing one. It changes nothing, and `opencg.access_audit_log` gets a `deny` row with reason `item_not_entitled` for each hidden ID. A successful write returns the item as you would read it.
 

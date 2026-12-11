@@ -49,10 +49,10 @@
 
 ## 8. Docs
 
-- [ ] 8.1 `docs/API.md`: the route, its body, responses and errors.
-- [ ] 8.2 `docs/ARCHITECTURE.md`: the Ossie mapping and why imported terms follow the model's classification.
-- [ ] 8.3 `docs/OPERATIONS.md`: applying `110_ossie_import.sql`, importing a model with `curl`, re-importing, and granting `graph.import`.
-- [ ] 8.4 README status list (with the date) and the CHANGELOG entry; `make check-docs`.
+- [x] 8.1 `docs/API.md`: the route, its body, responses and errors.
+- [x] 8.2 `docs/ARCHITECTURE.md`: the Ossie mapping and why imported terms follow the model's classification.
+- [x] 8.3 `docs/OPERATIONS.md`: applying `110_ossie_import.sql`, importing a model with `curl`, re-importing, and granting `graph.import`.
+- [x] 8.4 README status list (with the date) and the CHANGELOG entry; `make check-docs`.
 
 ## 9. Checks
 
