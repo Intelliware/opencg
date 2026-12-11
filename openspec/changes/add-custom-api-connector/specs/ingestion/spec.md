@@ -22,7 +22,7 @@ The ingestion service SHALL register a connector named `custom-api`. Per run it 
 
 ### Requirement: Custom API source options are checked at startup
 
-A `custom-api` source's `options` MUST be validated when the ingestion service (or the CLI's `source` command) starts. Startup MUST fail, naming the source and the field, on an unknown option; a `url` that is not an absolute `https` URL with a host (`http` needs `allow_http: true`) or that has a user, password or fragment; a `records` or `fields` expression that is not valid JSONPath; or a missing `fields.id` or `fields.body`.
+A `custom-api` source's `options` MUST be validated when the ingestion service (or the CLI's `source` command) starts. Startup MUST fail, naming the source and the field, on an unknown option; a `url` that is not an absolute `https` URL with a host (`http` needs `allow_http: true`) or that has a user, password or fragment; a `records` or `fields` expression that is not valid JSONPath or that calls `match()` or `search()`; or a missing `fields.id` or `fields.body`.
 
 #### Scenario: Invalid JSONPath stops startup
 
@@ -33,6 +33,20 @@ A `custom-api` source's `options` MUST be validated when the ingestion service (
 
 - **WHEN** a `custom-api` source's `url` is `http://api.example.com/items` and `allow_http` is not set
 - **THEN** startup fails, naming the source and `options.url`
+
+### Requirement: Custom API network options are checked
+
+Startup MUST fail, naming the source and the field, when an `allow_private_hosts` entry is not a bare hostname (no scheme, port, path, wildcard or CIDR), when `ca_file` is not an absolute path, or when a source sets both `auth` and `allow_http: true`, so a credential is only ever sent over `https`.
+
+#### Scenario: Auth over plain http refused
+
+- **WHEN** a `custom-api` source sets `auth` and `allow_http: true`
+- **THEN** startup fails, naming the source and `options.auth`
+
+#### Scenario: CIDR in the allow-list refused
+
+- **WHEN** a `custom-api` source sets `allow_private_hosts: ["10.0.0.0/8"]`
+- **THEN** startup fails, naming the source and `options.allow_private_hosts`
 
 ### Requirement: Custom API limits are bounded
 
@@ -45,11 +59,16 @@ Startup MUST fail, naming the source and the field, when `timeout_seconds` is ou
 
 ### Requirement: Custom API headers can't hold credentials
 
-Startup MUST fail, naming the source and the field, when a static `headers` name is `Authorization`, `Proxy-Authorization` or `Cookie`, or contains `auth`, `token`, `key`, `secret`, `password` or `session` (case-insensitive); when a header value has a control character; or when `auth.secret` names no entry of the source's `secrets`.
+Startup MUST fail, naming the source and the field, when a static `headers` name (case-insensitive) is `Authorization`, `Proxy-Authorization` or `Cookie`, contains `auth`, `token`, `key`, `secret`, `password` or `session`, is a routing or framing header (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Accept-Encoding`, `proxy-*` and the like) or equals `auth.header`; when a header value has a control character; or when `auth.secret` names no entry of `secrets`.
 
 #### Scenario: Credential header refused
 
 - **WHEN** a `custom-api` source has `headers: {X-Api-Key: "<API_KEY>"}`
+- **THEN** startup fails, naming the source and `options.headers`
+
+#### Scenario: Routing header refused
+
+- **WHEN** a `custom-api` source has `headers: {Host: internal.example}`
 - **THEN** startup fails, naming the source and `options.headers`
 
 #### Scenario: Auth secret must be referenced
@@ -68,25 +87,40 @@ Startup MUST fail, naming the source and the field, when a `fields.metadata` key
 
 ### Requirement: Custom API record IDs
 
-`fields.id` MUST yield exactly one string or integer of 1 to 512 characters for each record. A record without one, or whose ID repeats an earlier record's, MUST be left out of the listing, logged with its index and counted in `opencg_ingestion_skipped_total{connector="custom-api",reason="unsupported"}`.
+`fields.id` MUST yield exactly one string or integer of 1 to 512 characters, not blank and without control characters, for each record. A record without one, or whose ID repeats an earlier record's, MUST be left out of the listing and logged with its index. It MUST be counted in `opencg_ingestion_skipped_total{connector="custom-api",reason="unsupported"}` only when the listing is returned as changed, never on an unchanged poll.
 
 #### Scenario: Missing ID is counted and left out
 
 - **WHEN** the response holds three records and one has no `id`
 - **THEN** two documents are ingested and `opencg_ingestion_skipped_total{connector="custom-api",reason="unsupported"}` increases by one
+- **AND** a second, unchanged run doesn't increase it again
 
 ### Requirement: Custom API record bodies
 
-`fields.body` MUST be a string, or a list of strings joined with blank lines. A record whose body is missing, blank, not text, contains a NUL character or is over 1,000,000 UTF-8 bytes MUST be skipped by `fetch` returning `None`.
+`fields.body` MUST be a string, or a list of strings joined with blank lines. A record whose body is missing, blank, not text or over 1,000,000 UTF-8 bytes MUST be skipped by `fetch` returning `None`.
 
 #### Scenario: Binary-looking body is skipped
 
 - **WHEN** a record's body contains a NUL character
 - **THEN** the record is not ingested and the run's `skipped` count includes it
 
+### Requirement: Custom API values are storable and free of credentials
+
+A listed record MUST be skipped by `fetch` returning `None` when any string it maps to (title, body, revision, classification key, or a metadata key or value) contains a NUL character or can't be encoded as UTF-8, when its mapped metadata serialises to more than 64 KB, or when any mapped string contains a resolved secret value of four or more characters. The log MUST name only the record's index.
+
+#### Scenario: Echoed token not ingested
+
+- **WHEN** a record's body contains the value of the source's `api_token` secret
+- **THEN** the record is not ingested and the log line doesn't contain the value
+
+#### Scenario: Lone surrogate in a title
+
+- **WHEN** a record's title is the JSON string `"\ud800"`
+- **THEN** that record is skipped and the other records are ingested
+
 ### Requirement: Custom API document fields
 
-A document's `title` SHALL be the first non-blank string match of `fields.title`, trimmed to 500 characters, or else the ID. Its `revision` SHALL be the first string or number match of `fields.revision`, or else the content hash. Its classification key SHALL be the first string or number match of `fields.classification_key`, put through the source's `classification_map`.
+A document's `title` SHALL be the first non-blank string match of `fields.title`, trimmed to 500 characters, or else the ID. Its `revision` SHALL be the first string or finite number match of `fields.revision` (at most 200 characters), or else the content hash. Its classification key SHALL be the first string or finite number match of `fields.classification_key` (at most 200 characters), put through the source's `classification_map`.
 
 #### Scenario: Classification from a record field
 
@@ -96,7 +130,7 @@ A document's `title` SHALL be the first non-blank string match of `fields.title`
 
 ### Requirement: Custom API document metadata
 
-Each `fields.metadata.<key>` SHALL be stored as the single match, the list of matches when there are several, or left out when there is none. A document's metadata MUST be `record_id` plus the mapped keys and MUST NOT contain the source URL. Its `content_hash` MUST be the SHA-256 of the canonical JSON of its title, body, metadata and classification key.
+Each `fields.metadata.<key>` SHALL be stored as the single match, the list of matches when there are several (more than 100 skips the record), or left out when there is none. A document's metadata MUST be `record_id` plus the mapped keys and MUST NOT contain the source URL. Its `content_hash` MUST be the SHA-256 of the canonical JSON of its selected title, body, metadata and classification key, computed for every listed record.
 
 #### Scenario: Metadata mapping
 
@@ -105,7 +139,7 @@ Each `fields.metadata.<key>` SHALL be stored as the single match, the list of ma
 
 ### Requirement: Custom API content is never executed
 
-Every custom API document MUST be chunked by the paragraph chunker, with Markdown heading paths only when `body_format` is `markdown`, whatever its title or ID. The response MUST be parsed with a JSON parser and walked with a JSONPath library that evaluates no code, and no external program or preprocessor MAY be run on it.
+Every custom API document MUST be chunked by the paragraph chunker, with Markdown heading paths only when `body_format` is `markdown`, whatever its title or ID. The response MUST be parsed with a JSON parser and walked with a JSONPath library that evaluates no code, and the connector MUST NOT run any external program or preprocessor on it.
 
 #### Scenario: A code-like title is still text
 
@@ -114,7 +148,7 @@ Every custom API document MUST be chunked by the paragraph chunker, with Markdow
 
 ### Requirement: Custom API auth from secret references
 
-A `custom-api` source MAY set `auth: {header, secret, prefix}`. The connector SHALL send the header `<header>: <prefix><value of the named secret>` with the listing request. The value MUST come only from the source's secret references. A value containing a line break MUST fail the run without naming the value. The header MUST NOT be sent after a redirect to another origin.
+A `custom-api` source MAY set `auth: {header, secret, prefix}`. The connector SHALL send the header `<header>: <prefix><value of the named secret>` with the listing request. The value MUST come only from the source's secret references. A value containing an ASCII control character MUST fail the run without naming the value. The header MUST NOT be sent after a redirect to another origin.
 
 #### Scenario: Token sent from a secret
 
@@ -133,12 +167,17 @@ A `custom-api` source MAY set `auth: {header, secret, prefix}`. The connector SH
 
 ### Requirement: Safe HTTP address checks
 
-Every custom API request SHALL go through `opencg_ingestion.safe_http`. It MUST allow only the configured schemes and refuse a URL with a user or password. It MUST refuse a request when any address the host resolves to is loopback, link-local, unspecified, multicast, reserved or a cloud metadata address (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `100.100.100.200`), even for an allow-listed host.
+Every custom API request SHALL go through `opencg_ingestion.safe_http`. It MUST allow only the configured schemes and refuse a URL with a user or password. It MUST refuse a request when any address the host resolves to is loopback, link-local, in `0.0.0.0/8`, unspecified, multicast, reserved or a cloud metadata address (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `100.100.100.200`), even for an allow-listed host.
 
 #### Scenario: Metadata address refused
 
 - **WHEN** a source's host resolves to `169.254.169.254`, even if the host is in `allow_private_hosts`
 - **THEN** the run fails before any connection is opened
+
+#### Scenario: This-network address refused
+
+- **WHEN** an allow-listed host resolves to `0.0.0.1` or `::ffff:0.0.0.1`
+- **THEN** the request is refused
 
 ### Requirement: Safe HTTP private addresses
 
@@ -156,16 +195,21 @@ Every custom API request SHALL go through `opencg_ingestion.safe_http`. It MUST 
 
 ### Requirement: Safe HTTP pinned connections
 
-`safe_http` MUST open each TCP connection only to an address it checked for that connection, MUST verify TLS against the URL's hostname, and MUST ignore proxy and credential settings from the environment.
+`safe_http` MUST resolve a host once per TCP connection, check every address in that answer, and connect only to those addresses, trying each in order until one connects. It MUST verify TLS against the URL's hostname, and MUST ignore proxy and credential settings from the environment.
 
 #### Scenario: DNS rebinding can't redirect the connection
 
 - **WHEN** a host resolves to a public address when checked and to `127.0.0.1` on a later lookup
 - **THEN** the connection is opened to the checked public address, or refused, and never to `127.0.0.1`
 
+#### Scenario: Falls through to a reachable address
+
+- **WHEN** a host resolves to an IPv6 and an IPv4 public address and the IPv6 connection fails
+- **THEN** the request is sent over the IPv4 address
+
 ### Requirement: Safe HTTP redirects
 
-`safe_http` MUST follow at most 3 redirects, checking each target as for the first URL, MUST refuse an `https` to `http` redirect, and MUST drop credential headers when the origin changes.
+`safe_http` MUST follow at most 3 redirects, checking each target as for the first URL, MUST refuse an `https` to `http` redirect, MUST drop credential headers when the origin changes, and MUST NOT store or send cookies.
 
 #### Scenario: Redirect to a private address refused
 
@@ -174,7 +218,7 @@ Every custom API request SHALL go through `opencg_ingestion.safe_http`. It MUST 
 
 ### Requirement: Safe HTTP limits
 
-`safe_http` MUST fail when the response's `Content-Length` or streamed body exceeds the size cap, when the whole call passes its deadline, when the media type is not accepted, or when the final status is not 2xx. Its errors MUST NOT include the response body or a resolved address.
+`safe_http` MUST request `identity` encoding and fail when the response is compressed, when its `Content-Length` or streamed body exceeds the size cap, when the media type is not accepted, or when the final status is not 2xx. One deadline MUST bound the whole call: name resolution, connection, TLS, headers and body, redirects included.
 
 #### Scenario: Oversize response refused
 
@@ -183,17 +227,31 @@ Every custom API request SHALL go through `opencg_ingestion.safe_http`. It MUST 
 
 #### Scenario: Slow response cut off
 
-- **WHEN** the server keeps sending bytes past `timeout_seconds`
-- **THEN** the run fails with a timeout
+- **WHEN** the server keeps sending bytes past `timeout_seconds`, or sends its headers one byte at a time, or the resolver stalls
+- **THEN** the run fails with a timeout no later than shortly after `timeout_seconds`
+
+#### Scenario: Compressed response refused
+
+- **WHEN** the server answers with `Content-Encoding: gzip`
+- **THEN** the run fails and the body is not decompressed
 
 #### Scenario: Non-JSON response refused
 
 - **WHEN** the response's `Content-Type` is `application/pdf` or `text/html`
 - **THEN** the run fails as "not JSON" and the body is not parsed
 
+### Requirement: Safe HTTP errors carry no server text
+
+`safe_http` errors MUST name the host but never a resolved address, MUST report a non-2xx status by its number only (no reason phrase, no body), and MUST replace transport exceptions with a fixed message per kind (timed out, connection failed, TLS verification failed, too large).
+
+#### Scenario: Reason phrase not stored
+
+- **WHEN** the API answers `401` with a reason phrase and body that contain the request's token
+- **THEN** the stored error says the request failed with status 401 and contains neither
+
 ### Requirement: Custom API response limits
 
-A custom API run MUST fail, saving no cursor, when the response is not valid JSON or nests too deeply to parse, or when `records` selects more than `max_records` records. It MUST NOT ingest a truncated listing.
+A custom API run MUST fail, saving no cursor, when the response is not valid JSON, contains `NaN`, `Infinity` or `-Infinity`, or nests too deeply to parse, or when `records` selects more than `max_records` records. It MUST NOT ingest a truncated listing.
 
 #### Scenario: Too many records
 
@@ -207,12 +265,18 @@ The connector's cursor SHALL be a digest of every listed record's URI, content h
 #### Scenario: Unchanged poll
 
 - **WHEN** a scheduled `custom-api` source runs twice against the same response
-- **THEN** the second run ingests nothing, makes no embedding call and reports `unchanged`
+- **THEN** the second run writes no entity, makes no embedding call and saves the same cursor
+
+#### Scenario: CLI reports an unchanged source
+
+- **WHEN** the operator runs `opencg-ingest source <name>` twice against the same response
+- **THEN** the second summary line says `unchanged`
 
 #### Scenario: A changed record re-ingests
 
 - **WHEN** one record's body changes between two runs
 - **THEN** the second run ingests the listing again and saves a new cursor
+
 ## MODIFIED Requirements
 
 ### Requirement: Ingestion HTTP surface

@@ -14,4 +14,4 @@ The admin UI SHALL expose `/ingestion`. The page MUST list configured connectors
 
 - **WHEN** the page renders the connector list
 - **THEN** the git and custom-api connectors appear with `supported = true`
-- **AND** the deferred connectors (`confluence`, `web`) appear with `supported = false` and a `Reason` tooltip naming the follow-up change
+- **AND** the deferred connectors (`confluence`, `web`) appear with `supported = false` and their reason, naming the follow-up change, shown on the card
