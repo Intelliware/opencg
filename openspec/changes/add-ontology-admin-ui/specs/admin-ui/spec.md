@@ -213,12 +213,26 @@ When an ontology read returns `503` with `code = "policy_unavailable"`, the affe
 
 ### Requirement: Graph pages link to concept pages
 
-The concept detail on `/graph`, in the map panel and in the Concepts tab, SHALL offer "Open concept page", linking to `/ontology/concepts/<id>`.
+The concept detail on `/graph` SHALL offer "Open concept page", linking to `/ontology/concepts/<id>`. Once the shared `ConceptPanel` from `redesign-admin-graph-and-vectors` exists, that link MUST be the panel's "Open full page" action.
 
 #### Scenario: From the map to the concept page
 
-- **WHEN** a user activates "Open concept page" in the map's detail panel
+- **WHEN** a user activates "Open concept page" (or "Open full page") in the map's concept detail
 - **THEN** the browser opens that concept's page
+
+### Requirement: Concept names open the concept panel
+
+On the ontology screens, activating a concept name in a list, a search result, a relationship, a link or a lineage row SHALL open the shared `ConceptPanel` on the right, with the concept in a `concept=<id>` URL parameter, instead of navigating. The panel MUST show the concept's kind and kind trail, and its "Open full page" MUST open `/ontology/concepts/<id>`. Kind names still link to kind pages.
+
+#### Scenario: Quick look from the concept browser
+
+- **WHEN** a user activates a concept name in the `/ontology` list
+- **THEN** the panel opens on the right with that concept, the list keeps its scroll and filters, and the URL gains `concept=<id>`
+
+#### Scenario: Esc returns to the list
+
+- **WHEN** the panel is open and the user presses `Esc`
+- **THEN** the panel closes and focus returns to the concept name that opened it
 
 ### Requirement: Storybook coverage for ontology components
 

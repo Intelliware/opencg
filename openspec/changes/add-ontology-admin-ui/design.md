@@ -251,9 +251,9 @@ No new proxy route is needed. A dedicated `/api/proxy/ontology/...` would duplic
   - page actions on a kind page: Confirm kind, Rename kind, Change parent, Merge kind into….
   Page actions are registered as #19's page actions, shown only on their page. The registry test lists them.
 - **`/`** focuses the search field on `/ontology` and `/ontology/kinds` (`data-page-search`).
-- **Map to ontology:** `ConceptDetail` (the map panel, and the Concepts tab's detail) gains an "Open concept page" link to `/ontology/concepts/<id>`.
+- **Map to ontology:** the concept detail on `/graph` gains an "Open concept page" link to `/ontology/concepts/<id>`. `redesign-admin-graph-and-vectors` (PR #35) replaces `ConceptDetail` with a shared right-hand `ConceptPanel` slide-over; once it exists, this link is the panel's "Open full page" action. Whichever lands second rebases.
 - **Ontology to map:** the concept page's "Open in map" goes to `/graph?tab=map&focus=<id>`.
-- **Within the ontology:** every concept and kind name links to its page. Neighbour, broader, narrower and lineage links go to concept pages, not to the map.
+- **Within the ontology (owner request, 2026-12-10):** activating a concept name in a list, search result, relationship, link or lineage row opens the shared `ConceptPanel` on the right for a quick look, with `concept=<id>` in the URL, so the list or page underneath keeps its scroll and filters. The panel shows the concept's kind and kind trail here, and its "Open full page" goes to `/ontology/concepts/<id>` for editing. Kind names still link to kind pages, and breadcrumbs still navigate. Whichever of this change, #35 and #36 lands first builds `ConceptPanel` to #35's specification; the others reuse it.
 
 ### D13. Sequencing with the redesign and the ontology API
 
@@ -268,7 +268,7 @@ If #19 is abandoned, this change is revised through OpenSpec before implementati
 
 The spec delta uses ADDED requirements only. #19 rewrites the baseline's "App shell with sidebar navigation", whose scenario lists six links. So this change archives after #19, and the archive pull request turns the ADDED navigation requirement into a MODIFIED delta of the then-current "App shell with sidebar navigation", adding Ontology to its order.
 
-`redesign-admin-graph-and-vectors` may run alongside. This change touches `/graph` only to add the "Open concept page" link in `ConceptDetail`; whichever lands second rebases.
+`redesign-admin-graph-and-vectors` may run alongside. This change touches `/graph` only to add the "Open concept page" link (in `ConceptDetail`, or as the `ConceptPanel`'s "Open full page" once #35 lands); whichever lands second rebases.
 
 ### D14. Components
 

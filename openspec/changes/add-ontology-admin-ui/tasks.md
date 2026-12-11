@@ -29,6 +29,7 @@
 - [ ] 4.4 Add Ontology to `src/lib/nav.ts` (Explore, after Graph, `G K`), and its header copy to `src/lib/pages.ts`; update `Sidebar.test.tsx`, `e2e/navigation.spec.ts` and the shortcuts docs test. Verify with `pnpm --filter @opencg/admin-ui test`.
 - [ ] 4.5 Register "Go to Ontology", "Review candidate kinds", "Find in ontology" and the concept and kind page actions in `src/lib/commands.ts`; `data-page-search` on the two search fields. Verify with the registry test and a keyboard e2e for `G K` and the hand-off.
 - [ ] 4.6 Add "Open concept page" to `ConceptDetail` and "Open in map" to the concept page; update `ConceptDetail.stories.tsx` and its test. Verify with vitest and the existing `e2e/graph.spec.ts`.
+- [ ] 4.7 Concept names on the ontology screens (lists, search results, relationships, links, lineage rows) open the shared `ConceptPanel` with `concept=<id>`, showing kind and kind trail; its "Open full page" goes to `/ontology/concepts/<id>`. Reuse the panel if PR #35 or #36 has landed, else build it to #35's specification with its stories. Verify with an e2e step: open a concept from `/ontology`, check the list keeps its scroll, press `Esc`, and check focus returns.
 
 ## 5. Editing flows
 
