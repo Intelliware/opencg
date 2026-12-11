@@ -289,7 +289,7 @@ async def test_a_failed_handshake_sends_no_question(init):
     with pytest.raises(StructuredCallError) as err:
         await _mock_call(_handler(_good, init=init, log=log))
     assert err.value.reason == "protocol"
-    assert "tools/call" not in log and "notifications/initialized" not in log
+    assert log == ["initialize"]
 
 
 async def test_an_answer_without_the_jsonrpc_member_is_protocol():
@@ -440,3 +440,33 @@ async def test_blank_text_is_protocol(texts):
     with pytest.raises(StructuredCallError) as err:
         await _mock_call(_handler(lambda: httpx.Response(200, json=reply)))
     assert err.value.reason == "protocol"
+
+
+async def test_sse_ignores_non_utf8_charset_and_rejects_invalid_utf8_bytes():
+    # A server sending charset=utf-16 with invalid UTF-8 bytes must yield protocol, not 500.
+    bad_bytes = b"\xff\xfe" + f"data: {json.dumps(ANSWER)}\n\n".encode("utf-16-le")
+
+    def reply():
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream; charset=utf-16"},
+            content=bad_bytes,
+        )
+
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(reply))
+    assert err.value.reason == "protocol"
+
+
+async def test_sse_strips_a_leading_utf8_bom():
+    payload = b"\xef\xbb\xbf" + f"data: {json.dumps(ANSWER)}\n\n".encode()
+
+    def reply():
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream; charset=utf-16"},
+            content=payload,
+        )
+
+    got = await _mock_call(_handler(reply))
+    assert got == "42"

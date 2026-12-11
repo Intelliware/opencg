@@ -157,6 +157,8 @@ ROUTING_LEVELS = ("none", "weak", "partial")
 
 
 def _http_url_with_host(url: str) -> bool:
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        return False
     try:
         parsed = urlparse(url)
         parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port

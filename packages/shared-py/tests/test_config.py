@@ -399,3 +399,30 @@ def test_routing_off_ignores_incomplete_settings():
 
     cfg = openCGConfig.model_validate({"routing": {"structured": {"mode": "forward"}}})
     assert cfg.routing.structured.enabled is False
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://warehouse.example/mcp\nfoo",
+        "https://warehouse.example/mcp with spaces",
+        "https://warehouse.example/mcp\x00",
+    ],
+)
+def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
+    from opencg_shared.config import openCGConfig
+
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate(
+            {
+                **_HINT,
+                "routing": {
+                    "structured": {
+                        **_HINT["routing"]["structured"],
+                        "mode": "forward",
+                        "url": bad_url,
+                        "audience": "warehouse",
+                    }
+                },
+            }
+        )

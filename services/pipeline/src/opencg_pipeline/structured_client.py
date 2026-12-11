@@ -9,6 +9,7 @@ environment proxies are ignored, so it can't reach a third party on the way.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import json
 import re
@@ -110,11 +111,11 @@ class _Session:
         if session_id is not None and not _SESSION_ID.fullmatch(session_id):
             # It couldn't be sent back as a header; nothing more is sent, not even DELETE.
             raise StructuredCallError("protocol")
-        self.session_id = session_id
         version = result.get("protocolVersion")
         if version not in SUPPORTED_VERSIONS:
             # A missing or unknown version is a failed handshake: send nothing further.
             raise StructuredCallError("protocol")
+        self.session_id = session_id
         self.version = version
 
     async def notify_initialized(self) -> None:
@@ -206,21 +207,35 @@ async def _read_events(resp: httpx.Response, request_id: int) -> dict[str, Any] 
     """Read SSE events until the response to `request_id`. The SSE `id:` line is a
     resumability marker, not the JSON-RPC ID; requests and notifications are skipped.
     Lines end in CRLF, LF or CR; an event cut off by the end of the stream is dropped."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     pending = ""
     data: list[str] = []
     read = 0
-    async for chunk in resp.aiter_text():
-        read += len(chunk.encode())
-        if read > MAX_BODY_BYTES:
-            raise StructuredCallError("protocol")
-        pending += chunk
-        *lines, pending = _LINE_END.split(pending)
-        if lines and pending == "" and chunk.endswith("\r"):
-            # A CR at the end of a chunk may be the first half of a CRLF: wait for more.
-            pending = lines.pop() + "\r"
-        found = _feed(lines, data, request_id)
-        if found is not None:
-            return found
+    first_chunk = True
+    try:
+        async for raw in resp.aiter_bytes():
+            read += len(raw)
+            if read > MAX_BODY_BYTES:
+                raise StructuredCallError("protocol")
+            chunk = decoder.decode(raw, final=False)
+            if first_chunk and chunk:
+                chunk = chunk.removeprefix("\ufeff")
+                first_chunk = False
+            if not chunk:
+                continue
+            pending += chunk
+            *lines, pending = _LINE_END.split(pending)
+            if lines and pending == "" and chunk.endswith("\r"):
+                # A CR at the end of a chunk may be the first half of a CRLF: wait for more.
+                pending = lines.pop() + "\r"
+            found = _feed(lines, data, request_id)
+            if found is not None:
+                return found
+        tail = decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        raise StructuredCallError("protocol") from None
+    if tail:
+        pending += tail
     # The stream ended: a trailing CR completes its line; any unfinished event is dropped.
     return _feed([pending[:-1]], data, request_id) if pending.endswith("\r") else None
 
