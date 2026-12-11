@@ -43,7 +43,7 @@ Implementation starts when three things are in the base branch:
 
 The proposal can be approved before then. If #25 slips by more than two weeks, Open Question 1 decides whether to land the UI-only parts (tabs, map list, layout, vector URL and labels) first.
 
-**`add-ontology-admin-ui` (#26)** adds an "Open concept page" link to `ConceptDetail` and `ConceptRow`, both of which this change rewrites. Neither change modifies a requirement the other modifies, so whichever lands second rebases its component edits. **`fix-entitled-list-paging`** changes how many hits come back, not their shape, so the order doesn't matter.
+**`add-ontology-admin-ui` (#26)** adds an "Open concept page" link to `ConceptDetail` and `ConceptRow`. This change retires `ConceptDetail` for `ConceptPanel`, where that link becomes the footer's Open full page, and rewrites `ConceptRow`. Neither change modifies a requirement the other modifies, so whichever lands second rebases its component edits. **`ConceptPanel`** (D24) is shared with `redesign-admin-data-pages` (#36) and #26; whichever of the three lands first adds it. **`fix-entitled-list-paging`** changes how many hits come back, not their shape, so the order doesn't matter.
 
 *Alternative:* land everything now on today's reads and let #25 project the new fields later. Rejected because the names on candidate rows would expose confidential concept names to readers until #25 ships.
 
@@ -76,7 +76,8 @@ This guarantees the seed has at least one visible relationship, uses a read that
 - **The canvas** gets `role="img"` and an `aria-label` that summarises it: "Map of 12 concepts and 15 relationships around Catalogue". Canvas pointer handling is unchanged.
 - **`MapLegend`:** a confirmed dot and solid line, a candidate dot and dashed line, and one sentence: "Candidate relationships were suggested by the extractor from your documents. Review them on the Candidates tab."
 - **The candidates control** becomes a switch labelled "Show candidate relationships", replacing the "Candidates: on/off" button.
-- **The reserved detail column** (#19) stays, so the list appearing doesn't shift the canvas: the list sits in the same column under the detail card at `lg`.
+- **The detail column goes.** Concept detail moves to `ConceptPanel` (D24), so the column #19 reserved for the inline detail card holds `MapConceptList` instead, from the first render. Nothing appears beside the canvas after load, so nothing shifts.
+- **A node click or a list row** refocuses the map and opens the panel on that concept.
 
 ### D5. Names, descriptions and evidence come from the graph API, inside #25's projection
 
@@ -85,7 +86,7 @@ Additive fields, all built by #25's projection helper for the caller:
 - **Edge list items** (`GET /graph/edges`) gain `from_concept_name`, `to_concept_name`, `from_concept_description` and `to_concept_description`: the projected values of the two endpoints. #25 shows an edge only when both concepts are visible, so both names always exist; descriptions may be null (#25 gives relation-only endpoints a name but no description).
 - **Evidence** on edge list items and on `Neighbour` gains `evidence`, one item per entitled evidence entity, in the same order as `evidence_entity_ids`, which stays for compatibility. Each item has `entity_id`, `title` and `source_uri` (from `opencg.entity`), `document_id` and `document_title` (the chunk's parent document, or the entity itself), `heading_path` (the chunk's `metadata.heading_path`, written by the Markdown chunker) and `span` (`relationship_evidence.span`, the passage the extractor quoted). All are read only for the IDs #25 already returns, and only from evidence rows #25 counts as current, so the caller learns nothing they couldn't read at `/entities/<id>`.
 
-`EvidenceLinks` renders the map panel's links by `document_title`, else `title`, else the last segment of `source_uri`, else "Untitled source", with the full URI in a tooltip. More than three collapse behind "+N more". Candidate review renders the richer `EvidenceQuote` (D17).
+`EvidenceQuote` (D17) renders evidence everywhere: in candidate rows and in the concept panel's relationships. Its link label is `document_title`, else `title`, else the last segment of `source_uri`, else "Untitled source", with the full URI in a tooltip.
 
 *Alternatives:* **the UI fetches each concept and entity** (several reads per row, hundreds per page); **a batch lookup route** (a new route, `ROUTE_ACTIONS` entry and entitlement check for joins the edge query can do); **no span, title only** (the reviewer would open every document to judge a candidate, which is what makes review slow today).
 
@@ -109,11 +110,11 @@ Rows stack below 768 px with every action visible, and the `min-w-[40rem]` scrol
 - **`EditTypeDialog`:** a select of the vocabulary's non-deprecated types with each one's description, the current type preselected. Submit is disabled until the type changes.
 - Neither uses `window.prompt()`; a vitest fails if `prompt(` appears in `src/`.
 
-### D8. Paging, and concept detail inside the Concepts tab
+### D8. Paging, and concept detail in the panel
 
 - **Paging:** the Concepts and Candidates tabs read `?page=` (1-based, default 1) and send `offset = (page - 1) × 50`. `ListPager` shows "Showing 51–100", Previous (disabled on page 1) and Next (disabled when `has_more` is false). No "of N": #25's `total` counts only a bounded window, so it would mislead.
 - **A page past the end** shows "No more results" and a link to page 1, not an empty list without explanation.
-- **Concept detail** opens at `/graph?tab=concepts&concept_id=<id>`, inside the tab panel with the tab bar and Concepts selected. A "Back to concepts" link keeps `search` and `page`, and "Open in map" goes to `/graph?tab=map&focus=<id>`. The old `/graph?concept_id=<id>` URL (used by #25's e2e) renders the same view.
+- **Concept detail is the panel, not a view.** An earlier draft of this design rendered detail inside the Concepts tab at `concept_id=<id>`. The owner asked for a right-side panel opened from any concept name, so a Concepts row opens `ConceptPanel` (D24) over the list, which keeps its search, page and scroll. `/graph?tab=concepts&concept_id=<id>` and the old `/graph?concept_id=<id>` (used by #25's e2e) render the Concepts list with the panel open, and the page rewrites the URL to `tab=concepts&concept=<id>` with `replaceState`.
 
 ### D9. Every vector search is a URL
 
@@ -149,13 +150,13 @@ Added to `src/lib/commands.ts`: "Browse concepts" (`/graph?tab=concepts`), "Revi
 
 ### D14. Gates and the exceptions file
 
-- `e2e/routes.ts` gains `/graph?tab=concepts&concept_id=[id]`, `/graph?tab=candidates&page=2` and `/vectors?q=[fixture query]`, so axe, layout shift and phone width run on detail-in-tab, a second page and a rendered result list. The hydration-stress route list gains the same.
+- `e2e/routes.ts` gains `/graph?tab=concepts&concept=[id]` (the panel open), `/graph?tab=candidates&page=2` and `/vectors?q=[fixture query]`, so axe, layout shift and phone width run with the panel open, a second page and a rendered result list. The hydration-stress route list gains the same.
 - `RedesignItem` loses `"redesign-admin-graph-and-vectors"`, so no entry can name this item again.
 - At 390 px and 360 px, the e2e checks that no candidate row, tab list or vector result is wider than its container, and that every row action is visible.
 
 ### D15. Storybook
 
-Every new shared component has stories for its states: `GraphTabs` (each tab, pending), `MapConceptList` (empty, many, focused), `MapLegend`, `ListPager` (first, middle, last page), `ConceptPicker` (empty, results, selected, no matches), `EditTypeDialog`, `EvidenceLinks` (title, URI fallback, untitled, overflow), `VectorResultGroup` (one passage, several), `SearchUsage` (priced, unpriced). `CandidateGroup` (one row, many, continued from the previous page), `CandidateFilters` (none set, several set), `BulkActionBar` (one, many, busy, partial failure), `ConfidenceBar` (low, high) and `EvidenceQuote` (span, no span, long span, several sources). Changed components' stories (`CandidateEdgeRow` in its sentence form, selected and focused, `ConceptRow`, `ConceptDetail`, `NeighbourRow`, `VocabRow`, `VectorHit`) gain names, titles and a phone-width viewport. The Storybook axe gate runs on all of them with no exceptions.
+Every new shared component has stories for its states: `GraphTabs` (each tab, pending), `MapConceptList` (empty, many, focused), `MapLegend`, `ListPager` (first, middle, last page), `ConceptPicker` (empty, results, selected, no matches), `EditTypeDialog`, `ConceptPanel` (loading, full, candidate concept, no relationships, unavailable, policy outage, editing, phone), `VectorResultGroup` (one passage, several), `SearchUsage` (priced, unpriced). `CandidateGroup` (one row, many, continued from the previous page), `CandidateFilters` (none set, several set), `BulkActionBar` (one, many, busy, partial failure), `ConfidenceBar` (low, high) and `EvidenceQuote` (span, no span, long span, several sources). Changed components' stories (`CandidateEdgeRow` in its sentence form, selected and focused, `ConceptRow`, `NeighbourRow` (as a sentence inside the panel), `VocabRow`, `VectorHit`) gain names, titles and a phone-width viewport. The Storybook axe gate runs on all of them with no exceptions.
 
 ### D16. Each candidate reads as a sentence
 
@@ -229,6 +230,39 @@ They follow #19's rules: they never fire in a field, they turn off with the othe
 
 With no candidates matching, the tab shows `EmptyState`: "Nothing to review", "Every suggested relationship here has been promoted or rejected.", a link to the map, and "Clear filters" when filters are set. When a reviewer clears the last row on a page that isn't the first, the page reloads the previous page instead.
 
+### D24. One concept panel, opened from every concept name
+
+The owner asked: "Clicking on any of the concepts should open a right panel (tailwind component) that shows a detailed view of the concept." `ConceptPanel` in `src/components/` is that panel, and it replaces both the map's inline `ConceptDetail` card and D8's earlier in-tab detail view. `ConceptDetail.tsx` is retired; its content moves into the panel.
+
+**Basis.** The layout follows Tailwind Plus's "Application UI → Overlays → Drawers", after its "File details example": a header with the title, a state badge and a close button; scrollable sections; a definition list of metadata; and a sticky footer of actions. It's built on #19's Radix-based `src/components/ui/sheet.tsx` (`side="right"`), which already gives the focus trap, Esc to close, return of focus to the opener, and #19's motion tokens and reduced-motion rule. Styling is Tailwind 3.4 utilities on #19's tokens (`bg-panel`, `border`, `text-fg-muted`, `shadow-3`). No Headless UI React, Heroicons or other dependency is added; icons stay `lucide-react`. Open Question 9 asks the owner about the Tailwind Plus licence.
+
+**Layout.**
+
+- **Width:** `max-w-md` (28 rem) from 768 px, with a transparent overlay so the page stays visible; below 768 px, full width over the dimmed overlay of the "With background overlay" variant.
+- **Header:** the concept name (`h2`, wrapping, two lines at most), a state badge, the kind when the concept detail response carries one (`add-domain-ontology`; omitted otherwise), a Back control when the panel has history, and Close.
+- **Body sections:** description; a definition list of aliases, kind, extractor and date added; "Source documents", titles linked to `/entities/<id>` (from the new `sources` field, below); "Relationships" with the Confirmed/Candidate switch and counts, each a sentence (D16) naming the other concept, with `EvidenceQuote` beneath; and degree ("4 in · 2 out").
+- **Footer (sticky):** Promote, Demote, Edit and Tombstone, with Merge into… (D7), Open in map, and Open full page in a "More" menu. Open full page shows only when the ontology concept page from `add-ontology-admin-ui` (#26) exists, which the panel reads from a constant in `src/lib/nav.ts` that #26 sets.
+
+**Where it opens.** Map nodes and `MapConceptList` (which also refocus the map), Concepts tab rows, both names in a candidate sentence, and relationship names inside the panel. The vector page shows no concept names today (its hits are passages), so it has no trigger; it gets one when it shows concepts. `redesign-admin-data-pages` (#36, concepts on the entity page) and `add-ontology-admin-ui` (#26) reuse the panel. Whichever of the three lands first adds it, and the others rebase onto it.
+
+**URL and history.**
+
+- Opening sets `concept=<id>` on the current URL with `window.history.pushState`, which Next's App Router syncs with `useSearchParams` without a navigation or a server re-render. The list doesn't reload or lose scroll, selection or filters, and a link with `concept=` opens the page with the panel open.
+- Browser Back closes the panel. Close and Esc call `history.back()` when the panel pushed its own entry, and otherwise `replaceState` without `concept` (a shared link opened directly).
+- Clicking a relationship name inside the panel swaps the concept with `replaceState` and pushes the previous one onto an in-panel stack of up to 10, which the header's Back control walks. So browser Back still closes the panel in one step, as the owner asked. On the map, a swap also refocuses the map behind the panel.
+
+**Data.** The panel reads `GET /graph/concepts/{id}` through the proxy when it opens, and shows a skeleton until it answers. Two additions come from the graph API, both inside #25's projection: the neighbours' `evidence` (D5), and a new `sources` list of the concept's entitled current sources, each `{entity_id, title, document_id, document_title}`, most recent first.
+
+**States.** A 404 (missing or hidden, which #25 makes identical) shows "Concept not available" with no name, even when the clicked name was on screen, so the panel never confirms that a hidden concept exists. A `503 policy_unavailable` shows "The access policy is unavailable" with Retry, and any other failure shows "Couldn't load this concept" with Retry.
+
+**Actions.** Writes go through `adminWrite()` from `surface-admin-write-errors`, and Tombstone uses its `ConfirmDialog`, which opens over the panel. Edit turns the body into a form (name, description, aliases) with Save and Cancel in the footer, and notes that everyone who can see the concept will see the change (#25 stores it as owner-set text). After a write the page refreshes behind the panel; after a tombstone the panel closes.
+
+*Alternatives:*
+- **A non-modal side panel** that leaves the map clickable. The owner asked for a slide-over with focus trap and Esc; a non-modal panel needs its own focus management and returns the layout shift that the reserved column fixed. On the map, relationship names inside the panel do the walking.
+- **Headless UI's `Dialog`**, as the Tailwind Plus example uses. It duplicates Radix, which #19 already ships for every overlay.
+- **A full page per concept** (`/graph/concepts/<id>`). It leaves the list, which is what the owner objected to; #26's concept page covers the full-page need.
+- **A route-level intercepted modal** (Next parallel routes). It re-renders the server page tree on open and adds route files for one panel.
+
 ### How this change is judged
 
 It adds no benchmark row. It's kept when:
@@ -240,13 +274,14 @@ It adds no benchmark row. It's kept when:
 - **candidate review passes a hallway test:** three people who haven't seen the page each decide 20 candidates from the demo corpus in under five minutes, from the rows alone, and agree with the owner's decision on at least 17 of them;
 - no UUID is visible on the Candidates tab by default (an e2e check over the tab panel's text);
 - a reviewer can promote and reject a page of candidates by keyboard alone, and bulk actions report partial failures correctly against stubbed errors;
+- clicking a concept name on each surface (map node, map list, Concepts row, both names in a candidate sentence, a relationship inside the panel) opens the panel in e2e; Esc closes it and focus returns to the name; Back closes it without reloading the list; and axe passes with the panel open on the map, the Concepts tab and the Candidates tab, in both themes and at 390 px;
 - the owner accepts a walkthrough of both pages in both themes, at 1440 px and 390 px, by keyboard.
 
 ## Risks / Trade-offs
 
 - **[#25 slips and blocks this change]** → The UI-only phases don't need it. Open Question 1 lets the owner land them first.
 - **[New fields leak hidden names or titles]** → Built only inside #25's projection, over the IDs it already returns; pipeline tests reuse #25's `confidential:legal` fixture to check a reader sees neither.
-- **[Conflicts with #26 in `ConceptDetail` and `ConceptRow`]** → Neither modifies the other's requirements; the second to land rebases (D1).
+- **[Conflicts with #26 in `ConceptDetail` and `ConceptRow`]** → Neither modifies the other's requirements; the second to land rebases, and #26's link moves to the panel's Open full page (D1, D24).
 - **[Server-run searches re-run on Back]** → Next's router cache serves back and forward navigations; task 5.5 asserts one query-log row per search.
 - **[Grouping hides a relevant passage]** → The group's count and disclosure are always visible, and the passage count line says how many there are.
 - **[The default seed is a poor starting point]** → It is always connected, the search box and list are one keystroke away, and Open Question 3 tracks a degree-based seed.
@@ -256,8 +291,12 @@ It adds no benchmark row. It's kept when:
 - **[Sorting and facets over the visible window are slow]** → They run over the same bounded window #25's `total` already scans (`graph.list_scan_limit`), in the same query; the `pipeline.graph_entitle` span shows the cost.
 - **[Spans quote confidential text]** → Read only from #25's current, entitled evidence rows; test 3.2 checks a reader sees no confidential span.
 - **[Single-key review shortcuts clash with assistive technology]** → #19's rules apply: not in fields, off with the other single-key shortcuts, listed in the shortcuts dialog.
-- **[Rejected candidates come back on re-extraction]** → Re-extraction may revive a tombstoned edge when it finds the same triple again; task 3.5 checks what happens today. The tombstone reason makes them findable; Open Question 6 asks about a `rejected` state.
+- **[Rejected candidates come back on re-extraction]** → Re-extraction may revive a tombstoned edge when it finds the same triple again; task 3.6 checks what happens today. The tombstone reason makes them findable; Open Question 6 asks about a `rejected` state.
 - **[Scope grows past M]** → Candidate review is now the largest part. Open Question 7 offers to split it into its own item.
+
+- **[`pushState` and Next's router disagree]** → Next documents `window.history.pushState` and `replaceState` as supported and synced with `useSearchParams`; vitest covers open, swap, Back and close, and e2e checks the list isn't refetched.
+- **[The modal panel hides the map]** → It covers at most 28 rem at desktop over a transparent overlay; relationship names inside it walk the graph and refocus the map behind it.
+- **[Three changes each add the panel]** → Whichever of this change, #36 and #26 lands first adds `ConceptPanel`; the others rebase onto it rather than adding their own.
 
 ## Migration Plan
 
@@ -273,3 +312,4 @@ No data change. The new response fields are additive: older clients ignore them,
 6. Should rejecting a candidate set a new `rejected` state that re-extraction respects, instead of a tombstone? That's a knowledge-graph lifecycle change for its own item.
 7. Candidate review (D16 to D23, phase 4b) is self-contained. Should it split into its own roadmap item to keep this one at Size M?
 8. May a single Reject skip confirmation during keyboard review, with an undo instead? That would need an un-tombstone route, which doesn't exist.
+9. **Tailwind Plus licence:** its licence lets you use components inside an end product but not republish them as a component library or kit. `ConceptPanel` would be markup derived from the "File details example", living in this public open-source repository as part of the admin UI. Is the owner content with that, or should the panel be built from scratch with utilities to the same layout? The design doesn't depend on the answer.
