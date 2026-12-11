@@ -5,7 +5,7 @@
 How the git connector stores a repository today (verified against the code at this change's base):
 
 - `walk_repo` (`connectors/git.py`) names the repository by the last segment of its URL, `repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")`, and gives each file `source_uri = git://<repo_name>/<relative path>` and `entity_id = uuid5(tenant:source_uri)`. The URL itself is not stored on the row.
-- `ingest_documents` (`pipeline_runner.py`) upserts one parent row per file (`parent_entity_id IS NULL`), then one row per chunk with `parent_entity_id = <file's entity_id>` and `source_uri = <file uri>#chunk=<n>` or `#symbol=<id>`. Chunk IDs are `uuid5` of the parent ID and the chunk index or symbol ID. Every upsert sets `updated_at = now()` and clears `tombstoned_at` (`CatalogStore.insert_entity`), so re-ingesting a tombstoned file restores it.
+- `ingest_documents` (`pipeline_runner.py`) upserts one parent row per file (`parent_entity_id IS NULL`), then one row per chunk with `parent_entity_id = <file's entity_id>` and `source_uri = <file uri>#chunk=<n>` or `#symbol=<id>`. Chunk IDs (`_chunk_id`) are `uuid5(_CHUNK_NS, "<parent_id>:<index>")` for text chunks and `uuid5(_SYMBOL_NS, "<parent_id>:<symbol_id>")` for symbol chunks, with `:<index>` appended only when a symbol was split. Every upsert sets `updated_at = now()` and clears `tombstoned_at` (`CatalogStore.insert_entity`), so re-ingesting a tombstoned file restores it.
 - Only chunks have Qdrant points, in the `<prefix>git` collection, with point ID = chunk `entity_id` and a payload holding `parent_entity_id` and the parent's `source_uri`.
 - `CatalogStore.tombstone(tenant, entity_id, on_conn)` sets `tombstoned_at = COALESCE(tombstoned_at, now())` on one row and runs `on_conn(conn)` in the same transaction. The pipeline's `DELETE /entities/{id}` passes `security.insert_pending_access_row`, which writes the `entity.tombstone` allow row to `opencg.access_audit_log`. It does not cascade to chunks and does not touch Qdrant; every vector hit passes through `live_entity_ids` instead (`drop_tombstoned`, overfetch of `2 × top_k`).
 - `walk_repo` catches a failure of `_discover_files` (graphifyy's `collect_files` or the text-extension walk), logs it and returns, so the run yields no documents and still "succeeds".
@@ -81,7 +81,7 @@ No OPA call is made per tombstone. The authority is the run's own `ingestion.run
 
 ### D5. Delete the swept chunks' vector points, best-effort
 
-After all Postgres tombstones commit, the run asks the catalogue which of the swept chunk IDs are still not live (a concurrent run may have restored one) and deletes those points from the `git` collection with `VectorIndex.delete`, in batches of 500. Parents have no points. A Qdrant error is logged as a warning and the run still succeeds: retrieval drops tombstoned hits anyway, so the only cost is overfetch slots.
+After all Postgres tombstones commit, the run asks the catalogue for every chunk under the repository prefix that is tombstoned now (`parent_entity_id IS NOT NULL AND tombstoned_at IS NOT NULL`) and deletes those points from the `git` collection with `VectorIndex.delete`, in batches of 500. Parents have no points. After a complete run, a tombstoned chunk under the prefix is one this run did not write (an upsert clears `tombstoned_at`), so its point serves nothing. Reading the current state, not the sweep's own list, means a chunk a concurrent run restored keeps its point, and points left by an earlier failed cleanup are retried; deleting an ID that has no point is a no-op in Qdrant. The step is best-effort: an error in the query or the delete is logged as a warning and the run still succeeds, because retrieval drops tombstoned hits anyway and the only cost is overfetch slots.
 
 This differs from the admin tombstone, which keeps the point. That is fine because the sweep only removes content that no longer exists, and re-ingesting the file (the only way to restore it) re-embeds and re-upserts every chunk.
 
@@ -91,7 +91,7 @@ This differs from the admin tombstone, which keeps the point. That is fine becau
 
 | Situation | Sweep | Run |
 |---|---|---|
-| Loop completes, no limit hit | runs | succeeds, unless the sweep's Postgres or audit write fails |
+| The walk finished and no limit stopped the loop | runs | succeeds, unless the sweep's Postgres or audit write fails |
 | A limit stopped the run early | skipped, `tombstoned=skipped` | succeeds |
 | Any exception before the loop ends (clone, a catalogue write) | not reached | fails |
 | File discovery fails | not reached | fails (changed: `walk_repo` raises instead of yielding nothing) |
@@ -107,7 +107,7 @@ Raising on discovery failure narrows the existing "per-file failures continue" r
 
 ### D7. Reporting
 
-- `IngestionSummary.tombstoned: int | None`: the number of entities (parents and chunks) tombstoned, or `None` when the sweep was skipped. `ingest_documents` without a `repo_prefix` (direct callers and existing tests) never sweeps and reports `None`.
+- `IngestionSummary.tombstoned: int | None`: the number of entities (parents and chunks) tombstoned, or `None` when the sweep was skipped. `ingest_documents` without a `sweep` argument (direct callers and existing tests) never sweeps and reports `None`. `sweep` bundles the prefix, `started_at`, the actor and the unreadable IDs.
 - CLI: ` tombstoned=<n>` or ` tombstoned=skipped` after the truncation suffix.
 - `IngestionRun.tombstoned: int | None`, set on success; the TypeScript mirror gains `tombstoned?: number | null`.
 - `ingestion.run` span: an integer `tombstoned` attribute when the sweep ran, or `tombstone_skipped = true` when it was skipped. OpenTelemetry drops `None` values and one key should keep one type, so the two never share a key.
@@ -118,8 +118,9 @@ No dashboard panel in this change; see Open questions.
 ## Risks / Trade-offs
 
 - **Name collisions tombstone another repository's files.** Ingesting `https://host/b/docs` after `https://host/a/docs` tombstones every `a/docs` file that `b/docs` lacks. It is reversible (re-ingest `a/docs`) and audited, and the two already overwrite each other's same-path rows today. `docs/OPERATIONS.md` says to give each repository a distinct last path segment. `add-connector-framework` should give sources a real identity.
+- **The vector cleanup re-sends old IDs.** Every complete run deletes the points of all tombstoned chunks under the prefix, including ones already gone. Those deletes are no-ops, batched by 500; a repository with tens of thousands of historical tombstoned chunks pays a few extra Qdrant calls per run.
 - **A large deletion writes many audit rows.** One per entity: deleting 1,000 files of 10 chunks each writes 11,000 rows in 11,000 short transactions. That is acceptable for a rare event and matches the per-entity admin path.
-- **A concurrent run can delete a point another run just restored.** D5 re-checks liveness first, which narrows but does not close the window. The cost is a live chunk missing from the dense leg (keyword search still finds it) until the next run.
+- **A concurrent run can delete a point another run just restored.** D5 reads the tombstone state just before deleting, which narrows but does not close the window. The cost is a live chunk missing from the dense leg (keyword search still finds it) until the next run.
 - **The first run after upgrade can tombstone a lot.** Everything deleted since a repository was last ingested goes at once. The CHANGELOG says so.
 - **Graph content from removed files stays.** Concepts and edges extracted from a removed file keep their state until a reviewer acts.
 

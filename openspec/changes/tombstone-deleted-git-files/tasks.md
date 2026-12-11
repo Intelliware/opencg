@@ -3,7 +3,7 @@
 ## 1. Proposal
 
 - [x] 1.1 Proposal, design, `ingestion` spec delta and tasks; `openspec validate tombstone-deleted-git-files --strict` and `make check-roadmap` pass
-- [x] 1.2 `ROADMAP.md`: Status `proposed`, `Owner`, and the Scope widened to stale chunks of surviving files (proposal Why)
+- [x] 1.2 `ROADMAP.md`: Status `proposed`, `Owner`, and the Scope widened to stale chunks of surviving files to files the run no longer yields, and to the vector point cleanup (proposal Impact)
 - [ ] 1.3 Blind proposal review; every finding fixed or rejected with evidence
 - [ ] 1.4 Approval recorded (Status `in-progress`)
 
@@ -12,7 +12,7 @@
 - [ ] 2.1 `CatalogStore.now()`: the database clock (`SELECT now()`)
 - [ ] 2.2 `CatalogStore.stale_entities(tenant, source, uri_prefix, written_before)`: the D1 candidate query with `starts_with`, returning `(entity_id, parent_entity_id)` with chunks first
 - [ ] 2.3 `CatalogStore.tombstone(..., written_before=None)`: with the argument, the `UPDATE` adds `AND tombstoned_at IS NULL AND updated_at < $3`; without it, the SQL is unchanged
-- [ ] 2.4 `VectorIndex.delete(source, entity_ids)`: deletes points by ID in batches of 500; an empty list makes no call
+- [ ] 2.4 `CatalogStore.tombstoned_chunk_ids(tenant, source, uri_prefix)` for the D5 cleanup; `VectorIndex.delete(source, entity_ids)`: deletes points by ID in batches of 500; an empty list makes no call
 - [ ] 2.5 Tests (fake `_Pool`/`_Conn`, as in `tests/test_catalog.py`): the candidate SQL and its arguments, including a prefix with `_` and `%`; the guarded and unguarded tombstone SQL; `on_conn` runs only when a row is updated; `delete` batches and skips an empty list
 
 ## 3. Metrics and wire types (`packages/`)
@@ -31,15 +31,18 @@
   - delete: the removed file's parent and chunks are tombstoned, chunks first, one audit row each with the D4 values;
   - rename: the old path is swept, the new path is written, the chunk points are deleted;
   - unchanged re-run: nothing tombstoned, no audit row, `tombstoned == 0`;
-  - stale chunk of a surviving file is swept; an oversize file is swept; an unreadable file and its chunks are kept;
+  - stale chunk of a surviving file is swept; an oversize file and a file that stops being UTF-8 are swept; an unreadable file and its chunks are kept;
+  - the candidate query is scoped by prefix: `git://alpha/` never selects `git://alpha_beta/` rows (and the SQL uses `starts_with`, not `LIKE`);
   - a row updated after `run()`'s clock read (during the clone) and missing from this run's documents stays live;
   - truncated run: no candidate query, `tombstoned is None`;
   - an exception in the loop: no candidate query;
   - a guarded tombstone that updates nothing: not counted, no audit row, no point delete;
-  - a still-live ID (restored concurrently) is not deleted from Qdrant;
+  - the vector cleanup deletes the points of every chunk under the prefix that is tombstoned now, including one left from an earlier failed cleanup, and not a chunk that is live again;
   - a Qdrant delete failure: the run succeeds;
   - an audit insert failure: the run fails;
-  - `ingest_documents` without a prefix never sweeps;
+  - `ingest_documents` without `sweep` never sweeps;
+  - the `ingestion.run` span gets `tombstoned` when the sweep ran and `tombstone_skipped` when it was skipped;
+  - a failing cleanup query before the vector delete does not fail the run;
   - `walk_repo` raises on a discovery failure; `repo_prefix` matches `walk_repo`'s URIs;
   - HTTP: the run record carries `tombstoned` and the request's actor; CLI: the summary line
 
@@ -57,8 +60,8 @@
 - [ ] 6.2 Live stack (owner), with a scratch repository inside the ingestion container:
   1. Create it: `docker compose -f infra/compose/docker-compose.yml exec -T ingestion sh -c 'set -e; d=/tmp/opencg-tombstone-check; rm -rf $d; mkdir -p $d; cd $d; git init -q; git config user.name t; git config user.email t@localhost; printf "# Keep\n\nkeep me\n" > keep.md; printf "# Gone\n\ndelete me\n" > gone.md; printf "# Move\n\nmove me\n" > move.md; git add .; git commit -qm one'`
   2. Ingest it twice with `make ingest-git REPO=/tmp/opencg-tombstone-check`; the second summary ends `tombstoned=0`
-  3. `git rm gone.md`, `git mv move.md moved.md` and commit in the same container, then ingest again; the summary reports `tombstoned=<n>` with `n` = the parents and chunks of `gone.md` and `move.md`
-  4. `tests/smoke/fixture.sh sql "SELECT count(*) FROM opencg.entity WHERE source_uri LIKE 'git://opencg-tombstone-check/%' AND tombstoned_at IS NOT NULL"` prints that `n`, and the same query on `access_audit_log` (`service = 'ingestion' AND reason = 'source_removed' AND resource IN (...)`) prints `n` rows
+  3. Note the time with `tests/smoke/fixture.sh sql "SELECT now()"`. `git rm gone.md`, `git mv move.md moved.md` and commit in the same container, then ingest again; the summary reports `tombstoned=<n>` with `n` = the parents and chunks of `gone.md` and `move.md`
+  4. `tests/smoke/fixture.sh sql "SELECT count(*) FROM opencg.entity WHERE source_uri LIKE 'git://opencg-tombstone-check/%' AND tombstoned_at IS NOT NULL"` prints that `n`, and the same query on `access_audit_log` (`service = 'ingestion' AND reason = 'source_removed' AND created_at >= '<the time from step 3>'`) prints `n` rows, all with one `correlation_id`
   5. Qdrant holds no point for the swept chunks: `curl -sS -X POST http://localhost:${OPENCG__QDRANT__HOST_PORT:-6333}/collections/default__git/points -H 'content-type: application/json' -d '{"ids":[<swept chunk ids>]}'` returns an empty `result` (a read-only call; take the IDs from step 4's tombstoned rows with `parent_entity_id IS NOT NULL`). `POST /search/vector` for "move me" returns only `moved.md`
   6. Remove the scratch repository directory. `keep.md` and `moved.md` stay live in the catalogue; tombstone them through `DELETE /entities/{id}` if you want the stack clean
 - [ ] 6.3 Live stack (owner): `make smoke` and `make e2e` pass (regression; smoke's run-named fixture copies leave nothing to sweep)

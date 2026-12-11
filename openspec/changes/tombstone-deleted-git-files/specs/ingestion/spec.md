@@ -2,7 +2,7 @@
 
 ### Requirement: Removed-source sweep
 
-After a complete git run, the ingestion service SHALL tombstone every live catalogue entity of the run's tenant with `source = "git"` whose `source_uri` starts with the run's repository prefix `git://<repo-name>/` and that the run did not write. `<repo-name>` MUST come from the same function that builds the run's source URIs. A run is complete when it processed every discovered file without reaching a document or chunk limit.
+After a complete git run, the ingestion service SHALL tombstone every live entity of the run's tenant with `source = "git"` whose `source_uri` starts with the repository prefix `git://<repo-name>/` and that the run did not write. `<repo-name>` MUST come from the function that builds the run's source URIs. A run is complete when its file walk finished and no document or chunk limit stopped it. A file the walk skips as too large or not UTF-8, or no longer yields, counts as not written.
 
 #### Scenario: Deleted file and its chunks are tombstoned
 
@@ -38,6 +38,11 @@ After a complete git run, the ingestion service SHALL tombstone every live catal
 - **WHEN** a previously ingested file is discovered but reading it raises an `OSError` during a re-ingest
 - **THEN** that file's parent entity and chunks stay live
 
+#### Scenario: Newly ignored file is tombstoned
+
+- **WHEN** a previously ingested `vendor/lib.md` becomes covered by a `.graphifyignore` entry and the repository is ingested again
+- **THEN** that file's parent entity and chunks are tombstoned
+
 #### Scenario: Other repositories are untouched
 
 - **WHEN** repositories `alpha` and `alpha_beta` have both been ingested, and `alpha` is re-ingested with a file removed
@@ -45,7 +50,7 @@ After a complete git run, the ingestion service SHALL tombstone every live catal
 
 ### Requirement: Sweep safety
 
-The sweep MUST NOT run when the run raised before every discovered file was processed, or when a document or chunk limit stopped the run. The run's start MUST be read from the database clock before the repository is cloned, and an entity whose row was written at or after that start MUST NOT be tombstoned by that run, whenever the write happened.
+The sweep MUST NOT run when the run raised before every discovered file was processed, or when a document or chunk limit stopped the run. The run's start MUST be read from the database clock before the repository is cloned, and an entity whose row was written at or after that start MUST NOT be tombstoned by that run, whenever the write happened. The rows of a discovered file whose read raised `OSError` MUST NOT be tombstoned either.
 
 #### Scenario: Failed run tombstones nothing
 
@@ -97,13 +102,18 @@ Each sweep tombstone MUST use the catalogue's soft-delete operation and MUST ins
 
 ### Requirement: Sweep vector cleanup
 
-After the sweep's Postgres tombstones commit, the run SHALL delete the Qdrant points of the swept chunks that are still tombstoned. A Qdrant failure MUST be logged as a warning and MUST NOT fail the run.
+After the sweep's Postgres tombstones commit, the run SHALL delete the Qdrant points of every chunk under the repository prefix that is tombstoned at that moment, so points left by an earlier failed cleanup are retried. The step is best-effort: a failure of its catalogue query or of the Qdrant delete MUST be logged as a warning and MUST NOT fail the run.
 
 #### Scenario: Swept chunks lose their points
 
 - **WHEN** a re-ingest sweeps a renamed file's old chunks
 - **THEN** those chunks' Qdrant points are deleted
 - **AND** the new path's points remain
+
+#### Scenario: Points left by an earlier failure are removed
+
+- **WHEN** an earlier run tombstoned a chunk but its Qdrant delete failed, and the repository is ingested again with no change
+- **THEN** that chunk's point is deleted by the new run
 
 #### Scenario: Restored chunk keeps its point
 
@@ -125,11 +135,13 @@ The run SHALL report the number of entities its sweep tombstoned: in the CLI sum
 - **WHEN** a CLI re-ingest tombstones five entities
 - **THEN** the summary line ends with `tombstoned=5`
 - **AND** `opencg_ingestion_tombstoned_total{connector="git"}` rises by five
+- **AND** the `ingestion.run` span has `tombstoned = 5`
 
 #### Scenario: Skipped sweep is reported
 
 - **WHEN** a limit stops a CLI run early
 - **THEN** the summary line ends with `tombstoned=skipped`
+- **AND** the `ingestion.run` span has `tombstone_skipped = true` and no `tombstoned` attribute
 
 #### Scenario: Unchanged re-run reports zero
 
