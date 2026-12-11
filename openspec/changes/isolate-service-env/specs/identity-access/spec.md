@@ -19,7 +19,7 @@ The `environment:` list of each openCG service SHALL hold every `OPENCG__*` and 
 - **THEN** the `ingestion` container's environment contains `OPENCG__PROVIDERS__CHAT__API_KEY`
 - **AND** the `pipeline`, `mcp-server` and `admin-ui` containers' environments do not
 
-#### Scenario: Admin UI client secret reaches only the admin UI
+#### Scenario: Admin UI client secret reaches no other openCG service
 
 - **WHEN** the stack starts from `.env.example` and `.env.keycloak.example` copies with the bundled Keycloak
 - **THEN** the `admin-ui` and `keycloak` containers' environments contain `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`
@@ -146,3 +146,12 @@ Smoke SHALL, in both test auth modes, compare the container environment of each 
 
 - **WHEN** the compose configuration gives `admin-ui` a value for `OPENCG__VALKEY__URL` and the running `admin-ui` container lacks it
 - **THEN** smoke fails naming `admin-ui` and `OPENCG__VALKEY__URL`
+
+### Requirement: Smoke's container check never passes on nothing
+
+The container environment check SHALL fail when it can't list the running services or read the compose configuration, or when the services it judges don't include `pipeline`, `ingestion`, `mcp-server` and `admin-ui`.
+
+#### Scenario: openCG service not running
+
+- **WHEN** smoke's container environment check runs while the `mcp-server` service isn't running
+- **THEN** it fails naming `mcp-server`

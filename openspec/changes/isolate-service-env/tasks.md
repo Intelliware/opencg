@@ -6,22 +6,22 @@
 ## 1. The static check
 
 - [ ] 1.1 `scripts/check-service-env.py` (design D2, D3): load every compose file in `infra/compose/` with PyYAML's safe loader; compute each openCG service's read set (Node: quoted names and `env.NAME` reads in non-test `src/`; Python: import closure from the entry points, quoted UPPER_SNAKE names, `cfg.` and `load_config().` paths expanded to `OPENCG__…` leaves by walking `opencg_shared.config.openCGConfig`, a sub-model's property or method reading that sub-model, the table of top-level methods with `embeddings_endpoint()`); apply the five service rules and the `.env.example` rule; print one line per problem and exit 1, or one `✓` line
-- [ ] 1.2 `scripts/tests/test_check_service_env.py`: the real repository passes; each rule fails on a counter-example built in a temporary copy of the compose files, template or sources (env_file, an extra key in the base file and in an overlay, a missing key, a refused name, a missing sub-tree leaf, a dead template line, a host-side name whose reader no longer mentions it, a config variable not named `cfg`, an unknown `cfg.` path); the read-set rules (a name inside a message is not a read; tests, stories and `test-*.ts` are skipped; a leaf path reads one setting, a sub-tree path all of them; lists of objects give no setting); the check never opens `.env` or `.env.keycloak`
+- [ ] 1.2 `scripts/tests/test_check_service_env.py`: each rule fails on a counter-example built in a temporary copy of the compose files, template or sources (env_file, an extra key in the base file and in an overlay, a missing key, a refused name, a missing sub-tree leaf, a dead template line, a host-side name whose reader no longer mentions it, a config variable not named `cfg`, an unknown `cfg.` path); the read-set rules (a name inside a message is not a read; a quoted prefix such as `"OPENCG__"` is not a name; a name in a block or whole-line comment is not a read; a config held as `x = request.app.state.cfg` or `x = cfg` fails the name rule; a setting given only through `<<: *anchor` or `<<: [*a, *b]` counts as given; tests, stories and `test-*.ts` are skipped; a leaf path reads one setting, a sub-tree path all of them; lists of objects give no setting); the check never opens `.env` or `.env.keycloak`
 - [ ] 1.3 `Makefile`: `check-service-env` target (`uv run --package opencg-shared python scripts/check-service-env.py`), in `.PHONY` and `ci-static`
 - [ ] 1.4 `.github/workflows/ci.yml`: `make check-service-env` in the `static` job, after `make check-dashboards`
 
 ## 2. Compose and template
 
 - [ ] 2.1 `infra/compose/docker-compose.yml` (design D1): remove the four `env_file` lines; keep every existing `${NAME:-default}` entry; add each read setting as a bare key, through `x-opencg-auth-env` (what all four read), a new `x-opencg-python-env` (what the pipeline and ingestion share) and per-service keys; update the header comments
-- [ ] 2.2 `.env.example` (design D5): each section's comment names the services that read it; remove `OTEL_SERVICE_NAMESPACE`, `OPENCG__ADMIN_UI__URL` and `# OTEL_LOG_LEVEL`; the Keycloak note drops "because compose loads `.env` into every service"
-- [ ] 2.3 `make check-service-env` passes; check the overlays (`oidc`, `smoke`, `e2e`, `demo`, `observability`) need no change
+- [ ] 2.2 `.env.example` (design D5): each section's comment names the services that read it; remove `OTEL_SERVICE_NAMESPACE`, `OPENCG__ADMIN_UI__URL` and `# OTEL_LOG_LEVEL`; the Keycloak note drops "because compose loads `.env` into every service", and the client secret's note says only the admin UI and Keycloak refuse its `dev-only-` value
+- [ ] 2.3 `make check-service-env` passes, and a test asserts the real repository passes; check the overlays (`oidc`, `smoke`, `e2e`, `demo`, `observability`) need no change
 - [ ] 2.4 `.github/workflows/ci.yml`: the stack job's bake comment no longer mentions `env_file`
 
 ## 3. Smoke
 
-- [ ] 3.1 `tests/smoke/lib.sh`: `check_service_env`, defined after `check_keycloak_secret_isolation` (design D4): running services from `ps --services --status running` that `config` lists; expected names with a value from `config --format json` through a stdlib `python3` filter on stdin that prints names only; image names from the container's image ID; fail on an extra or a missing name, naming the service and the names only
+- [ ] 3.1 `tests/smoke/lib.sh`: `check_service_env`, defined after `check_keycloak_secret_isolation` (design D4): running services from `ps --services --status running` that `config` lists; expected names with a value from `config --format json` through a stdlib `python3` filter on stdin that prints names only; image names from the container's image ID; fail on an extra or a missing name, naming the service and the names only; fail when `ps` or `config` fails or the four openCG services aren't all running
 - [ ] 3.2 `tests/smoke/run.sh`: call it right after the Keycloak check, in both auth modes, with a `pass` line
-- [ ] 3.3 `scripts/tests/test_smoke_service_env.py`, with a stub `docker` as in `test_smoke_keycloak_env.py`: passes on a matching stack; an extra name; a name set by the image; a missing valued name (stale container); a bare key with no value missing is fine, but held by the container fails; an orphan service not in the configuration is skipped; no value from the stubbed `config` output or `inspect` reaches stdout or stderr; a failing `config` fails the check
+- [ ] 3.3 `scripts/tests/test_smoke_service_env.py`, with a stub `docker` as in `test_smoke_keycloak_env.py`: passes on a matching stack; an extra name; a name set by the image; a missing valued name (stale container); a bare key with no value missing is fine, but held by the container fails; an orphan service not in the configuration is skipped; a failing `ps` and a stack without one of the four openCG services fail; no value from the stubbed `config` output or `inspect` reaches stdout or stderr; a failing `config` fails the check
 
 ## 4. Messages
 
@@ -29,7 +29,7 @@
 
 ## 5. Docs and agent guides
 
-- [ ] 5.1 `docs/OPERATIONS.md`, Configuration: how settings reach each service, where that is decided, the shell winning over `.env`, the steps to add a setting, and a troubleshooting row for a setting with no effect; fix the sentences in the Keycloak sections that say `.env` reaches every openCG service (`:88`, `:165`, the `… reached this service` troubleshooting row)
+- [ ] 5.1 `docs/OPERATIONS.md`, Configuration: how settings reach each service, where that is decided, the shell winning over `.env`, the steps to add a setting, and a troubleshooting row for a setting with no effect; fix the sentences in the Keycloak sections that say `.env` reaches every openCG service (`:89`, `:165`, the `… reached this service` troubleshooting row)
 - [ ] 5.2 `AGENTS.md` and its three mirrors: a "Compose environment" convention after "Compose ports"; the Secrets bullet's reason; `check-service-env.py` in Where stuff lives. Run `make check-agent-guides`
 - [ ] 5.3 `CONTRIBUTING.md`: `make check-service-env` next to the other checks
 - [ ] 5.4 `CHANGELOG.md`: an Unreleased entry with the behaviour changes (design Risks) and the migration
