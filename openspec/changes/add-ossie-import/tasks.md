@@ -1,7 +1,7 @@
 ## 1. Prerequisites and approval
 
-- [ ] 1.1 Build on `add-domain-ontology` (#27), itself on `add-graph-entitlement` (#25); this change can't merge before both.
-- [ ] 1.2 Set the roadmap item to `in-progress` once the proposal is approved.
+- [x] 1.1 Build on `add-domain-ontology` (#27), itself on `add-graph-entitlement` (#25); this change can't merge before both.
+- [x] 1.2 Set the roadmap item to `in-progress` once the proposal is approved.
 
 ## 2. Schema (`infra/postgres/init/110_ossie_import.sql`)
 

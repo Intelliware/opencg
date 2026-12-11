@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-ossie-import` (Next band). Organisations that already model their business terms, for example with NVIDIA Auto Ontology or a BI semantic layer, have no way to bring those terms into openCG. The graph has to re-derive them from documents with a chat model, and the two graphs drift: the semantic layer says `customers` joins `orders` on `customer_id`, while openCG holds a candidate concept "Customer" with whatever relations the extractor guessed.
