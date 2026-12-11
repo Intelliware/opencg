@@ -42,10 +42,10 @@
 
 ## 7. The route (`graph/ossie_routes.py`)
 
-- [ ] 7.1 `POST /graph/import/ossie`: body model, `413`, `422`, `400 invalid_classification`, the one entitlement call over both candidates, the deny row and `403`, `409`, the result; registered in `app.py` (D4, D11).
-- [ ] 7.2 Counter, stage histogram and span (D13).
-- [ ] 7.3 Route tests with the fake stores: success, unchanged, unentitled level, unentitled existing model and unentitled tombstoned model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
-- [ ] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
+- [x] 7.1 `POST /graph/import/ossie`: body model, `413`, `422`, `400 invalid_classification`, the one entitlement call over both candidates, the deny row and `403`, `409`, the result; registered in `app.py` (D4, D11).
+- [x] 7.2 Counter, stage histogram and span (D13).
+- [x] 7.3 Route tests with the fake stores: success, unchanged, unentitled level, unentitled existing model and unentitled tombstoned model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
+- [x] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
 
 ## 8. Docs
 
