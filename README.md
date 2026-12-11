@@ -221,6 +221,8 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 
 In `oidc` mode every page needs a sign-in, and actions your role may not take show a "permission denied" state. In `none` mode every page shows an "Unauthenticated mode" banner.
 
+When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
+
 ## Status and roadmap
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:
