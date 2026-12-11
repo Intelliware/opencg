@@ -8,6 +8,7 @@ import type {
   Entity,
   EntityListItem,
   EntityListResponse,
+  EntitySourceCountsResponse,
   IngestionRun,
   ConceptDetail,
   ConceptListItem,
@@ -123,6 +124,28 @@ export async function listEntities(
     return { items: [] as EntityListItem[], total: 0, limit: params.limit ?? 50, offset: params.offset ?? 0 };
   }
   return (await res.json()) as EntityListResponse;
+}
+
+/**
+ * Visible entity counts per source, sorted by count (`GET /entities/sources`).
+ * Null when the read fails, so the caller can show its error state.
+ */
+export async function listEntitySources(): Promise<EntitySourceCountsResponse | null> {
+  const res = await readPage("/entities/sources", "view entities");
+  if (!res.ok) return null;
+  return (await res.json()) as EntitySourceCountsResponse;
+}
+
+/** The overview's top-sources rows, linked to the Entities page filtered by source. */
+export function topSources(
+  sources: EntitySourceCountsResponse | null,
+  limit = 5,
+): { label: string; value: number; href: string }[] {
+  return (sources?.items ?? []).slice(0, limit).map(({ source, count }) => ({
+    label: source,
+    value: count,
+    href: `/entities?source=${encodeURIComponent(source)}`,
+  }));
 }
 
 export async function getEntity(entityId: string): Promise<Entity | null> {
