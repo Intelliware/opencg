@@ -107,8 +107,13 @@ class LiveStack:
     def configuration_hash(self, embedding_digest: str) -> str:
         return stack_configuration_hash(embedding_digest)
 
-    def dirty(self):
-        return dirty_paths()
+    def dirty(self, paths: list[str] | None = None):
+        return dirty_paths(paths=paths)
+
+    async def oidc(self) -> tuple[int, str]:
+        from opencg_bench.stack import probe_oidc
+
+        return await probe_oidc(self.http, self.ep.mcp_url)
 
 
 def new_run_id(now: dt.datetime, sha: str) -> str:

@@ -175,13 +175,16 @@ class Runner:
     # The live server's `retrieve_for_context` input schema, read at start: A2's tool
     # offers it word for word and treats `filters` as that build does (D3).
     retrieval_schema: dict | None = None
+    # The first system block of every conversation; a public set sets its own
+    # (add-public-benchmarks D4).
+    instruction: str = SHARED_INSTRUCTION
 
     async def _conversation(self, key: Key, attempt: int) -> dict:
         q = next(x for x in self.ds.questions if x.id == key.question)
         client = self.models[key.model]
         arm = base_arm(key.arm)
         division = identity_division(key.identity, self.accounts)
-        system = [SHARED_INSTRUCTION]
+        system = [self.instruction]
         tools: Tools | None = None
         a1_record = None
         final_mode = str(self.cfg.get("retrieval_final_answer", "tool"))
@@ -209,7 +212,7 @@ class Runner:
                     int(self.cfg.get("a1_reserve_tokens", 16000)),
                     include_packs=self.pack_state != "none",
                 )
-                system = [SHARED_INSTRUCTION, ctx.text]
+                system = [self.instruction, ctx.text]
                 a1_record = ctx.record()
                 body = await converse()
             elif arm in ("A2", "A2b"):

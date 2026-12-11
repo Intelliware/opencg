@@ -19,11 +19,11 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 3. Harness hooks (Juniper Bay unchanged)
 
-- [ ] 3.1 `Runner.instruction`, defaulting to `SHARED_INSTRUCTION`; a test that a Juniper Bay conversation's first system block is unchanged (D4, D10)
-- [ ] 3.2 `Question.a1_divisions` and `question_divisions` honouring it; tests (D4)
-- [ ] 3.3 The dataset prefix as a parameter of `fragment_doc`, `unique_docs` and `recall`, defaulting to the corpus's; tests (D5)
-- [ ] 3.4 `check_oidc` and `probe_oidc` split out of the access-control check and probe; existing tests still pass (D9)
-- [ ] 3.5 `LiveStack.dirty` takes an optional path list (default the harness's `CLEAN_PATHS`), so public runs add `demo/public-sets.json` and `demo/scripts/public_sets.py` and Juniper Bay's check is unchanged (D9)
+- [x] 3.1 `Runner.instruction`, defaulting to `SHARED_INSTRUCTION`; a test that a Juniper Bay conversation's first system block is unchanged (D4, D10)
+- [x] 3.2 `Question.a1_divisions` and `question_divisions` honouring it; tests (D4)
+- [x] 3.3 The dataset prefix as a parameter of `fragment_doc`, `unique_docs` and `recall`, defaulting to the corpus's; tests (D5)
+- [x] 3.4 `check_oidc` and `probe_oidc` split out of the access-control check and probe; existing tests still pass (D9)
+- [x] 3.5 `LiveStack.dirty` takes an optional path list (default the harness's `CLEAN_PATHS`), so public runs add `demo/public-sets.json` and `demo/scripts/public_sets.py` and Juniper Bay's check is unchanged (D9)
 
 ## 4. Public runs
 
