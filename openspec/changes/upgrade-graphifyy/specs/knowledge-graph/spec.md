@@ -2,22 +2,28 @@
 
 ### Requirement: Code extraction cannot read host files
 
-The ingestion service SHALL depend on graphifyy `>=0.9.70,<0.10`, the releases that strip C-preprocessor `#include` directives from capital-F Fortran sources before running `cpp` (GHSA-pcc4-rvhr-2pr8).
+Code extraction SHALL NOT follow a source file's C-preprocessor `#include` directive to read another file, by absolute path or by `../` traversal, whether or not `cpp` is installed (GHSA-pcc4-rvhr-2pr8). Content of a file outside the repository MUST NOT reach any stored row or chunk through such a directive. The ingestion service MUST depend on graphifyy `>=0.9.70,<0.10`.
 
-Ingesting a repository MUST NOT read any file outside the file being extracted, whether the source names it by absolute path or by `../` traversal. Content of such a file MUST NOT reach any concept, edge, evidence row, chunk text or chunk metadata. This MUST hold whether or not `cpp` is installed.
+#### Scenario: The fixed graphifyy is installed
+
+- **WHEN** the ingestion service's dependencies are resolved from `uv.lock`
+- **THEN** the installed graphifyy version is at least 0.9.70 and below 0.10
 
 #### Scenario: Absolute include of a host file is not read
 
-- **WHEN** a repository contains `src/leak_abs.F90` whose free-form `use` statement continues onto `#include "<absolute path of a file outside the repository>"`
+- **WHEN** a repository contains `src/leak_abs.F90`, defining subroutine `s`, whose free-form `use` statement continues onto `#include "<absolute path of a file outside the repository>"`
 - **AND** `cpp` that resolves includes is on the ingestion service's `PATH`
-- **THEN** ingesting the repository stores the file's symbols
+- **THEN** ingesting the repository stores subroutine `s`
+- **AND** the outside file is never opened
 - **AND** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
 
 #### Scenario: Traversal include of a host file is not read
 
-- **WHEN** a repository contains `src/leak_rel.F90` with `#include "../../<…>/<path of a file outside the repository>"`, deep enough to reach the filesystem root from any directory
+- **WHEN** a repository contains `src/leak_rel.F90`, defining subroutine `t`, with `#include "../../<…>/<path of a file outside the repository>"`, deep enough to reach the filesystem root from any directory
 - **AND** `cpp` that resolves includes is on the ingestion service's `PATH`
-- **THEN** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
+- **THEN** ingesting the repository stores subroutine `t`
+- **AND** the outside file is never opened
+- **AND** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
 
 ## MODIFIED Requirements
 
@@ -93,9 +99,9 @@ Every persisted row MUST record `extractor_version` as `graphifyy/{version}` so 
 
 ### Requirement: External target concept creation
 
-When graphifyy emits an edge whose target isn't a stored node of the same extraction, the `graph_writer` SHALL create a concept row for that target on the fly so the edge has a valid `to_concept_id`. That includes an external module (`imports os`) and a stub node. A stub node is one that graphifyy emits without a `source_location`, for a name the file references but doesn't define. The on-the-fly concept MUST land at `state = "confirmed"`, `confidence = 1.0`, and dedupe on the normalised target name. Its `name` MUST be the stub node's `label` when the target is a stub node, and the target string otherwise.
+When graphifyy emits an edge with a mapped relation whose source is a stored node and whose target isn't, the `graph_writer` SHALL create a concept row for that target on the fly so the edge has a valid `to_concept_id`. That includes an external module (`imports os`) and a stub node. A stub node is one that graphifyy emits with neither a `source_file` nor a `source_location`, for a name the file references but doesn't define. The on-the-fly concept MUST land at `state = "confirmed"`, `confidence = 1.0`, and dedupe on the normalised target name. Its `name` MUST be the stub node's `label` when the target is a stub node, and the target string otherwise.
 
-The writer MUST NOT store a stub node as a concept unless an edge with a mapped relation points at it.
+The writer MUST NOT store a stub node as a concept unless such an edge points at it. It MUST store every other node, including a file node that has a `source_file` but no `source_location`. It MUST NOT create a concept for the target of an edge whose source isn't stored, or whose target normalises to an empty name.
 
 #### Scenario: imports os creates the os concept
 
@@ -105,14 +111,25 @@ The writer MUST NOT store a stub node as a concept unless an edge with a mapped 
 
 #### Scenario: Unreferenced stub node is not stored
 
-- **WHEN** the extraction contains a stub node `{"id": "parametrize", "label": "parametrize", "source_location": ""}` whose only inbound edge has relation `references`
+- **WHEN** the extraction contains a stub node `{"id": "parametrize", "label": "parametrize", "source_file": "", "source_location": ""}` whose only inbound edge has relation `references`
 - **THEN** no `opencg.concept` row is written for `parametrize`
 
 #### Scenario: Stub node behind a mapped edge keeps its label
 
-- **WHEN** the extraction contains a stub node `{"id": "path", "label": "Path", "source_location": ""}` and an edge `(module, "imports_from", "path")`
+- **WHEN** the extraction contains a stub node `{"id": "path", "label": "Path", "source_file": "", "source_location": ""}` and an edge `(module, "imports_from", "path")`
 - **THEN** a concept is created with `name = "Path"`
 - **AND** an `imports` edge links the module's concept to it
+
+#### Scenario: File node without a line is stored
+
+- **WHEN** the extraction contains a file node `{"id": "schema", "label": "schema.sql", "source_file": "schema.sql", "source_location": null}` and an edge `("schema", "contains", "schema_users")` to a stored node
+- **THEN** a concept is written for `schema.sql`
+- **AND** a `defined_in` edge links it to the `schema_users` concept
+
+#### Scenario: Edge from a node that isn't stored creates nothing
+
+- **WHEN** the extraction contains an edge `("missing", "imports", "os")` and no stored node has id `missing`
+- **THEN** no concept is created for `os` and no edge row is written
 
 ### Requirement: Symbol identity flows through the catalog
 
@@ -147,8 +164,9 @@ The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_i
 
 #### Scenario: Symbol IDs are the established ones
 
-- **WHEN** ingestion extracts `evals/checks.py` containing class `Greeter` with methods `__init__` and `greet`, and functions `parse_registry` and `title_of`
-- **THEN** the node ids are `checks`, `checks_greeter`, `checks_greeter_init`, `checks_greeter_greet`, `checks_parse_registry` and `checks_title_of`
+- **WHEN** ingestion extracts a file at `evals/checks.py` whose body defines class `Greeter` with methods `__init__` and `greet`, and functions `parse_registry` and `title_of`
+- **THEN** the ids of the nodes that have a `source_location` are exactly `checks`, `checks_greeter`, `checks_greeter_init`, `checks_greeter_greet`, `checks_parse_registry` and `checks_title_of`, the ids graphifyy 0.8.38 produced for the same file
+- **AND** any stub nodes are additional and are not stored as concepts
 
 ### Requirement: Code-graph names derive from the real source path
 
@@ -156,7 +174,7 @@ graphifyy derives node labels and per-symbol ids from the file path it is given.
 
 Module/file node labels MUST be the file's real basename. Per-symbol ids MUST follow the "Symbol identity flows through the catalog" requirement. The service MUST NOT feed graphifyy a randomly-named or otherwise transient filename whose stem would leak into node labels or symbol identifiers.
 
-When graphifyy builds a node id or an edge endpoint from the absolute path of the materialised copy, the service MUST strip the copy's root from it before anything is chunked or stored, leaving the repository-relative part. An example is an import of a sibling file that wasn't copied. Any temporary on-disk materialisation MUST be removed after extraction completes, including on the error/fallback path.
+When graphifyy builds a node id or an edge endpoint from the absolute path of the materialised copy, the service MUST strip the copy's root from it before anything is chunked or stored, leaving the repository-relative part. An example is an import of a sibling file that wasn't copied. A node id or endpoint equal to the copy's root names nothing inside the repository, so the service MUST drop that node and every edge touching it. Any temporary on-disk materialisation MUST be removed after extraction completes, including on the error/fallback path.
 
 #### Scenario: Code-file node reflects its real basename
 
@@ -174,3 +192,8 @@ When graphifyy builds a node id or an edge endpoint from the absolute path of th
 - **WHEN** ingestion extracts `services/mcp-server/src/server.test.ts`, which imports `./server.js`, and only that one file is materialised
 - **THEN** the import edge's target is `services_mcp_server_src_server_js`
 - **AND** no node id or edge endpoint in the extraction contains the materialisation directory's name
+
+#### Scenario: Endpoint naming the copy's root is dropped
+
+- **WHEN** graphifyy returns an edge whose target is exactly the copy's root slug
+- **THEN** the returned extraction contains no such edge, and no node with that id

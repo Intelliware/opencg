@@ -1,5 +1,24 @@
 ## MODIFIED Requirements
 
+### Requirement: Connector framework
+
+The ingestion service SHALL continue to expose connectors through both a CLI binary AND an HTTP surface as established by prior changes. This change MODIFIES the file-discovery and chunking layer used by every connector: discovery delegates to `graphify.collect_files(target_path)`, and chunking is **type-aware** — code files (where `is_code_path(path)` is true) use symbol-level chunking over the file's single extraction from `graphifyy_adapter.extract_code_graph`, non-code files use the existing paragraph chunker.
+
+The connector framework MUST NOT bypass either path. Every newly-ingested file MUST be dispatched by extension (or by an explicit `force_text` override on the connector configuration) to exactly one of the two chunkers.
+
+#### Scenario: Code file is dispatched to symbol chunker
+
+- **WHEN** the git connector processes a file for which `is_code_path` is true (Python, TypeScript, Go, Rust, Java, etc.)
+- **THEN** the file is extracted once with `graphifyy_adapter.extract_code_graph`
+- **AND** chunking calls `chunk_code_by_symbols(path, body, graph=<that extraction>)`
+- **AND** one chunk is produced per symbol (class, function, method)
+
+#### Scenario: Markdown file is dispatched to paragraph chunker
+
+- **WHEN** the git connector processes a `.md` file
+- **THEN** chunking calls the existing `chunk_text(body)` paragraph chunker
+- **AND** graphifyy's extractor is not invoked
+
 ### Requirement: Symbol-level code chunking
 
 The ingestion service SHALL provide `chunk_code_by_symbols(path, source_text, *, graph=None) -> list[Chunk]`. The function MUST:
@@ -13,7 +32,7 @@ Edge handling:
 - Symbols larger than the configured `max_symbol_chars` (default 8000) MUST be split by the paragraph chunker, with each sub-chunk carrying the parent symbol's id.
 - Files that produce zero symbols (e.g., a config-heavy YAML script that ended up in the code path by extension) MUST fall back to the paragraph chunker for the whole file.
 
-`is_code_path` MUST return false for every extension the git connector ingests as text: Markdown, reStructuredText, plain text, YAML, TOML, JSON, INI, HTML and stylesheets (`.css`, `.scss`, `.sass`). This holds even when graphifyy's extractor table lists the extension.
+`is_code_path` MUST return false for every extension the git connector ingests as text: Markdown, reStructuredText, plain text, YAML, TOML, JSON, INI, HTML and stylesheets (`.css`, `.scss`, `.sass`). It MUST compare these case-insensitively, as the git connector does. This holds even when graphifyy's extractor table lists the extension.
 
 #### Scenario: One chunk per Python function
 
@@ -46,5 +65,5 @@ Edge handling:
 
 #### Scenario: Stylesheet stays on the paragraph chunker
 
-- **WHEN** the git connector processes `src/app/globals.css`
+- **WHEN** the git connector processes `src/app/globals.css` or `docs/Site.CSS`
 - **THEN** `is_code_path` returns false and the paragraph chunker handles it
