@@ -84,6 +84,11 @@ GENERIC_KIND_NAMES = frozenset(
         "unknown",
     }
 )
+# The built-in Ossie kinds' names (add-ossie-import, D7): never induced or
+# extracted, and kept out of the induction prompt's ban list.
+RESERVED_KIND_NAMES = frozenset(
+    {"semantic model", "semantic dataset", "semantic field", "semantic metric"}
+)
 
 CODE_KIND_NAMES = ("Module", "Class", "Function", "Method")
 _CODE_NS = uuid.UUID("6e3a4d1e-0000-0000-0000-0000000000cf")
@@ -192,7 +197,8 @@ class KindCatalogue:
         self._entries[entry.kind_id] = entry
 
     def _domain(self) -> list[KindEntry]:
-        return [e for e in self._entries.values() if e.origin != "code"]
+        # Code and Ossie kinds are assigned only by their own writers.
+        return [e for e in self._entries.values() if e.origin not in ("code", "ossie")]
 
     def match(self, name: str) -> KindEntry | None:
         """The domain kind whose name or confirmed alias has `name`'s dedupe key."""
@@ -252,7 +258,8 @@ WHERE k.tenant = $1 AND k.state <> 'tombstoned'
 ORDER BY k.created_at, l.created_at
 """
 
-# Current text contributions of non-code concepts, with their chunk's parent.
+# Current text contributions of non-code concepts, with their chunk's parent;
+# code files and imported Ossie models are not text for a chat model.
 _CONTRIBUTIONS_SQL = """
 SELECT cs.concept_id::text, cs.entity_id::text, cs.name, cs.description, cs.aliases,
        e.classification, e.parent_entity_id::text, e.title,
@@ -266,7 +273,7 @@ WHERE cs.tenant = $1
   AND cs.symbol_id IS NULL AND c.symbol_id IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM opencg.entity_graph_state g
-    WHERE g.entity_id = cs.entity_id AND g.writer = 'code'
+    WHERE g.entity_id = cs.entity_id AND g.writer IN ('code', 'ossie')
   )
   AND c.state <> 'tombstoned'
   AND ($2::text IS NULL OR e.source_uri LIKE $2 || '%')
@@ -512,7 +519,7 @@ class Consolidated:
 
 def is_generic(name: str) -> bool:
     key = normalise_name(name)
-    return not key or key in GENERIC_KIND_NAMES or len(key) < 3
+    return not key or key in GENERIC_KIND_NAMES or key in RESERVED_KIND_NAMES or len(key) < 3
 
 
 def kind_text(name: str, definition: str | None) -> str:

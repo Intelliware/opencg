@@ -521,3 +521,53 @@ def test_text_matching_never_resolves_to_a_code_kind():
     )
     assert KindCatalogue([code]).match("Function") is None
     assert kinds_mod.is_generic("Function")
+
+
+# --- Ossie kinds (add-ossie-import, D7) ------------------------------------------
+
+
+def _ossie_kind() -> KindEntry:
+    return KindEntry(
+        kind_id="ossie-metric",
+        state="confirmed",
+        origin="ossie",
+        name="Semantic metric",
+        name_key="semantic metric",
+    )
+
+
+def test_ossie_kinds_stay_out_of_prompts_and_matching():
+    catalogue = KindCatalogue([_ossie_kind()])
+    extraction = ExtractionKinds(catalogue=catalogue, cfg=_cfg(), embedder=None)
+    assert extraction.subset(None, "public") == []
+    assert catalogue.match("Semantic metric") is None
+    assert catalogue.nearest([1.0, 0.0]) == (None, 0.0)
+
+
+def test_ossie_kind_names_are_reserved_but_not_listed_in_the_induction_prompt():
+    for name in ("Semantic model", "Semantic dataset", "Semantic field", "Semantic metric"):
+        assert kinds_mod.is_generic(name)
+    system, _ = build_induction_prompt([("Doc", [("Interac", None)])], [], 15)
+    assert "semantic" not in system.lower()
+
+
+@pytest.mark.asyncio
+async def test_annotate_extraction_rejects_an_ossie_kind_name():
+    extraction = ExtractionKinds(
+        catalogue=KindCatalogue([_ossie_kind()]), cfg=_cfg(), embedder=None
+    )
+    conn = _AssignConn()
+    assert not await extraction.assign(
+        conn,
+        tenant="t",
+        concept_id="c",
+        kind_name="Semantic metric",
+        chunk_id="ch",
+        agent="a",
+        activity_id="x",
+    )
+    assert conn.calls == []
+
+
+def test_induction_and_classification_skip_the_ossie_writers_entities():
+    assert "g.writer IN ('code', 'ossie')" in kinds_mod._CONTRIBUTIONS_SQL

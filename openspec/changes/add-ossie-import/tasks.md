@@ -37,8 +37,8 @@
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
-- [ ] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names go in a `RESERVED_KIND_NAMES` set that `is_generic` checks, leaving the induction prompt unchanged; the contribution query skips entities last written by the Ossie importer (D7).
-- [ ] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
+- [x] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names go in a `RESERVED_KIND_NAMES` set that `is_generic` checks, leaving the induction prompt unchanged; the contribution query skips entities last written by the Ossie importer (D7).
+- [x] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
 
 ## 7. The route (`graph/ossie_routes.py`)
 
