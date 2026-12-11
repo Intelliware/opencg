@@ -144,24 +144,25 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, knowledge-graph
-- **Depends on:** add-graph-entitlement, add-document-links
+- **Depends on:** add-graph-entitlement, add-document-links, add-answerability-check
 - **Source:** add-foundation 5.5
 
 **Problem:** retrieval does not use the knowledge graph, so related concepts never reach the agent unless their text matches.
 
-**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions.
+**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions. It also adds confirmed graph matches (concept names and aliases, subject to entitlement) to the answerability coverage signal, so a question that uses a codename or synonym isn't reported as unsupported.
 
 ### add-answerability-check
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, mcp-server
 - **Depends on:** add-benchmark-harness
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
 
-**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and graph matches, with no extra model call by default. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
+**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and the question's terms in the returned fragments, with no extra model call by default. Graph matches join it in `add-graph-enriched-retrieval`: concept aliases merge across documents of every classification, so they wait for `add-graph-entitlement`. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
 
 ### add-supersession-aware-retrieval
 
