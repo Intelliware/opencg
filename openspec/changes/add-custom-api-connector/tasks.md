@@ -12,11 +12,11 @@
 
 ## 3. Connector
 
-- [ ] 3.1 Add `python-jsonpath>=2.3,<2.4` and `httpcore>=1.0,<2` to `services/ingestion/pyproject.toml` and bound `httpx>=0.28,<0.29`; `uv lock`
-- [ ] 3.2 `connectors/custom_api.py`: the options model (D2) with compiled JSONPath in an environment without `match` and `search`, header, URL (`options.url`), `allow_private_hosts`, `ca_file` and auth-over-`http` checks; `validate_source` (auth secret); `uri_prefix_for`; `sensitive_strings` (host and allow-listed hosts)
-- [ ] 3.3 Listing (D4, D6, D7): one `safe_get`, JSON parse refusing `NaN` and `Infinity`, lazy `records` with the `max_records` check first, field mapping with per-field caps, storable-value and echoed-secret checks, invalid records counted only on a changed listing, duplicate IDs, content hashes for every listed record, the digest cursor; `discover`, `fetch` (body rules), `chunk` (always text), `metadata` (classification key); the `ingestion.custom_api.fetch` span without exception capture
-- [ ] 3.4 Register `custom-api` in `registry.CONNECTORS` after `git` (server tests read `git` first), remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
-- [ ] 3.5 `test_custom_api_connector.py`: the contract check and every `Custom API ...` and `Unchanged custom API responses are not re-ingested` scenario in the ingestion delta, with full runs through `sync.run_source` on the framework's fakes, and the CLI's `unchanged` line
+- [x] 3.1 Add `python-jsonpath>=2.3,<2.4` and `httpcore>=1.0,<2` to `services/ingestion/pyproject.toml` and bound `httpx>=0.28,<0.29`; `uv lock`
+- [x] 3.2 `connectors/custom_api.py`: the options model (D2) with compiled JSONPath in an environment without `match` and `search`, header, URL (`options.url`), `allow_private_hosts`, `ca_file` and auth-over-`http` checks; `validate_source` (auth secret); `uri_prefix_for`; `sensitive_strings` (host and allow-listed hosts)
+- [x] 3.3 Listing (D4, D6, D7): one `safe_get`, JSON parse refusing `NaN` and `Infinity`, lazy `records` with the `max_records` check first, field mapping with per-field caps, storable-value and echoed-secret checks, invalid records counted only on a changed listing, duplicate IDs, content hashes for every listed record, the digest cursor; `discover`, `fetch` (body rules), `chunk` (always text), `metadata` (classification key); the `ingestion.custom_api.fetch` span without exception capture
+- [x] 3.4 Register `custom-api` in `registry.CONNECTORS` after `git` (server tests read `git` first), remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
+- [x] 3.5 `test_custom_api_connector.py`: the contract check and every `Custom API ...` and `Unchanged custom API responses are not re-ingested` scenario in the ingestion delta, with full runs through `sync.run_source` on the framework's fakes, and the CLI's `unchanged` line
 
 ## 4. Documentation
 

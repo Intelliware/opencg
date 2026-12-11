@@ -66,7 +66,9 @@ def test_connectors_lists_git_supported_others_deferred(make_client):
     assert resp.status_code == 200
     by_name = {c["name"]: c for c in resp.json()}
     assert by_name["git"]["supported"] is True
-    for n in ("confluence", "custom-api", "web"):
+    assert by_name["custom-api"]["supported"] is True
+    assert by_name["custom-api"]["sources"] == []
+    for n in ("confluence", "web"):
         assert by_name[n]["supported"] is False
         assert by_name[n]["reason"].startswith("deferred:")
 
@@ -281,8 +283,9 @@ def test_connectors_list_configured_sources_with_status(make_client):
     assert source["embed_errors"] == 2
     next_run = datetime.fromisoformat(source["next_run_at"])
     assert abs((next_run - (finished + timedelta(minutes=60))).total_seconds()) < 1
-    for name in ("confluence", "custom-api", "web"):
+    for name in ("custom-api", "confluence", "web"):
         assert by_name[name]["sources"] == []
+    assert by_name["custom-api"]["supported"] is True
     assert "git.internal.example" not in client.get("/connectors").text
 
 
