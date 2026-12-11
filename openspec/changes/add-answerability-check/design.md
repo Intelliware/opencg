@@ -51,7 +51,7 @@ GROUP BY p.token, p.ord
 ORDER BY p.ord
 ```
 
-- `$1` is the query, `$2` each kept fragment's title and text joined by a newline (whitespace, so no token spans the two, as the keyword leg joins `title` and `body` with a space), `$3` `retrieval.coverage.max_terms` (default 32).
+- `$1` is the query, `$2` each kept fragment's title and text joined by a newline (whitespace, so no token spans the two, as the keyword leg joins `title` and `body` with a space; a missing title is left out, never written as "None"), `$3` `retrieval.coverage.max_terms` (default 32).
 - Coverage always uses `english`, the keyword configuration `improve-retrieval-basics` ships. With `retrieval.basics.english_fts` off, the keyword leg uses `simple` and coverage still uses `english`; that switch is an ablation, not a supported setting.
 - Stop words have no lexemes and drop out. A hyphenated word is judged by its parts ("risk-weighted" gives "risk" and "weighted"), so "risk weighted" in a document supports it. Words with the same stem count once, under the first spelling in the query.
 - `token` is the word as the caller typed it, so `terms` reads as their question, not as stems.
@@ -74,11 +74,11 @@ The thresholds assume the default `qdrant.distance: cosine`, where scores lie in
 | Level | When |
 |---|---|
 | `none` | No fragments returned |
-| `weak` | `term_coverage < min_term_coverage` (default 0.5), or `top_dense_score < min_dense_score` (default 0.5), or both values `null` |
+| `weak` | `term_coverage < min_term_coverage` (default 0.5), or `top_dense_score < min_dense_score` (default 0.5), or neither test applies |
 | `partial` | Not weak, and at least one term is in no fragment |
 | `strong` | Every term is in at least one fragment, and not weak |
 
-A `null` value skips its own test. When neither test applies (a stop-word-only query answered only by keyword search, through the trigram fallback, or with the dense test turned off), there is no evidence either way, so the level is `weak` rather than `strong`. Both thresholds are configuration (`retrieval.coverage.*`, `OPENCG__RETRIEVAL__COVERAGE__*`), and `min_dense_score: null` turns the dense test off. The defaults are set before calibration. The development-slice run calibrates them, and the values chosen are committed before the evaluation-set run (tasks 6.2, 6.3).
+A `null` value skips its own test. When neither test applies (a stop-word-only query answered only by keyword search, through the trigram fallback, or with the dense test turned off), there is no evidence either way, so the level is `weak` rather than `strong`. Both thresholds are configuration (`retrieval.coverage.*`, `OPENCG__RETRIEVAL__COVERAGE__*`), and `min_dense_score: null` turns the dense test off; from the environment, which only carries strings, an empty value, `null` or `none` means the same. The defaults are set before calibration. The development-slice run calibrates them, and the values chosen are committed before the evaluation-set run (tasks 6.2, 6.3).
 
 `note` is `null` for `strong`. Otherwise it is one or two short sentences:
 
@@ -114,7 +114,7 @@ Graph matches add something over the text match only through aliases: a question
 
 The switch changes what agents read, and the programme keeps a change only when its benchmark row beats run-to-run noise. Off by default means merging this changes nothing for any deployment. If the row is kept, the archive pull request flips `retrieval.coverage.enabled` to `true` in `opencg.yaml` and the code default, and updates the requirement and its "Off by default" scenario before archiving (task 7.2). If not kept, the switch stays off, and the scorecard goes to the owner (task 6.5).
 
-**How the benchmark row names its stack.** The harness's configuration hash covers the git trees of `services/`, `packages/`, `infra/` and `opencg.yaml`, plus the rendered compose configuration (`bench/src/opencg_bench/manifest.py`), and a publishable run needs those paths clean. The `A4-coverage` row therefore runs from a measurement commit that sets `retrieval.coverage.enabled: true` and the calibrated thresholds in `opencg.yaml`, with the pipeline image rebuilt from it, since the image bakes `opencg.yaml` in (`services/pipeline/Dockerfile`). It doesn't rely on a `.env` toggle. Its hash then differs from the reference row's through the `opencg.yaml` tree alone. Compose files are left alone: an `environment:` passthrough would be interpolated without `.env` when the harness renders the configuration, so the hash would read the default.
+**How the benchmark row names its stack.** The harness's configuration hash covers the git trees of `services/`, `packages/`, `infra/` and `opencg.yaml`, plus the rendered compose configuration (`bench/src/opencg_bench/manifest.py`), and a publishable run needs those paths clean. The `A4-coverage` row therefore runs from a measurement commit that sets `retrieval.coverage.enabled: true` and the calibrated thresholds in `opencg.yaml`, with the pipeline image rebuilt from it, since the image bakes `opencg.yaml` in (`services/pipeline/Dockerfile`). It doesn't rely on a `.env` toggle. The measurement commit differs from merged `main` only in `opencg.yaml`, and from the ledger's reference row by this change's code plus that file, so the hash names the stack through committed trees alone. Compose files are left alone: a compose `environment:` passthrough would put an operator's `.env` value into the hash, depending on how `docker compose config` resolves `.env` where the harness runs it, whereas a committed `opencg.yaml` is the same everywhere.
 
 ### D9. Best effort
 

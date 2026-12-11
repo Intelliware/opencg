@@ -12,8 +12,8 @@ When `retrieval.coverage.enabled` is true, `/retrieve` SHALL return a `coverage`
 
 #### Scenario: Denied and trimmed candidates don't count
 
-- **WHEN** coverage is on and the only candidates containing "Kestrel" were denied by policy or dropped by the token budget
-- **THEN** `Kestrel` has `fragments: 0`
+- **WHEN** coverage is on, other fragments are returned, and the only candidates containing "Kestrel" were denied by policy or dropped by the token budget
+- **THEN** `terms` lists `Kestrel` with `fragments: 0`
 
 #### Scenario: No model call
 
