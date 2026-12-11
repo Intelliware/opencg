@@ -295,6 +295,33 @@ make smoke
 SMOKE_TIMEOUT_SECONDS=180 make smoke
 ```
 
+Each fixture copy carries a one-word run token in every chunk, and the smoke's queries include it, so a run finds its own copy among the identical copies earlier runs left. Before it builds its fixture, the smoke also prunes those earlier copies: it tombstones their entities, their two chat-stub concepts and those concepts' edges through the pipeline API (so each tombstone is audited), and deletes their points from Qdrant. A copy whose directory is still in the ingestion container is left alone for two hours, in case its run is still going. Pruning never touches anything outside `git://opencg-smoke-` sources.
+
+The prune stage has its own deadline, `SMOKE_PRUNE_TIMEOUT_SECONDS` (120 by default). On a stack that has run the smoke many times, clear the backlog once without a deadline, then run the smoke:
+
+```bash
+tests/smoke/fixture.sh prune
+make smoke
+```
+
+The prune is safe to rerun: each run picks up where the last stopped. Don't run `make smoke` and `make e2e` at the same time, because each recreates the ingestion container the other is using.
+
+The prune removes only copies that a smoke or e2e run recorded as its own: each run notes its fixture commits in a small table in the stack's Postgres. Copies that older versions of openCG left on your stack, before that record existed, are never pruned. To clear them, do this once:
+
+1. List them and confirm. The command shows each copy whose files and text match the smoke fixture exactly, then asks `Register these <n> copies, so that the prune can remove them? [y/N]`. Answer `y` only if every listed ID is a smoke or e2e run; in a script, pass `--yes` instead of answering.
+
+   ```bash
+   tests/smoke/fixture.sh adopt
+   ```
+
+2. Prune them. Success looks like `pruned <n> earlier fixture copies`.
+
+   ```bash
+   tests/smoke/fixture.sh prune
+   ```
+
+If a repository is ingested while the prune runs and rewrites a row the prune was about to tombstone, the prune stops and names that row. Ingest that repository again to restore it.
+
 The real-provider canary is explicit and bounded to one document and two
 chunks:
 
@@ -629,6 +656,7 @@ Never detach or drop a partition where `has_legal_hold = true`, and never drop `
 
 - **`make up-d` hangs on `ollama` health** — first start has to download the embedding model. Tail `docker compose logs ollama` to watch the pull. If it hangs longer than ~5 minutes, check the host's network access to `registry.ollama.ai`.
 - **`pipeline /readyz` returns 503** — typically Postgres or Qdrant is still starting; `make ps` shows healthcheck state. If the detail names a missing table or column, the volume predates an init script: run the `make db-apply SQL=…` it prints.
+- **Graph extraction or document understandings are missing** — ingest succeeds but no graph edges or understandings appear. Two causes. (1) The chat model does not exist: ingestion's `/readyz` stays `200` but lists a `warnings` entry, the ingestion log has one `ERROR` naming the model, and `opencg_provider_errors_total{error_code="model_unavailable"}` counts each failed call. Set `OPENCG__PROVIDERS__CHAT__MODEL` to a model your provider serves (Ollama Cloud retires models), then restart ingestion and run the ingestion CLI's `re-extract` command. (2) No `providers.chat` block is configured: the service logs one start-up warning and skips extraction. Add the block (see `opencg.yaml`).
 - **Observability overlay problems** — see [Observability troubleshooting](#observability-troubleshooting).
 - **Embedding errors after a model swap** — Qdrant collections retain the old vector dimension. Run `make down-v` and re-ingest.
 - **`Authorization: Bearer …` showing up in local Ollama logs** — fine. Local Ollama ignores the header. If you don't want it, leave `OPENCG__OLLAMA__API_KEY` unset.
