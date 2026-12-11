@@ -300,7 +300,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### redact-trace-attributes
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** observability
 - **Depends on:** none
@@ -308,7 +308,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
 
-**Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
+**Scope:** strip query strings and raw paths from request-span URLs (paths hold entity IDs and concept names; `http.route` stays) and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
 
 ### upgrade-graphifyy
 
