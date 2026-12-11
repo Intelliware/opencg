@@ -198,12 +198,18 @@ Each entity list row SHALL show the entity's description as a second line clampe
 
 ### Requirement: Concepts in this document
 
-The entity page SHALL list, under "Concepts in this document", up to 50 graph concepts found in the entity or its chunks, each linked to the graph, read through `GET /graph/concepts?source_entity_id=`. With none it MUST say so, and a failed read MUST show the section's could-not-load state. A concept the viewer may not see MUST be absent, with nothing indicating that it was withheld.
+The entity page SHALL list, under "Concepts in this document", up to 50 graph concepts found in the entity or its chunks, read through `GET /graph/concepts?source_entity_id=`. Activating a concept MUST open the shared concept panel, with `?concept=<id>` in the URL and the page's scroll position kept. With none it MUST say so, and a failed read MUST show the section's could-not-load state. A concept the viewer may not see MUST be absent, with nothing indicating that it was withheld.
 
 #### Scenario: A document lists its concepts
 
 - **WHEN** a user opens the page of a document whose chunks yielded the concepts "Wire transfer" and "Cut-off time"
-- **THEN** "Concepts in this document" lists both, each linking to the graph
+- **THEN** "Concepts in this document" lists both
+
+#### Scenario: A concept opens in the side panel
+
+- **WHEN** a user scrolled down an entity page activates "Wire transfer" under "Concepts in this document"
+- **THEN** the concept panel opens on the right with that concept's details, the URL gains `?concept=<id>`, and the page doesn't navigate or scroll
+- **AND** `Esc` closes the panel, removes the parameter and returns focus to the "Wire transfer" button
 
 #### Scenario: No concepts yet
 

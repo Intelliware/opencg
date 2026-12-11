@@ -55,8 +55,9 @@ The three changes touch the same files, so the order is fixed:
 3. **`fix-entitled-list-paging` lands before this change's title-search phase.** It reshapes `catalog.list_entities` so pages fill and totals count only visible rows. Title search is one more `WHERE` clause on that query. Building it first would make that change rebase onto a moving query.
 
 4. **`add-entity-descriptions` lands before this change's entity phases.** It adds `description` to the catalogue and to `GET /entities` and `GET /entities/{id}`, and front matter to `metadata.front_matter`. This change's lookup selects the same column, so its catalogue query can't be written until the column exists.
-5. **`add-graph-entitlement` (PR #25) lands before "Concepts in this document".** The concepts-by-source read (D14) is a filter over its `concept_source` table and its entitled projection, and is meaningless without them.
-6. **`add-document-links` can land at any time.** "Related documents" stays hidden until it does (D13).
+5. **`ConceptPanel` comes from whichever of PR #35 and PR #36 lands first** (D15).
+6. **`add-graph-entitlement` (PR #25) lands before "Concepts in this document".** The concepts-by-source read (D14) is a filter over its `concept_source` table and its entitled projection, and is meaningless without them.
+7. **`add-document-links` can land at any time.** "Related documents" stays hidden until it does (D13).
 
 The tasks put the work in this order. The pipeline audit-log reads, the data table, the read results and the ingestion page come first, because they depend on no sibling. A phase that needs a sibling starts only after that sibling merges.
 
@@ -265,7 +266,8 @@ Field names stay available where an operator needs them for logs: the correlatio
   - `ErrorState`'s `section` variant;
   - `EntitySummary`: document, chunk with heading path, long description clamped, no description;
   - `DocumentDetails`: all fields, some fields, chunk with its parent's details;
-  - `EntityConcepts`: some concepts, more than 50, none, could not load.
+  - `EntityConcepts`: some concepts, more than 50, none, could not load, a concept's panel open;
+  - `ConceptPanel`, if this change lands first: the stories #35 specifies.
 
   Each renders in both themes and passes `make storybook-a11y`.
 - **vitest:**
@@ -321,8 +323,27 @@ The owner asked for descriptions "so it's easier to see how they relate to each 
   - The concepts then go through `entitle_graph`'s projection like any graph read, so a concept with no entitled current source is omitted. Names and descriptions come only from entitled sources.
   - A hidden concept looks exactly like an absent one.
 - **Authorization:** the route is already mapped (`("GET", "/graph/concepts"): "graph.read"`), so `ROUTE_ACTIONS` needs no new entry and the route-coverage test is unchanged.
-- **On the page:** up to 50 concepts, each a link to `/graph?tab=concepts&search=<name>` (the concept detail's existing entry point), with its state badge. When the entity has more, there's a "Show all in the graph" link. With none, the section shows "No concepts found in this document yet", because a missing graph is worth knowing about here. A failed read shows the section's could-not-load state (D3), not an empty list. A reader without `graph.read` sees no section, which is never the case under the default policy.
+- **On the page:** up to 50 concepts, each a button that opens the shared concept panel (D15), with its state badge. When the entity has more, there's a "Show all in the graph" link. With none, the section shows "No concepts found in this document yet", because a missing graph is worth knowing about here. A failed read shows the section's could-not-load state (D3), not an empty list. A reader without `graph.read` sees no section, which is never the case under the default policy.
 - *Alternative:* a new `GET /entities/{id}/concepts` mapped to `entity.read`. Rejected: graph data would then be authorized as an entity read, and the route would duplicate the projection that `GET /graph/concepts` already applies.
+
+### D15. Concepts open in the shared concept panel
+
+The owner asked (2026-12-10): "Clicking on any of the concepts should open a right panel (tailwind component) that shows a detailed view of the concept." `redesign-admin-graph-and-vectors` (PR #35) specifies `ConceptPanel`, a shared slide-over:
+
+- the Tailwind Plus Drawers "File details example" layout, on #19's Radix `ui/sheet.tsx`, opening from the right;
+- the open concept in a `concept=<id>` URL search parameter;
+- `Esc` closes it, and focus returns to the control that opened it;
+- a concept the viewer may not see shows "Concept not available";
+- its actions go through the shared write helper;
+- it keeps its own Back history when you move to a related concept.
+
+**On the data pages, every concept name opens that panel instead of navigating away.** Today that means the entity page's "Concepts in this document". The query detail page lists catalogue entities, not concepts, so it has no concept names. Any concept name added to these pages later opens the panel too.
+
+- **Each concept is a `<button>`, not a link to `/graph`.** Activating it replaces the URL with `?concept=<id>` (`router.replace` with `scroll: false`) and opens the panel. The entity page doesn't re-render its body or move its scroll position. The panel fetches the concept itself through the graph proxy.
+- **Closing it** removes the parameter with the same `replace`, so Back leaves the entity page as usual and doesn't step through panel states. The panel's own Back covers moving between related concepts. Opening `/entities/<id>?concept=<cid>` directly opens the panel over the page.
+- **One implementation.** Whichever of PR #35 and PR #36 lands first adds `src/components/ConceptPanel.tsx`, its stories and its unit tests to #35's specification. The other reuses it. If this change lands first, it builds the component to #35's spec, including the actions and the Back history this page doesn't strictly need, so #35 has nothing to change. Its requirement stays in #35's spec delta; this change's delta states only that the data pages open it.
+- **Accessibility:** the panel is a dialog, so axe checks it open over the entity page in both themes, with no exception (D11).
+- *Alternative:* link each concept to `/graph?tab=concepts&search=<name>`, as first proposed. Rejected by the owner's request: it leaves the document you were reading.
 
 ### How this change is measured
 

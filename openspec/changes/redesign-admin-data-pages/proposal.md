@@ -49,7 +49,7 @@ After reviewing screenshots of this proposal, the owner asked for one more (2026
   - **Entity page:**
     - the description sits under the title;
     - a "Document details" block lists the type, owner, version, effective date and review date from front matter, only those present;
-    - "Concepts in this document" lists the graph concepts found in the entity or its chunks, linked to the graph;
+    - "Concepts in this document" lists the graph concepts found in the entity or its chunks. Clicking one opens the shared `ConceptPanel` slide-over from PR [#35](https://github.com/Intelliware/opencg/pull/35) on the right (design D15). The URL gains `?concept=<id>` and the page keeps its scroll position;
     - a "Related documents" section stays hidden until `add-document-links` provides the links.
   - **Query detail:** each resolved context entity shows its description line.
 - **Plain-language labels:** "Tombstoned" instead of "RIP"; column headers in sentence case; outcome and status as words with an icon, not colour alone.
@@ -107,6 +107,7 @@ None.
   - `add-entity-descriptions` (branch `add-entity-descriptions`, off `main`) adds `description` and `metadata.front_matter` to `GET /entities` and `GET /entities/{id}`. This change only displays them, and adds `description` to its own lookup;
   - `add-graph-entitlement` (PR [#25](https://github.com/Intelliware/opencg/pull/25)) adds `opencg.concept_source` and the entitled graph projection that "Concepts in this document" reads through;
   - `add-document-links` will fill "Related documents"; until then the section is hidden;
+  - `redesign-admin-graph-and-vectors` (PR [#35](https://github.com/Intelliware/opencg/pull/35)) specifies `ConceptPanel`. Whichever of #35 and this change lands first builds it to #35's spec, and the other reuses it;
   - `fix-entitled-list-paging`, `surface-admin-write-errors` and `add-entity-descriptions` are not on this branch's roadmap (the first two are added in PR [#30](https://github.com/Intelliware/opencg/pull/30)), so `make check-roadmap` won't accept them in `Depends on`. `add-graph-entitlement` and `add-document-links` are on it but stay out of `Depends on` too, because this change ships without them (D13 and D14 say what renders). Design D1 sets the order instead.
 - **Roadmap neighbours:**
   - `redesign-admin-overview` also needs reads that report failure. One read-result shape is shared, and whichever lands first adds it (D3);
