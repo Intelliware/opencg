@@ -1,0 +1,39 @@
+## 1. Roadmap and sequencing
+
+- [x] 1.1 Set `add-vector-projection` in `ROADMAP.md` to `proposed` with Owner `emphilip`. Verify with `make check-roadmap` and `openspec validate add-vector-projection --strict`
+- [ ] 1.2 On the owner's approval, set the item to `in-progress` and record the answers to the Open Questions in design.md. Verify with `make check-roadmap`
+- [ ] 1.3 Once `redesign-admin-graph-and-vectors` is on the roadmap in this branch's base, add it to the item's `Depends on` (for phase 5 only). Verify with `make check-roadmap`
+
+## 2. Projector sidecar (`services/projector/`)
+
+- [ ] 2.1 Scaffold the service: `pyproject.toml` (FastAPI, uvicorn, `umap-learn`, `scikit-learn`, `numpy`, all with upper bounds, plus `opencg-shared`), add it to the uv workspace, and a Dockerfile. Verify with `uv sync --all-packages` and `docker build -f services/projector/Dockerfile .`
+- [ ] 2.2 Add `POST /project` (design D4): validation (≤ 201 vectors, one dimension ≤ 4,096, finite), UMAP from 10 vectors with cosine metric and fixed seed, PCA below, fixed positions for 1–2, output scaled to [-1, 1], work in a one-worker thread pool, warm-up before `/healthz` passes. Verify with pytest for determinism, the PCA cut-over, each `422` case and scaling
+- [ ] 2.3 Add OTel, `/metrics` and `/healthz`; define `opencg_projection_requests_total` and `opencg_projection_seconds` in `packages/shared-py/src/opencg_shared/metrics.py`. Verify with a pytest that scrapes `/metrics` after one request, and `make check-dashboards`
+- [ ] 2.4 Add the `projector` service to `infra/compose/docker-compose.yml` (`dev` profile, no host port, healthcheck, OTel env) and make `pipeline` depend on it being started, not healthy. Verify with `docker compose config -q` on a scratch project name (never the shared `opencg` stack)
+
+## 3. Pipeline route (`services/pipeline/`, `packages/`)
+
+- [ ] 3.1 Extract `_entitled_vector_hits()` in `admin_routes.py` from `vector_search` (design D2) with no behaviour change. Verify with the existing `/search/vector` tests unchanged
+- [ ] 3.2 Add `VectorIndex.vectors_for(hits)` in `storage/vector.py`: one Qdrant `retrieve(with_vectors=True, with_payload=False)` per collection, for the given IDs only (design D3). Verify with a fake client test that records the IDs requested
+- [ ] 3.3 Add a projector client and `projector.url` / `projector.timeout_s` config (`OPENCG__PROJECTOR__URL`, default `http://projector:8000`, 10 s), sending only `vectors` and `seed`. Add to `.env.example` as a commented default. Verify with an httpx mock test of the request body
+- [ ] 3.4 Add `POST /search/vector/projection` (design D1, D5, D6) with its `ROUTE_ACTIONS` entry (`search.vector`), `vector_projection` token accounting and span attributes. Verify with tests for: same IDs and order as `/search/vector`; a `confidential:legal` fixture reader seeing no confidential ID or title; vectors fetched only for allowed IDs; empty result without a projector call; `503 projection_unavailable` on projector timeout and 5xx; `503 policy_unavailable` without a projector call; `401`. Run `uv run pytest services/pipeline -q`
+- [ ] 3.5 Add `VectorProjectionRequest`, `VectorProjectionPoint` and `VectorProjectionResponse` to `packages/shared` and `packages/shared-py`, and document the route in `docs/API.md`. Verify with `pnpm -r typecheck` and `make check-docs`
+
+## 4. Smoke and operations
+
+- [ ] 4.1 Add a smoke check in `tests/smoke/run.sh`: a projection of a known query returns points whose IDs equal `/search/vector`'s, with coordinates in range, and records the latency. Verify by reading the check; it runs in task 6.1
+- [ ] 4.2 Describe the sidecar in `docs/ARCHITECTURE.md` (what it receives and why it holds no data) and in `docs/OPERATIONS.md` (health, metrics, what fails when it's down). Verify with `make check-docs`
+
+## 5. Map view on `/vectors` (admin UI, stacked on #35)
+
+- [ ] 5.1 Confirm `redesign-admin-graph-and-vectors` (#35) is merged and rebase onto `main`; stop and ask the owner if it isn't (Open Question 3). Verify that `/vectors` reads `?q=` and `?k=` on the server and renders `VectorResultGroup`
+- [ ] 5.2 Add `src/app/api/proxy/search/vector/projection/route.ts` and `vectorProjection()` in `src/lib/api.ts`, handling auth errors as `/api/proxy/search/vector` does; add the route to the proxy list in `docs/API.md`. Verify with a vitest of the handler for 200, 401 and 503
+- [ ] 5.3 Add `VectorProjection` in `src/components/` (design D7): SVG, query ring, document colours from chart tokens, legend, tooltip, click to entity, `role="img"` label, approximation note, PCA note, skeleton, unavailable state with Retry. Add `VectorProjection.stories.tsx` (loading, full, PCA, empty, unavailable, phone; both themes). Verify with vitest and `make storybook-a11y`
+- [ ] 5.4 Add the List/Map switch (`view=map`) to the vectors page, the lazy load, row-to-dot highlighting with #35's groups, and the "Show 50 for a fuller map" hint (Open Question 4). Verify with vitest that the list view makes no projection request
+- [ ] 5.5 Add `view=map` to `e2e/vectors.spec.ts` (map renders, dot click opens the entity), to `e2e/routes.ts` and to the 360 px and axe gates. Update the admin UI guide (`docs/ADMIN_UI.md`). Verify with `make check-docs`; e2e runs in task 6.1
+
+## 6. Live-stack verification and archive
+
+- [ ] 6.1 Run `make up-d`, `make smoke` and `make e2e` against the live stack, and `make hydration-stress` for the new view. Record the projection latency for 10, 50 and 100 points in design.md
+- [ ] 6.2 Run `make ci-static` (agent guides, roadmap, docs, dashboards) and the secret grep from `AGENTS.md`. Verify all pass
+- [ ] 6.3 Run `openspec archive add-vector-projection` and delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap`

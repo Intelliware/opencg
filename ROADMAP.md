@@ -444,7 +444,8 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-vector-projection
 
-- **Status:** ready
+- **Status:** proposed
+- **Owner:** `emphilip`
 - **Size:** M
 - **Capabilities:** admin-ui, vector-index
 - **Depends on:** none
