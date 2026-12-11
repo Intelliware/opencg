@@ -1,6 +1,6 @@
 ## 1. Approval
 
-- [ ] 1.1 Proposal passes blind review; approval recorded (owner's instruction to execute the whole roadmap; the owner's final approval is the merge)
+- [x] 1.1 Proposal passes blind review; approval recorded (owner's instruction to execute the whole roadmap; the owner's final approval is the merge)
 
 ## 2. Safe HTTP
 

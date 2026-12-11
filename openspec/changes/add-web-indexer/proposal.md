@@ -1,5 +1,7 @@
 # Add a web indexer
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-web-indexer` (Next band; from `add-foundation` task 10.5; depends on `add-connector-framework`). Its Problem: public and intranet web pages can't be ingested. Its Scope: an allow-listed crawler that respects robots.txt and nofollow, resolves canonical URLs and skips binaries.
