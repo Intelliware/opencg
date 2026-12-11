@@ -324,6 +324,39 @@ class TraverseResponse(BaseModel):
     edges: list[RelationshipEdge] = Field(default_factory=list)
 
 
+class LookupDocumentRef(BaseModel):
+    """A document as a graph lookup shows it (add-document-links, design D7)."""
+
+    entity_id: str
+    source_uri: str
+    title: str | None = None
+    doc_id: str | None = None
+
+
+class LookupConceptRef(BaseModel):
+    concept_id: str
+    name: str
+
+
+class LookupLink(BaseModel):
+    direction: Literal["outgoing", "incoming"]
+    type: Literal["refers_to", "related_to", "links_to"]
+    declared_in: str
+    document: LookupDocumentRef
+
+
+class LookupDocument(LookupDocumentRef):
+    concepts: list[LookupConceptRef] = Field(default_factory=list)
+    links: list[LookupLink] = Field(default_factory=list)
+
+
+class LookupResponse(BaseModel):
+    """`GET /graph/lookup`: visible concepts and documents a query names."""
+
+    concepts: list[ConceptListItem] = Field(default_factory=list)
+    documents: list[LookupDocument] = Field(default_factory=list)
+
+
 class ExtractedConcept(BaseModel):
     name: str
     description: str | None = None
@@ -350,7 +383,7 @@ class GraphAuditRow(BaseModel):
     created_at: datetime
     actor: str
     tenant: str
-    target_kind: Literal["concept", "edge", "vocab"]
+    target_kind: Literal["concept", "edge", "vocab", "kind", "link", "document_link"]
     target_id: str
     from_state: str | None = None
     to_state: str | None = None

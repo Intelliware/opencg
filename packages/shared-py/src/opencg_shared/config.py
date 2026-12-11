@@ -206,10 +206,46 @@ class TelemetryCfg(BaseModel):
     service_namespace: str = "opencg"
 
 
+# Front-matter keys that can't be link keys: `id` and `title` are the document's
+# own, and supersession belongs to add-supersession-aware-retrieval (design D10).
+RESERVED_LINK_KEYS = frozenset({"id", "title", "supersedes", "superseded_by"})
+# Link types a front-matter key may map to; `links_to` is for Markdown links.
+FRONT_MATTER_LINK_TYPES = frozenset({"refers_to", "related_to"})
+
+
+class DocumentLinksCfg(BaseModel):
+    """Declared document links imported at ingest (add-document-links, design D11)."""
+
+    enabled: bool = True
+    markdown_links: bool = True
+    # Front-matter key -> link type. YAML only (no env override for the map).
+    front_matter_keys: dict[str, str] = Field(
+        default_factory=lambda: {"refers_to": "refers_to", "related": "related_to"}
+    )
+
+    @field_validator("front_matter_keys")
+    @classmethod
+    def _check_keys(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, link_type in value.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("graph.document_links.front_matter_keys: empty key")
+            if key in RESERVED_LINK_KEYS:
+                raise ValueError(
+                    f"graph.document_links.front_matter_keys: {key!r} can't be a link key"
+                )
+            if link_type not in FRONT_MATTER_LINK_TYPES:
+                raise ValueError(
+                    f"graph.document_links.front_matter_keys: {key!r} maps to "
+                    f"{link_type!r}; use one of {sorted(FRONT_MATTER_LINK_TYPES)}"
+                )
+        return value
+
+
 class GraphCfg(BaseModel):
     # Graph lists filter by entitlement in a bounded window of matching rows
     # (add-graph-entitlement, design D7); `total` counts visible rows in it.
     list_scan_limit: int = Field(default=1000, ge=1)
+    document_links: DocumentLinksCfg = Field(default_factory=DocumentLinksCfg)
 
 
 class IngestionGitCfg(BaseModel):

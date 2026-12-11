@@ -257,3 +257,15 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def test_document_link_counters():
+    """add-document-links D4: one import outcome, plus the links it added and removed."""
+    before_ok = _sample("opencg_document_link_writes_total", {"outcome": "ok"}) or 0
+    before_added = _sample("opencg_document_links_changed_total", {"change": "added"}) or 0
+    metrics.record_document_link_write("ok", added=3, removed=1)
+    metrics.record_document_link_write("stale")
+    assert _sample("opencg_document_link_writes_total", {"outcome": "ok"}) == before_ok + 1
+    assert _sample("opencg_document_link_writes_total", {"outcome": "stale"}) >= 1
+    assert _sample("opencg_document_links_changed_total", {"change": "added"}) == before_added + 3
+    assert _sample("opencg_document_links_changed_total", {"change": "removed"}) >= 1

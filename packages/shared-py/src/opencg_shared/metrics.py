@@ -135,6 +135,21 @@ EXTRACTOR_ERRORS = Counter(
     registry=REGISTRY,
 )
 
+# Declared document links (add-document-links, design D4). Counters only:
+# ingestion runs in Prometheus multiprocess mode.
+DOCUMENT_LINK_WRITES = Counter(
+    "opencg_document_link_writes_total",
+    "Document link imports by outcome (ok, stale, error).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+DOCUMENT_LINKS_CHANGED = Counter(
+    "opencg_document_links_changed_total",
+    "Declared document links added or removed at ingest.",
+    labelnames=("change",),
+    registry=REGISTRY,
+)
+
 
 PROFILE_MISMATCH = Counter(
     "opencg_retrieval_profile_mismatch_total",
@@ -173,6 +188,15 @@ def record_provider_error(provider: str | None, error_code: str | int) -> None:
 
 def record_auth_failure(service: str, reason: str) -> None:
     AUTH_FAILURES.labels(service=service, reason=reason).inc()
+
+
+def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0) -> None:
+    """One document's link import: its outcome and the links it added and removed."""
+    DOCUMENT_LINK_WRITES.labels(outcome=outcome).inc()
+    if added:
+        DOCUMENT_LINKS_CHANGED.labels(change="added").inc(added)
+    if removed:
+        DOCUMENT_LINKS_CHANGED.labels(change="removed").inc(removed)
 
 
 def record_audit_write(log: str, outcome: str) -> None:

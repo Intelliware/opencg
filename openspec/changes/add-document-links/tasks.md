@@ -4,12 +4,12 @@
 
 ## 1. Schema, config and shared pieces
 
-- [ ] 1.1 `infra/postgres/init/105_document_links.sql`: `opencg.document_link` (with `source_content_hash`), `document_link_target_ix`, `entity_doc_id_ix`, and the `graph_audit_log.target_kind` check widened to `concept, edge, vocab, kind, link, document_link` in one transaction; idempotent (D3)
+- [x] 1.1 `infra/postgres/init/105_document_links.sql`: `opencg.document_link` (with `source_content_hash`), `document_link_target_ix`, `entity_doc_id_ix`, and the `graph_audit_log.target_kind` check widened to `concept, edge, vocab, kind, link, document_link` in one transaction; idempotent (D3)
 - [ ] 1.2 Migration order with #27 (D3, Risks): note in the script and the PR that the change merging second must make its script keep the union; when this branch is rebased onto #27, fix whichever script lacks it and verify on a scratch database: `100_` then `105_`, re-applying each, with `document_link` audit rows present (owner or rebase step; not on the shared stack)
-- [ ] 1.3 `storage/schema.py REQUIRED` gains `document_link`; unit test that `/readyz` names `105_document_links.sql` (D3)
-- [ ] 1.4 Shared config: `graph.document_links` (`enabled`, `markdown_links`, `front_matter_keys`) with the loader's key and value checks, and the block in `opencg.yaml`; tests for the defaults, env overrides and each rejected key and value (D11)
-- [ ] 1.5 Shared metrics: `opencg_document_link_writes_total{outcome}` and `opencg_document_links_changed_total{change}` (counters); tests (D4)
-- [ ] 1.6 Wire types for the lookup response, and `GraphAuditRow.target_kind` widened, in `packages/shared-py` and `packages/shared` (D3, D7)
+- [x] 1.3 `storage/schema.py REQUIRED` gains `document_link`; unit test that `/readyz` names `105_document_links.sql` (D3)
+- [x] 1.4 Shared config: `graph.document_links` (`enabled`, `markdown_links`, `front_matter_keys`) with the loader's key and value checks, and the block in `opencg.yaml`; tests for the defaults, env overrides and each rejected key and value (D11)
+- [x] 1.5 Shared metrics: `opencg_document_link_writes_total{outcome}` and `opencg_document_links_changed_total{change}` (counters); tests (D4)
+- [x] 1.6 Wire types for the lookup response, and `GraphAuditRow.target_kind` widened, in `packages/shared-py` and `packages/shared` (D3, D7)
 
 ## 2. Ingestion: `doc_id` and link parsing
 
