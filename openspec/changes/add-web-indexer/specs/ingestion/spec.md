@@ -156,7 +156,7 @@ A `web` source's options SHALL be checked when the ingestion service, or the CLI
 
 ### Requirement: Web crawl stays inside its allow-list
 
-The web connector MUST request a URL only when its normalised form starts with one of the source's allowed prefixes. It MUST NOT follow a link, a redirect or a canonical URL outside them; such a URL MUST NOT be requested. The connector MUST follow redirects itself, one hop at a time, applying the allow-list and robots.txt to each hop.
+The web connector MUST request a URL only when its normalised form starts with one of the source's allowed prefixes. It MUST NOT follow a link, a redirect or a canonical URL outside them; such a URL MUST NOT be requested. The connector MUST follow redirects itself, one hop at a time, applying the allow-list and robots.txt to each hop, and MUST NOT follow a redirect from `https` to `http`.
 
 #### Scenario: A link outside the prefix is not requested
 
@@ -167,6 +167,11 @@ The web connector MUST request a URL only when its normalised form starts with o
 
 - **WHEN** an in-scope page answers `301` with `Location: https://other.example.com/`
 - **THEN** `https://other.example.com/` is not requested and the redirecting URL produces no document
+
+#### Scenario: A downgrade redirect is not followed
+
+- **WHEN** a source with `allow_http: true` and both `https` and `http` prefixes has an `https` page that answers `301` to its `http` twin
+- **THEN** the `http` URL is not requested
 
 #### Scenario: A redirect inside the scope is followed
 
@@ -196,11 +201,16 @@ Before requesting any page of an origin, the web connector SHALL read that origi
 
 A robots.txt `5xx` response, timeout or connection error, or a robots.txt larger than 512 KiB, MUST make the origin unavailable for the run: none of its pages is requested, and each of its queued pages is recorded as a failed item.
 
-#### Scenario: Unavailable robots.txt stops the site
+#### Scenario: Unavailable robots.txt stops one site
 
-- **WHEN** `/robots.txt` answers `503`
-- **THEN** no page of that origin is requested
-- **AND** the run's queued pages of that origin are counted as `skipped{reason="fetch_error"}` and the stored cursor is unchanged
+- **WHEN** a source has start URLs on two origins, the first origin's `/robots.txt` answers `503` and the second origin's pages are fetched
+- **THEN** no page of the first origin is requested
+- **AND** the first origin's queued pages are counted as `skipped{reason="fetch_error"}` and the stored cursor is unchanged
+
+#### Scenario: Unavailable robots.txt for every start URL fails the run
+
+- **WHEN** a source's only start URL is on an origin whose `/robots.txt` answers `503`
+- **THEN** the run fails, its status is `failed`, and the stored cursor is unchanged
 
 ### Requirement: Web crawler is polite
 
@@ -218,7 +228,7 @@ Every request the web connector makes SHALL carry the `User-Agent` `opencg-web-i
 
 ### Requirement: Web crawler obeys nofollow and noindex
 
-The web connector MUST read the `X-Robots-Tag` response header and every `<meta name="robots">` element. A page marked `nofollow` MUST NOT have any of its links followed. A page marked `noindex` (or `none`) MUST NOT be ingested; its links MAY be followed unless it is also `nofollow`. A link whose `rel` includes `nofollow` MUST NOT be followed.
+The web connector MUST read the `X-Robots-Tag` response header and every `<meta name="robots">` element. A page marked `nofollow` MUST NOT have any of its links followed. A page marked `noindex` MUST NOT be ingested; its links MAY be followed unless it is also `nofollow`. `none` MUST mean `noindex, nofollow`. Directives targeted at another crawler MUST be ignored; untargeted ones and those targeted at `opencg-web-indexer` apply. A link whose `rel` includes `nofollow` MUST NOT be followed.
 
 #### Scenario: Meta nofollow stops link-following
 
@@ -230,30 +240,50 @@ The web connector MUST read the `X-Robots-Tag` response header and every `<meta 
 - **WHEN** a page's only link to an in-scope URL has `rel="nofollow"`
 - **THEN** that URL is not requested
 
+#### Scenario: none means noindex and nofollow
+
+- **WHEN** a page has `<meta name="robots" content="none">` and links to an in-scope page linked from nowhere else
+- **THEN** no document is ingested for it and the linked page is not requested
+
+#### Scenario: A directive for another crawler is ignored
+
+- **WHEN** a page answers with `X-Robots-Tag: otherbot: noindex`
+- **THEN** the page is ingested
+
 #### Scenario: noindex keeps a page out
 
 - **WHEN** a page answers with `X-Robots-Tag: noindex`
 - **THEN** no document is ingested for it
 - **AND** its in-scope links are followed
 
+### Requirement: Web URLs are normalised
+
+The web connector SHALL normalise every URL before using it: lowercase scheme and host, no default port, no dot segments, `/` for an empty path, no fragment and no empty query.
+
+#### Scenario: Equivalent spellings normalise to one URL
+
+- **WHEN** links point to `HTTPS://Docs.Example.com:443/handbook/./a#top` and `https://docs.example.com/handbook/a`
+- **THEN** the page is requested once
+
 ### Requirement: Canonical URLs decide web page identity
 
-The web connector SHALL normalise every URL by lowercasing the scheme and host, dropping a default port, removing dot segments, turning an empty path into `/`, and dropping the fragment and an empty query. A page's identity MUST be its `<link rel="canonical">` URL, resolved against the page URL and normalised, when that URL is inside an allowed prefix and allowed by robots.txt; otherwise the page's own URL after redirects. Two fetched URLs with the same identity MUST produce one document.
+A page's `<link rel="canonical">` URL is usable when it is inside an allowed prefix and allowed by robots.txt. A page whose usable canonical URL differs from its own MUST produce no document, and the canonical URL MUST be requested so its own response gives the document. Otherwise a page's identity is its URL after redirects; one identity MUST give one document.
 
 #### Scenario: Two URLs, one page
 
 - **WHEN** `https://docs.example.com/handbook/leave?ref=nav` and `https://docs.example.com/handbook/leave` both declare the canonical URL `https://docs.example.com/handbook/leave`
 - **THEN** one document is ingested, with source URI `web://<source>/https://docs.example.com/handbook/leave`
 
+#### Scenario: An alias doesn't mask its canonical page
+
+- **WHEN** the crawl reaches the alias `https://docs.example.com/handbook/leave?ref=nav` first, and the canonical page `https://docs.example.com/handbook/leave` is `noindex`
+- **THEN** the canonical page is requested and no document is ingested for either URL
+
 #### Scenario: A canonical URL outside the scope is ignored
 
 - **WHEN** an in-scope page declares a canonical URL on another site
 - **THEN** the page is identified by its own URL
 
-#### Scenario: Equivalent spellings normalise to one URL
-
-- **WHEN** links point to `HTTPS://Docs.Example.com:443/handbook/./a#top` and `https://docs.example.com/handbook/a`
-- **THEN** the page is requested once
 
 ### Requirement: Web crawler skips binaries
 
@@ -278,9 +308,14 @@ The web connector SHALL extract page text with the standard library's HTML parse
 - **WHEN** a page contains `<script>alert('x')</script>` and a paragraph `Annual leave is 20 days.`
 - **THEN** the document body contains `Annual leave is 20 days.` and does not contain `alert`
 
+#### Scenario: Images are not requested
+
+- **WHEN** a crawled page contains `<img src="/handbook/logo.png">` and `<link rel="stylesheet" href="/handbook/site.css">`
+- **THEN** neither URL is requested
+
 ### Requirement: Web page text and title
 
-The web connector MUST drop `script`, `style`, `noscript`, `template`, `svg`, `math`, `iframe`, `object`, `embed` and `canvas` elements with their content, and turn `h1` to `h6` into Markdown headings. A document's title MUST be the page's `<title>`, else its first `h1`, else its URL path.
+The web connector MUST drop `script`, `style`, `noscript`, `template`, `svg`, `math`, `iframe`, `object`, `embed` and `canvas` elements with their content, separate blocks with a blank line, and turn `h1` to `h6` into Markdown heading lines that end with a single line break, so a heading stays in one paragraph with the block after it. A document's title MUST be the page's `<title>`, else its first `h1`, else its URL path.
 
 #### Scenario: Title fallback
 
@@ -292,14 +327,10 @@ The web connector MUST drop `script`, `style`, `noscript`, `template`, `svg`, `m
 - **WHEN** a page has `<h1>Leave</h1><h2>Annual</h2><p>20 days</p>`
 - **THEN** the chunk holding `20 days` has the heading path `Leave > Annual`
 
-#### Scenario: Images are not requested
-
-- **WHEN** a crawled page contains `<img src="/handbook/logo.png">` and `<link rel="stylesheet" href="/handbook/site.css">`
-- **THEN** neither URL is requested
 
 ### Requirement: Web crawl is bounded
 
-A web crawl SHALL start from the start URLs at depth 0 and MUST queue a page's links only when the page's depth is below `max_depth`. It MUST stop requesting pages after `max_pages` page requests (robots.txt requests not counted) or after `max_run_minutes`. A response larger than `max_page_bytes` or slower than `timeout_seconds` MUST be a failed item. When no start URL yields a page, a redirect or a `noindex` page, the run MUST fail with the first start URL's error.
+A web crawl SHALL start from the start URLs at depth 0 and queue a page's links only below `max_depth`. It MUST stop after `max_pages` page requests (robots.txt not counted) or at `max_run_minutes`, never sleeping past that deadline. A response over `max_page_bytes` or slower than `timeout_seconds` MUST be a failed item. When no start URL yields an ingested page, a `noindex` page, an in-scope canonical URL or an in-scope redirect, the run MUST fail.
 
 #### Scenario: Depth limit
 
@@ -310,6 +341,16 @@ A web crawl SHALL start from the start URLs at depth 0 and MUST queue a page's l
 
 - **WHEN** a source has `max_pages: 3` and the site has ten linked in-scope pages
 - **THEN** exactly three page requests are made
+
+#### Scenario: A huge Crawl-delay doesn't hold the run
+
+- **WHEN** a source has `max_run_minutes: 5` and robots.txt sets `Crawl-delay: 86400`
+- **THEN** the crawl stops after its first page request without sleeping, and the run finishes
+
+#### Scenario: A start URL redirecting out of scope fails the run
+
+- **WHEN** a source's only start URL answers `301` to a URL outside its allowed prefixes
+- **THEN** the run fails
 
 #### Scenario: Unreachable start URL fails the run
 
@@ -384,16 +425,16 @@ The web connector's `metadata` SHALL give each page the attributes `url` (the ca
 
 ### Requirement: Web errors don't expose hosts
 
-Before an error of a `web` source is stored, logged or returned, each start URL and allowed prefix MUST be replaced with `<options.start_urls>` or `<options.allowed_prefixes>`, each of their hosts with `<options host>`, and each `allow_private_hosts` entry with `<allowed host>`.
+Before an error of a `web` source is stored, logged or returned, each start URL and allowed prefix MUST be replaced with `<options.start_urls>` or `<options.allowed_prefixes>`, each of their hosts with `<options host>`, and each `allow_private_hosts` entry with `<allowed host>`, both as written and in normalised (lowercase) form.
 
 #### Scenario: A failed run's error hides the host
 
-- **WHEN** a `web` source with start URL `https://intranet.example.com/handbook/` fails because its start URL times out
+- **WHEN** a `web` source with start URL `https://Intranet.Example.com/handbook/` fails because its start URL times out
 - **THEN** its `last_error` on `/connectors` and the run's `error` on `/runs/recent` do not contain `intranet.example.com`
 
 ### Requirement: Safe HTTP address checks
 
-Connectors SHALL fetch URLs through `opencg_ingestion.safe_http`, which MUST refuse a URL with a scheme the caller doesn't allow or with credentials, and MUST refuse a request when any resolved address is loopback, link-local, unspecified, multicast, reserved, a cloud metadata address (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `100.100.100.200`), or any other non-global address of a host not allow-listed. IPv4 inside IPv6 forms MUST be checked too.
+Connectors SHALL fetch URLs through `opencg_ingestion.safe_http`, which MUST refuse a URL with a scheme the caller doesn't allow or with credentials, and MUST refuse a request when any resolved address is loopback, link-local, in `0.0.0.0/8`, multicast, reserved, a cloud metadata address (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `100.100.100.200`), or any other non-global address of a host not allow-listed. IPv4 inside IPv6 forms MUST be checked too.
 
 #### Scenario: Metadata address refused
 
@@ -429,6 +470,11 @@ Connectors SHALL fetch URLs through `opencg_ingestion.safe_http`, which MUST ref
 - **WHEN** a request is made to a host that passed the check
 - **THEN** the TCP connection is opened to the checked address, and the request's `Host` header names the host
 
+#### Scenario: The next checked address is tried
+
+- **WHEN** a host resolves to a public IPv6 and a public IPv4 address and connecting to the IPv6 one fails
+- **THEN** the connection is opened to the IPv4 address
+
 #### Scenario: Redirect to a private address refused
 
 - **WHEN** a public URL redirects to `http://10.0.0.5/`
@@ -441,12 +487,17 @@ Connectors SHALL fetch URLs through `opencg_ingestion.safe_http`, which MUST ref
 
 ### Requirement: Safe HTTP limits
 
-`safe_http` MUST enforce one deadline for the whole call, redirects included, and a response-size cap, both by `Content-Length` and while streaming. It MUST refuse a media type the caller didn't accept before reading the body, and MUST report a non-2xx final status by its code, never the response body.
+`safe_http` MUST enforce one deadline per call, redirects included. It MUST treat a redirect status first (followed, or returned unfollowed), then report any other non-2xx status by its code, never its body, and only for a 2xx response check the accepted media types and the size cap, by `Content-Length` and while streaming, before reading past it.
 
 #### Scenario: Oversized response refused while streaming
 
 - **WHEN** a response with no `Content-Length` streams more than the size cap
 - **THEN** the call fails as soon as the cap is passed
+
+#### Scenario: An error status wins over the media type
+
+- **WHEN** a caller accepts only `text/html` and the response is `503` with `Content-Type: application/json`
+- **THEN** the call fails with a status error naming `503`, not an unexpected-content-type error
 
 #### Scenario: Unaccepted media type refused
 

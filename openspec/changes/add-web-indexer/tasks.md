@@ -5,19 +5,19 @@
 ## 2. Safe HTTP
 
 - [ ] 2.1 `safe_http.py` (D3): `FetchPolicy`, `check_url`, `check_address` (embedded IPv4 forms, metadata addresses, always-refused and allow-listable categories), `resolve_checked` (every address must pass), `PinnedBackend`, `safe_client` (`trust_env=False`, pinned pool), `safe_get` (redirects re-checked, downgrade refused, sensitive headers dropped across origins, unfollowed redirect with `max_redirects = 0`, deadline, size caps, content type, status), the error classes and `SafeResponse`
-- [ ] 2.2 `test_safe_http.py`: every `Safe HTTP fetching` scenario, plus a test that requests go through `PinnedBackend`
+- [ ] 2.2 `test_safe_http.py`: every scenario of `Safe HTTP address checks`, `Safe HTTP connections and redirects` and `Safe HTTP limits`, plus a test that requests go through `PinnedBackend` and that `0.0.0.0/8` is always refused
 
 ## 3. Page parsing
 
 - [ ] 3.1 `web_html.py` (D8): HTML to Markdown-style text, title fallbacks, charset detection, canonical URL with `<base href>`, robots meta, links with their `rel`, NUL and size rejection; `normalise_url` (D5)
-- [ ] 3.2 `test_web_html.py`: the `Web page content stays data` and normalisation scenarios, and each D8 rule
+- [ ] 3.2 `test_web_html.py`: the `Web page text and title` scenarios, the `Web URLs are normalised` scenario, the robots-directive parsing (targeted, `none`, several headers), `<base href>`, and each D8 rule
 
 ## 4. The web connector
 
 - [ ] 4.1 Add `protego>=0.7,<0.8` to `services/ingestion/pyproject.toml`; `uv lock`
 - [ ] 4.2 `connectors/web.py`: `WebOptions` (D2) and `validate_source`; `uri_prefix_for`; `sensitive_strings` (D10); the crawl (D4) with injected clock and sleep, robots.txt (D6), canonical identity (D5), the cursor and remembered-page outcomes (D7), `discover`, `list_changes`, `fetch`, `chunk`, `metadata` (D9); the `ingestion.web.crawl` span
 - [ ] 4.3 Register `web` in `registry.CONNECTORS`, remove it from `DEFERRED`; update the deferred-set assertions in `test_connector_framework.py` and `test_server.py`
-- [ ] 4.4 `test_web_connector.py`: `check_connector_contract`; every scenario of `Web connector`, `Web source options are checked at startup`, `Web crawl stays inside its allow-list`, `Web crawler obeys robots.txt`, `Web crawler is polite`, `Web crawler obeys nofollow and noindex`, `Canonical URLs decide web page identity`, `Web crawler skips binaries`, `Web crawl is bounded`, `Web change detection`, `Web pages that are gone are tombstoned`, `Web classification by host` and `Web errors don't expose hosts`; full runs through `sync.run_source` with the framework's fakes for deletion with audit rows, a failure holding the cursor, the host classification map and redaction
+- [ ] 4.4 `test_web_connector.py`: `check_connector_contract`; every scenario of `Web connector`, `Web pages use the paragraph chunker`, `Web source URLs are checked at startup`, `Web source limits and defaults`, `Web crawl stays inside its allow-list`, `Web crawler obeys robots.txt`, `Unavailable robots.txt stops the site`, `Web crawler is polite`, `Web crawler obeys nofollow and noindex`, `Canonical URLs decide web page identity`, `Web crawler skips binaries`, `Web page content stays data`, `Web crawl is bounded`, `Web change detection`, `Web pages that are gone are tombstoned`, `Web pages that fail are kept`, `Web classification by host` and `Web errors don't expose hosts`; full runs through `sync.run_source` with the framework's fakes for deletion with audit rows, a failure holding the cursor, the host classification map and redaction
 - [ ] 4.5 `/connectors` test: `web` is supported and lists a configured web source without its URLs
 
 ## 5. Documentation
