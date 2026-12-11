@@ -403,6 +403,11 @@ When `ingestion.scheduler.enabled` is true (the default), the ingestion service 
 - **THEN** no source runs on a schedule
 - **AND** every source reports status `manual` with no next run
 
+#### Scenario: A source whose state can't be saved
+
+- **WHEN** a source's runs keep failing and its `connector_state` write fails each time
+- **THEN** the scheduler starts it at most once every 60 seconds
+
 #### Scenario: A run error does not stop the scheduler
 
 - **WHEN** a scheduled run raises
@@ -410,7 +415,7 @@ When `ingestion.scheduler.enabled` is true (the default), the ingestion service 
 
 ### Requirement: Retry with backoff
 
-After a failed run with `n` consecutive failures and `n` below `max_attempts`, the source MUST be due after `min(initial_backoff_seconds × 2^(n−1), max_backoff_seconds) × j`, with `trigger = "retry"`, where `j` is between 0.5 and 1, derived from a hash of the tenant, source name, last run time and `n`. After `max_attempts` consecutive failures it MUST be due `every_minutes` after the last failure. A success MUST reset the count.
+After a failed run with `n` consecutive failures and `n` below `max_attempts`, the source MUST be due after `min(initial_backoff_seconds × 2^(n−1), max_backoff_seconds) × j`, with `trigger = "retry"`, where `j` is between 0.5 and 1, derived from a hash of the tenant, source name, last run time and `n`. After `max_attempts` consecutive failures it MUST be due `every_minutes` after the last failure, as a `schedule` run not counted as a retry. A success MUST reset the count.
 
 #### Scenario: A failure is retried with backoff
 
@@ -436,7 +441,7 @@ After a failed run with `n` consecutive failures and `n` below `max_attempts`, t
 
 ### Requirement: Connector and source status
 
-Each `GET /connectors` entry SHALL keep `name`, `supported` and `reason`, and carry `sources`: for each configured source of that connector, `name`, `classification`, `every_minutes` (or `null`), `status`, `last_run_at`, `last_status`, `last_error`, `next_run_at` and `error_count` (the consecutive failures). Deferred connectors MUST have an empty `sources` list. A source's options and secrets MUST NOT appear in the response.
+Each `GET /connectors` entry SHALL keep `name`, `supported` and `reason`, and carry `sources`: for each configured source of that connector, `name`, `classification`, `every_minutes` (or `null`), `status`, `last_run_at`, `last_status`, `last_error`, `next_run_at`, `error_count` (the consecutive failures) and `embed_errors` (the last run's failed embeddings). Deferred connectors MUST have an empty `sources` list. A source's options and secrets MUST NOT appear in the response.
 
 #### Scenario: Source status listed
 
@@ -448,14 +453,33 @@ Each `GET /connectors` entry SHALL keep `name`, `supported` and `reason`, and ca
 - **WHEN** a git source's `options.repo_url` is `https://git.internal.example/handbook`
 - **THEN** the `/connectors` response does not contain that URL
 
+#### Scenario: A failed run's error doesn't expose the URL
+
+- **WHEN** that source's clone fails with a git error whose text contains the URL
+- **THEN** its `last_error` on `/connectors`, and the run's `error` on `/runs/recent`, show `<options.repo_url>` in place of the URL
+
+#### Scenario: Embedding failures are shown
+
+- **WHEN** a source's last run had two chunks whose embedding failed
+- **THEN** its `/connectors` entry has `embed_errors = 2` and the run record has `embed_errors = 2`
+
 #### Scenario: Deferred connectors have no sources
 
 - **WHEN** a client calls `GET /connectors`
 - **THEN** `confluence`, `custom-api` and `web` have `supported = false`, a `reason` and `sources = []`
 
+### Requirement: Source errors don't expose options
+
+Before an error of a configured source is stored, logged or returned, every string option value of four or more characters in it MUST be replaced with `<options.NAME>`. One-off runs MUST keep their messages as before.
+
+#### Scenario: One-off error unchanged
+
+- **WHEN** a one-off `POST /run/git` run fails to clone
+- **THEN** its run record's `error` is the git error as before this change
+
 ### Requirement: Source status values
 
-A source's `status` MUST be `running` while a run of it is in progress, `manual` when it has no schedule or the scheduler is disabled, `retrying` while a retry is pending, `failed` after `max_attempts` consecutive failures, and `scheduled` otherwise. When `connector_state` can't be read, `GET /connectors` MUST still return `200` with every source, its state fields `null`.
+A source's `status` MUST be `running` while a run of it is in progress, `manual` when it has no schedule or the scheduler is disabled, `retrying` while a retry is pending, `failed` after `max_attempts` consecutive failures, and `scheduled` otherwise. When `connector_state` can't be read, `GET /connectors` MUST still return `200` with every source, its state fields (including `error_count`) `null`.
 
 #### Scenario: Retrying source
 
@@ -470,7 +494,7 @@ A source's `status` MUST be `running` while a run of it is in progress, `manual`
 #### Scenario: State unavailable
 
 - **WHEN** Postgres is unreachable and a client calls `GET /connectors`
-- **THEN** the response is `200` and lists every configured source with `last_run_at`, `last_status` and `next_run_at` set to `null`
+- **THEN** the response is `200` and lists every configured source with `last_run_at`, `last_status`, `last_error`, `next_run_at` and `error_count` set to `null`
 
 ### Requirement: Run records name their source
 
@@ -541,17 +565,22 @@ The git connector SHALL implement the interface as `GitConnector`, registered as
 
 ### Requirement: Git source URLs are checked
 
-A configured git source whose `repo_url` contains a password MUST fail the startup check. So MUST any two configured sources whose URI prefixes are equal or one starts with the other, such as two git sources whose URLs end in the same repository name, because they would share source URIs. Every run of a configured git source MUST pass its `repo_url` through `validate_repo_url` with `ingestion.git.allowed_hosts` and `local_roots` before cloning.
+A configured git source whose `repo_url` contains a password MUST fail the startup check. So MUST any two configured sources whose URI prefixes are equal or one starts with the other, such as two git sources whose URLs end in the same repository name, because they would share source URIs. Every run of a configured git source MUST pass its `repo_url` through `validate_repo_url` with `ingestion.git.allowed_hosts` and `local_roots` before running any git command (`ls-remote` or `clone`).
 
 #### Scenario: Password in a source URL is rejected
 
-- **WHEN** a git source has `repo_url: https://user:<token>@host/repo.git`
+- **WHEN** a git source has `repo_url: https://user:<token>@host/repo.git`, or `https://example.com/.git` (prefix `git:///`)
 - **THEN** startup fails, naming the source and `repo_url`
 
 #### Scenario: A scheduled clone is guarded like an HTTP one
 
 - **WHEN** a configured git source's `repo_url` resolves to a private address and its host is not in `ingestion.git.allowed_hosts`
-- **THEN** the run fails before cloning, with the URL guard's reason
+- **THEN** the run fails before any git command runs, with the URL guard's reason
+
+#### Scenario: An unchanged poll is guarded too
+
+- **WHEN** a configured git source's cursor equals `HEAD` and its host now resolves to a private address not in `ingestion.git.allowed_hosts`
+- **THEN** the run fails before `git ls-remote` runs
 
 #### Scenario: Colliding repository names are rejected
 
