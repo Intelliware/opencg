@@ -1,7 +1,7 @@
 ## 1. Roadmap and prerequisites
 
 - [x] 1.1 Set the `redesign-admin-overview` item in `ROADMAP.md` to `proposed`, with Owner `emphilip`. Add `fix-entitled-list-paging` to its `Depends on`, and widen its Scope to include the visible source counts that change adds (proposal, Impact). Copy the `fix-entitled-list-paging` item word for word from PR #30, in the same place, so `check-roadmap` accepts the dependency. Verify with `make check-roadmap` and `openspec validate redesign-admin-overview --strict`
-- [ ] 1.2 On the owner's approval, set the item to `in-progress`, and record the answers to design.md's Open Questions in design.md. Verify with `make check-roadmap`
+- [x] 1.2 On the owner's approval, set the item to `in-progress`, and record the answers to design.md's Open Questions in design.md. Verify with `make check-roadmap` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Before writing any code, confirm that `redesign-admin-ui` (#19) and `fix-entitled-list-paging` are merged to `main`, and rebase this branch onto `main`. Record in design.md (Open Question 1) the endpoint `fix-entitled-list-paging` shipped for visible per-source counts, or that D6's fallback applies. Verify with `git log origin/main` and `openspec validate redesign-admin-overview --strict`
 
 ## 2. Reads

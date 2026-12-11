@@ -235,7 +235,7 @@ Page bodies keep their layout until the follow-up slices; the overview only gets
 
 ### redesign-admin-overview
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** admin-ui
 - **Depends on:** redesign-admin-ui, fix-entitled-list-paging
