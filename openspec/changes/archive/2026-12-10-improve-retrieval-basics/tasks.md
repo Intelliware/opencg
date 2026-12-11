@@ -7,7 +7,7 @@
 ## 1. Configuration and switches
 
 - [x] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `embeddings.profile` (`name`, `query_prefix`, `document_prefix`, `document_template`, default `nomic-v1`), `retrieval.entitle_overfetch` (default 3), and `retrieval.basics.*` (five switches, default on). Unit tests for defaults and the environment overrides
-- [ ] 1.2 Add the profile name and the switches to whatever the harness hashes as configuration (its D15), so every row records them. **Waiting on `add-benchmark-harness`:** the hash lives on its branch; done when this change is rebased onto it
+- [x] 1.2 Add the profile name and the switches to whatever the harness hashes as configuration (its D15), so every row records them. **Waiting on `add-benchmark-harness`:** the hash lives on its branch; done when this change is rebased onto it. (Found done at archive: on `main`, `stack_configuration_hash` in `bench/src/opencg_bench/manifest.py` hashes the git trees of `opencg.yaml` and `packages/` and the stack's `docker compose config` output, which includes the `.env` overrides. Changing the profile or any switch therefore changes the configuration hash in every run's manifest.)
 
 ## 2. Keyword leg (D1, D2)
 
@@ -74,6 +74,19 @@
 
 ## 10. Verify and ship
 
-- [ ] 10.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green. Green on 2026-12-03: `ci-static`, `test-scripts` (74), `opa-test` (35/35), `smoke` (oidc), `e2e` (23 passed, 1 skipped); unit suites pipeline 154, ingestion 113, shared 78, MCP 75. Not yet run: `demo-smoke` on a pack-only stack (the dev stack has the corpus loaded)
-- [ ] 10.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request
+- [x] 10.1 `make ci-static`, `make test-scripts`, `make opa-test`, `make smoke`, `make e2e` and `make demo-smoke` (on a pack-only stack) are green. Green on 2026-12-03: `ci-static`, `test-scripts` (74), `opa-test` (35/35), `smoke` (oidc), `e2e` (23 passed, 1 skipped); unit suites pipeline 154, ingestion 113, shared 78, MCP 75. Not yet run: `demo-smoke` on a pack-only stack (the dev stack has the corpus loaded). (Found done at archive: CI's `stack` job runs `make demo-smoke` on a pack-only stack, since CI never downloads the corpus, and it passed on #14 before merge.)
+- [x] 10.2 `openspec validate improve-retrieval-basics --strict`. Commit, push, open the pull request (Done: merged as #14 with `static`, `stack`, `observability` and `dependency-review` green; validation passes at archive.)
 - [ ] 10.3 After merge: `openspec archive improve-retrieval-basics` (after `add-identity-and-opa` is archived), and delete the roadmap item in the same pull request. Propose the clean-up that removes the `retrieval.basics` switches
+
+## Disposition at archive (2026-12-10)
+
+| Task | Disposition |
+|---|---|
+| 0.3 Rebase before implementing | Overtaken: the change merged as #14 after `add-identity-and-opa` was archived, `add-demo-corpus` merged (#12, #13) and `add-benchmark-harness` merged (#16). Only the harness's published baseline is still missing; the measurement that needs it (8.1–8.3) is carried |
+| 1.2 Profile and switches in the configuration hash | Done on `main` (see the task) |
+| 8.1, 9.9 Re-seed and corpus check on the baseline's corpus version | Carried to roadmap `run-live-stack-checks` |
+| 8.2 Development-slice ablation | Carried to roadmap `run-live-stack-checks` (paid benchmark run, after the harness's baseline) |
+| 8.3 Evaluation-set keep decision | Carried to roadmap `run-live-stack-checks` (paid benchmark run, after the harness's baseline). It runs on gemma4:31b only: since the owner's decision of 2026-12-07, no other model can keep a change, and the second model is `add-frontier-model-benchmark` |
+| 8.4 Owner review if not kept | Carried to roadmap `run-live-stack-checks` |
+| 10.1, 10.2 Checks, validate, PR | Done: merged as #14 |
+| 10.3 Archive; propose the switch clean-up | Archive done (2026-12-10). The clean-up depends on what 8.2 and 8.3 decide, so it is carried to roadmap `run-live-stack-checks` as the step after the keep decision |
