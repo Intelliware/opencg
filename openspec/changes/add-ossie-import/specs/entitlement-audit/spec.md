@@ -28,4 +28,4 @@ A row SHALL be written to `access_audit_log` for every `deny` and for every `all
 #### Scenario: An allowed import is recorded with the import
 
 - **WHEN** a principal `alice` with role `admin` imports an Ossie model
-- **THEN** an `access_audit_log` row records `principal = "alice"`, `action = "graph.import"`, `decision = "allow"`, in the import's transaction
+- **THEN** an `access_audit_log` row records `principal = "alice"`, `action = "graph.import"`, `decision = "allow"`, in the import's transaction when it writes, or before the response when it is `unchanged`

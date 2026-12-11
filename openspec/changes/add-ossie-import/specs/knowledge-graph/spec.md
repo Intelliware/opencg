@@ -39,7 +39,7 @@ The importer MUST parse with a safe loader that refuses YAML aliases. It MUST re
 
 #### Scenario: Structural errors are reported with their paths
 
-- **WHEN** a dataset has no `source`, and a relationship's `to` names no declared dataset
+- **WHEN** a dataset has no `source`, a relationship's `to` names no declared dataset, and another relationship has `cardinality: ManyToMany`
 - **THEN** the response is `422 invalid_ossie_document` with one error per problem, each with its path, and nothing is written
 
 #### Scenario: YAML aliases are refused
@@ -111,7 +111,7 @@ The import SHALL store each model as one catalogue entity with source `ossie`, U
 
 ### Requirement: Ossie elements become concepts
 
-The import SHALL map each dataset to a concept named by its name, of kind `Semantic dataset`; each field to `<dataset>.<field>`, of kind `Semantic field`; each dataset-scoped metric to `<dataset>.<metric>` and each model-scoped metric to its name, of kind `Semantic metric`. A concept's description SHALL be the element's `description`, and its aliases its `display_name`, when different, and its `ai_context.synonyms`.
+The import SHALL map each dataset to a concept named by its name, of kind `Semantic dataset`; each field to `<dataset>.<field>`, of kind `Semantic field`; each dataset-scoped metric to `<dataset>.<metric>` and each model-scoped metric to its name, of kind `Semantic metric`. A concept's description SHALL be the element's `description`, and its aliases its `display_name`, when different, and its `ai_context.synonyms`, deduplicated and capped at 50.
 
 #### Scenario: Datasets, fields and metrics become concepts
 
@@ -144,7 +144,7 @@ The import SHALL write a `defined_in` edge from each field and dataset-scoped me
 
 ### Requirement: Ossie imports cite the model
 
-Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row the import writes SHALL cite the model's entity, bound to its content hash and classification. Each imported concept SHALL get a confirmed `defined_in` concept link to the model's entity with `origin = import` and one evidence row; an existing `manual` link SHALL keep its origin and gain the evidence row.
+Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row the import writes SHALL cite the model's entity, bound to its content hash and classification. Unless an owner deprecated the `defined_in` link type, each imported concept SHALL get a confirmed `defined_in` link to the model's entity with `origin = import` and one evidence row; an existing `manual` link SHALL keep its origin and gain the row.
 
 #### Scenario: Each concept links to the model
 
@@ -163,7 +163,7 @@ Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row 
 
 ### Requirement: Ossie imports never undo an owner's decision
 
-Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHALL be promoted with a `graph_audit_log` row. The import MUST NOT change a `tombstoned` concept, edge or link or write any row for it, and MUST skip edges that touch a skipped concept or have a deprecated type. It MUST set a kind only on a concept with no kind or an Ossie kind.
+Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHALL be promoted with a `graph_audit_log` row. The import MUST NOT change a `tombstoned` concept, edge or link (state, kind or text) or write a new row for it, though it replaces the model's own earlier rows on it. It MUST skip edges that touch a skipped concept or have a deprecated type, and MUST set a kind only on a concept with no kind or an Ossie kind.
 
 #### Scenario: A candidate is promoted
 
@@ -191,7 +191,7 @@ The import's response MUST NOT say which elements were skipped, reused or merged
 
 ### Requirement: Unchanged Ossie re-import writes nothing
 
-Re-importing a document with the same content hash, classification and revision, at the same mapping version, SHALL write no entity, graph, `graph_audit_log` or lineage row and SHALL answer `status: "unchanged"`; the request's `access_audit_log` allow row SHALL still be written. Concurrent imports of one model SHALL be serialised.
+Re-importing a document to a live (not tombstoned) model with the same content hash, classification and revision, at the same mapping version, SHALL write no entity, graph, `graph_audit_log` or lineage row and SHALL answer `status: "unchanged"`; the request's `access_audit_log` allow row SHALL still be written. Concurrent imports of one model SHALL be serialised.
 
 #### Scenario: The same document twice
 
@@ -200,7 +200,12 @@ Re-importing a document with the same content hash, classification and revision,
 
 ### Requirement: Changed Ossie re-import replaces the contribution
 
-Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per concept, edge and link the model contributed before and no longer does. Those elements' states SHALL be left alone, a removed concept's Ossie kind assigned by this model SHALL be cleared, and the response SHALL report their counts.
+Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per live concept, edge and link the model contributed before and no longer does. Their states SHALL be left alone, a removed concept's Ossie kind assigned by this model SHALL be cleared, and the response SHALL report their counts.
+
+#### Scenario: Re-importing a tombstoned model restores it
+
+- **WHEN** a model's entity was tombstoned and an entitled admin imports the same document again
+- **THEN** the response has `status: "imported"`, the tombstone is cleared, and the contribution is rewritten
 
 #### Scenario: A new revision replaces the old one
 
@@ -223,7 +228,7 @@ Every concept, edge, kind and link the import creates, promotes or re-records SH
 
 ### Requirement: Ossie import lineage
 
-Every concept, edge and link the import writes SHALL get one lineage row with activity `import`, agent `importer:ossie/<mapping version>`, the model's entity as its snapshotted input, and the element path and Ossie version in `detail`. When the import assigns a concept an Ossie kind, the concept's row SHALL carry that kind under `refs` and SHALL become its `kind_provenance_id`; otherwise the concept's `kind_provenance_id` MUST NOT change.
+Every concept, edge and link the import writes SHALL get one lineage row with activity `import`, agent `importer:<mapping version>` (`importer:ossie-import/v1`), the model's entity as its snapshotted input, and the element path and Ossie version in `detail`. When the import assigns a concept an Ossie kind, the concept's row SHALL carry that kind under `refs` and SHALL become its `kind_provenance_id`; otherwise the concept's `kind_provenance_id` MUST NOT change.
 
 #### Scenario: Lineage reaches the model and its revision
 
@@ -232,12 +237,17 @@ Every concept, edge and link the import writes SHALL get one lineage row with ac
 
 ### Requirement: Built-in Ossie kinds
 
-The importer SHALL create, on first use in a tenant, four confirmed kinds with `origin = ossie`: `Semantic model`, and its children `Semantic dataset`, `Semantic field` and `Semantic metric`, whose labels have no lineage inputs. When a live kind of another origin holds one of these names, the importer SHALL assign no kind from it.
+The importer SHALL create, on first use in a tenant and at fixed ids, four confirmed kinds with `origin = ossie` whose labels have no lineage inputs: `Semantic model`, and its children `Semantic dataset`, `Semantic field` and `Semantic metric`. It SHALL find them by id, using a renamed one and neither using nor recreating a tombstoned one. It SHALL assign no kind from a live kind of another origin with one of these names, and a child SHALL get no parent when `Semantic model` is unavailable.
 
 #### Scenario: The kinds appear on first import
 
 - **WHEN** a tenant's first model is imported
 - **THEN** the four kinds exist, confirmed, and every caller with `graph.read` can see them
+
+#### Scenario: A renamed or tombstoned Ossie kind
+
+- **WHEN** an owner renamed `Semantic field` to "Measure", and tombstoned `Semantic metric`, before the next import
+- **THEN** imported fields get the renamed kind, imported metrics get no kind, and neither kind is created again
 
 #### Scenario: A clashing kind is not used
 

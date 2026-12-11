@@ -19,7 +19,7 @@
 
 ## 4. Parse, validate and map (`graph/ossie.py`)
 
-- [ ] 4.1 Safe YAML loading with aliases refused; size and element limits (D11).
+- [ ] 4.1 Safe YAML loading with aliases refused; size and element limits; declare `pyyaml` in `services/pipeline/pyproject.toml` (D11).
 - [ ] 4.2 Version handling: `0.1.1` with exactly one model, `0.3.0.dev0` flat, anything else `unsupported_version` (D1).
 - [ ] 4.3 Structural validation with paths: names and sources are strings, datasets non-empty and unique, relationships name declared datasets with column lists of equal length, metrics have an expression, cardinality is known, no two elements map to one concept name (D2, D6).
 - [ ] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
@@ -27,9 +27,9 @@
 
 ## 5. The writer (`storage/ossie.py`)
 
-- [ ] 5.1 One transaction with an advisory lock on the URI: the unchanged test, the pending access-audit row, the entity upsert, the `409` conflict check (D3, D4, D9, D10).
+- [ ] 5.1 One transaction, in this order: an advisory lock on the tenant and URI; re-read the entity, tombstoned or not, and answer `409` when its classification isn't the one checked; the unchanged test, returning before anything is written (the guard then writes the allow row); insert the pending access-audit row; upsert the entity (D3, D4, D9, D10).
 - [ ] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
-- [ ] 5.3 Ossie kinds on first use; kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin (D7).
+- [ ] 5.3 Ossie kinds on first use, found by their fixed ids (a renamed kind is used, a tombstoned one neither used nor recreated); kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin, and no parent when `Semantic model` is unavailable (D7).
 - [ ] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
 - [ ] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence, keeping a manual link's origin, promoting a candidate and skipping a tombstoned one (D3, D8).
 - [ ] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
@@ -58,7 +58,7 @@
 
 - [ ] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
 - [ ] 9.2 Live stack: `make db-apply SQL=110_ossie_import.sql` twice, then `/readyz` is `200`.
-- [ ] 9.3 Live stack: import a fixture model as `internal` as the smoke admin, re-import it (`unchanged`), and read an imported concept and its lineage as the admin and as the reader-only service account `opencg-smoke-reader`. Then try `confidential:legal` as the smoke admin (`403 not_entitled`: it lacks `legal`). Then create a dev key holding both roles (`make api-key NAME=ossie-legal ROLES=admin,legal`, added to the API keys file), import a second fixture as `confidential:legal` with it, and confirm `opencg-smoke-reader` sees none of it.
+- [ ] 9.3 Live stack: import a fixture model as `internal` as the smoke admin, re-import it (`unchanged`), and read an imported concept and its lineage as the admin and as the reader-only service account `opencg-smoke-reader`. Then try `confidential:legal` as the smoke admin (`403 not_entitled`: it lacks `legal`). Then create a dev key holding both roles (`make api-key NAME=ossie-legal ROLES=admin,legal`), add its entry to the file `OPENCG__AUTH__API_KEYS_FILE` names (set it if it isn't) and restart `pipeline`, since the file is read at start-up; import a second fixture as `confidential:legal` with it, and confirm `opencg-smoke-reader` sees none of it.
 - [ ] 9.4 Live stack: `make smoke` and `make e2e` pass.
 
 ## 10. Archive
