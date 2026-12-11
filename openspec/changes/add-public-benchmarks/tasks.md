@@ -46,7 +46,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 7. Offline checks
 
-- [ ] 7.1 `make lint typecheck test-bench test-scripts check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-public-benchmarks --strict`, all green
+- [x] 7.1 `make lint typecheck test-bench test-scripts check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-public-benchmarks --strict`, all green (2026-12-10: 830 bench and 434 script tests pass; `secrets-scan` scans no commits from a git worktree, so the diff was checked with the secret patterns from AGENTS.md instead, and CI's `static` job runs gitleaks)
 
 ## 8. Live, paid and owner tasks
 
