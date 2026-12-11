@@ -361,11 +361,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-custom-api-connector
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.4
+- **Owner:** `emphilip`
 
 **Problem:** internal systems that expose JSON APIs can't be ingested.
 
