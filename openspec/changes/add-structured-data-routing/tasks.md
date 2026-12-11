@@ -30,8 +30,12 @@
 
 ## 5. MCP server (D11)
 
-- [ ] 5.1 `server.ts` `toolResult`: add `routing` to the text JSON when the pipeline returns a non-null one, and leave it out otherwise. Tests for both, that `_meta` is unchanged, and that the listed description and input schema mention neither coverage nor routing
-- [ ] 5.2 Check that the harness's A3 parser (`bench/src/opencg_bench/arms.py`), `tests/smoke` and `demo/scripts` tolerate the extra key, and record what each reads
+- [x] 5.1 `server.ts` `toolResult`: add `routing` to the text JSON when the pipeline returns a non-null one, and leave it out otherwise. Tests for both, that `_meta` is unchanged, and that the listed description and input schema mention neither coverage nor routing
+- [x] 5.2 Check that the harness's A3 parser (`bench/src/opencg_bench/arms.py`), `tests/smoke` and `demo/scripts` tolerate the extra key, and record what each reads. All pick out named keys, so an extra `routing` key changes nothing:
+  - the harness's `parse_retrieval_result` reads `correlation_id` and `fragments` with `dict.get`;
+  - `tests/smoke/run.sh` reads `fragments` from `/retrieve`, and only `correlation_id` from the MCP result (`mcp_retrieve`);
+  - `demo/scripts/smoke.sh` and `demo/scripts/corpus.py` read `fragments` from `/retrieve`;
+  - nothing in the admin UI reads the audit row's `intent_plan`, so its new `routing` key changes no page
 
 ## 6. Documentation
 
