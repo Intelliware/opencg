@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Set the `surface-admin-write-errors` item in `ROADMAP.md` to `proposed`, with Owner `emphilip`
-- [ ] 1.2 Owner approves the proposal and answers design.md's open questions; set the item to `in-progress`
+- [x] 1.2 Owner approves the proposal and answers design.md's open questions; set the item to `in-progress` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Before starting, check whether PR #19 (`redesign-admin-ui`) has merged. If it has, rebase and apply design D7: keep its tokens and the `showTitle` prop in `EntityDetailView`, and put the docs sentence in `docs/ADMIN_UI.md`
 
 ## 2. Shared write helper
