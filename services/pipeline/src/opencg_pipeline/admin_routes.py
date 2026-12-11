@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -23,6 +23,8 @@ from opencg_shared import (
     EntityListResponse,
     EntityRef,
     StageUsage,
+    UnderstandingRatingRequest,
+    UnderstandingRatingResponse,
     UsageEnvelope,
     VectorSearchHit,
     VectorSearchResponse,
@@ -31,11 +33,12 @@ from opencg_shared import (
     summarise_by_provider,
 )
 from opencg_shared.authz import PolicyUnavailable
-from opencg_shared.metrics import observe_stage
-from pydantic import BaseModel, Field
+from opencg_shared.metrics import UNDERSTANDING_RATINGS, observe_stage
+from pydantic import BaseModel, Field, ValidationError
 
 from opencg_pipeline import security
 from opencg_pipeline.stages.hybrid_retrieval import drop_tombstoned, overfetch_limit
+from opencg_pipeline.storage.catalog import RatingConflict
 
 router = APIRouter()
 
@@ -62,6 +65,8 @@ async def list_entities(
     source: str | None = Query(default=None),
     classification: str | None = Query(default=None),
     freshness_state: str | None = Query(default=None),
+    quality_max: float | None = Query(default=None, ge=1, le=5),
+    sort: Literal["updated", "quality"] = Query(default="updated"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> EntityListResponse:
@@ -71,6 +76,8 @@ async def list_entities(
         source=source,
         classification=classification,
         freshness_state=freshness_state,
+        quality_max=quality_max,
+        sort=sort,
         limit=limit,
         offset=offset,
     )
@@ -108,6 +115,13 @@ async def get_entity(request: Request, entity_id: str) -> Entity:
     row["audit_appearances"] = [
         EntityAuditAppearance.model_validate(item).model_dump() for item in appearances
     ]
+    # Only the caller's own rating of the current text; never other people's.
+    row["my_rating"] = await request.app.state.catalog.my_rating(
+        tenant=cfg.tenant,
+        entity_id=entity_id,
+        understanding=row.get("understanding"),
+        principal=security.principal_of(request),
+    )
     return Entity.model_validate(row)
 
 
@@ -172,6 +186,62 @@ async def edit_entity_description(
     if updated is None:
         raise HTTPException(status_code=404, detail="entity not found")
     return EntityListItem.model_validate(updated)
+
+
+def _rating_request(body: Any) -> UnderstandingRatingRequest:
+    """The validated rating body; anything else is a 422 `invalid_arguments`."""
+    try:
+        # Strict: "4", 4.0 and true are not scores.
+        return UnderstandingRatingRequest.model_validate(body, strict=True)
+    except ValidationError:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_arguments",
+                "message": 'the body must be {"score": 1-5, "comment": <optional text, '
+                "at most 500 characters>} and nothing else",
+            },
+        ) from None
+
+
+@router.post(
+    "/entities/{entity_id}/understanding/rating", response_model=UnderstandingRatingResponse
+)
+async def rate_understanding(
+    request: Request, entity_id: str, body: Annotated[Any, Body()] = None
+) -> UnderstandingRatingResponse:
+    """Rate a document's understanding from 1 to 5 (add-document-understanding, D7).
+
+    The `entity.rate` action is checked by the guard; the entity must also pass
+    the caller's entitlement, so a hidden document is a 404, as on reads.
+    """
+    cfg = request.app.state.cfg
+    catalog = request.app.state.catalog
+    rating = _rating_request(body)
+    comment = (rating.comment or "").strip() or None
+    row = await catalog.get_entity_with_lineage(tenant=cfg.tenant, entity_id=entity_id)
+    if row is None or str(row["entity_id"]) not in await _allowed_ids(
+        request, [row], tool="entity.rate"
+    ):
+        raise HTTPException(status_code=404, detail="entity not found")
+    try:
+        result = await catalog.rate_understanding(
+            tenant=cfg.tenant,
+            entity_id=entity_id,
+            principal=security.principal_of(request),
+            score=rating.score,
+            comment=comment,
+            correlation_id=request.headers.get("x-correlation-id"),
+            on_conn=security.insert_pending_access_row,
+        )
+    except RatingConflict as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": exc.message}
+        ) from None
+    if result is None:
+        raise HTTPException(status_code=404, detail="entity not found")
+    UNDERSTANDING_RATINGS.labels(tenant=cfg.tenant, score=str(rating.score)).inc()
+    return UnderstandingRatingResponse.model_validate(result)
 
 
 @router.delete("/entities/{entity_id}", response_model=EntityListItem)

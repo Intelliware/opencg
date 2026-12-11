@@ -28,6 +28,16 @@ class _Catalog:
     async def insert_entity(self, **kwargs) -> None:
         self.inserted.append(kwargs["entity_id"])
 
+    # add-document-understanding: the skip rule's read and the two writes.
+    async def understanding_state(self, **kwargs):
+        return None
+
+    async def store_understanding(self, **kwargs) -> bool:
+        return True
+
+    async def record_understanding_failure(self, **kwargs) -> None:
+        return None
+
 
 class _Vector:
     upserts: ClassVar[list[str]] = []
@@ -63,13 +73,32 @@ class _Embeddings:
 
 
 class _Chat:
+    """Stub chat client: no test in this file makes a real model call."""
+
     model = "test-chat"
+    provider = "ollama"
+    calls: ClassVar[list[str]] = []
 
     def __init__(self, **kwargs) -> None:
         return None
 
+    async def chat(self, *, system, user, response_schema=None):
+        from opencg_pipeline.providers import ChatResult
+
+        _Chat.calls.append(user)
+        text = "A policy that sets out how staff report suspected wrongdoing and who handles it."
+        return ChatResult(
+            content=f'{{"understanding": "{text}"}}', tokens_in=10, tokens_out=5, model=self.model
+        )
+
     async def close(self) -> None:
         return None
+
+
+@pytest.fixture(autouse=True)
+def _stub_chat(monkeypatch):
+    _Chat.calls = []
+    monkeypatch.setattr(pipeline_runner, "OllamaChat", _Chat)
 
 
 @dataclass
@@ -601,3 +630,155 @@ async def test_descriptions_leave_embedded_text_and_payload_unchanged(monkeypatc
     assert payloads_with == payloads_without
     for payload in payloads_with:
         assert not {"description", "owner", "front_matter", "doc_type"} & set(payload)
+
+
+# --- document understanding (add-document-understanding, design D4, D5) ------
+
+
+class _UnderstandingCatalog(_Catalog):
+    """Records understanding writes; `stored` is what the skip rule reads."""
+
+    stored: ClassVar[dict] = {}
+    writes: ClassVar[list[dict]] = []
+    failures: ClassVar[list[dict]] = []
+
+    async def understanding_state(self, *, tenant, entity_id):
+        return _UnderstandingCatalog.stored.get(entity_id)
+
+    async def store_understanding(self, **kwargs) -> bool:
+        _UnderstandingCatalog.writes.append(kwargs)
+        return True
+
+    async def record_understanding_failure(self, **kwargs) -> None:
+        _UnderstandingCatalog.failures.append(kwargs)
+
+
+def _understanding_setup(monkeypatch, *, stored=None):
+    _text_only(monkeypatch)
+    _UnderstandingCatalog.stored = stored or {}
+    _UnderstandingCatalog.writes = []
+    _UnderstandingCatalog.failures = []
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", _UnderstandingCatalog)
+    monkeypatch.setattr(
+        pipeline_runner,
+        "chunk_text",
+        lambda text, **kwargs: [Chunk(index=0, text="one"), Chunk(index=1, text="two")],
+    )
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    return cfg
+
+
+@pytest.mark.asyncio
+async def test_new_document_gets_one_understanding_and_chunks_none(monkeypatch):
+    cfg = _understanding_setup(monkeypatch)
+    doc = _doc(0)
+    doc.metadata = {"path": "0.md", "front_matter": {"doc_type": "policy"}}
+    doc.owner = "CHRO"
+    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg)
+
+    assert len(_Chat.calls) == 1  # one call for the parent, none for its two chunks
+    assert "doc_type: policy" in _Chat.calls[0] and "owner: CHRO" in _Chat.calls[0]
+    [write] = _UnderstandingCatalog.writes
+    assert write["entity_id"] == doc.entity_id
+    assert write["meta"]["prompt_version"] == "understanding-v1"
+    assert write["meta"]["content_hash"] == doc.content_hash
+    assert len(write["text"].split()) <= 100
+    assert summary.understandings_generated == 1
+    assert summary.chunks == 2
+
+
+@pytest.mark.asyncio
+async def test_unchanged_document_makes_no_call(monkeypatch):
+    doc = _doc(0)
+    current = {
+        "content_hash": doc.content_hash,
+        "model": _Chat.model,
+        "prompt_version": "understanding-v1",
+        "understanding_hash": "u",
+    }
+    cfg = _understanding_setup(monkeypatch, stored={doc.entity_id: current})
+    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    assert _Chat.calls == []
+    assert _UnderstandingCatalog.writes == []
+    assert summary.understandings_skipped == 1
+
+
+@pytest.mark.asyncio
+async def test_changed_document_is_understood_again(monkeypatch):
+    doc = _doc(0)
+    old = {
+        "content_hash": "an-older-hash",
+        "model": _Chat.model,
+        "prompt_version": "understanding-v1",
+        "understanding_hash": "u",
+    }
+    cfg = _understanding_setup(monkeypatch, stored={doc.entity_id: old})
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    assert len(_Chat.calls) == 1
+    assert len(_UnderstandingCatalog.writes) == 1
+
+
+@pytest.mark.asyncio
+async def test_switch_off_makes_no_call_and_leaves_stored_understandings(monkeypatch):
+    cfg = _understanding_setup(monkeypatch)
+    cfg.ingestion.understanding.enabled = False
+    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    assert _Chat.calls == []
+    assert _UnderstandingCatalog.writes == []
+    assert _UnderstandingCatalog.failures == []
+
+
+@pytest.mark.asyncio
+async def test_no_chat_endpoint_makes_no_call(monkeypatch):
+    cfg = _understanding_setup(monkeypatch)
+    cfg.providers.chat.base_url = ""
+    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    assert _Chat.calls == []
+    assert summary.understandings_generated == summary.understandings_failed == 0
+
+
+@pytest.mark.asyncio
+async def test_provider_timeout_does_not_fail_the_ingest(monkeypatch):
+    class TimingOut(_Chat):
+        async def chat(self, **kwargs):
+            raise TimeoutError
+
+    cfg = _understanding_setup(monkeypatch)
+    monkeypatch.setattr(pipeline_runner, "OllamaChat", TimingOut)
+    before = _sample("opencg_understanding_errors_total", {"reason": "timeout"})
+    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    assert summary.chunks == 2  # the document's chunks are indexed
+    assert len(_Vector.upserts) == 2
+    assert summary.understandings_failed == 1
+    assert _UnderstandingCatalog.writes == []
+    assert _UnderstandingCatalog.failures[0]["reason"] == "timeout"
+    assert _sample("opencg_understanding_errors_total", {"reason": "timeout"}) == before + 1
+
+
+@pytest.mark.asyncio
+async def test_a_catalogue_error_in_the_hook_does_not_fail_the_ingest(monkeypatch):
+    class Broken(_UnderstandingCatalog):
+        async def understanding_state(self, **kwargs):
+            raise RuntimeError("column understanding_meta does not exist")
+
+    cfg = _understanding_setup(monkeypatch)
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", Broken)
+    summary = await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+    assert summary.parents == 2
+    assert summary.understandings_failed == 2
+
+
+@pytest.mark.asyncio
+async def test_understanding_runs_with_extraction_off_but_extraction_stays_off(monkeypatch):
+    calls: list[str] = []
+
+    async def extract(**kwargs):
+        calls.append(kwargs["chunk_entity_id"])
+        raise AssertionError("extraction is off")
+
+    cfg = _understanding_setup(monkeypatch)
+    monkeypatch.setattr(pipeline_runner, "extract_for_chunk", extract)
+    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    assert calls == []
+    assert len(_Chat.calls) == 1

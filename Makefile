@@ -41,7 +41,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -141,6 +141,9 @@ ingest-git: ## Ingest a git repo: `make ingest-git REPO=https://github.com/...`
 
 backfill-descriptions: ## Recompute entity descriptions from stored bodies (`DRY_RUN=1` writes nothing)
 	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-descriptions $(if $(DRY_RUN),--dry-run,)
+
+backfill-understanding: ## Generate document understandings with the chat model (`LIMIT=`, `FORCE=1`, `DRY_RUN=1`)
+	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-understanding $(if $(LIMIT),--limit $(LIMIT),) $(if $(FORCE),--force,) $(if $(DRY_RUN),--dry-run,)
 
 smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_MODE=oidc (default) or none)
 	./tests/smoke/run.sh

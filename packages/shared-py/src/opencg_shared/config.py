@@ -222,8 +222,25 @@ class IngestionGitCfg(BaseModel):
         return value
 
 
+UNDERSTANDING_MAX_WORDS = 100  # the owner's limit (add-document-understanding D3)
+
+
+class UnderstandingCfg(BaseModel):
+    """The model-written understanding of each document (add-document-understanding D10).
+
+    The model and endpoint are `providers.chat`, shared with the text extractor.
+    """
+
+    enabled: bool = True
+    # Body budget, counted as characters / 4 like the providers' fallback estimate.
+    max_input_tokens: int = Field(default=6000, ge=100)
+    timeout_seconds: float = Field(default=60.0, gt=0)
+    max_words: int = Field(default=UNDERSTANDING_MAX_WORDS, ge=10, le=UNDERSTANDING_MAX_WORDS)
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
+    understanding: UnderstandingCfg = Field(default_factory=UnderstandingCfg)
 
 
 class openCGConfig(BaseModel):

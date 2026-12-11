@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,7 +37,105 @@ _EDIT_KEYS = ("description_derived_source", "description_edited_by", "descriptio
 # The entity list item's columns (EntityListItem).
 _LIST_COLUMNS = """entity_id::text, tenant, source, source_uri, title,
                classification, freshness_state, updated_at, tombstoned_at,
-               description, owner, metadata->'front_matter'->>'doc_type' AS doc_type"""
+               description, owner, metadata->'front_matter'->>'doc_type' AS doc_type,
+               quality_score, quality_rating_count"""
+
+# Entity list orders (`GET /entities?sort=`). `quality`: highest first, unrated last.
+LIST_ORDERS = {
+    "updated": "updated_at DESC",
+    "quality": "quality_score DESC NULLS LAST, updated_at DESC",
+}
+
+# The quality score (add-document-understanding D7): the mean of each principal's
+# latest score on the entity's current understanding text, and their number.
+# $1 tenant, $2 entity_id, $3 understanding_hash (NULL gives null and 0).
+_RECOMPUTE_QUALITY_SQL = """
+WITH latest AS (
+  SELECT DISTINCT ON (principal_id) principal_id, score
+  FROM opencg.understanding_rating
+  WHERE tenant = $1 AND entity_id = $2 AND understanding_hash = $3
+  ORDER BY principal_id, created_at DESC
+)
+UPDATE opencg.entity
+SET quality_score = (SELECT round(avg(score)::numeric, 2) FROM latest),
+    quality_rating_count = (SELECT count(*) FROM latest)
+WHERE tenant = $1 AND entity_id = $2
+RETURNING quality_score, quality_rating_count
+"""
+
+_MY_RATING_SQL = """
+SELECT score, comment, created_at
+FROM opencg.understanding_rating
+WHERE tenant = $1 AND entity_id = $2 AND understanding_hash = $3 AND principal_id = $4
+ORDER BY created_at DESC
+LIMIT 1
+"""
+
+
+def understanding_hash(text: str) -> str:
+    """SHA-256 of an understanding's text: what a rating is tied to."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class RatingConflict(Exception):
+    """The entity can't be rated: `not_a_document`, `tombstoned` or `no_understanding`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+async def store_understanding_on(
+    conn: Any, *, tenant: str, entity_id: str, text: str, meta: dict[str, Any]
+) -> bool:
+    """Write an understanding on `conn` (in its own transaction); False when the row is gone.
+
+    When the text's hash differs from the stored one, the quality score is
+    recomputed from ratings of the new text: normally none, so null and 0. The
+    older ratings stay in the table (D7).
+    """
+    new_hash = meta.get("understanding_hash") or understanding_hash(text)
+    meta = {**meta, "understanding_hash": new_hash}
+    async with conn.transaction():
+        current = await conn.fetchrow(
+            """SELECT understanding_meta->>'understanding_hash' AS understanding_hash
+               FROM opencg.entity
+               WHERE tenant = $1 AND entity_id = $2
+               FOR UPDATE""",
+            tenant,
+            entity_id,
+        )
+        if current is None:
+            return False
+        await conn.execute(
+            """UPDATE opencg.entity
+               SET understanding = $3, understanding_meta = $4::jsonb
+               WHERE tenant = $1 AND entity_id = $2""",
+            tenant,
+            entity_id,
+            text,
+            json.dumps(meta),
+        )
+        if current["understanding_hash"] != new_hash:
+            await conn.fetchrow(_RECOMPUTE_QUALITY_SQL, tenant, entity_id, new_hash)
+    return True
+
+
+async def record_understanding_failure_on(
+    conn: Any, *, tenant: str, entity_id: str, reason: str
+) -> None:
+    """Note the last failed attempt in `understanding_meta`; the text is left as it is."""
+    await conn.execute(
+        """UPDATE opencg.entity
+           SET understanding_meta = coalesce(understanding_meta, '{}'::jsonb)
+                                    || jsonb_build_object('last_error', $3::text,
+                                                          'last_error_at', now())
+           WHERE tenant = $1 AND entity_id = $2""",
+        tenant,
+        entity_id,
+        reason,
+    )
 
 
 def _decode_metadata(value: Any) -> dict[str, Any]:
@@ -173,10 +272,16 @@ class CatalogStore:
         source: str | None = None,
         classification: str | None = None,
         freshness_state: str | None = None,
+        quality_max: float | None = None,
+        sort: str = "updated",
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        """Admin-side list with indexed filters. Returns (rows, total)."""
+        """Admin-side list with indexed filters. Returns (rows, total).
+
+        `quality_max` keeps rows whose quality score is at or below it (unrated
+        rows have none, so they drop out); `sort` is a key of `LIST_ORDERS`.
+        """
         pool = self._require_pool()
         # Build WHERE clause with optional filters; each filter only kicks in if
         # supplied, and they all reference indexed columns.
@@ -191,13 +296,17 @@ class CatalogStore:
         if freshness_state is not None:
             params.append(freshness_state)
             clauses.append(f"freshness_state = ${len(params)}")
+        if quality_max is not None:
+            params.append(quality_max)
+            clauses.append(f"quality_score <= ${len(params)}")
         where = " AND ".join(clauses)
+        order = LIST_ORDERS[sort]
 
         list_sql = f"""
         SELECT {_LIST_COLUMNS}
         FROM opencg.entity
         WHERE {where}
-        ORDER BY updated_at DESC
+        ORDER BY {order}
         LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}
         """
         count_sql = f"SELECT count(*) FROM opencg.entity WHERE {where}"
@@ -221,7 +330,8 @@ class CatalogStore:
                parent_entity_id::text, title, body, content_hash, classification,
                freshness_state, metadata, created_at, updated_at, ingested_at,
                last_verified_at, tombstoned_at, description, owner,
-               metadata->'front_matter'->>'doc_type' AS doc_type
+               metadata->'front_matter'->>'doc_type' AS doc_type,
+               understanding, understanding_meta, quality_score, quality_rating_count
         FROM opencg.entity
         WHERE tenant = $1 AND entity_id = $2
         """
@@ -233,6 +343,8 @@ class CatalogStore:
             # metadata comes back as a JSON string from asyncpg — decode for the
             # response shape.
             data["metadata"] = _decode_metadata(data.get("metadata"))
+            if data.get("understanding_meta") is not None:
+                data["understanding_meta"] = _decode_metadata(data["understanding_meta"])
             parent = None
             if data.get("parent_entity_id"):
                 parent_row = await conn.fetchrow(
@@ -340,6 +452,110 @@ class CatalogStore:
             if on_conn is not None:
                 await on_conn(conn)
         return dict(row) if row else None
+
+    async def understanding_state(self, *, tenant: str, entity_id: str) -> Any | None:
+        """The stored `understanding_meta` of one entity (for the skip rule), or None."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            return await conn.fetchval(
+                """SELECT understanding_meta FROM opencg.entity
+                   WHERE tenant = $1 AND entity_id = $2""",
+                tenant,
+                entity_id,
+            )
+
+    async def store_understanding(
+        self, *, tenant: str, entity_id: str, text: str, meta: dict[str, Any]
+    ) -> bool:
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            return await store_understanding_on(
+                conn, tenant=tenant, entity_id=entity_id, text=text, meta=meta
+            )
+
+    async def record_understanding_failure(
+        self, *, tenant: str, entity_id: str, reason: str
+    ) -> None:
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            await record_understanding_failure_on(
+                conn, tenant=tenant, entity_id=entity_id, reason=reason
+            )
+
+    async def my_rating(
+        self, *, tenant: str, entity_id: str, understanding: str | None, principal: str
+    ) -> dict[str, Any] | None:
+        """The caller's latest rating of this understanding text, or None."""
+        if not understanding:
+            return None
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                _MY_RATING_SQL, tenant, entity_id, understanding_hash(understanding), principal
+            )
+        return dict(row) if row else None
+
+    async def rate_understanding(
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        principal: str,
+        score: int,
+        comment: str | None,
+        correlation_id: str | None,
+        on_conn: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Record a rating of the current understanding and recompute the quality score.
+
+        One transaction, under a row lock on the entity (D7): the rating row, the
+        new `quality_score` and `quality_rating_count`, and `on_conn(conn)` (the
+        pipeline's access audit row). Returns `{quality_score,
+        quality_rating_count, my_rating}`, or None when the row doesn't exist.
+        Raises `RatingConflict` for a chunk, a tombstoned document or a document
+        with no understanding.
+        """
+        pool = self._require_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            current = await conn.fetchrow(
+                """SELECT parent_entity_id::text, tombstoned_at, understanding
+                   FROM opencg.entity
+                   WHERE tenant = $1 AND entity_id = $2
+                   FOR UPDATE""",
+                tenant,
+                entity_id,
+            )
+            if current is None:
+                return None
+            if current["parent_entity_id"] is not None:
+                raise RatingConflict("not_a_document", "only a document's understanding is rated")
+            if current["tombstoned_at"] is not None:
+                raise RatingConflict("tombstoned", "a tombstoned document can't be rated")
+            if not current["understanding"]:
+                raise RatingConflict("no_understanding", "this document has no understanding yet")
+            rated_hash = understanding_hash(current["understanding"])
+            mine = await conn.fetchrow(
+                """INSERT INTO opencg.understanding_rating (
+                     tenant, entity_id, understanding_hash, principal_id,
+                     score, comment, correlation_id
+                   ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                   RETURNING score, comment, created_at""",
+                tenant,
+                entity_id,
+                rated_hash,
+                principal,
+                score,
+                comment,
+                correlation_id,
+            )
+            quality = await conn.fetchrow(_RECOMPUTE_QUALITY_SQL, tenant, entity_id, rated_hash)
+            if on_conn is not None:
+                await on_conn(conn)
+        return {
+            "quality_score": quality["quality_score"] if quality else None,
+            "quality_rating_count": quality["quality_rating_count"] if quality else 0,
+            "my_rating": dict(mine),
+        }
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         """The subset of `entity_ids` that exist and are not tombstoned.

@@ -14,6 +14,8 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
+  opencg_understanding_errors_total{reason}
+  opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
 
@@ -132,6 +134,19 @@ EXTRACTOR_ERRORS = Counter(
     "opencg_extractor_errors_total",
     "Graph extractor failures by reason.",
     labelnames=("reason",),
+    registry=REGISTRY,
+)
+
+UNDERSTANDING_ERRORS = Counter(
+    "opencg_understanding_errors_total",
+    "Document understanding failures by reason (timeout, provider, parse).",
+    labelnames=("reason",),
+    registry=REGISTRY,
+)
+UNDERSTANDING_RATINGS = Counter(
+    "opencg_understanding_ratings_total",
+    "Ratings of document understandings, by tenant and score (1-5).",
+    labelnames=("tenant", "score"),
     registry=REGISTRY,
 )
 

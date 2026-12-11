@@ -163,6 +163,10 @@ class EntityListItem(BaseModel):
     description: str | None = None
     owner: str | None = None
     doc_type: str | None = None
+    # add-document-understanding: the mean of each rater's latest score on the
+    # current understanding (1.00-5.00), null until the first rating.
+    quality_score: float | None = None
+    quality_rating_count: int = 0
 
 
 class EntityRef(BaseModel):
@@ -186,6 +190,39 @@ class EntityAuditAppearance(BaseModel):
     outcome: Literal["ok", "error"]
 
 
+class UnderstandingMeta(BaseModel):
+    """How an understanding was written. Tokens and hashes stay off the wire (D8)."""
+
+    model: str | None = None
+    prompt_version: str | None = None
+    generated_at: datetime | None = None
+    input_truncated: bool = False
+    clipped: bool = False
+    # The reason the last attempt failed (`timeout`, `provider`, `parse`), if it did.
+    last_error: str | None = None
+
+
+class UnderstandingRating(BaseModel):
+    score: int
+    comment: str | None = None
+    created_at: datetime
+
+
+class UnderstandingRatingRequest(BaseModel):
+    """`POST /entities/{id}/understanding/rating` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class UnderstandingRatingResponse(BaseModel):
+    quality_score: float | None = None
+    quality_rating_count: int = 0
+    my_rating: UnderstandingRating | None = None
+
+
 class Entity(EntityListItem):
     body: str
     content_hash: str
@@ -197,6 +234,10 @@ class Entity(EntityListItem):
     last_verified_at: datetime
     lineage: EntityLineage = Field(default_factory=EntityLineage)
     audit_appearances: list[EntityAuditAppearance] = Field(default_factory=list)
+    # add-document-understanding: documents only; null on chunks.
+    understanding: str | None = None
+    understanding_meta: UnderstandingMeta | None = None
+    my_rating: UnderstandingRating | None = None
 
 
 class EntityListResponse(BaseModel):

@@ -258,6 +258,8 @@ def test_readyz_names_the_description_script_when_the_column_is_missing(make_cli
             ("access_audit_log", "id"),
             ("entity", "search_tsv"),
             ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+            ("understanding_rating", "rating_id"),
         ]
     )
     resp = client.get("/readyz")
@@ -265,3 +267,24 @@ def test_readyz_names_the_description_script_when_the_column_is_missing(make_cli
     detail = resp.json()["detail"]
     assert "opencg.entity.description" in detail
     assert "096_entity_description.sql" in detail
+
+
+def test_readyz_names_the_understanding_script_when_the_rating_table_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity", "description"),
+            ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.understanding_rating" in detail
+    assert "097_document_understanding.sql" in detail
