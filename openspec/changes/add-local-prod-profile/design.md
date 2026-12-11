@@ -32,7 +32,15 @@ While the base file has `env_file: ../../.env`, every service in any project bui
 
 ### D3. Guards are forced by the overlay, and checked by the preflight
 
-The overlay sets `OPENCG__ENVIRONMENT: production`, `OPENCG__AUTH__MODE: oidc`, `OPENCG__AUTH__API_KEYS_FILE: ""` and `OPENCG__MCP__HTTP_TOKEN: ""` as literals on every openCG service and Keycloak, so no env file or shell variable can change them. The issuer and internal URL point at the bundled Keycloak. The preflight then refuses an env file that *tries* to set something else, so an operator learns their file is wrong instead of having it silently ignored. The services' own startup checks remain the last line.
+The overlay sets literals, scoped to the services that read each name so `isolate-service-env`'s `check-service-env` stays green:
+
+- pipeline, ingestion and MCP server: `OPENCG__ENVIRONMENT: production`, `OPENCG__AUTH__MODE: oidc`, `OPENCG__AUTH__API_KEYS_FILE: ""`, `OPENCG__MCP__HTTP_TOKEN: ""`, and the bundled Keycloak's issuer and internal URL;
+- admin UI: `OPENCG__ENVIRONMENT: production`, `OPENCG__AUTH__MODE: oidc`, and the bundled Keycloak's issuer and internal URL (it reads neither API keys nor the MCP bearer);
+- Keycloak: `OPENCG__ENVIRONMENT: production` only.
+
+No env file or shell variable can change them.
+
+The base file doesn't make any service depend on Keycloak, and a fresh realm import takes 30 seconds or more, so the overlay adds `depends_on: keycloak: condition: service_healthy` to the pipeline, ingestion, MCP server and admin UI, and `make up-local-prod` runs `up -d --wait`. The preflight then refuses an env file that *tries* to set something else, so an operator learns their file is wrong instead of having it silently ignored. The services' own startup checks remain the last line.
 
 *Alternative:* rely on the services' checks only. They already refuse most of this, but they can't refuse an `OPENCG__ENVIRONMENT=dev` that turns them off, and their errors arrive one container at a time.
 
@@ -48,14 +56,14 @@ The overlay uses Compose's `ports: !reset []` on Postgres, Qdrant, Valkey, Ollam
 
 ### D6. The preflight is deployment-agnostic
 
-`scripts/check-production-env.py <env-file> [<keycloak-env-file>]` reads env files as Compose does (reusing the parser `split-keycloak-env` added) and returns one line per violation. It knows the rules, not compose. Its rule table (names that must be unset, names that must not keep their `.env.example` value, required secrets) lives at the top of the script. This is the seam for `add-helm-chart`: its CI can render the chart's settings to an env file and run the same check.
+`scripts/check-production-env.py <env-file> [<keycloak-env-file>]` reads env files as Compose does (reusing the parser `split-keycloak-env` added) and returns one line per violation. It knows the rules, not compose. Its rule table (names that must be unset, names that must not keep their `.env.example` value, required secrets) lives at the top of the script. The app file must not hold any `KEYCLOAK_ONLY_VARIABLES` name (from `split-keycloak-env`, `packages/shared-py/src/opencg_shared/auth.py`). Required secrets are listed per file: the app file needs `OPENCG__POSTGRES__PASSWORD` and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`; the Keycloak file, checked only when it is passed, needs `OPENCG__KEYCLOAK__DB_PASSWORD` and `OPENCG__KEYCLOAK__ADMIN_PASSWORD`. So `add-helm-chart` with an external IdP passes only the app file. This is the seam for `add-helm-chart`: its CI can render the chart's settings to an env file and run the same check.
 
 ### D7. Hot reload is an opt-in overlay, and `dev` stays on built images
 
 The roadmap scope says "a source-mounted `dev` profile with hot reload". Making the default `dev` source-mounted would change what smoke, e2e, CI, the benchmark and the shared live stack run, and hide image build failures. So hot reload is `docker-compose.hot-reload.yml`, added by `make up-hot` to the same `dev` profile and project:
 
 - pipeline and ingestion: mount `services/<svc>/src` and `packages/shared-py/src` read-only and run uvicorn with `--reload` and `--reload-dir`; ingestion keeps its multiprocess-directory cleanup;
-- MCP server and admin UI: build the Dockerfile's `build` stage (which has dev dependencies), mount the service's `src` and `packages/shared` read-only, and run `tsx watch` and `next dev`;
+- MCP server and admin UI: build the Dockerfile's `build` stage (which has dev dependencies and a built `packages/shared/dist`), mount only `services/mcp-server/src` and `services/admin-ui/src` read-only, and run `tsx watch` and `next dev -H 0.0.0.0 -p 3000` (the build stage doesn't set `HOSTNAME=0.0.0.0`, so the host must be explicit). `packages/shared` is not mounted: its `package.json` exports `./dist/index.js`, so a mount would shadow the built `dist/` and nothing would rebuild it. Edits to `@opencg/shared` need `docker compose build`, as the docs will say;
 - file watchers poll (`WATCHFILES_FORCE_POLLING`, `WATCHPACK_POLLING`, `CHOKIDAR_USEPOLLING`), because bind-mount events don't reach Linux containers on macOS.
 
 `check-service-env` forbids overlay settings a service's code doesn't read; it gains an allow-list for these three watcher variables in the hot-reload overlay only.
@@ -71,7 +79,7 @@ Smoke service accounts are disabled outside `dev` and `test`, and dev users are 
 ## Risks and trade-offs
 
 - **Keycloak production mode over plain HTTP.** `start` with `KC_HTTP_ENABLED=true` and an `http://localhost` hostname works; `idp-prod-check` in PR #28 already runs it. A non-loopback bind would send tokens in clear, which is why the preflight refuses it (Open question 2).
-- **Secure cookies on `localhost`.** The admin UI runs with `NODE_ENV=production`; browsers treat `localhost` as a secure context, so its cookies work over HTTP. Any other host name would not.
+- **Secure cookies over HTTP.** `secureCookie()` (`services/admin-ui/src/lib/auth/session.ts`) ignores `NODE_ENV`: it marks cookies `Secure` only when the public URL is `https:` or the request (or `x-forwarded-proto`) is HTTPS. On `http://localhost` the session cookie is therefore not `Secure`, which is acceptable only because the preflight keeps the bind on loopback. A real deployment needs TLS so the flag is set.
 - **Hot reload diverges from the images.** A change that works under `next dev` can fail `next build`. `make up-d`, CI and the e2e suite still build images, so this shows before merge.
 - **Compose version.** `!reset` raises the minimum Compose version for `local-prod` only, to v2.24.0. `dev` keeps v2.17.0.
 - **Dependency timing.** If `restrict-dynamic-client-registration` slips, this change waits; shipping without it would publish a production-shaped stack with open registration.

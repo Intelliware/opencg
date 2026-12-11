@@ -2,7 +2,12 @@
 
 ### Requirement: Local production profile
 
-The repository SHALL provide a `local-prod` profile, started with `make up-local-prod` and stopped with `make down-local-prod`. It MUST run as its own compose project with its own volumes, use images built from the repository with no source mounts, and read its settings only from `.env.local-prod` and `.env.local-prod.keycloak`, never from `.env` or `.env.keycloak`.
+The repository SHALL provide a `local-prod` profile, started with `make up-local-prod` and stopped with `make down-local-prod`. It MUST run as its own compose project with its own volumes, use images built from the repository with no source mounts, and read its settings only from `.env.local-prod` and `.env.local-prod.keycloak`, never from `.env` or `.env.keycloak`. The openCG services MUST start only after Keycloak is healthy, and `make up-local-prod` MUST wait until the stack is healthy.
+
+#### Scenario: Services wait for Keycloak
+
+- **WHEN** an operator runs `make up-local-prod` on fresh volumes
+- **THEN** the pipeline, ingestion, MCP server and admin UI start only after Keycloak reports healthy, and the command returns once every service is healthy
 
 #### Scenario: Dev settings do not reach local-prod
 
@@ -16,7 +21,7 @@ The repository SHALL provide a `local-prod` profile, started with `make up-local
 
 ### Requirement: Production guards are forced
 
-The `local-prod` overlay MUST set, as literal values on every openCG service, `OPENCG__ENVIRONMENT=production`, `OPENCG__AUTH__MODE=oidc` against the bundled Keycloak, and empty `OPENCG__AUTH__API_KEYS_FILE` and `OPENCG__MCP__HTTP_TOKEN`. Keycloak MUST receive `OPENCG__ENVIRONMENT=production`. No env file or shell variable SHALL change these values.
+The `local-prod` overlay MUST set, as literals, `OPENCG__ENVIRONMENT=production` and `OPENCG__AUTH__MODE=oidc` against the bundled Keycloak on the pipeline, ingestion, MCP server and admin UI, and empty `OPENCG__AUTH__API_KEYS_FILE` and `OPENCG__MCP__HTTP_TOKEN` on the pipeline, ingestion and MCP server only. Keycloak MUST receive `OPENCG__ENVIRONMENT=production`. No env file or shell variable SHALL change these values.
 
 #### Scenario: Shell cannot turn the guards off
 
@@ -32,10 +37,10 @@ The `local-prod` overlay MUST set, as literal values on every openCG service, `O
 
 The `local-prod` Keycloak SHALL import its realm in production mode, with no dev users. Anonymous dynamic client registration MUST be refused on every registration endpoint the realm exposes.
 
-#### Scenario: Dev user cannot sign in
+#### Scenario: Dev users absent
 
-- **WHEN** a sign-in is attempted on the `local-prod` Keycloak as a dev user such as `alice`
-- **THEN** it fails because the user does not exist
+- **WHEN** the `local-prod` realm's users are looked up by name through the Keycloak admin API
+- **THEN** no dev user such as `alice` exists
 
 #### Scenario: Anonymous registration refused
 
@@ -49,7 +54,7 @@ In `local-prod`, only the admin UI, the MCP server and Keycloak SHALL publish a 
 #### Scenario: Data stores unreachable from the host
 
 - **WHEN** the `local-prod` stack is running
-- **THEN** `docker compose port` reports no published port for Postgres, Qdrant, Valkey, Ollama, OPA, the pipeline or ingestion
+- **THEN** `docker compose port` reports no published port for Postgres, Qdrant, Valkey, Ollama, the OTel collector, OPA, the pipeline or ingestion
 
 #### Scenario: Side by side with dev
 
@@ -67,7 +72,12 @@ The `local-prod` profile MUST NOT include Prometheus, Tempo, Grafana or any othe
 
 ### Requirement: Production env preflight
 
-`scripts/check-production-env.py` SHALL take env file paths, not compose files, and print one line per violation. It MUST refuse a missing or git-tracked file, an `OPENCG__ENVIRONMENT` other than `production`, an auth mode other than `oidc`, a set API-keys file, legacy MCP bearer or removed stopgap setting, and a non-loopback bind address.
+`scripts/check-production-env.py` SHALL take env file paths, not compose files, and print one line per violation. It MUST refuse a missing or git-tracked file, an `OPENCG__ENVIRONMENT` other than `production`, an auth mode other than `oidc`, a set API-keys file, legacy MCP bearer or removed stopgap setting, a Keycloak-only variable in the app file, and a non-loopback bind address.
+
+#### Scenario: Keycloak-only variable in the app file refused
+
+- **WHEN** `.env.local-prod` sets `OPENCG__KEYCLOAK__ADMIN_PASSWORD`
+- **THEN** the preflight names the setting, does not print its value, and exits non-zero
 
 #### Scenario: Wrong environment refused
 
@@ -81,7 +91,12 @@ The `local-prod` profile MUST NOT include Prometheus, Tempo, Grafana or any othe
 
 ### Requirement: Preflight refuses known and missing secrets
 
-The preflight MUST refuse any value starting `dev-only-`, any secret left at its value in `.env.example` or `.env.keycloak.example`, and any required secret that is unset or empty. It MUST name the setting and never print its value.
+The preflight MUST refuse any value starting `dev-only-`, any secret left at its value in `.env.example` or `.env.keycloak.example`, and any required secret that is unset or empty. Required secrets are per file: the app file needs the Postgres password and admin UI client secret; the Keycloak file, checked only when passed, needs its database and admin passwords. It MUST name the setting and never print its value.
+
+#### Scenario: App file alone is enough
+
+- **WHEN** the preflight is run on an app env file only, with every app secret set
+- **THEN** it reports no missing Keycloak secret
 
 #### Scenario: Default Postgres password refused
 
@@ -113,7 +128,7 @@ The preflight MUST refuse any value starting `dev-only-`, any secret left at its
 
 ### Requirement: Live local-prod check
 
-`make smoke-local-prod` SHALL check a running `local-prod` stack: the forced settings in each container, unreachable unpublished ports, refusal of requests without a token, with an API key or as a dev user, refusal of anonymous registration, and a successful MCP retrieve with a temporary client it creates and always deletes.
+`make smoke-local-prod` SHALL check a running `local-prod` stack: the forced settings in each container, no published port for the eight unpublished services, the dev users absent from the realm, refusal of requests without a token or with an API key, refusal of anonymous registration, and a successful MCP retrieve with a temporary client it creates and always deletes.
 
 #### Scenario: Temporary client removed
 
