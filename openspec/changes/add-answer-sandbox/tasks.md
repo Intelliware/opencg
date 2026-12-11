@@ -1,0 +1,63 @@
+## 1. Roadmap and prerequisites
+
+- [x] 1.1 Add the `add-answer-sandbox` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
+- [ ] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes.
+- [ ] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question).
+- [ ] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
+
+## 2. One tool list
+
+- [ ] 2.1 Export the MCP server's `TOOL_DEFINITIONS` and its implemented-tool list to `packages/shared/mcp-tools.json` with a generator script (`pnpm --filter mcp-server gen:tools`).
+- [ ] 2.2 Add a vitest that regenerates the file in memory and fails when the committed copy differs (D2).
+- [ ] 2.3 Load the file in the pipeline at start-up; a unit test asserts the sandbox offers exactly `retrieve_for_context` and `traverse_graph` with the MCP descriptions and schemas.
+
+## 3. Chat client
+
+- [ ] 3.1 Add `OllamaChat.turn(messages, tools, think)` returning text, tool calls, reasoning text, stop reason, tokens and latency; unparseable arguments come back marked, not raised. Unit tests with `httpx.MockTransport` for a tool call, malformed arguments, a reasoning field and a timeout.
+- [ ] 3.2 Read capabilities from `/api/show` at start-up; a failed read logs a warning and means no `thinking`. Tests for both.
+- [ ] 3.3 Build the pipeline's chat client from `providers.chat` when set; leave it unset otherwise.
+
+## 4. Sandbox route and loop
+
+- [ ] 4.1 Add `SandboxCfg` (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`) to the config loader, with defaults and `.env.example` lines.
+- [ ] 4.2 Add wire types for the request and every event (D6) in `opencg_shared/types.py` and `packages/shared`.
+- [ ] 4.3 Add the `sandbox/` package: the system prompt `sandbox-prompt/v1` (D4), fragment labelling and tool-result text (D5), the loop (D3), citation parsing, and the event stream (D6).
+- [ ] 4.4 Run `retrieve_for_context` through `_retrieve` with tool `sandbox` and the question's correlation ID, and `traverse_graph` through the graph handler, both with the caller's auth (D2).
+- [ ] 4.5 Add `("POST", "/sandbox/chat"): "sandbox.chat"` to `ROUTE_ACTIONS`; add `sandbox.chat` for `reader` and `admin` to `infra/opa/data/opencg.json` and the demo data; policy tests; `make opa-revision && make opa-test`.
+- [ ] 4.6 Limits (D8): 422 for size, 429 `sandbox_rate_limited` with `Retry-After` from a Valkey hourly counter, 409 `sandbox_busy` from a Valkey lock, 503 `sandbox_unavailable`.
+- [ ] 4.7 Accounting: `record_stage_tokens(stage="sandbox_answer", ...)` on every model call, `opencg_sandbox_turns_total{outcome}` in `metrics.py`, and a panel on the retrieval dashboard; `make check-dashboards` passes.
+- [ ] 4.8 Unit tests with a scripted fake chat client: a tool call then an answer; the tool-call limit; a tool error; a provider timeout; citations, unknown citations and unused fragments; context events in order; no question or answer text in logs (caplog).
+
+## 5. Smoke
+
+- [ ] 5.1 Teach `tests/smoke/chat_stub/server.py` a scripted sandbox exchange: when tools are offered and no tool result is present, call `retrieve_for_context` with the question; otherwise answer citing `[F1]`.
+- [ ] 5.2 Add a smoke check: one question, the stream ends in `answer`, `F1` resolves, and the audit row has tool `sandbox`. Also check 503 with the sandbox disabled, through a pipeline unit test rather than a second stack.
+
+## 6. Admin UI
+
+- [ ] 6.1 Add the streaming route handler under `src/app/api/proxy/sandbox/chat/route.ts` (no buffering, `Cache-Control: no-store`, abort forwarded upstream).
+- [ ] 6.2 Add components with stories: `SandboxChat`, `SandboxAnswer` (with citation chips), `SandboxTimeline`, `ContextWindowView`, `SourceFragmentCard` and `SandboxStates`.
+- [ ] 6.3 Add `src/app/sandbox/page.tsx` with the layout and states in D11; plain-text rendering only; "Copy trace".
+- [ ] 6.4 Add "Ask" to `nav.ts`, "Ask a question" to `commands.ts`, and `G A` to `shortcuts.ts`.
+- [ ] 6.5 Vitest for the event parser and the citation-to-fragment mapping; a test that markup in an answer renders literally.
+- [ ] 6.6 Add `e2e/sandbox.spec.ts` as `alice` and `bob` against the chat stub, and `/sandbox` to the accessibility, layout and hydration-stress route lists.
+
+## 7. Documentation
+
+- [ ] 7.1 `docs/ADMIN_UI.md`: the Ask page and what each tab shows.
+- [ ] 7.2 `docs/API.md`: `POST /sandbox/chat`, its request, its events and its error codes.
+- [ ] 7.3 `docs/OPERATIONS.md`: enabling and narrowing the sandbox, limits, and cost.
+- [ ] 7.4 The README's admin UI line, and the "Admin UI pages" line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`; `make check-agent-guides` and `make check-docs` pass.
+
+## 8. Verification and acceptance
+
+- [ ] 8.1 `make ci-static`, `make smoke` and `make e2e` pass.
+- [ ] 8.2 Fidelity (D13): for 10 demo questions, Sources equals `/retrieve`'s fragments for the same query and identity, and the audit rows match.
+- [ ] 8.3 Entitlement (D13): 10 questions as `demo-reader` near confidential topics; no confidential fragment in any event.
+- [ ] 8.4 Grounding display: every `[Fn]` across the runs resolves or is listed as unknown.
+- [ ] 8.5 Owner usability check on the demo stack: "which document did this answer come from?" is answerable from the page alone.
+- [ ] 8.6 Record the acceptance run's Ollama Cloud spend here.
+
+## 9. Archive
+
+- [ ] 9.1 `openspec archive add-answer-sandbox` and delete its roadmap item in the same pull request.
