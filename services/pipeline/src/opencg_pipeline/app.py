@@ -55,6 +55,7 @@ _VERSION = "0.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg = load_config()
+    cfg.warn_if_chat_unset(logging.getLogger(__name__))
     # Refuse unsafe auth configuration before serving anything (design D1, D1a).
     auth_settings = settings_from_env(
         tenant=cfg.tenant, stub_principal=cfg.identity.principal, stub_roles=cfg.identity.roles

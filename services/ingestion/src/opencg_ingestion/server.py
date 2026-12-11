@@ -17,7 +17,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from opencg_pipeline.providers import OllamaEmbeddings
+from opencg_pipeline.providers import OllamaEmbeddings, model_unavailable_warning
 from opencg_pipeline.security import make_guard, principal_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -65,6 +65,7 @@ async def lifespan(app: FastAPI):
         config_endpoint=cfg.telemetry.otlp_endpoint,
         export_logs=cfg.telemetry.export_logs,
     )
+    cfg.warn_if_chat_unset(log)
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
@@ -140,7 +141,11 @@ async def readyz() -> dict:
         raise HTTPException(status_code=503, detail=f"ollama: {exc}") from exc
     finally:
         await embeddings.close()
-    return {"status": "ready"}
+    body: dict = {"status": "ready"}
+    warning = model_unavailable_warning()
+    if warning:
+        body["warnings"] = [warning]
+    return body
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
