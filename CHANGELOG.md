@@ -21,6 +21,11 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Reranking and compression** (`add-rerank-and-compression`), both off by default until the benchmark keeps them:
+  - a rerank stage after access control scores up to `max(top_k, 20)` allowed candidates with a local cross-encoder (`bge-reranker-v2-m3` on a pinned llama.cpp server, the optional `reranker` service in the `rerank` compose profile, `make up-d RERANK=1`) and keeps the best `top_k`. It goes through a new `Reranker` provider protocol and `/v1/rerank` adapter, counts its tokens and zero cost under `stage="rerank"`, and falls back to fused order if the reranker fails;
+  - a compression stage drops duplicate text, then whole fragments that don't fit the budget, and shortens the best fragment (marked ` […]`) only when nothing whole fits;
+  - switches `OPENCG__RETRIEVAL__RERANK__ENABLED` and `OPENCG__RETRIEVAL__COMPRESSION__ENABLED`; audit decisions `rerank_cut` and `duplicate`, `rerank_score` and `truncated` fields, `model_versions.reranker` and `retriever_versions.compress`;
+  - the benchmark harness renders the compose configuration it hashes with the same env files the demo stack starts with.
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;

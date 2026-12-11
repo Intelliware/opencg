@@ -39,8 +39,8 @@
 
 ## 7. Docs
 
-- [ ] 7.1 `docs/OPERATIONS.md`: a "Reranking and compression" section (what each does, how to turn them on, the settings, checking fallbacks and latency); the new variables in the settings table; the new stages in the trace and dashboard lines
-- [ ] 7.2 `docs/ARCHITECTURE.md` and the README's stage table and status line; `.env.example` (commented switches); `CHANGELOG.md`. Run `make check-docs`
+- [x] 7.1 `docs/OPERATIONS.md`: a "Reranking and compression" section (what each does, how to turn them on, the settings, checking fallbacks and latency); the new variables in the settings table; the new stages in the trace and dashboard lines
+- [x] 7.2 `docs/ARCHITECTURE.md` and the README's stage table and status line; `.env.example` (commented switches); `CHANGELOG.md`. Run `make check-docs`
 
 ## 8. Measure (design D10; live stack and paid runs, by the owner)
 

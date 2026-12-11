@@ -11,10 +11,12 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
+| Rerank (optional) | Which answer best? | A local cross-encoder scores the question against up to `top_k` or 20 allowed candidates, whichever is larger, and keeps the best `top_k`. If it fails, the original order stands |
+| Compress (optional) | How to fit more? | Drops candidates that repeat a higher-ranked one, then whole candidates that don't fit the budget; it shortens text only when nothing whole fits |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
-Intent classification, reranking and token-budget compression are planned stages; see [`ROADMAP.md`](../ROADMAP.md).
+Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification is a planned stage; see [`ROADMAP.md`](../ROADMAP.md).
 
 ## Services and stores
 
