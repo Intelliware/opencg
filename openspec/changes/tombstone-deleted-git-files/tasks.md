@@ -56,7 +56,7 @@
 
 ## 6. Verify
 
-- [ ] 6.1 Offline: `make lint typecheck`, `make test-pipeline test-ingestion test-shared test-mcp test-ui`, `make check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate tombstone-deleted-git-files --strict`
+- [x] 6.1 Offline: `make lint typecheck`, `make test-pipeline test-ingestion test-shared test-mcp test-ui`, `make check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate tombstone-deleted-git-files --strict` (Done 2026-12-10, all green, plus `make test-scripts` and `make test-bench`. `make secrets-scan` not run: it scans no commits from a git worktree; the pre-push secret grep found nothing.)
 - [ ] 6.2 Live stack (owner), with a scratch repository inside the ingestion container:
   1. Create it: `docker compose -f infra/compose/docker-compose.yml exec -T ingestion sh -c 'set -e; d=/tmp/opencg-tombstone-check; rm -rf $d; mkdir -p $d; cd $d; git init -q; git config user.name t; git config user.email t@localhost; printf "# Keep\n\nkeep me\n" > keep.md; printf "# Gone\n\ndelete me\n" > gone.md; printf "# Move\n\nmove me\n" > move.md; git add .; git commit -qm one'`
   2. Ingest it twice with `make ingest-git REPO=/tmp/opencg-tombstone-check`; the second summary ends `tombstoned=0`
