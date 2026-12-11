@@ -10,10 +10,10 @@ make up-d    # build + start in the background
 make ps      # check status
 make logs    # follow combined logs
 make down    # stop (keeps volumes); also removes the optional observability containers
-make down-v  # stop + DELETE volumes (loses everything, incl. Prometheus/Tempo/Grafana data)
+make down-v  # stop + DELETE volumes (loses everything, incl. Prometheus/Tempo/Loki/Grafana data)
 ```
 
-Prometheus, Tempo and Grafana are **not** started by `make up-d`. They are an optional overlay you turn on with `make up-obs`; see [Observability](#observability).
+Prometheus, Tempo, Loki and Grafana are **not** started by `make up-d`. They are an optional overlay you turn on with `make up-obs`; see [Observability](#observability).
 
 First start downloads the Postgres+AGE image, the Qdrant image, the Valkey image, and the Ollama image, and then pulls the configured embedding model (~270 MB for `nomic-embed-text`). Expect 3–5 minutes on a typical laptop.
 
@@ -328,7 +328,7 @@ The default stack (`make up-d`) runs only what a real deployment needs. Test wir
 - `infra/compose/docker-compose.smoke.yml` (`make smoke`, `make smoke-cloud`, `make e2e`) adds the deterministic `smoke-chat` stub, mounts the committed fixture into ingestion, and allows local repository paths under `/tmp`.
 - `infra/compose/docker-compose.e2e.yml` (`make e2e` only) points ingestion's extraction at `smoke-chat`, so a "Run now" from the UI never calls a provider. `OPENCG_TEST_AUTH_MODE` picks the auth mode for `make smoke`, `make smoke-obs` and `make e2e`: `oidc` (the default) adds `infra/compose/docker-compose.oidc.yml` and the `idp` profile, so every service runs in `oidc` mode against the bundled Keycloak and the auth stages run; `none` is the faster path and prints each auth stage it skips.
 
-A third overlay, `infra/compose/docker-compose.observability.yml`, is not a test overlay: it is the optional Prometheus, Tempo and Grafana stack, applied by `make up-obs` and `make smoke-obs` only (see [Observability](#observability)).
+A third overlay, `infra/compose/docker-compose.observability.yml`, is not a test overlay: it is the optional Prometheus, Tempo, Loki and Grafana stack, applied by `make up-obs` and `make smoke-obs` only (see [Observability](#observability)).
 
 After the e2e suite, its teardown removes `admin-ui-gated` and `smoke-chat` and recreates ingestion with your `.env` settings. Set `E2E_KEEP_OVERLAY=1` to skip that between runs. After `make smoke`, ingestion keeps the smoke overlay (the fixture mount and `/tmp` local roots) until it is next recreated, for example by `make up-d`.
 
@@ -576,8 +576,8 @@ The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `ma
 
 ### Observability troubleshooting
 
-- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
-- **No traces in Tempo**: check that the collector loaded both configs (`docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
+- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200` and `loki` on `:3100`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **No traces in Tempo**: check that the collector loaded all three configs (`otel-collector.yaml`, `otel-collector.tempo.yaml` and `otel-collector.loki.yaml`; `docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
 - **Grafana shows "No data"**: the time range may predate the first scrape, or a family has not been written yet (for example `opencg_provider_errors_total` stays empty until a provider call fails).
 - **No logs in Loki**: check that Loki is ready (`curl localhost:3100/ready`) and that the collector loaded all three configs (its log should show the `otlphttp/loki` exporter; run `make up-obs` again if not). A service only ships logs when the overlay set `OPENCG__TELEMETRY__EXPORT_LOGS=true` on it, so a service started with plain `make up-d` ships nothing until you run `make up-obs`. Lines can take a few seconds to appear. Query by label, for example `{service_name="opencg-pipeline"}`, before adding filters.
 - **Grafana port clash**: move it with `OPENCG__GRAFANA__HOST_PORT` in `.env`.

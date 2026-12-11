@@ -546,9 +546,12 @@ for stream in result:
     for value in stream.get("values") or []:
         labels = dict(base)
         if len(value) > 2 and isinstance(value[2], dict):
-            for group in value[2].values():
+            # Categorised ({"structuredMetadata": {...}, "parsed": {...}}) or flat.
+            for key, group in value[2].items():
                 if isinstance(group, dict):
                     labels.update(group)
+                else:
+                    labels[key] = group
         entries.append({"line": value[1], "labels": labels})
 print(json.dumps(entries))
 '
@@ -636,10 +639,15 @@ except Exception:
     print("could not read the opencg-loki or opencg-tempo datasource")
     raise SystemExit(0)
 fields = (loki.get("jsonData") or {}).get("derivedFields") or []
-link = [f for f in fields if f.get("matcherRegex") == "trace_id" and f.get("datasourceUid") == "opencg-tempo"]
+link = [
+    f for f in fields
+    if f.get("matcherType") == "label"
+    and f.get("matcherRegex") == "trace_id"
+    and f.get("datasourceUid") == "opencg-tempo"
+]
 t2l = (tempo.get("jsonData") or {}).get("tracesToLogsV2") or {}
 if not link:
-    print("opencg-loki has no trace_id link to opencg-tempo")
+    print("opencg-loki has no trace_id label-matcher link to opencg-tempo")
 elif link[0].get("url") != "${__value.raw}":
     url = link[0].get("url")
     print(f"opencg-loki trace link url is {url!r}, want the literal ${{__value.raw}}")

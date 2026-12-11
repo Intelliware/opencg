@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from opencg_shared import logs, otel
+from opencg_shared import otel
 from opencg_shared.logs import (
     REDACTED,
     OtlpLogHandler,
@@ -248,6 +248,8 @@ def clean_export(monkeypatch):
         return exporter
 
     monkeypatch.setattr(mod, "OTLPLogExporter", fake)
+    # Each test is a fresh process as far as setup_otel is concerned.
+    monkeypatch.setattr(otel, "_SETUP_DONE", [])
     yield created
     root = logging.getLogger()
     for handler in list(root.handlers):
@@ -265,6 +267,14 @@ def test_export_off_by_default(monkeypatch, clean_export):
 
 def test_disabled_endpoint_wins(monkeypatch, clean_export):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
+    setup_otel("opencg-test", export_logs=True)
+    assert not has_log_export()
+    assert clean_export == []
+
+
+def test_first_setup_call_owns_log_export(monkeypatch, clean_export):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
+    setup_otel("opencg-test", export_logs=False)
     setup_otel("opencg-test", export_logs=True)
     assert not has_log_export()
     assert clean_export == []
@@ -434,5 +444,95 @@ def test_log_export_leaves_global_logger_provider_unset(monkeypatch, clean_expor
     assert not isinstance(_logs.get_logger_provider(), LoggerProvider)
 
 
-def test_module_state_service_name(stream):
-    assert logs._STATE["service"] == "opencg-test"
+# ----- Review round 1: failure paths ---------------------------------------------
+
+
+def test_uvicorn_exception_logs_frames_and_type_not_the_message(stream, exported):
+    message = " ".join(["query was", "amber-context", "protocol"])  # not in the frame's source line
+    try:
+        raise ValueError(message)
+    except ValueError:
+        logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+    (line,) = _lines(stream)
+    assert "amber-context" not in json.dumps(line)
+    assert "ValueError (message not logged)" in line["exception"]
+    assert "test_logs.py" in line["exception"]
+    (data,) = exported.get_finished_logs()
+    assert "amber-context" not in json.dumps(dict(data.log_record.attributes))
+
+
+def test_span_correlation_id_must_be_a_valid_token(stream):
+    with stage_span(TRACER, "pipeline.retrieve", "free text with spaces"):
+        logging.getLogger("t").info("bad")
+    with stage_span(TRACER, "pipeline.retrieve", "sk-fake-abcdefghijklmnop0123"):
+        logging.getLogger("t").info("key-like")
+    bad, keylike = _lines(stream)
+    assert "correlation_id" not in bad
+    assert keylike["correlation_id"] == REDACTED
+
+
+def test_non_primitive_field_values_are_redacted(stream):
+    import httpx
+
+    logging.getLogger("t").info(
+        "x",
+        extra={
+            "fields": {
+                "url": httpx.URL("https://user:fake-pw@git.example.com/r.git"),
+                "path": Path("/tmp/a"),
+                "err": RuntimeError("Bearer abcdefghijkl"),
+            }
+        },
+    )
+    (line,) = _lines(stream)
+    assert line["url"] == "https://[REDACTED]@git.example.com/r.git"
+    assert line["path"] == "/tmp/a"
+    assert line["err"] == "Bearer [REDACTED]"
+
+
+def test_failing_probe_logs_error_and_handled_5xx_logs_info(stream):
+    from fastapi.responses import JSONResponse
+
+    app = _app()
+
+    @app.get("/readyz")
+    def readyz():
+        raise RuntimeError("backend down")
+
+    @app.get("/busy")
+    def busy():
+        return JSONResponse({"detail": "x"}, status_code=503)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    client.get("/readyz")
+    client.get("/busy")
+    probe, busy_line = _request_lines(stream)
+    assert probe["level"] == "error" and probe["status"] == 500
+    assert busy_line["level"] == "info" and busy_line["status"] == 503
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("1", True),
+        ("TRUE", True),
+        (" yes ", True),
+        ("on", True),
+        ("0", False),
+        ("off", False),
+        ("", False),
+    ],
+)
+def test_export_switch_values_match_typescript(value, expected):
+    from opencg_shared.config import TelemetryCfg
+
+    assert TelemetryCfg(export_logs=value).export_logs is expected
+
+
+@pytest.mark.parametrize("value", ["t", "y", "maybe"])
+def test_export_switch_rejects_other_values(value):
+    from opencg_shared.config import TelemetryCfg
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        TelemetryCfg(export_logs=value)

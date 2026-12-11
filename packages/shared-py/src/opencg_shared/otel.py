@@ -77,9 +77,13 @@ def setup_otel(
     fully offline runs (no exporter is wired in that case). When the env var is
     unset, `config_endpoint` (from `telemetry.otlp_endpoint`) is used.
 
-    Later calls return a tracer and install nothing: OTel refuses to replace the
+    Later calls return a tracer and install nothing, whatever their arguments:
+    the first call owns both tracing and log export. OTel refuses to replace the
     global tracer provider, and a second log exporter would duplicate every line.
     """
+    if _SETUP_DONE:
+        return trace.get_tracer(service_name)
+    _SETUP_DONE.append(True)
     endpoint = resolve_endpoint(config_endpoint)
     resource = Resource.create({"service.name": service_name, "service.namespace": namespace})
     if not isinstance(trace.get_tracer_provider(), TracerProvider):
@@ -95,6 +99,10 @@ def setup_otel(
     if export_logs and not export_disabled(endpoint):
         _setup_log_export(resource, endpoint)
     return trace.get_tracer(service_name)
+
+
+# Non-empty once setup_otel has run in this process (a list, so tests can clear it).
+_SETUP_DONE: list[bool] = []
 
 
 def _setup_log_export(resource: Resource, endpoint: str) -> None:

@@ -144,7 +144,13 @@ async def test_graphifyy_failure_logs_type_and_source_not_the_quote(monkeypatch,
         raise ValueError("unexpected token at line 3: 'ACQUIRE NORTHWIND QUIETLY'")
 
     monkeypatch.setattr(gex, "extract", quoting_extract)
-    tracer = TracerProvider().get_tracer("test")
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    spans = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(spans))
+    tracer = provider.get_tracer("test")
     chunks, graph = await pipeline_runner._extract_code(
         tracer, _doc("src/plan.py", "x = 1\n"), Path("src/plan.py")
     )
@@ -153,3 +159,8 @@ async def test_graphifyy_failure_logs_type_and_source_not_the_quote(monkeypatch,
     assert "ValueError" in line["message"]
     assert "git://repo/src/plan.py" in line["message"]
     assert "NORTHWIND" not in json.dumps(lines())
+    # The span carries the type only: span events reach the collector's log and Tempo.
+    (span,) = spans.get_finished_spans()
+    assert span.attributes["error.type"] == "ValueError"
+    assert not span.events
+    assert "NORTHWIND" not in json.dumps(dict(span.attributes))

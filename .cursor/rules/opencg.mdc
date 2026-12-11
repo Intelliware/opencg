@@ -118,7 +118,7 @@ infra/tempo/                        tempo.yaml, Tempo 3 monolithic (observabilit
 infra/grafana/                      provisioning/ + dashboards/*.json (observability overlay only)
 infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
-infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Grafana overlay (make up-obs)
+infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Loki/Grafana overlay (make up-obs)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
 scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)
@@ -142,7 +142,7 @@ cp .env.example .env
 make up-d                                                    # build + start
 make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
 make smoke && make e2e                                       # end-to-end verification
-make up-obs && make smoke-obs                               # OPTIONAL: Prometheus/Tempo/Grafana (Grafana on :3030)
+make up-obs && make smoke-obs                               # OPTIONAL: Prometheus/Tempo/Loki/Grafana (Grafana on :3030)
 open http://localhost:3000                                   # admin UI
 ```
 

@@ -911,8 +911,9 @@ if [ "$SMOKE_OBS" = "1" ]; then
     | python3 -c '
 import datetime, sys
 raw = sys.stdin.read().strip()
+# Whole seconds are enough, and Python before 3.11 rejects trimmed fractions.
 try:
-    started = datetime.datetime.fromisoformat(raw[:26].rstrip("Z") + "+00:00")
+    started = datetime.datetime.fromisoformat(raw[:19] + "+00:00")
 except ValueError:
     raise SystemExit(0)
 print(int(started.timestamp()) * 1_000_000_000)

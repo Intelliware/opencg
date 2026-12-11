@@ -55,6 +55,19 @@ describe("buildLogLine", () => {
   });
 });
 
+describe("non-primitive field values", () => {
+  it("are stringified and redacted", () => {
+    const line = buildLogLine({
+      service: "opencg-mcp-server",
+      level: "info",
+      message: "x",
+      fields: { url: new URL("https://user:fake-pw@git.example.com/r.git"), err: new Error("Bearer abc") },
+    });
+    expect(line.url).toBe("https://[REDACTED]@git.example.com/r.git");
+    expect(line.err).toBe("Error: Bearer [REDACTED]");
+  });
+});
+
 describe("log", () => {
   let lines: string[];
   let restore: () => void;

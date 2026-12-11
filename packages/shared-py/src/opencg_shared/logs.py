@@ -35,19 +35,28 @@ from opentelemetry._logs import LogRecord, SeverityNumber
 REDACTED = "[REDACTED]"
 MAX_FIELD_DEPTH = 3
 
-_TEXT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+
+def _mask_pair(match: re.Match[str]) -> str:
+    value = match.group(3)
+    quote = value[0] if value[:1] in ("'", '"') else ""
+    return f"{match.group(1)}{match.group(2)}{quote}{REDACTED}{quote}"
+
+
+_TEXT_RULES: tuple[tuple[re.Pattern[str], Any], ...] = (
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), REDACTED),
     (re.compile(r"\b(?:sk-|ock_)[A-Za-z0-9_-]{16,}"), REDACTED),
     (re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@"), r"\1" + REDACTED + "@"),
-    (re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1" + REDACTED),
+    (re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE), r"\1" + REDACTED),
     (
+        # `name=value`, `name: value`, `"name": "value"` or `'name': 'value'`;
+        # a quoted value is masked whole, spaces and all.
         re.compile(
             r"\b(password|passwd|secret|client_secret|api_key|api-key|apikey|token"
             r"|access_token|refresh_token|id_token)"
-            r"(\"?\s*[=:]\s*)(\"?)[^\s\"',;&]+",
+            r"([\"']?\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s\"',;&]+)",
             re.IGNORECASE,
         ),
-        r"\1\2\3" + REDACTED,
+        _mask_pair,
     ),
 )
 
@@ -110,7 +119,6 @@ CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _CORRELATION: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "opencg_correlation_id", default=None
 )
-_STATE: dict[str, str] = {"service": "opencg"}
 
 
 # ----- Redaction ------------------------------------------------------------
@@ -136,9 +144,12 @@ def _redact_value(value: Any, depth: int) -> Any:
             str(k): REDACTED if _sensitive(str(k)) else _redact_value(v, depth + 1)
             for k, v in value.items()
         }
-    if isinstance(value, list | tuple):
+    if isinstance(value, list | tuple | set | frozenset):
         return [_redact_value(v, depth) for v in value]
-    return value
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    # URLs, paths, exceptions, ...: what `json.dumps(default=str)` would print, redacted.
+    return redact_text(str(value))
 
 
 def redact_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
@@ -167,16 +178,30 @@ def correlation_scope(correlation_id: str | None) -> Iterator[None]:
 
 
 def current_log_correlation_id() -> str | None:
-    """The scope's ID, else the current span's `correlation_id` attribute."""
-    scoped = _CORRELATION.get()
-    if scoped:
-        return scoped
-    attrs = getattr(trace.get_current_span(), "attributes", None)
-    if attrs:
-        value = attrs.get("correlation_id")
-        if isinstance(value, str) and value:
-            return value
-    return None
+    """The scope's ID, else the current span's `correlation_id` attribute.
+
+    Both are checked against the header rule (a `/retrieve` body can carry any
+    string) and redacted, so a line never carries free text or a key as its ID.
+    """
+    from opencg_shared.otel import current_correlation_id
+
+    value = _CORRELATION.get() or valid_correlation_id(current_correlation_id())
+    return redact_text(value) if value else None
+
+
+def _format_exception(record: logging.LogRecord) -> str:
+    """The record's traceback; for uvicorn's records, frames and type only.
+
+    Uvicorn logs an unhandled request exception with its message, which can
+    quote request input or document text. The request line already records the
+    500; the frames and the exception type are what an operator needs.
+    """
+    exc_type, exc, tb = record.exc_info  # type: ignore[misc]
+    if record.name.startswith("uvicorn"):
+        frames = "".join(traceback.format_tb(tb)).rstrip()
+        name = getattr(exc_type, "__name__", "Exception")
+        return f"Traceback (most recent call last):\n{frames}\n{name} (message not logged)"
+    return "".join(traceback.format_exception(exc_type, exc, tb)).rstrip()
 
 
 class ContextFilter(logging.Filter):
@@ -198,8 +223,7 @@ class ContextFilter(logging.Filter):
         fields = getattr(record, "fields", None)
         record.fields = redact_fields(fields) if isinstance(fields, Mapping) else {}
         if record.exc_info:
-            formatted = "".join(traceback.format_exception(*record.exc_info)).rstrip()
-            record.exc_text = redact_text(formatted)
+            record.exc_text = redact_text(_format_exception(record))
             record.exc_info = None
         elif record.exc_text:
             record.exc_text = redact_text(record.exc_text)
@@ -317,7 +341,6 @@ def configure_logging(
     (`request_log_middleware` replaces it, without query strings) and quiets
     httpx, which logs every request URL at INFO.
     """
-    _STATE["service"] = service_name
     root = logging.getLogger()
     for handler in list(root.handlers):
         if _is_ours(handler, "stderr"):
@@ -387,17 +410,19 @@ async def request_log_middleware(request: Any, call_next: Any) -> Any:
     started = time.perf_counter()
     probe = request.url.path in PROBE_PATHS
     status = 500
+    raised = True
     try:
         with correlation_scope(correlation_id):
             try:
                 response = await call_next(request)
                 status = response.status_code
+                raised = False
                 return response
             finally:
-                if probe:
-                    level = logging.DEBUG
-                elif status >= 500:
+                if raised:
                     level = logging.ERROR
+                elif probe:
+                    level = logging.DEBUG
                 else:
                     level = logging.INFO
                 _request_log.log(

@@ -394,7 +394,9 @@ async def _extract_code(
                 doc.source_uri,
                 type(exc).__name__,
             )
-            span.record_exception(exc)
+            # The type only: the exception message can quote the document, and
+            # span events reach the collector's log and Tempo.
+            span.set_attribute("error.type", type(exc).__name__)
             return chunk_text(doc.body, headings=False), None
         span.set_attribute("latency_ms", int((time.perf_counter() - start) * 1000))
         return chunks, graphify_result

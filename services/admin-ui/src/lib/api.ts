@@ -37,6 +37,8 @@ export async function pipelineFetch(path: string, action: string, init: RequestI
   const correlationId = crypto.randomUUID();
   const ids = newTraceContext();
   const method = (init.method ?? "GET").toUpperCase();
+  // Before the clock and the try: a session-store or IdP failure is not a pipeline call.
+  const authHeaders = await pipelineAuthHeaders();
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   let res: Response;
@@ -48,7 +50,7 @@ export async function pipelineFetch(path: string, action: string, init: RequestI
         ...(init.headers as Record<string, string> | undefined),
         "x-correlation-id": correlationId,
         traceparent: traceparent(ids),
-        ...(await pipelineAuthHeaders()),
+        ...authHeaders,
       },
     });
   } catch (err) {
