@@ -1,18 +1,25 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
-### Requirement: Tenant filter on every vector search
+### Requirement: Vector-search wrapper for admin queries
 
-Every Qdrant search (the retrieval dense leg and `POST /search/vector`) SHALL include a `must` payload condition `tenant == <caller's tenant>`. A caller-supplied filter on `tenant` MUST be rejected rather than merged; `POST /search/vector` MUST answer it with `422` and `code = "invalid_arguments"`, never `500`.
+The vector index module SHALL expose one RRF-fused cross-collection search function used by stage 3 and `POST /search/vector`, surfacing `collection` per hit and requiring `tenant`. Every Qdrant query MUST include a `must` payload condition `tenant == <caller's tenant>`, with all other caller filters pushed down beside it. A caller-supplied `tenant` filter MUST be rejected (`ValueError` in the wrapper; `422` with `code = "invalid_arguments"` on `POST /search/vector`, never `500`).
 
-#### Scenario: Dense leg only sees the caller's tenant
+#### Scenario: Cross-collection search
 
-- **WHEN** both tenants hold a chunk embedding the same text and an `acme` caller retrieves it
-- **THEN** the Qdrant query carries `tenant == "acme"` and only the `acme` chunk is returned
+- **WHEN** the pipeline calls the wrapper with `top_k = 10`, `tenant = "acme"`, and no caller filter
+- **THEN** the wrapper queries every prefixed collection with `tenant == "acme"` and returns the top 10 fused hits with `collection` populated
+
+#### Scenario: Filter pushdown via wrapper
+
+- **WHEN** the pipeline calls the wrapper with `tenant = "acme"` and filter `{source: "git"}`
+- **THEN** `source = "git"` is applied alongside the enforced `tenant == "acme"` condition and non-matching or other-tenant points are excluded
 
 #### Scenario: Caller filter on tenant is rejected
 
 - **WHEN** an `acme` caller calls `POST /search/vector` with filters `{"tenant": "default"}`
 - **THEN** the response is `422` with `code = "invalid_arguments"` and no Qdrant query is sent
+
+## ADDED Requirements
 
 ### Requirement: Tenant payload index
 
@@ -25,9 +32,14 @@ Every collection the pipeline or ingestion creates SHALL have a `keyword` payloa
 
 ### Requirement: Cross-tenant vector hits are counted
 
-After the dense leg, the catalogue check SHALL look up each hit's tenant and tombstone state, and count hits whose entity is in another tenant separately from tombstoned or missing ones: as a `wrong_tenant` span attribute and in the counter `opencg_wrong_tenant_hits_total{stage}`. It MUST drop those hits and log an error when the count is non-zero.
+After the dense leg and in `POST /search/vector`, the catalogue check (`entity_states`) SHALL look up each hit's database tenant and tombstone state, set OPA candidates' `tenant` from the database row rather than the Qdrant payload, drop wrong-tenant hits, count them as a `wrong_tenant` span attribute and in `opencg_wrong_tenant_hits_total{stage}`, and log an error when non-zero.
 
 #### Scenario: No wrong-tenant hits in normal operation
 
-- **WHEN** a retrieval runs against a two-tenant index
+- **WHEN** a retrieval or `/search/vector` runs against a two-tenant index
 - **THEN** its span reports `wrong_tenant = 0` and `opencg_wrong_tenant_hits_total` does not increase
+
+#### Scenario: Vector search uses the database tenant for OPA
+
+- **WHEN** a Qdrant hit carries a tampered `tenant` payload on `/search/vector`
+- **THEN** `admin_routes._entitled_hits` takes the candidate's tenant from `entity_states` rather than the payload

@@ -11,7 +11,7 @@ Two open neighbours already set the convention this change follows. `add-chat-mo
 **Goals:**
 
 - No request can read, count, change or audit data outside the caller's tenant, on any existing route or store.
-- At least two independent layers hold the boundary for every data path: the application's tenant scoping plus either a Qdrant filter, a database foreign key or an OPA rule.
+- At least two independent runtime layers hold the boundary for writes (application scoping + composite foreign keys), vector searches (Qdrant `must` filter + catalogue `entity_states` check) and entitlement candidates (application query + OPA `tenant_mismatch`). Direct reads without OPA (`/entities`, `/audit/*`, concept/edge lists, `/runs/recent`) rely on the application `WHERE` clause plus the AST and route-coverage tests until `add-tenant-row-security` adds Postgres RLS.
 - Tests prove it with two tenants holding overlapping source URIs, concept names and entity IDs probed across the boundary.
 
 **Non-Goals:**
@@ -67,7 +67,7 @@ Every `/graph` route, `graph/entitlement.py` and `graph_audit_log` rows use the 
 
 The AGE reflection keeps one graph with a `tenant` property on every vertex and edge. All reads go through the relational tables, except the traverse helper in `storage/graph.py`, whose Cypher gains a `tenant` predicate on every matched vertex and edge.
 
-Some graph statements key on a child ID alone today and gain a tenant predicate: `storage/graph.py` `load_entitlement_inputs` (its evidence query filters only by `edge_id` and joins `entity` by ID; it adds `ev.tenant = $n AND e.tenant = $n` and selects `e.tenant` for each source and evidence row), `merge_concepts` (the evidence re-point and edge delete), `storage/catalog.py` `delete_graph_contributions`, and `services/ingestion/src/opencg_ingestion/graph_sources.py` `clear_contribution`, `insert_evidence` and `record_graph_state`.
+Some graph statements key on a child ID alone today and gain a tenant predicate: `storage/graph.py` `load_entitlement_inputs` (its source query joins `concept_source` and `entity` on ID alone, and its evidence query filters only by `edge_id` and joins `entity` on ID alone; it adds `cs.tenant = $1` and `e.tenant = $1` on the source joins, `ev.tenant = $1 AND e.tenant = $1` on the evidence query, and selects `e.tenant` on both so another tenant's source text is never projected), `merge_concepts` (the evidence re-point and edge delete), `storage/catalog.py` `delete_graph_contributions`, and `services/ingestion/src/opencg_ingestion/graph_sources.py` `clear_contribution`, `insert_evidence` and `record_graph_state`.
 
 ### D6. Database backstop: composite tenant keys
 
@@ -85,7 +85,7 @@ Foreign keys constrain writes, not reads. Every read (`/entities`, `/audit/*`, c
 
 ### D7. Policy backstop: `tenant_mismatch`
 
-Each entitlement candidate sent to `opencg.entitlement` gains `tenant`, taken from the row the database returned, never from the caller. That needs plumbing at every hop: `Candidate` (`stages/hybrid_retrieval.py`) and `CatalogHit` (`storage/catalog.py`) gain `tenant`, and the lexical leg selects `e.tenant`; the dense leg gets it from `entity_states` (D4); `GraphStore.load_entitlement_inputs` selects `e.tenant` (D5); and `policy.entitle_entities` forwards `tenant` alongside `entity_id`, `classification`, `source` and `source_uri` instead of stripping it. In `entitlement.rego`, a new reason `tenant_mismatch` applies when `candidate.tenant` is missing, empty, or not equal to `input.principal.tenant`. It is checked first, before `no_role` and `unknown_classification`, which modifies the baseline's default rules: a candidate from another tenant is denied as `tenant_mismatch` whatever its classification. The result counts as a deny everywhere a deny already counts. `make opa-revision` bumps the revision.
+Each entitlement candidate sent to `opencg.entitlement` gains `tenant`, taken from the row the database returned, never from the caller. That needs plumbing at every hop: `Candidate` (`stages/hybrid_retrieval.py`) and `CatalogHit` (`storage/catalog.py`) gain `tenant`, and the lexical leg selects `e.tenant`; the dense leg and `/search/vector` (`admin_routes._entitled_hits`, never trusting the Qdrant payload's `tenant`) get it from `entity_states` (D4); `GraphStore.load_entitlement_inputs` selects `e.tenant` (D5); and `policy.entitle_entities` forwards `tenant` alongside `entity_id`, `classification`, `source` and `source_uri` instead of stripping it. In `entitlement.rego`, a new reason `tenant_mismatch` applies when `candidate.tenant` is missing, empty, or not equal to `input.principal.tenant`. It is checked first, before `no_role` and `unknown_classification`, which modifies the baseline's default rules: a candidate from another tenant is denied as `tenant_mismatch` whatever its classification. The result counts as a deny everywhere a deny already counts. `make opa-revision` bumps the revision.
 
 `opencg.admin` (route actions) has no resource and gets no tenant rule. So `tenant_mismatch` covers only entitlement candidates (retrieval, `/search/vector`, `/entities`' entitlement filter, graph reads); admin routes rely on the application scoping described in D6.
 
@@ -93,23 +93,23 @@ Each entitlement candidate sent to `opencg.entitlement` gains `tenant`, taken fr
 
 `pipeline_runner.run(…, tenant=…)`, `pipeline_runner.ingest_documents(…, tenant=…)` and the `reextract` entry point take the tenant as a required argument and use it for every catalogue row, Qdrant payload, vocabulary load and graph write; `cfg.tenant` is no longer read inside them. `POST /run/git` passes `tenant_of(request)`. The CLI's `git` and `re-extract` commands gain `--tenant` (default `cfg.tenant`), refused unless on the tenant list.
 
-`RunStore` stores `(tenant, IngestionRun)` pairs and filters by tenant; the `IngestionRun` wire type and its TypeScript mirror stay unchanged, since a caller only ever sees its own tenant's runs. `/runs/recent` returns only the caller's tenant's runs. The pipeline's ingestion proxy already forwards the caller's token, so the ingestion service sees the same tenant.
+`RunStore` keeps a separate `deque(maxlen=100)` per tenant (`dict[str, deque[IngestionRun]]`) so one tenant's runs cannot evict another's; the `IngestionRun` wire type and its TypeScript mirror stay unchanged, since a caller only ever sees up to 100 of its own tenant's runs. `/runs/recent` returns only the caller's tenant's runs. The pipeline's ingestion proxy already forwards the caller's token, so the ingestion service sees the same tenant.
 
 ### D9. Split: what this slice leaves to new roadmap items
 
 The item's Scope also names tenant administration, and a complete boundary would also put the database itself in charge. Both are larger than the rest of this change together, and neither is needed for the boundary to hold:
 
 - **`add-tenant-administration`** (Later, M, depends on this change): a tenant table with create, disable and delete (including Qdrant point and graph clean-up), per-tenant configuration and vocabulary, an admin UI tenant view, and tenant-scoped OPA data. Doing it now would mean designing deletion and per-tenant config before the boundary they rely on exists.
-- **`add-tenant-row-security`** (Later, M, depends on this change): Postgres row-level security with `FORCE ROW LEVEL SECURITY`, a non-owner application role, and `set_config('opencg.tenant', …, true)` inside every transaction. It touches every query path and the pool's connection handling, so it deserves its own review; D1, D6 and D7 already give two layers without it.
+- **`add-tenant-row-security`** (Later, M, depends on this change): Postgres row-level security with `FORCE ROW LEVEL SECURITY`, a non-owner application role, and `set_config('opencg.tenant', …, true)` inside every transaction. It touches every query path and the pool's connection handling, so it deserves its own review; D1, D4, D6 and D7 already give two runtime layers for writes, vector searches and entitlement candidates without it, while direct reads without OPA wait on this item.
 
 Both are added to `ROADMAP.md` in this pull request.
 
 ### D10. Small surfaces
 
 - `/readyz` keeps its `tenant` field (the deployment tenant) so existing probes don't break, and adds `tenant_count`. The pipeline and ingestion lifespans keep reading `cfg.tenant` for the auth settings and the tenant-list check; the AST test (D1) exempts them.
-- Adding `OPENCG__AUTH__OIDC__TENANT_CLAIM` and `OPENCG__TENANCY__TENANTS` to the shared `&opencg-oidc-env` anchor in `docker-compose.oidc.yml` also sets them on the MCP server. The MCP server ignores both (it forwards the token); the anchor stays shared so the services cannot drift.
+- Adding `OPENCG__AUTH__OIDC__TENANT_CLAIM` and `OPENCG__TENANCY__TENANTS` to the shared `&opencg-oidc-env` anchor in `docker-compose.oidc.yml` sets both on the MCP server as well. The MCP server enforces `OPENCG__AUTH__OIDC__TENANT_CLAIM` already (`services/mcp-server/src/auth.ts` `mapClaims` rejects tokens missing the claim as `token_invalid`), and ignores `OPENCG__TENANCY__TENANTS` (the pipeline applies D2 on the forwarded token). Therefore every dev-realm user and service account — including the existing `service-account-opencg-smoke`, `service-account-opencg-smoke-reader` and `service-account-opencg-smoke-legal` (`tenant = "default"`), plus `dave` and the new `acme` smoke client (`tenant = "acme"`) — carries a `tenant` attribute emitted onto access tokens by a protocol mapper.
 - The admin UI maps the tenant claim (`OPENCG__AUTH__OIDC__TENANT_CLAIM`, else the deployment tenant) in `lib/auth/claims.ts` and shows the signed-in caller's tenant in the sidebar and on the vectors page.
-- The MCP server needs no change: in `oidc` mode it forwards the token, and the pipeline applies D2. Its `none`-mode stub uses `cfg.tenant`, as the pipeline's does.
+- The MCP server needs no code change: in `oidc` mode its existing `mapClaims` enforces the tenant claim and forwards the token, and the pipeline applies D2. Its `none`-mode stub uses `cfg.tenant`, as the pipeline's does.
 - Valkey holds only admin UI sessions under random IDs; a session holds one user's token, so it carries that user's tenant and nothing else. No change.
 
 ### D11. Proof

@@ -8,7 +8,7 @@
 
 ## 2. Catalogue and Qdrant
 
-- [ ] 2.1 `admin_routes.py`: entity list, detail, chunks, tombstone and `/search/vector` use `tenant_of`; another tenant's ID answers today's `404 entity not found` with no audit row; `/search/vector` answers a `tenant` filter with `422 invalid_arguments` (test included)
+- [ ] 2.1 `admin_routes.py`: entity list, detail, chunks, tombstone and `/search/vector` use `tenant_of`; another tenant's ID answers today's `404 entity not found` with no audit row; `/search/vector` answers a `tenant` filter with `422 invalid_arguments`, resolves candidate tenants from `entity_states` (not the Qdrant payload), and counts any wrong-tenant hits in `opencg_wrong_tenant_hits_total` (tests included)
 - [ ] 2.2 `storage/vector.py`: required `tenant` on `search` and `search_all`, the `must` tenant condition, rejection of a caller `tenant` filter, the `tenant` keyword payload index in `ensure_collection` and at pipeline start-up
 - [ ] 2.3 `storage/catalog.py`: `entity_states` (tenant, tombstoned_at per ID) replaces `live_entity_ids`; `CatalogHit` and the lexical query carry `e.tenant`. `stages/hybrid_retrieval.py`: tenant to the dense leg; `Candidate.tenant` from the row; `drop_tombstoned` splits `wrong_tenant` from tombstoned drops (span attribute, `opencg_wrong_tenant_hits_total` in `metrics.py`, error log when non-zero)
 - [ ] 2.4 Unit tests: fake pool binds the caller's tenant on each catalogue statement; Qdrant fake asserts the filter and the rejection
@@ -16,7 +16,7 @@
 ## 3. Graph
 
 - [ ] 3.1 `graph/routes.py`, `graph/entitlement.py`: caller's tenant on every read, write and graph audit row; `graph/extract.py` `extract_for_chunk` takes `tenant` with no default
-- [ ] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` selects `e.tenant` and filters evidence by `ev.tenant` and `e.tenant`; `merge_concepts` evidence re-point and edge delete gain tenant predicates; tenant passed to evidence and graph-state writes
+- [ ] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` adds `cs.tenant` and `e.tenant` predicates on its source join, `ev.tenant` and `e.tenant` on its evidence query, and selects `e.tenant` on both; `merge_concepts` evidence re-point and edge delete gain tenant predicates; tenant passed to evidence and graph-state writes
 - [ ] 3.3 Unit tests for each graph route with a second-tenant caller
 
 ## 4. Database backstop
@@ -28,7 +28,7 @@
 
 ## 5. Policy backstop
 
-- [ ] 5.1 `policy.entitle_entities` forwards `tenant`; `stages/entitle.py` and `graph/entitlement.py` fill it from the row's tenant (never the caller's)
+- [ ] 5.1 `policy.entitle_entities` forwards `tenant`; `stages/entitle.py`, `admin_routes._entitled_hits` (`/search/vector`, via `entity_states`) and `graph/entitlement.py` fill it from the database row's tenant (never the caller's or the Qdrant payload)
 - [ ] 5.2 `infra/opa/policies/entitlement.rego`: `tenant_mismatch` before `no_role` and `unknown_classification`; cases in `entitlement_test.rego` (matching, mismatched, missing, missing with unknown classification)
 - [ ] 5.3 `make opa-revision && make opa-test`
 
@@ -36,17 +36,17 @@
 
 - [ ] 6.1 `pipeline_runner.py`: required `tenant` on `run` and `ingest_documents`; no configured-tenant reads inside
 - [ ] 6.2 `reextract.py`, `cli.py`: `--tenant` on `git` and `re-extract`, refused unless listed
-- [ ] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` stores `(tenant, IngestionRun)` and filters by tenant (`IngestionRun` and its TS mirror unchanged)
+- [ ] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` keeps a per-tenant `deque(maxlen=100)` so tenants cannot evict each other's history (`IngestionRun` and its TS mirror unchanged)
 - [ ] 6.4 Ingestion unit tests for both tenants and the unlisted `--tenant`
 
 ## 7. Two-tenant isolation suite
 
-- [ ] 7.1 `services/pipeline/tests/test_tenant_isolation.py`: in-memory stores with `default` and `acme` holding the same source URIs and concept names; for every `ROUTE_ACTIONS` route, an `acme` caller gets missing responses for `default` IDs, sees and counts only `acme` rows, changes nothing in `default`, and writes `acme` audit rows; repeated in `none` mode with a body identity, including an unlisted body tenant
+- [ ] 7.1 `services/pipeline/tests/test_tenant_isolation.py`: in-memory stores with `default` and `acme` holding the same source URIs and concept names; for every `ROUTE_ACTIONS` route, an `acme` caller gets missing responses for `default` IDs, sees and counts only `acme` rows, never gets another tenant's concept-source text projected onto a concept, changes nothing in `default`, and writes `acme` audit rows; repeated in `none` mode with a body identity, including an unlisted body tenant
 - [ ] 7.2 Test that fails when a `ROUTE_ACTIONS` route has no isolation case
 
 ## 8. Dev realm, admin UI and live checks
 
-- [ ] 8.1 `infra/keycloak/realm-opencg.json`, `realm-opencg-dev-users.json`: `tenant` user attribute and token mapper; alice, bob and carol in `default`; `dave` (`admin`) and a smoke service account in `acme`
+- [ ] 8.1 `infra/keycloak/realm-opencg.json`, `realm-opencg-dev-users.json`: `tenant` user attribute and access-token protocol mapper; `service-account-opencg-smoke`, `service-account-opencg-smoke-reader`, `service-account-opencg-smoke-legal`, `alice`, `bob` and `carol` in `default`; `dave` (`admin`) and a smoke service account in `acme`
 - [ ] 8.2 `infra/compose/docker-compose.oidc.yml`: `OPENCG__AUTH__OIDC__TENANT_CLAIM=tenant`, `OPENCG__TENANCY__TENANTS=default,acme`
 - [ ] 8.3 `services/admin-ui/src/lib/auth/claims.ts`: map the tenant claim; sidebar and vectors page show the caller's tenant; stories updated (admin-ui spec delta)
 - [ ] 8.4 `tests/smoke/run.sh`, `tests/smoke/lib.sh`: `acme` fixture ingest and the cross-tenant assertions, including `tenant_unknown` and a zero delta of `opencg_wrong_tenant_hits_total` on `/metrics`
