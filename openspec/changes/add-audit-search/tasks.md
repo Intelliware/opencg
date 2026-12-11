@@ -45,7 +45,7 @@
 
 ## 6. Checks
 
-- [ ] 6.1 Offline: `make lint typecheck test-pipeline test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, `make secrets-scan` and `openspec validate add-audit-search --strict`
+- [x] 6.1 Offline: `make lint typecheck test-pipeline test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, `make secrets-scan` and `openspec validate add-audit-search --strict` (all pass, 2026-12-11)
 - [ ] 6.2 Live stack (owner): on an existing volume, `make db-apply SQL=115_audit_search.sql`; rebuild the pipeline with `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build pipeline` and recreate it with `make up-d`; restart OPA with `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev restart opa` so it loads the new actions
 - [ ] 6.3 Live stack (owner): `make smoke` in `oidc` mode and with `OPENCG_TEST_AUTH_MODE=none make smoke`; both pass, including the checks from task 4.1
 - [ ] 6.4 Live stack (owner): `make e2e` passes unchanged
