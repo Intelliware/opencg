@@ -219,6 +219,30 @@ openCG records which document contributed each concept name, description, alias 
 
 Success looks like concepts in `/graph` showing their descriptions again. Re-extraction calls the chat model once per chunk; scope it with `--source` and `--since` on a large catalogue. A concept learned from a document that has changed since it was extracted stays hidden until that document is extracted again.
 
+### Document links
+
+Ingestion records the links Markdown documents declare, with no model call, so it works with text extraction off. A front-matter `id` becomes the document's `doc_id`; `refers_to` and `related` name other documents by that `id`; and relative Markdown links name files in the same repository. Agents follow them with the MCP tool `opencg/lookup_graph`, and each caller sees only links between documents they may read.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED` | `true` | Imports declared links at ingest. Off stops new imports; stored links stay until their document's text changes. |
+| `OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS` | `true` | Also imports relative Markdown links as `links_to`. |
+| `graph.document_links.front_matter_keys` (`opencg.yaml` only) | `refers_to: refers_to`, `related: related_to` | Front-matter keys to import, and the link type each one gives. Add `policies: refers_to` to import the corpus's `policies` field. |
+| `OPENCG__MCP__GRAPH_LOOKUP` | `true` | Offers `opencg/lookup_graph`. Only `true` or `false`; anything else stops the MCP server. |
+
+To add links to a stack created before this feature:
+
+1. Apply the script. It is safe to run twice. Apply init scripts in number order:
+
+   ```bash
+   make db-apply SQL=105_document_links.sql
+   ```
+
+   Until you do, the pipeline's and the ingestion service's `/readyz` return `503` and name `105_document_links.sql`.
+2. Re-ingest each source with `make ingest-git REPO=<repo-url>` (or `make demo-seed` for the demo data). Unchanged documents get their links on this pass.
+
+Success looks like `GET /graph/lookup?q=<a document's id>` listing its links. Each import counts under `opencg_document_link_writes_total{outcome}`: `ok`, `stale` (a newer run of the same document got there first and imports its own links) or `error` (logged with the document's URI; the ingest carries on). `opencg_document_links_changed_total{change}` counts links `added` and `removed`.
+
 ## Ingestion
 
 A single connector ships today: `git`. Trigger an ingest from any of:
@@ -485,6 +509,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
+| `opencg_document_link_writes_total`, `opencg_document_links_changed_total` | `outcome` (`ok`, `stale`, `error`) / `change` (`added`, `removed`) | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
