@@ -89,7 +89,7 @@ When the request sets `include_superseded = true`, superseded candidates SHALL b
 #### Scenario: History ranks the old version below its replacement
 
 - **WHEN** a request sets `include_superseded = true` and retrieves chunks from both `fee-schedule` and `fee-schedule-v1`
-- **THEN** every `fee-schedule-v1` fragment comes after every `fee-schedule` fragment
+- **THEN** every superseded fragment, `fee-schedule-v1`'s included, comes after every current fragment
 - **AND** each `fee-schedule-v1` fragment's `version.status` is `superseded`
 
 #### Scenario: A non-boolean is rejected
@@ -159,6 +159,12 @@ When the stage runs, the `pipeline.supersession` span SHALL record `mode`, `cand
 
 - **WHEN** a default-mode request excludes two superseded candidates
 - **THEN** `opencg_retrieval_superseded_total{action="excluded"}` increases by 2
+
+#### Scenario: History counts the allowed ones
+
+- **WHEN** a history-mode request with `top_k = 10` has two superseded candidates, one denied and one allowed and kept within `top_k`
+- **THEN** the `pipeline.supersession` span records `demoted = 2`
+- **AND** `opencg_retrieval_superseded_total{action="demoted"}` increases by 1
 
 #### Scenario: Denied candidates are not counted
 

@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
-- [x] 0.1 Set `add-supersession-aware-retrieval` in `ROADMAP.md` to `proposed`, and edit its Scope and Capabilities: declared front-matter links, not extracted graph edges; `retrieval-pipeline, ingestion, mcp-server` (proposal, Deviations)
-- [ ] 0.2 Blind proposal review; address every finding
+- [x] 0.1 Set `add-supersession-aware-retrieval` in `ROADMAP.md` to `proposed`, and edit its Scope, Capabilities and Depends on: declared front-matter links, not extracted graph edges; `retrieval-pipeline, ingestion, mcp-server`; `improve-retrieval-basics` (proposal, Deviations)
+- [x] 0.2 Blind proposal review; address every finding (three rounds; both reviewers approved round 3)
 - [ ] 0.3 Record approval: set the item to `in-progress` and add the approval line to `proposal.md`
 
 ## 1. Configuration and wire types (D6, D7, D9)

@@ -24,7 +24,7 @@ Today:
 
 - **Ingestion** reads front matter only for the title (`connectors/git.py`, `document_title`, YAML `BaseLoader`). A document's metadata is `{path, ext, size}`, and each chunk's metadata copies it (`pipeline_runner.py`, `meta = {**doc.metadata, **ch.metadata, ...}`).
 - **Retrieval** (`app.py`, `_retrieve`) runs hybrid retrieval, then entitle, which makes one OPA call over every candidate (`stages/entitle.py`), then assemble, which applies the token budget. With `retrieval.basics.entitle_backfill` on (the default), hybrid retrieval overfetches and entitle keeps the first `top_k` allowed; with it off, hybrid retrieval returns `top_k` and entitle keeps every allowed candidate. The audit row lists every candidate's decision in retrieval order.
-- **The knowledge graph** has a seeded `supersedes` relationship between concepts. Concepts come from the text extractor or graphifyy, and a concept records only `source_entity_id`, the chunk where it was first seen.
+- **The knowledge graph** vocabulary seeds a `supersedes` relationship type (`040_graph.sql`); extracted edges of that type join concepts, not documents. Concepts come from the text extractor or graphifyy, and a concept records only `source_entity_id`, the chunk where it was first seen.
 
 Two sibling items change the same retrieve path in parallel: `add-rerank-and-compression` and `add-answerability-check`. So this change keeps its logic in its own module, behind one switch, and makes small edits to `app.py` and the shared response models.
 
@@ -111,7 +111,7 @@ The stage runs between hybrid retrieval and entitle:
 
 ### D5. History on request
 
-`include_superseded: true` on `/retrieve` (and the MCP tool, D7) skips step 4. The field is a strict boolean, so `"yes"` or `1` is a `422`, not a silent `true`: superseded candidates stay, ranked after every current one. They count towards `top_k` and the budget like any candidate, so a tight budget drops them first. That is "rank them below their replacement": every superseded fragment comes after every current fragment, including its replacement's. Scores are unchanged, so in this mode a later fragment may have a higher score than an earlier one.
+`include_superseded: true` on `/retrieve` (and the MCP tool, D7) skips step 4. The field is a strict boolean, so `"yes"` or `1` is a `422`, not a silent `true`. With `true`, superseded candidates stay, ranked after every current one. They count towards `top_k` and the budget like any candidate, so a tight budget drops them first. That is "rank them below their replacement": every superseded fragment comes after every current fragment, including its replacement's. Scores are unchanged, so in this mode a later fragment may have a higher score than an earlier one.
 
 - **Alternative: place each superseded fragment right after its own successor.** Rejected: the successor may not have been retrieved, and the simpler rule gives the same guarantee.
 - **Alternative: a `filters` key.** Rejected: `filters` narrows the search and is validated as source and classification lists. History changes ranking, not the search.
@@ -159,7 +159,7 @@ CREATE INDEX IF NOT EXISTS entity_document_metadata_ix
   WHERE parent_entity_id IS NULL;
 ```
 
-The repository is compared with `split_part(source_uri, '/', 3)`, which is the repository name for `git://<repo>/<path>` URIs, the only kind today. A URI without `://`, or with an empty authority, has no repository and never matches. Another connector with another URI shape would need its own scope rule (Risks).
+The repository is compared with `split_part(source_uri, '/', 3)`, which is the repository name for `git://<repo>/<path>` URIs, the only kind today. A URI that doesn't start with `<scheme>://` (`source_uri ~ '^[^/]+://'`), or has an empty authority, has no repository and never matches, so the third `/`-separated part is always the authority. Another connector with another URI shape would need its own scope rule (Risks).
 
 - **Why an index:** the successor search scans document rows by metadata. On the corpus, about 1,600 document rows, a scan per candidate is a few milliseconds, but it grows with the catalogue. The partial GIN index covers both branches.
 - **Why not in `/readyz`:** without the index the query is correct, only slower, so a missing index shouldn't make the service unready.
