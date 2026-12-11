@@ -32,7 +32,6 @@ _DROP = frozenset(
         "math",
         "iframe",
         "object",
-        "embed",
         "canvas",
     }
 )
@@ -302,6 +301,7 @@ class _Extractor(HTMLParser):
         if tag in _DROP:
             return  # `<svg/>`: nothing inside to drop
         self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _DROP:
@@ -362,7 +362,7 @@ def _path_title(url: str) -> str:
     return (path if path not in ("", "/") else url)[:MAX_TITLE_CHARS]
 
 
-def _check(text: str) -> None:
+def check_page_text(text: str) -> None:
     if "\x00" in text:
         raise Unsupported("binary content")
     if not text.strip():
@@ -371,11 +371,21 @@ def _check(text: str) -> None:
         raise Unsupported("text larger than 1,000,000 bytes")
 
 
-def parse_page(content: bytes, *, url: str, media_type: str, charset: str | None) -> ParsedPage:
+def parse_page(
+    content: bytes,
+    *,
+    url: str,
+    media_type: str,
+    charset: str | None,
+    check_text: bool = True,
+) -> ParsedPage:
     """Read one fetched page. Raises `Unsupported` for a page that can't be ingested."""
     if media_type == "text/plain":
         text = decode(content, charset, sniff_meta=False).replace("\r\n", "\n")
-        _check(text)
+        if "\x00" in text:
+            raise Unsupported("binary content")
+        if check_text:
+            check_page_text(text)
         return ParsedPage(title=_path_title(url), text=text.strip(), headings=False)
 
     html = decode(content, charset, sniff_meta=True)
@@ -385,16 +395,19 @@ def parse_page(content: bytes, *, url: str, media_type: str, charset: str | None
     parser.feed(html)
     parser.close()
     text = parser.text()
-    _check(text)
+    if check_text:
+        check_page_text(text)
 
     base = normalise_url(parser.base, url) if parser.base else None
     base = base or url
     links: list[str] = []
+    seen_links: set[str] = set()
     for href, rel in parser.links:
         if "nofollow" in rel:
             continue
         resolved = normalise_url(href, base)
-        if resolved is not None and resolved not in links:
+        if resolved is not None and resolved not in seen_links:
+            seen_links.add(resolved)
             links.append(resolved)
     directives: set[str] = set()
     for value in parser.meta_robots:

@@ -175,8 +175,10 @@ def _candidates(ip: IPAddress) -> list[IPAddress]:
     assert isinstance(ip, ipaddress.IPv6Address)
     if ip.ipv4_mapped is not None:
         return [ip.ipv4_mapped]
-    if ip in _NAT64 or (ip not in _SPECIAL_V6 and any(ip in net for net in _EMBEDDED_V4)):
+    if ip in _NAT64:
         return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
+    if ip not in _SPECIAL_V6 and any(ip in net for net in _EMBEDDED_V4):
+        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF), ip]
     embedded: list[IPAddress] = []
     if ip.sixtofour is not None:
         embedded.append(ip.sixtofour)

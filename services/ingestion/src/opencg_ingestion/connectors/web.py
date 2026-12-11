@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import socket
@@ -26,7 +27,7 @@ import time
 import zlib
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -58,6 +59,7 @@ from opencg_ingestion.safe_http import (
 from opencg_ingestion.web_html import (
     ROBOTS_TOKEN,
     Unsupported,
+    check_page_text,
     header_charset,
     normalise_url,
     parse_page,
@@ -172,10 +174,26 @@ class WebOptions(BaseModel):
     @field_validator("allow_private_hosts")
     @classmethod
     def _hosts(cls, value: list[str]) -> list[str]:
-        hosts = [h.strip().lower() for h in value]
-        if any(not h or "/" in h or (":" in h and not h.startswith("[")) for h in hosts):
-            raise ValueError("must be host names, without a scheme or path")
-        return hosts
+        out: list[str] = []
+        for raw in value:
+            h = raw.strip().lower()
+            if not h or "/" in h:
+                raise ValueError("must be host names, without a scheme or path")
+            if h.startswith("["):
+                if not h.endswith("]"):
+                    raise ValueError("must be host names, without a scheme or path")
+                try:
+                    ip = ipaddress.ip_address(h[1:-1])
+                except ValueError:
+                    raise ValueError("must be a valid IPv6 literal inside brackets") from None
+                if ip.version != 6:
+                    raise ValueError("brackets are only for IPv6 literals")
+                out.append(str(ip))
+            elif ":" in h:
+                raise ValueError("must be host names, without a scheme or path")
+            else:
+                out.append(h)
+        return out
 
 
 # --- the crawl ------------------------------------------------------------------
@@ -224,6 +242,7 @@ class _Crawler:
         self.last_request: dict[str, float] = {}
         self.queue: deque[tuple[str, int, bool, bool]] = deque()
         self.queued: set[str] = set()
+        self.canonical_targets: set[str] = set()
         self.start_ok: dict[str, str | None] = {}  # start url -> failure reason (None: fine)
         self.redirect_targets: dict[str, str] = {}
         schemes = frozenset({"https", "http"} if self.o.allow_http else {"https"})
@@ -250,14 +269,22 @@ class _Crawler:
     def in_scope(self, url: str) -> bool:
         return any(url.startswith(p) for p in self.prefixes)
 
-    def enqueue(self, url: str | None, depth: int, *, canonical: bool, follow: bool) -> bool:
-        """Queue an in-scope URL once; False when it can't be requested."""
+    def _crawlable(self, url: str | None) -> bool:
         if url is None or len(url) > MAX_URL_CHARS or not self.in_scope(url):
             return False
         path = urlsplit(url).path.lower()
         dot = path.rfind(".")
         if dot > path.rfind("/") and path[dot:] in BINARY_EXTENSIONS:
             return False
+        return True
+
+    def enqueue(self, url: str | None, depth: int, *, canonical: bool, follow: bool) -> bool:
+        """Queue an in-scope URL once; False when it can't be requested."""
+        if not self._crawlable(url):
+            return False
+        assert url is not None
+        if canonical:
+            self.canonical_targets.add(url)
         if url not in self.queued:
             self.queued.add(url)
             self.queue.append((url, depth, canonical, follow))
@@ -284,9 +311,13 @@ class _Crawler:
         return True
 
     def _get(self, url: str, policy: FetchPolicy) -> SafeResponse:
+        remaining = self.deadline - self.c._clock()
+        clamped = replace(
+            policy, timeout_seconds=min(policy.timeout_seconds, max(0.001, remaining))
+        )
         return safe_get(
             url,
-            policy,
+            clamped,
             headers={"User-Agent": USER_AGENT},
             resolver=self.c._resolver,
             transport=self.c._transport,
@@ -319,6 +350,7 @@ class _Crawler:
         r = self.result
         if url in r.outcomes:
             return
+        canonical_target = canonical_target or (url in self.canonical_targets)
         if not self.in_scope(url):
             r.outcomes[url] = "out_of_scope"
             return
@@ -370,6 +402,7 @@ class _Crawler:
                 url=url,
                 media_type=response.media_type,
                 charset=header_charset(response.headers.get("content-type", "")),
+                check_text=False,
             )
         except Unsupported:
             self._unsupported(url)
@@ -382,8 +415,8 @@ class _Crawler:
             not canonical_target
             and canonical is not None
             and canonical != url
-            and self.in_scope(canonical)
-            and self.result.outcomes.get(canonical, "page") == "page"
+            and self._crawlable(canonical)
+            and self.result.outcomes.get(canonical) != "alias"
         ):
             target_robots = self.robots_for(canonical)
             if target_robots.parser is None:
@@ -398,6 +431,11 @@ class _Crawler:
         if "noindex" in directives:
             r.outcomes[url] = "noindex"
         else:
+            try:
+                check_page_text(page.text)
+            except Unsupported:
+                self._unsupported(url)
+                return
             r.outcomes[url] = "page"
             self._document(url, page.title, page.text, response.media_type)
         self._follow(page.links, depth, follow and not nofollow)

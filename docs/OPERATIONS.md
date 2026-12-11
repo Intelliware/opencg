@@ -400,7 +400,7 @@ To add a web source:
 
 Plain `http` start URLs need `allow_http: true`; a redirect from `https` to `http` is never followed. At the default delay, 500 pages take about nine minutes, during which the scheduler runs nothing else.
 
-**Changes and deletions.** A run that finds the same pages with the same text prints `unchanged` and re-embeds nothing. Otherwise every crawled page is ingested again. A page ingested before is tombstoned only on a definite answer: it now returns `404` or `410`, is `noindex`, is disallowed by robots.txt, redirects permanently, names another canonical URL, or is no longer HTML. A page that fails (a timeout, a server error) is kept and checked again next run. A page that is still there but no longer linked stays too. If you narrow `allowed_prefixes`, pages that fall outside aren't tombstoned automatically: tombstone them from the admin UI.
+**Changes and deletions.** A run that finds the same pages with the same text prints `unchanged` and re-embeds nothing. Otherwise every crawled page is ingested again. A page ingested before is tombstoned only on a definite answer: it now returns `404` or `410`, is `noindex`, is disallowed by robots.txt, redirects permanently, names another canonical URL, or is no longer HTML or plain text. A page that fails (a timeout, a server error) is kept and checked again next run. A page that is still there but no longer linked stays too. If you narrow `allowed_prefixes`, pages that fall outside aren't tombstoned automatically: tombstone them from the admin UI.
 
 Renaming a source changes its documents' identities, so the next run ingests every page again under the new name.
 

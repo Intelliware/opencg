@@ -456,3 +456,36 @@ def test_plus_suffix_matches_valid_application_subtype():
 
     policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
     assert safe_get("https://docs.example.com/", policy, transport=mock(handler)).content == b"{}"
+
+
+@pytest.mark.parametrize("address", ["64:ff9b:1::8.8.8.8", "::8.8.8.8", "::ffff:0:8.8.8.8"])
+def test_non_global_embedded_ipv4_prefixes_are_refused(address):
+    assert check_address(address, private_ok=False) is not None
+
+
+def test_cookies_are_not_replayed_across_redirects():
+    seen_cookies: list[str | None] = []
+
+    def handler(request):
+        seen_cookies.append(request.headers.get("cookie"))
+        if request.url.path == "/a":
+            return httpx.Response(
+                302,
+                headers={"Location": "/b", "Set-Cookie": "sid=secret; Path=/"},
+            )
+        return httpx.Response(200, headers={"Content-Type": "text/plain"}, content=stream(b"ok"))
+
+    safe_get("https://docs.example.com/a", FetchPolicy(), transport=mock(handler))
+    assert seen_cookies == [None, None]
+
+
+def test_compressed_response_is_refused():
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+            content=stream(b"\x1f\x8b"),
+        )
+
+    with pytest.raises(FetchError, match="compressed"):
+        safe_get("https://docs.example.com/", FetchPolicy(), transport=mock(handler))

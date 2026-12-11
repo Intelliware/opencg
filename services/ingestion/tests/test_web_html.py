@@ -227,3 +227,22 @@ def test_charsets():
     assert decode("café".encode(), "no-such-codec", sniff_meta=True) == "café"
     assert decode(b"\xef\xbb\xbfhi", None, sniff_meta=True) == "hi"
     assert decode(b"\xff\xfeh\x00i\x00", None, sniff_meta=True) == "hi"
+
+
+def test_embed_void_element_does_not_drop_following_content():
+    parsed = page('<p>Before</p><embed src="chart.swf"><p>After <a href="/next">next</a></p>')
+    assert "Before" in parsed.text
+    assert "After next" in parsed.text
+    assert parsed.links == ["https://docs.example.com/next"]
+
+
+def test_self_closing_xhtml_tags_do_not_corrupt_state():
+    parsed = parse_page(
+        b"<html xmlns='http://www.w3.org/1999/xhtml'><head><title/></head>"
+        b"<body><h1/><pre/><p>Hello world</p></body></html>",
+        url=URL,
+        media_type="application/xhtml+xml",
+        charset="utf-8",
+    )
+    assert parsed.text == "Hello world"
+    assert not parsed.text.startswith("#")

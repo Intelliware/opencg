@@ -812,3 +812,64 @@ def test_redaction_covers_hosts_as_written_and_normalised():
 
 def _sample(name: str, labels: dict[str, str]) -> float:
     return metrics.REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def test_alias_is_not_ingested_when_noindex_or_gone_canonical_was_visited_first(site):
+    site.page(
+        "https://docs.example.com/guide/",
+        '<a href="/guide/real">real</a><a href="/guide/gone">gone</a>'
+        '<a href="/guide/alias-noindex">a1</a><a href="/guide/alias-gone">a2</a>'
+        "<p>Index page</p>",
+    )
+    site.page(
+        "https://docs.example.com/guide/real",
+        '<meta name="robots" content="noindex"><p>Secret real page</p>',
+    )
+    site.status("https://docs.example.com/guide/gone", 404)
+    site.page(
+        "https://docs.example.com/guide/alias-noindex",
+        '<link rel="canonical" href="/guide/real"><p>Alias of noindex</p>',
+    )
+    site.page(
+        "https://docs.example.com/guide/alias-gone",
+        '<link rel="canonical" href="/guide/gone"><p>Alias of gone</p>',
+    )
+    connector = _connector(start_urls=["https://docs.example.com/guide/"])
+    change = connector.list_changes(None)
+    assert _uris(change) == ["web://handbook/https://docs.example.com/guide/"]
+
+
+def test_uncrawlable_binary_canonical_falls_back_to_page_url(site):
+    site.page(
+        "https://docs.example.com/guide/page",
+        '<link rel="canonical" href="/guide/manual.pdf"><p>HTML summary</p>',
+    )
+    connector = _connector(start_urls=["https://docs.example.com/guide/page"])
+    change = connector.list_changes(None)
+    assert _uris(change) == ["web://handbook/https://docs.example.com/guide/page"]
+
+
+def test_empty_noindex_page_still_follows_links(site):
+    site.page(
+        "https://docs.example.com/guide/",
+        '<a href="/guide/child"><img src="/icon.png"></a>',
+        **{"X-Robots-Tag": "noindex"},
+    )
+    site.page("https://docs.example.com/guide/child", "<p>Child doc</p>")
+    connector = _connector(start_urls=["https://docs.example.com/guide/"])
+    change = connector.list_changes(None)
+    assert _uris(change) == ["web://handbook/https://docs.example.com/guide/child"]
+
+
+def test_allow_private_hosts_normalises_ipv6_literals_and_rejects_bad_ones():
+    from opencg_ingestion.connectors.web import WebOptions
+    from pydantic import ValidationError
+
+    opts = WebOptions(
+        start_urls=["https://docs.example.com/"],
+        allow_private_hosts=["[FD00::0001]"],
+    )
+    assert opts.allow_private_hosts == ["fd00::1"]
+    for bad in ("[::1]:8080", "[not-an-ip]", "[127.0.0.1]", "[::1"):
+        with pytest.raises(ValidationError):
+            WebOptions(start_urls=["https://docs.example.com/"], allow_private_hosts=[bad])
