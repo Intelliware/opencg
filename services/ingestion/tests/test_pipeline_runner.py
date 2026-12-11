@@ -28,6 +28,17 @@ class _Catalog:
     async def insert_entity(self, **kwargs) -> None:
         self.inserted.append(kwargs["entity_id"])
 
+    async def now(self):
+        from datetime import UTC, datetime
+
+        return datetime(2026, 12, 10, tzinfo=UTC)
+
+    async def stale_entities(self, **kwargs) -> list:
+        return []
+
+    async def tombstoned_chunk_ids(self, **kwargs) -> list:
+        return []
+
 
 class _Vector:
     upserts: ClassVar[list[str]] = []
@@ -41,6 +52,9 @@ class _Vector:
 
     async def upsert(self, *, entity_id: str, **kwargs) -> None:
         self.upserts.append(entity_id)
+
+    async def delete(self, **kwargs) -> None:
+        return None
 
     async def close(self) -> None:
         return None
@@ -327,7 +341,7 @@ async def test_document_profile_switch_reaches_the_connector_titles(monkeypatch,
     _text_only(monkeypatch)
     seen: list[bool] = []
 
-    def ingest_repo(url, tenant, *, content_titles):
+    def ingest_repo(url, tenant, *, content_titles, unreadable):
         seen.append(content_titles)
         return []
 

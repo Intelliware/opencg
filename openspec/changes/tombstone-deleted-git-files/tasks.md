@@ -23,11 +23,11 @@
 
 ## 4. The sweep (`services/ingestion`)
 
-- [ ] 4.1 `connectors/git.py`: `repo_prefix(repo_url)`, used by `walk_repo` for every `source_uri`; `walk_repo` and `ingest_repo` collect the entity IDs of discovered files they could not read; a whole-repository discovery failure raises instead of returning (the modified `Git connector` requirement)
-- [ ] 4.2 `pipeline_runner.py`: `RunActor` (principal, roles, auth method) with the CLI default; `run()` reads `started_at` from the database clock before `ingest_repo` clones; `ingest_documents(..., sweep=None)` (prefix, `started_at`, actor, unreadable IDs) records `seen`, and after an untruncated loop runs the sweep (D1, D3, D4), then the best-effort vector delete (D5); `IngestionSummary.tombstoned`; the span attribute; `run()` passes the prefix and actor and records the metric
-- [ ] 4.3 `server.py`: the actor from the authenticated request; `runs.update(..., tombstoned=...)`; `runs.py` accepts it
-- [ ] 4.4 `cli.py`: ` tombstoned=<n>` or ` tombstoned=skipped` in the summary line
-- [ ] 4.5 Tests, with recording fakes for the catalogue and vector index:
+- [x] 4.1 `connectors/git.py`: `repo_prefix(repo_url)`, used by `walk_repo` for every `source_uri`; `walk_repo` and `ingest_repo` collect the entity IDs of discovered files they could not read; a whole-repository discovery failure raises instead of returning (the modified `Git connector` requirement)
+- [x] 4.2 `pipeline_runner.py`: `RunActor` (principal, roles, auth method) with the CLI default; `run()` reads `started_at` from the database clock before `ingest_repo` clones; `ingest_documents(..., sweep=None)` (prefix, `started_at`, actor, unreadable IDs) records `seen`, and after an untruncated loop runs the sweep (D1, D3, D4), then the best-effort vector delete (D5); `IngestionSummary.tombstoned`; the span attribute; `run()` passes the prefix and actor and records the metric
+- [x] 4.3 `server.py`: the actor from the authenticated request; `runs.update(..., tombstoned=...)`; `runs.py` accepts it
+- [x] 4.4 `cli.py`: ` tombstoned=<n>` or ` tombstoned=skipped` in the summary line
+- [x] 4.5 Tests, with recording fakes for the catalogue and vector index:
   - delete: the removed file's parent and chunks are tombstoned, chunks first, one audit row each with the D4 values;
   - rename: the old path is swept, the new path is written, the chunk points are deleted;
   - unchanged re-run: nothing tombstoned, no audit row, `tombstoned == 0`;
