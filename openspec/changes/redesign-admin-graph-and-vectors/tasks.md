@@ -68,6 +68,12 @@
 - [ ] 7.1 Update `docs/ADMIN_UI.md`: the graph tabs, the map's starting point and concept list, candidate review, paging, merge and edit type, vector searches in the URL, grouped results and the usage labels. Verify with `make check-docs`
 - [ ] 7.2 Add the change to `CHANGELOG.md`. Verify with `make check-docs`
 
+## 7b. Source documents: descriptions, understanding and rating (owner request 2026-12-11)
+
+- [ ] 7b.1 In `ConceptPanel`'s source documents, show each document's description, and (after `add-document-understanding`) its quality badge; read the first document's `GET /entities/{id}` for its description, understanding and quality
+- [ ] 7b.2 Reuse `DescriptionEditor` from `add-entity-descriptions` for admins and `UnderstandingCard` with `RatingControl` from `add-document-understanding` on the first source document; whichever change lands last wires them in
+- [ ] 7b.3 Stories (admin, reader, no understanding, hidden first source) and e2e for editing and rating from the panel
+
 ## 8. Archive
 
 - [ ] 8.0 Run the candidate review hallway test (design, "How this change is judged") and record the times and agreement in design.md

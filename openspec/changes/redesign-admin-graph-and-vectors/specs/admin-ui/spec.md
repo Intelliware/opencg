@@ -447,3 +447,18 @@ The `/graph` tab list SHALL show its tabs in the order Map, Concepts, Candidates
 - **WHEN** an operator opens the `/graph` page
 - **THEN** the tab list shows Map, Concepts, Candidates and Vocabulary in that order
 - **AND** opening `/graph` with no `tab` parameter renders the Map view
+
+### Requirement: Source documents in the concept panel
+
+The concept panel's source documents SHALL each show the document's title, linked to its entity page, and its description when it has one. When `add-entity-descriptions` and `add-document-understanding` have landed, each SHALL also show the document's quality badge, the first SHALL show its understanding with the rating control, and an admin SHALL be able to edit the first document's description in the panel. Entity fields MUST come from the entity read routes, under the entity's entitlement; a source document the viewer may not see MUST NOT be shown.
+
+#### Scenario: Admin edits a description from the panel
+
+- **WHEN** an admin opens a concept's panel, edits its first source document's description and saves
+- **THEN** the panel shows the new description
+- **AND** the document's entity page shows the same text
+
+#### Scenario: Reader rates from the panel
+
+- **WHEN** a reader rates the first source document's understanding in the panel
+- **THEN** the rating is saved and the panel shows the updated quality score
