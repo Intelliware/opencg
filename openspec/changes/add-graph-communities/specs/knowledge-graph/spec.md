@@ -72,7 +72,7 @@ The job MUST hold a per-tenant Postgres advisory lock while it runs. A trigger t
 
 ### Requirement: Community reads use the caller's connected view
 
-Every community read SHALL include the touched communities' members and intra-community edges in the request's single entitlement decision and apply the concept and edge visibility rules. A view community SHALL be a connected component, of at least two concepts, of the visible members joined by visible confirmed edges within one stored community.
+Each community read SHALL put the touched communities' members, intra-community edges and summary sources in one entitlement decision (tool `graph.communities`, or concept detail's own) and apply the concept and edge rules. Traversal SHALL make that decision after #25's, over communities of its returned nodes only. A view community SHALL be a connected component, of at least two concepts, of the visible members joined by visible confirmed edges within one stored community.
 
 #### Scenario: Hidden members are never listed
 
@@ -109,7 +109,7 @@ A view community's label SHALL be the projected names of up to three members wit
 
 ### Requirement: Community list route
 
-`GET /graph/communities` (action `graph.read`) SHALL scan the current run's stored communities in `community_id` order up to `graph.list_scan_limit` members, sort the window's view communities by visible size, and page them, with `id`, `label`, `size`, `member_ids`, `summary`, `has_more` and `run.finished_at`. `has_more` SHALL count only visible view communities left in the window. Stored size MUST NOT affect order, presence or `has_more`, and no total is returned.
+`GET /graph/communities` (action `graph.read`) SHALL scan the first `graph.communities.list_scan_communities` stored communities of the current run in `community_id` order, sort the window's view communities by visible size, and page them, with `id`, `label`, `size`, `member_ids`, `summary`, `has_more` and `run.finished_at`. `has_more` SHALL count only visible view communities left in the window. Stored size MUST NOT affect order, presence or `has_more`, and no total is returned.
 
 #### Scenario: The list carries no totals
 
@@ -123,36 +123,46 @@ A view community's label SHALL be the projected names of up to three members wit
 
 #### Scenario: Hidden members don't shape the list
 
-- **WHEN** stored communities P and Q each show the reader 3 visible members, P has 40 hidden members and Q none, and both are in the scan window
-- **THEN** the order of P and Q, their presence and `has_more` are the same as if P had no hidden members
+- **WHEN** stored communities P and Q each show the reader 3 visible members, P has 400 hidden members and Q none, and both are among the first `list_scan_communities` stored communities
+- **THEN** both are listed, and their order and `has_more` are the same as if P had no hidden members
 
 ### Requirement: Concept community route and fields
 
-`GET /graph/concepts/{id}/community` (action `graph.read`) SHALL return the view community containing the concept, with projected `nodes` and `edges`, `id`, `label` and `summary`. Traversal nodes and concept detail SHALL carry `community_id`, the view ID or null.
+`GET /graph/concepts/{id}/community` (action `graph.read`) SHALL return the concept's view community with projected `nodes`, `edges`, `id`, `label` and `summary`. Traversal nodes and concept detail SHALL carry `community_id`, the view ID or null; traversal SHALL also return `communities` with `id`, `label` and `size` for each view community its nodes reference.
 
 #### Scenario: A hidden concept looks missing
 
 - **WHEN** a reader requests the community of a concept they can't see
-- **THEN** the response is the same `404 concept_not_found` body a missing concept gives
+- **THEN** the response is `404` with `{"detail": "concept not found"}`, the body `GET /graph/concepts/{id}` gives for a missing concept
 
 #### Scenario: Traversal nodes carry view IDs
 
 - **WHEN** a caller traverses from a concept whose community they see
-- **THEN** each returned node carries the `community_id` of its view community, or null
+- **THEN** each returned node carries the `community_id` of its view community, or null, and `communities` holds the label and visible size of each referenced view community
 
 #### Scenario: Traversal bounds the extra members it loads
 
-- **WHEN** a traversal's returned nodes touch communities holding more than `graph.communities.traverse_member_cap` members outside the traversal
-- **THEN** the decision includes at most that many extra members, and nodes whose communities weren't loaded carry `community_id: null` with no flag
+- **WHEN** a traversal's returned nodes touch more than `graph.communities.traverse_community_cap` stored communities
+- **THEN** its second decision loads at most that many, picked by returned nodes held, and nodes in the others carry `community_id: null` with no flag
+
+#### Scenario: Hidden material doesn't choose traversal communities
+
+- **WHEN** a hidden candidate node or a community's hidden members would change which communities load if counted
+- **THEN** the communities loaded, and every returned node's `community_id`, are the same as without that hidden material
 
 ### Requirement: Disabled communities are not read
 
-With `graph.communities.enabled` false, every community read SHALL behave as if no run exists, even when runs are stored: the list returns empty `items` and `run: null`, and `community_id` and `community` are null.
+With `graph.communities.enabled` false, every community read SHALL behave as if no run exists, even when runs are stored: the list returns empty `items` and `run: null`, and `community_id` and `community` are null. `GET /graph/concepts/{id}/community` SHALL still give `404` for a hidden or missing concept and `503` when the decision fails.
 
 #### Scenario: A stored run is ignored when disabled
 
 - **WHEN** a successful run is stored and `OPENCG__GRAPH__COMMUNITIES__ENABLED=false`
-- **THEN** `GET /graph/communities` returns empty `items` with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null`, and traverse nodes carry `community_id: null`
+- **THEN** `GET /graph/communities` returns empty `items` with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null` for a visible concept, and traverse nodes carry `community_id: null`
+
+#### Scenario: Disabled reads still hide concepts
+
+- **WHEN** communities are disabled and a reader requests the community of a concept they can't see
+- **THEN** the response is the same `404` a missing concept gives
 
 ### Requirement: Community reads fail closed
 
@@ -165,7 +175,7 @@ A community read whose entitlement decision fails SHALL return `503` with the ge
 
 ### Requirement: Optional community summaries
 
-When `graph.communities.summaries.enabled` is true, a successful run SHALL summarise up to `max_per_run` communities with the extraction chat model, reuse a summary whose community ID and input fingerprint are unchanged, and record with its content hash and classification every entity whose text went into the prompt and every current evidence entity of every edge line in the prompt.
+When `graph.communities.summaries.enabled` is true, a run SHALL summarise up to `max_per_run` of its communities before it becomes current, store each summary under its run, reuse one whose ID and input fingerprint match by copying it, include only edges between prompt members, and record with hash and classification every current source of every prompt member and every evidence entity of every prompt edge.
 
 #### Scenario: Summaries are off by default
 
@@ -179,7 +189,7 @@ When `graph.communities.summaries.enabled` is true, a successful run SHALL summa
 
 ### Requirement: Summary visibility
 
-A summary SHALL be returned only when the caller's view of its stored community is one view community holding every still-confirmed member, and every recorded source entity is entitled and current. Otherwise `summary` MUST be null with no flag or count.
+A summary SHALL be returned only when summaries are enabled, it belongs to the current run, the caller's view of its stored community is one view community holding every stored member, its loaded sources number its `source_count`, and every source is entitled and current. Otherwise `summary` MUST be null with no flag or count.
 
 #### Scenario: One hidden source hides the summary
 
@@ -195,6 +205,26 @@ A summary SHALL be returned only when the caller's view of its stored community 
 
 - **WHEN** a reader is entitled to every member's name source, but an edge line in the summary's prompt has only `confidential:*` evidence entities
 - **THEN** the reader's response has `summary: null`
+
+#### Scenario: A removed member hides the summary
+
+- **WHEN** a member whose only sources are `confidential:*` is tombstoned after the summary was written
+- **THEN** no caller sees that summary until a run writes a new one
+
+#### Scenario: An owner-set member's sources still gate the summary
+
+- **WHEN** a prompt member has an owner-set name and description and only `confidential:*` current sources
+- **THEN** a reader without that role gets `summary: null`
+
+#### Scenario: A summary never outlives its run
+
+- **WHEN** a new run reuses a community ID but writes no summary for it, or summaries are disabled while a summary is stored
+- **THEN** every caller gets `summary: null` for that community
+
+#### Scenario: A deleted source entity hides the summary
+
+- **WHEN** a recorded source entity is deleted and its source row cascades away
+- **THEN** the loaded sources no longer number `source_count`, and `summary` is null
 
 ### Requirement: Summary token accounting
 

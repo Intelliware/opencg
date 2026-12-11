@@ -3,7 +3,7 @@
 See proposal.md for why. The state this design builds on:
 
 - **Graph rows.** `opencg.concept` and `opencg.relationship_edge` each have a lifecycle (`candidate`, `confirmed`, `tombstoned`). Edges carry a type from the owner-defined vocabulary and evidence rows in `opencg.relationship_evidence`. Code concepts and code edges are confirmed automatically.
-- **Entitlement (#25, `add-graph-entitlement`).** `concept_source` records each entity's contribution to a concept; contributions and evidence are *current* only while they match their entity's `content_hash` and `classification` (its D10). A concept is visible when one current source is entitled (D3), and is projected from entitled contributions only (D4). An edge is visible when both ends are visible and one current evidence entity is entitled (D5). Each request makes one `opencg.entitlement` decision through `graph/entitlement.py`; OPA failure gives the generic `503 policy_unavailable` body. Responses never carry a withheld count or flag. List reads use a bounded scan window (D7).
+- **Entitlement (#25, `add-graph-entitlement`).** `concept_source` records each entity's contribution to a concept; contributions and evidence are *current* only while they match their entity's `content_hash` and `classification` (its D10). A concept is visible when one current source is entitled (D3), and is projected from entitled contributions only (D4). An edge is visible when both ends are visible and one current evidence entity is entitled (D5). Each request makes one `opencg.entitlement` decision through `graph/entitlement.py`, whose `entitle_graph(request, tool=…, concept_ids=…, edges=…)` accepts only the tools in `GRAPH_TOOLS` and whose `GraphView` answers per concept and per edge, not per entity; OPA failure gives the generic `503 policy_unavailable` body. Responses never carry a withheld count or flag. List reads use a bounded scan window (D7) and return `total` as the number of visible rows in that window. `GET /graph/concepts/{id}` answers a hidden or missing concept with `404 {"detail": "concept not found"}`; traversal answers with `404 {"detail": {"code": "concept_not_found", …}}` and only learns its returned nodes after its decision (`_run_traverse`: `entitle_graph`, then `reachable_ids` over visible edges).
 - **Edge vocabulary.** `relationship_edge` joins concept to concept. `add-domain-ontology` (#27) adds `implemented_by` to that vocabulary, plus `concept_link` rows from a concept to a catalogue entity. `add-document-links` (#57) adds `document_link` rows between documents.
 - **Libraries.** `networkx` 3.6.1 is already in `uv.lock` through `graphifyy`. It provides `louvain_communities(seed=…)` and `modularity`. Its Leiden entry point needs a separate backend.
 - **Scheduling.** The ingestion service has no scheduler today; `add-connector-framework` (#46) proposes one for sources.
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS opencg.community_member (
 CREATE INDEX IF NOT EXISTS community_member_community_ix ON opencg.community_member (run_id, community_id);
 ```
 
-Summary tables are in D7. A successful run writes its rows, then in one transaction clears `is_current` on the previous run and sets it on the new one. Runs other than the current one and the one before it are deleted at the end of each successful run.
+Summary tables are in D7. A successful run writes its communities, members and summaries, then in one transaction clears `is_current` on the previous run and sets it on the new one, so a run's summaries become current with its membership and never before or after it. Runs other than the current one and the one before it are deleted at the end of each successful run.
 
 **Stable IDs.** Each new community is matched to the previous current run's communities by Jaccard overlap of their members. Pairs are taken greedily from the highest overlap; a pair at or above 0.5 reuses the old `community_id`, and each old ID is used at most once. Other communities get a new random UUID.
 
@@ -111,9 +111,13 @@ The run columns `concept_count`, `edge_count`, `community_count` and `modularity
 
 All community reads go through `graph/communities.py`:
 
-1. Collect the stored communities the route touches (for traversal, those of the returned nodes; for a concept, its one community; for the list, a window of communities, D6).
-2. Load their members and the confirmed edges between members.
-3. Put every member concept and edge into the request's one `#25` entitlement decision (`tool = "graph.communities"`, or the route's own tool for traversal and concept detail), and apply #25's concept rule (D3) and edge rule (D5) to them.
+1. Collect the stored communities the route touches (for a concept, its one community; for the list, a fixed window of communities, D6; for traversal, see below).
+2. Load their members, the confirmed edges between members and, when summaries are enabled, each community's summary sources.
+3. Put every member concept, edge and summary source entity into one #25 entitlement decision, and apply #25's concept rule (D3) and edge rule (D5) to them.
+
+**Which decision.** The list route (`tool = "graph.communities"`) and the concept-community route (`graph.communities`) make one decision. Concept detail adds its one community's members, edges and summary sources to its existing `graph.concept` decision: the community is known from stored rows before the decision, and only the requested concept chooses it. Traversal can't do that, because it learns which nodes it returns only after #25's decision and `reachable_ids`; choosing communities before then would let hidden candidates steer which ones load. So traversal makes **two** decisions: #25's unchanged `graph.traverse` decision, which yields the returned nodes, then one `graph.communities` decision over the communities of those returned nodes (D11 bounds how many). Both decisions are under the same request; either failing gives #25's `503`.
+
+`entitle_graph` gains what this needs: `"graph.communities"` in `GRAPH_TOOLS`; an `entity_ids` parameter, whose entity rows (`content_hash`, `classification` and the fields OPA reads) `load_entitlement_inputs` returns alongside heads, sources and evidence and which join the decision's candidates; and two `GraphView` lookups, `entity_allowed(entity_id)` and `entity_revision(entity_id) -> (content_hash, classification) | None`, used by summary gating (D7).
 4. For each stored community, take the subgraph of visible members and visible confirmed edges between them, and split it into connected components. Each component of at least two concepts is a *view community*. A visible member left alone has no community in this caller's view.
 
 A caller therefore never sees two concepts grouped unless a path of edges they can see joins them, inside the community. A hidden concept never appears as a member, and a hidden edge never joins two pieces.
@@ -132,72 +136,79 @@ Membership also reflects the current graph: a member since tombstoned or demoted
 
 **Routes** (both `graph.read`, both with `ROUTE_ACTIONS` entries):
 
-- `GET /graph/communities?limit=&offset=` scans the current run's stored communities in `community_id` order (a random UUID, unrelated to size or membership), from the first, until `graph.list_scan_limit` member concepts in total, and makes one decision over them. It builds the view communities of that window and sorts them by visible size, largest first, ties by view ID; the page is those from `offset` to `offset + limit`, and `has_more` is true when visible view communities remain in the window after the page, as in #25's D7. Stored size never decides order, presence or `has_more`, so hidden members can't show through them. It returns `{items: [{id, label, size, member_ids, summary}], has_more, run: {finished_at}}`. `size` counts visible members of that view community. `total` is left out: like #25's D7, any count beyond the visible page could reveal hidden matches.
-- `GET /graph/concepts/{id}/community` returns the view community containing the concept, with `nodes` and `edges` projected as `GET /graph/traverse` projects them, plus `id`, `label` and `summary`. A hidden or missing concept gives #25's `404 concept_not_found`; a visible concept with no view community gives `200` with `community: null`.
-- `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` gain `community_id` (the view ID, or null). Concept detail also gains `community: {id, label, size} | null`.
+- `GET /graph/communities?limit=&offset=` scans the first `graph.communities.list_scan_communities` (default 20) stored communities of the current run in `community_id` order (a random UUID, unrelated to size or membership), and makes one decision over all their members. The window is a fixed number of stored communities, never a member budget, so one community's hidden members can't push another out of it. It builds the view communities of that window and sorts them by visible size, largest first, ties by view ID; the page is those from `offset` to `offset + limit`, and `has_more` is true when visible view communities remain in the window after the page, as in #25's D7. Stored size never decides order, presence or `has_more`, so hidden members can't show through them. It returns `{items: [{id, label, size, member_ids, summary}], has_more, run: {finished_at}}`. `size` counts visible members of that view community. `total` is left out. #25's lists return `total` as the visible rows in their window; here `has_more` is enough for paging, and leaving the count out keeps the route from describing the window at all.
+- `GET /graph/concepts/{id}/community` returns the view community containing the concept, with `nodes` and `edges` projected as `GET /graph/traverse` projects them, plus `id`, `label` and `summary`. A hidden or missing concept gives `404 {"detail": "concept not found"}`, byte for byte what `GET /graph/concepts/{id}` gives; a visible concept with no view community gives `200` with `community: null`.
+- `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` gain `community_id` (the view ID, or null). Concept detail also gains `community: {id, label, size} | null`. The traverse response gains `communities: [{id, label, size}]`, one entry per view community that a returned node references, so the map's legend has each label and visible size without another request.
 
 `run.finished_at` tells a caller only that a run happened. `run` is null before the first successful run.
 
 ### D7. Optional summaries, bound to their sources
 
-With `graph.communities.summaries.enabled` (default false), the job summarises up to `max_per_run` (default 50) communities per successful run, largest first:
+With `graph.communities.summaries.enabled` (default false), the job summarises up to `max_per_run` (default 50) of the new run's communities, largest first, after it writes their members and before the swap (D4):
 
-- **Prompt.** For each member, up to `max_members_in_prompt` (default 30, highest degree first): its owner-set name and description if any, else the name and description from its most recently seen current source; and the community's edges as `<name> <type> <name>` lines. The prompt asks for at most 80 words, using only the given facts.
-- **Sources.** Every entity whose contribution text went into the prompt, and every current evidence entity of every edge whose line is in the prompt, is recorded with its `content_hash` and `classification` at that moment. An edge line carries only names and a type, but it still states a relationship that exists only because of its evidence, so a caller who sees every member's name but not an edge's evidence must not get a summary of that edge.
-- **Reuse.** A summary is kept, with no model call, when the community ID is unchanged and its input fingerprint (the sorted contribution and edge rows the prompt would use) matches.
+- **Prompt.** For each member, up to `max_members_in_prompt` (default 30, highest degree first): its owner-set name and description if any, else the name and description from its most recently seen current source; and, as `<name> <type> <name>` lines, only the community's edges whose two ends are both among those prompt members. The prompt asks for at most 80 words, using only the given facts.
+- **Sources.** Every current `concept_source` entity of every prompt member, including a member whose name and description are owner-set, and every current evidence entity of every edge whose line is in the prompt, is recorded with its `content_hash` and `classification` at that moment. This is stricter than #25, where owner text reaches everyone who sees the concept: a summary also says which concepts belong together, so it is gated on the material that put each member in the graph. An edge line carries only names and a type, but it still states a relationship that exists only because of its evidence, so a caller who sees every member's name but not an edge's evidence must not get a summary of that edge.
+- **Reuse.** When the previous current run has a summary for the same community ID with the same input fingerprint (the sorted member IDs, contribution rows and edge rows the prompt would use), its text and sources are copied into the new run's rows with no model call.
 
 ```sql
 CREATE TABLE IF NOT EXISTS opencg.community_summary (
+  run_id            UUID NOT NULL,
   community_id      UUID NOT NULL,
   tenant            TEXT NOT NULL,
   summary           TEXT NOT NULL,
   input_fingerprint TEXT NOT NULL,
+  source_count      INT NOT NULL CHECK (source_count > 0),
   model             TEXT NOT NULL,
   provider          TEXT NOT NULL,
   prompt_version    TEXT NOT NULL,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant, community_id)
+  PRIMARY KEY (run_id, community_id),
+  FOREIGN KEY (run_id, community_id) REFERENCES opencg.community(run_id, community_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS opencg.community_summary_source (
-  tenant                TEXT NOT NULL,
+  run_id                UUID NOT NULL,
   community_id          UUID NOT NULL,
   entity_id             UUID NOT NULL REFERENCES opencg.entity(entity_id) ON DELETE CASCADE,
   entity_content_hash   TEXT NOT NULL,
   entity_classification TEXT NOT NULL,
-  PRIMARY KEY (tenant, community_id, entity_id),
-  FOREIGN KEY (tenant, community_id) REFERENCES opencg.community_summary(tenant, community_id) ON DELETE CASCADE
+  PRIMARY KEY (run_id, community_id, entity_id),
+  FOREIGN KEY (run_id, community_id) REFERENCES opencg.community_summary(run_id, community_id) ON DELETE CASCADE
 );
 ```
 
-**Who sees it.** A summary is returned only when all of these hold: the caller's view of the stored community is one view community holding every stored member that is still confirmed; every recorded source entity is entitled to the caller (in the same decision); and every recorded source is current (hash and classification still match). Otherwise `summary` is null, with no flag. Owner-set text in the prompt carries no source, matching #25's rule that owner text reaches everyone who sees the concept.
+Summaries are keyed by run, so a summary only ever describes the membership it was written for: a reused community ID in a later run has no summary until that run writes or copies one, and a run over `max_per_run` leaves the rest without one.
+
+The entity foreign key keeps `ON DELETE CASCADE` so deleting an entity is never blocked by a summary, and `source_count` makes that fail closed: a read whose loaded source rows number fewer than `source_count` treats the summary as gone.
+
+**Who sees it.** A summary is returned only when all of these hold: `summaries.enabled` is true; the summary belongs to the current run; the caller's view of the stored community is one view community holding **every** stored member (so a member since tombstoned or demoted hides the summary from everyone until the next run); the loaded source rows number `source_count`; every recorded source entity is entitled to the caller (`GraphView.entity_allowed`, in the same decision); and every one is current (`GraphView.entity_revision` equals the recorded hash and classification). Otherwise `summary` is null, with no flag.
 
 Requiring the whole community, as well as every source, matters: a summary of a community whose hidden members the caller can't see would describe them.
 
-**Accounting and failure.** Each call records `opencg_tokens_total` through `record_stage_tokens(stage="graph_community_summary", …)` and sets `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.request.model` and `opencg.community_id` on a `ingestion.community_summary` span. An error or empty answer is logged, counted as `opencg_community_summaries_total{outcome="error"}`, leaves the previous summary (if its inputs still match) or none, and the run carries on. Other outcomes are `generated`, `reused` and `skipped` (over budget). A summary failure never fails the run. The chat model is the one the text extractor uses.
+**Accounting and failure.** Each call records `opencg_tokens_total` through `record_stage_tokens(stage="graph_community_summary", …)` and sets `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.request.model` and `opencg.community_id` on a `ingestion.community_summary` span. An error or empty answer is logged, counted as `opencg_community_summaries_total{outcome="error"}`, leaves no summary for that community in the new run, and the run carries on. Other outcomes are `generated`, `reused` and `skipped` (over budget). A summary failure never fails the run. The chat model is the one the text extractor uses.
 
-*Alternatives:* summarising at read time for each caller's view is always safe but makes a chat call per request. Showing summaries when only the visible members' sources are entitled would still describe hidden members.
+*Alternatives:* summarising at read time for each caller's view is always safe but makes a chat call per request. Showing summaries when only the visible members' sources are entitled would still describe hidden members. `ON DELETE RESTRICT` on the entity key would also fail closed, but it would block entity deletes owned by other code.
 
 ### D8. The map
 
 On the Map tab:
 
 - Each node is filled with one of eight community colours, chosen by hashing its `community_id`; nodes with no community keep today's neutral fill. Candidate styling (amber, dashed) stays on top. The colours come from eight token pairs (fill and its label/border colour) in both themes; a vitest asserts each pair's WCAG contrast ratio in light and dark, since the admin UI has no automated contrast gate at this commit.
-- A `CommunityLegend` beside the canvas lists the communities in view with their label and visible size; choosing one highlights its nodes.
+- A `CommunityLegend` beside the canvas lists the communities in view with their label and visible size, read from the traverse response's `communities` list (or, in the "Show community" view, from that response); choosing one highlights its nodes.
 - The detail panel gains a "Community" section: the label, the visible size, the summary when present, and a "Show community" button. That button loads `GET /graph/concepts/{id}/community` and renders its nodes and edges on the map, with `?community=<concept id>` in the URL so the view can be shared.
 
 The client reads the new routes through the existing graph proxy. The baseline requirement "Map detail panel content and navigation" says the panel needs no new route or wire-type change; this change modifies it to allow `community_id`, `community` and the Community section.
 
 ### D9. Configuration
 
-A `graph.communities` block in `opencg.yaml`, under the `graph` block #25 introduces (`OPENCG__GRAPH__COMMUNITIES__*`): `enabled` (true), `every_minutes` (360), `resolution` (1.0), `seed` (42), `min_size` (3), `max_members` (500), and `traverse_member_cap` (2000), `summaries.enabled` (false), `summaries.max_per_run` (50), `summaries.max_members_in_prompt` (30). With `enabled` false, the schedule doesn't start, the CLI refuses with a clear message, and reads return no communities even when a run is stored: `GET /graph/communities` returns an empty `items` list with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null` for a visible concept, and `community_id` and `community` are null on traverse nodes and concept detail.
+A `graph.communities` block in `opencg.yaml`, under the `graph` block #25 introduces (`OPENCG__GRAPH__COMMUNITIES__*`): `enabled` (true), `every_minutes` (360), `resolution` (1.0), `seed` (42), `min_size` (3), `max_members` (500), `traverse_community_cap` (4), `list_scan_communities` (20), `summaries.enabled` (false), `summaries.max_per_run` (50), `summaries.max_members_in_prompt` (30). With `enabled` false, the schedule doesn't start, the CLI refuses with a clear message, and reads return no communities even when a run is stored: `GET /graph/communities` returns an empty `items` list with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null` for a visible concept, `community_id` and `community` are null on traverse nodes and concept detail, traverse's `communities` is empty, and no summary is returned. Disabled reads still enforce visibility: `GET /graph/concepts/{id}/community` makes its decision over the concept, so a hidden or missing concept gives the same `404` and an OPA failure gives `503`.
 
 ### D10. Wire types
 
-`packages/shared` and `packages/shared-py` gain `CommunitySummaryRef {id, label, size}`, `Community {id, label, size, member_ids, summary}`, `CommunityListResponse`, `ConceptCommunityResponse`, and `community_id` on `TraverseNode` and `ConceptDetail` (plus `community` on the latter).
+`packages/shared` and `packages/shared-py` gain `CommunitySummaryRef {id, label, size}`, `Community {id, label, size, member_ids, summary}`, `CommunityListResponse`, `ConceptCommunityResponse`, `community_id` on `ConceptListItem` (the type of `TraverseResponse.nodes`; list routes leave it null) and on `ConceptDetail`, `community: CommunitySummaryRef | null` on `ConceptDetail`, and `communities: list[CommunitySummaryRef]` on `TraverseResponse`.
 
 ### D11. Performance
 
-A community read adds one indexed query for members and one for intra-community edges, and widens #25's single OPA call by the members of the distinct stored communities it touches, each at most `max_members`, plus their evidence entities. A concept read touches one community, so at most `max_members`. Traversal touches the communities of up to `limit` returned nodes, so in the worst case `limit × max_members` (50 × 500); members already in the traversal are entitled once. To bound that, traversal loads at most `graph.communities.traverse_member_cap` (default 2,000) extra members, taking communities in order of how many returned nodes they hold, ties by `community_id`; nodes whose communities don't fit get `community_id: null`, with no flag. The list route is bounded by `graph.list_scan_limit`. `opencg_stage_latency_seconds{stage="graph_traverse"}` measures the change.
+A community read adds one indexed query for members and one for intra-community edges, and widens #25's single OPA call by the members of the distinct stored communities it touches, each at most `max_members`, plus their evidence entities. A concept read touches one community, so at most `max_members`. Traversal's second decision loads at most `graph.communities.traverse_community_cap` (default 4) stored communities, so at most 4 × 500 members. It picks them from the returned nodes only, by how many returned nodes each holds, ties by stored `community_id`, and loads each one whole whatever its stored size; nodes whose communities aren't picked get `community_id: null`, with no flag. Because the cap counts communities, not stored members, hidden members of one community can't push another out. The list route loads at most `list_scan_communities` × `max_members` (20 × 500) members; real communities are usually far smaller. `opencg_stage_latency_seconds{stage="graph_traverse"}` measures the change, including traversal's second decision.
 
 On the demo corpus, detection should take seconds: Louvain on a few thousand nodes is well under a second, and most of the run is the two reads and the writes.
 
@@ -234,3 +245,4 @@ It isn't a benchmark row. It is kept when all of these hold:
 3. **Should declared document links count?** Communities use only concept-to-concept edges. `document_link` rows could join the concepts their documents contribute, but that mixes "documents cite each other" with "concepts relate". Default: no.
 4. **Is the boundary signal acceptable?** The conservative alternative shows a community only to callers who see every member and edge. Default: the connected-view rule of D5, documented.
 5. **Expose communities to agents?** An MCP tool or retrieval use is out of scope; `add-graph-enriched-retrieval` can decide whether summaries help the benchmark.
+6. **Scope cuts from review round 2, accepted for strictness.** (a) Traversal shows communities for at most `traverse_community_cap` communities, not every returned node; a shared member budget was dropped because hidden members could evict visible nodes. (b) The list route shows only the first `list_scan_communities` stored communities; paging beyond that window would reveal how many stored communities exist. (c) A summary is hidden from everyone once any stored member is tombstoned or demoted, and is gated on the sources of owner-set members too, so summaries are rarer than #25's projection alone would allow. Each can be loosened later by its own proposal.

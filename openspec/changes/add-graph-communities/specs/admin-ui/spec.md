@@ -86,7 +86,7 @@ Concept-level review actions (promote, demote, merge, tombstone) SHALL be availa
 
 ### Requirement: Map community colours and legend
 
-The Map SHALL fill each node with one of eight token-based community colours chosen from its `community_id`, keep candidate styling on top, and show a `CommunityLegend` listing the communities in view with label and visible size. Choosing a legend entry SHALL highlight its nodes. `CommunityLegend` MUST have a story.
+The Map SHALL fill each node with one of eight token-based community colours chosen from its `community_id`, keep candidate styling on top, and show a `CommunityLegend` listing the communities in view with label and visible size, read from the response's `communities` list. Choosing a legend entry SHALL highlight its nodes. `CommunityLegend` MUST have a story.
 
 #### Scenario: Legend lists communities in view
 

@@ -4,11 +4,11 @@
 
 ## 1. Schema, config, wire types and metrics
 
-- [ ] 1.1 `infra/postgres/init/140_graph_communities.sql`: the five tables and indexes in design D4 and D7, idempotent.
+- [ ] 1.1 `infra/postgres/init/140_graph_communities.sql`: the five tables and indexes in design D4 and D7 (summaries keyed by `run_id`, `source_count`), idempotent.
 - [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: `REQUIRED` gains `community_run`, `community_member` and `community_summary_source`, naming `140_graph_communities.sql`; unit test.
-- [ ] 1.3 `packages/shared-py/src/opencg_shared/config.py`: `graph.communities` block (D9, including `traverse_member_cap`) with env overrides; unit test for defaults and `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES`.
+- [ ] 1.3 `packages/shared-py/src/opencg_shared/config.py`: `graph.communities` block (D9, including `traverse_community_cap` and `list_scan_communities`) with env overrides; unit test for defaults and `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES`.
 - [ ] 1.4 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_community_runs_total{tenant,outcome}` and `opencg_community_summaries_total{tenant,outcome}` counters with helpers; `make check-dashboards` passes.
-- [ ] 1.5 Wire types (D10) in `packages/shared` (TS) and `packages/shared-py`; shared tests pass.
+- [ ] 1.5 Wire types (D10) in `packages/shared` (TS) and `packages/shared-py`: `community_id` on `ConceptListItem` and `ConceptDetail`, `community` on `ConceptDetail`, `communities` on `TraverseResponse`; shared tests pass.
 
 ## 2. Detection core (ingestion)
 
@@ -25,23 +25,23 @@
 
 ## 4. Summaries (ingestion)
 
-- [ ] 4.1 `communities/summaries.py`: prompt from owner text or the latest current source, edges as lines, member cap; input fingerprint and source list with hash and classification (D7). Every current evidence entity of every edge line in the prompt is recorded too. Tests that every entity whose text is in the prompt, and every evidence entity of every edge line, is recorded.
-- [ ] 4.2 Call the extraction chat model; `record_stage_tokens(stage="graph_community_summary")`, span attributes; reuse on unchanged fingerprint; per-run budget; error or empty answer logs, counts `outcome="error"` and continues. Tests for off-by-default (no call), reuse, budget, failure and token counting.
-- [ ] 4.3 Wire summaries into the job after a successful swap; a summary failure never changes the run's status.
+- [ ] 4.1 `communities/summaries.py`: prompt from owner text or the latest current source, member cap, and edge lines only between prompt members; input fingerprint, `source_count` and source list with hash and classification (D7). Tests that every current source of every prompt member (owner-set ones included) and every evidence entity of every edge line is recorded, and that no edge to a member outside the prompt appears.
+- [ ] 4.2 Call the extraction chat model; `record_stage_tokens(stage="graph_community_summary")`, span attributes; reuse on unchanged fingerprint by copying the previous run's summary and sources into the new run; per-run budget; error or empty answer logs, counts `outcome="error"` and continues. Tests for off-by-default (no call), reuse, budget, failure and token counting.
+- [ ] 4.3 Wire summaries into the job after members are written and before the swap, so they become current with their run; a summary failure never changes the run's status. Test that a reused community ID in a new run has no summary unless that run wrote or copied one.
 
 ## 5. Projection and routes (pipeline)
 
-- [ ] 5.1 `services/pipeline/src/opencg_pipeline/graph/communities.py`: load members and intra edges, add them to #25's one decision, connected components of the visible subgraph, view IDs with `uuid5` (D5, D6), labels from projected names. Tests: hidden member absent, grouping only through a hidden concept split, lone visible member has none, view IDs unlinkable, label uses the projected name.
-- [ ] 5.2 Summary gating (D7): whole-community view, every source entitled and current; tests for a hidden source, a changed hash, a partial view, and names entitled but an edge's evidence not (summary null).
-- [ ] 5.3 `graph/community_routes.py`: `GET /graph/communities` (window scanned in `community_id` order, view communities sorted by visible size, `has_more` from visible ones only, no totals, `run.finished_at`; test that hidden members change neither order, presence nor `has_more`) and `GET /graph/concepts/{id}/community` (#25's `404` for hidden or missing, `community: null` when alone); register in `app.py`.
-- [ ] 5.4 `graph/routes.py`: `community_id` on traverse nodes and concept detail, plus `community` on detail, inside the same decision; traversal loads at most `traverse_member_cap` extra members (test). With `enabled` false, every read returns no community even when a run is stored (test on all three routes).
-- [ ] 5.5 `security.py` `ROUTE_ACTIONS` entries; `infra/opa/` route actions; `make opa-revision && make opa-test`; the route-action unit test passes.
-- [ ] 5.6 Fail-closed tests: OPA failure gives the generic `503` on both routes and on traverse.
+- [ ] 5.1 `graph/entitlement.py`: add `"graph.communities"` to `GRAPH_TOOLS`, an `entity_ids` parameter to `entitle_graph` (entity rows from `storage/graph.py` `load_entitlement_inputs` join the candidates), and `GraphView.entity_allowed` and `GraphView.entity_revision`; tests. Then `services/pipeline/src/opencg_pipeline/graph/communities.py`: load members, intra edges and summary sources, add them to the decision (D5), connected components of the visible subgraph, view IDs with `uuid5` (D5, D6), labels from projected names. Tests: hidden member absent, grouping only through a hidden concept split, lone visible member has none, view IDs unlinkable, label uses the projected name.
+- [ ] 5.2 Summary gating (D7): enabled, current run, view holds every stored member, loaded sources equal `source_count`, every source entitled and current via the `GraphView` lookups; tests for a hidden source, a changed hash, a partial view, a tombstoned confidential-only member, an owner-set member with a hidden source, a deleted source entity, summaries disabled with a stored summary, and names entitled but an edge's evidence not (summary null in each).
+- [ ] 5.3 `graph/community_routes.py`: `GET /graph/communities` (window of the first `list_scan_communities` stored communities in `community_id` order, view communities sorted by visible size, `has_more` from visible ones only, no totals, `run.finished_at`; test that hidden members change neither order, presence nor `has_more`) and `GET /graph/concepts/{id}/community` (`404 {"detail": "concept not found"}` for hidden or missing, identical to concept detail's; `community: null` when alone); register in `app.py`.
+- [ ] 5.4 `graph/routes.py`: concept detail adds its community to its one decision and gains `community_id` and `community`; traversal keeps #25's decision, then makes one `graph.communities` decision over at most `traverse_community_cap` communities picked from the returned nodes, and gains `community_id` and `communities`. Tests: hidden candidates don't change which communities load; a community with many hidden members doesn't evict another. With `enabled` false, every read returns no community even when a run is stored, and the concept-community route still gives `404` for hidden or missing and `503` on OPA failure (tests on all three routes).
+- [ ] 5.5 `security.py` `ROUTE_ACTIONS` entries mapping both routes to the existing `graph.read`; no `infra/opa/` change; the route-action unit test passes.
+- [ ] 5.6 Fail-closed tests: OPA failure gives the generic `503` on both routes and on traverse, including when only traversal's second decision fails.
 
 ## 6. Admin UI
 
 - [ ] 6.1 `services/admin-ui/src/app/graph/graph-model.ts`: community colour from `community_id` (eight token colours, neutral for null); unit tests, including a vitest asserting each of the eight token pairs has WCAG contrast of at least 3:1 in light and dark themes.
-- [ ] 6.2 `src/components/CommunityLegend.tsx` and `CommunityLegend.stories.tsx`; legend highlight in `GraphExplorer.tsx`.
+- [ ] 6.2 `src/components/CommunityLegend.tsx` and `CommunityLegend.stories.tsx`, fed from the traverse response's `communities`; legend highlight in `GraphExplorer.tsx`.
 - [ ] 6.3 Detail panel Community section and "Show community" with `?community=`; `503` shows "Access policy unavailable"; client calls through the existing graph proxy.
 - [ ] 6.4 vitest for the model and the panel states; Storybook builds; Playwright e2e: the legend appears after a run, and a shared `?community=` link renders.
 
