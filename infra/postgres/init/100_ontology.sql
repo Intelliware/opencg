@@ -266,7 +266,9 @@ CREATE INDEX IF NOT EXISTS concept_link_evidence_entity_ix
 
 INSERT INTO opencg.relationship_vocab (name, description, inverse, directed) VALUES
   ('implemented_by', 'Domain concept A is implemented by code symbol or service B', 'implements', TRUE),
-  ('implements',     'Code symbol or service A implements domain concept B', 'implemented_by', TRUE)
+  ('implements',     'Code symbol or service A implements domain concept B', 'implemented_by', TRUE),
+  ('broader',        'Concept A is a narrower case of concept B (skos:broader)', 'narrower', TRUE),
+  ('narrower',       'Concept A is a broader case of concept B (skos:narrower)', 'broader', TRUE)
 ON CONFLICT (name) DO NOTHING;
 
 ALTER TABLE opencg.relationship_evidence ADD COLUMN IF NOT EXISTS role TEXT;
@@ -283,14 +285,14 @@ BEGIN
 END
 $$;
 
--- AGE edge labels for the two new relationship types.
+-- AGE edge labels for the new relationship types.
 LOAD 'age';
 SET LOCAL search_path = ag_catalog, "$user", public;
 DO $$
 DECLARE
   v_name TEXT;
 BEGIN
-  FOREACH v_name IN ARRAY ARRAY['implemented_by', 'implements'] LOOP
+  FOREACH v_name IN ARRAY ARRAY['implemented_by', 'implements', 'broader', 'narrower'] LOOP
     IF NOT EXISTS (
       SELECT 1 FROM ag_catalog.ag_label
       WHERE name = v_name

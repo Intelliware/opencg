@@ -12,7 +12,7 @@
 - [x] 2.5 `opencg.graph_provenance` and `opencg.graph_provenance_input` (entity snapshot columns, no FK on `entity_id`), with indexes on `(target_kind, target_id)` and the input's `entity_id`, plus append-only triggers on both (D7, D16).
 - [x] 2.6 Backfill lineage: one `backfill` row per concept from `source_entity_id`, and one per `relationship_evidence` row for edges, snapshotting each entity as it stands (D8).
 - [x] 2.7 `opencg.concept_link_vocab` seeded with the five link types; `opencg.concept_link` with the one-target CHECK and a uniqueness rule per concept, type and target; `opencg.concept_link_evidence` (D9).
-- [x] 2.8 Add `implemented_by` and `implements` to `relationship_vocab`, and a nullable `role` column to `relationship_evidence` (D18).
+- [x] 2.8 Add `implemented_by`, `implements`, `broader` and `narrower` (the last two at the request of `add-ontology-admin-ui`, D6, approved 2026-12-10) to `relationship_vocab`, and a nullable `role` column to `relationship_evidence` (D18).
 - [x] 2.9 Widen the `graph_audit_log.target_kind` check to include `kind` and `link`.
 - [x] 2.10 Make the script idempotent and test it twice against a stack with existing graph rows (`make db-apply SQL=100_ontology.sql`). Applied twice to the live stack: the first run wrote 1,037 concept and 2,020 edge backfill rows and kinded the 3 existing code concepts; the second inserted nothing.
 - [x] 2.11 Grants in line with `090_*` for the pipeline and ingestion roles.

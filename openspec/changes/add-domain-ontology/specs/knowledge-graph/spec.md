@@ -277,6 +277,15 @@ The pipeline's `/readyz` SHALL respond `503` when Postgres lacks a table or colu
 - **WHEN** an existing volume lacks `opencg.graph_provenance`
 - **THEN** the pipeline's `/readyz` responds `503` naming `opencg.graph_provenance` and `100_ontology.sql`
 
+### Requirement: Broader and narrower relationships
+
+The relationship vocabulary SHALL include `broader` and `narrower`, each the other's inverse, after SKOS `broader` and `narrower`, so a concept can be placed under a more general concept. They MUST be created as Apache AGE edge labels in the same migration.
+
+#### Scenario: Vocabulary lists broader and narrower
+
+- **WHEN** a caller sends `GET /graph/vocab` after the migration
+- **THEN** the response includes `broader` with inverse `narrower`, and `narrower` with inverse `broader`
+
 ## MODIFIED Requirements
 
 ### Requirement: Review, promote, edit, and delete
