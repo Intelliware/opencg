@@ -103,6 +103,9 @@ cleanup() {
   if [ -n "$STAGE_LOG" ]; then
     rm -f "$STAGE_LOG"
   fi
+  if [ -n "${OSSIE_OUT:-}" ]; then
+    rm -f "$OSSIE_OUT"
+  fi
   return "$status"
 }
 
@@ -749,7 +752,8 @@ print(json.dumps({"document": doc, "classification": classification}))
 }
 ossie_import() {
   acurl_as "$1" -s -o "$OSSIE_OUT" -w '%{http_code}' -X POST "$PIPELINE_URL/graph/import/ossie" \
-    -H 'content-type: application/json' -d "$(ossie_body "$2")"
+    -H 'content-type: application/json' -H "x-correlation-id: ${3:-smoke-$RUN_ID-ossie}" \
+    -d "$(ossie_body "$2")"
 }
 OSSIE_OUT="$(mktemp)"
 [ "$(ossie_import opencg-smoke internal)" = 200 ] || fail "Ossie import failed: $(cat "$OSSIE_OUT")"
@@ -758,25 +762,43 @@ import json, sys
 body = json.load(open(sys.argv[1]))
 assert body["status"] == "imported" and body["datasets"] == 1 and body["fields"] == 1, body
 ' "$OSSIE_OUT" || fail "unexpected Ossie import result: $(cat "$OSSIE_OUT")"
+# The model's own rows: its entity, the lineage rows citing it, the graph audit
+# rows naming it, and its source, evidence and link-evidence rows.
 ossie_rows() {
-  psql_value "SELECT (SELECT count(*) FROM opencg.graph_provenance) || ':' ||
-    (SELECT count(*) FROM opencg.graph_audit_log) || ':' ||
-    (SELECT count(*) FROM opencg.entity WHERE source = 'ossie') || ':' ||
-    (SELECT count(*) FROM opencg.access_audit_log
-      WHERE action = 'graph.import' AND decision = 'allow')"
+  psql_value "
+    WITH m AS (SELECT entity_id FROM opencg.entity
+               WHERE source = 'ossie' AND source_uri = 'ossie://$OSSIE_MODEL')
+    SELECT concat_ws(':',
+      (SELECT md5(e.updated_at::text || e.content_hash || e.classification || e.source_revision)
+         FROM opencg.entity e JOIN m USING (entity_id)),
+      (SELECT count(*) FROM opencg.graph_provenance_input i JOIN m USING (entity_id)),
+      (SELECT count(*) FROM opencg.graph_audit_log a, m
+         WHERE a.after->>'entity_id' = m.entity_id::text),
+      (SELECT md5(coalesce(string_agg(s.concept_id::text || s.last_seen_at::text, ',' ORDER BY s.concept_id), ''))
+         FROM opencg.concept_source s JOIN m USING (entity_id)),
+      (SELECT md5(coalesce(string_agg(r.evidence_id::text, ',' ORDER BY r.evidence_id), ''))
+         FROM opencg.relationship_evidence r JOIN m USING (entity_id)),
+      (SELECT md5(coalesce(string_agg(l.evidence_id::text || l.created_at::text, ',' ORDER BY l.evidence_id), ''))
+         FROM opencg.concept_link_evidence l JOIN m USING (entity_id)))"
 }
 OSSIE_BEFORE="$(ossie_rows)"
-[ "$(ossie_import opencg-smoke internal)" = 200 ] || fail "Ossie re-import failed: $(cat "$OSSIE_OUT")"
+[ "$(ossie_import opencg-smoke internal "smoke-$RUN_ID-ossie-again")" = 200 ] \
+  || fail "Ossie re-import failed: $(cat "$OSSIE_OUT")"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "unchanged"' "$OSSIE_OUT" \
   || fail "re-importing the same model was not unchanged: $(cat "$OSSIE_OUT")"
-# Same lineage, graph audit and entity counts; exactly one more access-audit allow row.
-python3 -c '
-import sys
-before, after = ([int(n) for n in v.split(":")] for v in sys.argv[1:3])
-assert after[:3] == before[:3] and after[3] == before[3] + 1, (before, after)
-' "$OSSIE_BEFORE" "$(ossie_rows)" || fail "the unchanged re-import wrote rows: $OSSIE_BEFORE -> $(ossie_rows)"
+# The model's rows are untouched, and the request left exactly one allow row.
+[ "$(ossie_rows)" = "$OSSIE_BEFORE" ] \
+  || fail "the unchanged re-import wrote rows: $OSSIE_BEFORE -> $(ossie_rows)"
+[ "$(psql_value "SELECT count(*) FROM opencg.access_audit_log
+    WHERE correlation_id = 'smoke-$RUN_ID-ossie-again' AND decision = 'allow'")" = 1 ] \
+  || fail "the unchanged re-import did not write exactly one access-audit allow row"
 OSSIE_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE name = '${OSSIE_MODEL}_orders'")"
 [ -n "$OSSIE_CONCEPT" ] || fail "the import wrote no concept ${OSSIE_MODEL}_orders"
+OSSIE_KIND="$(acurl_as opencg-smoke-reader -fsS "$PIPELINE_URL/graph/concepts/$OSSIE_CONCEPT" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin).get("kind_id") or "")')"
+[ -n "$OSSIE_KIND" ] && [ "$(psql_value "SELECT dedupe_key FROM opencg.concept_kind
+    WHERE kind_id = '$OSSIE_KIND' AND origin = 'ossie'")" = "semantic dataset" ] \
+  || fail "the imported dataset ${OSSIE_MODEL}_orders has no Semantic dataset kind"
 acurl_as opencg-smoke-reader -fsS "$PIPELINE_URL/graph/lineage/concept/$OSSIE_CONCEPT" | python3 -c '
 import json, sys
 rows = [r for r in json.load(sys.stdin)["items"] if r["activity"] == "import"]
@@ -788,6 +810,7 @@ if oidc; then
   [ "$(ossie_import opencg-smoke-reader public)" = 403 ] || fail "a reader imported a model"
 fi
 rm -f "$OSSIE_OUT"
+OSSIE_OUT=""
 pass "model $OSSIE_MODEL imported, unchanged on re-import, lineage reaches the model; refusals hold"
 
 if oidc; then

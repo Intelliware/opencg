@@ -131,6 +131,7 @@ def test_an_unchanged_import_says_so():
     ids = [c["entity_id"] for c in opa.entitle_calls[0]["candidates"]]
     assert ids == ["ossie-import:requested", "entity-1"]
     assert _count("unchanged") == before + 1
+    assert [r[6] for r in _rows(client, "allow")] == ["graph.import"]
 
 
 def test_a_level_the_importer_cant_read_is_refused():
@@ -361,3 +362,37 @@ def test_a_joined_concept_shows_each_caller_only_its_entitled_sources():
     assert seen["description"] == "Customer master data"
     assert seen["kind_id"] == "field-kind"
     assert len(internal.get("/graph/concepts/customers/links").json()["items"]) == 1
+
+
+def test_a_bad_body_is_counted_as_rejected():
+    client, store, _ = _client()
+    before = _count("rejected")
+    r = client.post("/graph/import/ossie", json={"document": DOC, "classification": 3})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["classification"]
+    assert client.post("/graph/import/ossie", json={"document": DOC}).status_code == 422
+    assert _count("rejected") == before + 2
+    assert store.imports == []
+
+
+def test_text_postgres_cant_store_is_a_422():
+    client, store, _ = _client()
+    for body in (
+        {"document": DOC + "\u0000", "classification": "internal"},
+        {"document": DOC, "classification": "internal", "source_revision": "a\u0000b"},
+    ):
+        r = client.post("/graph/import/ossie", json=body)
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "invalid_ossie_document"
+    assert store.imports == []
+
+
+def test_a_blank_revision_is_a_422():
+    client, store, _ = _client()
+    r = client.post(
+        "/graph/import/ossie",
+        json={"document": DOC, "classification": "internal", "source_revision": "   "},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"]["errors"][0]["path"] == "source_revision"
+    assert store.imports == []

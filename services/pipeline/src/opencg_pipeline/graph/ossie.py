@@ -60,11 +60,35 @@ REFERENCES = "references"
 USES = "uses"
 
 _CARDINALITIES = ("ManyToOne", "OneToMany", "OneToOne")
-# Quoted strings and comments, in one pass so a `--` inside a string stays a string.
-_STRIPPED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|$)", re.DOTALL)
-_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9_.$])[A-Za-z_][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_$]*)*"
+# One left-to-right pass over an expression: string literals and comments are
+# skipped whole (so a `--` inside a string stays a string), and a reference is a
+# dotted chain of identifiers or "quoted identifiers".
+_PART = r'(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")*")'
+_LEX = re.compile(
+    rf"'(?:[^']|'')*'|--[^\n]*|/\*.*?(?:\*/|$)"
+    rf"|(?P<ref>(?<![A-Za-z0-9_$.]){_PART}(?:\s*\.\s*{_PART})*)",
+    re.DOTALL,
 )
+# Reserved words a bare column name can't be without quotes.
+_KEYWORDS = frozenset(
+    """all and any as asc between by case cast desc distinct else end exists false
+    filter from group having in interval is join like limit not null on or order
+    over partition select then true when where with""".split()
+)
+
+
+STORABLE_MESSAGE = "must not contain NUL characters or unpaired surrogates"
+
+
+def storable(text: str) -> bool:
+    """Whether PostgreSQL can store `text` (no NUL, valid UTF-8 once encoded)."""
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 class OssieDocumentError(Exception):
@@ -171,6 +195,9 @@ class _Checker:
         if not isinstance(value, str) or not value.strip():
             self.error(f"{path}.{key}", "must be a non-empty string")
             return None
+        if not storable(value):
+            self.error(f"{path}.{key}", STORABLE_MESSAGE)
+            return None
         if len(value) > MAX_NAME:
             self.error(f"{path}.{key}", f"must be at most {MAX_NAME} characters")
             return None
@@ -182,6 +209,9 @@ class _Checker:
             return None
         if not isinstance(value, str):
             self.error(f"{path}.{key}", "must be a string")
+            return None
+        if not storable(value):
+            self.error(f"{path}.{key}", STORABLE_MESSAGE)
             return None
         if len(value) > MAX_TEXT:
             self.error(f"{path}.{key}", f"must be at most {MAX_TEXT} characters")
@@ -206,7 +236,9 @@ class _Checker:
     def aliases(self, obj: Mapping[str, Any], path: str, name: str) -> tuple[str, ...]:
         out: list[str] = []
         display = self.text(obj, path, "display_name")
-        if display and len(display) <= MAX_NAME:
+        if display and len(display) > MAX_NAME:
+            self.error(f"{path}.display_name", f"must be at most {MAX_NAME} characters")
+        elif display:
             out.append(display)
         context = obj.get("ai_context")
         if isinstance(context, Mapping):
@@ -214,7 +246,7 @@ class _Checker:
             if synonyms is not None and not isinstance(synonyms, list):
                 self.error(f"{path}.ai_context.synonyms", "must be a list")
             for i, synonym in enumerate(synonyms if isinstance(synonyms, list) else []):
-                if not isinstance(synonym, str) or len(synonym) > MAX_NAME:
+                if not isinstance(synonym, str) or len(synonym) > MAX_NAME or not storable(synonym):
                     self.error(
                         f"{path}.ai_context.synonyms[{i}]",
                         f"must be a string of at most {MAX_NAME} characters",
@@ -329,18 +361,25 @@ def referenced_fields(
     `fields` maps a lower-cased dataset name to {lower-cased field name: key}.
     A two-part name `dataset.field` resolves in any metric; a one-part name
     resolves only in a dataset-scoped metric (`dataset` set), to its own field.
-    Quoted strings, comments and function names (`SUM(`) are never read.
+    String literals, comments, function names (`SUM(`), SQL keywords and any
+    reference with a quoted part are never read. One pass, linear in `sql`.
     """
     found: dict[str, None] = {}
-    text = _STRIPPED.sub(" ", sql)
-    for match in _TOKEN.finditer(text):
-        if text[match.end() :].lstrip().startswith("("):
+    n = len(sql)
+    for match in _LEX.finditer(sql):
+        token = match.group("ref")
+        if token is None or '"' in token:
             continue
-        parts = [p.strip().lower() for p in match.group(0).split(".")]
+        j = match.end()
+        while j < n and sql[j].isspace():
+            j += 1
+        if j < n and sql[j] == "(":
+            continue
+        parts = [p.strip().lower() for p in token.split(".")]
         key = None
         if len(parts) == 2:
             key = fields.get(parts[0], {}).get(parts[1])
-        elif len(parts) == 1 and dataset is not None:
+        elif len(parts) == 1 and dataset is not None and parts[0] not in _KEYWORDS:
             key = fields.get(dataset.lower(), {}).get(parts[0])
         if key is not None:
             found.setdefault(key, None)

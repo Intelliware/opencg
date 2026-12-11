@@ -236,6 +236,22 @@ class OssieStoreMixin:
                 source_revision=source_revision,
                 actor=actor,
             )
+            # Lock every concept the import may touch, in id order, before any
+            # source row: the order a concept merge takes them in.
+            await conn.execute(
+                """
+                SELECT 1 FROM opencg.concept
+                WHERE tenant = $1
+                  AND (dedupe_key = ANY($2::text[])
+                    OR concept_id IN (
+                      SELECT concept_id FROM opencg.concept_source WHERE entity_id = $3))
+                ORDER BY concept_id
+                FOR UPDATE
+                """,
+                tenant,
+                [c.key for c in plan.concepts],
+                entity_id,
+            )
             before = await _contribution(conn, entity_id)
             await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
             await conn.execute(
@@ -389,17 +405,27 @@ async def _insert_or_find(
     return inserted is not None, row
 
 
-async def _assigned_by_import(conn: Any, provenance_id: Any) -> bool:
-    """Whether a concept's current kind came from an Ossie import (not an owner)."""
-    if provenance_id is None:
-        return False
-    return (
-        await conn.fetchval(
-            "SELECT activity FROM opencg.graph_provenance WHERE provenance_id = $1",
-            provenance_id,
-        )
-        == "import"
+async def _import_owner(conn: Any, kind_id: Any, provenance_id: Any) -> str | None:
+    """The model whose import assigned a concept's current kind, else None.
+
+    The lineage row must be an `import` that assigned this very kind: an owner's
+    edit or kind merge since (which keeps the pointer) makes the kind theirs.
+    """
+    if kind_id is None or provenance_id is None:
+        return None
+    row = await conn.fetchrow(
+        """
+        SELECT p.activity, p.detail->>'kind_id' AS kind_id,
+               (SELECT i.entity_id::text FROM opencg.graph_provenance_input i
+                WHERE i.provenance_id = p.provenance_id AND i.entity_id IS NOT NULL
+                LIMIT 1) AS entity_id
+        FROM opencg.graph_provenance p WHERE p.provenance_id = $1
+        """,
+        provenance_id,
     )
+    if row is None or row["activity"] != "import" or row["kind_id"] != str(kind_id):
+        return None
+    return row["entity_id"]
 
 
 class _Writer:
@@ -546,10 +572,12 @@ class _Writer:
             self.content_hash,
             self.classification,
         )
-        # An owner's or another writer's kind is kept; one an import assigned
-        # (by its lineage) is the importer's to replace (D7).
+        # Only an unkinded concept, or one whose kind this model's import set, is
+        # (re)kinded; an owner's kind and another model's import kind are kept (D7).
         assign = kind_id is not None and (
-            row["kind_id"] is None or await _assigned_by_import(conn, row["kind_provenance_id"])
+            row["kind_id"] is None
+            or await _import_owner(conn, row["kind_id"], row["kind_provenance_id"])
+            == self.entity_id
         )
         extra = {"kind_id": kind_id, "refs": [ref("kind", kind_id)]} if assign else None
         pid = await self._lineage("concept", concept_id, concept.path, extra)
@@ -761,12 +789,14 @@ class _Writer:
             if gone:
                 rows = await self.conn.fetch(
                     f"SELECT {column}::text AS id, state FROM {table} "
-                    f"WHERE {column} = ANY($1::uuid[]) AND state <> 'tombstoned'",
+                    f"WHERE {column} = ANY($1::uuid[]) AND state <> 'tombstoned' "
+                    f"ORDER BY {column} FOR UPDATE",
                     gone,
                 )
             counts[group] = len(rows)
-            if group == "concepts" and rows:
-                await self._clear_kinds([r["id"] for r in rows])
+            if group == "concepts":
+                for r in rows:
+                    await self._release_kind(r["id"])
             for r in rows:
                 await _audit(
                     self.conn,
@@ -782,23 +812,56 @@ class _Writer:
                 )
         return counts
 
-    async def _clear_kinds(self, concept_ids: list[str]) -> None:
-        """Drop the kind this model's import assigned to concepts it no longer declares.
+    async def _release_kind(self, concept_id: str) -> None:
+        """A concept this model no longer declares gives up the kind its import set.
 
-        Judged by the assignment's lineage, so a kind an owner tombstoned since is
-        cleared too, and a kind someone else assigned is never touched.
+        Another Ossie model that still sources the concept keeps it, with a new
+        `import` lineage row citing that model; otherwise the kind is cleared.
+        Judged by lineage, so a kind tombstoned since is released too.
         """
-        await self.conn.execute(
+        conn = self.conn
+        row = await conn.fetchrow(
+            "SELECT kind_id::text, kind_provenance_id FROM opencg.concept WHERE concept_id = $1",
+            concept_id,
+        )
+        if await _import_owner(conn, row["kind_id"], row["kind_provenance_id"]) != self.entity_id:
+            return
+        other = await conn.fetchval(
             """
-            UPDATE opencg.concept c SET kind_id = NULL, kind_provenance_id = NULL
-            WHERE c.concept_id = ANY($1::uuid[])
-              AND EXISTS (
-                SELECT 1 FROM opencg.graph_provenance p
-                JOIN opencg.graph_provenance_input i ON i.provenance_id = p.provenance_id
-                WHERE p.provenance_id = c.kind_provenance_id
-                  AND p.activity = 'import' AND i.entity_id = $2
-              )
+            SELECT cs.entity_id::text
+            FROM opencg.concept_source cs
+            JOIN opencg.entity e ON e.entity_id = cs.entity_id
+            JOIN opencg.entity_graph_state g ON g.entity_id = cs.entity_id
+            WHERE cs.concept_id = $1 AND cs.entity_id <> $2 AND g.writer = $3
+              AND cs.entity_content_hash = e.content_hash
+              AND cs.entity_classification = e.classification
+            ORDER BY cs.entity_id
+            LIMIT 1
             """,
-            concept_ids,
+            concept_id,
             self.entity_id,
+            WRITER,
+        )
+        pid = None
+        if other is not None:
+            pid = await write_provenance(
+                conn,
+                tenant=self.tenant,
+                target_kind="concept",
+                target_id=concept_id,
+                activity="import",
+                agent=AGENT,
+                activity_id=self.activity_id,
+                entity_ids=[other],
+                detail={
+                    "element": "kind kept for another model",
+                    "kind_id": row["kind_id"],
+                    "refs": [ref("kind", row["kind_id"])],
+                },
+            )
+        await conn.execute(
+            "UPDATE opencg.concept SET kind_id = $2, kind_provenance_id = $3 WHERE concept_id = $1",
+            concept_id,
+            row["kind_id"] if pid is not None else None,
+            pid,
         )

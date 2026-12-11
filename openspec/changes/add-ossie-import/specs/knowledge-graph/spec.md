@@ -151,6 +151,11 @@ Each metric SHALL get a `uses` edge to every declared field its primary expressi
 - **WHEN** dataset `orders` declares fields `sum` and `amount`, and its metric's `sql` is `SUM(amount) -- orders.sum`
 - **THEN** the metric has a `uses` edge to `orders.amount` only
 
+#### Scenario: Keywords and quoted qualifiers create nothing
+
+- **WHEN** dataset `orders` declares fields `end` and `amount`, and its metric's `sql` is `CASE WHEN "other".amount > 0 THEN 1 END`
+- **THEN** the metric has no `uses` edge
+
 ### Requirement: The references type is import-only
 
 The text extractor SHALL NOT be offered the `references` relationship type, and SHALL NOT write it.
@@ -159,6 +164,11 @@ The text extractor SHALL NOT be offered the `references` relationship type, and 
 
 - **WHEN** a chunk is extracted after `110_ossie_import.sql` is applied
 - **THEN** the relationship types given to the extractor are those it had before, without `references`
+
+#### Scenario: A conflicting references type stops the script
+
+- **WHEN** an admin created a `references` type with another inverse before `110_ossie_import.sql` runs
+- **THEN** the script fails with an error naming the type, and `/readyz` keeps naming the script
 
 ### Requirement: Owner edits never block an import
 
@@ -204,7 +214,7 @@ Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHA
 
 ### Requirement: Ossie imports keep other writers' kinds
 
-The import MUST set a kind only on a concept with no kind, or whose kind an Ossie import assigned (its kind lineage row has activity `import`).
+The import MUST set a kind only on a concept with no kind, or whose current kind this model's own import assigned (an `import` lineage row that assigned that kind and cites the model). A concept that drops out of the model SHALL hand that kind to another Ossie model that still sources it, else lose it.
 
 #### Scenario: An owner's kind is kept
 
@@ -215,6 +225,11 @@ The import MUST set a kind only on a concept with no kind, or whose kind an Ossi
 
 - **WHEN** an owner set concept `orders` to the kind `Semantic metric` and a model declares dataset `orders`
 - **THEN** the concept keeps `Semantic metric`
+
+#### Scenario: Another model's kind is kept, then handed over
+
+- **WHEN** model `sales` kinded concept `customers`, model `billing` also declares it, and then `sales` drops it
+- **THEN** importing `billing` leaves the kind's lineage on `sales`, and the later `sales` import hands the kind to `billing` with an `import` lineage row citing `billing`
 
 ### Requirement: Ossie import responses describe only the document
 
@@ -304,6 +319,11 @@ Kinds with `origin = ossie` MUST NOT enter extraction, induction or classificati
 - **WHEN** `classify-concepts` runs with no source filter after a model was imported
 - **THEN** no text from the model's entity is sent to the chat model
 
+
+#### Scenario: A renamed Ossie kind stays out of extraction
+
+- **WHEN** an owner renamed `Semantic field` to "Measure" and annotate-mode extraction labels a concept "Measure"
+- **THEN** the concept gets no kind from it
 ### Requirement: Ossie import schema readiness
 
 `110_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin, in one transaction. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while the lineage activity check doesn't allow `import`.

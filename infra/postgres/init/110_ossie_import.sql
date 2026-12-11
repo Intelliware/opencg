@@ -26,6 +26,22 @@ INSERT INTO opencg.relationship_vocab (name, description, inverse, directed) VAL
    'referenced_by', TRUE)
 ON CONFLICT (name) DO NOTHING;
 
+-- An admin may have created `references` through POST /graph/vocab before this
+-- script ran. The importer relies on its direction, so a different definition
+-- stops the script (and /readyz keeps naming it) instead of being used silently.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM opencg.relationship_vocab
+    WHERE name = 'references'
+      AND (inverse IS DISTINCT FROM 'referenced_by' OR directed IS DISTINCT FROM TRUE)
+  ) THEN
+    RAISE EXCEPTION 'relationship type "references" already exists with another inverse '
+      'or direction; rename or remove it, then apply 110_ossie_import.sql again';
+  END IF;
+END
+$$;
+
 -- The existing triggers forbid row changes on the lineage tables, not
 -- constraint changes.
 ALTER TABLE opencg.graph_provenance DROP CONSTRAINT IF EXISTS graph_provenance_activity_check;

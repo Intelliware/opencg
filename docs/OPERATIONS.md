@@ -270,7 +270,7 @@ You can load business terms from an Apache Ossie semantic model (the format NVID
 make db-apply SQL=110_ossie_import.sql
 ```
 
-Until you apply it, the pipeline's and the ingestion service's `/readyz` return `503` and name `110_ossie_import.sql`.
+Until you apply it, the pipeline's and the ingestion service's `/readyz` return `503` and name `110_ossie_import.sql`. The script stops with an error if someone already created a relationship type called `references` with another inverse or direction through `POST /graph/vocab`; rename that type, then run the script again.
 
 **Importing.** You need the `graph.import` permission, which only `admin` has by default, and you must be able to read the classification you give the model.
 

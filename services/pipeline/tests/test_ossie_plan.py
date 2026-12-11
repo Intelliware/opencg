@@ -420,3 +420,39 @@ def test_an_impossible_timestamp_is_a_422_not_a_crash():
 def test_relationship_columns_must_not_be_blank():
     doc = DEV.replace("from_columns: [customer_id]", "from_columns: ['  ']")
     assert "relationships[0].from_columns" in {e["path"] for e in _errors(doc)}
+
+
+# --- Code review round 2 ------------------------------------------------------------
+
+
+def test_a_quoted_qualifier_never_becomes_a_bare_local_name():
+    fields = {"orders": {"amount": "orders.amount"}}
+    for sql in ('"other".amount', '"other" . amount', 'SUM("orders"."amount")'):
+        assert ossie.referenced_fields(sql, fields=fields, dataset="orders") == [], sql
+
+
+def test_sql_keywords_are_not_bare_field_names():
+    fields = {"orders": {"end": "orders.end", "amount": "orders.amount"}}
+    sql = "CASE WHEN amount > 0 THEN amount END"
+    assert ossie.referenced_fields(sql, fields=fields, dataset="orders") == ["orders.amount"]
+    # Qualified, the same name is a reference.
+    assert ossie.referenced_fields("MAX(orders.end)", fields=fields, dataset="orders") == [
+        "orders.end"
+    ]
+
+
+def test_a_long_expression_is_scanned_in_one_pass():
+    fields = {"orders": {"amount": "orders.amount"}}
+    sql = " + ".join(["SUM(amount)"] * 50_000)
+    assert ossie.referenced_fields(sql, fields=fields, dataset="orders") == ["orders.amount"]
+
+
+@pytest.mark.parametrize("value", ['"a\\0b"', '"a\\ud800b"'])
+def test_names_postgres_cant_store_are_refused(value):
+    doc = DEV.replace("  - name: customers\n", f"  - name: {value}\n", 1)
+    assert "datasets[1].name" in {e["path"] for e in _errors(doc)}
+
+
+def test_a_display_name_longer_than_a_name_is_refused():
+    doc = DEV.replace("display_name: Order date", "display_name: " + "x" * 300)
+    assert "datasets/orders/fields/order_date.display_name" in {e["path"] for e in _errors(doc)}

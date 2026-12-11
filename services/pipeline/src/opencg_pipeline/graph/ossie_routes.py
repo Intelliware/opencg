@@ -9,24 +9,28 @@ response describes the document, never what the graph already held.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
 import uuid
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from opencg_shared import OssieImportResult
 from opencg_shared.authz import AdminDecision, access_audit_row, is_valid_classification
 from opencg_shared.metrics import observe_stage, record_ossie_import
 from opentelemetry import trace
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from opencg_pipeline import security
 from opencg_pipeline.graph.ossie import (
     MAX_DOCUMENT_BYTES,
     SOURCE,
+    STORABLE_MESSAGE,
     OssieDocumentError,
     plan_import,
+    storable,
 )
 from opencg_pipeline.policy import entitle_entities
 from opencg_pipeline.storage.ossie import ImportConflict
@@ -67,12 +71,22 @@ async def _deny(request: Request, resource: str, package: str, revision: str) ->
 
 
 @router.post("/import/ossie")
-async def import_ossie(request: Request, body: OssieImport) -> dict:
+async def import_ossie(request: Request, payload: Annotated[dict[str, Any], Body()]) -> dict:
     tracer = getattr(request.app.state, "tracer", None) or trace.get_tracer("opencg.pipeline")
     outcome = "error"
     t0 = time.perf_counter()
     with tracer.start_as_current_span("pipeline.ossie_import") as span:
         try:
+            # Validated here, not by FastAPI, so a bad body is counted as rejected.
+            try:
+                body = OssieImport.model_validate(payload)
+            except ValidationError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=exc.errors(
+                        include_url=False, include_context=False, include_input=False
+                    ),
+                ) from None
             result = await _import(request, body, span)
             outcome = result["status"]
             return result
@@ -87,6 +101,26 @@ async def import_ossie(request: Request, body: OssieImport) -> dict:
 
 
 async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict:
+    if body.source_revision is not None and not body.source_revision.strip():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_ossie_document",
+                "message": "source_revision must not be blank",
+                "errors": [{"path": "source_revision", "message": "must not be blank"}],
+            },
+        )
+    for name in ("document", "source_revision"):
+        value = getattr(body, name)
+        if value is not None and not storable(value):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_ossie_document",
+                    "message": f"{name} {STORABLE_MESSAGE}",
+                    "errors": [{"path": name, "message": STORABLE_MESSAGE}],
+                },
+            )
     raw = body.document.encode()
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise HTTPException(
@@ -106,7 +140,8 @@ async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict
             },
         )
     try:
-        plan = plan_import(body.document)
+        # Up to 2 MiB of YAML: parse off the event loop.
+        plan = await asyncio.to_thread(plan_import, body.document)
     except OssieDocumentError as exc:
         raise HTTPException(
             status_code=422,

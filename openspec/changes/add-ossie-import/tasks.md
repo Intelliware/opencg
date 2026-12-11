@@ -25,6 +25,7 @@
 - [x] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
 - [x] 4.5 Unit tests on hand-written fixture documents for both versions: the mapping, the direction rule, expression references, every validation error, aliases refused, the limits.
 - [x] 4.6 Code review round 1: validate each metric's primary expression; resolve `dataset.field` in any metric; ignore comments and function names; ignore `0.1.1` dataset metrics; deep nesting and unconstructable scalars are `422`; tests for each.
+- [x] 4.7 Code review round 2: a single linear scan that skips quoted qualifiers and bare SQL keywords; refuse NUL and unpaired surrogates in names, text, the document and `source_revision`; tests for each.
 
 ## 5. The writer (`storage/ossie.py`)
 
@@ -36,12 +37,14 @@
 - [x] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
 - [x] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
 - [x] 5.8 Code review round 1: one import lock per tenant; collision-safe ids when an owner's edit holds an element's deterministic id; a kind is the importer's to replace only when an `import` lineage row assigned it, and a removed concept's import kind is cleared even when the kind was tombstoned; tests for each.
+- [x] 5.9 Code review round 2: lock the concepts the import may touch in id order before deleting sources; lock removed rows; replace only this model's own import kind (by lineage, so a kind merge is respected) and hand a removed concept's kind to another model that still sources it; refuse a conflicting `references` type in `110_ossie_import.sql`; tests, and a rollback test with the pending access-audit row.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
 - [x] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names go in a `RESERVED_KIND_NAMES` set that `is_generic` checks, leaving the induction prompt unchanged; the contribution query skips entities last written by the Ossie importer (D7).
 - [x] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
 - [x] 6.3 Keep `references` out of the text extractor's vocabulary (`IMPORT_ONLY_TYPES` in `services/ingestion/src/opencg_ingestion/text_graph_writer.py`), with a test.
+- [x] 6.4 `create_kind`'s name fallback never answers a code or Ossie kind to induction or extraction (a renamed writer kind), and a writer kind's current name is refused before any lineage row is written; tests.
 
 ## 7. The route (`graph/ossie_routes.py`)
 
@@ -49,6 +52,7 @@
 - [x] 7.2 Counter, stage histogram and span (D13).
 - [x] 7.3 Route tests with the fake stores: success, unchanged, unentitled level, unentitled existing model and unentitled tombstoned model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
 - [x] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
+- [x] 7.5 Code review round 2: the route validates its body itself, so malformed bodies count as `rejected`; parsing runs off the event loop; a blank `source_revision` and an over-long `display_name` are `422`; the smoke check compares the model's own rows, finds the allow row by correlation id, checks the dataset's kind and cleans up on failure.
 
 ## 8. Docs
 

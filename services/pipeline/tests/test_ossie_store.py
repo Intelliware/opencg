@@ -85,6 +85,7 @@ class _Conn:
         self.rolled_back = False
         self.fail_on: str | None = None
         self.lock_keys: list[str] = []
+        self.locked_concepts: list[list[str]] = []
 
     def transaction(self) -> _Tx:
         return _Tx(self)
@@ -117,6 +118,19 @@ class _Conn:
             row = db["concepts"].get(args[1])
             keys = ("concept_id", "name", "state", "kind_id", "kind_provenance_id")
             return {k: row[k] for k in keys} if row else None
+        if "FROM opencg.graph_provenance p WHERE p.provenance_id = $1" in sql:
+            row = next((p for p in db["provenance"] if p["provenance_id"] == args[0]), None)
+            if row is None:
+                return None
+            cited = [i["entity_ids"][0] for i in db["inputs"] if i["provenance_id"] == args[0]]
+            return {
+                "activity": row["activity"],
+                "kind_id": (row.get("detail") or {}).get("kind_id"),
+                "entity_id": cited[0] if cited else None,
+            }
+        if "SELECT kind_id::text, kind_provenance_id FROM opencg.concept" in sql:
+            row = self._concept_by_id(args[0])
+            return {"kind_id": row["kind_id"], "kind_provenance_id": row["kind_provenance_id"]}
         if "FROM opencg.concept_link\n" in sql:
             row = db["links"].get((args[1], args[2]))
             return {"link_id": row["link_id"], "state": row["state"]} if row else None
@@ -234,10 +248,20 @@ class _Conn:
             return pid
         if "FROM opencg.concept_link_vocab" in sql:
             return db["link_vocab_live"]
-        if "SELECT activity FROM opencg.graph_provenance" in sql:
-            return next(
-                (p["activity"] for p in db["provenance"] if p["provenance_id"] == args[0]), None
+        if "FROM opencg.concept_source cs" in sql:
+            current = {
+                (e["entity_id"], e["content_hash"], e["classification"])
+                for e in db["entity"].values()
+            }
+            others = sorted(
+                src["entity_id"]
+                for src in db["sources"]
+                if src["concept_id"] == args[0]
+                and src["entity_id"] != args[1]
+                and db["graph_state"].get(src["entity_id"], {}).get("writer") == args[2]
+                and (src["entity_id"], src["hash"], src["classification"]) in current
             )
+            return others[0] if others else None
         raise AssertionError(f"unexpected fetchval: {sql}")
 
     # --- writes --------------------------------------------------------------
@@ -245,6 +269,9 @@ class _Conn:
     async def execute(self, sql: str, *args: Any):
         self._check(sql)
         db = self.db
+        if sql.lstrip().startswith("SELECT 1 FROM opencg.concept") and "FOR UPDATE" in sql:
+            self.locked_concepts.append(list(args[1]))
+            return
         if "pg_advisory_xact_lock" in sql:
             self.lock_keys.append(args[0])
             return
@@ -291,12 +318,6 @@ class _Conn:
         elif "UPDATE opencg.concept SET kind_id = $2" in sql:
             row = self._concept_by_id(args[0])
             row["kind_id"], row["kind_provenance_id"] = args[1], args[2]
-        elif "UPDATE opencg.concept c SET kind_id = NULL" in sql:
-            imports = {p["provenance_id"] for p in db["provenance"] if p["activity"] == "import"}
-            cited = {i["provenance_id"] for i in db["inputs"] if args[1] in i["entity_ids"]}
-            for row in db["concepts"].values():
-                if row["concept_id"] in args[0] and row["kind_provenance_id"] in cited & imports:
-                    row["kind_id"] = row["kind_provenance_id"] = None
         elif "INSERT INTO opencg.concept_source" in sql:
             db["sources"].append(
                 {
@@ -534,7 +555,13 @@ async def test_an_unchanged_reimport_writes_nothing():
     conn = _Conn()
     await _import(conn)
     conn.calls.clear()
-    outcome = await _import(conn)
+    token = security._pending.set(dict(_PENDING))
+    try:
+        outcome = await _import(conn)
+        # Left for the guard, which writes the allow row after the handler.
+        assert security._pending.get() is not None
+    finally:
+        security._pending.reset(token)
     assert outcome.status == "unchanged"
     assert outcome.entity_id == ENTITY
     assert conn.writes() == []
@@ -746,12 +773,35 @@ async def test_a_classification_change_since_the_check_is_a_conflict():
         await _import(other, revision="v2", expected=None)
 
 
+_PENDING = {
+    "correlation_id": "c",
+    "service": "pipeline",
+    "principal": "alice",
+    "roles": ["admin"],
+    "tenant": "default",
+    "auth_method": "oidc",
+    "action": "graph.import",
+    "resource": None,
+    "decision": "allow",
+    "reason": "allowed",
+    "policy_package": "opencg.admin",
+    "policy_revision": "r",
+}
+
+
 async def test_a_failure_leaves_nothing():
     conn = _Conn()
     conn.fail_on = "INSERT INTO opencg.relationship_evidence"
-    with pytest.raises(RuntimeError):
-        await _import(conn)
+    token = security._pending.set(dict(_PENDING))
+    try:
+        with pytest.raises(RuntimeError):
+            await _import(conn)
+    finally:
+        security._pending.reset(token)
     assert conn.rolled_back
+    # The allow row was inserted before the failure, and rolled back with the rest.
+    assert any("INSERT INTO opencg.access_audit_log" in c for c in conn.calls)
+    assert conn.db["access"] == []
     assert conn.db["entity"] == {} and conn.db["concepts"] == {}
     assert conn.db["audit"] == [] and conn.db["provenance"] == []
 
@@ -829,3 +879,80 @@ async def test_the_entitlement_lookup_finds_a_tombstoned_model():
         "source_uri": URI,
         "classification": "confidential:legal",
     }
+
+
+# --- Kind ownership across models, locks (code review round 2) ------------------
+
+
+SHARED = """
+version: 0.3.0.dev0
+name: billing
+datasets:
+  - name: customers
+    source: b.customers
+    fields:
+      - {name: id, expression: {sql: id}}
+"""
+
+
+async def test_a_kind_merged_by_an_owner_is_neither_replaced_nor_released():
+    conn = _Conn()
+    await _import(conn)
+    discount = conn.concept("orders.discount")
+    # A kind merge moves the concept to the owner's kind and keeps the pointer.
+    discount["kind_id"] = "owner-kind"
+    await _import(conn, DOC + "\n# a new revision\n")
+    assert discount["kind_id"] == "owner-kind"
+    changed = DOC.replace("      - {name: discount, expression: {sql: discount}}\n", "")
+    await _import(conn, changed)
+    assert discount["kind_id"] == "owner-kind"
+
+
+async def test_another_models_kind_is_kept_and_handed_over_on_removal():
+    conn = _Conn()
+    await _import(conn)  # sales, internal: kinds `customers`
+    customers = conn.concept("customers")
+    pointer = customers["kind_provenance_id"]
+    billing = "ossie://billing"
+    await _import_model(conn, SHARED, billing, "confidential:legal")
+    # The confidential model doesn't take over the internal model's assignment.
+    assert customers["kind_provenance_id"] == pointer
+    # Sales drops `customers`: the kind passes to billing, which still declares it.
+    changed = DOC.replace("relationships:", "relationships_dropped:").replace(
+        "  - name: customers\n    source: s.customers\n    fields:\n"
+        "      - {name: id, expression: {sql: id}}\n",
+        "",
+    )
+    await _import(conn, changed)
+    assert customers["kind_id"] == conn.kind_id("Semantic dataset")
+    handed = conn.db["provenance"][customers["kind_provenance_id"] - 1]
+    assert handed["activity"] == "import"
+    cited = [
+        i["entity_ids"] for i in conn.db["inputs"] if i["provenance_id"] == handed["provenance_id"]
+    ]
+    assert cited == [[entity_id_for("default", billing)]]
+
+
+async def test_concepts_are_locked_up_front_before_any_source_row():
+    conn = _Conn()
+    await _import(conn)
+    assert sorted(conn.locked_concepts[0]) == sorted(conn.db["concepts"])
+    lock = next(i for i, c in enumerate(conn.calls) if c.lstrip().startswith("SELECT 1 FROM"))
+    delete = next(i for i, c in enumerate(conn.calls) if "DELETE FROM opencg.concept_source" in c)
+    assert lock < delete
+    assert "ORDER BY concept_id" in conn.calls[lock]
+
+
+async def _import_model(conn: _Conn, doc: str, uri: str, classification: str):
+    content_hash = hashlib.sha256(doc.encode()).hexdigest()
+    stored = conn.db["entity"].get(uri)
+    return await _store(conn).import_ossie(
+        tenant="default",
+        actor="alice",
+        plan=plan_import(doc),
+        document=doc,
+        content_hash=content_hash,
+        classification=classification,
+        source_revision=f"sha256:{content_hash[:12]}",
+        expected_classification=stored["classification"] if stored else None,
+    )

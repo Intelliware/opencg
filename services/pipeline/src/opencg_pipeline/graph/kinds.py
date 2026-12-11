@@ -200,6 +200,15 @@ class KindCatalogue:
         # Code and Ossie kinds are assigned only by their own writers.
         return [e for e in self._entries.values() if e.origin not in ("code", "ossie")]
 
+    def held_by_writer(self, name: str) -> bool:
+        """Whether a live code or Ossie kind is named `name`, under any rename."""
+        key = normalise_name(name)
+        return bool(key) and any(
+            e.name_key == key
+            for e in self._entries.values()
+            if e.origin in ("code", "ossie") and e.state != "tombstoned"
+        )
+
     def match(self, name: str) -> KindEntry | None:
         """The domain kind whose name or confirmed alias has `name`'s dedupe key."""
         key = normalise_name(name)
@@ -565,7 +574,7 @@ async def consolidate(
     origin: str = "induced",
 ) -> Consolidated | None:
     """Reuse a matching kind or create a candidate one; None for a generic name."""
-    if is_generic(name):
+    if is_generic(name) or catalogue.held_by_writer(name):
         return None
     key = normalise_name(name)
     match = catalogue.match(name)
@@ -587,8 +596,9 @@ async def consolidate(
             nearest.pending_alias_keys.add(key)
             added = True
         return Consolidated(nearest.kind_id, created=False, alias_added=added)
+    new_id = str(uuid.uuid4())
     kind_id = await tx.create_kind(
-        kind_id=str(uuid.uuid4()),
+        kind_id=new_id,
         name=name,
         definition=definition,
         origin=origin,
@@ -596,6 +606,8 @@ async def consolidate(
         embedding=embedding,
         provenance_id=provenance_id,
     )
+    if kind_id != new_id and await _held_by_a_writer(tx, catalogue, kind_id):
+        return None
     entry = catalogue.get(kind_id)
     if entry is None:
         entry = KindEntry(
@@ -1018,6 +1030,8 @@ class OntologyRunner:
             resolved: dict[str, str] = {}
             created: list[tuple[str, ProposedKind]] = []
             for prop, embedding in zip(proposed, embeddings, strict=True):
+                if catalogue.held_by_writer(prop.name):
+                    continue
                 kind_id = str(uuid.uuid4())
                 existing_match = catalogue.match(prop.name)
                 target = existing_match.kind_id if existing_match else None
@@ -1213,6 +1227,25 @@ class OntologyRunner:
         return summary
 
 
+# Kinds only their own writer assigns: never reached through a name fallback.
+_WRITER_ORIGINS = ("code", "ossie")
+
+
+async def _held_by_a_writer(tx: KindTx, catalogue: KindCatalogue, kind_id: str) -> bool:
+    """Whether `create_kind`'s unique-name fallback answered a code or Ossie kind.
+
+    An owner may rename such a kind (say "Semantic field" to "Measure"), so the
+    reserved names alone don't keep extraction and induction away from it.
+    """
+    entry = catalogue.get(kind_id)
+    if entry is not None:
+        return entry.origin in _WRITER_ORIGINS
+    origin = await tx.conn.fetchval(
+        "SELECT origin FROM opencg.concept_kind WHERE kind_id = $1", kind_id
+    )
+    return origin in _WRITER_ORIGINS
+
+
 async def _consolidate_with_id(
     tx: KindTx,
     catalogue: KindCatalogue,
@@ -1235,6 +1268,8 @@ async def _consolidate_with_id(
                 embedding=embedding,
                 provenance_id=provenance_id,
             )
+            if stored != kind_id and await _held_by_a_writer(tx, catalogue, stored):
+                return None
             if catalogue.get(stored) is None:
                 catalogue.add(
                     KindEntry(
@@ -1315,7 +1350,7 @@ class ExtractionKinds:
         elif entry is not None:
             kind_id = entry.kind_id
         else:
-            if is_generic(kind_name):
+            if is_generic(kind_name) or self.catalogue.held_by_writer(kind_name):
                 record_kind_assignment("annotate", "rejected")
                 return False
             embedding = await embed_kind(
