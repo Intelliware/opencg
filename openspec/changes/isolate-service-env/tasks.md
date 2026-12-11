@@ -1,0 +1,53 @@
+## 0. Roadmap and approval
+
+- [x] 0.1 Set the `isolate-service-env` item in `ROADMAP.md` to `proposed`
+- [ ] 0.2 Proposal passes blind review; record the approval and set the item to `in-progress`
+
+## 1. The static check
+
+- [ ] 1.1 `scripts/check-service-env.py` (design D2, D3): load every compose file in `infra/compose/` with PyYAML's safe loader; compute each openCG service's read set (Node: quoted names and `env.NAME` reads in non-test `src/`; Python: import closure from the entry points, quoted names outside `config.py`, `cfg.` and `load_config().` paths expanded to `OPENCG__…` leaves by walking `opencg_shared.config.openCGConfig`, the `embeddings_endpoint()` table); apply the five service rules and the `.env.example` rule; print one line per problem and exit 1, or one `✓` line
+- [ ] 1.2 `scripts/tests/test_check_service_env.py`: the real repository passes; each rule fails on a counter-example built in a temporary copy of the compose files, template or sources (env_file, an extra key in the base file and in an overlay, a missing key, a refused name, a missing sub-tree leaf, a dead template line, a host-side name whose reader no longer mentions it, a config variable not named `cfg`, an unknown `cfg.` path); the read-set rules (a name inside a message is not a read; tests, stories and `test-*.ts` are skipped; a leaf path reads one setting, a sub-tree path all of them; lists of objects give no setting); the check never opens `.env` or `.env.keycloak`
+- [ ] 1.3 `Makefile`: `check-service-env` target (`uv run --package opencg-shared python scripts/check-service-env.py`), in `.PHONY` and `ci-static`
+- [ ] 1.4 `.github/workflows/ci.yml`: `make check-service-env` in the `static` job, after `make check-dashboards`
+
+## 2. Compose and template
+
+- [ ] 2.1 `infra/compose/docker-compose.yml` (design D1): remove the four `env_file` lines; keep every existing `${NAME:-default}` entry; add each read setting as a bare key, through `x-opencg-auth-env` (what all four read), a new `x-opencg-python-env` (what the pipeline and ingestion share) and per-service keys; update the header comments
+- [ ] 2.2 `.env.example` (design D5): each section's comment names the services that read it; remove `OTEL_SERVICE_NAMESPACE`, `OPENCG__ADMIN_UI__URL` and `# OTEL_LOG_LEVEL`; the Keycloak note drops "because compose loads `.env` into every service"
+- [ ] 2.3 `make check-service-env` passes; check the overlays (`oidc`, `smoke`, `e2e`, `demo`, `observability`) need no change
+- [ ] 2.4 `.github/workflows/ci.yml`: the stack job's bake comment no longer mentions `env_file`
+
+## 3. Smoke
+
+- [ ] 3.1 `tests/smoke/lib.sh`: `check_service_env`, defined after `check_keycloak_secret_isolation` (design D4): running services from `ps --services --status running`; expected names, and which carry a value, from `config --format json` through a stdlib `python3` filter on stdin that prints names only; image names from the container's image ID; fail on an extra or a missing name, naming the service and the names only
+- [ ] 3.2 `tests/smoke/run.sh`: call it right after the Keycloak check, in both auth modes, with a `pass` line
+- [ ] 3.3 `scripts/tests/test_smoke_service_env.py`, with a stub `docker` as in `test_smoke_keycloak_env.py`: passes on a matching stack; an extra name; a name set by the image; a missing valued name (stale container); a bare key with no value missing is fine; no value from the stubbed `config` output or `inspect` reaches stdout or stderr; a failing `config` fails the check
+
+## 4. Messages
+
+- [ ] 4.1 Reword the reason in `scripts/keycloak-env.sh`'s leftover refusal and in the Keycloak-only message of `packages/shared-py/src/opencg_shared/auth.py`, `services/mcp-server/src/config.ts` and `services/admin-ui/src/lib/auth/config.ts` (design D5); rules, names and links unchanged. Update any test asserting the old wording
+
+## 5. Docs and agent guides
+
+- [ ] 5.1 `docs/OPERATIONS.md`, Configuration: how settings reach each service, where that is decided, the shell winning over `.env`, the steps to add a setting, and a troubleshooting row for a setting with no effect; drop the "compose loads `.env` into every openCG service" sentences in the Keycloak sections
+- [ ] 5.2 `AGENTS.md` and its three mirrors: a "Compose environment" convention after "Compose ports"; the Secrets bullet's reason; `check-service-env.py` in Where stuff lives. Run `make check-agent-guides`
+- [ ] 5.3 `CONTRIBUTING.md`: `make check-service-env` next to the other checks
+- [ ] 5.4 `CHANGELOG.md`: an Unreleased entry with the behaviour changes (design Risks) and the migration
+- [ ] 5.5 `make check-docs`
+
+## 6. Verify offline
+
+- [ ] 6.1 `make lint typecheck`, `make test` (including `test-scripts`), `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows check-service-env`
+- [ ] 6.2 `openspec validate isolate-service-env --strict`; the secret grep in AGENTS.md over the branch's diff
+
+## 7. Verify on the live stack (owner or CI)
+
+- [ ] 7.1 `make up-d`, then `make smoke` (oidc, the default) and `OPENCG_TEST_AUTH_MODE=none make smoke`: both pass, including `check_service_env` for every running service
+- [ ] 7.2 `make e2e`, `make demo-up && make demo-smoke`, and `make up-obs && make smoke-obs`: all pass
+- [ ] 7.3 With `OPENCG__PROVIDERS__CHAT__API_KEY` set in `.env`: `docker inspect` shows the name (names only, for example `docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <container> | cut -d= -f1`) in the ingestion container only; `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only in `admin-ui` and `keycloak`
+- [ ] 7.4 With `OPENCG__ADMIN_UI__PASSWORD=x` added to `.env`, `make up-d`: the admin UI refuses to start with the stopgap message; remove the line afterwards
+- [ ] 7.5 CI `static`, `stack`, `observability` and `dependency-review` pass on the pull request
+
+## 8. Finish
+
+- [ ] 8.1 After `split-keycloak-env` is archived (this delta refers to `.env.keycloak.example`, which it adds to `identity-access`), run `openspec archive isolate-service-env` and delete the item from `ROADMAP.md` in the same pull request

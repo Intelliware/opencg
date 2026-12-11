@@ -238,11 +238,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### isolate-service-env
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** identity-access
 - **Depends on:** split-keycloak-env
 - **Source:** split-keycloak-env review (2026-12-02)
+- **Owner:** `emphilip`
 
 **Problem:** compose gives the pipeline, ingestion, MCP server and admin UI the whole shared `.env` through `env_file`, so each container holds every secret in it, including ones it never uses. For example, the admin UI's OIDC client secret reaches the pipeline, ingestion and MCP server, and the Ollama Cloud key reaches every service.
 
