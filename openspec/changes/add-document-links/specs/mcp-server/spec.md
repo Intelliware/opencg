@@ -16,7 +16,7 @@ The MCP server SHALL offer `opencg/lookup_graph` with `query` (1 to 500 characte
 
 ### Requirement: Graph lookup tool switch
 
-`OPENCG__MCP__GRAPH_LOOKUP` SHALL control the graph lookup tool: on when unset, empty or `true`, off when `false` (any case); any other value MUST stop the server from starting. One config-derived tool list MUST drive both `tools/list` and dispatch. With the switch `false`, the tool MUST NOT be listed and a call to it MUST be handled exactly as a call to any unknown tool name.
+`OPENCG__MCP__GRAPH_LOOKUP` SHALL control the graph lookup tool: on when unset, empty or `true`, off when `false` (any case); any other value MUST stop the server from starting. One config-derived tool list MUST drive `tools/list`, dispatch and the tool label on metrics and spans. With the switch `false`, the tool MUST NOT be listed and a call to it MUST be handled exactly as a call to any unknown tool name.
 
 #### Scenario: Invalid switch value
 
@@ -27,7 +27,7 @@ The MCP server SHALL offer `opencg/lookup_graph` with `query` (1 to 500 characte
 
 - **WHEN** the server runs with `OPENCG__MCP__GRAPH_LOOKUP=false`
 - **THEN** `tools/list` returns the five tools without `opencg/lookup_graph`
-- **AND** a call to `opencg/lookup_graph` gets the same error as a call to `opencg/no_such_tool`
+- **AND** a call to `opencg/lookup_graph` gets the same error as a call to `opencg/no_such_tool`, and is counted under `tool="unknown"`
 
 ## MODIFIED Requirements
 

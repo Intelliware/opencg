@@ -2,7 +2,7 @@
 
 ### Requirement: Declared document links
 
-The system SHALL store each declared link as one `opencg.document_link` row holding the declaring document's entity ID, a link type (`refers_to`, `related_to` or `links_to`), the target reference (`doc_id` or `uri`), where it was declared (`front_matter:<key>` or `markdown`) the `source_revision` when first stored, and the content hash of the text it was parsed from. A link MUST be unique per declaring document, type and target reference, and MUST count as confirmed, with no review.
+The system SHALL store each declared link as one `opencg.document_link` row holding the declaring document's entity ID, a link type (`refers_to`, `related_to` or `links_to`), the target reference (`doc_id` or `uri`), where it was declared (`front_matter:<key>` or `markdown`), the `source_revision` when first stored, and the content hash of the text it was parsed from. A link MUST be unique per declaring document, type and target reference, and MUST count as confirmed, with no review.
 
 #### Scenario: A front-matter reference is stored
 
@@ -16,7 +16,7 @@ The system SHALL store each declared link as one `opencg.document_link` row hold
 
 ### Requirement: Document link import
 
-On every ingest of a Markdown document with `graph.document_links.enabled` on, the system SHALL replace the document's stored links with the set it now declares, in one transaction that locks the document row and writes nothing if the row's `content_hash` is no longer that of the parsed text. Links still declared MUST be kept, new ones inserted and withdrawn ones deleted; unchanged text MUST write no link row.
+On every ingest of a Markdown document with `graph.document_links.enabled` on, the system SHALL replace the document's stored links with the set it now declares, in one transaction that locks the document row and writes nothing if the row's `content_hash` is no longer that of the parsed text. Links still declared MUST be kept, new ones inserted and withdrawn ones deleted. When the stored links already match the declared set at the same content hash, the import MUST write no link or audit row.
 
 #### Scenario: Re-ingest with one link withdrawn and one added
 
@@ -26,8 +26,13 @@ On every ingest of a Markdown document with `graph.document_links.enabled` on, t
 
 #### Scenario: Unchanged re-ingest writes nothing
 
-- **WHEN** a document is re-ingested with the same text, at a new git revision
+- **WHEN** a document whose declared links are all stored is re-ingested with the same text, at a new git revision
 - **THEN** no `document_link` row is inserted, updated or deleted, and no `graph_audit_log` row is written for its links
+
+#### Scenario: Unchanged text with links not yet stored
+
+- **WHEN** a document ingested before `105_document_links.sql` was applied is re-ingested with the same text
+- **THEN** its declared links are inserted, each with an audit row
 
 #### Scenario: Edited text with the same declarations
 
@@ -158,7 +163,7 @@ A resolved link SHALL be returned only when the caller is entitled to both its d
 
 ### Requirement: Graph lookup document details
 
-Each returned document SHALL carry its `entity_id`, `source_uri`, `title` and `doc_id`; up to 25 visible, non-tombstoned concepts contributed by the document itself or its live, entitled chunks at its revision; and up to 50 visible links per direction, each with direction, type, `declared_in` and the other document's `entity_id`, `source_uri`, `title` and `doc_id`. Each list MUST be read in a bounded window and capped after entitlement.
+Each returned document SHALL carry its `entity_id`, `source_uri`, `title` and `doc_id`; up to 25 distinct visible, non-tombstoned concepts contributed by the document itself or its live, entitled chunks at its revision; and up to 50 visible links per direction, each with direction, type, `declared_in` and the other document's `entity_id`, `source_uri`, `title` and `doc_id`. Each list MUST be read in a bounded window and capped after entitlement.
 
 #### Scenario: Document with concepts and links
 
@@ -183,7 +188,7 @@ Each returned document SHALL carry its `entity_id`, `source_uri`, `title` and `d
 
 ### Requirement: Graph lookup entitlement
 
-The lookup SHALL make one entitlement decision per request (`request.tool = "graph.lookup"`) over its candidate concepts, documents, chunks and link endpoints, on the same entity rows that supply the response's document fields. A query matching only hidden material MUST get the same `200` with empty lists as one matching nothing, and a failed decision `503` with the generic `policy_unavailable` body.
+The lookup SHALL make one entitlement decision per request (`request.tool = "graph.lookup"`) over its candidate concepts, documents, chunks and link endpoints, reading all of them in one database snapshot so each entity is decided on the row its response fields come from. A query matching only hidden material MUST get the same `200` with empty lists as one matching nothing, and a failed decision `503` with the generic `policy_unavailable` body.
 
 #### Scenario: Hidden material only
 
@@ -194,6 +199,11 @@ The lookup SHALL make one entitlement decision per request (`request.tool = "gra
 
 - **WHEN** a principal with roles `["reader"]` looks up the `doc_id` of a `confidential:retail` document
 - **THEN** the response is `200` with empty `concepts` and `documents`, identical to the response for an `id` no document has
+
+#### Scenario: Reclassification during a lookup
+
+- **WHEN** a chunk is re-ingested from `confidential:retail` to `public` with new text while a `reader`'s lookup is reading
+- **THEN** the response shows either the chunk's old revision with the old decision or its new revision with the new decision, never the old revision's concept or document text with the new decision
 
 #### Scenario: One decision per request
 
@@ -213,6 +223,11 @@ The lookup SHALL make one entitlement decision per request (`request.tool = "gra
 
 - **WHEN** a caller calls `GET /graph/lookup` with a 501-character `q`
 - **THEN** the response is `400` and no lookup query or entitlement request is made
+
+#### Scenario: Limit out of range
+
+- **WHEN** a caller calls `GET /graph/lookup?q=x&limit=0` or `limit=51`
+- **THEN** the response is `400`, not `422`
 
 ### Requirement: Document link schema readiness
 
