@@ -5,9 +5,9 @@
 
 ## 1. Policy
 
-- [ ] 1.1 `infra/opa/data/opencg.json`: add `"audit.search": ["admin"]` and `"audit.legal_hold": ["admin"]` (design D2)
-- [ ] 1.2 `infra/opa/policies/admin_test.rego`: `audit.legal_hold` joins `write_actions`; `audit.search` goes in a new `admin_read_actions` list, because `read_actions` asserts that readers are allowed. Include the new list in `test_admin_gets_everything`, `test_every_configured_action_is_tested` and a new test that `reader` is denied it with `insufficient_role`; test that a principal with only `legal` is denied both actions
-- [ ] 1.3 `make opa-revision && make opa-test`. Verify the recorded revisions change and every policy test passes
+- [x] 1.1 `infra/opa/data/opencg.json`: add `"audit.search": ["admin"]` and `"audit.legal_hold": ["admin"]` (design D2)
+- [x] 1.2 `infra/opa/policies/admin_test.rego`: `audit.legal_hold` joins `write_actions`; `audit.search` goes in a new `admin_read_actions` list, because `read_actions` asserts that readers are allowed. Include the new list in `test_admin_gets_everything`, `test_every_configured_action_is_tested` and a new test that `reader` is denied it with `insufficient_role`; test that a principal with only `legal` is denied both actions
+- [x] 1.3 `make opa-revision && make opa-test`. Verify the recorded revisions change and every policy test passes
 
 ## 2. Storage
 

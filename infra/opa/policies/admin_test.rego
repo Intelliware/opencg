@@ -5,7 +5,12 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run"]
+write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"]
+
+# Reads that are not `*.read`, so readers don't get them.
+admin_read_actions := ["audit.search"]
+
+all_actions := array.concat(array.concat(read_actions, write_actions), admin_read_actions)
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
@@ -43,15 +48,34 @@ test_reader_denied_tombstone if {
 	}
 }
 
+test_reader_denied_admin_reads if {
+	every action in admin_read_actions {
+		decide(["reader"], action) == {
+			"allow": false,
+			"reason": "insufficient_role",
+			"package": "opencg.admin",
+			"revision": common.revision,
+		}
+	}
+}
+
+test_legal_only_principal_cannot_search_or_hold_audit if {
+	every action in ["audit.search", "audit.legal_hold"] {
+		d := decide(["legal"], action)
+		d.allow == false
+		d.reason == "insufficient_role"
+	}
+}
+
 test_admin_gets_everything if {
-	every action in array.concat(read_actions, write_actions) {
+	every action in all_actions {
 		decide(["admin"], action).allow == true
 	}
 }
 
 test_every_configured_action_is_tested if {
 	configured := {a | some a, _ in data.actions}
-	configured == {a | some a in array.concat(read_actions, write_actions)}
+	configured == {a | some a in all_actions}
 }
 
 test_unknown_action_denied if {
