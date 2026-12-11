@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS opencg.community_summary_source (
 
 Summaries are keyed by run, so a summary only ever describes the membership it was written for: a reused community ID in a later run has no summary until that run writes or copies one, and a run over `max_per_run` leaves the rest without one.
 
-The entity foreign key keeps `ON DELETE CASCADE` so deleting an entity is never blocked by a summary, and `source_count` makes that fail closed: a read whose loaded source rows number fewer than `source_count` treats the summary as gone.
+The entity foreign key keeps `ON DELETE CASCADE` so deleting an entity is never blocked by a summary, and `source_count` (the count of distinct `entity_id` rows inserted into `community_summary_source`, deduplicated across concept contributions and edge evidence) makes that fail closed: a read whose loaded source row count does not equal `source_count` treats the summary as gone.
 
 **Who sees it.** A summary is returned only when all of these hold: `summaries.enabled` is true; the summary belongs to the current run; the caller's view of the stored community is one view community holding **every** stored member (so a member since tombstoned or demoted hides the summary from everyone until the next run); the loaded source rows number `source_count`; every recorded source entity is entitled to the caller (`GraphView.entity_allowed`, in the same decision); and every one is current (`GraphView.entity_revision` equals the recorded hash and classification). Otherwise `summary` is null, with no flag.
 

@@ -1,3 +1,20 @@
+## MODIFIED Requirements
+
+### Requirement: Graph reads follow entity entitlement
+
+Every `/graph` route that returns a concept or edge SHALL decide what to return from the entitlement of the entities behind it, using `opencg.entitlement`, once per request and not cached across requests. `GET /graph/traverse` MAY send one second `opencg.entitlement` request (tool `graph.communities`), only after its `graph.traverse` decision and `reachable_ids`, over at most `traverse_community_cap` stored communities of its returned nodes. Principals with `admin` MUST NOT bypass the decision.
+
+#### Scenario: Traverse uses one decision plus a bounded community decision
+
+- **WHEN** a reader calls `GET /graph/traverse` for a concept whose subgraph cites 40 entities and whose returned nodes belong to stored communities
+- **THEN** the pipeline sends one `graph.traverse` entitlement request and, after computing `reachable_ids`, at most one `graph.communities` request over at most `traverse_community_cap` stored communities of the returned nodes
+- **AND** every other `/graph` read route sends exactly one entitlement request
+
+#### Scenario: Admin without the domain role
+
+- **WHEN** a principal with roles `["admin","reader"]` lists concepts
+- **THEN** concepts whose only current sources are `confidential:legal` are not returned
+
 ## ADDED Requirements
 
 ### Requirement: Community detection over confirmed edges
@@ -72,7 +89,7 @@ The job MUST hold a per-tenant Postgres advisory lock while it runs. A trigger t
 
 ### Requirement: Community reads use the caller's connected view
 
-Each community read SHALL put the touched communities' members, intra-community edges and summary sources in one entitlement decision (tool `graph.communities`, or concept detail's own) and apply the concept and edge rules. Traversal SHALL make that decision after #25's, over communities of its returned nodes only. A view community SHALL be a connected component, of at least two concepts, of the visible members joined by visible confirmed edges within one stored community.
+Each community read SHALL decide touched members, intra-community edges and summary sources in one `graph.communities` call (or concept detail's own) using the concept and edge rules. Non-`confirmed` stored members MUST be dropped before computing components and before the whole-community summary check. A view community SHALL be a connected component of at least two remaining visible members joined by visible confirmed edges.
 
 #### Scenario: Hidden members are never listed
 
@@ -128,7 +145,7 @@ A view community's label SHALL be the projected names of up to three members wit
 
 ### Requirement: Concept community route and fields
 
-`GET /graph/concepts/{id}/community` (action `graph.read`) SHALL return the concept's view community with projected `nodes`, `edges`, `id`, `label` and `summary`. Traversal nodes and concept detail SHALL carry `community_id`, the view ID or null; traversal SHALL also return `communities` with `id`, `label` and `size` for each view community its nodes reference.
+`GET /graph/concepts/{id}/community` (action `graph.read`) SHALL return the concept's view community with projected `nodes`, `edges`, `id`, `label` and `summary`. Traversal nodes and concept detail SHALL carry `community_id`, the view ID or null; traversal SHALL also return `communities` with `id`, `label` and `size` for each referenced view community. Once `communities` reaches `traverse_community_cap`, remaining returned nodes carry `community_id: null` with no cap flag (accepted residual).
 
 #### Scenario: A hidden concept looks missing
 
@@ -175,7 +192,7 @@ A community read whose entitlement decision fails SHALL return `503` with the ge
 
 ### Requirement: Optional community summaries
 
-When `graph.communities.summaries.enabled` is true, a run SHALL summarise up to `max_per_run` of its communities before it becomes current, store each summary under its run, reuse one whose ID and input fingerprint match by copying it, include only edges between prompt members, and record with hash and classification every current source of every prompt member and every evidence entity of every prompt edge.
+When `graph.communities.summaries.enabled` is true, a run SHALL summarise up to `max_per_run` of its communities before it becomes current, store each summary under its run, reuse one whose ID and input fingerprint match by copying it, include only edges between prompt members, record with hash and classification every distinct current source or prompt-edge evidence entity, and store `source_count` as the count of distinct `entity_id` rows inserted.
 
 #### Scenario: Summaries are off by default
 
@@ -189,7 +206,7 @@ When `graph.communities.summaries.enabled` is true, a run SHALL summarise up to 
 
 ### Requirement: Summary visibility
 
-A summary SHALL be returned only when summaries are enabled, it belongs to the current run, the caller's view of its stored community is one view community holding every stored member, its loaded sources number its `source_count`, and every source is entitled and current. Otherwise `summary` MUST be null with no flag or count.
+A summary SHALL be returned only when summaries are enabled, it belongs to the current run, the caller's view of its stored community is one view community holding every stored member, its loaded `community_summary_source` rows equal `source_count`, and every source is entitled and current. Otherwise `summary` MUST be null with no flag or count.
 
 #### Scenario: One hidden source hides the summary
 
@@ -208,8 +225,13 @@ A summary SHALL be returned only when summaries are enabled, it belongs to the c
 
 #### Scenario: A removed member hides the summary
 
-- **WHEN** a member whose only sources are `confidential:*` is tombstoned after the summary was written
-- **THEN** no caller sees that summary until a run writes a new one
+- **WHEN** a member whose only sources are `confidential:legal` is tombstoned or demoted after the summary was written
+- **THEN** neither a reader nor a caller holding the `legal` role sees that summary until a run writes a new one
+
+#### Scenario: An entity serving as both contribution and evidence is counted once
+
+- **WHEN** one entitled, current entity is both a member's `concept_source` and an intra-community edge's evidence in the prompt
+- **THEN** `source_count` counts that `entity_id` once, matches the loaded `community_summary_source` rows, and the summary is returned
 
 #### Scenario: An owner-set member's sources still gate the summary
 
