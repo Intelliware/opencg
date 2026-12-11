@@ -194,6 +194,14 @@ def test_record_coverage_counts_by_tenant_and_level():
     assert b"opencg_retrieval_coverage_total" in metrics.render_latest()
 
 
+def test_record_structured_routing_counts_by_tenant_and_outcome():
+    labels = {"tenant": "routing-test", "outcome": "no_credential"}
+    before = _sample("opencg_structured_routing_total", labels)
+    metrics.record_structured_routing("routing-test", "no_credential")
+    assert _sample("opencg_structured_routing_total", labels) == before + 1
+    assert b"opencg_structured_routing_total" in metrics.render_latest()
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}

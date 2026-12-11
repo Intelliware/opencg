@@ -153,6 +153,7 @@ def test_repo_config_matches_the_defaults():
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.retrieval.basics == openCGConfig().retrieval.basics
     assert repo_cfg.retrieval.coverage == openCGConfig().retrieval.coverage
+    assert repo_cfg.routing == openCGConfig().routing
     assert repo_cfg.embeddings == openCGConfig().embeddings
 
 
@@ -216,3 +217,132 @@ def test_coverage_bounds(tmp_path, monkeypatch, key, value):
     monkeypatch.setenv(f"OPENCG__RETRIEVAL__COVERAGE__{key}", value)
     with pytest.raises(ValidationError):
         load_config(cfg_file)
+
+
+# --- structured-data routing (add-structured-data-routing, design D2) ----------------
+
+_HINT = {
+    "retrieval": {"coverage": {"enabled": True}},
+    "routing": {"structured": {"enabled": True, "name": "auto-ontology", "tool": "ask"}},
+}
+
+
+def _routing(**structured):
+    from opencg_shared.config import openCGConfig
+
+    data = {
+        "retrieval": {"coverage": {"enabled": True}},
+        "routing": {"structured": {**_HINT["routing"]["structured"], **structured}},
+    }
+    return openCGConfig.model_validate(data)
+
+
+def test_routing_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    s = load_config().routing.structured
+    assert s.enabled is False
+    assert (s.mode, s.argument, s.levels) == ("hint", "question", ["none", "weak"])
+    assert (s.timeout_seconds, s.max_result_chars) == (20.0, 8000)
+    assert "how many" in s.cues and "mean" not in s.cues
+    assert s.terms == []
+
+
+def test_routing_env_overrides_and_lists(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  coverage:\n    enabled: true\n")
+    for key, value in {
+        "ENABLED": "true",
+        "MODE": "forward",
+        "NAME": "auto-ontology",
+        "TOOL": "ask",
+        "URL": "https://warehouse.example/mcp",
+        "AUDIENCE": "auto-ontology",
+        "TERMS": "deposit, branch",
+        "LEVELS": "none,weak,partial",
+        "CUES": "how many, total",
+        "TIMEOUT_SECONDS": "5",
+    }.items():
+        monkeypatch.setenv(f"OPENCG__ROUTING__STRUCTURED__{key}", value)
+    s = load_config(cfg_file).routing.structured
+    assert (s.enabled, s.mode, s.url, s.audience) == (
+        True,
+        "forward",
+        "https://warehouse.example/mcp",
+        "auto-ontology",
+    )
+    assert s.terms == ["deposit", "branch"]
+    assert s.levels == ["none", "weak", "partial"]
+    assert s.cues == ["how many", "total"]
+    assert s.timeout_seconds == 5.0
+
+
+def test_routing_hint_mode_needs_no_url():
+    s = _routing().routing.structured
+    assert (s.enabled, s.mode, s.url) == (True, "hint", "")
+
+
+@pytest.mark.parametrize(
+    ("data", "named"),
+    [
+        ({"retrieval": {"coverage": {"enabled": False}}}, "retrieval.coverage.enabled"),
+        ({"routing": {"structured": {"name": " "}}}, "routing.structured.name"),
+        ({"routing": {"structured": {"tool": ""}}}, "routing.structured.tool"),
+        ({"routing": {"structured": {"argument": ""}}}, "routing.structured.argument"),
+        ({"routing": {"structured": {"levels": []}}}, "routing.structured.levels"),
+        ({"routing": {"structured": {"levels": ["strong"]}}}, "routing.structured.levels"),
+        (
+            {"routing": {"structured": {"mode": "forward", "audience": "ao"}}},
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https:///mcp", "audience": "a"}
+                }
+            },
+            "routing.structured.url",
+        ),
+        (
+            {"routing": {"structured": {"mode": "forward", "url": "ftp://x/mcp", "audience": "a"}}},
+            "routing.structured.url",
+        ),
+        (
+            {"routing": {"structured": {"mode": "forward", "url": "https://x/mcp"}}},
+            "routing.structured.audience",
+        ),
+    ],
+)
+def test_routing_refused_when_unsafe(data, named):
+    from opencg_shared.config import openCGConfig
+
+    merged = {
+        "retrieval": {
+            "coverage": {"enabled": True, **data.get("retrieval", {}).get("coverage", {})}
+        },
+        "routing": {
+            "structured": {
+                **_HINT["routing"]["structured"],
+                **data.get("routing", {}).get("structured", {}),
+            }
+        },
+    }
+    with pytest.raises(ValidationError, match=re.escape(named)):
+        openCGConfig.model_validate(merged)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("timeout_seconds", 0), ("timeout_seconds", -1), ("max_result_chars", 0)]
+)
+def test_routing_bounds_hold_even_when_off(key, value):
+    from opencg_shared.config import openCGConfig
+
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate({"routing": {"structured": {key: value}}})
+
+
+def test_routing_off_ignores_incomplete_settings():
+    from opencg_shared.config import openCGConfig
+
+    cfg = openCGConfig.model_validate({"routing": {"structured": {"mode": "forward"}}})
+    assert cfg.routing.structured.enabled is False

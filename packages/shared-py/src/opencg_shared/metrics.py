@@ -17,6 +17,7 @@ The standard metric set (see the `observability` capability):
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
   opencg_retrieval_coverage_total{tenant,level}
+  opencg_structured_routing_total{tenant,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -153,6 +154,15 @@ COVERAGE = Counter(
 )
 
 
+STRUCTURED_ROUTING = Counter(
+    "opencg_structured_routing_total",
+    "Triggered structured-data routing by outcome (suggested, forwarded, no_credential, "
+    "failed, denied, policy_unavailable).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
@@ -160,6 +170,10 @@ def record_profile_mismatch(tenant: str, count: int) -> None:
 
 def record_coverage(tenant: str, level: str) -> None:
     COVERAGE.labels(tenant=tenant, level=level).inc()
+
+
+def record_structured_routing(tenant: str, outcome: str) -> None:
+    STRUCTURED_ROUTING.labels(tenant=tenant, outcome=outcome).inc()
 
 
 def record_request(tool: str, outcome: str) -> None:

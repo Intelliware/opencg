@@ -81,6 +81,21 @@ export interface Coverage {
   note: string | null;
 }
 
+export type RoutingStatus = "suggested" | "forwarded" | "failed";
+
+/** Where a data question may be answered: the configured structured-data server. */
+export interface Routing {
+  server: string;
+  tool: string;
+  description: string;
+  status: RoutingStatus;
+  /** Advice for the model; quotes only configured strings. */
+  note: string;
+  /** The server's text answer after a forward, cut to max_result_chars; null otherwise. */
+  result: string | null;
+  truncated: boolean;
+}
+
 export interface RetrievalResponse {
   correlation_id: string;
   fragments: readonly ContextFragment[];
@@ -90,6 +105,8 @@ export interface RetrievalResponse {
   vector_snapshot_id?: string;
   /** Null unless the pipeline's retrieval.coverage.enabled is set. */
   coverage?: Coverage | null;
+  /** Null unless the pipeline's routing.structured.enabled is set and routing triggered. */
+  routing?: Routing | null;
 }
 
 export interface AuditRecord {
