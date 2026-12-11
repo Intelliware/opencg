@@ -34,7 +34,9 @@ log = logging.getLogger(__name__)
 
 SERVICE = "pipeline"
 OPEN_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
-STATE_CHANGING = frozenset({"entity.tombstone", "graph.write", "vocab.write", "ingestion.run"})
+STATE_CHANGING = frozenset(
+    {"entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"}
+)
 
 # (method, route template) -> action. A route missing here fails
 # tests/test_security.py::test_every_route_has_an_action.
@@ -42,6 +44,8 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
+    ("GET", "/audit/search"): "audit.search",
+    ("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold",
     ("GET", "/entities"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",

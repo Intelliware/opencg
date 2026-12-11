@@ -18,9 +18,9 @@
 
 ## 3. Routes and authorization
 
-- [ ] 3.1 `security.py`: add `("GET", "/audit/search"): "audit.search"` and `("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold"` to `ROUTE_ACTIONS`, and `audit.legal_hold` to `STATE_CHANGING`
-- [ ] 3.2 New `audit_routes.py` router: `GET /audit/search` (parameter validation answering `422` as in design D3) and `POST /audit/{audit_id}/legal-hold` (calling `place_legal_hold` with `security.insert_pending_access_row`; `404` for a missing row). Register it in `app.py` before `GET /audit/{audit_id}` is declared (design D8)
-- [ ] 3.3 Tests in `services/pipeline/tests/test_audit_routes.py`, through the production guard with the shared fakes:
+- [x] 3.1 `security.py`: add `("GET", "/audit/search"): "audit.search"` and `("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold"` to `ROUTE_ACTIONS`, and `audit.legal_hold` to `STATE_CHANGING`
+- [x] 3.2 New `audit_routes.py` router: `GET /audit/search` (parameter validation answering `422` as in design D3) and `POST /audit/{audit_id}/legal-hold` (calling `place_legal_hold` with `security.insert_pending_access_row`; `404` for a missing row). Register it in `app.py` before `GET /audit/{audit_id}` is declared (design D8)
+- [x] 3.3 Tests in `services/pipeline/tests/test_audit_routes.py`, through the production guard with the shared fakes:
   - search filters and the hold both reach the store with the caller's tenant (an `acme` caller, not the configured tenant);
   - each `422` case runs no store query, including a cursor or hold `audit_id` outside 1 to 2⁶³−1;
   - a reader gets `403` on both routes, each with an `access_audit_log` deny row;
@@ -28,7 +28,7 @@
   - an allowed search writes no access row;
   - a hold writes its allow row through `on_conn` (inside the store's transaction), reports `changed`, and a `404` writes no allow row;
   - `GET /audit/search` resolves to the search route in the production app, not `/audit/{audit_id}`
-- [ ] 3.4 `make test-pipeline` passes, including `test_every_route_has_an_action` and `test_action_table_has_no_stale_entries`
+- [x] 3.4 `make test-pipeline` passes, including `test_every_route_has_an_action` and `test_action_table_has_no_stale_entries`
 
 ## 4. Smoke checks
 
