@@ -1,0 +1,196 @@
+## ADDED Requirements
+
+### Requirement: Rerank and compression switches
+
+The pipeline SHALL read two switches, `retrieval.rerank.enabled` and `retrieval.compression.enabled`, both defaulting to `false` and overridable through `OPENCG__RETRIEVAL__RERANK__ENABLED` and `OPENCG__RETRIEVAL__COMPRESSION__ENABLED`. With both off, `/retrieve` MUST behave exactly as it does without this change: the same candidates reach OPA, and the same fragments are returned in the same order.
+
+#### Scenario: Both switches off by default
+
+- **WHEN** the pipeline starts with the shipped `opencg.yaml` and no rerank or compression variables set
+- **THEN** `/retrieve` emits no `pipeline.rerank` or `pipeline.compress` span
+- **AND** `usage.by_stage` has no `rerank` or `compress` entry
+- **AND** no request is sent to the rerank endpoint
+
+### Requirement: Rerank needs an endpoint
+
+The pipeline MUST refuse to start when `retrieval.rerank.enabled` is `true` and no `providers.rerank` endpoint is configured.
+
+#### Scenario: Rerank enabled without an endpoint
+
+- **WHEN** `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and `providers.rerank` is absent
+- **THEN** loading the configuration fails with an error naming `providers.rerank`
+
+### Requirement: Rerank pool
+
+When `retrieval.rerank.enabled` is `true`, the rerank pool SHALL be `min(max(top_k, retrieval.rerank.candidates), 200)`. In place of `top_k` in "Entitlement enforcement at assembly", hybrid retrieval MUST size its candidate list from the pool, and the entitle stage MUST keep up to the pool's size of allowed candidates in fused order. With rerank off, the pool MUST be `top_k`.
+
+#### Scenario: The pool brings in candidates beyond top_k
+
+- **WHEN** rerank is on with `retrieval.rerank.candidates = 30`, `top_k = 20`, and at least 30 allowed candidates exist
+- **THEN** the reranker receives 30 documents
+- **AND** a candidate fused 25th that the reranker scores highest is the first fragment returned
+
+### Requirement: Rerank stage
+
+When `retrieval.rerank.enabled` is `true`, the retrieval path SHALL run a rerank stage (span `pipeline.rerank`) after the entitle stage and before compression and assembly. It MUST send only allowed candidates to the reranker, in one call, each cut to `retrieval.rerank.max_chars` characters for scoring only. It MUST order them by rerank score, highest first, keeping fused order between equal scores, and keep the first `top_k`. With fewer than two candidates it MUST NOT call the reranker.
+
+#### Scenario: Reranker reorders the allowed candidates
+
+- **WHEN** rerank is on, `top_k = 2`, and the reranker scores the allowed candidates A, B, C (in fused order) at 0.1, 0.9 and 0.5
+- **THEN** the response's fragments are B then C
+
+#### Scenario: Denied candidates never reach the reranker
+
+- **WHEN** rerank is on and OPA denies a `confidential:legal` candidate
+- **THEN** the request to the rerank endpoint does not contain that candidate's text
+
+#### Scenario: Scoring text is cut, returned text is not
+
+- **WHEN** rerank is on, `retrieval.rerank.max_chars = 100`, and a candidate's text is 300 characters
+- **THEN** the reranker receives its first 100 characters
+- **AND** its fragment, if kept, carries all 300
+
+#### Scenario: Ties keep fused order
+
+- **WHEN** the reranker gives two candidates the same score
+- **THEN** the one fused higher is returned first
+
+#### Scenario: One allowed candidate skips the call
+
+- **WHEN** rerank is on and only one candidate is allowed
+- **THEN** no request is sent to the rerank endpoint
+- **AND** that candidate is returned
+
+### Requirement: Rerank leaves scores and retrieval order
+
+The rerank stage MUST NOT change a fragment's `score`, which stays the fused score. Fragments MUST be returned in the final order, and the audit row's `candidate_ids` MUST stay in retrieval order.
+
+#### Scenario: Fused scores and candidate order kept
+
+- **WHEN** the reranker reverses the fused order of the allowed candidates
+- **THEN** each fragment's `score` equals its fused score
+- **AND** the audit row's `candidate_ids` are in fused order
+
+### Requirement: Rerank decisions in the audit row
+
+Each candidate the rerank stage cuts SHALL appear in the audit row's `candidate_decisions` with `decision = "drop"`, `reason = "rerank_cut"` and its `rerank_score`, and each kept candidate's decision MUST carry its `rerank_score`. When the stage completes without falling back, the audit row's `model_versions` MUST name the rerank model under `reranker`.
+
+#### Scenario: A cut candidate is audited
+
+- **WHEN** rerank is on, `top_k = 2`, and the reranker scores the allowed candidates A, B, C at 0.1, 0.9 and 0.5
+- **THEN** A appears in `candidate_decisions` with `decision = "drop"`, `reason = "rerank_cut"` and `rerank_score = 0.1`
+- **AND** the audit row's `model_versions.reranker` is the configured rerank model
+
+### Requirement: Rerank stage span
+
+The `pipeline.rerank` span SHALL record `candidates_in`, `kept`, `cut`, `model`, `provider`, `tokens_in`, `cost_usd`, `latency_ms` and `fallback`.
+
+#### Scenario: Span attributes
+
+- **WHEN** a `/retrieve` call completes with rerank on
+- **THEN** its `pipeline.rerank` span has each of those attributes
+
+### Requirement: Rerank fallback
+
+When the rerank call fails (an HTTP error, a timeout after `retrieval.rerank.timeout_seconds`, a transport error or an invalid response), the rerank stage SHALL keep the first `top_k` candidates of the pool in fused order, record the others with `decision = "drop"` and `reason = "beyond_top_k"`, and continue the request. A fallback MUST NOT change which candidates the caller is allowed to read.
+
+#### Scenario: Reranker unreachable
+
+- **WHEN** rerank is on, `top_k = 2`, and the rerank endpoint refuses connections
+- **THEN** `/retrieve` responds `200` with the first two allowed candidates in fused order
+
+#### Scenario: Invalid rerank response
+
+- **WHEN** the rerank endpoint returns a `results` list that omits one document's index
+- **THEN** the stage falls back to fused order
+
+### Requirement: Rerank fallback is visible
+
+On a fallback, the rerank stage SHALL set `fallback = true` and `fallback_reason` on its span, MUST add a `rerank` entry to `usage.by_stage` with its latency and no model or provider, and MUST NOT set `model_versions.reranker` in the audit row.
+
+#### Scenario: Fallback reported
+
+- **WHEN** the rerank stage falls back
+- **THEN** the `pipeline.rerank` span has `fallback = true`
+- **AND** the audit row has no `model_versions.reranker`
+
+#### Scenario: Fallback leaves cost complete
+
+- **WHEN** the rerank stage falls back and every other stage's model is priced
+- **THEN** `usage.cost_complete` is `true`
+
+### Requirement: Rerank token accounting
+
+A rerank call that returns scores SHALL be accounted as a model call under `stage = "rerank"`: it MUST increment `opencg_tokens_total{stage="rerank",direction="in"}` by its input tokens and `opencg_cost_usd_total` by the cost the price table gives, and MUST add a `rerank` entry to `usage.by_stage` with its model, provider, tokens and cost, so the envelope's totals, `by_provider` and the audit row's cost include it.
+
+#### Scenario: Rerank tokens reach the counters and the envelope
+
+- **WHEN** a rerank call returns `usage.prompt_tokens = 3400`
+- **THEN** `opencg_tokens_total{stage="rerank",direction="in"}` increases by 3400
+- **AND** `usage.by_stage` has a `rerank` entry with `tokens_in = 3400` and `cost_usd = 0`
+- **AND** `usage.total_tokens_in` includes the 3400
+
+#### Scenario: An unpriced reranker is shown as unpriced
+
+- **WHEN** `providers.rerank` names a model with no price row
+- **THEN** the `rerank` entry's `cost_usd` is null and `usage.cost_complete` is `false`
+
+### Requirement: Local reranker priced at zero
+
+The shipped `opencg.yaml` MUST price the local reranker (`provider = "llama-cpp"`, `model = "bge-reranker-v2-m3"`) at zero for input and output, with a `source` and an `as_of` date.
+
+#### Scenario: Price row shipped
+
+- **WHEN** the shipped `opencg.yaml` is loaded
+- **THEN** the price table has a zero row for `llama-cpp` and `bge-reranker-v2-m3`
+
+### Requirement: Compression stage
+
+When `retrieval.compression.enabled` is `true`, the retrieval path SHALL run a compression stage (span `pipeline.compress`) after the rerank stage, or after the entitle stage when rerank is off, and before assembly, on the candidates in final order. It MUST NOT call a model. The fragments it keeps, any marker included, MUST NOT exceed the token budget as measured by the assemble stage's token estimate.
+
+#### Scenario: Compression without rerank
+
+- **WHEN** compression is on and rerank is off
+- **THEN** compression runs on the entitle stage's candidates in fused order
+
+### Requirement: Compression drops duplicates
+
+The compression stage SHALL drop each candidate whose text, case-folded and with whitespace collapsed, equals a higher-ranked candidate's, recorded as `decision = "drop"`, `reason = "duplicate"`.
+
+#### Scenario: Duplicate text is dropped
+
+- **WHEN** compression is on and two allowed candidates have the same text apart from case and spacing
+- **THEN** only the higher-ranked one is returned
+- **AND** the other appears in `candidate_decisions` with `reason = "duplicate"`
+
+### Requirement: Compression drops whole fragments first
+
+The compression stage SHALL keep each remaining candidate whole, in order, if it fits the remaining token budget, and otherwise drop it whole, recorded as `decision = "drop"`, `reason = "budget_exhausted"`, then continue with the next.
+
+#### Scenario: Whole fragments are dropped before text is cut
+
+- **WHEN** compression is on, the budget is 1000 tokens, and the candidates in order are 600, 600 and 300 tokens
+- **THEN** the first and third are returned whole
+- **AND** the second appears with `reason = "budget_exhausted"`
+- **AND** no fragment is truncated
+
+### Requirement: Compression truncates only when nothing fits
+
+Only when no whole candidate fits and a candidate remains, the compression stage SHALL trim the top-ranked remaining candidate to fit: at the last paragraph break, line break or sentence end in the allowed text when that keeps at least half of it, otherwise at the limit, and append ` […]`. Its decision MUST be `include` with `truncated = true` and `original_tokens`.
+
+#### Scenario: Truncation only when nothing fits
+
+- **WHEN** compression is on, the budget is 200 tokens, and every candidate is larger than 200 tokens
+- **THEN** exactly one fragment is returned: the top-ranked candidate, cut to fit and ending in ` […]`
+- **AND** its decision has `truncated = true`
+- **AND** its tokens are at most 200
+
+### Requirement: Compression reporting
+
+The `pipeline.compress` span SHALL record `context_tokens_in`, `context_tokens_out`, `duplicates`, `dropped` and `truncated`, and `usage.by_stage` MUST gain a `compress` entry with its latency and no model or provider.
+
+#### Scenario: Compression span and stage entry
+
+- **WHEN** a `/retrieve` call completes with compression on
+- **THEN** its `pipeline.compress` span has each of those attributes
+- **AND** `usage.by_stage` has a `compress` entry with zero tokens
