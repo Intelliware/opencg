@@ -2,12 +2,13 @@
 
 ### Requirement: Projection of a vector search neighbourhood
 
-The pipeline SHALL expose `POST /search/vector/projection` taking `query`, `top_k` (1–100, default 50) and optional `filters`. It MUST return 2D coordinates in [-1, 1] for the query and for each hit `POST /search/vector` would return for the same input, each point carrying that hit's fields plus `x`, `y` and its rank.
+The pipeline SHALL expose `POST /search/vector/projection` taking `query`, `top_k` (1–100, default 50) and `filters`. It MUST return `method`, `query_point`, `points`, `model`, `provider`, `tokens_in`, `cost_usd` and `usage`, with finite [-1, 1] coordinates for the query and each hit `POST /search/vector` returns. Each point MUST carry `entity_id`, `score`, `source`, `source_uri`, `title`, `classification`, `snippet`, `collection`, `parent_entity_id`, `chunk_index`, `rank`, `x` and `y`.
 
 #### Scenario: A neighbourhood as a map
 
 - **WHEN** an admin posts `{query: "fee schedule", top_k: 20}` and the search finds 20 visible hits
-- **THEN** the response has a `query_point` and 20 `points`, each with `entity_id`, `title`, `score`, `rank`, `x` and `y` between -1 and 1
+- **THEN** the response has `method = "umap"`, a `query_point` and 20 `points`, each with every point field and `x` and `y` between -1 and 1
+- **AND** it has `model`, `provider`, `tokens_in` and `cost_usd` as `POST /search/vector` does
 
 #### Scenario: Unauthenticated caller
 
@@ -31,12 +32,12 @@ The projection route MUST select its points with the same code that filters `POS
 
 #### Scenario: Nothing visible
 
-- **WHEN** every hit is denied or tombstoned
-- **THEN** the response is `200` with an empty `points` list, and the projector is not called
+- **WHEN** every hit is denied or tombstoned, or no kept hit still has a stored vector
+- **THEN** the response is `200` with `method = "none"`, an empty `points` list and the query at the origin, and the projector is not called
 
 ### Requirement: Projector sidecar contract
 
-A compose-internal `projector` service SHALL expose `POST /project` taking only a list of vectors and an optional seed, and return one 2D coordinate per vector in input order with the method used. It MUST use UMAP with a cosine metric for 10 or more vectors and PCA below that, and MUST return identical coordinates for identical input and seed.
+A compose-internal `projector` service SHALL expose `POST /project` taking only a list of vectors and an optional seed, and return one 2D coordinate per vector in input order with the method used. `method` MUST be `umap` (cosine metric) for 10 or more vectors, `pca` for 3 to 9 or when UMAP fails, and `none` for 1 or 2. Coordinates MUST be finite, including for zero-norm or identical vectors, and identical for identical input and seed.
 
 #### Scenario: Deterministic map
 
@@ -48,19 +49,34 @@ A compose-internal `projector` service SHALL expose `POST /project` taking only 
 - **WHEN** 6 vectors are posted
 - **THEN** the response has `method = "pca"` and 6 coordinates
 
+#### Scenario: One or two vectors
+
+- **WHEN** 2 vectors are posted
+- **THEN** the response has `method = "none"` and the coordinates `(-1, 0)` and `(1, 0)`
+
+#### Scenario: Degenerate input
+
+- **WHEN** 12 identical vectors, or vectors that include a zero-norm vector, are posted
+- **THEN** every returned coordinate is finite, and identical vectors map to the origin
+
 #### Scenario: Invalid input refused
 
-- **WHEN** a request has 202 vectors, mixed dimensions or a non-finite value
+- **WHEN** a request has no vectors, 202 vectors, mixed dimensions or a non-finite value
 - **THEN** the projector responds `422` and computes nothing
 
 ### Requirement: The projector holds no catalogue data
 
-The pipeline MUST send the projector vectors only, never entity IDs, titles, payload or caller identity. The projector SHALL have no host port in compose and no data store.
+The pipeline MUST send the projector vectors only, never entity IDs, titles, payload or caller identity. The projector SHALL have no host port in compose, no data store and no `env_file`; its environment is only explicit OpenTelemetry settings and `OPENCG__ENVIRONMENT`.
 
 #### Scenario: Request body to the sidecar
 
 - **WHEN** the pipeline projects a neighbourhood
 - **THEN** the body it posts to the projector has only the keys `vectors` and `seed`
+
+#### Scenario: No secrets in the sidecar
+
+- **WHEN** the compose file is rendered
+- **THEN** the `projector` service has no host port and no `env_file`
 
 ### Requirement: Projection failure is isolated
 
@@ -79,7 +95,7 @@ When the projector is unreachable, times out or errors, the projection route SHA
 
 ### Requirement: Projection accounting and metrics
 
-The projection route SHALL record its embedding call as stage `vector_projection`, in the OTel span and in `opencg_tokens_total`. The projector SHALL serve `/metrics` with `opencg_projection_requests_total{method,outcome}` and `opencg_projection_seconds{method}`.
+The projection route SHALL record its embedding call as stage `vector_projection`, in the OTel span and in `opencg_tokens_total`. The pipeline SHALL count each projection in `opencg_projection_calls_total{outcome}` (`ok`, `empty`, `unavailable`). The projector SHALL serve `/metrics` with `opencg_projection_requests_total{method,outcome}` and `opencg_projection_seconds{method}`, scraped as job `projector`.
 
 #### Scenario: Tokens counted per stage
 
@@ -90,3 +106,8 @@ The projection route SHALL record its embedding call as stage `vector_projection
 
 - **WHEN** the projector serves one UMAP request successfully
 - **THEN** `opencg_projection_requests_total{method="umap",outcome="ok"}` increases by 1
+
+#### Scenario: Unreachable sidecar is counted by the pipeline
+
+- **WHEN** the projector is stopped and a projection is requested
+- **THEN** the pipeline's `opencg_projection_calls_total{outcome="unavailable"}` increases by 1

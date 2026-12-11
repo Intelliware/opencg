@@ -35,12 +35,13 @@ The map SHALL draw the query as a labelled point and each projected passage as a
 
 ### Requirement: Map failure keeps the results
 
-When the projection request fails, the vector page SHALL keep showing the search results and show "The map isn't available right now" with a Retry control. A `401` or `403` MUST be handled as for other proxy calls.
+When the projection request fails, the vector page SHALL keep showing the search results and show "The map isn't available right now" with a Retry control. The proxy MUST pass a pipeline `503` through with its `code`, not collapse it to `502`. A `401` or `403` MUST be handled as for other proxy calls.
 
 #### Scenario: Projector unavailable
 
-- **WHEN** the proxy returns `503` with `code = "projection_unavailable"`
-- **THEN** the results list is still shown, the map area shows the message and Retry, and Retry posts the projection again
+- **WHEN** the pipeline answers the projection with `503` and `code = "projection_unavailable"`
+- **THEN** the proxy responds `503` with the same `code`
+- **AND** the results list is still shown, the map area shows the message and Retry, and Retry posts the projection again
 
 ### Requirement: Vector projection component stories
 
