@@ -216,7 +216,7 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
 | `/vectors` | Search the catalogue by meaning, with score, source and snippet |
 | `/entities` | Browse and filter entities; open one for its detail and lineage, or tombstone it |
-| `/ingestion` | Connectors, recent runs, and a "Run now" form for git ingests |
+| `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
 
 In `oidc` mode every page needs a sign-in, and actions your role may not take show a "permission denied" state. In `none` mode every page shows an "Unauthenticated mode" banner.
@@ -225,7 +225,7 @@ In `oidc` mode every page needs a sign-in, and actions your role may not take sh
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:
 
-- git ingestion with code and text knowledge-graph extraction;
+- git ingestion with code and text knowledge-graph extraction, run once or kept in sync on a schedule;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, and optional Prometheus, Tempo and Grafana dashboards (`make up-obs`).

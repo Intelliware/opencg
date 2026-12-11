@@ -227,13 +227,37 @@ class VectorSearchResponse(BaseModel):
 # --- Admin: ingestion ------------------------------------------------------
 
 
+SourceRunStatus = Literal["scheduled", "running", "retrying", "failed", "manual"]
+
+
+class SourceStatus(BaseModel):
+    """One configured source on `GET /connectors` (add-connector-framework, D10).
+
+    Never carries the source's options or secrets. The state fields are `None`
+    when the source has not run or its saved state can't be read.
+    """
+
+    name: str
+    classification: str
+    every_minutes: int | None = None
+    status: SourceRunStatus
+    last_run_at: datetime | None = None
+    last_status: Literal["succeeded", "failed"] | None = None
+    last_error: str | None = None
+    next_run_at: datetime | None = None
+    error_count: int | None = None
+    embed_errors: int | None = None
+
+
 class ConnectorStatus(BaseModel):
     name: str
     supported: bool
     reason: str | None = None
+    sources: list[SourceStatus] = Field(default_factory=list)
 
 
 IngestionRunStatus = Literal["queued", "running", "succeeded", "failed"]
+IngestionRunTrigger = Literal["manual", "schedule", "retry"]
 
 
 class IngestionRun(BaseModel):
@@ -249,6 +273,11 @@ class IngestionRun(BaseModel):
     classification: str = "internal"
     # The authenticated principal (the stub principal in `none` mode).
     requested_by: str | None = None
+    # The configured source's name; None for a one-off run.
+    source: str | None = None
+    trigger: IngestionRunTrigger = "manual"
+    tombstoned: int | None = None
+    embed_errors: int | None = None
 
 
 # --- Knowledge graph ------------------------------------------------------

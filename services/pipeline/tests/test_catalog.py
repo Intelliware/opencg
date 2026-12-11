@@ -344,3 +344,16 @@ def test_lexical_sql_filters_bind_as_text_arrays():
     assert args[3:] == [["git"], ["public", "internal"]]
     assert "source = ANY($4::text[])" in sql
     assert "classification = ANY($5::text[])" in sql
+
+
+@pytest.mark.asyncio
+async def test_live_child_ids_reads_live_chunks_of_one_parent():
+    conn = _Conn(fetch_rows=[[{"entity_id": "c1"}, {"entity_id": "c2"}]])
+    store = _store_with(conn)
+    ids = await store.live_child_ids(tenant="t", parent_entity_id="p")
+    assert ids == ["c1", "c2"]
+    ((kind, sql, args),) = conn.calls
+    assert kind == "fetch"
+    assert "parent_entity_id = $2::uuid" in sql
+    assert "tombstoned_at IS NULL" in sql
+    assert args == ("t", "p")

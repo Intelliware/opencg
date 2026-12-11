@@ -29,6 +29,7 @@ FULL = {
     ("audit_log", "auth_method"),
     ("access_audit_log", "id"),
     ("entity", "search_tsv"),
+    ("connector_state", "tenant"),
 }
 
 
@@ -60,7 +61,12 @@ async def test_missing_access_audit_table():
 
 async def test_pre_060_volume_names_both_scripts():
     missing = await schema.missing_schema(_Conn({("audit_log", "id")}))
-    assert set(missing) == {"060_audit_cost.sql", "070_access_audit.sql", "080_retrieval_fts.sql"}
+    assert set(missing) == {
+        "060_audit_cost.sql",
+        "070_access_audit.sql",
+        "080_retrieval_fts.sql",
+        "110_connector_state.sql",
+    }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
 
@@ -69,3 +75,9 @@ async def test_missing_search_column_names_080():
     missing = await schema.missing_schema(_Conn(FULL - {("entity", "search_tsv")}))
     assert missing == {"080_retrieval_fts.sql": ["opencg.entity.search_tsv"]}
     assert "make db-apply SQL=080_retrieval_fts.sql" in schema.describe(missing)
+
+
+async def test_missing_connector_state_table_names_110():
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "connector_state"}))
+    assert missing == {"110_connector_state.sql": ["opencg.connector_state"]}
+    assert "make db-apply SQL=110_connector_state.sql" in schema.describe(missing)

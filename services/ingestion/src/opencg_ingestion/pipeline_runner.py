@@ -1,7 +1,8 @@
-"""Ingestion runner: takes a stream of GitDocuments, dispatches each file
-between the symbol chunker (code) and the paragraph chunker (text), embeds
-chunks via Ollama, upserts catalog rows + Qdrant points, and writes the
-code graph for code files."""
+"""Ingestion runner: takes a stream of connector documents, dispatches each one
+between the symbol chunker (code) and the paragraph chunker (text) by its chunk
+plan, embeds chunks via Ollama, upserts catalog rows + Qdrant points, and writes
+the code graph for code files. `run` ingests one git repository as a one-off
+source through the connector framework (`sync.run_source`)."""
 
 from __future__ import annotations
 
@@ -12,10 +13,11 @@ import shutil
 import tempfile
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from string import Formatter
+from typing import TYPE_CHECKING
 
 import httpx
 from opencg_pipeline.graph.extract import extract_for_chunk
@@ -23,16 +25,18 @@ from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens, setup_otel, stage_span
-from opencg_shared.metrics import record_ingestion_run
 from opencg_shared.otel import current_correlation_id
 from opentelemetry import trace
 
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
+from opencg_ingestion.connectors.base import ChunkPlan, default_chunk_plan
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.graph_writer import write_code_graph
-from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
+
+if TYPE_CHECKING:
+    from opencg_ingestion.sync import RunActor
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +49,13 @@ class IngestionSummary:
     chunk_limit: int | None = None
     documents_truncated: bool = False
     chunks_truncated: bool = False
+    # Chunks whose embedding failed (logged and skipped; the vector is missing).
+    embed_errors: int = 0
+    # Set by `sync.run_source`: items skipped, entities tombstoned (None when
+    # the run reported no deletions), and whether the change set was empty.
+    skipped: int = 0
+    tombstoned: int | None = None
+    unchanged: bool = False
 
     def __iter__(self):
         yield self.parents
@@ -83,18 +94,25 @@ async def ingest_documents(
     max_chunks: int | None = None,
     run_id: str | None = None,
     classification: str = "internal",
+    connector: str = "git",
+    chunk_plan: Callable[[GitDocument], ChunkPlan] | None = None,
+    tracer: trace.Tracer | None = None,
+    run_span: trace.Span | None = None,
 ) -> IngestionSummary:
     """Ingest documents, optionally stopping at deterministic smoke/canary bounds.
 
     Every span of the run carries `correlation_id = run_id` (generated when
-    the caller doesn't pass one).
+    the caller doesn't pass one). `sync.run_source` passes its tracer and its
+    `ingestion.run` span; called standalone, this sets up OTel and opens the
+    span itself. A document's own `classification` wins over `classification`.
     """
     run_id = run_id or f"ingest-{uuid.uuid4()}"
-    tracer = setup_otel(
-        "opencg-ingestion",
-        cfg.telemetry.service_namespace,
-        config_endpoint=cfg.telemetry.otlp_endpoint,
-    )
+    if tracer is None:
+        tracer = setup_otel(
+            "opencg-ingestion",
+            cfg.telemetry.service_namespace,
+            config_endpoint=cfg.telemetry.otlp_endpoint,
+        )
     catalog = CatalogStore(cfg.postgres.url)
     vector = VectorIndex(
         url=cfg.qdrant.url,
@@ -129,16 +147,19 @@ async def ingest_documents(
             chat = None  # without vocab the extractor would emit garbage
     parents = 0
     chunks_total = 0
+    embed_errors = 0
     documents_truncated = False
     chunks_truncated = False
     # One root span per run; entered by hand so the long loop below keeps its
-    # indentation. Closed in the `finally`.
-    run_cm = tracer.start_as_current_span("ingestion.run")
-    run_span = run_cm.__enter__()
-    run_span.set_attribute("correlation_id", run_id)
-    run_span.set_attribute("connector", "git")
+    # indentation. Closed in the `finally` when this function opened it.
+    run_cm = None
+    if run_span is None:
+        run_cm = tracer.start_as_current_span("ingestion.run")
+        run_span = run_cm.__enter__()
+        run_span.set_attribute("correlation_id", run_id)
+        run_span.set_attribute("connector", connector)
     try:
-        await vector.ensure_collection("git")
+        await vector.ensure_collection(connector)
         for doc_index, doc in enumerate(docs):
             if max_documents is not None and doc_index >= max_documents:
                 documents_truncated = True
@@ -147,6 +168,8 @@ async def ingest_documents(
                 chunks_truncated = True
                 break
             parents += 1
+            doc_classification = doc.classification or classification
+            plan = chunk_plan(doc) if chunk_plan else default_chunk_plan(doc, is_code=is_code_path)
             # Write parent entity (the whole file row).
             await catalog.insert_entity(
                 tenant=cfg.tenant,
@@ -157,12 +180,12 @@ async def ingest_documents(
                 title=doc.title,
                 body=doc.body,
                 content_hash=doc.content_hash,
-                classification=classification,
+                classification=doc_classification,
                 metadata=doc.metadata,
             )
 
             path = Path(doc.metadata.get("path", doc.title))
-            code = is_code_path(path)
+            code = plan.kind == "code"
 
             if code:
                 # Symbol-chunk + write the code graph. Failures fall back to
@@ -170,7 +193,7 @@ async def ingest_documents(
                 # ingest does not abort.
                 chunks, code_graph = await _extract_code(tracer, doc, path)
             else:
-                chunks = chunk_text(doc.body, headings=path.suffix.lower() in MARKDOWN_EXTS)
+                chunks = chunk_text(doc.body, headings=plan.headings)
                 code_graph = None
 
             for ch_index, ch in enumerate(chunks):
@@ -199,7 +222,7 @@ async def ingest_documents(
                     title=f"{doc.title}{title_suffix}",
                     body=ch.text,
                     content_hash=doc.content_hash,
-                    classification=classification,
+                    classification=doc_classification,
                     metadata=meta,
                 )
                 try:
@@ -213,6 +236,7 @@ async def ingest_documents(
                     )
                 except httpx.HTTPError as exc:
                     log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
+                    embed_errors += 1
                     continue
                 record_stage_tokens(
                     stage="ingest_embed",
@@ -226,11 +250,11 @@ async def ingest_documents(
                     "tenant": cfg.tenant,
                     "entity_id": chunk_id,
                     "parent_entity_id": doc.entity_id,
-                    "source": "git",
+                    "source": connector,
                     "source_uri": doc.source_uri,
                     "title": doc.title,
                     "text": ch.text,
-                    "classification": classification,
+                    "classification": doc_classification,
                     "chunk_index": ch_index,
                 }
                 if cfg.retrieval.basics.document_profile:
@@ -241,7 +265,7 @@ async def ingest_documents(
                 if ch.metadata.get("symbol_id"):
                     payload["symbol_id"] = ch.metadata["symbol_id"]
                 await vector.upsert(
-                    source="git",
+                    source=connector,
                     entity_id=chunk_id,
                     vector=emb.vector,
                     payload=payload,
@@ -295,7 +319,9 @@ async def ingest_documents(
     finally:
         run_span.set_attribute("documents", parents)
         run_span.set_attribute("chunks", chunks_total)
-        run_cm.__exit__(None, None, None)
+        run_span.set_attribute("embed_errors", embed_errors)
+        if run_cm is not None:
+            run_cm.__exit__(None, None, None)
         await catalog.close()
         await vector.close()
         await embeddings.close()
@@ -308,6 +334,7 @@ async def ingest_documents(
         chunk_limit=max_chunks,
         documents_truncated=documents_truncated,
         chunks_truncated=chunks_truncated,
+        embed_errors=embed_errors,
     )
 
 
@@ -419,37 +446,20 @@ async def run(
     max_chunks: int | None = None,
     run_id: str | None = None,
     classification: str = "internal",
+    actor: RunActor | None = None,
 ) -> IngestionSummary:
-    """Clone, walk and ingest one repository; counts the run per connector."""
-    from opencg_ingestion.connectors.git import ingest_repo
+    """Clone, walk and ingest one repository as a one-off git source."""
+    from opencg_ingestion.sync import CLI_ACTOR, one_off_git_source, run_source
 
-    started = time.perf_counter()
-    try:
-        docs = list(
-            ingest_repo(repo_url, cfg.tenant, content_titles=cfg.retrieval.basics.document_profile)
-        )
-        log.info("ingesting %d documents from %s", len(docs), repo_url)
-        summary = await ingest_documents(
-            docs,
-            cfg=cfg,
-            max_documents=max_documents,
-            max_chunks=max_chunks,
-            run_id=run_id,
-            classification=classification,
-        )
-    except BaseException:
-        record_ingestion_run(
-            connector="git", status="failed", duration_seconds=time.perf_counter() - started
-        )
-        raise
-    record_ingestion_run(
-        connector="git",
-        status="succeeded",
-        documents=summary.parents,
-        chunks=summary.chunks,
-        duration_seconds=time.perf_counter() - started,
+    return await run_source(
+        one_off_git_source(repo_url, classification),
+        cfg,
+        transient=True,
+        run_id=run_id,
+        actor=actor or CLI_ACTOR,
+        max_documents=max_documents,
+        max_chunks=max_chunks,
     )
-    return summary
 
 
 def run_sync(
@@ -460,6 +470,12 @@ def run_sync(
     max_chunks: int | None = None,
     classification: str = "internal",
 ) -> IngestionSummary:
+    """The CLI entry point: sets up OTel once for the process, then runs."""
+    setup_otel(
+        "opencg-ingestion",
+        cfg.telemetry.service_namespace,
+        config_endpoint=cfg.telemetry.otlp_endpoint,
+    )
     return asyncio.run(
         run(
             repo_url,

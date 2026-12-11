@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import string
 from datetime import date
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -207,8 +208,8 @@ class TelemetryCfg(BaseModel):
 
 
 class IngestionGitCfg(BaseModel):
-    repos: list[str] = Field(default_factory=list)
-    # Guards for URLs submitted over the HTTP API (admin UI "Run now").
+    # Guards for URLs submitted over the HTTP API (admin UI "Run now") and for
+    # every run of a configured git source.
     # allowed_hosts: hosts that may resolve to private addresses (internal git).
     # local_roots: directories local repo paths may live under (empty = none).
     allowed_hosts: list[str] = Field(default_factory=list)
@@ -222,8 +223,115 @@ class IngestionGitCfg(BaseModel):
         return value
 
 
+SOURCE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\Z")
+MIN_EVERY_MINUTES = 5
+MAX_RETRY_ATTEMPTS = 10
+MAX_BACKOFF_SECONDS = 86_400
+
+
+class SecretRef(BaseModel):
+    """Where a source secret lives: an environment variable or a file, never the YAML."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    env: str | None = Field(default=None, min_length=1)
+    file: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> SecretRef:
+        if (self.env is None) == (self.file is None):
+            raise ValueError("needs exactly one of `env` or `file`")
+        return self
+
+
+class SourceScheduleCfg(BaseModel):
+    every_minutes: int
+
+
+class SourceRetryCfg(BaseModel):
+    max_attempts: int = 3
+    initial_backoff_seconds: int = 60
+    max_backoff_seconds: int = 3600
+
+
+class IngestionSourceCfg(BaseModel):
+    """One configured source (add-connector-framework, design D2).
+
+    `options` are checked by the source's connector when the ingestion service
+    starts, because this package can't import the connectors.
+    """
+
+    name: str
+    connector: str
+    classification: str = "internal"
+    classification_map: dict[str, str] = Field(default_factory=dict)
+    force_text: bool = False
+    schedule: SourceScheduleCfg | None = None
+    retry: SourceRetryCfg = Field(default_factory=SourceRetryCfg)
+    secrets: dict[str, SecretRef] = Field(default_factory=dict)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_literal_secrets(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("secrets"), dict):
+            for key, ref in data["secrets"].items():
+                if not isinstance(ref, dict | SecretRef):
+                    raise ValueError(
+                        f"source {data.get('name')!r}: secrets.{key} must be "
+                        "{env: VAR} or {file: PATH}, not a literal value"
+                    )
+        return data
+
+    @model_validator(mode="after")
+    def _check(self) -> IngestionSourceCfg:
+        from opencg_shared.authz import is_valid_classification
+
+        def fail(field: str, problem: str) -> ValueError:
+            return ValueError(f"source {self.name!r}: {field}: {problem}")
+
+        if not SOURCE_NAME_RE.match(self.name):
+            raise fail("name", "use lowercase letters, digits and hyphens (at most 63)")
+        if not is_valid_classification(self.classification):
+            raise fail("classification", "must be public, internal or confidential:<domain>")
+        for key, value in self.classification_map.items():
+            if not is_valid_classification(value):
+                raise fail(
+                    f"classification_map.{key}", "must be public, internal or confidential:<domain>"
+                )
+        if self.schedule is not None and self.schedule.every_minutes < MIN_EVERY_MINUTES:
+            raise fail("schedule.every_minutes", f"must be at least {MIN_EVERY_MINUTES}")
+        retry = self.retry
+        if not 1 <= retry.max_attempts <= MAX_RETRY_ATTEMPTS:
+            raise fail("retry.max_attempts", f"must be between 1 and {MAX_RETRY_ATTEMPTS}")
+        if retry.initial_backoff_seconds < 1:
+            raise fail("retry.initial_backoff_seconds", "must be at least 1")
+        if not retry.initial_backoff_seconds <= retry.max_backoff_seconds <= MAX_BACKOFF_SECONDS:
+            raise fail(
+                "retry.max_backoff_seconds",
+                f"must be between initial_backoff_seconds and {MAX_BACKOFF_SECONDS}",
+            )
+        return self
+
+
+class IngestionSchedulerCfg(BaseModel):
+    enabled: bool = True
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
+    scheduler: IngestionSchedulerCfg = Field(default_factory=IngestionSchedulerCfg)
+    sources: list[IngestionSourceCfg] = Field(default_factory=list)
+
+    @field_validator("sources")
+    @classmethod
+    def _unique_names(cls, sources: list[IngestionSourceCfg]) -> list[IngestionSourceCfg]:
+        seen: set[str] = set()
+        for source in sources:
+            if source.name in seen:
+                raise ValueError(f"source {source.name!r}: name: used by more than one source")
+            seen.add(source.name)
+        return sources
 
 
 class openCGConfig(BaseModel):
@@ -298,8 +406,8 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
                 break
         else:
             leaf = path[-1]
-            # Comma-separated list support for roles[]/repos[].
-            if "," in value and leaf in ("roles", "repos"):
+            # Comma-separated list support for roles[].
+            if "," in value and leaf == "roles":
                 cur[leaf] = [v.strip() for v in value.split(",") if v.strip()]
             else:
                 cur[leaf] = value
