@@ -26,7 +26,7 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 
 ### Requirement: Audit search paging and fields
 
-`GET /audit/search` SHALL accept `limit` (1 to 200, default 50) and `before` (an opaque keyset cursor) and return `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item MUST carry the fields `GET /audit/recent` returns, plus `legal_hold` and `query_withheld`.
+`GET /audit/search` SHALL accept `limit` (1 to 200, default 50) and `before` (an opaque keyset cursor) and return `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item MUST carry `GET /audit/recent`'s fields, except that `candidate_ids` is replaced by `candidate_count` and `final_entity_ids` is filtered as the withholding requirement says, plus `final_count`, `legal_hold` and `query_withheld`.
 
 #### Scenario: Pages are stable while rows arrive
 
@@ -49,7 +49,7 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 
 #### Scenario: Invalid parameters are refused
 
-- **WHEN** an admin calls `GET /audit/search` with `entity_id=abc`, or `since=2026-12-01T00:00:00` (no offset), or `limit=500`, or `before=not-a-cursor`
+- **WHEN** an admin calls `GET /audit/search` with `entity_id=abc`, or `since=2026-12-01T00:00:00` (no offset), or `since=2026-12-02T00:00:00Z&until=2026-12-01T00:00:00Z`, or `principal=` (empty), or `limit=500`, or `before=not-a-cursor`
 - **THEN** the response is `422` and no audit query runs
 
 ### Requirement: Audit search authorisation
@@ -69,7 +69,12 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 
 ### Requirement: Audit search withholds queries
 
-`GET /audit/search` MUST NOT return document text. For each page it SHALL make one `opencg.entitlement` decision, as the searcher, over the distinct `final_entity_ids` of its rows, read from the catalogue with tombstoned entities included. A row's `query` MUST be returned only when every entity in its `final_entity_ids` is allowed; otherwise `query` MUST be `null` and `query_withheld` `true`. An entity absent from the catalogue MUST count as not allowed.
+`GET /audit/search` MUST NOT return document text. For each page it SHALL make at most one `opencg.entitlement` decision, as the searcher, over the distinct `final_entity_ids` of its rows found in the catalogue (tombstoned included), and none when there are none. A row's `query` MUST be returned only when every entity in its `final_entity_ids` is allowed; otherwise `query` MUST be `null` and `query_withheld` `true`. An entity absent from the catalogue MUST count as not allowed.
+
+#### Scenario: No decision when no row returned anything
+
+- **WHEN** every row on a page has empty `final_entity_ids`
+- **THEN** the pipeline makes no `opencg.entitlement` call for that page
 
 #### Scenario: Query from a retrieval that returned a restricted document is withheld
 
@@ -92,9 +97,18 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 - **WHEN** a row's `final_entity_ids` holds an ID with no `opencg.entity` row in the caller's tenant
 - **THEN** the row's `query` is `null` and `query_withheld` is `true`
 
+### Requirement: Audit search lists only readable entity IDs
+
+Each `GET /audit/search` item's `final_entity_ids` SHALL list only the entities the page's entitlement decision allowed, with `final_count` giving the full count. Items MUST NOT carry `candidate_ids`; they carry `candidate_count` instead.
+
+#### Scenario: Hidden entity IDs are not listed
+
+- **WHEN** a row's final context holds an `internal` entity `E1` and a `confidential:legal` entity `E2`, and an admin without the `legal` role finds it through `GET /audit/search` with no `entity_id` filter
+- **THEN** the item's `final_entity_ids` is `["E1"]`, `final_count` is `2`, and the item has `candidate_count` but no `candidate_ids` field
+
 ### Requirement: Audit search entity gate and policy failure
 
-When `entity_id` is set and the searcher may not read that entity, or it does not exist, `GET /audit/search` SHALL answer `{items: [], next_cursor: null}` without querying the audit log. When an entitlement decision cannot be made, it MUST answer `503` with `code = "policy_unavailable"` and no rows.
+When `entity_id` is set and the searcher may not read that entity, or it does not exist, `GET /audit/search` SHALL answer `{items: [], next_cursor: null}` without querying the audit log. When an entitlement decision cannot be made, it MUST answer `503` with `code = "policy_unavailable"` and no rows. These rules and the withholding rule govern `GET /audit/search` only: `GET /audit/recent` and `GET /audit/{audit_id}` keep returning full records under `audit.read`.
 
 #### Scenario: Entity filter on a hidden entity looks like no match
 
@@ -125,6 +139,7 @@ The pipeline SHALL expose `POST /audit/{audit_id}/legal-hold`, which sets `legal
 
 - **WHEN** an admin in tenant `acme` calls `POST /audit/42/legal-hold` for a row of tenant `default`
 - **THEN** the response is `404` and the row is unchanged
+- **AND** no `access_audit_log` allow row is written
 
 #### Scenario: Holds cannot be cleared
 

@@ -314,10 +314,10 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 - **Status:** proposed
 - **Size:** S
-- **Capabilities:** entitlement-audit
+- **Capabilities:** entitlement-audit, retrieval-pipeline
 - **Depends on:** none
 - **Source:** add-foundation 12.3, 12.5
-- **Owner:** emphilip
+- **Owner:** `emphilip`
 
 **Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
 
@@ -429,7 +429,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention.
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
 
 ### add-graph-communities
 
