@@ -21,6 +21,8 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Weekly retrieval audit partitions and retention report** (`add-audit-partitions`): `infra/postgres/init/130_audit_partitions.sql` adds `opencg.ensure_audit_partitions(weeks_ahead)` (UTC Monday-to-Monday partitions named `audit_log_pYYYYMMDD`, skipping weeks with rows already in `audit_log_default`) and the read-only `opencg.audit_partitions(retention_days)` report. The pipeline runs maintenance at startup and every `audit.partitions.check_interval_hours` (default 24) under a transaction-scoped Postgres advisory lock, exposes `opencg_audit_partitions_created_total` and `opencg_audit_partition_errors_total{reason}`, and `docs/OPERATIONS.md` documents the operator-driven retention procedure (never dropping held partitions or `audit_log_default`). Existing volumes apply `make db-apply SQL=130_audit_partitions.sql`.
+
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;

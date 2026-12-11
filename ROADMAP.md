@@ -527,7 +527,8 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-audit-partitions
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** entitlement-audit
 - **Depends on:** none

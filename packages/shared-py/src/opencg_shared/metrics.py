@@ -8,6 +8,8 @@ The standard metric set (see the `observability` capability):
   opencg_cost_unpriced_tokens_total{provider,model}
   opencg_provider_errors_total{provider,error_code}
   opencg_audit_writes_total{log,outcome}
+  opencg_audit_partitions_created_total
+  opencg_audit_partition_errors_total{reason}
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
@@ -89,6 +91,17 @@ AUDIT_WRITES = Counter(
     "opencg_audit_writes_total",
     "Audit log writes by log and outcome.",
     labelnames=("log", "outcome"),
+    registry=REGISTRY,
+)
+AUDIT_PARTITIONS_CREATED = Counter(
+    "opencg_audit_partitions_created_total",
+    "Weekly retrieval audit_log partitions created by scheduled maintenance.",
+    registry=REGISTRY,
+)
+AUDIT_PARTITION_ERRORS = Counter(
+    "opencg_audit_partition_errors_total",
+    "Retrieval audit_log partition maintenance failures by reason.",
+    labelnames=("reason",),
     registry=REGISTRY,
 )
 INGESTION_RUNS = Counter(

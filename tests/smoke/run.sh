@@ -526,6 +526,50 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Verify weekly audit_log partitions and cloned immutability trigger"
+NEXT_WEEK_PART="$(psql_value "
+  SELECT 'audit_log_p' || to_char(
+    date_trunc('week', now() AT TIME ZONE 'UTC') + interval '7 days',
+    'YYYYMMDD'
+  )
+")"
+NEXT_WEEK_OID="$(psql_value "
+  SELECT c.oid::text
+  FROM pg_inherits i
+  JOIN pg_class c ON c.oid = i.inhrelid
+  WHERE i.inhparent = 'opencg.audit_log'::regclass
+    AND c.relname = '$NEXT_WEEK_PART'
+")"
+[ -n "$NEXT_WEEK_OID" ] || fail "expected weekly partition opencg.$NEXT_WEEK_PART does not exist"
+CLONED_TRIGGER="$(psql_value "
+  SELECT count(*)
+  FROM pg_trigger
+  WHERE tgrelid = '$NEXT_WEEK_OID'::oid
+    AND tgname = 'audit_log_no_update'
+    AND tgparentid <> 0
+")"
+[ "${CLONED_TRIGGER:-0}" -ge 1 ] \
+  || fail "opencg.$NEXT_WEEK_PART lacks cloned audit_log_no_update trigger"
+AUDIT_ROW_PART="$(psql_value "
+  SELECT c.relname
+  FROM opencg.audit_log a
+  JOIN pg_class c ON c.oid = a.tableoid
+  WHERE a.correlation_id = 'smoke-$RUN_ID'
+  ORDER BY a.id DESC
+  LIMIT 1
+")"
+[ -n "$AUDIT_ROW_PART" ] || fail "no audit_log row in Postgres for smoke-$RUN_ID"
+if [ "$AUDIT_ROW_PART" = "audit_log_default" ]; then
+  pass "next-week partition opencg.$NEXT_WEEK_PART has cloned trigger (current week in audit_log_default; DELETE check skipped)"
+else
+  if OUT="$(psql_value "BEGIN; DELETE FROM opencg.audit_log WHERE correlation_id = 'smoke-$RUN_ID'; ROLLBACK;" 2>&1)"; then
+    fail "audit_log partition $AUDIT_ROW_PART allowed DELETE of smoke-$RUN_ID"
+  fi
+  grep -q 'audit_log: DELETE forbidden' <<<"$OUT" \
+    || fail "unexpected error deleting smoke-$RUN_ID from $AUDIT_ROW_PART: $OUT"
+  pass "weekly partition opencg.$NEXT_WEEK_PART has cloned trigger; DELETE rejected on $AUDIT_ROW_PART"
+fi
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
