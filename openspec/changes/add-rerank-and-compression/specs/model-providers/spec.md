@@ -59,7 +59,7 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 
 ### Requirement: Rerank API adapter usage
 
-`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, else an estimate of a quarter of the characters sent, and MUST emit a `model.rerank` span on every call: with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` after a successful call, and with `error_code` and an error status after a failed one.
+`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, else `max(1, n // 4)`, where `n` is the number of characters in the query and documents sent, as the embeddings client estimates, and MUST emit a `model.rerank` span on every call: with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` after a successful call, and with `error_code` and an error status after a failed one.
 
 #### Scenario: Tokens from the response
 
@@ -70,7 +70,7 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 #### Scenario: Tokens estimated without usage
 
 - **WHEN** the response carries no `usage`
-- **THEN** the result's `tokens_in` is a quarter of the characters in the query and documents sent, at least 1
+- **THEN** the result's `tokens_in` is `max(1, n // 4)` for the `n` characters of query and documents sent
 
 ### Requirement: Rerank endpoint configuration
 

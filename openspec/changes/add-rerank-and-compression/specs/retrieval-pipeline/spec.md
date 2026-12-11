@@ -8,7 +8,7 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 
 `/retrieve` MUST reject a `top_k` outside 1 to 200 with HTTP 422, and the MCP tool MUST reject it as invalid arguments before calling the pipeline. Hybrid retrieval MUST NOT return more than 200 candidates, whether `retrieval.basics.entitle_backfill` is on or off.
 
-When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval.rerank.candidates), 200)` SHALL take the place of `top_k` above in sizing hybrid retrieval's candidates and in the number of allowed candidates the entitle stage keeps; `short` MUST still be `top_k` minus the allowed candidates kept, floored at zero. The rerank stage then keeps `top_k`.
+When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval.rerank.candidates), 200)` SHALL take the place of `top_k` above in sizing hybrid retrieval's candidates and in the number of allowed candidates the entitle stage keeps, and only allowed candidates beyond the pool MUST be recorded as `beyond_top_k`. `short` MUST still be `top_k` minus the allowed candidates kept, floored at zero. The rerank stage then keeps `top_k`.
 
 #### Scenario: Principal lacks entitlement
 
@@ -28,20 +28,20 @@ When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval
 
 #### Scenario: Denied candidates are backfilled
 
-- **WHEN** a principal without the `payments` role retrieves with `top_k = 10`, the ten best fused candidates include four classified `confidential:payments`, and at least ten allowed candidates exist among the overfetched candidates
+- **WHEN** rerank is off, a principal without the `payments` role retrieves with `top_k = 10`, the ten best fused candidates include four classified `confidential:payments`, and at least ten allowed candidates exist among the overfetched candidates
 - **THEN** the entitle stage keeps ten allowed candidates
 - **AND** exactly one OPA request is sent
 - **AND** the span records `short = 0`
 
 #### Scenario: Not enough allowed candidates
 
-- **WHEN** only six allowed candidates exist among the overfetched candidates and `top_k = 10`
+- **WHEN** rerank is off, only six allowed candidates exist among the overfetched candidates and `top_k = 10`
 - **THEN** the entitle stage keeps six candidates
 - **AND** the span records `short = 4`
 
 #### Scenario: Allowed overflow is audited
 
-- **WHEN** more than `top_k` overfetched candidates are allowed
+- **WHEN** rerank is off and more than `top_k` overfetched candidates are allowed
 - **THEN** each allowed candidate beyond `top_k` appears in the audit row's `candidate_decisions` with `decision = "drop"` and `reason = "beyond_top_k"`
 
 #### Scenario: top_k outside the range is rejected
@@ -63,6 +63,18 @@ When `retrieval.rerank.enabled` is on, the rerank pool `min(max(top_k, retrieval
 - **AND** the entitle stage keeps 20 allowed candidates and records `short = 0`
 - **AND** the reranker receives those 20
 
+#### Scenario: Allowed overflow past the rerank pool
+
+- **WHEN** rerank is on with `retrieval.rerank.candidates = 20`, `top_k = 5`, and 25 overfetched candidates are allowed
+- **THEN** the five allowed candidates beyond the first 20 appear in `candidate_decisions` with `reason = "beyond_top_k"`
+- **AND** none of the first 20 does
+
+#### Scenario: Short is measured against top_k with rerank on
+
+- **WHEN** rerank is on with `retrieval.rerank.candidates = 20`, `top_k = 10`, and only six allowed candidates exist among the overfetched candidates
+- **THEN** the entitle stage keeps six candidates
+- **AND** the span records `short = 4`
+
 ## ADDED Requirements
 
 ### Requirement: Rerank and compression switches
@@ -78,12 +90,17 @@ The pipeline SHALL read two switches, `retrieval.rerank.enabled` and `retrieval.
 
 ### Requirement: Switches in the compose configuration
 
-The compose `pipeline` service SHALL pass both switches through its `environment:` block, defaulting to `false`, so the rendered compose configuration changes with them.
+The compose `pipeline` service SHALL pass both switches through its `environment:` block, defaulting to `false`, and the benchmark harness MUST render the compose configuration it hashes with `--env-file .env` (and `--env-file .env.keycloak` when that file exists), as the demo stack is started, so the hash changes with the switches.
 
 #### Scenario: Switches in the rendered compose configuration
 
-- **WHEN** `.env` sets `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and the compose configuration is rendered
+- **WHEN** `.env` sets `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and the harness renders the compose configuration
 - **THEN** the `pipeline` service's environment shows `OPENCG__RETRIEVAL__RERANK__ENABLED: "true"`
+
+#### Scenario: The harness passes the env files
+
+- **WHEN** the harness renders the compose configuration in a checkout that has `.env` and `.env.keycloak`
+- **THEN** its command passes `--env-file .env` and then `--env-file .env.keycloak`
 
 ### Requirement: Rerank needs an endpoint
 
@@ -93,6 +110,20 @@ The pipeline MUST refuse to start when `retrieval.rerank.enabled` is `true` and 
 
 - **WHEN** `OPENCG__RETRIEVAL__RERANK__ENABLED=true` and `providers.rerank` is absent
 - **THEN** loading the configuration fails with an error naming `providers.rerank`
+
+### Requirement: Rerank settings
+
+`retrieval.rerank` SHALL default to `candidates: 20`, `max_chars: 2000` and `timeout_seconds: 30`, each overridable through `OPENCG__RETRIEVAL__RERANK__*`. The pipeline MUST refuse to start when `candidates` is outside 1 to 200, `max_chars` is below 1, or `timeout_seconds` is not above 0.
+
+#### Scenario: Defaults and an override
+
+- **WHEN** the configuration is loaded with `OPENCG__RETRIEVAL__RERANK__CANDIDATES=30` and no other rerank variables
+- **THEN** `candidates` is 30, `max_chars` 2000 and `timeout_seconds` 30
+
+#### Scenario: Out-of-range settings refused
+
+- **WHEN** `OPENCG__RETRIEVAL__RERANK__CANDIDATES=0`, or `OPENCG__RETRIEVAL__RERANK__MAX_CHARS=0`, or `OPENCG__RETRIEVAL__RERANK__TIMEOUT_SECONDS=0`
+- **THEN** loading the configuration fails naming that setting
 
 ### Requirement: Rerank stage
 
@@ -105,7 +136,7 @@ When `retrieval.rerank.enabled` is `true`, the retrieval path SHALL run a rerank
 
 #### Scenario: The pool brings in a candidate beyond top_k
 
-- **WHEN** rerank is on, compression is off, `retrieval.rerank.candidates = 20`, `top_k = 5`, at least 20 candidates are allowed, the reranker scores the candidate fused 15th highest, and it fits the token budget
+- **WHEN** rerank is on, compression is off, `retrieval.rerank.candidates = 20`, `top_k = 5`, at least 20 candidates are allowed, the reranker gives the candidate fused 15th the highest score and every other candidate a lower one, and it fits the token budget
 - **THEN** that candidate is the first fragment returned
 
 #### Scenario: Denied candidates never reach the reranker
@@ -126,13 +157,14 @@ When `retrieval.rerank.enabled` is `true`, the retrieval path SHALL run a rerank
 
 ### Requirement: Rerank skips a single candidate
 
-With fewer than two allowed candidates, the rerank stage MUST NOT call the reranker and SHALL pass the candidates on unchanged. This counts as a completed rerank, not a fallback.
+With fewer than two allowed candidates, the rerank stage MUST NOT call the reranker and SHALL pass the candidates on unchanged, adding a `rerank` entry to `usage.by_stage` with its latency and no model or provider. This counts as a completed rerank, not a fallback.
 
 #### Scenario: One allowed candidate skips the call
 
 - **WHEN** rerank is on and only one candidate is allowed
 - **THEN** no request is sent to the rerank endpoint
 - **AND** that candidate is returned
+- **AND** `usage.by_stage` has a `rerank` entry with no model or provider
 - **AND** the audit row's `model_versions.reranker` is the configured rerank model
 
 ### Requirement: Rerank leaves scores and retrieval order
@@ -214,7 +246,7 @@ A rerank call that returns scores SHALL be accounted as a model call under `stag
 
 #### Scenario: Rerank tokens reach the counters and the envelope
 
-- **WHEN** a rerank call returns `usage.prompt_tokens = 3400`
+- **WHEN** a rerank call to the shipped `llama-cpp` / `bge-reranker-v2-m3` endpoint, priced at zero, returns `usage.prompt_tokens = 3400`
 - **THEN** `opencg_tokens_total{stage="rerank",direction="in"}` increases by 3400
 - **AND** `usage.by_stage` has a `rerank` entry with `tokens_in = 3400` and `cost_usd = 0`
 - **AND** `usage.total_tokens_in` includes the 3400
@@ -265,7 +297,7 @@ The compression stage SHALL keep each remaining candidate whole, in order, if it
 
 ### Requirement: Compression truncates only when nothing fits
 
-Only when no whole candidate fits and a candidate remains, the compression stage SHALL trim the top-ranked remaining candidate to fit: at the last paragraph break, line break or sentence end in the allowed text when that keeps at least half of it, otherwise at the limit, and append ` […]`. Its decision MUST be `include` with `truncated = true` and `original_tokens`. If not even one character plus the marker fits, it MUST keep nothing.
+Only when no whole candidate fits and a candidate remains, the compression stage SHALL trim the top-ranked remaining candidate to fit: at the last paragraph break in the allowed text, else the last line break, else the last sentence end (`. `, `? ` or `! `), when that cut keeps at least half of the allowed text, otherwise at the limit, and append ` […]`. Its decision MUST be `include` with `truncated = true` and `original_tokens`.
 
 #### Scenario: Truncation only when nothing fits
 
@@ -274,9 +306,13 @@ Only when no whole candidate fits and a candidate remains, the compression stage
 - **AND** its decision has `truncated = true`
 - **AND** its tokens are at most 200
 
+### Requirement: Compression keeps nothing when no text fits
+
+If not even one character of the top-ranked candidate plus ` […]` fits the budget, the compression stage MUST keep nothing and SHALL record every remaining candidate as `budget_exhausted`.
+
 #### Scenario: A budget too small for any text
 
-- **WHEN** compression is on and the budget is 1 token
+- **WHEN** compression is on, `tokens_per_char` is the default 0.25, the budget is 1 token, and the candidates' texts are distinct and longer than four characters
 - **THEN** no fragment is returned
 - **AND** every candidate appears with `reason = "budget_exhausted"`
 

@@ -182,7 +182,9 @@ The budget is never exceeded: every kept fragment, the marker included, is measu
 Both switches default to off, in `opencg_shared/config.py` and `opencg.yaml`. They're set per stack through `.env` (`OPENCG__RETRIEVAL__RERANK__ENABLED=true`, `OPENCG__RETRIEVAL__COMPRESSION__ENABLED=true`), so changing them needs no image rebuild.
 
 **The rows must be told apart.**
-- *Configuration hash.* The harness hashes `docker compose config` (with the `dev` and `idp` profiles), not `.env` itself. So the pipeline's `environment:` block in `docker-compose.yml` names both switches explicitly, `OPENCG__RETRIEVAL__RERANK__ENABLED: ${OPENCG__RETRIEVAL__RERANK__ENABLED:-false}` and the same for compression. Compose substitutes them from `.env`, so the rendered configuration, and the hash, change with them. The defaults stay off.
+- *Configuration hash.* The harness hashes `docker compose config` (with the `dev` and `idp` profiles), not `.env` itself. Two changes make the switches reach it:
+  - the pipeline's `environment:` block in `docker-compose.yml` names both switches explicitly, `OPENCG__RETRIEVAL__RERANK__ENABLED: ${OPENCG__RETRIEVAL__RERANK__ENABLED:-false}` and the same for compression, so they appear in the rendered configuration whether or not Compose inlines `env_file`;
+  - the harness's `compose_config()` (`bench/src/opencg_bench/manifest.py`) passes `--env-file .env`, then `--env-file .env.keycloak` when it exists, as the Makefile and `demo/scripts/common.sh` do when they start the demo stack. Without it, Compose looks for `infra/compose/.env`, substitutes the `false` defaults, and every row would hash the same. This is a one-line harness fix that also makes every other substituted value in the hash match the running stack. The redaction of secret-looking keys before hashing is unchanged.
 - *Audit row.* `model_versions.reranker` marks a completed rerank (D5). A completed compression stage adds `retriever_versions.compress = "1"`, so a compression row is visible even when it dropped nothing.
 
 **If the change is kept**, the archive pull request turns compression on by default, since it costs nothing. Before running `openspec archive`, it updates the "Rerank and compression switches" requirement and its scenario, `opencg.yaml`, the config default and its test, so the archived spec says what ships (task 9.3). Whether rerank becomes the default, which would put a 640 MB model and several seconds of CPU per call into every stack, is the owner's call on the evidence (open question 1).
@@ -198,7 +200,7 @@ reranker:
             --ctx-size, "8192", --parallel, "4", --batch-size, "2048", --ubatch-size, "2048"]
   environment: { LLAMA_CACHE: /models }
   volumes: [reranker-models:/models]
-  healthcheck: curl -fsS http://localhost:8080/health (start period for the first download)
+  healthcheck: curl -fsS http://localhost:8080/health, interval 10s, timeout 5s, retries 60, start_period 60s
   profiles: [rerank]
 ```
 
@@ -206,6 +208,7 @@ reranker:
 - **No host port.** The pipeline reaches it at `reranker:8080` on the compose network. Nothing outside can call it, which also closes the `top_n` hole for anyone but the pipeline, and the pipeline never sends `top_n`.
 - **Pinned.** The image by build tag and the model file by Hugging Face commit, so a rebuild can't silently change the model a benchmark row measured.
 - **Context, per pair.** The server scores each (query, passage) pair as its own sequence and spreads a request's pairs across its slots, so the limit applies to one pair, not to the request: `--ctx-size 8192` over four slots gives each pair 2,048 tokens, and a pair must also fit one physical batch, so the batch sizes are 2,048 too. A request of 30 pairs (18,209 tokens in total) returned 30 results in the probe. A pair is at most 1,000 query characters plus `max_chars` (2,000) passage characters; at the probe's 0.33 tokens per character that is about 1,000 tokens, and even dense text at one token per two characters stays under 1,600. A pair over the limit gets HTTP 400, which falls back (D5).
+- **Healthcheck sized for the first download.** About 640 MB on first start. As for the `ollama` service, the check allows a 60 s start period plus 60 retries 10 s apart (about 11 minutes), so `make demo-up RERANK=1`, which waits for health, doesn't give up mid-download. The probe loaded a cached model in about 15 s.
 - **No pipeline `depends_on`.** A service in an inactive profile can't be a dependency, and the fallback (D5) covers a reranker that isn't up yet.
 
 *Alternatives:*

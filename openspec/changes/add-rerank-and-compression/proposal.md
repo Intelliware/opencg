@@ -4,7 +4,7 @@ Roadmap item `add-rerank-and-compression` (Now band, after `improve-retrieval-ba
 
 That matters more than it looks. Chunks are about 2,000 characters (about 500 tokens), so the default 4,000-token budget keeps only about 8 of the default 20 fragments. Which 8 depends entirely on reciprocal rank fusion, which never reads the question and the passage together. A cross-encoder does: it scores each (question, passage) pair, so the passages that best answer the question are the ones that survive the budget cut.
 
-The assemble stage also has two blunt edges. Identical text from two entities (for example, leftover fixtures) takes two places in the budget, and a top-ranked fragment larger than the whole budget is dropped, so a small budget can return nothing at all.
+The assemble stage also has two blunt edges. Identical text from two entities (for example, leftover fixtures) takes two places in the budget, and a fragment larger than the remaining budget is dropped, so when every allowed fragment is larger than a small budget, the response is empty.
 
 ## What Changes
 
@@ -36,14 +36,14 @@ None.
 ## Impact
 
 - **Code:**
-  - pipeline: new `stages/rerank.py` and `stages/compress.py`; the `Reranker` protocol and `RerankApiClient` in `providers.py`; about 30 lines in `app.py` to wire the two stages between entitle and assemble and to build the client at start-up;
+  - pipeline: new `stages/rerank.py` and `stages/compress.py`; the `Reranker` protocol and `RerankApiClient` in `providers.py`; `stages/entitle.py` keeps its cut size and the `top_k` that `short` is measured against apart; about 30 lines in `app.py` to wire the two stages between entitle and assemble and to build the client at start-up;
   - shared: `opencg_shared/config.py` (`retrieval.rerank`, `retrieval.compression`, `providers.rerank`) and `opencg.yaml` (the switches, the endpoint and a zero price row).
   - Response models (`ContextFragment`, `RetrievalResponse`) are unchanged; `score` stays the fused score, and fragments come back in final order.
 - **Compose and Make:** a `reranker` service under the `rerank` profile and its model volume in `infra/compose/docker-compose.yml`; `RERANK=1` adds the profile in the Makefile, and `make down` always names it. The default stack, CI's `stack` job and the observability overlay are unchanged.
 - **Data:** none. Decisions go into the existing `candidate_decisions` JSONB of the same audit row; no migration.
 - **Security:** only allowed candidates reach the reranker. The reranker has no host port and is never sent `top_n` (llama.cpp's unvalidated `top_n` is CVE-2026-52132; the pinned build is newer). Both switches are off by default.
 - **Docs:** `docs/OPERATIONS.md` (enabling the reranker, the settings, checking fallbacks), `docs/ARCHITECTURE.md` and the README's stage table, `.env.example`, `CHANGELOG.md`.
-- **Benchmark:** no harness change. Rerank tokens reach the harness's retrieval tokens through the usage envelope. First-call recall@k reads fragment order, so it sees the rerank; candidate recall reads `candidate_ids`, which stay in retrieval order and keep measuring the first stage.
+- **Benchmark:** one harness fix: `compose_config()` in `bench/src/opencg_bench/manifest.py` passes the same `--env-file` arguments the demo stack is started with, so the configuration hash sees the switches (design D8). Rerank tokens reach the harness's retrieval tokens through the usage envelope. First-call recall@k reads fragment order, so it sees the rerank; candidate recall reads `candidate_ids`, which stay in retrieval order and keep measuring the first stage.
 - **Roadmap neighbours:**
   - `improve-retrieval-basics` must be kept first; its row is this change's reference.
   - `add-answerability-check` and `add-supersession-aware-retrieval` change the same path in parallel. This change keeps its logic in its own modules, leaves `score` and the response models alone, and adds no requirement they modify.
