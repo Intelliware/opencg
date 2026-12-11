@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set `add-rerank-and-compression` in `ROADMAP.md` to `proposed`, with Owner
-- [ ] 0.2 On approval, set it to `in-progress`, and record the approval under the proposal's title
+- [x] 0.2 On approval, set it to `in-progress`, and record the approval under the proposal's title
 
 ## 1. Configuration
 

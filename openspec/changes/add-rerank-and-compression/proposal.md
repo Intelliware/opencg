@@ -1,3 +1,7 @@
+# add-rerank-and-compression
+
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-rerank-and-compression` (Now band, after `improve-retrieval-basics` in the benchmark programme). Retrieval skips pipeline stage 5: fused results go straight from access control to assembly, which only trims them to the token budget.
