@@ -39,3 +39,23 @@ def test_smoke_chat_stub_returns_unique_schema_valid_relationships():
             "confidence": 0.9,
         },
     ]
+
+
+def test_smoke_chat_stub_scripts_the_sandbox_exchange():
+    module = _load_stub_module()
+    tools = [{"type": "function", "function": {"name": "retrieve_for_context"}}]
+    first = module.sandbox_message(
+        {"tools": tools, "messages": [{"role": "system"}, {"role": "user", "content": "q?"}]}
+    )
+    assert first["tool_calls"] == [
+        {"function": {"name": "retrieve_for_context", "arguments": {"query": "q?"}}}
+    ]
+    second = module.sandbox_message(
+        {
+            "tools": tools,
+            "messages": [{"role": "user", "content": "q?"}, {"role": "tool", "content": "[F1]"}],
+        }
+    )
+    assert "[F1]" in second["content"]
+    # extraction requests offer no tools and keep their JSON reply
+    assert module.sandbox_message({"messages": [{"role": "user", "content": "x"}]}) is None
