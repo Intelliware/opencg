@@ -432,15 +432,15 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-graph-communities
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** knowledge-graph, admin-ui
-- **Depends on:** none
+- **Capabilities:** knowledge-graph, ingestion, admin-ui
+- **Depends on:** add-graph-entitlement
 - **Source:** add-foundation 7.5
 
 **Problem:** the graph has no higher-level structure for browsing or summarising.
 
-**Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map.
+**Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map, and optional, entitlement-safe model summaries.
 
 ### add-vector-projection
 

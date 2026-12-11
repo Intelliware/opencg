@@ -1,0 +1,203 @@
+## ADDED Requirements
+
+### Requirement: Community detection over confirmed edges
+
+The system SHALL group concepts into communities using seeded Louvain over an undirected graph of confirmed, non-tombstoned concepts and the confirmed `relationship_edge` rows between them that have at least one current evidence row. Candidate edges, `concept_link` and `document_link` rows MUST NOT be input. A concept with no such edge SHALL have no community.
+
+#### Scenario: Only confirmed, evidenced edges form communities
+
+- **WHEN** concepts A, B and C are confirmed, A–B is a confirmed edge with current evidence, B–C is a candidate edge, and the job runs
+- **THEN** C is in no community, and no stored community contains both B and C because of the candidate edge
+
+#### Scenario: An edge without current evidence is ignored
+
+- **WHEN** a confirmed edge's only evidence row no longer matches its entity's content hash
+- **THEN** the job leaves that edge out of its input graph
+
+### Requirement: Deterministic, bounded communities
+
+The same input graph and parameters SHALL give the same partition. A community larger than `graph.communities.max_members` MUST be partitioned again until every community fits, and communities smaller than `min_size` SHALL NOT be stored.
+
+#### Scenario: Two runs on the same graph agree
+
+- **WHEN** the job runs twice with `--force` on an unchanged graph
+- **THEN** both runs store the same communities with the same members and the same community IDs
+
+#### Scenario: Oversized communities are split
+
+- **WHEN** Louvain returns a community with more members than `max_members`
+- **THEN** no stored community has more than `max_members` members
+
+### Requirement: Stable community IDs
+
+A new run SHALL reuse a previous current community's ID for the new community with the highest member overlap, when that Jaccard overlap is at least 0.5. Each previous ID MUST be reused at most once; other communities SHALL get a new random ID.
+
+#### Scenario: A slightly changed community keeps its ID
+
+- **WHEN** a community of ten concepts gains one member between runs
+- **THEN** the new run stores it under the same community ID
+
+#### Scenario: A split gives one piece the old ID
+
+- **WHEN** a community splits into two pieces that overlap the old one by 0.6 and 0.4
+- **THEN** the first piece keeps the old ID and the second gets a new one
+
+### Requirement: Community runs and the current assignment
+
+Each run SHALL be recorded in `opencg.community_run` with its status, trigger, algorithm, parameters and timings. A successful run MUST become current in one transaction, a failed run SHALL leave the current assignment unchanged, and a run with an unchanged input fingerprint SHALL be recorded as `skipped` unless forced.
+
+#### Scenario: A failed run keeps the previous assignment
+
+- **WHEN** a run fails after writing some rows
+- **THEN** the run is recorded as `failed` with its error, and reads still use the previous current run
+
+#### Scenario: An unchanged graph is skipped
+
+- **WHEN** the job runs on a graph whose fingerprint matches the last successful run, without `--force`
+- **THEN** the run is recorded as `skipped` and no community rows change
+
+### Requirement: One community run at a time
+
+The job MUST hold a per-tenant Postgres advisory lock while it runs. A trigger that can't take the lock SHALL log and return without writing a run row.
+
+#### Scenario: Concurrent triggers
+
+- **WHEN** the CLI starts `detect-communities` while a scheduled run holds the lock
+- **THEN** the CLI reports that a run is in progress and exits without writing rows
+
+### Requirement: Community reads use the caller's connected view
+
+Every community read SHALL include the touched communities' members and intra-community edges in the request's single entitlement decision and apply the concept and edge visibility rules. A view community SHALL be a connected component, of at least two concepts, of the visible members joined by visible confirmed edges within one stored community.
+
+#### Scenario: Hidden members are never listed
+
+- **WHEN** a reader requests a community whose member X has only `confidential:*` current sources
+- **THEN** X's ID and name appear nowhere in the response
+
+#### Scenario: Concepts joined only through hidden material are not grouped
+
+- **WHEN** internal concepts A and B share a stored community only through confidential concept X, and a reader requests A's community
+- **THEN** the response shows no community containing both A and B
+
+#### Scenario: A visible concept left alone has no community
+
+- **WHEN** a reader's view of a stored community leaves concept A with no visible edge to another visible member
+- **THEN** `GET /graph/concepts/{A}/community` returns `200` with `community: null`
+
+### Requirement: Community view IDs
+
+A view community's ID SHALL be `uuid5` of a fixed namespace over the stored community ID and the sorted visible member IDs. No route MUST return a stored community ID, so a caller can't tell that two view communities came from one stored community.
+
+#### Scenario: Pieces of one stored community are unlinkable
+
+- **WHEN** a reader's view splits a stored community into two view communities
+- **THEN** their IDs differ, and neither equals the stored community ID nor shares a prefix derived from it
+
+### Requirement: Community labels from the caller's projection
+
+A view community's label SHALL be the projected names of up to three members with the highest degree inside it, ties broken by name, joined by " · ". The label MUST use only names projected for the caller.
+
+#### Scenario: A label never shows a hidden name
+
+- **WHEN** the stored name of a member was written by a confidential source and a reader's projected name for it comes from a public source
+- **THEN** the reader's label uses the public name
+
+### Requirement: Community list route
+
+`GET /graph/communities` (action `graph.read`) SHALL return the caller's view communities from a window of the current run, largest first, with `id`, `label`, `size`, `member_ids`, `summary`, `has_more` and `run.finished_at`. It MUST NOT return any total or graph-wide count.
+
+#### Scenario: The list carries no totals
+
+- **WHEN** a reader requests `GET /graph/communities`
+- **THEN** the response has no `total`, `community_count`, `concept_count` or `modularity` field, and each `size` counts only that view community's visible members
+
+#### Scenario: No run yet
+
+- **WHEN** no successful run exists
+- **THEN** the route returns `200` with an empty `items` list and `run: null`
+
+### Requirement: Concept community route and fields
+
+`GET /graph/concepts/{id}/community` (action `graph.read`) SHALL return the view community containing the concept, with projected `nodes` and `edges`, `id`, `label` and `summary`. Traversal nodes and concept detail SHALL carry `community_id`, the view ID or null.
+
+#### Scenario: A hidden concept looks missing
+
+- **WHEN** a reader requests the community of a concept they can't see
+- **THEN** the response is the same `404 concept_not_found` body a missing concept gives
+
+#### Scenario: Traversal nodes carry view IDs
+
+- **WHEN** a caller traverses from a concept whose community they see
+- **THEN** each returned node carries the `community_id` of its view community, or null
+
+### Requirement: Community reads fail closed
+
+A community read whose entitlement decision fails SHALL return `503` with the generic `policy_unavailable` body and no community data.
+
+#### Scenario: OPA is down
+
+- **WHEN** OPA is unreachable and a caller requests `GET /graph/communities`
+- **THEN** the response is `503 policy_unavailable` and names no community, concept or entity
+
+### Requirement: Optional community summaries
+
+When `graph.communities.summaries.enabled` is true, a successful run SHALL summarise up to `max_per_run` communities with the extraction chat model, reuse a summary whose community ID and input fingerprint are unchanged, and record every entity whose text went into the prompt with its content hash and classification.
+
+#### Scenario: Summaries are off by default
+
+- **WHEN** the job runs with default configuration
+- **THEN** it makes no chat-model call and every `summary` field is null
+
+#### Scenario: Unchanged inputs reuse the summary
+
+- **WHEN** a community's ID and input fingerprint are unchanged since its summary was written
+- **THEN** the run makes no chat call for it and counts `outcome="reused"`
+
+### Requirement: Summary visibility
+
+A summary SHALL be returned only when the caller's view of its stored community is one view community holding every still-confirmed member, and every recorded source entity is entitled and current. Otherwise `summary` MUST be null with no flag or count.
+
+#### Scenario: One hidden source hides the summary
+
+- **WHEN** one recorded source of a summary is `confidential:payments` and a reader lacks that role
+- **THEN** the reader's response has `summary: null` and no field saying a summary exists
+
+#### Scenario: A changed source hides the summary
+
+- **WHEN** a recorded source entity's content hash changes after the summary was written
+- **THEN** no caller sees that summary until a run writes a new one
+
+### Requirement: Summary token accounting
+
+Every summary chat call SHALL increment `opencg_tokens_total{stage="graph_community_summary",model,provider,tenant,direction}` and set the input and output token counts and model on its OTel span.
+
+#### Scenario: A summary call is counted
+
+- **WHEN** the job generates one summary
+- **THEN** `opencg_tokens_total{stage="graph_community_summary",direction="in"}` and `direction="out"` both increase, and the span carries both token counts
+
+### Requirement: Summaries are best-effort
+
+A summary error or empty answer MUST NOT fail the run. The job SHALL log it, increment `opencg_community_summaries_total{outcome="error"}`, and continue with the next community.
+
+#### Scenario: The chat model fails
+
+- **WHEN** the chat model returns an error for one community
+- **THEN** the run still succeeds, other communities are summarised, and the error counter increases by one
+
+### Requirement: Community schema readiness
+
+`/readyz` SHALL name `140_graph_communities.sql` when the community tables are missing.
+
+#### Scenario: Migration not applied
+
+- **WHEN** the pipeline starts against a database without `opencg.community_run`
+- **THEN** `/readyz` fails and names `140_graph_communities.sql`
+
+## REMOVED Requirements
+
+### Requirement: Concept clustering for review
+
+**Reason**: Replaced by "Community detection over confirmed edges" and the community read requirements in this change.
+
+**Migration**: Clients read communities from `GET /graph/communities` and `GET /graph/concepts/{id}/community`; `/graph/clusters` stays absent.
