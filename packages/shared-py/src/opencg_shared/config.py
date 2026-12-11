@@ -204,6 +204,9 @@ class ObservabilityCfg(BaseModel):
 class TelemetryCfg(BaseModel):
     otlp_endpoint: str = "http://otel-collector:4318"
     service_namespace: str = "opencg"
+    # Send log records to the collector too. Only the observability overlay sets
+    # it (OPENCG__TELEMETRY__EXPORT_LOGS): the default collector has no logs pipeline.
+    export_logs: bool = False
 
 
 class IngestionGitCfg(BaseModel):

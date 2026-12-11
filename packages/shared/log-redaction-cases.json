@@ -1,0 +1,51 @@
+{
+  "description": "Log redaction cases shared by opencg_shared.logs (Python) and @opencg/shared logging (TypeScript). Both test suites run every case. Values are fake.",
+  "text": [
+    {"name": "bearer token", "input": "upstream said: Authorization: Bearer abc.def.ghi", "expected": "upstream said: Authorization: Bearer [REDACTED]"},
+    {"name": "bearer is case-insensitive", "input": "header bearer AbCdEf123456_-", "expected": "header bearer [REDACTED]"},
+    {"name": "short word after bearer passes", "input": "a bearer token is required", "expected": "a bearer token is required"},
+    {"name": "jwt", "input": "got eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl back", "expected": "got [REDACTED] back"},
+    {"name": "sk key", "input": "key sk-ant-abcdefghijklmnop0123 used", "expected": "key [REDACTED] used"},
+    {"name": "openCG api key", "input": "named key ock_AbCdEfGhIjKlMnOpQrSt-_09 rejected", "expected": "named key [REDACTED] rejected"},
+    {"name": "short sk passes", "input": "task-runner and sk-short stay", "expected": "task-runner and sk-short stay"},
+    {"name": "url user and password", "input": "cloning https://user:fake-secret-value@git.example.com/org/repo.git now", "expected": "cloning https://[REDACTED]@git.example.com/org/repo.git now"},
+    {"name": "url token only", "input": "https://faketoken0123456789@github.example/org/repo", "expected": "https://[REDACTED]@github.example/org/repo"},
+    {"name": "url without credentials passes", "input": "http://pipeline:8000/entities?owner=a@b.example", "expected": "http://pipeline:8000/entities?owner=a@b.example"},
+    {"name": "postgres url", "input": "postgresql://opencg:fake-pw@postgres:5432/opencg", "expected": "postgresql://[REDACTED]@postgres:5432/opencg"},
+    {"name": "password pair", "input": "connect password=hunter2fake host=db", "expected": "connect password=[REDACTED] host=db"},
+    {"name": "api key pair with colon", "input": "api_key: fakevalue123", "expected": "api_key: [REDACTED]"},
+    {"name": "quoted json pair", "input": "{\"client_secret\": \"fake-cs\", \"x\": 1}", "expected": "{\"client_secret\": \"[REDACTED]\", \"x\": 1}"},
+    {"name": "token pair", "input": "refresh_token=fakeRefresh&state=ok", "expected": "refresh_token=[REDACTED]&state=ok"},
+    {"name": "token counts pass", "input": "tokens_in=5 tokens_out=0", "expected": "tokens_in=5 tokens_out=0"},
+    {"name": "error codes pass", "input": "authentication failed on /retrieve: token_invalid", "expected": "authentication failed on /retrieve: token_invalid"},
+    {"name": "already redacted is stable", "input": "Bearer [REDACTED] password=[REDACTED]", "expected": "Bearer [REDACTED] password=[REDACTED]"},
+    {"name": "plain text passes", "input": "ingesting 12 documents from git://repo", "expected": "ingesting 12 documents from git://repo"}
+  ],
+  "fields": [
+    {
+      "name": "sensitive names",
+      "input": {"query": "amber-context protocol", "Authorization": "Bearer abcdefghij", "api-key": "x", "Set-Cookie": "s=1", "route": "/retrieve", "status": 200},
+      "expected": {"query": "[REDACTED]", "Authorization": "[REDACTED]", "api-key": "[REDACTED]", "Set-Cookie": "[REDACTED]", "route": "/retrieve", "status": 200}
+    },
+    {
+      "name": "string values pass through the text rules",
+      "input": {"repo": "https://user:fake-pw@git.example.com/r.git", "count": 3, "ok": true, "none": null},
+      "expected": {"repo": "https://[REDACTED]@git.example.com/r.git", "count": 3, "ok": true, "none": null}
+    },
+    {
+      "name": "nested sensitive field",
+      "input": {"upstream": {"Authorization": "Bearer abcdefghij", "status": 401}},
+      "expected": {"upstream": {"Authorization": "[REDACTED]", "status": 401}}
+    },
+    {
+      "name": "lists",
+      "input": {"ids": ["e1", "Bearer abcdefghij"], "items": [{"text": "chunk body", "id": "e2"}]},
+      "expected": {"ids": ["e1", "Bearer [REDACTED]"], "items": [{"text": "[REDACTED]", "id": "e2"}]}
+    },
+    {
+      "name": "deeper than three levels",
+      "input": {"a": {"b": {"c": {"d": 1}}}},
+      "expected": {"a": {"b": {"c": "[REDACTED]"}}}
+    }
+  ]
+}

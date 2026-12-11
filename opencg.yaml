@@ -249,6 +249,7 @@ observability:
 telemetry:
   otlp_endpoint: http://otel-collector:4318
   service_namespace: opencg
+  export_logs: false  # the observability overlay turns it on (Loki)
 
 ingestion:
   git:

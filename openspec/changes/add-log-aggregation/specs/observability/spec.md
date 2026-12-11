@@ -29,7 +29,7 @@ The pipeline, the ingestion service (server and CLI), the MCP server and the adm
 
 ### Requirement: Trace context on log lines
 
-A log line written while an OpenTelemetry span is active MUST carry that span's `trace_id` (32 lower-case hex digits) and `span_id` (16). When a request to the pipeline or the ingestion service carries a valid `traceparent` and no span is active, its log lines, the request line included, MUST carry that trace context, and the spans it opens MUST keep it as their parent. A line with no trace context MUST leave both keys out.
+A log line written while an OpenTelemetry span is active MUST carry that span's `trace_id` (32 lower-case hex digits) and `span_id` (16). When a request to the pipeline or the ingestion service carries a valid `traceparent`, its log lines, the request line included, MUST carry that trace's `trace_id`, and the spans it opens MUST stay in that trace. A line with no trace context MUST leave both keys out.
 
 #### Scenario: Pipeline lines share the MCP call's trace
 
@@ -45,13 +45,23 @@ A log line written while an OpenTelemetry span is active MUST carry that span's 
 #### Scenario: Direct call without a trace context
 
 - **WHEN** a caller posts to `/retrieve` without a `traceparent`
-- **THEN** `pipeline.retrieve` is the root span of a new trace
-- **AND** lines logged inside it carry that trace's `trace_id`
+- **THEN** the pipeline starts a new trace
+- **AND** the request line and the lines logged inside `pipeline.retrieve` carry that trace's `trace_id`
 
 #### Scenario: No context at start-up
 
 - **WHEN** a service logs a line at start-up
 - **THEN** the line has no `trace_id` or `span_id` key
+
+### Requirement: No global logger provider in the Python services
+
+The pipeline and the ingestion service MUST NOT install a global OpenTelemetry logger provider, so that FastAPI's own log records for unhandled exceptions and validation failures, which carry exception messages and request input, are never exported.
+
+#### Scenario: No global logger provider
+
+- **WHEN** a Python service starts with log export on
+- **THEN** the global OpenTelemetry logger provider is still the API's default
+- **AND** FastAPI exports no log record of its own
 
 ### Requirement: Correlation ID on log lines
 
