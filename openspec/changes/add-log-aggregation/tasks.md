@@ -50,11 +50,11 @@
 
 ## 7. Documentation
 
-- [ ] 7.1 `docs/OPERATIONS.md` Observability: opt-in callout with Loki, log format and fields without the overlay, the overlay table (Loki, collector change), ports (Loki 3100), finding the logs of a trace, what logs never contain, retention and RAM, "no logs in Loki" troubleshooting
-- [ ] 7.2 README "Status and roadmap" line; `CONTRIBUTING.md` smoke table; `.env.example` (Loki port, RAM, the export switch set by the overlay); `make help` and Makefile comments
-- [ ] 7.3 `CHANGELOG.md` (Added: structured logs, Loki; Changed: JSON logs on stderr in every stack, uvicorn access log replaced)
-- [ ] 7.4 The four agent guides: stack table (Loki `3.7.11` in the overlay), a logging convention (shared loggers, no content, the redactor), `infra/loki/` in "Where stuff lives"; `make check-agent-guides`
-- [ ] 7.5 `make check-docs`
+- [x] 7.1 `docs/OPERATIONS.md` Observability: opt-in callout with Loki, log format and fields without the overlay, the overlay table (Loki, collector change), ports (Loki 3100), finding the logs of a trace, what logs never contain, retention and RAM, "no logs in Loki" troubleshooting
+- [x] 7.2 README "Status and roadmap" line; `CONTRIBUTING.md` smoke table; `.env.example` (Loki port, RAM, the export switch set by the overlay); `make help` and Makefile comments
+- [x] 7.3 `CHANGELOG.md` (Added: structured logs, Loki; Changed: JSON logs on stderr in every stack, uvicorn access log replaced)
+- [x] 7.4 The four agent guides: stack table (Loki `3.7.11` in the overlay), a logging convention (shared loggers, no content, the redactor), `infra/loki/` in "Where stuff lives"; `make check-agent-guides`
+- [x] 7.5 `make check-docs`
 
 ## 8. Offline checks
 

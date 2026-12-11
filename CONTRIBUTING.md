@@ -69,7 +69,7 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook | `make storybook` | no | Static build of every component story |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
-| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo, Loki and Grafana, including the log-to-trace links and a check that no log holds the query text |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.

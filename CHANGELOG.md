@@ -21,6 +21,12 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Structured logs and Loki** (`add-log-aggregation`):
+  - every service (pipeline, ingestion server and CLI, MCP server, admin UI server) writes one JSON line per log record to stderr, with `trace_id`, `span_id` and `correlation_id` when they are in scope;
+  - one summary line per unit of work: a `request` line in the pipeline and ingestion service (route template, never the path or query string), a `tool call` line in the MCP server, a `pipeline call` line in the admin UI, and an `ingestion run finished` line under the run ID;
+  - logs never carry query text, chunk or document content, model output or secrets, and a shared redactor masks tokens, keys and URL credentials in every service;
+  - the admin UI sends a correlation ID and a W3C `traceparent` with every pipeline call, so its lines and the pipeline's share both IDs;
+  - the optional observability overlay adds Loki (`grafana/loki:3.7.11`, loopback port 3100, 72 h retention), ships every service's logs to it through the collector, and links traces and log lines both ways in Grafana; `make smoke-obs` checks it end to end.
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;
@@ -53,6 +59,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Changed
 
+- **Log format** (`add-log-aggregation`): `docker compose logs` shows JSON lines instead of text in every stack, the default one included, and uvicorn's text access log is replaced by the `request` line. Failures while processing a document log the exception type and the document's identifier, not the exception message.
 - Whenever the stack starts the bundled Keycloak, it creates Keycloak's database first (`split-keycloak-env`), so `make db-apply SQL=015_keycloak_db.sh` is no longer a manual step. The first time on a stack that ran without Keycloak, Postgres is recreated once to get the database password; its volume is kept. `015_keycloak_db.sh` reads the password with `psql`'s `\getenv`, so it is on no command line. Smoke checks that no openCG container holds a Keycloak-only variable.
 - **Admin UI on Next.js 16.4.5 and React 19** (`upgrade-admin-ui-next-16`). 16.4.5 is taken as a recorded exception to the two-week rule because it is a security release. `middleware.ts` is now `proxy.ts` (Node runtime). Contributors need Node 20.9 or newer.
 - New `make hydration-stress` check; CI runs a smaller pass nightly.

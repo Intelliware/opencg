@@ -5,7 +5,7 @@ SHELL := /bin/bash
 # (scripts/keycloak-env.sh) passes it on.
 KC_ENV_FILE := $$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')
 COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env $(KC_ENV_FILE)
-# OPTIONAL observability overlay (Prometheus, Tempo, Grafana): only `make up-obs`
+# OPTIONAL observability overlay (Prometheus, Tempo, Loki, Grafana): only `make up-obs`
 # and `make smoke-obs` apply it. See docs/OPERATIONS.md § Observability.
 COMPOSE_OBS := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.observability.yml --env-file .env $(KC_ENV_FILE)
@@ -59,7 +59,7 @@ up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode)
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
-up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~700 MB more RAM)
+up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
 	@./scripts/check-grafana-exposure.sh
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE_OBS) $(PROFILES) up -d --wait
@@ -70,7 +70,7 @@ up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~70
 down: ## Stop the stack (and any overlay, incl. observability) and remove containers
 	$(COMPOSE_OBS) $(PROFILES_ALL) down --remove-orphans
 
-down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Grafana data
+down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Loki/Grafana data
 	$(COMPOSE_OBS) $(PROFILES_ALL) down -v --remove-orphans
 
 logs: ## Tail logs
@@ -145,7 +145,7 @@ smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_M
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
 
-smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Grafana)
+smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Loki, Grafana)
 	SMOKE_OBS=1 ./tests/smoke/run.sh
 
 e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST_AUTH_MODE=oidc (default) or none
