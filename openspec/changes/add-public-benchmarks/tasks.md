@@ -35,7 +35,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 5. Scorecards
 
-- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations of any evidence article, first-evidence and all-evidence recall, tokens and cost per correct answer from the run folder's prices, missing, clusters and design effect, flips, Manski bounds), with the 5% rule withholding paired differences; FiQA means with bootstrap intervals and A3 − A2 paired, pack fragments never relevant, the 200-fragment depth stated; the set's licence and attribution in the header; `BASELINE` with the comparability check (per task); byte-identical re-scoring; no ledger write (D5, D8, D9)
+- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations of any evidence article, first-evidence and all-evidence recall, tokens and cost per correct answer from the run folder's prices, missing, clusters and design effect, flips, Manski bounds), with the 5% rule withholding paired differences; planned conversations and queries with no record scored as missing (`not_run`) from the manifest's plan; FiQA means with bootstrap intervals and A3 − A2 paired, pack fragments never relevant, the 200-fragment depth stated; the set's licence and attribution in the header; `BASELINE` with the comparability check (per task, `limit` included, model digests stripped); byte-identical re-scoring; no ledger write (D5, D8, D9)
 
 ## 6. Docs
 
@@ -62,5 +62,5 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 ## 9. Ship
 
 - [ ] 9.1 Commit, push, open the pull request
-- [ ] 9.2 After merge, and after `add-benchmark-harness` is archived (this change's delta adds to its `benchmark` spec): replace the three "Juniper Bay … only" requirements with a `MODIFIED` block for each requirement it names, each opening "For a Juniper Bay run (`run_type` `scored` or `calibration`)" (design D12); `openspec validate add-public-benchmarks --strict`
+- [ ] 9.2 After merge, and after `add-benchmark-harness` is archived (this change's delta adds to its `benchmark` spec): replace the three "Juniper Bay … only" requirements with a `MODIFIED` block for each requirement they name, and for Citation normalisation's citation-rate sentence, each opening "For a Juniper Bay run (`run_type` `scored` or `calibration`)" (design D12); `openspec validate add-public-benchmarks --strict`
 - [ ] 9.3 `openspec archive add-public-benchmarks`, and delete the roadmap item in the same pull request
