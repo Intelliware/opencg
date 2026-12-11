@@ -5,10 +5,10 @@
 
 ## 2. Safe HTTP module
 
-- [ ] 2.1 `safe_http.py`: `FetchPolicy`, `check_url` (no DNS; IP literals checked at once), `check_address` (embedded IPv4 unwrapping, always-blocked categories including `0.0.0.0/8` and the metadata addresses, private unless allow-listed), errors that name the host and never the address
-- [ ] 2.2 `PinnedBackend` (one resolution per connection in a worker thread bounded by the deadline, every address checked, each checked address tried in order, streams wrapped so every read, write and `start_tls` gets the remaining time) and `safe_client` (`trust_env=False`, no automatic redirects, cookies refused, `Accept-Encoding: identity`, `certifi` plus `ca_file`, the transport's pool on the pinned backend)
-- [ ] 2.3 `safe_get`: redirects (limit, `check_url` per hop, no downgrade, sensitive headers dropped across origins), compressed responses refused, `Content-Length` and streamed size caps, the deadline with an injectable clock, accepted media types, non-2xx by number only, fixed transport error messages
-- [ ] 2.4 `test_safe_http.py`: every `Safe HTTP ...` scenario, the pinned connection to a pytest-local HTTP server through the real `httpx` transport, a trickled-header and a stalled-resolver timeout, and tests that every request goes through `PinnedBackend` and that TLS is started with the hostname
+- [x] 2.1 `safe_http.py`: `FetchPolicy`, `check_url` (no DNS; IP literals checked at once), `check_address` (embedded IPv4 unwrapping, always-blocked categories including `0.0.0.0/8` and the metadata addresses, private unless allow-listed), errors that name the host and never the address
+- [x] 2.2 `PinnedBackend` (one resolution per connection in a worker thread bounded by the deadline, every address checked, each checked address tried in order, streams wrapped so every read, write and `start_tls` gets the remaining time) and `safe_client` (`trust_env=False`, no automatic redirects, cookies refused, `Accept-Encoding: identity`, `certifi` plus `ca_file`, the transport's pool on the pinned backend)
+- [x] 2.3 `safe_get`: redirects (limit, `check_url` per hop, no downgrade, sensitive headers dropped across origins), compressed responses refused, `Content-Length` and streamed size caps, the deadline with an injectable clock, accepted media types, non-2xx by number only, fixed transport error messages
+- [x] 2.4 `test_safe_http.py`: every `Safe HTTP ...` scenario, the pinned connection to a pytest-local HTTP server through the real `httpx` transport, a trickled-header and a stalled-resolver timeout, and tests that every request goes through `PinnedBackend` and that TLS is started with the hostname
 
 ## 3. Connector
 
