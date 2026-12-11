@@ -1,5 +1,7 @@
 # Add a custom API connector
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-custom-api-connector` (Next band; from `add-foundation` task 10.4; depends on `add-connector-framework`). Its Problem: internal systems that expose JSON APIs can't be ingested. Its Scope: a YAML-configured HTTP connector with JSONPath extraction and field mapping, built on the connector framework.

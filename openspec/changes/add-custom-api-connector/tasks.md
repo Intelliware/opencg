@@ -1,7 +1,7 @@
 ## 1. Proposal
 
 - [x] 1.1 Proposal, design, spec deltas and tasks; `openspec validate add-custom-api-connector --strict`; ROADMAP item `proposed`
-- [ ] 1.2 Blind proposal review; approval recorded (ROADMAP item `in-progress`)
+- [x] 1.2 Blind proposal review; approval recorded (ROADMAP item `in-progress`)
 
 ## 2. Safe HTTP module
 
