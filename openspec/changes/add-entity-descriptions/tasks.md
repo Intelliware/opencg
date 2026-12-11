@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Add the `add-entity-descriptions` item to the Now band of `ROADMAP.md` with Status `proposed` and Owner `emphilip`; extend `add-document-links`' Scope with the "Related documents" sentence; `make check-roadmap` passes
-- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`
+- [x] 1.2 Owner approves the proposal; set the item to `in-progress` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Check `openspec list` and the open pull requests for `redesign-admin-data-pages` (PR #36) and `improve-retrieval-basics`; rebase on whichever has landed and re-check the file overlaps named in design.md
 
 ## 2. Schema
