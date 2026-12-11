@@ -289,6 +289,11 @@ async def _public_run(args: argparse.Namespace) -> int:
     elif not args.set:
         print("✗ name a public set: make bench-public SET=<name>", file=sys.stderr)
         return 2
+    for flag in ("runs", "limit"):
+        value = getattr(args, flag)
+        if value is not None and value < 1:
+            print(f"✗ {flag.upper()} must be at least 1, not {value}", file=sys.stderr)
+            return 2
     ref = public.resolve_public(previous["set"] if previous else args.set)
     ep = endpoints()
     run_id = args.resume or new_run_id(dt.datetime.now(dt.UTC), head_sha())
@@ -316,7 +321,7 @@ async def _public_run(args: argparse.Namespace) -> int:
             opts = pr.PublicOptions(
                 arms=arms,
                 models=[],
-                runs=int(restored.get("runs") or args.runs or 1),
+                runs=int(restored.get("runs") or (args.runs if args.runs is not None else 1)),
                 limit=limit,
                 resume=args.resume,
                 retry_missing=args.retry_missing,

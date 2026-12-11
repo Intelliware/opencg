@@ -225,7 +225,7 @@ def _rezip(sources: dict[str, Path], pins: dict, passages: list[dict]) -> None:
     pins["fiqa"]["versions"]["v1"]["files"]["fiqa.zip"]["sha256"] = _sha(sources["fiqa.zip"])
 
 
-@pytest.mark.parametrize("bad", ["../x", ".hidden", "a/b", ""])
+@pytest.mark.parametrize("bad", ["../x", ".hidden", "a/b", "", "10\n"])
 def test_unsafe_passage_id_is_refused(
     bad: str, pins: dict, sources: dict[str, Path], cache: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

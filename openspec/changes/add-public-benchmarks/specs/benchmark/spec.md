@@ -343,7 +343,7 @@ The MultiHop-RAG scorecard SHALL count an answer as citing when any citation nor
 
 ### Requirement: The paper's metric is shown, not used
 
-The MultiHop-RAG scorecard SHALL also report the MultiHop-RAG paper's word-overlap accuracy (an answer is right when it shares any whitespace-separated, lower-cased word with the gold answer), labelled as the paper's metric and never as the headline or a difference.
+The MultiHop-RAG scorecard SHALL also report the MultiHop-RAG paper's word-overlap accuracy over answered answerable questions (an answer is right when it shares any whitespace-separated, lower-cased word with the gold answer), labelled as the paper's metric and never as the headline or a difference.
 
 #### Scenario: The paper's metric
 

@@ -115,6 +115,8 @@ async def test_multihop_run_and_scorecard(tmp_path: Path, prepared, monkeypatch)
     assert set(arms["A3"]["by_kind"]) == {"inference", "comparison", "temporal"}
     extras = card["extras"]["gemma"]
     assert extras["A3"]["all_evidence_recall"] == 1.0
+    assert extras["A3"]["paper_metric"] == 1.0  # answerable questions only
+    assert extras["A0"]["paper_metric"] == 0.0
     assert extras["A3"]["confidential_fragments_shown"] == 0
     assert extras["A1"]["a1_routing"].startswith("oracle")
     assert extras["A1"]["a1_evidence_in_context"] == 1.0

@@ -44,7 +44,7 @@ MULTIHOP_TYPES = {
     "temporal_query": "temporal",
     "null_query": "null",
 }
-_DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_DOC_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
 class PublicSetError(RuntimeError):

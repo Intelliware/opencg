@@ -216,7 +216,7 @@ MultiHop-RAG answers are scored without a judge:
 - **A yes-or-no answer** is right when the first "yes" or "no" in the answer is the expected one.
 - **An unanswerable question** is right when the model declines.
 
-The scorecard also shows the dataset authors' own accuracy measure, which counts any shared word as right, so you can compare with published numbers. It is far more lenient, and never the headline.
+On answerable questions, the scorecard also shows the dataset authors' own accuracy measure, which counts any shared word as right, so you can compare with published numbers. It is far more lenient, and never the headline.
 
 The long-context arm uses each article's category as its division. Most categories are larger than gemma4:31b's context window, so the arm often can't hold every article a question needs; the scorecard says how often it could.
 

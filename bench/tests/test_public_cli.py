@@ -68,6 +68,14 @@ def test_sample_must_be_all_or_positive(prepared, bad: str, capsys) -> None:
     assert "SAMPLE must be all or a positive number" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "flags", [["--runs", "0"], ["--runs", "-2"], ["--limit", "0"], ["--limit", "-1"]]
+)
+def test_runs_and_limit_must_be_positive(prepared, flags: list[str], capsys) -> None:
+    assert cli.main(["public-run", "--set", "fiqa", *flags]) == 2
+    assert "must be at least 1" in capsys.readouterr().err
+
+
 def test_fiqa_arms_are_checked_before_any_secret(prepared, monkeypatch, capsys) -> None:
     def no_secrets(_):
         raise AssertionError("no secret may be read for a bad plan")

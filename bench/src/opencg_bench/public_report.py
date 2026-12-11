@@ -50,7 +50,6 @@ from opencg_bench.runner import plan
 
 LIMIT = 0.05  # the 5% missing rule (harness D10)
 RETRIEVAL_ARMS = ("A2", "A2b", "A3")
-NULL_GOLD = "Insufficient information."  # MultiHop-RAG's gold answer for a null question
 DEPTH_NOTE = (
     "openCG returns at most 200 fragments per query, deduplicated here to passages, so "
     "recall@100 is computed on the list actually returned (A2 is held to the same depth)."
@@ -180,10 +179,11 @@ def answering_rows(
         cell = (key.model, key.arm)
         confidential = _confidential_shown(_tool_fragments(tries))
         shown[cell] += confidential
-        if out != "missing":
-            gold = q.answer if q.answerable else NULL_GOLD
-            paper[cell][q.id].append(paper_match(answer_text(rec), gold))
         counted = out != "missing" or rec.get("missing_reason") in MODEL_MISSING
+        if q.answerable and out != "missing":
+            # the paper's measure, over the same answered questions as the accuracy beside it
+            # (null questions ask the model to abstain, which a word overlap can't score)
+            paper[cell][q.id].append(paper_match(answer_text(rec), q.answer))
         if rcl is not None and q.answerable and counted:
             all_evidence[cell].append(rcl.conversation and rcl.support is not False)
         if arm == "A1" and q.answerable and rec.get("a1"):
@@ -590,7 +590,7 @@ def _answering_md(card: dict) -> list[str]:
         lines += [
             f"## {model}",
             "",
-            "| Arm | Accuracy (answerable) | Paper's metric | Null abstention | Citation "
+            "| Arm | Accuracy (answerable) | Paper's metric (answerable) | Null abstention | Citation "
             "| All-evidence recall | Confidential shown |",
             "|---|---|---|---|---|---|---|",
         ]
@@ -627,8 +627,8 @@ def _answering_md(card: dict) -> list[str]:
         for arm, x in a1:
             lines += [
                 "",
-                f"{arm} is long context with {x.get('a1_routing')} routing; its evidence was all "
-                f"in context for {_pct(x.get('a1_evidence_in_context'))} of answerable questions.",
+                f"{arm} is long context ({x.get('a1_routing')}). Its evidence was all in context "
+                f"for {_pct(x.get('a1_evidence_in_context'))} of answerable questions.",
             ]
         lines += [
             "",
