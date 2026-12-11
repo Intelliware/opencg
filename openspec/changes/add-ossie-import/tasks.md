@@ -5,10 +5,10 @@
 
 ## 2. Schema (`infra/postgres/init/110_ossie_import.sql`)
 
-- [ ] 2.1 Add `references` (inverse `referenced_by`) to `relationship_vocab` and create its AGE edge label (D6, D12).
-- [ ] 2.2 Widen the checks: `graph_provenance.activity` with `import`, `concept_link.origin` with `import`, `concept_kind.origin` and `kind_label.origin` with `ossie` (D7, D8, D10).
-- [ ] 2.3 One transaction, re-runnable (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, drop-and-add for the checks).
-- [ ] 2.4 `storage/schema.py`: `REQUIRED_CHECKS` with `graph_provenance_activity_check` needing `'import'`, mapped to the script; `missing_schema` reports it only when `graph_provenance` exists; tests for the message (D12).
+- [x] 2.1 Add `references` (inverse `referenced_by`) to `relationship_vocab` and create its AGE edge label (D6, D12).
+- [x] 2.2 Widen the checks: `graph_provenance.activity` with `import`, `concept_link.origin` with `import`, `concept_kind.origin` and `kind_label.origin` with `ossie` (D7, D8, D10).
+- [x] 2.3 One transaction, re-runnable (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, drop-and-add for the checks).
+- [x] 2.4 `storage/schema.py`: `REQUIRED_CHECKS` with `graph_provenance_activity_check` needing `'import'`, mapped to the script; `missing_schema` reports it only when `graph_provenance` exists; tests for the message (D12).
 
 ## 3. Shared types, policy and metrics
 
