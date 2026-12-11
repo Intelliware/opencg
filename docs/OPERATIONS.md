@@ -134,7 +134,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -146,7 +146,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph and tombstone rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone and legal-hold rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -536,7 +536,7 @@ The three backends add about 700 MB of resident memory, measured on 2026-11-12 a
 
 ## Audit log
 
-Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). The pipeline exposes two read endpoints:
+Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). Two endpoints read recent rows and one full record; search and legal hold follow below.
 
 ```bash
 # Both are scoped to the caller's tenant: another tenant's row is a 404.
@@ -545,6 +545,37 @@ curl http://localhost:8000/audit/42
 ```
 
 The admin UI's `/queries` page consumes these.
+
+### Searching the audit log
+
+`GET /audit/search` finds retrievals by correlation ID, user, tool, entity and time, newest first. It needs the `audit.search` action, which the default policy gives only to `admin`. The parameters and response are in [`API.md`](./API.md#retrieval-health-and-audit).
+
+```bash
+# Every retrieval by alice on 1 December 2026 (UTC); pass next_cursor as before= for the next page.
+curl -H "Authorization: Bearer <token>" \
+  "http://localhost:8000/audit/search?principal=alice&since=2026-12-01T00:00:00Z&until=2026-12-02T00:00:00Z"
+# Every retrieval that considered one entity, whether it was returned, denied or dropped.
+curl -H "Authorization: Bearer <token>" "http://localhost:8000/audit/search?entity_id=<entity-id>"
+```
+
+Search returns the same audit fields that `GET /audit/{id}` already shows anyone with `audit.read`, and no document text: audit rows store a request's query and entity IDs, never what the documents say. Neither search nor the older audit routes yet hide a query or an entity ID from someone whose roles don't cover the documents that request returned. That filtering is planned for every audit read at once.
+
+The entity filter uses a GIN index on `audit_log.candidate_ids`. On an existing volume, create it once; search works without it, only more slowly:
+
+```bash
+make db-apply SQL=115_audit_search.sql
+```
+
+### Placing a legal hold
+
+A legal hold keeps a retrieval audit row for a legal matter. The row's `legal_hold` column becomes `true`, and the database trigger refuses ever to set it back, so a hold is permanent. Only `admin` holds the `audit.legal_hold` action by default.
+
+```bash
+curl -X POST -H "Authorization: Bearer <token>" "http://localhost:8000/audit/<audit-id>/legal-hold"
+# {"id": <audit-id>, "legal_hold": true, "changed": true}
+```
+
+Each hold writes an `access_audit_log` row with your principal, `action = "audit.legal_hold"` and the row ID as `resource`, in the same transaction as the hold. Holding a held row returns `changed: false` and is recorded too. The smoke test holds the audit row of its own retrieval each run, so a stack you smoke-test keeps one held row per run.
 
 ## Known issues
 

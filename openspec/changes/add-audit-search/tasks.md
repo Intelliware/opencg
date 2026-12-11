@@ -37,11 +37,11 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/API.md`: both routes, their parameters, the response fields and the `422`, `403`, `404` and `503` answers
-- [ ] 5.2 `docs/OPERATIONS.md`: "Audit log" gains searching (with `curl` examples), what search returns (the same data as `audit.read`, no document content), placing a legal hold and why a hold can't be cleared; the action list under "Authentication and access control" gains `audit.search` and `audit.legal_hold`; the access audit list gains `audit.legal_hold`; `make db-apply SQL=115_audit_search.sql` for existing volumes
-- [ ] 5.3 `docs/ARCHITECTURE.md`: the init-script list matches the files in `infra/postgres/init/` (it misses `015_keycloak_db.sh` and `080_retrieval_fts` today) and gains `115_audit_search`; the `audit_log` section names the new index
-- [ ] 5.4 `CHANGELOG.md` under Unreleased, Added: audit search and legal hold (`add-audit-search`)
-- [ ] 5.5 `make check-docs`
+- [x] 5.1 `docs/API.md`: both routes, their parameters, the response fields and the `422`, `403`, `404` and `503` answers
+- [x] 5.2 `docs/OPERATIONS.md`: "Audit log" gains searching (with `curl` examples), what search returns (the same data as `audit.read`, no document content), placing a legal hold and why a hold can't be cleared; the action list under "Authentication and access control" gains `audit.search` and `audit.legal_hold`; the access audit list gains `audit.legal_hold`; `make db-apply SQL=115_audit_search.sql` for existing volumes
+- [x] 5.3 `docs/ARCHITECTURE.md`: the init-script list matches the files in `infra/postgres/init/` (it misses `015_keycloak_db.sh` and `080_retrieval_fts` today) and gains `115_audit_search`; the `audit_log` section names the new index
+- [x] 5.4 `CHANGELOG.md` under Unreleased, Added: audit search and legal hold (`add-audit-search`)
+- [x] 5.5 `make check-docs`
 
 ## 6. Checks
 
