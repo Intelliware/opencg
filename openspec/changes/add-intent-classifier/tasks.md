@@ -5,13 +5,13 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 ## 1. Configuration and the intent endpoint
 
 - [ ] 1.1 `packages/shared-py/src/opencg_shared/config.py`: `RetrievalIntentPlanCfg` (dense, keyword, graph_depth with bounds), `RetrievalIntentRuleCfg` (pattern compiled at load, intent), `RetrievalIntentCfg` (`enabled=False`, `timeout_seconds=5`, `max_query_chars=2000`, `rules=[]`, `sources={}`, `source_boost=1.5`, `plans` with the D1 table); validators for the five labels, both-zero weights and invalid rules (design D1, D6).
-- [ ] 1.2 Same file: `ProvidersCfg.intent: ProviderEndpoint | None`; validate its adapter as a chat adapter; `endpoint_for("intent")` fills the chat default adapter (design D5).
+- [ ] 1.2 Same file: `ProvidersCfg.intent: ProviderEndpoint | None`; add `"intent": "ollama"` to `DEFAULT_ADAPTERS` and `intent` to the `ollama` and `openai-compatible` sets in `ADAPTER_CAPABILITIES` (both tables, or the `_adapters_serve_their_capability` validator refuses every intent endpoint), so `endpoint_for("intent")` and the validator work unchanged (design D5).
 - [ ] 1.3 `opencg.yaml`: the `retrieval.intent` block (off) and a commented `providers.intent` example; `.env.example`: commented `OPENCG__RETRIEVAL__INTENT__ENABLED` and `OPENCG__PROVIDERS__INTENT__*` lines with `<API_KEY>` placeholders.
 - [ ] 1.4 `packages/shared-py/tests/`: config tests for every scenario under "Intent labels and the plan table", "Intent skip rules" (invalid rule) and "Intent endpoint".
 
 ## 2. Registry and weighted fusion
 
-- [ ] 2.1 `services/pipeline/src/opencg_pipeline/registry.py`: `build_intent(cfg) -> ChatProvider | None` through `_build("chat", ...)` with the intent endpoint and its own log line.
+- [ ] 2.1 `services/pipeline/src/opencg_pipeline/registry.py`: `CLIENTS` maps `("ollama", "intent")` and `("openai-compatible", "intent")` to `OllamaChat` and `OpenAICompatibleChat`; `build_intent(cfg) -> ChatProvider | None` calls `_build("intent", ...)` with the chat timeout, so the log key `("intent", adapter, provider, model)` gives it its own start-up line even when it names the same model as `providers.chat` (`_build("chat", ...)` would skip it).
 - [ ] 2.2 `services/pipeline/src/opencg_pipeline/app.py` start-up: with the switch on and no `providers.intent`, exit with an error naming it; close the client on shutdown.
 - [ ] 2.3 `services/pipeline/src/opencg_pipeline/util.py`: `reciprocal_rank_fusion(..., weights=None)`; unit test that weights of 1.0 equal today's scores.
 - [ ] 2.4 `services/pipeline/src/opencg_pipeline/stages/hybrid_retrieval.py`: `RetrievalOptions` gains `dense_weight`, `keyword_weight`, `boost_sources`, `source_boost`; a zero-weight leg isn't run (no embedding call for dense); the boost is skipped when `filters` has `source`. Tests with the fake pool pattern (`services/pipeline/tests/test_catalog.py`).
@@ -25,9 +25,9 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 4. Wire into `/retrieve`, accounting and audit
 
-- [ ] 4.1 `app.py`: a guarded stage-2 block before hybrid retrieval with a `pipeline.intent` span, `record_stage_tokens(stage="intent")`, `observe_stage("intent")` and a `StageUsage` entry; pass the plan into `RetrievalOptions`.
-- [ ] 4.2 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_intent_classifications_total{tenant,intent,outcome}` and a helper; warning logs without the query text.
-- [ ] 4.3 `app.py`: `intent_plan` and `model_versions.intent` in the success row and in `_write_error_audit` (design D9); unchanged `{"mvp": "hybrid_only"}` with the switch off.
+- [ ] 4.1 `app.py`: a guarded stage-2 block before hybrid retrieval, as hybrid retrieval does: set `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms` on the `pipeline.intent` span, call `record_stage_tokens(stage="intent")` and set its returned cost as `cost_usd`, then `observe_stage("intent")` and append a `StageUsage` entry (design D8); pass the plan into `RetrievalOptions`.
+- [ ] 4.2 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_intent_classifications_total{tenant,intent,outcome}` and a helper that takes only a configured label or `none` (every fallback and `skipped_long`), never a raw reply; warning logs without the query text.
+- [ ] 4.3 `app.py`: build `intent_plan` as one dict; with the switch on, the classifier keys replace `mvp` and other keys (`routing`) are kept; `model_versions.intent` in the success row and in error rows written after the stage (design D9, D11). The pre-stage `policy_unavailable` row and every row with the switch off keep `{"mvp": "hybrid_only"}`. Endpoint tests for both, and for a classified row with `routing`.
 - [ ] 4.4 Pipeline tests: switch off is byte-for-byte unchanged (response and audit row); classified, rule and fallback requests return 200; token counter, `by_stage` and audit contents; a denied candidate stays denied under a boosting plan.
 - [ ] 4.5 `infra/grafana/dashboards/`: a classification-outcome panel on the pipeline dashboard; `make check-dashboards`.
 

@@ -19,7 +19,7 @@ This item is outside the Now band, but it is a retrieval change, so it follows t
 - **The plan can only reorder what the caller may already see.** It never widens the caller's `filters`, never touches entitlement, and only labels and sources from configuration are accepted from the model. The model sees only the query and the configured source labels and descriptions, never fragments.
 - **Token accounting:** a `pipeline.intent` span with model, provider, tokens, latency and cost; `opencg_tokens_total{stage="intent"}` and the cost counters; an `intent` entry in the usage envelope's `by_stage`; the stage latency histogram; and a new counter `opencg_intent_classifications_total{tenant,intent,outcome}`.
 - **Audit:** with the classifier on, the row's `intent_plan` holds the outcome, label, rule, leg weights, sources and graph depth, and `model_versions.intent` names the model that classified. No migration: `intent_plan` is already JSONB.
-- **Benchmark row `A4-intent`:** A3 against a stack with the classifier on, compared with the current reference row under the keep rule. Its target metric is entitled accuracy, with leaks, abstention and tokens per correct answer as guards (design D10).
+- **Benchmark row `A4-intent`:** A3 against a stack with the classifier on, compared with the current reference row under the keep rule. Its target is entitled accuracy, a one-sided paired t-test at 0.01; the harness's other gated metrics (entitled calculation accuracy, reader-withheld and unanswerable abstention) must be non-inferior at 0.05. Tokens per correct answer and latency are reported, not gated (design D10).
 
 ## Capabilities
 
@@ -50,7 +50,7 @@ None.
 - **Docs:** `docs/OPERATIONS.md` (turning it on, the plan table, the egress note, rollback), `docs/ARCHITECTURE.md` (stage 2), `docs/API.md` (the `intent` usage stage), `CHANGELOG.md`.
 - **Roadmap:** the item's `Depends on` changes from `none` to `add-provider-adapters, add-benchmark-harness`: the first for the chat-provider seam, the second for the benchmark row the keep decision needs.
 - **Overlap with in-flight work:**
-  - `add-structured-data-routing` (PR #49) decides, after retrieval, whether a question belongs to a structured-data server, and writes `intent_plan.routing`. This change has no data-question intent and never routes a query elsewhere. Both add keys to the same `intent_plan` object, a small merge (design D11).
+  - `add-structured-data-routing` (PR #49) decides, after retrieval, whether a question belongs to a structured-data server, and writes `intent_plan.routing`. This change has no data-question intent and never routes a query elsewhere. Both write keys of the same `intent_plan` object: with the classifier on, its keys replace only the `mvp` marker and `routing` is kept, so #49's exact `{"mvp": "hybrid_only"}` row applies only while the classifier is off (design D11).
   - `add-answerability-check` (PR #38) judges coverage after retrieval with no model call. This change has no "unanswerable" intent and doesn't decide whether to answer. A plan that skips the dense leg leaves no dense score for coverage to read (design D11, risks).
   - `add-chat-model-selection` (PR #47) chooses chat models for the Ask page and says the classifier keeps its own single model. `providers.intent` is that model.
   - `add-graph-enriched-retrieval` (Now) owns any graph leg in retrieval; it can read `graph_depth` from the plan.

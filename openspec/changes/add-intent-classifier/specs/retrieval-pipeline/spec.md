@@ -148,12 +148,17 @@ A model call by the intent stage SHALL use `stage="intent"`: it MUST emit a `pip
 
 ### Requirement: Intent stage observability
 
-With the switch on, every `/retrieve` call SHALL increment `opencg_intent_classifications_total{tenant,intent,outcome}` once, where `outcome` is `classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error` or `fallback_invalid`, and SHALL observe `opencg_stage_latency_seconds{stage="intent"}`. Fallback warnings MUST NOT log the query text.
+With the switch on, every `/retrieve` call SHALL increment `opencg_intent_classifications_total{tenant,intent,outcome}` once, where `outcome` is `classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error` or `fallback_invalid` and `intent` is one of the five labels, or `none` for every fallback and `skipped_long` (never a raw reply), and SHALL observe `opencg_stage_latency_seconds{stage="intent"}`. Fallback warnings MUST NOT log the query text.
 
 #### Scenario: Counter per request
 
 - **WHEN** three `/retrieve` calls are classified as `lookup`
 - **THEN** `opencg_intent_classifications_total{intent="lookup",outcome="classified"}` increases by three
+
+#### Scenario: Unknown label counted as none
+
+- **WHEN** the intent model replies with the label `billing`
+- **THEN** `opencg_intent_classifications_total{intent="none",outcome="fallback_invalid"}` increases by one and no series has `intent="billing"`
 
 #### Scenario: Fallback log hides the query
 
@@ -163,7 +168,7 @@ With the switch on, every `/retrieve` call SHALL increment `opencg_intent_classi
 
 ### Requirement: Intent plan in the audit row
 
-With the switch on, the retrieval audit row's `intent_plan` SHALL record `classifier`, `outcome`, `intent`, `rule`, `weights`, `sources` and `graph_depth`, for successful and error rows alike. `model_versions.intent` MUST name the intent model only when its reply was used. The prompt and raw reply MUST NOT be stored.
+With the switch on, the audit row's `intent_plan` SHALL hold `classifier`, `outcome`, `intent`, `rule`, `weights`, `sources` and `graph_depth` in place of `mvp`, keeping other keys such as `routing`, on success rows and error rows written after the stage. A row written before it keeps `{"mvp": "hybrid_only"}`. `model_versions.intent` MUST name the model only when its reply was used. Prompt and raw reply MUST NOT be stored.
 
 #### Scenario: Classified plan recorded
 
@@ -175,6 +180,17 @@ With the switch on, the retrieval audit row's `intent_plan` SHALL record `classi
 
 - **WHEN** the intent model times out
 - **THEN** `intent_plan.outcome` is `fallback_timeout`, `intent_plan.weights` is `{"dense": 1.0, "keyword": 1.0}`, and `model_versions` has no `intent` key
+
+#### Scenario: Pre-stage error row unchanged
+
+- **WHEN** the switch is on and the policy engine is unavailable before any stage runs
+- **THEN** the `policy_unavailable` audit row's `intent_plan` is `{"mvp": "hybrid_only"}`
+- **AND** the intent model is not called
+
+#### Scenario: Routing key kept
+
+- **WHEN** the switch is on, the query is classified as `lookup`, and structured-data routing triggers with outcome `suggested`
+- **THEN** `intent_plan` holds the classifier keys and `routing`, and no `mvp` key
 
 ### Requirement: Graph depth is advisory
 
