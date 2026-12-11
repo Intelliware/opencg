@@ -97,6 +97,8 @@ class ExtractionCfg(BaseModel):
 class ProvidersCfg(BaseModel):
     embeddings: ProviderEndpoint | None = None
     chat: ProviderEndpoint | None = None
+    # The cross-encoder behind the rerank stage (add-rerank-and-compression).
+    rerank: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
 
@@ -115,6 +117,23 @@ class RetrievalBasicsCfg(BaseModel):
     entitle_backfill: bool = True
 
 
+class RetrievalRerankCfg(BaseModel):
+    """The rerank stage (add-rerank-and-compression, design D2–D5). Off until kept."""
+
+    enabled: bool = False
+    # The rerank pool is max(top_k, candidates), capped at 200.
+    candidates: int = Field(default=20, ge=1, le=200)
+    # Each candidate's text is cut to this many characters for scoring only.
+    max_chars: int = Field(default=2000, ge=1)
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
+class RetrievalCompressionCfg(BaseModel):
+    """The compression stage (add-rerank-and-compression, design D7). Off until kept."""
+
+    enabled: bool = False
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -123,6 +142,8 @@ class RetrievalCfg(BaseModel):
     # stage can backfill denied ones (capped at 200).
     entitle_overfetch: int = Field(default=3, ge=1)
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+    rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
+    compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
 
 
 DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
@@ -240,6 +261,12 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+
+    @model_validator(mode="after")
+    def _rerank_needs_an_endpoint(self) -> openCGConfig:
+        if self.retrieval.rerank.enabled and self.providers.rerank is None:
+            raise ValueError("retrieval.rerank.enabled is true but providers.rerank is not set")
+        return self
 
     def embeddings_endpoint(self) -> ProviderEndpoint:
         """The endpoint embedding clients use.

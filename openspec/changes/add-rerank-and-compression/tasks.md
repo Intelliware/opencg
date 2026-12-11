@@ -5,8 +5,8 @@
 
 ## 1. Configuration
 
-- [ ] 1.1 `opencg_shared/config.py`: `retrieval.rerank` (`enabled` false, `candidates` 20, `max_chars` 2000, `timeout_seconds` 30), `retrieval.compression` (`enabled` false), `providers.rerank` (optional `ProviderEndpoint`); start-up fails when rerank is enabled with no endpoint, or on out-of-range values (`candidates` 1–200, `max_chars` ≥ 1, `timeout_seconds` > 0). Unit tests for the defaults, the environment overrides and each failure
-- [ ] 1.2 `opencg.yaml`: the two switches (off), the `providers.rerank` block (`llama-cpp`, `http://reranker:8080`, `bge-reranker-v2-m3`), and a zero price row with `source` and `as_of`. A test that the shipped file loads with these values
+- [x] 1.1 `opencg_shared/config.py`: `retrieval.rerank` (`enabled` false, `candidates` 20, `max_chars` 2000, `timeout_seconds` 30), `retrieval.compression` (`enabled` false), `providers.rerank` (optional `ProviderEndpoint`); start-up fails when rerank is enabled with no endpoint, or on out-of-range values (`candidates` 1–200, `max_chars` ≥ 1, `timeout_seconds` > 0). Unit tests for the defaults, the environment overrides and each failure
+- [x] 1.2 `opencg.yaml`: the two switches (off), the `providers.rerank` block (`llama-cpp`, `http://reranker:8080`, `bge-reranker-v2-m3`), and a zero price row with `source` and `as_of`. A test that the shipped file loads with these values
 
 ## 2. Rerank provider seam (D4)
 

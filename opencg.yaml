@@ -58,6 +58,14 @@ providers:
     base_url: https://ollama.com
     model: gemma4:31b
     api_key: null
+  # The cross-encoder for the rerank stage (retrieval.rerank). The `reranker`
+  # compose service serves it on the compose network only, under the `rerank`
+  # profile (`make up-d RERANK=1`). `llama-cpp` is the label for metrics and pricing.
+  rerank:
+    provider: llama-cpp
+    base_url: http://reranker:8080
+    model: bge-reranker-v2-m3
+    api_key: null
   extraction:
     enabled: true
     min_confidence: 0.6
@@ -79,6 +87,16 @@ retrieval:
     query_prefix: true
     document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
     entitle_backfill: true
+  # Stage 5, off until the benchmark keeps it. Turn on per stack in .env with
+  # OPENCG__RETRIEVAL__RERANK__ENABLED / OPENCG__RETRIEVAL__COMPRESSION__ENABLED;
+  # rerank also needs the reranker service (make up-d RERANK=1). docs/OPERATIONS.md.
+  rerank:
+    enabled: false
+    candidates: 20        # the reranker scores max(top_k, candidates) allowed candidates
+    max_chars: 2000       # each candidate's text is cut to this for scoring only
+    timeout_seconds: 30   # past this, retrieval falls back to fused order
+  compression:
+    enabled: false
 
 embeddings:
   # How text is wrapped before embedding. Vectors record the profile name and a
@@ -108,6 +126,12 @@ observability:
       output_usd_per_1k: 0
       source: compose-local Ollama container; no per-token charge
       as_of: 2026-11-12
+    - provider: llama-cpp
+      model: bge-reranker-v2-m3
+      input_usd_per_1k: 0
+      output_usd_per_1k: 0
+      source: compose-local llama.cpp reranker container; no per-token charge
+      as_of: 2026-12-10
     # Ollama Cloud publishes per-token rates (USD per million; divided by 1,000
     # here). Standard (peak) input and output rates; cached-input and off-peak
     # discounts are not modelled. The price list names Gemma 4 `gemma4`; Ollama

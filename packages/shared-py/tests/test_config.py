@@ -153,3 +153,90 @@ def test_repo_config_matches_the_defaults():
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.retrieval.basics == openCGConfig().retrieval.basics
     assert repo_cfg.embeddings == openCGConfig().embeddings
+    assert repo_cfg.retrieval.rerank == openCGConfig().retrieval.rerank
+    assert repo_cfg.retrieval.compression == openCGConfig().retrieval.compression
+
+
+def _clear_rerank_env(monkeypatch):
+    import os
+
+    for key in list(os.environ):
+        if key.startswith(("OPENCG__RETRIEVAL__", "OPENCG__PROVIDERS__RERANK__")):
+            monkeypatch.delenv(key)
+
+
+def test_rerank_and_compression_default_off(tmp_path, monkeypatch):
+    _clear_rerank_env(monkeypatch)
+    cfg = load_config(tmp_path / "missing.yaml")
+    assert cfg.retrieval.rerank.enabled is False
+    assert cfg.retrieval.compression.enabled is False
+    assert (
+        cfg.retrieval.rerank.candidates,
+        cfg.retrieval.rerank.max_chars,
+        cfg.retrieval.rerank.timeout_seconds,
+    ) == (20, 2000, 30.0)
+    assert cfg.providers.rerank is None
+
+
+def test_shipped_rerank_endpoint_and_price(monkeypatch):
+    from pathlib import Path
+
+    _clear_rerank_env(monkeypatch)
+    cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    rerank = cfg.providers.rerank
+    assert rerank is not None
+    assert (rerank.provider, rerank.base_url, rerank.model, rerank.api_key) == (
+        "llama-cpp",
+        "http://reranker:8080",
+        "bge-reranker-v2-m3",
+        None,
+    )
+    price = next(
+        p
+        for p in cfg.observability.pricing
+        if (p.provider, p.model) == ("llama-cpp", "bge-reranker-v2-m3")
+    )
+    assert (price.input_usd_per_1k, price.output_usd_per_1k) == (0, 0)
+    assert price.source and price.as_of
+
+
+def test_rerank_env_overrides(monkeypatch):
+    from pathlib import Path
+
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__CANDIDATES", "30")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COMPRESSION__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__PROVIDERS__RERANK__BASE_URL", "http://rerank.internal:8080")
+    cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    assert cfg.retrieval.rerank.enabled is True
+    assert cfg.retrieval.rerank.candidates == 30
+    assert cfg.retrieval.rerank.max_chars == 2000
+    assert cfg.retrieval.rerank.timeout_seconds == 30.0
+    assert cfg.retrieval.compression.enabled is True
+    assert cfg.providers.rerank is not None
+    assert cfg.providers.rerank.base_url == "http://rerank.internal:8080"
+
+
+def test_rerank_enabled_without_an_endpoint_is_refused(tmp_path, monkeypatch):
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__ENABLED", "true")
+    with pytest.raises(ValidationError, match=re.escape("providers.rerank")):
+        load_config(tmp_path / "missing.yaml")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("CANDIDATES", "0"),
+        ("CANDIDATES", "201"),
+        ("MAX_CHARS", "0"),
+        ("TIMEOUT_SECONDS", "0"),
+        ("TIMEOUT_SECONDS", "-1"),
+    ],
+)
+def test_rerank_settings_out_of_range_are_refused(tmp_path, monkeypatch, key, value):
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv(f"OPENCG__RETRIEVAL__RERANK__{key}", value)
+    with pytest.raises(ValidationError, match=key.lower()):
+        load_config(tmp_path / "missing.yaml")
