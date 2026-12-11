@@ -72,7 +72,10 @@ def assess(
             level="none", terms=[], term_coverage=None, top_dense_score=None, note=NONE_NOTE
         )
     missing = [t.term for t in terms if t.fragments == 0]
-    term_coverage = (len(terms) - len(missing)) / len(terms) if terms else None
+    # Rounded before the tests, so the level always agrees with the reported numbers.
+    term_coverage = round((len(terms) - len(missing)) / len(terms), 3) if terms else None
+    if top_dense_score is not None:
+        top_dense_score = round(top_dense_score, 3)
     term_test = term_coverage is not None
     dense_test = top_dense_score is not None and settings.min_dense_score is not None
     weak = (
@@ -89,8 +92,8 @@ def assess(
     return Coverage(
         level=level,
         terms=[CoverageTerm(term=t.term, fragments=t.fragments) for t in terms],
-        term_coverage=None if term_coverage is None else round(term_coverage, 3),
-        top_dense_score=None if top_dense_score is None else round(top_dense_score, 3),
+        term_coverage=term_coverage,
+        top_dense_score=top_dense_score,
         note=note_for(level, missing),
     )
 

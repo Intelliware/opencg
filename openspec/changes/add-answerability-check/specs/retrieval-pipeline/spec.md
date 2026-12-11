@@ -36,6 +36,11 @@ With fragments returned, `terms` SHALL list the query's content words in query o
 - **THEN** `terms` lists `risk`, `weighted`, `assets` and `computed`, and no stop word
 - **AND** a fragment containing "risk weighted assets are computed" supports all four
 
+#### Scenario: A URL in the query
+
+- **WHEN** coverage is on and the query contains `https://intranet.example/kpi`
+- **THEN** `terms` lists its host and path as separate terms, not the whole URL as a third
+
 #### Scenario: Too many terms
 
 - **WHEN** coverage is on and the query has more content words than `max_terms`

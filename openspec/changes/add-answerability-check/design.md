@@ -78,7 +78,7 @@ The thresholds assume the default `qdrant.distance: cosine`, where scores lie in
 | `partial` | Not weak, and at least one term is in no fragment |
 | `strong` | Every term is in at least one fragment, and not weak |
 
-A `null` value skips its own test. When neither test applies (a stop-word-only query answered only by keyword search, through the trigram fallback, or with the dense test turned off), there is no evidence either way, so the level is `weak` rather than `strong`. Both thresholds are configuration (`retrieval.coverage.*`, `OPENCG__RETRIEVAL__COVERAGE__*`), and `min_dense_score: null` turns the dense test off; from the environment, which only carries strings, an empty value, `null` or `none` means the same. The defaults are set before calibration. The development-slice run calibrates them, and the values chosen are committed before the evaluation-set run (tasks 6.2, 6.3).
+Both values are rounded to three decimals before the tests, so the level always agrees with the numbers the caller sees. A `null` value skips its own test. When neither test applies (a stop-word-only query answered only by keyword search, through the trigram fallback, or with the dense test turned off), there is no evidence either way, so the level is `weak` rather than `strong`. Both thresholds are configuration (`retrieval.coverage.*`, `OPENCG__RETRIEVAL__COVERAGE__*`), and `min_dense_score: null` turns the dense test off; from the environment, which only carries strings, an empty value, `null` or `none` means the same. The defaults are set before calibration. The development-slice run calibrates them, and the values chosen are committed before the evaluation-set run (tasks 6.2, 6.3).
 
 `note` is `null` for `strong`. Otherwise it is one or two short sentences:
 

@@ -308,8 +308,11 @@ async def test_query_term_support_binds_query_texts_and_limit():
     assert "to_tsvector('english', f)" in sql
     assert "unnest($2::text[])" in sql
     assert "opencg.entity" not in sql
-    # Every term comes back, with zero when no text contains it.
+    # Every term comes back, with zero when no text contains it: count(*) would count
+    # the LEFT JOIN's null row as one fragment.
     assert "LEFT JOIN fragments fr ON p.lexeme = ANY(fr.lexemes)" in sql
+    assert "count(fr.lexemes) AS fragments" in sql
+    assert "count(*)" not in sql
 
 
 # --- keyword leg SQL (improve-retrieval-basics, design D1, D2, D6) ------------

@@ -117,6 +117,15 @@ def test_scores_are_rounded():
     assert cov.top_dense_score == 0.712
 
 
+def test_level_agrees_with_the_rounded_scores():
+    # 0.4996 is reported as 0.5, which is not below the 0.5 threshold.
+    cov = assess(_terms(fee=1), fragments=1, top_dense_score=0.4996, settings=SETTINGS)
+    assert (cov.top_dense_score, cov.level) == (0.5, "strong")
+    strict = RetrievalCoverageCfg(enabled=True, min_term_coverage=0.6667)
+    cov = assess(_terms(a=1, b=1, c=0), fragments=1, top_dense_score=None, settings=strict)
+    assert (cov.term_coverage, cov.level) == (0.667, "partial")
+
+
 # --- stage: query, span, metric and best effort -------------------------------------
 
 _EXPORTER = InMemorySpanExporter()
@@ -139,7 +148,8 @@ class _Catalog:
     async def query_term_support(self, **kwargs: Any) -> list[tuple[str, int]]:
         self.calls.append(kwargs)
         if self.fail:
-            raise RuntimeError("pool closed")
+            # The message carries the query, as a database error can.
+            raise RuntimeError(f"syntax error near {kwargs['query']!r}")
         return self.rows
 
 
@@ -230,7 +240,7 @@ async def test_stage_with_no_fragments_runs_no_query():
 
 @pytest.mark.asyncio
 async def test_stage_failure_is_best_effort(caplog):
-    before = _count("unavailable")
+    before, latency_before = _count("unavailable"), _latency_count()
     with caplog.at_level("WARNING"):
         cov, usage = await _run(
             _Catalog(fail=True), [_candidate("e1", "x", dense=0.9)], query="secret codename"
@@ -238,8 +248,14 @@ async def test_stage_failure_is_best_effort(caplog):
     assert cov is None
     assert usage.stage == "coverage"
     assert _count("unavailable") == before + 1
+    assert _latency_count() == latency_before + 1
     span = next(s for s in _EXPORTER.get_finished_spans() if s.name == "pipeline.coverage")
     assert span.attributes["level"] == "unavailable"
     assert span.attributes["error.reason"] == "RuntimeError"
+    for absent in ("terms", "supported_terms", "top_dense_score"):
+        assert absent not in span.attributes
+    # Neither the query nor the exception's message (which carries it) is logged.
     assert "secret codename" not in caplog.text
+    assert "syntax error" not in caplog.text
     assert "coverage unavailable" in caplog.text
+    assert all("secret codename" not in str(v) for v in span.attributes.values())
