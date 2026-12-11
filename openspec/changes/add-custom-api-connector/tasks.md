@@ -20,9 +20,9 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 `docs/OPERATIONS.md`: a custom API source (options, auth through secrets, private hosts, `http`, `ca_file`, limits, no pagination, renaming re-IDs, withdrawing removed records, tightening a classification, extraction-model egress, an egress policy for production)
-- [ ] 4.2 `docs/API.md` connectors row; `docs/ARCHITECTURE.md` connector list; the commented example in `opencg.yaml`
-- [ ] 4.3 `CHANGELOG.md` entry; `make check-docs`
+- [x] 4.1 `docs/OPERATIONS.md`: a custom API source (options, auth through secrets, private hosts, `http`, `ca_file`, limits, no pagination, renaming re-IDs, withdrawing removed records, tightening a classification, extraction-model egress, an egress policy for production)
+- [x] 4.2 `docs/API.md` connectors row; `docs/ARCHITECTURE.md` connector list; the commented example in `opencg.yaml`
+- [x] 4.3 `CHANGELOG.md` entry; `make check-docs`
 
 ## 5. Verification
 

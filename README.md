@@ -230,7 +230,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, and optional Prometheus, Tempo and Grafana dashboards (`make up-obs`).
 
-Not built yet: connectors beyond git, intent classification, reranking, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
+Not built yet: connectors beyond git and JSON APIs, intent classification, reranking, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 
 ## Documentation
 

@@ -260,4 +260,12 @@ ingestion:
   #     classification: internal
   #     schedule: {every_minutes: 60}
   #     options: {repo_url: https://github.com/<org>/<repo>}
+  #   - name: policy-register
+  #     connector: custom-api
+  #     secrets: {api_token: {env: OPENCG_SOURCE_POLICY_TOKEN}}
+  #     options:
+  #       url: https://<host>/api/v1/policies
+  #       auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
+  #       records: "$.items[*]"
+  #       fields: {id: "$.id", title: "$.title", body: "$.content"}
   sources: []

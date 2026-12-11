@@ -22,6 +22,13 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Custom API connector** (`add-custom-api-connector`):
+  - a `custom-api` connector for configured sources: one `GET` to one JSON URL per run, records picked out with JSONPath (`python-jsonpath`, no regular-expression functions), and fields mapped to the document's ID, body, title, revision, classification key and metadata; every document goes to the paragraph chunker;
+  - header auth from a secret reference only, sent only over `https` and never after a redirect to another origin; static headers that look like credentials or change routing are refused at startup;
+  - `opencg_ingestion.safe_http`, a reusable guard for outbound requests: it refuses loopback, link-local, `0.0.0.0/8`, multicast, reserved and cloud metadata addresses, and private ones unless the host is allow-listed, pins each connection to the address it checked (so DNS rebinding can't redirect it), re-checks every redirect, ignores proxy settings, keeps no cookies, refuses compressed responses, and caps time and size;
+  - an unchanged response is not ingested again; records without a usable ID, a text body or storable values are skipped and counted, and a record that echoes the source's token is never ingested;
+  - `GET /connectors` lists `custom-api` as supported. `httpx` is bounded to `0.28` and `httpcore` is a declared dependency. See `docs/OPERATIONS.md` "Custom API sources".
+
 - **Connector framework and scheduled sources** (`add-connector-framework`):
   - one connector interface (`discover`, `list_changes`, `fetch`, `chunk`, `metadata`) and one runner, which git now uses; one-off git runs produce the same entities as before;
   - configured sources in `opencg.yaml` (`ingestion.sources`), each with its own classification, an optional map from source labels to classifications, an optional schedule, retry settings and secret references (environment variables or files only), checked at startup;

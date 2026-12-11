@@ -51,7 +51,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | Method and path | Purpose |
 |---|---|
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
-| `GET /connectors` | Available connectors (`git` supported; Confluence, custom API and web deferred), each with its configured sources |
+| `GET /connectors` | Available connectors (`git` and `custom-api` supported; Confluence and web deferred), each with its configured sources |
 | `POST /run/git` | Start a one-off git ingest `{repo_url, classification?}` in the background |
 | `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs |
 

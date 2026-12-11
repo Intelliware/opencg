@@ -231,7 +231,7 @@ The active prompt and JSON response contract are documented in [`EXTRACTOR_PROMP
 
 ## Ingestion
 
-A single connector ships today: `git`. You can ingest a repository once, as below, or configure it as a source that ingestion keeps in sync on a schedule (see [Configured sources and schedules](#configured-sources-and-schedules)). Trigger a one-off ingest from any of:
+Two connectors ship today: `git`, for repositories, and `custom-api`, for internal systems that answer with JSON (see [Custom API sources](#custom-api-sources)). You can ingest a repository once, as below, or configure it as a source that ingestion keeps in sync on a schedule (see [Configured sources and schedules](#configured-sources-and-schedules)). Trigger a one-off git ingest from any of:
 
 ```bash
 # 1. From the host
@@ -346,6 +346,73 @@ make db-apply SQL=110_connector_state.sql
 ```
 
 Until you do, `/readyz` on the pipeline and ingestion services reports the missing table.
+
+### Custom API sources
+
+A custom API source ingests the records of an internal system that answers an HTTP `GET` with JSON, such as a policy register or a product catalogue. Each run reads one response from one URL, picks out the records with a [JSONPath](https://www.rfc-editor.org/rfc/rfc9535) expression, and turns each record into one document. A custom API source is always a configured source: there is no one-off run for it.
+
+To add one:
+
+1. Add the source under `ingestion.sources` in `opencg.yaml`. The `fields` expressions are evaluated against each record:
+
+   ```yaml
+   ingestion:
+     sources:
+       - name: policy-register
+         connector: custom-api
+         classification: internal
+         schedule: {every_minutes: 60}
+         secrets:
+           api_token: {env: OPENCG_SOURCE_POLICY_TOKEN}
+         options:
+           url: https://policies.example.com/api/v1/policies?status=published&limit=1000
+           auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
+           records: "$.items[*]"
+           fields:
+             id: "$.id"                         # required: a string or integer, unique per record
+             body: "$.content"                  # required: text, or a list of text
+             title: "$.title"                   # optional; defaults to the id
+             revision: "$.updated_at"           # optional
+             classification_key: "$.sensitivity"  # optional; used with classification_map
+             metadata: {owner: "$.owner.name", tags: "$.tags[*]"}
+           body_format: markdown              # or text, the default
+   ```
+
+2. Put the token in the environment of the ingestion container as `OPENCG_SOURCE_POLICY_TOKEN`, or reference a file with `{file: /run/secrets/<name>}`.
+
+3. Rebuild and restart ingestion, as for any source, then run it once by hand:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml exec ingestion \
+     uv run --package opencg-ingestion \
+     python -m opencg_ingestion.cli source policy-register
+   ```
+
+   It prints the number of documents and chunks. Run it again: with nothing changed at the API, it prints `unchanged` and embeds nothing.
+
+Each record becomes a document with the URI `custom-api://<source name>/<id>`, so renaming a source ingests every record again under new IDs; tombstone the old ones. Every document goes to the paragraph chunker, whatever its title, and its metadata holds `record_id` and the fields you mapped, never the URL.
+
+**What the startup check refuses.** Besides the checks every source gets, the ingestion service refuses to start when a JSONPath expression doesn't parse or uses `match()` or `search()` (no regular expressions run over API data), when a static header looks like a credential (`Authorization`, `Cookie`, or a name containing `auth`, `token`, `key`, `secret`, `password` or `session`) or changes routing (`Host`, `Content-Length` and the like), when `auth` names a secret the source doesn't reference, or when a limit is out of range. Credentials only ever come from `secrets` through `auth`.
+
+**Network safety.** The ingestion container fetches these URLs on a timer with nobody watching, so every request is checked:
+
+- only `https`, unless the source sets `allow_http: true`, which a source with `auth` can't;
+- never to a loopback, link-local or cloud metadata address, such as `169.254.169.254`, even after a redirect or a change in DNS;
+- never to a private address (`10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12` and the like) unless the host is listed in the source's `allow_private_hosts`, as a bare hostname;
+- the token is dropped when a redirect leaves the configured host, and cookies are never kept;
+- the environment's proxy settings are ignored. For an API behind a private certificate authority, set `ca_file` to the CA's PEM file.
+
+These checks protect what the connector sends. In production, also restrict the ingestion container's outbound traffic at the network level.
+
+**Limits.** A run fails, and keeps its saved position, when the response is not JSON, is compressed, is larger than `max_response_bytes` (default 10 MB), takes longer than `timeout_seconds` (default 30), or holds more than `max_records` records (default 5,000). A record is skipped, and counted in `opencg_ingestion_skipped_total{connector="custom-api",reason="unsupported"}`, when it has no usable `id`, repeats an `id`, has no text body, has a body over 1 MB, or has a value Postgres can't store. A record that contains the source's own token is skipped too, so a token the API echoes never reaches the catalogue.
+
+**What it doesn't do yet.**
+
+- **Pagination.** Only the first response is read. Ask the API for a page large enough for everything (`limit=1000` above); a response with more than `max_records` records fails rather than being cut short.
+- **Removed records.** A record that disappears from the API stays retrievable. To withdraw it, tombstone its document and each of its chunks on the admin UI's entity pages.
+- **Tightening a classification.** Ingesting again under a stricter `classification` or `classification_map` updates every record that is still in the response, but chunks left over from a longer earlier version keep their old label. Tombstone the source's documents first when you tighten it.
+
+**Graph extraction.** As with git, each text chunk goes to the configured chat model for graph extraction when `providers.extraction.enabled` is on, which by default is Ollama Cloud. Before ingesting confidential API records, turn extraction off or point it at a local model.
 
 ### Bounded ingestion
 

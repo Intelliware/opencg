@@ -112,7 +112,7 @@ flowchart LR
 
 A **configured source** is a named source in `opencg.yaml` with its connector, classification and optional schedule; its position lives in `opencg.connector_state`. A one-off run (the admin UI's "Run now", `make ingest-git`) uses the same runner and keeps no position. How to configure sources is in [`OPERATIONS.md`](./OPERATIONS.md#configured-sources-and-schedules).
 
-The `git` connector is the only one so far. It clones a repository and splits it two ways:
+Two connectors ship. The `custom-api` connector reads one JSON response from a configured URL, picks out records with JSONPath and turns each into a text document; its requests go through a guard that refuses loopback, link-local, metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, and caps time and size ([`OPERATIONS.md`](./OPERATIONS.md#custom-api-sources)). The `git` connector clones a repository and splits it two ways:
 
 - **Code files** become one chunk per AST symbol (class, function or method), using [graphifyy](https://github.com/safishamsi/graphify). The same pass writes a deterministic code graph (`calls`, `imports`, `uses`) as confirmed edges.
 - **Text files** become paragraph chunks. Each chunk records the Markdown headings it sits under. A Markdown document's title comes from its front-matter `title` or its first `# ` heading.
