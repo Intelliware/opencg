@@ -16,12 +16,17 @@ The config loader SHALL accept an optional `providers.chat_models` map from mode
 
 ### Requirement: Implicit default chat model
 
-When `providers.chat_models` is absent or empty, the catalogue SHALL contain exactly one entry, `default`, built from `providers.chat`, marked default and offered to every tenant.
+When `providers.chat_models` is absent or empty and `providers.chat` has a model and base URL (and an API key when its provider is `ollama-cloud`), the catalogue SHALL contain exactly one entry, `default`, built from `providers.chat`, marked default and offered to every tenant. Otherwise the catalogue SHALL be empty and the chat route SHALL return 503 `sandbox_unavailable`.
 
 #### Scenario: No catalogue configured
 
 - **WHEN** the configuration sets `providers.chat` and no `providers.chat_models`
 - **THEN** the catalogue holds one entry with ID `default`, the chat endpoint's provider and model, marked default and offered to every tenant
+
+#### Scenario: Ollama Cloud default without a key
+
+- **WHEN** no `providers.chat_models` is configured and `providers.chat` is Ollama Cloud with no API key
+- **THEN** the catalogue is empty and `POST /sandbox/chat` returns 503 `sandbox_unavailable`
 
 ### Requirement: Chat models per tenant
 
@@ -39,14 +44,19 @@ A catalogue entry with a `tenants` list SHALL be offered only to callers whose i
 
 ### Requirement: Chat model capabilities per entry
 
-At start-up the pipeline SHALL read each catalogue entry's capabilities as it reads the single chat model's. An entry is available only when its capabilities include `tools`. A failed read MUST be logged, MUST mark only that entry unavailable with reason `capabilities_unknown`, and MUST NOT stop the pipeline from starting.
+At start-up the pipeline SHALL read each entry's capabilities as it reads the single chat model's. A successful read without `tools` SHALL mark the entry unavailable with reason `no_tool_calling`. A failed read MUST be logged, MUST leave the entry available with no reasoning text and `tools` unknown, and MUST NOT stop the pipeline from starting. An explicit entry for `ollama-cloud` with no API key SHALL be unavailable with reason `not_configured`.
 
 #### Scenario: One model's endpoint is down
 
 - **WHEN** the catalogue has two entries and the first entry's capability read fails at start-up
-- **THEN** the pipeline starts, logs a warning naming the first entry, marks it unavailable with reason `capabilities_unknown`, and keeps the second available
+- **THEN** the pipeline starts, logs a warning naming the first entry, keeps both entries available, and requests no reasoning text from the first
 
 #### Scenario: Model without tool calling
 
 - **WHEN** an entry's capabilities do not include `tools`
 - **THEN** the entry is marked unavailable with reason `no_tool_calling`
+
+#### Scenario: Implicit default without tool calling
+
+- **WHEN** no `providers.chat_models` is configured and the capability read of `providers.chat` succeeds without `tools`
+- **THEN** the `default` entry is listed as unavailable with reason `no_tool_calling` and `POST /sandbox/chat` without a `model` returns 422 `sandbox_model_unavailable`

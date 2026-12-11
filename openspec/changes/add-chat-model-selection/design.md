@@ -11,7 +11,7 @@ Today openCG has one configuration file per deployment, a `tenant` setting (`def
 - An operator lists several chat models in configuration and says which tenants may use each.
 - A user on the Ask page picks one of their tenant's models per question and sees which model answered.
 - The server, not the browser, decides which models a caller may use; keys and endpoints never reach the browser.
-- A deployment that configures nothing behaves exactly as #29 describes.
+- A deployment that configures nothing behaves as #29 describes, with one difference: a model whose capability read succeeds and omits `tools` is refused (D5).
 
 **Non-Goals:**
 
@@ -50,7 +50,7 @@ providers:
 
 A map, not a list, so each entry's key can be set from the environment: `OPENCG__PROVIDERS__CHAT_MODELS__GEMMA_CLOUD__API_KEY` (the loader lowercases segments, so IDs use lowercase letters, digits and `_`; validation rejects anything else). An entry reuses `ProviderEndpoint`'s fields and its `ollama`-to-`ollama-cloud` label resolution, so metrics and pricing work unchanged.
 
-With `chat_models` absent or empty, the catalogue is one entry, `default`, built from `providers.chat` and marked default. With neither, the sandbox is unavailable, as in #29.
+With `chat_models` absent or empty, the catalogue is one entry, `default`, built from `providers.chat` and marked default, but only when #29's `chat_configured` check passes (a model and base URL, and an API key for `ollama-cloud`). The loader always fills `providers.chat`, so without that check an Ollama Cloud default with no key would be offered; instead the catalogue is empty and the chat route returns 503 `sandbox_unavailable`, as in #29. An explicit entry that fails the same check is listed as unavailable with reason `not_configured`, so the operator sees it.
 
 Alternatives: a list of entries (can't be overridden per entry from the environment); reusing `providers.chat` as a list (breaks extraction and every existing config).
 
@@ -72,7 +72,7 @@ The route resolves the model before rate limiting counts the question and before
 
 ### D5. Capabilities per model, read once
 
-At start-up the pipeline reads each entry's capabilities the way #29 reads its one model's (`/api/show`), concurrently, with the existing timeout. `tools` is required for the sandbox's agent loop; `thinking` turns on reasoning text for that model, as in #29. A failed read marks that model unavailable with reason `capabilities_unknown` and logs a warning; the others are unaffected and the pipeline still starts. Models are not re-read while running; restarting the pipeline re-reads them. The list route reports `available` and, if not, the reason, so the picker can show it.
+At start-up the pipeline reads each entry's capabilities the way #29 reads its one model's (`/api/show`), concurrently, with the existing timeout. `tools` is required for the sandbox's agent loop; `thinking` turns on reasoning text for that model, as in #29. A read that succeeds without `tools` marks that model unavailable with reason `no_tool_calling`; #29 never checked, so this is the one change for a deployment that configures nothing, and it refuses a model whose loop could not cite anyway. A failed read is handled as #29 handles it (`OllamaChat.capabilities` returns an empty set and logs a warning): the model stays available, with `thinking` off and `tools` reported as `null` (unknown); the others are unaffected and the pipeline still starts. Models are not re-read while running; restarting the pipeline re-reads them. The list route reports `available` and, if not, the reason, so the picker can show it.
 
 ### D6. Adapters
 
@@ -84,11 +84,11 @@ Until `add-provider-adapters` (#45) lands, every entry uses the Ollama adapter, 
 
 ### D8. Accounting is already per model
 
-Every model call already records `opencg_tokens_total{stage,model,provider,tenant,direction}` and span attributes from the client that made it, so a chosen model is counted and priced under its own labels without new metrics. The sandbox's turn counter stays per outcome; the dashboard panel adds a by-model split from `opencg_tokens_total`. An unpriced model shows its cost as "unpriced" in the trace, not zero.
+Every model call already records `opencg_tokens_total{stage,model,provider,tenant,direction}` and span attributes from the client that made it, so a chosen model is counted and priced under its own labels without new metrics. The sandbox's turn counter stays per outcome. The requests dashboard's "Sandbox model tokens" panel (`infra/grafana/dashboards/opencg-requests.json`) already sums `opencg_tokens_total{stage="sandbox_answer"}` by `(model, direction)`, so the change adds no dashboard query. An unpriced model shows its cost as "unpriced" in the trace, not zero.
 
 ### D9. The picker
 
-A `ModelPicker` select in the Ask page's composer: label, a "default" tag, and disabled options for unavailable models with the reason as their description. It loads from the proxy route on page load. With exactly one model it renders that model's label as text instead of a select. Each answer's header shows the model's label. The component has stories for one model, several, and one unavailable, and passes the Storybook accessibility gate.
+A `ModelPicker` select in the Ask page's composer, preselecting the tenant default when it is available and otherwise the first available model: label, a "default" tag, and disabled options for unavailable models with the reason as their description. It loads from the proxy route on page load. With exactly one model it renders that model's label as text instead of a select. Each answer's header shows the model's label. The component has stories for one model, several, and one unavailable, and passes the Storybook accessibility gate.
 
 ## Risks / Trade-offs
 

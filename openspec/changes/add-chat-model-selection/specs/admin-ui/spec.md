@@ -2,12 +2,17 @@
 
 ### Requirement: Sandbox model picker
 
-The Ask page SHALL load the caller's models through a route handler under `src/app/api/proxy/sandbox/` and SHALL show a model picker beside the question box, with the tenant default preselected and unavailable models disabled with their reason. The picker MUST be a shared component in `src/components/` with a `*.stories.tsx` neighbour.
+The Ask page SHALL load the caller's models through a route handler under `src/app/api/proxy/sandbox/` and SHALL show a model picker beside the question box, preselecting the tenant default when it is available, otherwise the first available model, and showing unavailable models disabled with their reason. The picker MUST be a shared component in `src/components/` with a `*.stories.tsx` neighbour.
 
 #### Scenario: Unavailable model
 
 - **WHEN** one of the caller's models is unavailable
 - **THEN** its option is disabled and shows the reason
+
+#### Scenario: Default model unavailable
+
+- **WHEN** the tenant default is unavailable and a second model is available
+- **THEN** the picker preselects the second model
 
 ### Requirement: Sandbox model per question
 
