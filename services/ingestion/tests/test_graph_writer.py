@@ -404,6 +404,20 @@ async def test_edge_from_a_node_that_is_not_stored_creates_nothing():
 
 
 @pytest.mark.asyncio
+async def test_edge_to_a_blank_target_creates_nothing():
+    conn, concepts, edges = await _write(
+        {
+            "nodes": [
+                {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC}
+            ],
+            "edges": [{"source": "mod", "target": "  ", "relation": "imports"}],
+        }
+    )
+    assert _concept_names(conn) == ["mod.py"]
+    assert (concepts, edges) == (1, 0)
+
+
+@pytest.mark.asyncio
 async def test_rows_record_the_installed_graphifyy_release():
     installed = f"graphifyy/{importlib.metadata.version('graphifyy')}"
     conn, _, _ = await _write(

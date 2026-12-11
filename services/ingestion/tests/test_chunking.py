@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib.metadata
+
 from opencg_ingestion.chunking import (
     chunk_code_by_symbols,
     chunk_text,
@@ -126,10 +128,7 @@ def test_extractor_version_recorded_on_chunks(tmp_path):
     p.write_text(PYTHON_THREE_FUNCS)
     chunks = chunk_code_by_symbols(p, PYTHON_THREE_FUNCS)
     versions = {c.metadata.get("extractor_version") for c in chunks if c.metadata.get("symbol_id")}
-    # At least one symbol chunk records the version.
-    assert versions
-    for v in versions:
-        assert v and v.startswith("graphifyy/")
+    assert versions == {f"graphifyy/{importlib.metadata.version('graphifyy')}"}
 
 
 # --- heading paths (improve-retrieval-basics, design D4) ---------------------
@@ -290,6 +289,27 @@ def test_graph_with_only_stub_nodes_falls_back_to_text(tmp_path):
     chunks = chunk_code_by_symbols(p, source, graph=graph)
     assert [c.text for c in chunks] == [source.strip()]
     assert all(c.metadata.get("symbol_id") is None for c in chunks)
+
+
+def test_symbols_that_yield_no_text_fall_back_to_text(tmp_path):
+    p = tmp_path / "short.py"
+    source = "X = 1\nY = 2\n"
+    p.write_text(source)
+    graph = {
+        "nodes": [
+            {
+                "id": "short_gone",
+                "label": "gone()",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "short.py",
+                "source_location": "L99",
+            },
+        ],
+        "edges": [],
+    }
+    chunks = chunk_code_by_symbols(p, source, graph=graph)
+    assert [c.text for c in chunks] == [source.strip()]
 
 
 def test_code_fallback_chunks_get_no_heading_path(tmp_path):

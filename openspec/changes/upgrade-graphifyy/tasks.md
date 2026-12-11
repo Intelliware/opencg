@@ -56,6 +56,8 @@
   - the smoke fixture `context_tools.py`, run through `_extract_code` and `write_code_graph`, gives at least two concepts, one mapped edge and one symbol chunk (the offline form of the smoke code-graph check)
 - [x] 2.5 `make test-ingestion` and `make test-pipeline` pass, including `test_extract_code_symbol_ids_are_stable`; the advisory test passes with the stand-in `cpp` (the GNU-`cpp` variant is skipped on macOS and runs on CI's Ubuntu runner)
 
+- [x] 2.6 Design D12, added after code review round 1: the adapter replaces graphifyy's Fortran `_cpp_preprocess` with its no-`cpp` path and refuses to load if the hook is gone. The advisory checks require zero `cpp` calls from extraction, plus a potency check that the same `cpp` run directly inlines the canary from both fixture files. A test covers the fail-closed import. Verified in the ingestion image with GNU `cpp`, including the review's bypass forms (kept out of the repository)
+
 ## 3. Docs
 
 - [x] 3.1 CHANGELOG `[Unreleased]`:

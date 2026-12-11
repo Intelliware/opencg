@@ -62,7 +62,8 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - **Code ingestion on graphifyy 0.9** (`upgrade-graphifyy`):
   - more languages are recognised (COBOL, OCaml, R, Solidity, Lisp and CommonJS among them), so repositories containing them yield more documents, and some files yield more symbols;
   - names a file only references (`Path`, decorators, base classes) are no longer stored as concepts, unless a stored code-graph edge points at them;
-  - stylesheets keep the paragraph chunker.
+  - stylesheets keep the paragraph chunker;
+  - capital-F Fortran is parsed without the C preprocessor, so its `#ifdef` branches and `#define` macros are no longer expanded.
 
   Symbols both releases find keep their IDs. On the first re-ingest after the upgrade, chunks whose symbol ID changed (shell scripts) stay in the catalogue beside the new ones.
 - `make down` and `make down-v` also remove the observability overlay's containers (and, for `down-v`, its volumes) and orphaned overlay services.
@@ -77,7 +78,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Security
 
-- **graphifyy 0.9.129 fixes GHSA-pcc4-rvhr-2pr8** (`upgrade-graphifyy`). Before, a repository with capital-F Fortran sources (`.F`, `.F90`, ...) could make ingestion read a file from the ingestion host through an `#include` line, and store its content in the code graph. Rebuild the ingestion image to take the fix: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion`, then `make up-d`. `make up-d` on its own keeps the old image.
+- **graphifyy 0.9.129 fixes GHSA-pcc4-rvhr-2pr8** (`upgrade-graphifyy`). Before, a repository with capital-F Fortran sources (`.F`, `.F90`, ...) could make ingestion read a file from the ingestion host through an `#include` line, and store its content in the code graph. Because graphifyy's own filter doesn't cover every form the C preprocessor accepts, ingestion also never runs the preprocessor on repository content. Rebuild the ingestion image to take the fix: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion`, then `make up-d`. `make up-d` on its own keeps the old image.
 
 ## [0.1.0] - 2026-11-10
 

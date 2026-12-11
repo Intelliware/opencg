@@ -152,6 +152,56 @@ async def test_extract_code_extracts_once_and_chunks_from_that_graph(monkeypatch
     assert symbol_ids and set(symbol_ids) <= node_ids
 
 
+_SERVER_TEST = """import { describe, it } from "vitest";
+
+describe("toolResult", () => {
+  it("returns a result", async () => {
+    const { toolResult } = await import("./server.js");
+    toolResult();
+  });
+});
+"""
+
+
+@pytest.mark.asyncio
+async def test_extract_code_strips_the_copy_root_from_imports():
+    rel = "services/mcp-server/src/server.test.ts"
+    doc = GitDocument(
+        entity_id="parent",
+        title=rel,
+        body=_SERVER_TEST,
+        source="git",
+        source_uri=f"git://repo/{rel}",
+        source_revision="abc",
+        content_hash="hash",
+        metadata={"path": rel, "ext": ".ts"},
+    )
+    _, graph = await pipeline_runner._extract_code(_Tracer(), doc, Path(rel))
+    targets = {e["target"] for e in graph["edges"]}
+    assert "services_mcp_server_src_server_js" in targets
+    values = [n["id"] for n in graph["nodes"]] + [
+        v for e in graph["edges"] for v in (e["source"], e["target"])
+    ]
+    assert not [v for v in values if "opencg_code" in v]
+
+
+@pytest.mark.asyncio
+async def test_extract_code_leaves_a_real_file_unstripped(tmp_path, monkeypatch):
+    real = tmp_path / "real.py"
+    real.write_text(_SAMPLE, encoding="utf-8")
+    seen: list[Path | None] = []
+    extract = pipeline_runner.extract_code_graph
+
+    def spy(path, *, repo_root=None):
+        seen.append(repo_root)
+        return extract(path, repo_root=repo_root)
+
+    monkeypatch.setattr(pipeline_runner, "extract_code_graph", spy)
+    chunks, graph = await pipeline_runner._extract_code(_Tracer(), _doc("real.py"), real)
+    assert seen == [None]
+    assert graph is not None and chunks
+
+
 @pytest.mark.asyncio
 async def test_smoke_fixture_yields_a_code_graph():
     """Offline form of the smoke's "code graph populated" check."""

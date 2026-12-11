@@ -17,7 +17,7 @@ The probes behind this design ran graphifyy 0.8.38 (the lock), 0.9.70 (the first
 
 **Goals:**
 
-- Take the advisory's fix and prove, with a test, that a repository can't make ingestion read a host file.
+- Take the advisory's fix, close the same read even where that fix falls short (D12), and prove with a test that a repository can't make ingestion read a host file.
 - Keep code-symbol IDs stable across ingests and checkout locations, and identical to today's for every symbol both releases recognise.
 - Keep the code graph working in the ingestion image, whose working directory is read-only.
 - Record the real graphifyy version on every row.
@@ -144,6 +144,19 @@ Before the upgrade, both variants fail on 0.8.38: the canary becomes a concept l
 
 The fixture builder and the leak check live in a plain module, `tests/advisory_fixture.py`, with no pytest import. The test calls it, and it also runs as a script (`python services/ingestion/tests/advisory_fixture.py`). That lets the check run inside the ingestion image, which has GNU `cpp` but no pytest (`uv sync --no-dev`), as the image's runtime user with `/app` as the working directory.
 
+### D12. Never run the C preprocessor on repository content
+
+*Added during implementation, after blind code review round 1.* graphifyy 0.9's fix blanks `#include` directives with a line-by-line pattern, then hands the result to `cpp`. The C preprocessor accepts directives in more forms than such a pattern can recognise. Code review found forms that pass through 0.9.129's filter, and under the image's GNU `cpp` they still inline a file from outside the repository. The details are withheld here, because this repository is public and the forms are not yet reported upstream (open question 5). Patching the filter would mean chasing every spelling the preprocessor accepts.
+
+The adapter instead replaces `graphify.extractors.fortran._cpp_preprocess` at import, for the whole process, with graphifyy's own path for a host without `cpp`: the file's bytes with `_strip_include_directives` applied. No preprocessor ever runs, so no directive form can make it open a file. If a later graphifyy drops either name, importing the adapter raises, so ingestion fails closed instead of silently running `cpp` again. Every ingestion path that extracts code imports the adapter, and extraction runs with `parallel=False`, so no worker process starts without the replacement.
+
+The cost is fidelity in capital-F Fortran only: `#ifdef` branches and `#define` macros are no longer expanded, so a file is parsed with every branch present, which is what graphifyy already does wherever `cpp` is missing. Lower-case Fortran (`.f90`) never went through `cpp`.
+
+D11's checks change with it. The extractor must now call `cpp` zero times. To keep the fixture meaningful, each test first runs the same `cpp` (the stand-in, or GNU `cpp`) directly on both fixture files and requires that it inline the canary. In the ingestion image, the committed fixture and the review's bypass forms (kept out of the repository) are all clean through the adapter.
+
+- *Alternative: a stricter include filter before graphifyy runs `cpp`.* It has to model everything the preprocessor accepts as a directive, and any gap reopens the read. Rejected.
+- *Alternative: remove `cpp` from the ingestion image.* It doesn't cover the CLI run on a developer's machine, and it needs a multi-stage image build (open question 3). With D12 it is defence in depth only.
+
 ## Risks / Trade-offs
 
 - **[0.9 moves fast: 57 releases after 0.9.70, up to 0.9.129]** → The lock pins the release. The stable-ID test, the ID-compatibility test and the advisory test catch a later 0.9 that changes ID building or include handling. Dependabot bumps run them in `static`.
@@ -167,5 +180,6 @@ Each has a conservative default, applied in this change; the owner can change it
 
 1. **Which 0.9 release to lock?** Default: 0.9.129, the latest, the one the tests run against and the one Dependabot would propose. 0.9.70 also works (D1).
 2. **Should `indirect_call` and `dynamic_import` map to `calls` and `imports`?** Default: no. They stay dropped as unknown relations, per the baseline mapping requirement. Mapping them would add edges and belongs in its own change.
-3. **Remove `cpp` from the ingestion image as defence in depth?** Default: not here. It needs a multi-stage image build, because `build-essential` is there for wheel builds, and it is outside the item's Scope. Worth a follow-up roadmap item.
+3. **Remove `cpp` from the ingestion image as defence in depth?** Default: not here. It needs a multi-stage image build, because `build-essential` is there for wheel builds, and it is outside the item's Scope. With D12, graphifyy never calls `cpp`, so this is defence in depth only. Worth a follow-up roadmap item.
 4. **Clean up stale code chunks after the upgrade?** Default: no. It is an existing limitation for any file edit, and it would need its own requirement.
+5. **Report the bypass of graphifyy's fix upstream.** Owner action. The forms code review found get past 0.9.129's include filter. Report them privately to graphifyy's maintainers through a GitHub security advisory on their repository, not in a public issue. D12 doesn't depend on an upstream fix.

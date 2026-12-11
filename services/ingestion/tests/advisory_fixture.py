@@ -107,8 +107,9 @@ class Outcome:
 
     def problems(self, fixture: Fixture, *, stand_in: bool) -> list[str]:
         out = [f"canary content reached {where}" for where in self.leaks]
-        if not any("argv" in rec for rec in self.cpp_records):
-            out.append("cpp was never called, so the fixture proves nothing")
+        calls = sum("argv" in rec for rec in self.cpp_records)
+        if calls:
+            out.append(f"cpp ran {calls} time(s) on repository content")
         if stand_in:
             opens = {str(Path(rec["open"]).resolve()) for rec in self.cpp_records if "open" in rec}
             if str(fixture.canary.resolve()) in opens:
@@ -145,6 +146,30 @@ def build(base: Path) -> Fixture:
             f'#include "{target}"\nend subroutine {sub}\nend module {module}\n'
         )
     return Fixture(repo=repo, canary=canary, token=token, cpp_log=base / "cpp.log")
+
+
+def potent(fixture: Fixture, *, real_cpp: str | None = None) -> list[str]:
+    """Fixture files whose canary a preprocessor would inline: proof the fixture can leak.
+
+    Runs `real_cpp`, or a separate copy of the stand-in, directly on each file,
+    so its calls aren't counted as the extractor's.
+    """
+    cpp = real_cpp
+    if cpp is None:
+        script = fixture.cpp_log.parent / "potency-cpp"
+        script.write_text(
+            _STAND_IN.format(python=sys.executable, log=str(fixture.cpp_log) + ".potency")
+        )
+        script.chmod(0o755)
+        cpp = str(script)
+    leaking = []
+    for source in sorted((fixture.repo / "src").glob("*.F90")):
+        out = subprocess.run(
+            [cpp, "-w", "-P", str(source.resolve())], capture_output=True, text=True, check=False
+        )
+        if fixture.token in out.stdout:
+            leaking.append(source.name)
+    return leaking
 
 
 def gnu_cpp() -> str | None:
@@ -276,10 +301,13 @@ def main() -> int:
         return 2
     with tempfile.TemporaryDirectory(prefix="opencg-advisory-") as tmp:
         fixture = build(Path(tmp))
+        leaking = potent(fixture, real_cpp=real)
         with cpp_on_path(fixture, real_cpp=real):
             outcome = run(fixture)
         problems = outcome.problems(fixture, stand_in=False)
-    print(json.dumps({"cpp": real, "calls": len(outcome.cpp_records), "problems": problems}))
+    if len(leaking) != len(EXPECTED_SUBROUTINES):
+        problems.append(f"only {leaking} leak under cpp directly, so the fixture proves too little")
+    print(json.dumps({"cpp": real, "potent": leaking, "problems": problems}))
     return 1 if problems else 0
 
 

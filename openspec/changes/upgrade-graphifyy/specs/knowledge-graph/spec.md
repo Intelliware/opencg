@@ -25,6 +25,21 @@ Code extraction SHALL NOT follow a source file's C-preprocessor `#include` direc
 - **AND** the outside file is never opened
 - **AND** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
 
+### Requirement: Code extraction never runs the C preprocessor
+
+The ingestion service SHALL NOT run the C preprocessor on repository content during code extraction. Capital-F Fortran sources (`.F`, `.F90`, `.F95`, `.F03`, `.F08`) MUST be parsed as graphifyy parses them on a host without `cpp`: with their `#include` lines blanked and without macro expansion. If the installed graphifyy no longer exposes the hook that keeps it from running `cpp`, the ingestion service MUST refuse to start rather than extract.
+
+#### Scenario: cpp is not run for a capital-F Fortran file
+
+- **WHEN** ingestion extracts `src/leak_abs.F90` and `src/leak_rel.F90` with a `cpp` first on `PATH`
+- **THEN** that `cpp` is never invoked
+- **AND** subroutines `s` and `t` are stored
+
+#### Scenario: Missing hook fails closed
+
+- **WHEN** the installed graphifyy's Fortran extractor has no `_cpp_preprocess` function
+- **THEN** importing the ingestion service's graphifyy adapter raises an error naming the missing hook
+
 ## MODIFIED Requirements
 
 ### Requirement: Deterministic code-graph extraction during ingestion
