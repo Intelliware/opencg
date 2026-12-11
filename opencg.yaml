@@ -79,6 +79,14 @@ retrieval:
     query_prefix: true
     document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
     entitle_backfill: true
+  # Answerability coverage: which query terms the returned fragments contain, and
+  # how strongly they match, in the response and the MCP result the model reads.
+  # No model call. Off until its benchmark row is kept.
+  coverage:
+    enabled: false
+    min_term_coverage: 0.5   # below this share of supported terms, the level is weak
+    min_dense_score: 0.5     # cosine; below this best dense score, weak (null turns it off)
+    max_terms: 32
 
 embeddings:
   # How text is wrapped before embedding. Vectors record the profile name and a

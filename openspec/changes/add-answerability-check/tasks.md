@@ -5,9 +5,9 @@
 
 ## 1. Configuration and wire types
 
-- [ ] 1.1 `opencg_shared/config.py`: `RetrievalCoverageCfg` (`enabled` false, `min_term_coverage` 0.5 in [0, 1], `min_dense_score` 0.5 in [-1, 1] or `null` to turn the dense test off, `max_terms` 32 in [1, 64]) under `retrieval.coverage`; the same block, switched off, in `opencg.yaml`. Environment overrides arrive as strings, so `min_dense_score` also takes an empty string, `null` or `none` (any case) as `null`. Tests for the defaults, the bounds, `null` from YAML and from the environment, and the `OPENCG__RETRIEVAL__COVERAGE__*` overrides
-- [ ] 1.2 `opencg_shared/types.py`: `CoverageTerm` (`term`, `fragments`), `Coverage` (`level` a literal of `strong`, `partial`, `weak`, `none`; `terms`; `term_coverage`; `top_dense_score`; `note`), and `RetrievalResponse.coverage: Coverage | None = None`, exported from `opencg_shared`. The TypeScript mirrors in `packages/shared/src/index.ts` (`coverage?: Coverage | null`)
-- [ ] 1.3 `opencg_shared/metrics.py`: `opencg_retrieval_coverage_total{tenant,level}` and `record_coverage(tenant, level)`. A test that the family is registered
+- [x] 1.1 `opencg_shared/config.py`: `RetrievalCoverageCfg` (`enabled` false, `min_term_coverage` 0.5 in [0, 1], `min_dense_score` 0.5 in [-1, 1] or `null` to turn the dense test off, `max_terms` 32 in [1, 64]) under `retrieval.coverage`; the same block, switched off, in `opencg.yaml`. Environment overrides arrive as strings, so `min_dense_score` also takes an empty string, `null` or `none` (any case) as `null`. Tests for the defaults, the bounds, `null` from YAML and from the environment, and the `OPENCG__RETRIEVAL__COVERAGE__*` overrides
+- [x] 1.2 `opencg_shared/types.py`: `CoverageTerm` (`term`, `fragments`), `Coverage` (`level` a literal of `strong`, `partial`, `weak`, `none`; `terms`; `term_coverage`; `top_dense_score`; `note`), and `RetrievalResponse.coverage: Coverage | None = None`, exported from `opencg_shared`. The TypeScript mirrors in `packages/shared/src/index.ts` (`coverage?: Coverage | null`)
+- [x] 1.3 `opencg_shared/metrics.py`: `opencg_retrieval_coverage_total{tenant,level}` and `record_coverage(tenant, level)`. A test that the family is registered
 
 ## 2. Pipeline coverage stage (D1–D4, D9, D11)
 
