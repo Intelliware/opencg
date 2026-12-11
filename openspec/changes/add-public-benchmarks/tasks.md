@@ -13,9 +13,9 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 2. Seeding and the CI guard
 
-- [ ] 2.1 `seed.sh` and `common.sh`: `PUBLIC_SET` (refused with `CORPUS`, `CORPUS_DIR` or a `PACK` other than `all`), prepare first, refuse a stack holding any live document outside the set (packs included) before ingesting, personas and service accounts, no packs, `demo/.corpus/.seeded` removed, one ingest of `docs/` as `public` with extraction forced off, then the count check (documents classified `public` equal the tree's, no entity under the prefix with another classification) (D3)
-- [ ] 2.2 `Makefile`: `PUBLIC_SET` on `demo-seed`; `bench-public` and `bench-public-report`
-- [ ] 2.3 `scripts/check-bench-workflows.py`: `bench-public`, `bench-public-report`, `public_sets.py`, and `PUBLIC_SET` with `demo-seed`, in an `env:` block, with `export` or through `$GITHUB_ENV`; its tests (D11)
+- [x] 2.1 `seed.sh` and `common.sh`: `PUBLIC_SET` (refused with `CORPUS`, `CORPUS_DIR` or a `PACK` other than `all`), prepare first, refuse a stack holding any live document outside the set (packs included) before ingesting, personas and service accounts, no packs, `demo/.corpus/.seeded` removed, one ingest of `docs/` as `public` with extraction forced off, then the count check (documents classified `public` equal the tree's, no entity under the prefix with another classification) (D3)
+- [x] 2.2 `Makefile`: `PUBLIC_SET` on `demo-seed`; `bench-public` and `bench-public-report`
+- [x] 2.3 `scripts/check-bench-workflows.py`: `bench-public`, `bench-public-report`, `public_sets.py`, and `PUBLIC_SET` with `demo-seed`, in an `env:` block, with `export` or through `$GITHUB_ENV`; its tests (D11)
 
 ## 3. Harness hooks (Juniper Bay unchanged)
 

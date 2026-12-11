@@ -41,7 +41,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -171,8 +171,8 @@ demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS
 	@mkdir -p demo/.corpus
 	$(DEMO_COMPOSE) up -d --wait
 
-demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus
-	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" ./demo/scripts/seed.sh $(PACK)
+demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus; PUBLIC_SET=<name> seeds a public benchmark set alone
+	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" PUBLIC_SET="$(PUBLIC_SET)" ./demo/scripts/seed.sh $(PACK)
 
 demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PACK=...
 	./demo/scripts/reset.sh $(PACK)
@@ -198,6 +198,20 @@ bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>]
 	  $(if $(KEEP_TARGET),--keep-target $(KEEP_TARGET)) \
 	  $(if $(filter 1,$(REFRESH_REFERENCE)),--refresh-reference) \
 	  $(if $(CORPUS_DIR),--corpus-dir $(CORPUS_DIR))
+
+# Public benchmark sets (add-public-benchmarks; docs/BENCHMARK.md), by hand, never in CI.
+BENCH_PUBLIC_ARGS = $(if $(SET),--set $(SET)) $(if $(ARMS),--arms $(ARMS)) \
+	$(if $(MODELS),--models $(MODELS)) $(if $(RUNS),--runs $(RUNS)) $(if $(SAMPLE),--sample $(SAMPLE)) \
+	$(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME)) \
+	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CONCURRENCY),--concurrency $(CONCURRENCY))
+bench-public: ## Run a public set by hand: make bench-public SET=multihop-rag|fiqa [ARMS=...] [SAMPLE=...] (see docs/BENCHMARK.md)
+	@test -n "$(SET)$(RESUME)" || { echo "usage: make bench-public SET=<name>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-run $(BENCH_PUBLIC_ARGS)
+
+bench-public-report: ## Score a public run offline: make bench-public-report RUN=<id> [BASELINE=<id>]
+	@test -n "$(RUN)" || { echo "usage: make bench-public-report RUN=<run-id>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-report --run $(RUN) \
+	  $(if $(BASELINE),--baseline $(BASELINE))
 
 bench-target: ## Fix a change's target metric before its scored run: make bench-target ARM=A4-<name> TARGET=<metric>
 	@test -n "$(ARM)" && test -n "$(TARGET)" || { echo "usage: make bench-target ARM=<A4 arm> TARGET=<metric>" >&2; exit 2; }
