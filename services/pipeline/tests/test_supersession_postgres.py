@@ -65,6 +65,8 @@ async def _run(conn) -> None:
     tenant = f"sup-test-{uuid.uuid4().hex[:12]}"
     ns = uuid.uuid4()
 
+    names: dict[str, str] = {}  # every inserted row's ID -> its name
+
     def uid(name: str) -> str:
         return str(uuid.uuid5(ns, name))
 
@@ -76,11 +78,14 @@ async def _run(conn) -> None:
     await conn.execute(index_sql)
     await conn.execute(index_sql)  # re-running is safe
 
-    async def row(name, uri, *, cls="internal", owner=tenant, tomb=False, parent=None, **meta):
+    async def row(
+        name, uri, *, cls="internal", owner=tenant, tomb=False, parent=None, source="git", **meta
+    ):
+        names[uid(owner + name)] = name
         await conn.execute(
             """INSERT INTO opencg.entity (entity_id, tenant, source, source_uri, body,
                content_hash, classification, metadata, parent_entity_id, tombstoned_at)
-               VALUES ($1, $2, 'git', $3, 'b', 'h', $4, $5::jsonb, $6,
+               VALUES ($1, $2, $8, $3, 'b', 'h', $4, $5::jsonb, $6,
                        CASE WHEN $7 THEN now() END)""",
             uid(owner + name),
             owner,
@@ -89,6 +94,7 @@ async def _run(conn) -> None:
             json.dumps(meta),
             uid(owner + parent) if parent else None,
             tomb,
+            source,
         )
 
     async def doc(name, repo="pricing", **kw):
@@ -118,14 +124,14 @@ async def _run(conn) -> None:
     await row("na", f"na-{tenant}.md", doc_id="na")
     await row("sl-v1", f"a/{tenant}/c", doc_id="sl-v1", superseded_by=["sl"])  # schemeless
     await row("sl", f"q/{tenant}/c", doc_id="sl")
+    await doc("src-v1", doc_id="src-v1", superseded_by=["src"])  # another source
+    await row("src", f"web://pricing-{tenant}/src.md", source="web", doc_id="src")
+    await row("src2", f"git://pricing-{tenant}/src2.md", source="web", doc_id="src2-new",
+              supersedes=["src2-v1"])  # fmt: skip
+    await doc("src2-v1", doc_id="src2-v1")
     await doc("plain")
 
-    names = [
-        "fee-v1", "fee", "fee-v1#0", "rate-v1", "rate", "lost-v1", "tomb-v1", "x-v1",
-        "handbook", "conf", "pub", "a", "b", "v1", "v2", "v3", "t-v1", "scalar-v1",
-        "na-v1", "sl-v1", "plain",
-    ]  # fmt: skip
-    ids = {uid(tenant + n): n for n in names}
+    ids = {i: n for i, n in names.items() if i != uid(tenant + "-other" + "t")}
     store = CatalogStore("postgresql://unused")
     store._pool = _OneConnection(conn)  # type: ignore[assignment]
     docs, successors = await store.supersession_links(tenant=tenant, entity_ids=list(ids))

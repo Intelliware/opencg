@@ -47,13 +47,15 @@ When a document replaces an older version, the tool leaves the older version out
 A fragment from a versioned document carries a `version` object, so the model can say which version answered. `status` is `current` or `superseded`, and the other fields are the document's own declarations. Fragments from other documents have no `version` key.
 
 ```json
-"version": {
-  "document_id": "fee-schedule",
-  "version": "1.5",
-  "effective": "2026-09-01",
-  "status": "current",
-  "supersedes": ["fee-schedule-v1"],
-  "superseded_by": []
+{
+  "version": {
+    "document_id": "fee-schedule",
+    "version": "1.5",
+    "effective": "2026-09-01",
+    "status": "current",
+    "supersedes": ["fee-schedule-v1"],
+    "superseded_by": []
+  }
 }
 ```
 

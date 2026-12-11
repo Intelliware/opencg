@@ -40,7 +40,7 @@
 ## 7. Offline checks
 
 - [ ] 7.1 `make lint typecheck test-shared test-pipeline test-ingestion test-mcp test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-supersession-aware-retrieval --strict`
-- [ ] 7.2 Blind code review; address every finding
+- [x] 7.2 Blind code review; address every finding (two rounds; both reviewers approved round 2)
 
 ## 8. Live stack (owner)
 

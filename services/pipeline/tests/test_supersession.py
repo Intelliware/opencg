@@ -283,6 +283,12 @@ def test_the_superseded_version_is_left_out_and_audited():
     catalog = _versions_catalog([_hit("old-0"), _hit("new-0"), _hit("other")])
     client, audit = _client(catalog, opa)
     before = _counted("excluded")
+    latency_count = (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_stage_latency_seconds_count", {"stage": "supersession"}
+        )
+        or 0.0
+    )
     resp = client.post("/retrieve", json=_body())
     assert resp.status_code == 200, resp.text
     frags = resp.json()["fragments"]
@@ -308,8 +314,22 @@ def test_the_superseded_version_is_left_out_and_audited():
     }
     assert row["retriever_versions"]["supersession"] == "exclude"
     assert _counted("excluded") == before + 1
-    stages = [s["stage"] for s in resp.json()["usage"]["by_stage"]]
-    assert stages == ["identity", "hybrid_retrieval", "supersession", "entitle", "assemble"]
+    by_stage = resp.json()["usage"]["by_stage"]
+    assert [s["stage"] for s in by_stage] == [
+        "identity",
+        "hybrid_retrieval",
+        "supersession",
+        "entitle",
+        "assemble",
+    ]
+    [sup_usage] = [s for s in by_stage if s["stage"] == "supersession"]
+    assert (sup_usage["tokens_in"], sup_usage["tokens_out"], sup_usage["model"]) == (0, 0, None)
+    assert (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_stage_latency_seconds_count", {"stage": "supersession"}
+        )
+        == latency_count + 1
+    )
     spans = {s.name: s for s in EXPORTER.get_finished_spans()}
     sup = spans["pipeline.supersession"].attributes
     assert (sup["mode"], sup["candidates_in"], sup["superseded"], sup["demoted"]) == (
@@ -318,6 +338,7 @@ def test_the_superseded_version_is_left_out_and_audited():
         1,
         0,
     )
+    assert "latency_ms" in sup
     assert spans["pipeline.retrieve"].attributes["superseded_excluded"] == 1
 
 
