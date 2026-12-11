@@ -189,22 +189,24 @@ def convert_beir(files: dict[str, Path], out: Path, split: str = "test") -> dict
         corpus = z.read(member("/corpus.jsonl")).decode("utf-8")
         queries = z.read(member("/queries.jsonl")).decode("utf-8")
         qrels_text = z.read(member(f"/qrels/{split}.tsv")).decode("utf-8")
-    written: set[str] = set()
+    seen: set[str] = set()
+    written = 0
     skipped = 0
     for line in corpus.splitlines():
         if not line.strip():
             continue
         rec = json.loads(line)
         doc = str(rec["_id"])
-        if not _DOC_ID.match(doc) or doc in written:
+        if not _DOC_ID.match(doc) or doc in seen:
             raise PublicSetError(f"passage ID {doc!r} is not a usable, unique file name")
+        seen.add(doc)
         text = str(rec.get("text") or "").strip()
         if not text:
             skipped += 1
             continue
         title = _one_line(rec.get("title"))
         _write(out / "docs" / f"{doc}.md", (f"# {title}\n\n" if title else "") + text + "\n")
-        written.add(doc)
+        written += 1
     qrels: dict[str, dict[str, int]] = {}
     for n, line in enumerate(qrels_text.splitlines()):
         if n == 0 or not line.strip():
@@ -228,7 +230,7 @@ def convert_beir(files: dict[str, Path], out: Path, split: str = "test") -> dict
             "skipped_empty_passages": skipped,
         },
     )
-    return {"documents": len(written), "queries": len(qrels), "skipped_empty": skipped}
+    return {"documents": written, "queries": len(qrels), "skipped_empty": skipped}
 
 
 CONVERTERS = {"multihop-rag": convert_multihop, "beir": convert_beir}

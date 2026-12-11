@@ -322,6 +322,7 @@ async def _public_run(args: argparse.Namespace) -> int:
                 retry_missing=args.retry_missing,
                 unpinned_ok=os.environ.get("BENCH_UNPINNED") == "1",
             )
+            pr.check_retrieval_options(ref, opts)  # before any secret is read
             secrets.update(load_secrets({READER}))  # serially, kcadm
             rs = public.load_retrieval(ref)
             run = pr.RetrievalRun(stack, rs, store, int(cfg.get("concurrency", 8)))
@@ -334,6 +335,14 @@ async def _public_run(args: argparse.Namespace) -> int:
 
             from opencg_bench.models import ModelSetupError, check_keys, setup_models
 
+            default = int(pub.get("per_type", public.DEFAULT_PER_TYPE))
+            sample_arg = restored.get("sample") if previous else (args.sample or str(default))
+            if sample_arg != "all" and not (sample_arg.isdigit() and int(sample_arg) >= 1):
+                print(
+                    f"✗ SAMPLE must be all or a positive number, not {sample_arg}", file=sys.stderr
+                )
+                return 2
+            per_type = None if sample_arg == "all" else int(sample_arg)
             model_keys = restored.get("models") or (
                 args.models.split(",") if args.models else plan_models(cfg)
             )
@@ -351,9 +360,6 @@ async def _public_run(args: argparse.Namespace) -> int:
             if not seed:
                 print("✗ bench/config.yaml has no public.sample_seed", file=sys.stderr)
                 return 2
-            default = int(pub.get("per_type", public.DEFAULT_PER_TYPE))
-            sample_arg = restored.get("sample") if previous else (args.sample or str(default))
-            per_type = None if sample_arg == "all" else int(sample_arg)
             ds = public.load_multihop(ref)
             ds.questions = public.sample(ds.questions, seed, per_type)
             cfg["planning"] = pr.public_planning(cfg, ref.name)

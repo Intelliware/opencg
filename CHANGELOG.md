@@ -75,8 +75,6 @@ The first public release.
 
 ### Added
 
-- **Public benchmark datasets** (`add-public-benchmarks`): MultiHop-RAG (ODC-BY 1.0) runs across the benchmark's answering arms, and FiQA-2018 from BEIR (non-commercial terms; its download needs `BENCH_ACCEPT_LICENCE=fiqa`) is scored on retrieval only, openCG against plain RAG, by nDCG@10, recall@10 and recall@100. `demo/scripts/public_sets.py` downloads a set pinned by SHA-256 in `demo/public-sets.json` and converts it; nothing is vendored. `make demo-seed PUBLIC_SET=<name>` loads a set alone on a fresh stack with extraction off; `make bench-public SET=<name>` and `make bench-public-report RUN=<id>` run and score it. Public results are descriptive: they leave the pre-registered hypotheses, the keep rule and the ledger unchanged. `make check-bench-workflows` also refuses a workflow that runs a public set. See `docs/BENCHMARK.md` "Public datasets".
-
 - **Retrieval pipeline and MCP server** (`bootstrap-thin-mvp`). A TypeScript MCP server and a Python pipeline: stub identity, hybrid retrieval (Qdrant dense search fused with Postgres full-text search by reciprocal rank fusion), token-budgeted assembly, and an append-only audit log. Embeddings come from a compose-internal Ollama.
 - **Git ingestion** (`bootstrap-thin-mvp`, `adopt-graphifyy`). A CLI and HTTP API that clone, chunk, embed and catalogue a repository. graphifyy provides language-aware file discovery and code symbols.
 - **Admin UI** (`add-admin-vector-and-content`): vector search, an entity browser with detail, lineage and tombstoning, and ingestion control with a "Run now" form.

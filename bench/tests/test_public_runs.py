@@ -272,7 +272,7 @@ async def test_baseline_comparability(tmp_path, prepared):
     ref, d, *_ = await _run_multihop(tmp_path, run_id="d", arms=["A2"], runs=3, unpinned_ok=True)
     man = d.store.manifest() | {"publishable": False}
     d.store.write_manifest(man)
-    with pytest.raises(public_report.PublicReportError, match="publishable"):
+    with pytest.raises(public_report.PublicReportError, match="the baseline isn't"):
         public_report.build(a.store, d.store, resamples=50)
     # a model's digest drifting isn't a settings difference
     man = b.store.manifest()
@@ -338,6 +338,7 @@ async def test_fiqa_outage_is_missing_and_withheld(tmp_path, prepared):
     assert a3[0]["outcome"] == "missing" and a3[0]["missing_reason"] == "server_error"
     card = public_report.build(run.store, resamples=50)
     assert card["arms"]["A3"]["ndcg_at_10"]["withheld"] is True  # 1 of 2 missing
+    assert "withheld (50.0% missing)" in (run.store.dir / "scorecard.md").read_text()
     assert card["differences"][0]["withheld"] is True
     stack.outage_for.clear()
     assert await run.execute(retrieval_keys(rs, opts.arms, 1, None), True) == 1
@@ -369,3 +370,74 @@ def test_fixture_questions_cover_every_type():
         "temporal_query",
         "null_query",
     }
+
+
+async def test_confidential_fragments_are_reported(tmp_path, prepared):
+    ref, runner, stack, _, opts = _multihop(tmp_path, arms=["A2"], unpinned_ok=True)
+    stack.extra = [
+        {
+            "entity_id": "00000000-0000-0000-0000-000000000001",
+            "source_uri": f"{PACK_PREFIX}wealth-confidential/fees.md#chunk=0",
+            "title": "fees.md (chunk 0)",
+            "text": "Confidential fees.",
+            "score": 2.0,
+            "classification": "confidential:wealth",
+        }
+    ]
+    await start_answering(runner, ref, opts, SEED)
+    await run_answering(runner, opts, SEED)
+    card = public_report.build(runner.store, resamples=50)
+    shown = card["extras"]["gemma"]["A2"]["confidential_fragments_shown"]
+    assert shown == 3 * len(runner.ds.questions)  # one per conversation, three runs
+    assert "| A2 |" in (runner.store.dir / "scorecard.md").read_text()
+
+
+async def test_a_different_tree_stops_the_report(tmp_path, prepared):
+    ref, runner, *_ = await _run_multihop(tmp_path, arms=["A0"], runs=3)
+    man = runner.store.manifest() | {"set_tree_sha256": "0" * 64}
+    runner.store.write_manifest(man)
+    with pytest.raises(public_report.PublicReportError, match="tree hash differs"):
+        public_report.build(runner.store, resamples=50)
+
+
+async def test_resume_refuses_changed_inputs(tmp_path, prepared, monkeypatch):
+    import opencg_bench.public_run as pr
+
+    copy = tmp_path / "public-sets.json"
+    copy.write_text("{}\n")
+    monkeypatch.setitem(pr.PUBLIC_INPUT_FILES, "public-sets.json", copy)
+    ref, runner, _, _, opts = _multihop(tmp_path, arms=["A0"])
+    await start_answering(runner, ref, opts, SEED)
+    copy.write_text('{"edited": true}\n')
+    ref, runner, _, _, opts = _multihop(tmp_path, arms=["A0"], resume="m1")
+    with pytest.raises(RunError, match="inputs"):
+        await start_answering(runner, ref, opts, SEED)
+
+
+async def test_baseline_with_another_run_count(tmp_path, prepared):
+    ref, a, *_ = await _run_multihop(tmp_path, run_id="a", arms=["A3"], runs=3)
+    ref, b, *_ = await _run_multihop(tmp_path, run_id="b", arms=["A2"], runs=4)
+    card = public_report.build(a.store, b.store, resamples=50)
+    a2 = card["arms"]["gemma"]["A2"]
+    assert a2["missing"]["entitled_accuracy"]["share"] == 0.0  # planned from its own 4 runs
+    assert "withheld" not in a2["entitled"]["accuracy"]
+
+
+async def test_fiqa_later_row_against_a_baseline_a3(tmp_path, prepared):
+    ranked = {QUERIES["1"]: ["10"], QUERIES["2"]: ["11", "12"]}
+    ref, rs, stack, base, opts = _fiqa(tmp_path, run_id="b", arms=["A3"], ranked=ranked)
+    await start_retrieval(base, ref, opts)
+    await base.execute(retrieval_keys(rs, opts.arms, 1, None), False)
+    ref, rs, stack, new, opts = _fiqa(tmp_path, run_id="n", arms=["A4-x"], ranked=ranked)
+    await start_retrieval(new, ref, opts)
+    await new.execute(retrieval_keys(rs, opts.arms, 1, None), False)
+    card = public_report.build(new.store, base.store, resamples=50)
+    diff = [d for d in card["differences"] if d["new"] == "A4-x" and d["reference"] == "A3"]
+    assert len(diff) == 3 and diff[0]["difference"] == 0.0
+
+
+def test_sample_needs_one_per_type(prepared):
+    ds = public.load_multihop(public.resolve_public("multihop-rag"))
+    with pytest.raises(public.PublicSetError, match="at least one"):
+        public.sample(ds.questions, SEED, 0)
+    assert len(public.sample(ds.questions, SEED, 1)) == 4

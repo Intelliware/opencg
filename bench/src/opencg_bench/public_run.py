@@ -38,7 +38,7 @@ from opencg_bench.public import (
     sample_hash,
 )
 from opencg_bench.public_scoring import PUBLIC_SCORER_VERSION
-from opencg_bench.results import Key, RunStore
+from opencg_bench.results import Key, RunStore, sha256_file
 from opencg_bench.runner import Options, RunError, Runner, bench_tree, plan, retrieval_schema
 from opencg_bench.settings import BENCH, DEMO, plan_models
 
@@ -183,6 +183,10 @@ RESUME_KEYS = (
     "configuration_hash",
     "retrieval_schema",
     "bench_tree",
+    "git_sha",
+    "question_set_hash",
+    "model_settings",
+    "windows",
 )
 
 
@@ -211,6 +215,9 @@ def _resume_or_claim(store: RunStore, manifest: dict, resume: bool) -> dict:
     if resume:
         previous = store.manifest()
         differ = [k for k in RESUME_KEYS if previous.get(k) != manifest.get(k)]
+        current = {n: sha256_file(p) for n, p in PUBLIC_INPUT_FILES.items() if p.is_file()}
+        if current != previous.get("inputs"):
+            differ.append("inputs")
         if previous.get("publishable") and not manifest.get("publishable"):
             differ.append("publishable (the preflight now waives a check)")
         if differ:
@@ -450,8 +457,8 @@ class RetrievalRun:
         return len(todo)
 
 
-async def start_retrieval(run: RetrievalRun, ref: PublicRef, opts: PublicOptions) -> dict:
-    """Preflight and manifest for a retrieval set: no model, no cost gate (D7)."""
+def check_retrieval_options(ref: PublicRef, opts: PublicOptions) -> None:
+    """A retrieval set's arms and models, checked before any secret is read (D7)."""
     _check_arms(opts.arms, [])
     if opts.models:
         raise RunError(f"{ref.label} has no answering model: leave MODELS out")
@@ -461,6 +468,11 @@ async def start_retrieval(run: RetrievalRun, ref: PublicRef, opts: PublicOptions
             f"{ref.label} is scored on retrieval only: {', '.join(wrong)} isn't A2, A3 "
             "or A4 onward"
         )
+
+
+async def start_retrieval(run: RetrievalRun, ref: PublicRef, opts: PublicOptions) -> dict:
+    """Preflight and manifest for a retrieval set: no model, no cost gate (D7)."""
+    check_retrieval_options(ref, opts)
     started = run.now()
     pf = await public_preflight(run.stack, ref, run.rs.queries[0][1], opts.unpinned_ok)
     async with run.stack.mcp(READER) as session:

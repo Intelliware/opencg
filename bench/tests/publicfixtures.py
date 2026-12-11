@@ -153,13 +153,14 @@ class PublicStack:
         self.outage_for: set[str] = set()  # query texts whose A3 call is an outage
         self.calls: list[tuple[str, dict]] = []
         self.probe_fragments = True
+        self.extra: list[dict] = []  # fragments ranked first for every query (a pack's)
 
     def _order(self, query: str) -> list[str]:
         first = list(self.ranked.get(query, []))
         return first + [d for d in sorted(self.texts) if d not in first]
 
     def _frags(self, query: str, limit: int) -> list[dict]:
-        out = []
+        out = list(self.extra)
         for i, did in enumerate(self._order(query)[:limit]):
             out.append(
                 {

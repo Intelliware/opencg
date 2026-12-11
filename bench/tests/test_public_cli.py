@@ -60,3 +60,18 @@ def test_report_refuses_a_juniper_bay_run(_results: Path, capsys) -> None:
     store.write_manifest({"run_type": "scored"})
     assert cli.main(["public-report", "--run", "r3"]) == 1
     assert "not a public run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["-1", "0", "abc"])
+def test_sample_must_be_all_or_positive(prepared, bad: str, capsys) -> None:
+    assert cli.main(["public-run", "--set", "multihop-rag", "--sample", bad]) == 2
+    assert "SAMPLE must be all or a positive number" in capsys.readouterr().err
+
+
+def test_fiqa_arms_are_checked_before_any_secret(prepared, monkeypatch, capsys) -> None:
+    def no_secrets(_):
+        raise AssertionError("no secret may be read for a bad plan")
+
+    monkeypatch.setattr(cli, "load_secrets", no_secrets)
+    assert cli.main(["public-run", "--set", "fiqa", "--arms", "A0"]) == 1
+    assert "retrieval only" in capsys.readouterr().err

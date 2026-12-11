@@ -169,6 +169,8 @@ def sample(questions: list[Question], seed: str, per_type: int | None) -> list[Q
     None takes every question."""
     if per_type is None:
         return sorted(questions, key=lambda q: q.id)
+    if per_type < 1:
+        raise PublicSetError(f"a sample needs at least one question per type, not {per_type}")
     by_kind: dict[str, list[Question]] = defaultdict(list)
     for q in questions:
         by_kind[q.kind].append(q)

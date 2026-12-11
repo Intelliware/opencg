@@ -247,6 +247,15 @@ def test_repeated_passage_id_is_refused(
     assert not (cache / "public" / "fiqa-v1").exists()
 
 
+def test_repeated_id_after_an_empty_passage_is_refused(
+    pins: dict, sources: dict[str, Path], cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BENCH_ACCEPT_LICENCE", "fiqa")
+    _rezip(sources, pins, [PASSAGES[1], dict(PASSAGES[1], text="now with text")])
+    with pytest.raises(ps.PublicSetError, match="usable, unique file name"):
+        ps.prepare("fiqa", pins)
+
+
 def test_main_prints_seed_assignments(
     pins: dict, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

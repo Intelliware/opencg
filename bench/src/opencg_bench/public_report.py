@@ -124,14 +124,18 @@ def answering_rows(
     (a conversation never run is missing, `not_run`), and the figures only a public card
     has: the paper's metric, all-evidence recall, A1's evidence in context, confidential
     fragments shown."""
-    opts = PublicOptions(
-        arms=runs.arms,
-        models=list(man["models"]),
-        runs=int(man["runs"]),
-        limit=man.get("limit"),
-        kinds=list(man["kinds"]),
-    )
     accounts: dict[str, str] = {}
+    keys: list[Key] = []
+    for arm in runs.arms:  # each arm planned from its own run's manifest
+        own = runs.arm_store[arm].manifest()
+        opts = PublicOptions(
+            arms=[arm],
+            models=list(own["models"]),
+            runs=int(own["runs"]),
+            limit=own.get("limit"),
+            kinds=list(own["kinds"]),
+        )
+        keys += plan(ds, accounts, harness_options(opts), own["sample_seed"])
     questions = {q.id: q for q in ds.questions}
     evals = defaultdict(list)
     for e in evaluations(ds, accounts):
@@ -143,7 +147,7 @@ def answering_rows(
     all_evidence: dict = defaultdict(list)
     a1_in: dict = defaultdict(list)
     shown: dict = defaultdict(int)
-    for key in plan(ds, accounts, harness_options(opts), man["sample_seed"]):
+    for key in keys:
         tries = runs.attempts.get(key) or [_not_run(key)]
         rec = tries[-1]
         q = questions[key.question]
@@ -263,7 +267,16 @@ def _withhold(entries: list[dict], rows: list[Row]) -> list[dict]:
 def retrieval_card(
     runs: _Runs, man: dict, rs: RetrievalSet, ref: PublicRef, resamples: int
 ) -> dict:
-    planned = retrieval_keys(rs, runs.arms, int(man["runs"]), man.get("limit"))
+    planned = [
+        k
+        for arm in runs.arms
+        for k in retrieval_keys(
+            rs,
+            [arm],
+            int(runs.arm_store[arm].manifest()["runs"]),
+            runs.arm_store[arm].manifest().get("limit"),
+        )
+    ]
     arms = sorted(runs.arms, key=lambda a: (base_arm(a), a))
     values: dict[str, dict[str, dict[str, float]]] = {}
     per_arm: dict[str, dict] = {}
@@ -297,7 +310,12 @@ def retrieval_card(
             means = {q: sum(v) / len(v) for q, v in sorted(by_q.items()) if v}
             values[arm][name] = means
             if share > LIMIT:
-                block[name] = {"mean": None, "interval": None, "withheld": True}
+                block[name] = {
+                    "mean": None,
+                    "interval": None,
+                    "withheld": True,
+                    "missing_share": _r(share),
+                }
                 continue
             xs = list(means.values())
             lo, hi = stats.bootstrap(xs, stats.mean, resamples) if xs else (None, None)
@@ -308,7 +326,7 @@ def retrieval_card(
         per_arm[arm] = block
     diffs = []
     for new in [a for a in arms if base_arm(a) == "A3"]:
-        for ref_arm in [a for a in arms if base_arm(a) == "A2"]:
+        for ref_arm in [a for a in arms if a != new]:  # A2, and an earlier A3 for an A4 row
             for name in RANKING_METRICS:
                 entry: dict = {"new": new, "reference": ref_arm, "metric": name}
                 if per_arm[new][name].get("withheld") or per_arm[ref_arm][name].get("withheld"):
@@ -367,7 +385,8 @@ def comparability_problems(run: dict, baseline: dict) -> list[str]:
         if _settings(run) != _settings(baseline):
             out.append("model settings differ")
     if bool(run.get("publishable")) != bool(baseline.get("publishable")):
-        out.append("one run is publishable and the other isn't")
+        which = "the baseline" if run.get("publishable") else "the run"
+        out.append(f"one run is publishable and the other isn't: {which} isn't")
     return out
 
 
@@ -526,7 +545,9 @@ def _retrieval_md(card: dict) -> list[str]:
     ]
     for arm, b in card["arms"].items():
         cells = [
-            "withheld" if b[m].get("withheld") else _pct(b[m]["mean"]) + _iv(b[m]["interval"])
+            f"withheld ({_pct(b['missing_share'])} missing)"
+            if b[m].get("withheld")
+            else _pct(b[m]["mean"]) + _iv(b[m]["interval"])
             for m in RANKING_METRICS
         ]
         lines.append(
@@ -580,6 +601,27 @@ def _answering_md(card: dict) -> list[str]:
                 f"{_pct(x.get('paper_metric'))} | {_rate_cell(b['unanswerable']['abstention'])} "
                 f"| {_pct(b['entitled']['citation'])} | {_pct(x.get('all_evidence_recall'))} | "
                 f"{_num(x.get('confidential_fragments_shown'))} |"
+            )
+        lines += [
+            "",
+            "### Retrieval recall",
+            "",
+            "First evidence article in the first retrieval call's top 1, 3 and 5 documents, and "
+            "in any call; every other evidence article in any call; and every evidence article.",
+            "",
+            "| Arm | First call @1 | @3 | @5 | First evidence | Other evidence | All evidence "
+            "| Audit candidates, first evidence |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for arm, b in arms.items():
+            rc = b["entitled"]["recall"]
+            if not rc:
+                continue
+            x = extras.get(arm) or {}
+            lines.append(
+                f"| {arm} | {_pct(rc['first_at_1'])} | {_pct(rc['first_at_3'])} | "
+                f"{_pct(rc['first_at_5'])} | {_pct(rc['conversation'])} | {_pct(rc['support'])} | "
+                f"{_pct(x.get('all_evidence_recall'))} | {_pct(rc['candidate_conversation'])} |"
             )
         a1 = [(arm, extras.get(arm) or {}) for arm in arms if base_arm(arm) == "A1"]
         for arm, x in a1:
