@@ -65,6 +65,8 @@ def _boundary_cut(window: str) -> int:
 
 def truncate(text: str, token_budget: int, tokens_per_char: float) -> str | None:
     """The longest boundary-cut head of `text` that fits with the marker, or None."""
+    if token_budget <= 0:
+        return None
     limit = len(text) + len(MARKER) if tokens_per_char <= 0 else int(token_budget / tokens_per_char)
     while limit > 0 and math.ceil(limit * tokens_per_char) > token_budget:
         limit -= 1  # guard against float rounding in the division above

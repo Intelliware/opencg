@@ -153,7 +153,7 @@ async def test_a_score_count_mismatch_falls_back():
 async def test_span_attributes_per_path():
     fake = FakeReranker([0.1, 0.9])
     scored = await _run(fake, [_c("A"), _c("B")], top_k=1)
-    attrs = rerank.span_attributes(scored, fake)
+    attrs = rerank.span_attributes(scored, fake, cost_usd=0.0)
     assert attrs == {
         "candidates_in": 2,
         "kept": 1,
@@ -165,17 +165,17 @@ async def test_span_attributes_per_path():
         "cost_usd": 0.0,
         "cost_priced": True,
     }
-    scored.cost_usd = None
-    assert rerank.span_attributes(scored, fake)["cost_usd"] == -1.0
-    assert rerank.span_attributes(scored, fake)["cost_priced"] is False
+    unpriced = rerank.span_attributes(scored, fake, cost_usd=None)
+    assert unpriced["cost_usd"] == -1.0
+    assert unpriced["cost_priced"] is False
 
     skipped = await _run(fake, [_c("A")])
-    attrs = rerank.span_attributes(skipped, fake)
+    attrs = rerank.span_attributes(skipped, fake, cost_usd=None)
     assert attrs["tokens_in"] == 0 and attrs["fallback"] is False
     assert "cost_usd" not in attrs
 
     failed = await _run(FakeReranker(error=httpx.ConnectError("x")), [_c("A"), _c("B")])
-    attrs = rerank.span_attributes(failed, fake)
+    attrs = rerank.span_attributes(failed, fake, cost_usd=None)
     assert attrs["fallback"] is True and attrs["fallback_reason"] == "transport"
     assert attrs["tokens_in"] == 0 and "cost_usd" not in attrs
 

@@ -210,6 +210,7 @@ def test_rerank_pool_sizes_retrieval_and_entitlement_and_reorders():
 
     fake = FakeReranker(scores)
     tokens_before = _rerank_tokens()
+    latency_before = _stage_count("rerank")
     client, audit, catalog, opa = _client(hits, reranker=fake)
     resp = client.post("/retrieve", json=_body(5))
     assert resp.status_code == 200
@@ -259,6 +260,41 @@ def test_rerank_pool_sizes_retrieval_and_entitlement_and_reorders():
     assert span.attributes["fallback"] is False
     assert (span.attributes["candidates_in"], span.attributes["kept"]) == (20, 5)
     assert "latency_ms" in span.attributes
+    assert (span.attributes["cost_usd"], span.attributes["cost_priced"]) == (0.0, True)
+    assert _stage_count("rerank") == latency_before + 1
+
+
+def test_unpriced_reranker_is_shown_as_unpriced():
+    pricing.configure([_price("ollama", "m")])  # no row for the reranker
+    hits = [_hit(f"E{i}") for i in range(3)]
+    client, audit, _, _ = _client(hits, reranker=FakeReranker([0.1, 0.2, 0.3]))
+    body = client.post("/retrieve", json=_body(2)).json()
+    stage = next(s for s in body["usage"]["by_stage"] if s["stage"] == "rerank")
+    assert stage["cost_usd"] is None
+    assert body["usage"]["cost_complete"] is False
+    span = _span("pipeline.rerank")
+    assert (span.attributes["cost_usd"], span.attributes["cost_priced"]) == (-1.0, False)
+
+
+def test_rerank_pool_with_backfill_off():
+    hits = [_hit(f"E{i}") for i in range(25)]
+    fake = FakeReranker(lambda n: [0.0] * n)
+    client, _, catalog, opa = _client(hits, reranker=fake)
+    client.app.state.cfg.retrieval.basics.entitle_backfill = False
+    assert client.post("/retrieve", json=_body(5)).status_code == 200
+    # Without backfill, retrieval asks for the pool (20) and entitle keeps every allowed one.
+    assert catalog.limits == [20]
+    assert len(opa.entitle_calls[0]["candidates"]) == 20
+    assert len(fake.calls[0][1]) == 20
+    assert _span("pipeline.entitle").attributes["short"] == 0
+
+
+def test_short_with_backfill_off_and_rerank_on():
+    hits = [_hit(f"A{i}") for i in range(6)]
+    client, _, _, _ = _client(hits, reranker=FakeReranker(lambda n: [0.0] * n))
+    client.app.state.cfg.retrieval.basics.entitle_backfill = False
+    assert client.post("/retrieve", json=_body(10)).status_code == 200
+    assert _span("pipeline.entitle").attributes["short"] == 4
 
 
 def test_short_is_measured_against_top_k():
@@ -379,6 +415,9 @@ def test_rerank_then_compression():
         (25, 20, 10, 20, 0),
         (6, 10, None, 6, 4),  # no short_of: measured against top_k, as before
         (0, 20, 10, 0, 10),  # no candidates, no OPA call
+        (6, None, 10, 6, 4),  # rerank on, backfill off: keep all, short against top_k
+        (0, None, 10, 0, 10),
+        (6, None, None, 6, 0),  # rerank off, backfill off: as before
     ],
 )
 async def test_entitle_keeps_the_pool_and_measures_short_against_short_of(

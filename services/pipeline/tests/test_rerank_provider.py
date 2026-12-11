@@ -215,7 +215,7 @@ async def test_non_json_body_is_invalid():
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_http_error_and_timeout_are_counted():
+async def test_http_error_timeout_and_transport_error_are_counted():
     respx.post(URL).mock(return_value=Response(500, json={"error": "boom"}))
     before = _errors("500")
     with pytest.raises(httpx.HTTPStatusError):
@@ -227,6 +227,12 @@ async def test_http_error_and_timeout_are_counted():
     with pytest.raises(httpx.ReadTimeout):
         await _rerank(_client(), "q", ["a"])
     assert _errors("timeout") == before + 1
+
+    respx.post(URL).mock(side_effect=httpx.ConnectError("refused"))
+    before = _errors("transport")
+    with pytest.raises(httpx.ConnectError):
+        await _rerank(_client(), "q", ["a"])
+    assert _errors("transport") == before + 1
 
 
 @pytest.mark.asyncio

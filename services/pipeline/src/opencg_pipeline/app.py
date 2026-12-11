@@ -345,7 +345,7 @@ async def _retrieve(
                     correlation_id=cid,
                     candidates=candidates,
                     top_k=pool if basics.entitle_backfill else None,
-                    short_of=top_k,
+                    short_of=top_k if reranker else None,
                 )
             except PolicyUnavailable as exc:
                 log.warning("entitlement unavailable: %s", exc)
@@ -379,15 +379,15 @@ async def _retrieve(
                     top_k=top_k,
                     max_chars=cfg.retrieval.rerank.max_chars,
                 )
-                for key, value in rerank.span_attributes(reranked, reranker).items():
-                    span.set_attribute(key, value)
-                span.set_attribute("latency_ms", _elapsed_ms(t0))
-            observe_stage("rerank", time.perf_counter() - t0)
-            by_stage.append(
-                rerank.stage_usage(
+                rerank_usage = rerank.stage_usage(
                     reranked, reranker, tenant=ident.tenant, latency_ms=_elapsed_ms(t0)
                 )
-            )
+                attrs = rerank.span_attributes(reranked, reranker, cost_usd=rerank_usage.cost_usd)
+                for key, value in attrs.items():
+                    span.set_attribute(key, value)
+                span.set_attribute("latency_ms", rerank_usage.latency_ms)
+            observe_stage("rerank", time.perf_counter() - t0)
+            by_stage.append(rerank_usage)
             allowed = reranked.kept
 
         # ----- Stage 5b: compress (optional; whole fragments first) --------------

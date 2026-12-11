@@ -41,16 +41,21 @@ async def run(
 
     `top_k=None` keeps every allowed candidate (no backfill cut). `short_of` is the
     count `short` is measured against when it differs from `top_k`: with rerank on,
-    this stage keeps the rerank pool, and the caller asked for fewer.
+    this stage keeps the rerank pool, or every allowed candidate with backfill off,
+    and the caller asked for `short_of`. Without it, `short` is 0 when `top_k` is None.
     """
-    target = short_of if short_of is not None else top_k
+
+    def short(kept: int) -> int:
+        target = short_of if short_of is not None else top_k
+        return max(0, target - kept) if target is not None else 0
+
     if not candidates:
         # Nothing to decide: no OPA call, so an empty search still answers while OPA is down.
         return EntitleOutcome(
             allowed=[],
             denied=[],
             result=EntitlementResult({}, "opencg.entitlement", ""),
-            short=(target or 0) if top_k is not None else 0,
+            short=short(0),
         )
     result = await opa.entitle(
         identity=identity,
@@ -98,5 +103,5 @@ async def run(
         result=result,
         overflow=overflow,
         requested=len(candidates),
-        short=max(0, (target or 0) - len(allowed)) if top_k is not None else 0,
+        short=short(len(allowed)),
     )

@@ -36,7 +36,6 @@ class RerankOutcome:
     candidates_in: int
     scores: dict[str, float] = field(default_factory=dict)  # entity_id -> score, scored calls only
     tokens_in: int = 0
-    cost_usd: float | None = None
     called: bool = False  # a call returned scores
     fallback_reason: str | None = None
 
@@ -95,13 +94,15 @@ async def run(
         candidates_in=len(candidates),
         scores=scores,
         tokens_in=result.tokens_in,
-        cost_usd=result.cost_usd,
         called=True,
     )
 
 
-def span_attributes(outcome: RerankOutcome, reranker: Reranker) -> dict[str, object]:
-    """The `pipeline.rerank` attributes for the path taken (design D6)."""
+def span_attributes(
+    outcome: RerankOutcome, reranker: Reranker, *, cost_usd: float | None
+) -> dict[str, object]:
+    """The `pipeline.rerank` attributes for the path taken (design D6). `cost_usd` is
+    the stage's price-table cost from `stage_usage`, so the span and the envelope agree."""
     attrs: dict[str, object] = {
         "candidates_in": outcome.candidates_in,
         "kept": len(outcome.kept),
@@ -113,8 +114,8 @@ def span_attributes(outcome: RerankOutcome, reranker: Reranker) -> dict[str, obj
     }
     if outcome.called:
         # OTel attributes can't be null: -1 marks "unpriced", as on model.* spans.
-        attrs["cost_usd"] = outcome.cost_usd if outcome.cost_usd is not None else -1.0
-        attrs["cost_priced"] = outcome.cost_usd is not None
+        attrs["cost_usd"] = cost_usd if cost_usd is not None else -1.0
+        attrs["cost_priced"] = cost_usd is not None
     if outcome.fallback_reason:
         attrs["fallback_reason"] = outcome.fallback_reason
     return attrs
