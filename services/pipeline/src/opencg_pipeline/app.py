@@ -37,7 +37,7 @@ from starlette.routing import Route
 from opencg_pipeline import admin_routes, security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import OllamaEmbeddings
-from opencg_pipeline.stages import assemble, entitle, hybrid_retrieval, identity
+from opencg_pipeline.stages import assemble, coverage, entitle, hybrid_retrieval, identity
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -364,6 +364,20 @@ async def _retrieve(
         by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
+        # ----- Coverage (answerability; off by default, no model call) -----------
+        answerability = None
+        if cfg.retrieval.coverage.enabled:
+            answerability, coverage_usage = await coverage.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                query=req.query,
+                kept=kept,
+                settings=cfg.retrieval.coverage,
+            )
+            by_stage.append(coverage_usage)
+
         # ----- Stage 7: build response + write audit -------------------------------
         fragments = [
             ContextFragment(
@@ -426,6 +440,7 @@ async def _retrieve(
                 cost_complete=cost_complete,
             ),
             final_context_hash=context_hash,
+            coverage=answerability,
         )
 
 

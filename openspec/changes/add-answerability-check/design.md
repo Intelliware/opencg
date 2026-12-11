@@ -38,7 +38,7 @@ WITH terms AS (
   FROM ts_debug('english', $1) WITH ORDINALITY
        AS d(alias, description, token, dictionaries, dictionary, lexemes, ord)
   WHERE cardinality(d.lexemes) > 0
-    AND d.alias NOT IN ('asciihword', 'hword', 'numhword')
+    AND d.alias NOT IN ('asciihword', 'hword', 'numhword', 'url')
   ORDER BY d.lexemes[1], d.ord
 ), picked AS (SELECT token, lexeme, ord FROM terms ORDER BY ord LIMIT $3),
 fragments AS (
@@ -53,7 +53,7 @@ ORDER BY p.ord
 
 - `$1` is the query, `$2` each kept fragment's title and text joined by a newline (whitespace, so no token spans the two, as the keyword leg joins `title` and `body` with a space; a missing title is left out, never written as "None"), `$3` `retrieval.coverage.max_terms` (default 32).
 - Coverage always uses `english`, the keyword configuration `improve-retrieval-basics` ships. With `retrieval.basics.english_fts` off, the keyword leg uses `simple` and coverage still uses `english`; that switch is an ablation, not a supported setting.
-- Stop words have no lexemes and drop out. A hyphenated word is judged by its parts ("risk-weighted" gives "risk" and "weighted"), so "risk weighted" in a document supports it. Words with the same stem count once, under the first spelling in the query.
+- Stop words have no lexemes and drop out. A hyphenated word is judged by its parts ("risk-weighted" gives "risk" and "weighted"), so "risk weighted" in a document supports it. A URL is likewise judged by its host and path, which the parser also emits, rather than counted three times. Words with the same stem count once, under the first spelling in the query.
 - `token` is the word as the caller typed it, so `terms` reads as their question, not as stems.
 - The fragments' text is what the caller receives, so a later change that trims fragment text (compression) stays consistent.
 - A probe on PostgreSQL 16 (the `apache/age:release_PG16_1.6.0` base image) returned, for "What is the Project Kestrel NSF fee for returned cheques in 2025?" against two fragments: `Project 0, Kestrel 0, NSF 1, fee 2, returned 1, cheques 1, 2025 0`.

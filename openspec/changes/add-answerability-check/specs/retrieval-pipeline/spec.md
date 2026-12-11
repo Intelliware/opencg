@@ -23,7 +23,7 @@ When `retrieval.coverage.enabled` is true, `/retrieve` SHALL return a `coverage`
 
 ### Requirement: Coverage terms
 
-With fragments returned, `terms` SHALL list the query's content words in query order as `{"term", "fragments"}`: the word as typed, and how many returned fragments contain it in their title or text. Matching SHALL always use Postgres's `english` configuration (no stop words, one entry per stem, hyphenated words by their parts), with at most `retrieval.coverage.max_terms` (default 32) words. With no fragment returned, `terms` SHALL be empty.
+With fragments returned, `terms` SHALL list the query's content words in query order as `{"term", "fragments"}`: the word as typed, and how many returned fragments contain it in their title or text. Matching SHALL always use Postgres's `english` configuration (no stop words, one entry per stem, hyphenated words and URLs by their parts), with at most `retrieval.coverage.max_terms` (default 32) words. With no fragment returned, `terms` SHALL be empty.
 
 #### Scenario: A term no fragment contains
 
