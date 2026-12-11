@@ -84,7 +84,7 @@ per year, monthly, quarterly, year over year, top, highest, lowest,
 largest, smallest, maximum, minimum
 ```
 
-The question is split into words, which are runs of letters and digits, compared case-insensitively. So "year-over-year" is the three words "year", "over" and "year". A single-word cue matches a whole word, so "total" doesn't match "totally". A multi-word cue matches the same words consecutively. A single-word cue or term, or the last word of a multi-word one, also matches with a trailing `s` or `es` (`deposit` matches `deposits`, and `savings account` matches "savings accounts"). The rule works one way only, so operators write terms in the singular. The match uses the caller's question only. "mean" is left out of the defaults, because "What does NSF mean?" is a document question.
+The question is split into words, which are runs of letters and digits, compared case-insensitively. So "year-over-year" is the three words "year", "over" and "year". A single-word cue matches a whole word, so "total" doesn't match "totally". A multi-word cue matches the same words consecutively. A single-word cue or term, or the last word of a multi-word one, also matches with a trailing `s` or `es` (`deposit` matches `deposits`, and `savings account` matches "savings accounts"). The rule works one way only, so operators write terms in the singular. Configured cues and terms are split into words by the same rule, and an entry with no words (empty, or punctuation only) is ignored, so it can't match every question. The match uses the caller's question only. "mean" is left out of the defaults, because "What does NSF mean?" is a document question.
 
 `partial` is left out by default. It means most of the question's words are supported, which usually points to a document question with one missing word, the case coverage's note already handles. An operator can add it.
 
@@ -144,7 +144,7 @@ In those cases, and when the audience test fails, the stage returns the hint ins
 The request goes only to the configured `url`, with redirects off (`httpx`'s default, set explicitly), so a redirect can't carry the token elsewhere. The token is never logged and never put on a span.
 
 *Alternatives:*
-- **Token exchange (RFC 8693):** the pipeline swaps the caller's token for one issued to the server's audience. This is cleaner, because the server never holds a token openCG accepts. But it needs a client secret for the pipeline at the IdP, and IdP support varies. Deferred (open question 1). The audience test gives the same guarantee on the receiving side when the operator issues tokens for both audiences.
+- **Token exchange (RFC 8693):** the pipeline swaps the caller's token for one issued to the server's audience. This is cleaner, because the server never holds a token openCG accepts. But it needs a client secret for the pipeline at the IdP, and IdP support varies. Deferred (open question 1). The audience test makes sure openCG only hands a token to a server it was issued for. It doesn't stop that server holding a token openCG also accepts; only exchange does that (see Risks).
 - **A shared service credential.** Rejected (above).
 
 ### D7. A small MCP client over Streamable HTTP
@@ -188,7 +188,7 @@ If step 3 fails, nothing is sent: `routing.status` is `failed`, counted `failed`
 
 A hint writes no allow row: nothing leaves and nothing changes, like the guard's read actions. A deny always attempts its row, and a failed deny write is handled as D4 says.
 
-The retrieval `audit_log` row records the outcome in `intent_plan`, which is already JSONB and today holds `{"mvp": "hybrid_only"}`. When routing triggered, `intent_plan.routing` is `{"server", "mode", "outcome"}`, plus `result_sha256` (the SHA-256 of the full text the server returned) for a forward. When routing didn't trigger or is off, the key is absent, so the row stays byte for byte as today. No migration is needed, and the access row and the retrieval row share the correlation ID.
+The retrieval `audit_log` row records the outcome in `intent_plan`, which is already JSONB and today holds `{"mvp": "hybrid_only"}`. When routing triggered, `intent_plan.routing` is `{"mode", "outcome"}`, plus `server` for an allowed outcome and `result_sha256` (the SHA-256 of the full text the server returned) for a forward. A `denied` or `policy_unavailable` row leaves out the server name, because `reader` holds `audit.read` and `GET /audit/{id}` returns `intent_plan`. A denied caller sees no `routing` in the response, so the audit route mustn't show them the name either. No route reads `access_audit_log`, so the access row keeps the name as its `resource`. When routing didn't trigger or is off, the key is absent, so the row stays byte for byte as today. No migration is needed, and the access row and the retrieval row share the correlation ID.
 
 ### D10. Observability, with no token accounting because there is no model call
 

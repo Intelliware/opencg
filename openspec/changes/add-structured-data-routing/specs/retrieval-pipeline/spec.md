@@ -94,7 +94,12 @@ With routing enabled, a `/retrieve` call SHALL trigger routing only when its `co
 
 ### Requirement: Routing cue matching
 
-A cue SHALL be an entry of `routing.structured.cues` or `routing.structured.terms`. Matching SHALL compare the question's words (runs of letters and digits) case-insensitively: a single-word entry matches a whole word, a multi-word entry matches the same words consecutively, and an entry's last word also matches with a trailing `s` or `es`.
+A cue SHALL be an entry of `routing.structured.cues` or `routing.structured.terms`. Matching SHALL compare the question's words (runs of letters and digits) case-insensitively: a single-word entry matches a whole word, a multi-word entry matches the same words consecutively, and an entry's last word also matches with a trailing `s` or `es`. An entry with no words SHALL NOT match.
+
+#### Scenario: Entry with no words
+
+- **WHEN** routing is enabled with `terms` `""` and `"???"`, the default `cues` are replaced by an empty list, coverage is `weak`, and the question is "What is the Kestrel fee?"
+- **THEN** routing does not trigger
 
 #### Scenario: Plural of a multi-word term
 
@@ -246,12 +251,17 @@ When a forward fails (timeout, transport error, an HTTP status other than the st
 
 ### Requirement: Routing in the retrieval audit record
 
-When routing triggered, the `/retrieve` audit row's `intent_plan` SHALL include `routing` with `server`, `mode` and `outcome` (one of `suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`), plus `result_sha256`, the SHA-256 of the server's full text answer, after a successful forward. When routing did not trigger or is off, `intent_plan` MUST NOT have a `routing` key.
+When routing triggered, the `/retrieve` audit row's `intent_plan` SHALL include `routing` with `mode` and `outcome` (one of `suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`). It SHALL add `server` only for an allowed outcome, because readers can read audit rows, and add `result_sha256`, the SHA-256 of the server's full text answer, after a successful forward. When routing did not trigger or is off, `intent_plan` MUST NOT have a `routing` key.
 
 #### Scenario: Forward recorded
 
 - **WHEN** a forward succeeds
 - **THEN** the audit row's `intent_plan.routing` has `outcome = "forwarded"` and the `result_sha256` of the server's answer
+
+#### Scenario: Deny recorded without the server
+
+- **WHEN** routing triggers for a caller without `route.structured`
+- **THEN** the audit row's `intent_plan.routing` is `{"mode": <mode>, "outcome": "denied"}`, with no `server`
 
 #### Scenario: Not triggered
 
@@ -264,9 +274,15 @@ When routing triggers, the pipeline SHALL emit a `pipeline.routing` span with `s
 
 #### Scenario: Hint counted
 
-- **WHEN** routing returns a hint for tenant `default`
+- **WHEN** routing returns a hint in `hint` mode for tenant `default`
 - **THEN** `opencg_structured_routing_total{tenant="default",outcome="suggested"}` increases by 1
 - **AND** a `pipeline.routing` span has `outcome = "suggested"`
+
+#### Scenario: Forward fallback counted
+
+- **WHEN** routing in `forward` mode returns the hint because the caller has no qualifying token
+- **THEN** `routing.status` is `suggested`
+- **AND** `opencg_structured_routing_total{tenant="default",outcome="no_credential"}` increases by 1
 
 #### Scenario: No model call
 
