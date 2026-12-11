@@ -24,7 +24,7 @@ export const Default: Story = {
     title: "Query activity",
     description: "Retrievals per day (last 5 days)",
     children: (
-      <BarChart data={data} index="day" categories={["queries"]} colors={["indigo"]} className="h-48" showLegend />
+      <BarChart data={data} index="day" categories={["queries"]} colors={["chart-1"]} className="h-48" showLegend />
     ),
   },
 };

@@ -67,6 +67,19 @@ function value(env: Env, key: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * `OPENCG__ENVIRONMENT`, where unset means `production`: a forgotten line fails
+ * safe. Dev-only features are allowed in named environments, never denied in one.
+ */
+export function deploymentEnvironment(env: Env = process.env): string {
+  return value(env, "OPENCG__ENVIRONMENT") ?? "production";
+}
+
+/** True in the environments where dev-only features and secrets are allowed. */
+export function isDevEnvironment(env: Env = process.env): boolean {
+  return DEV_ONLY_ENVIRONMENTS.has(deploymentEnvironment(env));
+}
+
 /** `OPENCG__AUTH__MODE`, default `none`. Throws on an unknown value. */
 export function authMode(env: Env = process.env): AuthMode {
   const mode = value(env, "OPENCG__AUTH__MODE") ?? "none";
@@ -133,8 +146,8 @@ export function startupProblems(env: Env = process.env): string[] {
       );
     }
   }
-  const environment = value(env, "OPENCG__ENVIRONMENT") ?? "production";
-  if (!DEV_ONLY_ENVIRONMENTS.has(environment)) {
+  const environment = deploymentEnvironment(env);
+  if (!isDevEnvironment(env)) {
     // split-keycloak-env: Keycloak-only secrets get the migration message, and only it.
     const moved = keycloakOnlyVariables(env);
     if (moved.length > 0) problems.push(keycloakOnlyMessage(moved, environment));
