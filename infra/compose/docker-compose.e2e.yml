@@ -15,3 +15,9 @@ services:
       OPENCG__PROVIDERS__CHAT__PROVIDER: ollama
       OPENCG__PROVIDERS__CHAT__MODEL: smoke-chat
       OPENCG__PROVIDERS__CHAT__API_KEY: ""
+  admin-ui:
+    environment:
+      # Serves /e2e-fault, which throws during render so the suite can check the
+      # error state. It also needs OPENCG__ENVIRONMENT=dev or test, which
+      # .env.example sets; anywhere else the route is a 404.
+      OPENCG__ADMIN_UI__TEST_ROUTES: "1"

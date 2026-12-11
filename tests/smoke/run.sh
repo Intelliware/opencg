@@ -6,8 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/smoke/lib.sh
 source "$ROOT/tests/smoke/lib.sh"
 
-PIPELINE_URL="${PIPELINE_URL:-http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)}"
-QDRANT_URL="${QDRANT_URL:-http://localhost:$(cfg OPENCG__QDRANT__HOST_PORT 6333)}"
+# PIPELINE_URL, QDRANT_URL and psql_value come from lib.sh.
 INGESTION_URL="${INGESTION_URL:-http://localhost:$(cfg OPENCG__INGESTION__HOST_PORT 8100)}"
 MCP_URL="${MCP_URL:-http://localhost:$(cfg OPENCG__MCP__HOST_PORT 8181)}"
 # SMOKE_OBS=1 (`make smoke-obs`) also applies the OPTIONAL observability overlay
@@ -25,6 +24,7 @@ fi
 SMOKE_INGEST_TIMEOUT_SECONDS="${SMOKE_INGEST_TIMEOUT_SECONDS:-120}"
 SMOKE_IDP_TIMEOUT_SECONDS="${SMOKE_IDP_TIMEOUT_SECONDS:-180}"
 SMOKE_TOKEN_TIMEOUT_SECONDS="${SMOKE_TOKEN_TIMEOUT_SECONDS:-60}"
+SMOKE_PRUNE_TIMEOUT_SECONDS="${SMOKE_PRUNE_TIMEOUT_SECONDS:-120}"
 SMOKE_CHAT_MODE="${SMOKE_CHAT_MODE:-stub}"
 RUN_ID="$(date -u +%Y%m%d%H%M%S)-$$"
 FIXTURE_DIR="$(fixture_dir "$RUN_ID")"
@@ -32,15 +32,23 @@ SOURCE_PREFIX="$(fixture_prefix "$RUN_ID")"
 # A second copy, ingested as confidential:legal (oidc mode only).
 LEGAL_RUN_ID="$RUN_ID-legal"
 LEGAL_PREFIX="$(fixture_prefix "$LEGAL_RUN_ID")"
-LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# One-word run tokens: every chunk of a copy carries its token, and every query
+# that asserts on a copy's content includes it (design D1).
+RUN_TOKEN="$(fixture_token "$RUN_ID")"
+LEGAL_TOKEN="$(fixture_token "$LEGAL_RUN_ID")"
 # Principals the bundled Keycloak gives the client-credentials accounts.
 SMOKE_PRINCIPAL="service-account-opencg-smoke"
 READER_PRINCIPAL="service-account-opencg-smoke-reader"
 START_SECONDS=$SECONDS
 SMOKE_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ACTIVE_PID=""
+ACTIVE_NAME=""
+ACTIVE_HINT=""
+ACTIVE_STARTED=0
+STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
+PRUNE_PENDING=0
 
 say() { printf '\n\e[1;36m▌ %s\e[0m\n' "$*"; }
 pass() { printf '✓ %s\n' "$*"; }
@@ -88,17 +96,92 @@ kill_ingestion_children() {
   ' >/dev/null 2>&1 || true
 }
 
+# reap_stage_leader: reap the stage's leader once it has exited. Until it is
+# reaped, a zombie leader still counts as a member of its process group (on
+# Linux), so `kill -0 -- -PGID` would keep succeeding after every process died.
+reap_stage_leader() {
+  case "$(ps -o stat= -p "$ACTIVE_PID" 2>/dev/null || true)" in
+    "" | *Z*) wait "$ACTIVE_PID" 2>/dev/null || true ;;
+  esac
+}
+
+# stop_timer PID: stop a timer that runs as its own process group, its sleep
+# included. A child forked at the instant the first TERM is sent can miss that
+# signal and outlive its parent, so the TERM is repeated until the group is
+# empty (KILL after 2 s). The timer itself is reaped first, so only real
+# stragglers keep the loop going.
+stop_timer() {
+  local pid=$1 tries=0
+  kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+  wait "$pid" 2>/dev/null || true
+  while kill -0 -- "-$pid" >/dev/null 2>&1; do
+    if [ "$tries" -ge 20 ]; then
+      kill -KILL -- "-$pid" >/dev/null 2>&1 || true
+      break
+    fi
+    kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+}
+
+# stop_stage: stop the active stage's timer, then its whole process group
+# (TERM, then KILL after a 5 s grace), and wait until the group is gone.
+# Waiting on the stage's subshell alone isn't enough: it dies at once on TERM
+# while its children (prune.py, docker compose exec) may not.
+stop_stage() {
+  if [ -n "$STAGE_TIMER" ]; then
+    stop_timer "$STAGE_TIMER"
+    STAGE_TIMER=""
+  fi
+  if [ -n "$ACTIVE_PID" ]; then
+    local tries=0
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+    reap_stage_leader
+    while kill -0 -- "-$ACTIVE_PID" >/dev/null 2>&1; do
+      if [ "$tries" -eq 50 ]; then
+        kill -KILL -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+      elif [ "$tries" -ge 70 ]; then
+        printf '✗ stage process group %s still running after KILL\n' "$ACTIVE_PID" >&2
+        break
+      fi
+      sleep 0.1
+      reap_stage_leader
+      tries=$((tries + 1))
+    done
+    wait "$ACTIVE_PID" 2>/dev/null || true
+    ACTIVE_PID=""
+  fi
+}
+
+# interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
+# deadline) while a stage is running, stop the stage and report it as
+# run_timed reports a failed one: its log, the resume hint, the time it ran.
+interrupted_stage() {
+  [ -n "$ACTIVE_PID" ] || return 0
+  stop_stage
+  if [ -n "$STAGE_LOG" ]; then
+    cat "$STAGE_LOG" >&2
+  fi
+  if [ -n "$ACTIVE_HINT" ]; then
+    printf '  to resume: %s\n' "$ACTIVE_HINT" >&2
+  fi
+  printf '✗ %s interrupted after %ss\n' "$ACTIVE_NAME" "$((SECONDS - ACTIVE_STARTED))" >&2
+}
+
 cleanup() {
   local status=$?
-  if [ -n "$ACTIVE_PID" ]; then
-    kill "$ACTIVE_PID" >/dev/null 2>&1 || true
+  interrupted_stage
+  stop_stage
+  if [ "$PRUNE_PENDING" = 1 ]; then
+    kill_prune_helpers
   fi
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
-    kill "$OVERALL_TIMER" >/dev/null 2>&1 || true
+    stop_timer "$OVERALL_TIMER"
   fi
   if [ -n "$STAGE_LOG" ]; then
     rm -f "$STAGE_LOG"
@@ -112,54 +195,83 @@ cleanup() {
 smoke_preflight || exit 1
 
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 auth_init
 
+# The overall timer runs as its own process group (job control on for the
+# launch only), so cleanup() can stop it and its sleep together. Its sleep has
+# no stdout or stderr, so nothing it leaves holds run.sh's output open (a pipe
+# such as `make smoke | tee` would wait).
+set -m
 (
-  sleep "$SMOKE_TIMEOUT_SECONDS"
+  sleep "$SMOKE_TIMEOUT_SECONDS" >/dev/null 2>&1
   printf '\n✗ full smoke exceeded %ss overall deadline\n' "$SMOKE_TIMEOUT_SECONDS" >&2
   kill -TERM "$$"
 ) &
 OVERALL_TIMER=$!
+set +m
 
+# run_timed [--hint TEXT] NAME SECONDS COMMAND...: run COMMAND as a stage with
+# its own deadline, capped at the overall budget left. The stage runs in its own
+# process group, so a timeout or an exit stops everything it started. On
+# failure, TEXT (if given) says how to resume.
 run_timed() {
+  local hint=""
+  if [ "$1" = "--hint" ]; then
+    hint=$2
+    shift 2
+  fi
   local name=$1
   local timeout=$2
   shift 2
   local started=$SECONDS
-  local timer
-  STAGE_LOG="$(mktemp)"
+  local remaining=$((SMOKE_TIMEOUT_SECONDS - (SECONDS - START_SECONDS)))
   say "$name"
-  "$@" >"$STAGE_LOG" 2>&1 &
+  if [ "$remaining" -le 0 ]; then
+    if [ -n "$hint" ]; then
+      printf '  to resume: %s\n' "$hint" >&2
+    fi
+    fail "$name: no time left in the ${SMOKE_TIMEOUT_SECONDS}s overall budget"
+  fi
+  if [ "$timeout" -gt "$remaining" ]; then
+    timeout=$remaining
+  fi
+  # One log per stage: drop the previous stage's before making the next.
+  if [ -n "$STAGE_LOG" ]; then
+    rm -f "$STAGE_LOG"
+  fi
+  STAGE_LOG="$(mktemp)"
+  ACTIVE_NAME=$name ACTIVE_HINT=$hint ACTIVE_STARTED=$started
+  # Job control only for these launches: the stage and its timer each get
+  # their own process group, so each can be stopped with everything it started.
+  set -m
+  "$@" >"$STAGE_LOG" 2>&1 </dev/null &
   ACTIVE_PID=$!
+  # The timer's sleep must not hold run.sh's stdout and stderr open (a pipe
+  # such as `make smoke | tee` would wait for it).
   (
     sleep "$timeout"
-    kill -TERM "$ACTIVE_PID" >/dev/null 2>&1 || true
-  ) &
-  timer=$!
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+  ) </dev/null >/dev/null 2>&1 &
+  STAGE_TIMER=$!
+  set +m
   local status
   if wait "$ACTIVE_PID"; then
-    kill "$timer" >/dev/null 2>&1 || true
-    wait "$timer" 2>/dev/null || true
     ACTIVE_PID=""
+    stop_stage
     cat "$STAGE_LOG"
     pass "$name completed in $((SECONDS - started))s"
     return 0
   else
     status=$?
   fi
-  kill "$timer" >/dev/null 2>&1 || true
-  wait "$timer" 2>/dev/null || true
-  ACTIVE_PID=""
+  stop_stage
   cat "$STAGE_LOG" >&2
+  if [ -n "$hint" ]; then
+    printf '  to resume: %s\n' "$hint" >&2
+  fi
   fail "$name failed after $((SECONDS - started))s (exit $status)"
-}
-
-psql_value() {
-  # Credentials come from the container's own POSTGRES_* environment.
-  "${COMPOSE[@]}" exec -T postgres \
-    sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" \
-    | tr -d '\r'
 }
 
 # Wait until COMMAND succeeds, at most SECONDS; print its last output.
@@ -314,6 +426,14 @@ if client.split(".")[:2] != server.split(".")[:2]:
 PY
 pass "Qdrant client $CLIENT_VERSION matches server $SERVER_VERSION"
 
+# Until the prune succeeds, cleanup() also stops its Qdrant helper in the
+# pipeline container (docker exec passes no signal on).
+PRUNE_PENDING=1
+run_timed --hint "tests/smoke/fixture.sh prune" \
+  "Prune earlier smoke runs" "$SMOKE_PRUNE_TIMEOUT_SECONDS" \
+  fixture_prune "$RUN_ID" "$LEGAL_RUN_ID"
+PRUNE_PENDING=0
+
 say "Record ingestion embedding tokens before the run"
 INGEST_EMBED_BEFORE="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="ingest_embed"')" \
   || fail "ingestion /metrics is not reachable at $INGESTION_URL/metrics"
@@ -385,7 +505,7 @@ RESP="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -414,7 +534,7 @@ items = payload["items"]
 assert items, f"audit search found no row for {sys.argv[1]}"
 row = items[0]
 assert all(i["correlation_id"] == sys.argv[1] for i in items), items
-assert row["query"] == "amber-context protocol", row
+assert row["query"] == sys.argv[2], row
 assert row["final_entity_ids"] and row["legal_hold"] is False, row
 # Audit columns only: no document text, title or snippet.
 fields = {
@@ -425,7 +545,7 @@ fields = {
 }
 assert all(set(i) == fields for i in items), sorted(set(row) ^ fields)
 print(row["id"])
-' "smoke-$RUN_ID")" || fail "audit search did not return the current-run row with its query"
+' "smoke-$RUN_ID" "amber-context protocol $RUN_TOKEN")" || fail "audit search did not return the current-run row with its query"
 # The smoke row stays held for good: the trigger refuses to clear a hold.
 hold_changed() {
   acurl -fsS -X POST "$PIPELINE_URL/audit/$SEARCH_ID/legal-hold" \
@@ -465,7 +585,7 @@ fi
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
-  -d '{"query":"amber-context protocol","top_k":20}')"
+  -d "{\"query\":\"amber-context protocol $RUN_TOKEN\",\"top_k\":20}")"
 printf '%s' "$VS" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
@@ -477,7 +597,7 @@ pass "vector search returned a current-run hit"
 if oidc; then
   ingest_legal_copy() {
     fixture_create "$LEGAL_RUN_ID" stub
-    fixture_add_phrase "$LEGAL_RUN_ID" "$LEGAL_PHRASE"
+    fixture_add_phrase "$LEGAL_RUN_ID"
     fixture_ingest "$LEGAL_RUN_ID" stub confidential:legal
   }
   run_timed "Ingest a confidential:legal fixture copy" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_legal_copy
@@ -501,7 +621,7 @@ if oidc; then
       \"correlation_id\": \"$2\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\",\"legal\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 10,
       \"token_budget\": 4000
     }"
@@ -526,7 +646,7 @@ assert not leaked, f"confidential:legal fragments returned to opencg-smoke: {lea
   [ "${DENY_DECISIONS:-0}" -ge 1 ] \
     || fail "audit_log for smoke-$RUN_ID-legal-deny has no deny decision with package + revision for the legal copy"
   VS_DENIED="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_DENIED" | python3 -c '
 import json, sys
 hits = [h["entity_id"] for h in json.load(sys.stdin)["hits"] if h["source_uri"].startswith(sys.argv[1])]
@@ -543,7 +663,7 @@ assert not hits, f"vector search returned confidential:legal hits to opencg-smok
       \"correlation_id\": \"smoke-$RUN_ID-backfill\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 2,
       \"token_budget\": 4000
     }")" || fail "backfill retrieve as opencg-smoke failed"
@@ -571,7 +691,7 @@ assert got, "opencg-smoke-legal got no confidential:legal fragment"
 assert all(f["classification"] == "confidential:legal" for f in got), got
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal did not get the confidential:legal copy from /retrieve"
   VS_ALLOWED="$(acurl_as opencg-smoke-legal -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_ALLOWED" | python3 -c '
 import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
@@ -657,7 +777,7 @@ AFTER="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID-after-tombstone\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -769,7 +889,7 @@ else
 fi
 
 say "Call retrieve_for_context through the MCP server (HTTP transport)"
-MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
   || fail "MCP retrieve_for_context call failed"
 [ -n "$MCP_CORRELATION_ID" ] || fail "MCP result had no correlation_id"
 pass "MCP retrieve_for_context returned correlation_id $MCP_CORRELATION_ID"
@@ -908,7 +1028,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Prometheus has no pipeline retrieval token sample within ${SMOKE_OBS_WAIT_SECONDS}s"
 
   say "Observability: traced MCP call"
-  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
     || fail "MCP retrieve_for_context call failed"
   pass "MCP retrieve_for_context correlation_id $OBS_CORRELATION_ID"
 
