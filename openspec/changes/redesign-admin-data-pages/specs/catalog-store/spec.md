@@ -2,7 +2,7 @@
 
 ### Requirement: Entity reference lookup
 
-The catalog store SHALL expose a function that, given a tenant and up to 200 entity IDs, returns compact references (`entity_id`, `title`, `source`, `source_uri`, `classification`, `updated_at`, `tombstoned_at`) for the IDs that exist in that tenant, tombstoned rows included, in one query. It MUST NOT read the body and MUST NOT query the database for an empty list.
+The catalog store SHALL expose a function that, given a tenant and up to 200 entity IDs, returns compact references (`entity_id`, `title`, `description`, `source`, `source_uri`, `classification`, `updated_at`, `tombstoned_at`) for the IDs that exist in that tenant, tombstoned rows included, in one query. It MUST NOT read the body and MUST NOT query the database for an empty list.
 
 #### Scenario: Lookup returns existing rows only
 
@@ -33,7 +33,7 @@ The catalog store SHALL accept structured filter queries from the admin UI via t
 
 ### Requirement: Admin list query
 
-The catalog store SHALL expose a function callable from the pipeline that lists entities with filters `(tenant, source?, classification?, freshness_state?, title_contains?)`, sorted by `updated_at DESC`, paginated by `(limit, offset)`. `title_contains` MUST match case-insensitively with `%`, `_` and `\` taken literally. It MUST also return a `total` count for the same filter set (single round-trip is acceptable; a second SELECT count is acceptable in v1).
+The catalog store SHALL expose a function callable from the pipeline that lists entities with filters `(tenant, source?, classification?, freshness_state?, title_contains?)`, sorted by `updated_at DESC`, paginated by `(limit, offset)`. `title_contains` MUST match case-insensitively with `%`, `_` and `\` taken literally. Each row MUST include `parent_entity_id`, the parent's title and `heading_path`. It MUST also return a `total` count for the same filter set, in one or two queries.
 
 #### Scenario: List with all filters
 

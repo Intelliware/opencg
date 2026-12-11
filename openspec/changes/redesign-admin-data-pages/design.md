@@ -21,7 +21,7 @@ See `proposal.md` (Why) for the problems. This change builds on `redesign-admin-
   - `GET /entities/{id}` makes one OPA call, the lineage reads and the audit-appearances read.
 - **The audit row records IDs, not text.** `opencg.audit_log` stores `candidate_ids`, `candidate_decisions`, `final_entity_ids` and `final_context_hash`. It doesn't store the fragment text, the chunk version or a per-fragment content hash.
 - **Entitlement.** A catalogue route must not list an entity the caller may not retrieve, and `GET /entities/{id}` answers 404 for it, exactly as for a missing one ("Entitlement on entity routes"). `audit.read` is granted to `reader` and `admin`.
-- **Sibling changes proposed at the same time:** `surface-admin-write-errors` (the write helper, the confirmation dialogs) and `fix-entitled-list-paging` (full pages and visible-only totals). Neither is merged or on this branch's roadmap.
+- **Sibling changes proposed at the same time:** `surface-admin-write-errors` (the write helper, the confirmation dialogs), `fix-entitled-list-paging` (full pages and visible-only totals) and `add-entity-descriptions` (`description` and `metadata.front_matter` on entities). None of them is merged or on this branch's roadmap. `add-graph-entitlement` (PR #25, `opencg.concept_source`) and `add-document-links` (declared links) are on the roadmap but not merged.
 
 ## Goals / Non-Goals
 
@@ -54,7 +54,16 @@ The three changes touch the same files, so the order is fixed:
 2. **`surface-admin-write-errors` lands before this change's entity-detail phase.** It owns the shared write helper (`res.ok` checks, the pipeline's message, a policy-outage message for 503) and the confirmation dialog, and its scope includes the entity tombstone. This change puts that dialog behind the page header's Tombstone button and the palette's "Tombstone this entity", and builds no dialog of its own. The run-now dialog (D8) is a form, not a confirmation, so it is this change's.
 3. **`fix-entitled-list-paging` lands before this change's title-search phase.** It reshapes `catalog.list_entities` so pages fill and totals count only visible rows. Title search is one more `WHERE` clause on that query. Building it first would make that change rebase onto a moving query.
 
-The tasks put the work in this order. The pipeline audit-log reads, the data table, the read results and the ingestion page come first, because they depend on neither sibling. A phase that needs a sibling starts only after that sibling merges.
+4. **`add-entity-descriptions` lands before this change's entity phases.** It adds `description` to the catalogue and to `GET /entities` and `GET /entities/{id}`, and front matter to `metadata.front_matter`. This change's lookup selects the same column, so its catalogue query can't be written until the column exists.
+5. **`add-graph-entitlement` (PR #25) lands before "Concepts in this document".** The concepts-by-source read (D14) is a filter over its `concept_source` table and its entitled projection, and is meaningless without them.
+6. **`add-document-links` can land at any time.** "Related documents" stays hidden until it does (D13).
+
+The tasks put the work in this order. The pipeline audit-log reads, the data table, the read results and the ingestion page come first, because they depend on no sibling. A phase that needs a sibling starts only after that sibling merges.
+
+**If a data sibling hasn't landed when this change ships,** its part renders as absent, never as an error or a placeholder:
+
+- **No `add-entity-descriptions`:** no description lines, no document-type badge and no "Document details". Lists and pages read as they do with descriptions null.
+- **No `add-graph-entitlement`:** the "Concepts in this document" section and its read aren't built (phase 7 waits). The page shows no concepts section rather than an unfiltered one, because listing concepts without the projection could reveal names drawn from entities the viewer may not see.
 
 - **If a sibling is dropped,** its piece comes back here through an update to this proposal, not inline.
 - **Spec deltas:** `fix-entitled-list-paging` will likely modify "Admin list query" and "Entitlement on entity routes" too. Whichever change archives second restates those requirements from the first one's text, as OpenSpec requires.
@@ -113,7 +122,7 @@ type ReadResult<T> =
 **Titles, sources and classifications come from a new pipeline read, `POST /entities/lookup`.**
 
 - **Request:** `{ "ids": [...] }`, 1 to 200 UUIDs, deduplicated.
-- **Response:** `{ "items": [EntityRef…] }`, where each `EntityRef` is `{ entity_id, title, source, source_uri, classification, updated_at, tombstoned_at }`, in request order, for the entities that exist in the caller's tenant and that the caller may see.
+- **Response:** `{ "items": [EntityRef…] }`, where each `EntityRef` is `{ entity_id, title, description, source, source_uri, classification, updated_at, tombstoned_at }` (`description` from `add-entity-descriptions`, D13), in request order, for the entities that exist in the caller's tenant and that the caller may see.
 - **Implementation:** one SQL read (`WHERE tenant = $1 AND entity_id = ANY($2)`) and one OPA entitlement call (`tool = "entity.lookup"`), through the existing `_allowed_ids`. Tombstoned rows are returned, as `GET /entities/{id}` returns them, so a tombstoned fragment shows as such.
 - **Authorization:** `ROUTE_ACTIONS` gains `("POST", "/entities/lookup"): "entity.read"`, so readers and admins may call it under the default policy. It is an allowed read, so it writes no access-audit row.
 - **Why POST:** 200 UUIDs make a 7.4 KB query string, past some proxies' URL limits. The route changes nothing.
@@ -154,7 +163,7 @@ type ReadResult<T> =
 - **The UI pages with "Older" and "Newest".** There's no "Newer" button: going back is the browser's Back, because each page is a URL. A `after` cursor would double the query paths for little gain.
 - **Tenant scope is unchanged:** every filter runs inside `tenant = <caller's tenant>`.
 - **`q` escapes `%`, `_` and `\`,** and is matched with `ILIKE`, which the trigram index serves from three characters. Shorter text answers 422, and the filter bar says "Type at least 3 characters".
-- **The index,** `infra/postgres/init/100_audit_query_search.sql`, is `CREATE INDEX IF NOT EXISTS audit_log_query_trgm_ix ON opencg.audit_log USING gin (query gin_trgm_ops)`. The append-only triggers forbid `UPDATE` and `DELETE` only, so an index is allowed. It's re-runnable, like `080_retrieval_fts.sql`.
+- **The index,** `infra/postgres/init/105_audit_query_search.sql`, is `CREATE INDEX IF NOT EXISTS audit_log_query_trgm_ix ON opencg.audit_log USING gin (query gin_trgm_ops)`. The append-only triggers forbid `UPDATE` and `DELETE` only, so an index is allowed. It's re-runnable, like `080_retrieval_fts.sql`.
 - **Readiness doesn't require the index,** because without it `q` is slow, not wrong. `docs/OPERATIONS.md` names the `make db-apply` command.
 - **Compatibility:** `items` keeps its shape, so the overview's existing read is unaffected. The only behaviour change is the 200 cap, and the admin UI asks for at most 100.
 - *Alternatives:*
@@ -253,7 +262,10 @@ Field names stay available where an operator needs them for logs: the correlatio
   - `RunStatus`: each status;
   - `AuditContextList`: all available, some unavailable, tombstoned and changed, older record with no decisions;
   - `LiveRegion`;
-  - `ErrorState`'s `section` variant.
+  - `ErrorState`'s `section` variant;
+  - `EntitySummary`: document, chunk with heading path, long description clamped, no description;
+  - `DocumentDetails`: all fields, some fields, chunk with its parent's details;
+  - `EntityConcepts`: some concepts, more than 50, none, could not load.
 
   Each renders in both themes and passes `make storybook-a11y`.
 - **vitest:**
@@ -278,6 +290,40 @@ Field names stay available where an operator needs them for logs: the correlatio
   - `ingestion.spec.ts`: Run now through the dialog; the row reaches Succeeded with no `page.reload()`.
   - a new `data-states.spec.ts` that uses Playwright's request routing on the proxy route to make the live runs read fail, and checks the paused message and Retry. Server-side outages stay a manual check, because stopping a shared service is off limits.
 
+### D13. Entities describe themselves: description, document details and chunk context
+
+The owner asked for descriptions "so it's easier to see how they relate to each other" (2026-12-10). `add-entity-descriptions` produces the data deterministically: front matter `summary` or `description`, else the first prose paragraph (about 300 characters), and a docstring for code. Front matter is parsed into `metadata.front_matter` (`doc_type`, `owner`, `version`, `effective`, `review`, `related`, `refers_to`…). This change only renders it, through one shared `EntitySummary` component, so the list, the entity page and the audit record show an entity the same way.
+
+- **Entity list rows:**
+  - the title link, then the description as a second line, clamped to two lines with `line-clamp-2`, with the full text in the DOM;
+  - `doc_type` as a badge beside the title;
+  - for a chunk, a context line, "<parent title> › <heading path>", from the list's new `parent_title` and `heading_path`.
+
+  On a phone the folded columns (D2) follow the description, so a row is at most five lines.
+
+  `catalog.list_entities` gains `parent_entity_id`, `parent_title` (a `LEFT JOIN` on the parent's primary key within the tenant) and `heading_path` (`metadata->'heading_path'`, which the Markdown chunker already writes). No body is read, so "Direct query" holds. The parent's title is shown only when the caller may see the chunk, and a chunk shares its parent's classification, so the join reveals nothing new.
+- **Entity page:**
+  - **Description:** under the `h1`, as the header's description line, which `redesign-admin-ui` D7 already gives one line of space. The source and classification move to the first line of the body.
+  - **Document details:** a definition list of type, owner, version, effective date and review date, showing only the fields present. Dates are shown as written in the front matter, not reparsed, so there's no time-zone shift and no hydration risk. With no field present the block isn't rendered. A chunk shows its parent's details, under a "From <parent title>" link.
+  - **Related documents:** the section is part of the page's layout but isn't rendered until the entity has declared links that `add-document-links` resolves. Until that change lands, no entity has them, so the section is never shown. There's no "coming soon" text and no empty heading. When it lands, it supplies the data and this section's list, under its own spec delta.
+- **Query detail:** each available context entity shows its description line under its title (D4), from the lookup's new `description` field.
+- **Null descriptions** (rows written before the backfill, or files with no prose): nothing is rendered, with no "No description" text and no empty line. The row is one line shorter, which the layout-shift gate allows because the server renders it.
+- **Why these fields and not all front matter:** the five are the ones an operator scans for (is this current, who owns it). `related` and `refers_to` are links, owned by `add-document-links`, and anything else stays in the existing Metadata section.
+- *Alternative:* generate descriptions with the chat model at display time. Rejected: it isn't deterministic, costs tokens per view, and `add-entity-descriptions` already produces them at ingest.
+
+### D14. "Concepts in this document": a filter on the graph's concept list
+
+`origin/add-graph-entitlement` has no read of concepts by source entity: `GET /graph/concepts` takes `state`, `search`, `include_tombstoned`, `limit` and `offset`. This change adds an optional `source_entity_id` to that route.
+
+- **What it lists:** concepts with a current `concept_source` row (content hash and classification still match, per `add-graph-entitlement`) from that entity or one of its chunks (`parent_entity_id` equals it). A document's concepts come from its chunks, because extraction runs on chunks.
+- **Entitlement:**
+  - The entity itself goes through `_allowed_ids`. If the caller may not see it, or it doesn't exist, the answer is an empty page, the same as for an entity with no concepts.
+  - The concepts then go through `entitle_graph`'s projection like any graph read, so a concept with no entitled current source is omitted. Names and descriptions come only from entitled sources.
+  - A hidden concept looks exactly like an absent one.
+- **Authorization:** the route is already mapped (`("GET", "/graph/concepts"): "graph.read"`), so `ROUTE_ACTIONS` needs no new entry and the route-coverage test is unchanged.
+- **On the page:** up to 50 concepts, each a link to `/graph?tab=concepts&search=<name>` (the concept detail's existing entry point), with its state badge. When the entity has more, there's a "Show all in the graph" link. With none, the section shows "No concepts found in this document yet", because a missing graph is worth knowing about here. A failed read shows the section's could-not-load state (D3), not an empty list. A reader without `graph.read` sees no section, which is never the case under the default policy.
+- *Alternative:* a new `GET /entities/{id}/concepts` mapped to `entity.read`. Rejected: graph data would then be authorized as an entity read, and the route would duplicate the projection that `GET /graph/concepts` already applies.
+
 ### How this change is measured
 
 It isn't part of the benchmark programme and adds no benchmark rows. It's kept when:
@@ -291,7 +337,7 @@ It isn't part of the benchmark programme and adds no benchmark rows. It's kept w
 
 - **[A hidden entity is distinguishable from a missing one]** → The lookup omits both, the UI renders both identically, and the response carries no omitted count. The audit row's IDs were already visible to `audit.read` holders; Open Questions, 1 asks whether that should change.
 - **[The trigram index slows audit inserts]** → One GIN index on a short text column; the audit insert is one row per retrieval. Check the insert time in `make smoke` and the benchmark harness's run; drop `q` to a prefix match on a btree if it shows.
-- **[An existing volume lacks the new index]** → `q` still works, only slower; `docs/OPERATIONS.md` and the release notes name `make db-apply SQL=100_audit_query_search.sql`.
+- **[An existing volume lacks the new index]** → `q` still works, only slower; `docs/OPERATIONS.md` and the release notes name `make db-apply SQL=105_audit_query_search.sql`.
 - **[Polling load]** → One read every 3 s, only while a run is active and the tab visible, with back-off. Ten open tabs during a run is about three reads a second on a cheap endpoint.
 - **[The client runs table brings back a hydration error]** → Dates use `suppressHydrationWarning` (D9b), durations come from the two stored timestamps, and a running run shows its start time, not a ticking "for 2m". `make hydration-stress` runs after phase 4.
 - **[Sibling changes slip]** → The phases that need them come last (D1). If one stalls, the rest of this change can ship without the tombstone palette command or title search, through an update to this proposal.
@@ -301,7 +347,7 @@ It isn't part of the benchmark programme and adds no benchmark rows. It's kept w
 ## Migration Plan
 
 - **API:** additive. `GET /audit/recent` and `GET /entities` gain optional parameters, and `next_cursor` is a new field. `POST /entities/lookup` is new. The only behaviour change is `limit` capped at 200 on `GET /audit/recent`.
-- **Database:** one new, re-runnable index script. Fresh volumes get it automatically; existing ones apply it with `make db-apply SQL=100_audit_query_search.sql`.
+- **Database:** one new, re-runnable index script. Fresh volumes get it automatically; existing ones apply it with `make db-apply SQL=105_audit_query_search.sql`.
 - **UI:** bookmarked `/entities` URLs keep working, and `/queries` URLs gain optional parameters. `/ingestion#run-now` now opens the dialog.
 - **Rollback:** revert the pull request. The index can stay, or be dropped with `DROP INDEX opencg.audit_log_query_trgm_ix`.
 

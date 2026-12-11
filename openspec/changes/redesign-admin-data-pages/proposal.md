@@ -18,6 +18,10 @@ An audit of the running admin UI on 2026-12-10 found five more problems on the s
 
 Problems 2 to 5 and the disabled-link fix were already in Scope.
 
+After reviewing screenshots of this proposal, the owner asked for one more (2026-12-10): "Entities should have a description as well so it's easier to see how they relate to each other."
+
+9. **An entity says nothing about itself.** A list row is a title or a file path. A chunk doesn't say which document or section it comes from. The entity page shows no document type, owner or dates, and nothing about the concepts the graph found in it. The sibling proposal `add-entity-descriptions` adds the data: a short `description` on every entity, and parsed front matter in `metadata.front_matter`. This change shows it, along with the entity's graph concepts.
+
 ## What Changes
 
 - **One data table** (`DataTable`) for the entity, query and ingestion lists: a real `<table>` with column headers, columns ranked by priority so that low-priority ones fold into the first cell's second line below 640 px, and one tab stop per table with arrow-key movement between rows. At 360 px the lists fit without scrolling sideways.
@@ -40,6 +44,14 @@ Problems 2 to 5 and the disabled-link fix were already in Scope.
   - a "Run now" button in the page header opens a run-now dialog. The palette's "Start a git ingestion run" and `/ingestion#run-now` open it with the repository field focused;
   - run status updates live, by polling through a new `/api/proxy/ingestion/runs/recent` route handler every few seconds while a run is queued or running, paused when the tab is hidden;
   - a polite live region announces when a run finishes.
+- **Entities describe themselves** (design D13, D14). An entity with no description (a row written before the backfill) shows no description line, not a placeholder.
+  - **Entity list:** each row shows its description as a second line, clamped to two lines, and its document type as a badge. A chunk shows its parent's title and its heading path ("Fee schedule › Wire transfers").
+  - **Entity page:**
+    - the description sits under the title;
+    - a "Document details" block lists the type, owner, version, effective date and review date from front matter, only those present;
+    - "Concepts in this document" lists the graph concepts found in the entity or its chunks, linked to the graph;
+    - a "Related documents" section stays hidden until `add-document-links` provides the links.
+  - **Query detail:** each resolved context entity shows its description line.
 - **Plain-language labels:** "Tombstoned" instead of "RIP"; column headers in sentence case; outcome and status as words with an icon, not colour alone.
 - **Page actions in the command palette.** Commands can be scoped to a route. Each page registers its actions:
   - **On `/entities/[id]`:** "Tombstone this entity" (opens the confirmation) and "Copy entity ID".
@@ -49,8 +61,10 @@ Problems 2 to 5 and the disabled-link fix were already in Scope.
 - **Accessibility exceptions.** `e2e/a11y-exceptions.ts` lists no entry for these routes today. This change removes `redesign-admin-data-pages` from its `RedesignItem` type, so no entry can be added for them later.
 - **Pipeline reads**, each with tests:
   - **`GET /entities?q=`:** a case-insensitive title match of 3 to 200 characters, served by the existing `entity_title_trgm_ix`.
-  - **`GET /audit/recent`:** gains `before` (an opaque keyset cursor on `created_at, id`), `q` (query text), `principal`, `outcome` and `correlation_id`, and returns `next_cursor`. `limit` is capped at 200. Query text is served by a new trigram index in `infra/postgres/init/100_audit_query_search.sql`.
-  - **`POST /entities/lookup`:** takes up to 200 IDs and returns compact references (`entity_id`, `title`, `source`, `source_uri`, `classification`, `updated_at`, `tombstoned_at`) for the ones the caller may see, in request order, from one OPA decision. It maps to the existing `entity.read` action in `ROUTE_ACTIONS`.
+  - **`GET /audit/recent`:** gains `before` (an opaque keyset cursor on `created_at, id`), `q` (query text), `principal`, `outcome` and `correlation_id`, and returns `next_cursor`. `limit` is capped at 200. Query text is served by a new trigram index in `infra/postgres/init/105_audit_query_search.sql`.
+  - **`POST /entities/lookup`:** takes up to 200 IDs and returns compact references (`entity_id`, `title`, `description`, `source`, `source_uri`, `classification`, `updated_at`, `tombstoned_at`) for the ones the caller may see, in request order, from one OPA decision. It maps to the existing `entity.read` action in `ROUTE_ACTIONS`.
+  - **`GET /entities` chunk context:** each item gains `parent_entity_id`, `parent_title` and `heading_path`, which are null for a document. The parent's title comes from a join on the primary key.
+  - **`GET /graph/concepts?source_entity_id=`:** lists the concepts with a current `concept_source` row from that entity or its chunks, through `add-graph-entitlement`'s projection. It answers an empty page when the caller may not see the entity, exactly as for an entity with no concepts. It is a filter on a route already mapped to `graph.read`, so `ROUTE_ACTIONS` needs no new entry (design D14).
 
 ## Capabilities
 
@@ -61,8 +75,9 @@ None.
 ### Modified Capabilities
 
 - `admin-ui`: modifies "Content management" (title search, plain labels, the confirmation dialog) and "Content ingestion control" (the run-now dialog, live status). Adds the data table, filter bars, empty and could-not-load states, query log paging and search, the readable audit record, palette page actions, no accessibility exceptions on these routes, and Storybook coverage for the new components.
-- `retrieval-pipeline`: modifies "Entitlement on entity routes" to cover the lookup route. Adds title search on the entity list, the entity lookup endpoint, and query log paging and filters.
-- `catalog-store`: modifies "Direct query" and "Admin list query" for the title filter. Adds the entity reference lookup.
+- `admin-ui` also adds entity descriptions and document details, and the entity page's concepts and related-documents sections.
+- `retrieval-pipeline`: modifies "Entitlement on entity routes" to cover the lookup route. Adds title search on the entity list, chunk context on list items, the entity lookup endpoint, concepts by source entity, and query log paging and filters.
+- `catalog-store`: modifies "Direct query" and "Admin list query" for the title filter and chunk context. Adds the entity reference lookup.
 
 `entitlement-audit` is unchanged. The lookup is an allowed read, so it writes no access-audit row, and the entitlement rule for entity routes lives in `retrieval-pipeline`.
 
@@ -70,14 +85,14 @@ None.
 
 - **Admin UI** (`services/admin-ui/`):
   - **Pages:** `src/app/entities/`, `src/app/entities/[id]/`, `src/app/queries/`, `src/app/queries/[id]/` and `src/app/ingestion/`.
-  - **New shared components, each with stories:** `DataTable`, `FilterBar`, `Pagination`, `RunNowDialog`, `RunStatus`, `AuditContextList` and `LiveRegion`.
+  - **New shared components, each with stories:** `DataTable`, `FilterBar`, `Pagination`, `RunNowDialog`, `RunStatus`, `AuditContextList`, `LiveRegion`, `EntitySummary` (title, description and chunk context), `DocumentDetails` and `EntityConcepts`.
   - **Changed components:** `EntityRow`, `QueryRow` and `IngestionRunRow` become `DataTable` column definitions. `AuditRecordView` and `ConnectorCard` are restyled. `ErrorState` gains a `section` variant.
   - **Libraries:** `src/lib/api.ts` returns a read result from list and detail reads. `src/lib/commands.ts` gains route-scoped commands.
   - **New route handler:** `src/app/api/proxy/ingestion/runs/recent/route.ts`.
 - **Pipeline:**
   - `admin_routes.py` (lookup, `q`), `app.py` (`/audit/recent` cursor and filters), `storage/catalog.py`, `storage/audit.py` and `security.py` (`("POST", "/entities/lookup"): "entity.read"`);
   - wire types in `packages/shared` and `opencg_shared/types.py`.
-- **Database:** `infra/postgres/init/100_audit_query_search.sql`, a re-runnable trigram index on `opencg.audit_log.query`. Existing volumes apply it with `make db-apply SQL=100_audit_query_search.sql`.
+- **Database:** `infra/postgres/init/105_audit_query_search.sql`, a re-runnable trigram index on `opencg.audit_log.query`. Existing volumes apply it with `make db-apply SQL=105_audit_query_search.sql`.
 - **Tests:**
   - pipeline unit tests on the fake `_Pool` / `_Conn` pattern;
   - vitest for the read results, the table's keyboard behaviour, the filter bar, the pagination, live polling and the commands;
@@ -85,11 +100,14 @@ None.
   - a new e2e check that a stubbed failing read shows "could not load", not an empty state.
 - **Docs:** `docs/ADMIN_UI.md` (the data pages, filters, palette actions), `docs/API.md` (the new parameters and route) and `docs/OPERATIONS.md` (the new init script).
 - **Dependencies:** none added.
-- **Roadmap:** this pull request extends the item's Problem, Scope, Capabilities and Source with the audit's findings 6 to 8. They belong here, not in a new item, because they are the same five pages. The pipeline reads are small additions that serve only these pages, and each uses an existing index or one new index.
+- **Roadmap:** this pull request extends the item's Problem, Scope, Capabilities and Source with the audit's findings 6 to 8, and its Scope with the owner's request in problem 9. They belong here, not in a new item, because they are the same five pages. The pipeline reads are small additions that serve only these pages, and each uses an existing index or one new index.
 - **Sibling changes proposed alongside this one** (design D1 sets the order):
   - `surface-admin-write-errors` provides the shared write helper and the confirmation dialog, including the entity tombstone. This change reuses both and adds none of its own;
   - `fix-entitled-list-paging` makes `GET /entities` return full pages and totals that count only visible rows. This change's title search is one more filter on that query;
-  - neither is on this branch's roadmap yet (both are added in PR [#30](https://github.com/Intelliware/opencg/pull/30)), so neither is listed in `Depends on`.
+  - `add-entity-descriptions` (branch `add-entity-descriptions`, off `main`) adds `description` and `metadata.front_matter` to `GET /entities` and `GET /entities/{id}`. This change only displays them, and adds `description` to its own lookup;
+  - `add-graph-entitlement` (PR [#25](https://github.com/Intelliware/opencg/pull/25)) adds `opencg.concept_source` and the entitled graph projection that "Concepts in this document" reads through;
+  - `add-document-links` will fill "Related documents"; until then the section is hidden;
+  - `fix-entitled-list-paging`, `surface-admin-write-errors` and `add-entity-descriptions` are not on this branch's roadmap (the first two are added in PR [#30](https://github.com/Intelliware/opencg/pull/30)), so `make check-roadmap` won't accept them in `Depends on`. `add-graph-entitlement` and `add-document-links` are on it but stay out of `Depends on` too, because this change ships without them (D13 and D14 say what renders). Design D1 sets the order instead.
 - **Roadmap neighbours:**
   - `redesign-admin-overview` also needs reads that report failure. One read-result shape is shared, and whichever lands first adds it (D3);
   - `add-permission-aware-admin-actions` will disable Tombstone and Run now for users who can't take them. This change leaves the page-header actions and palette commands ready for that;

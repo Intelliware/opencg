@@ -86,12 +86,17 @@ The `/queries` page SHALL page through the whole query log with "Older" and "New
 
 ### Requirement: Audit record shows its context as catalogue entities
 
-The `/queries/[id]` page SHALL list the final context in order, each entity with its title, source and classification, linked to `/entities/<id>`, and every candidate with its decision and reason in plain words. It MUST get titles from `POST /entities/lookup`, MUST show an entity the viewer may not see exactly as a missing one, and MUST NOT show fragment text. Labels MUST be plain words, and the correlation ID MUST be copyable.
+The `/queries/[id]` page SHALL list the final context in order, each entity with its title, description when it has one, source and classification, linked to `/entities/<id>`, and every candidate with its decision and reason in plain words. It MUST get titles from `POST /entities/lookup`, MUST show an entity the viewer may not see exactly as a missing one, and MUST NOT show fragment text. Labels MUST be plain words, and the correlation ID MUST be copyable.
 
 #### Scenario: Context entities are links with titles
 
 - **WHEN** a user opens the audit record of a retrieval from the current run
 - **THEN** each context entity shows its title, source and classification and links to its entity page, and no context row shows a bare UUID as its only text
+
+#### Scenario: Context entities show their descriptions
+
+- **WHEN** a context entity has a description, and another has none
+- **THEN** the first row shows the description under its title, and the second shows only its title, with no placeholder text
 
 #### Scenario: Hidden and missing entities look the same
 
@@ -167,8 +172,57 @@ Every component this change adds or rebuilds SHALL have a `*.stories.tsx` neighb
 #### Scenario: Data-page stories build
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` and `make storybook-a11y` run
-- **THEN** stories exist for the data table, filter bar, pagination, run-now dialog, run status, audit context list, live region and the error state's section variant
+- **THEN** stories exist for the data table, filter bar, pagination, run-now dialog, run status, audit context list, live region, entity summary, document details, entity concepts and the error state's section variant
 - **AND** both commands exit 0
+
+### Requirement: Entity descriptions and document details
+
+Each entity list row SHALL show the entity's description as a second line clamped to two lines, its front-matter document type as a badge, and for a chunk its parent's title and heading path. The entity page SHALL show the description under the title and a "Document details" block with the type, owner, version, effective and review dates present in front matter. A null description or absent field MUST render nothing, not a placeholder.
+
+#### Scenario: List rows describe their entities
+
+- **WHEN** `/entities` lists a document with a description and `doc_type: policy`, and one of its chunks under the heading "Wire transfers"
+- **THEN** the document's row shows the description on a second line, clamped to two lines, and a "policy" badge
+- **AND** the chunk's row shows "<document title> › Wire transfers"
+
+#### Scenario: Document details show only what is present
+
+- **WHEN** an entity's front matter has `owner` and `effective` but no `version` or `review`
+- **THEN** its page's "Document details" lists Owner and Effective only
+- **AND** an entity with no front matter shows no "Document details" block
+
+#### Scenario: Older rows without a description
+
+- **WHEN** an entity written before descriptions existed appears in the list and on its page
+- **THEN** neither shows a description line or any "no description" text, and the page renders without error
+
+### Requirement: Concepts in this document
+
+The entity page SHALL list, under "Concepts in this document", up to 50 graph concepts found in the entity or its chunks, each linked to the graph, read through `GET /graph/concepts?source_entity_id=`. With none it MUST say so, and a failed read MUST show the section's could-not-load state. A concept the viewer may not see MUST be absent, with nothing indicating that it was withheld.
+
+#### Scenario: A document lists its concepts
+
+- **WHEN** a user opens the page of a document whose chunks yielded the concepts "Wire transfer" and "Cut-off time"
+- **THEN** "Concepts in this document" lists both, each linking to the graph
+
+#### Scenario: No concepts yet
+
+- **WHEN** a user opens the page of an entity that yielded no concepts
+- **THEN** the section says no concepts were found in this document yet
+
+#### Scenario: Concept read fails
+
+- **WHEN** the concepts read answers `503`
+- **THEN** the section shows its could-not-load state with Retry, and the rest of the page renders
+
+### Requirement: Related documents section waits for declared links
+
+The entity page SHALL render a "Related documents" section only when the entity has declared links to show. Until declared links are available, the section MUST NOT render at all: no heading, no empty state and no "coming soon" text.
+
+#### Scenario: No links, no section
+
+- **WHEN** a user opens any entity page before declared links are available
+- **THEN** the page has no "Related documents" heading or text
 
 ## MODIFIED Requirements
 

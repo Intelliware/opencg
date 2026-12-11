@@ -3,12 +3,12 @@
 - [x] 1.1 Set the `redesign-admin-data-pages` item in `ROADMAP.md` to `proposed` with Owner `emphilip`. Extend its Problem, Scope, Capabilities (`retrieval-pipeline`, `catalog-store`) and Source with the 2026-12-10 usability audit's findings: the unreadable audit record, query log paging and search, and entity title search. Verify with `make check-roadmap` and `openspec validate redesign-admin-data-pages --strict`
 - [ ] 1.2 On the owner's approval, set the item to `in-progress` and record the owner's answers to the design's Open Questions in design.md. Verify with `make check-roadmap`
 - [ ] 1.3 Confirm that `redesign-admin-ui` (PR #19) has merged, and rebase this branch onto `main`. Re-check the line references in design.md's Context against the merged code
-- [ ] 1.4 Record the state of `surface-admin-write-errors` and `fix-entitled-list-paging` in design D1: merged, in review or dropped. Phases 6 and 7 wait for them. If either is dropped, update this proposal before starting the phase that needs it
+- [ ] 1.4 Record the state of `surface-admin-write-errors`, `fix-entitled-list-paging`, `add-entity-descriptions`, `add-graph-entitlement` (PR #25) and `add-document-links` in design D1: merged, in review or dropped. Phases 6, 7 and 8 wait for the first four. If one is dropped, update this proposal before starting the phase that needs it
 - [ ] 1.5 Check with `redesign-admin-overview` whether it has added `ReadResult` and an `ErrorState` variant. Reuse them if so, and otherwise add them here in phase 3 (design D3)
 
 ## 2. Pipeline: query log paging and the entity lookup
 
-- [ ] 2.1 Add `infra/postgres/init/100_audit_query_search.sql`: a re-runnable `CREATE INDEX IF NOT EXISTS audit_log_query_trgm_ix ON opencg.audit_log USING gin (query gin_trgm_ops)`, with the `make db-apply` note in its header as `080_retrieval_fts.sql` has. Verify that it applies twice on a scratch database without error and that the append-only triggers are unchanged
+- [ ] 2.1 Check that `105_audit_query_search.sql` is still unused in `infra/postgres/init/` on `main` and on open branches (`100_ontology.sql` is taken by `add-domain-ontology`, PR #27), and renumber if not. Add `infra/postgres/init/105_audit_query_search.sql`: a re-runnable `CREATE INDEX IF NOT EXISTS audit_log_query_trgm_ix ON opencg.audit_log USING gin (query gin_trgm_ops)`, with the `make db-apply` note in its header as `080_retrieval_fts.sql` has. Verify that it applies twice on a scratch database without error and that the append-only triggers are unchanged
 - [ ] 2.2 `storage/audit.py` `list_recent`:
   - keyset on `(created_at, id) DESC` with an optional `before`;
   - filters for `principal`, `outcome`, `correlation_id` and an escaped `ILIKE` on `query`;
@@ -64,27 +64,39 @@
 - [ ] 7.1 `storage/catalog.py` `list_entities`: an optional escaped `title_contains` on the query as `fix-entitled-list-paging` left it, with `total` over the same filter. `GET /entities?q=` takes 3–200 characters and answers 422 otherwise. Verify with fake-pool and route tests, and with `EXPLAIN` on a seeded demo catalogue showing `entity_title_trgm_ix`
 - [ ] 7.2 The `q` field in the entity `FilterBar`, with `/` focus. Verify with vitest and the "Search entities for “…”" hand-off
 
-## 8. Accessibility, e2e and docs
+## 8. Descriptions, document details and concepts (after `add-entity-descriptions` and `add-graph-entitlement`)
 
-- [ ] 8.1 Remove `"redesign-admin-data-pages"` from `RedesignItem` in `e2e/a11y-exceptions.ts`. Extend `src/lib/a11y-exceptions.test.ts` to refuse entries for the five routes and this change's components. Add a filtered `/entities?q=…`, a second `/queries` page and the open run-now dialog to the axe routes. Verify that `make e2e`'s accessibility spec and `make storybook-a11y` pass with no new entries
-- [ ] 8.2 e2e updates:
+- [ ] 8.1 Pipeline:
+  - add `description` to `catalog.lookup_refs` and `POST /entities/lookup`;
+  - add `parent_entity_id`, `parent_title` (a `LEFT JOIN` on the parent's primary key) and `heading_path` (`metadata->'heading_path'`) to `catalog.list_entities` and the `GET /entities` items.
+
+  Verify with fake-pool and route tests, including null fields for a document and a chunk with no headings, and that no body column is selected
+- [ ] 8.2 `GET /graph/concepts?source_entity_id=` on `add-graph-entitlement`'s route: current source rows of the entity or its chunks, the entity checked through `_allowed_ids` (an empty page when hidden or missing), and concepts through `entitle_graph`'s projection. `ROUTE_ACTIONS` is unchanged. Verify with tests for a document's chunk concepts, a hidden entity and a missing ID answering the same empty page, a concept with no entitled source omitted, and the route-coverage test still passing. Document the parameter and the list items' new fields in `docs/API.md`
+- [ ] 8.3 `EntitySummary` (title, description clamped to two lines, `doc_type` badge, chunk context "<parent title> › <heading path>", nothing for a null description), with stories. Use it in the `/entities` rows and in `AuditContextList`. Verify with vitest that a null description renders no element and no text
+- [ ] 8.4 Entity page: the description in the header, `DocumentDetails` (type, owner, version, effective and review dates as written, only those present, the parent's details for a chunk, no block when empty), and `EntityConcepts` (up to 50, links to `/graph?tab=concepts&search=<name>`, "Show all in the graph", the "no concepts yet" text, and the section's could-not-load state). Add stories for each. "Related documents" is not rendered until `add-document-links` supplies links. Verify with vitest, including that no "Related documents" text appears
+- [ ] 8.5 Update `entities.spec.ts`: a fixture document's row shows its description, and its page shows "Document details" for the fixture's front matter and lists at least one concept. Add the entity page with concepts to the axe routes. Verify with `make e2e`
+
+## 9. Accessibility, e2e and docs
+
+- [ ] 9.1 Remove `"redesign-admin-data-pages"` from `RedesignItem` in `e2e/a11y-exceptions.ts`. Extend `src/lib/a11y-exceptions.test.ts` to refuse entries for the five routes and this change's components. Add a filtered `/entities?q=…`, a second `/queries` page and the open run-now dialog to the axe routes. Verify that `make e2e`'s accessibility spec and `make storybook-a11y` pass with no new entries
+- [ ] 9.2 e2e updates:
   - `entities.spec.ts`: title search, "Previous" and "Next", the confirmation dialog instead of `page.once("dialog")`, and "Tombstoned" instead of "RIP";
   - `queries.spec.ts`: context entities as titled links instead of raw IDs, "Older" paging, and a correlation ID filter;
   - `ingestion.spec.ts`: Run now through the dialog, and the row reaching Succeeded with no reload;
   - a new `data-states.spec.ts`: the live runs read failing through request routing shows the paused message and Retry.
 
   Verify with `make e2e` in `oidc` and `none` modes
-- [ ] 8.3 `docs/ADMIN_UI.md`: the data pages, filters and URL parameters, paging, the audit record (each label mapped to its API field, and why fragment text isn't shown), live run status, and the new palette commands, following `docs/STYLE.md`. Verify with `make check-docs` and the shortcut documentation vitest
+- [ ] 9.3 `docs/ADMIN_UI.md`: the data pages, filters and URL parameters, paging, the audit record (each label mapped to its API field, and why fragment text isn't shown), entity descriptions, document details and concepts, live run status, and the new palette commands, following `docs/STYLE.md`. Verify with `make check-docs` and the shortcut documentation vitest
 
-## 9. Verification
+## 10. Verification
 
-- [ ] 9.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, `next build`, pipeline `pytest` and `ruff` all pass from a clean checkout
-- [ ] 9.2 `make smoke` and `make e2e` pass against a live stack in `oidc` and `none` modes. The audit insert time in the smoke run shows no regression from the new index
-- [ ] 9.3 The full `make hydration-stress` (7 × 30) exits 0 against the production admin UI image
-- [ ] 9.4 By hand on your own stack: with the pipeline stopped, all five pages show "could not load", never an empty state or "not found"
-- [ ] 9.5 `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make opa-test` and `openspec validate redesign-admin-data-pages --strict` pass
-- [ ] 9.6 The owner walks through the five pages in both themes and at phone width, and accepts them, or the findings are fixed or moved to a roadmap item
+- [ ] 10.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, `next build`, pipeline `pytest` and `ruff` all pass from a clean checkout
+- [ ] 10.2 `make smoke` and `make e2e` pass against a live stack in `oidc` and `none` modes. The audit insert time in the smoke run shows no regression from the new index
+- [ ] 10.3 The full `make hydration-stress` (7 × 30) exits 0 against the production admin UI image
+- [ ] 10.4 By hand on your own stack: with the pipeline stopped, all five pages show "could not load", never an empty state or "not found"
+- [ ] 10.5 `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make opa-test` and `openspec validate redesign-admin-data-pages --strict` pass
+- [ ] 10.6 The owner walks through the five pages in both themes and at phone width, and accepts them, or the findings are fixed or moved to a roadmap item
 
-## 10. Archive
+## 11. Archive
 
-- [ ] 10.1 After `redesign-admin-ui` is archived (this change builds on its requirements), and after `fix-entitled-list-paging` if it modifies "Admin list query" or "Entitlement on entity routes" (restate them from its text first, design D1), run `openspec archive redesign-admin-data-pages`. Delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap` and `openspec validate --strict`
+- [ ] 11.1 After `redesign-admin-ui` is archived (this change builds on its requirements), and after `fix-entitled-list-paging` if it modifies "Admin list query" or "Entitlement on entity routes" (restate them from its text first, design D1), run `openspec archive redesign-admin-data-pages`. Delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap` and `openspec validate --strict`

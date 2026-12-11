@@ -268,6 +268,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - the query detail page shows its context as catalogue entities (title, source, classification, a link) and its candidates with their decisions, through a new entitlement-filtered `POST /entities/lookup`, where an entity the viewer may not see looks exactly like a missing one;
 - `GET /audit/recent` gains a keyset cursor and filters (query text, user, outcome, correlation ID), with a trigram index on the query text, so `/queries` pages and searches;
 - `GET /entities` gains a title search (`q`) on the existing title trigram index.
+- at the owner's request (2026-12-10), entities show their description (list rows, the entity page and the query detail), the entity page shows front-matter document details and the graph concepts found in it (an entitled `source_entity_id` filter on `GET /graph/concepts`), and a "Related documents" section stays hidden until `add-document-links` lands; the data comes from `add-entity-descriptions` and `add-graph-entitlement`.
 
 The tombstone confirmation and the shared write helper come from `surface-admin-write-errors`, and full entity pages under entitlement from `fix-entitled-list-paging`; this item reuses both.
 
