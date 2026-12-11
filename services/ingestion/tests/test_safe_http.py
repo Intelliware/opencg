@@ -7,6 +7,7 @@ pinned transport with a fake resolver and an in-memory network backend.
 from __future__ import annotations
 
 import socket
+import time
 
 import httpcore
 import httpx
@@ -64,6 +65,10 @@ def resolver_for(*addresses: str):
         ("::ffff:127.0.0.1", "a loopback address"),
         ("64:ff9b::a9fe:a9fe", "a cloud metadata address"),
         ("2002:7f00:0001::", "a loopback address"),
+        ("64:ff9b:1::7f00:1", "a loopback address"),  # local-use NAT64
+        ("::127.0.0.1", "a loopback address"),  # IPv4-compatible
+        ("::ffff:0:7f00:1", "a loopback address"),  # SIIT
+        ("::169.254.169.254", "a cloud metadata address"),
     ],
 )
 def test_always_refused_even_when_private_is_allowed(address, category):
@@ -415,3 +420,39 @@ def test_media_type_property():
 
     response = safe_get("https://docs.example.com/", FetchPolicy(), transport=mock(handler))
     assert response.media_type == "text/html"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "[::1]", "169.254.169.254", "10.0.0.5"])
+def test_the_pinned_backend_refuses_an_ip_literal_on_its_own(host):
+    backend = PinnedBackend(
+        FetchPolicy(), safe_http.Deadline(5, time.monotonic), inner=RecordingBackend(OK_TEXT)
+    )
+    with pytest.raises(UnsafeUrlError):
+        backend.connect_tcp(host, 443)
+
+
+def test_the_pinned_backend_allows_a_public_ip_literal():
+    inner = RecordingBackend(OK_TEXT)
+    backend = PinnedBackend(FetchPolicy(), safe_http.Deadline(5, time.monotonic), inner=inner)
+    backend.connect_tcp(PUBLIC_V4, 443)
+    assert inner.dialled == [PUBLIC_V4]
+
+
+@pytest.mark.parametrize("content_type", ["text/x+json", "text/html+json", "application/+json"])
+def test_plus_suffix_only_matches_its_top_level_type(content_type):
+    def handler(request):
+        return httpx.Response(200, headers={"Content-Type": content_type}, content=stream(b"{}"))
+
+    policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
+    with pytest.raises(UnexpectedContentType):
+        safe_get("https://docs.example.com/", policy, transport=mock(handler))
+
+
+def test_plus_suffix_matches_valid_application_subtype():
+    def handler(request):
+        return httpx.Response(
+            200, headers={"Content-Type": "application/problem+json"}, content=stream(b"{}")
+        )
+
+    policy = FetchPolicy(accept_content_types=("application/json", "application/+json"))
+    assert safe_get("https://docs.example.com/", policy, transport=mock(handler)).content == b"{}"

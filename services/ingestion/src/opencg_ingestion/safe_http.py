@@ -56,6 +56,13 @@ METADATA_ADDRESSES = frozenset(
 )
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_SPECIAL_V6 = (ipaddress.IPv6Address("::"), ipaddress.IPv6Address("::1"))
+# Other prefixes whose low 32 bits are an IPv4 address: local-use NAT64, IPv4-compatible, SIIT.
+_EMBEDDED_V4 = (
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),
+)
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
@@ -101,8 +108,8 @@ class FetchPolicy:
     timeout_seconds: float = 30
     max_bytes: int = 10_000_000
     max_redirects: int = 3
-    # Media types (without parameters) the caller accepts; a trailing "+json"
-    # entry accepts any `<type>/<subtype>+json`. Empty accepts anything.
+    # Media types (without parameters) the caller accepts; an "application/+json"
+    # entry accepts any `application/<subtype>+json`. Empty accepts anything.
     accept_content_types: tuple[str, ...] = ()
     ca_file: str | None = None
 
@@ -168,7 +175,7 @@ def _candidates(ip: IPAddress) -> list[IPAddress]:
     assert isinstance(ip, ipaddress.IPv6Address)
     if ip.ipv4_mapped is not None:
         return [ip.ipv4_mapped]
-    if ip in _NAT64:
+    if ip in _NAT64 or (ip not in _SPECIAL_V6 and any(ip in net for net in _EMBEDDED_V4)):
         return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
     embedded: list[IPAddress] = []
     if ip.sixtofour is not None:
@@ -284,7 +291,11 @@ class PinnedBackend(httpcore.NetworkBackend):
 
     def _resolve(self, host: str, port: int) -> list[str]:
         if _parse_ip(host) is not None:
-            return [host.strip("[]")]
+            address = host.strip("[]")
+            category = check_address(address, private_ok=_private_ok(address, self.policy))
+            if category:
+                raise _refuse(address, category)
+            return [address]
         left = self.deadline.remaining()
         if left <= 0:
             raise httpcore.ConnectTimeout("deadline passed")
@@ -389,7 +400,8 @@ def safe_client(
         transport=transport,
         trust_env=False,
         follow_redirects=False,
-        cookies=httpx.Cookies(CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))),
+        # A bare jar (an httpx.Cookies would be copied into a jar without this policy).
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
         headers={"Accept-Encoding": "identity"},
     )
 
@@ -407,8 +419,9 @@ def _media_type_ok(content_type: str, accepted: tuple[str, ...]) -> bool:
         return True
     media = _media_type(content_type)
     for entry in accepted:
-        if entry.startswith("+"):
-            if "/" in media and media.endswith(entry):
+        if "/+" in entry:  # "application/+json": any application/<subtype>+json
+            top, suffix = entry.split("/", 1)
+            if media.startswith(top + "/") and media.endswith(suffix) and len(media) > len(entry):
                 return True
         elif media == entry:
             return True
