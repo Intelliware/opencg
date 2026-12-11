@@ -82,6 +82,9 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
 
 class _Vector:
     async def search(self, **_kwargs):

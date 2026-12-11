@@ -37,7 +37,7 @@ from starlette.routing import Route
 from opencg_pipeline import admin_routes, security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import OllamaEmbeddings
-from opencg_pipeline.stages import assemble, entitle, hybrid_retrieval, identity
+from opencg_pipeline.stages import assemble, entitle, hybrid_retrieval, identity, supersession
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -317,6 +317,19 @@ async def _retrieve(
             )
         )
 
+        # ----- Supersession: superseded versions ranked after current ones --------
+        sup: supersession.SupersessionOutcome | None = None
+        if cfg.retrieval.supersession.enabled:
+            sup, sup_usage = await supersession.run_stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                candidates=candidates,
+                include_superseded=req.include_superseded,
+            )
+            by_stage.append(sup_usage)
+
         # ----- Stage 5: entitle (one OPA call; denied never use budget) -----------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.entitle", cid) as span:
@@ -327,7 +340,7 @@ async def _retrieve(
                     auth_method=auth.auth_method,
                     tool=req.tool,
                     correlation_id=cid,
-                    candidates=candidates,
+                    candidates=sup.ordered if sup else candidates,
                     top_k=top_k if basics.entitle_backfill else None,
                 )
             except PolicyUnavailable as exc:
@@ -346,22 +359,25 @@ async def _retrieve(
             span.set_attribute("latency_ms", _elapsed_ms(t0))
         observe_stage("entitle", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
+        allowed, overflow, sup_drops = supersession.apply(
+            sup, ent.allowed, ent.overflow, tenant=ident.tenant
+        )
 
         # ----- Stage 6: assemble (token budget) -----------------------------------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.assemble", cid) as span:
             kept, budget_decisions = assemble.run(
-                candidates=ent.allowed,
+                candidates=allowed,
                 token_budget=req.token_budget or cfg.retrieval.default_token_budget,
                 tokens_per_char=cfg.retrieval.tokens_per_char,
             )
-            span.set_attribute("candidates_in", len(ent.allowed))
+            span.set_attribute("candidates_in", len(allowed))
             span.set_attribute("kept", len(kept))
             span.set_attribute("budget", req.token_budget or cfg.retrieval.default_token_budget)
         observe_stage("assemble", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
         # Every candidate, in retrieval order: deny (policy), drop (budget) or include.
-        by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
+        by_id = {d["entity_id"]: d for d in [*ent.denied, *overflow, *sup_drops, *budget_decisions]}
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
         # ----- Stage 7: build response + write audit -------------------------------
@@ -375,6 +391,7 @@ async def _retrieve(
                 score=c.score,
                 tokens=estimate_tokens(c.text, tokens_per_char=cfg.retrieval.tokens_per_char),
                 classification=c.classification,
+                version=sup.versions.get(c.entity_id) if sup else None,
             )
             for c in kept
         ]
@@ -393,7 +410,7 @@ async def _retrieve(
             "tool": req.tool,
             "query": req.query,
             "intent_plan": {"mvp": "hybrid_only"},
-            "retriever_versions": {"pipeline": _VERSION},
+            "retriever_versions": _retriever_versions(cfg, req),
             "model_versions": {"embeddings": retr_tel["embed_model"]},
             "vector_collection": None,
             "vector_snapshot_id": None,
@@ -429,6 +446,16 @@ async def _retrieve(
         )
 
 
+def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:
+    return {
+        "pipeline": _VERSION,
+        "supersession": supersession.mode_of(
+            enabled=cfg.retrieval.supersession.enabled,
+            include_superseded=req.include_superseded,
+        ),
+    }
+
+
 def _policy_unavailable() -> HTTPException:
     return HTTPException(
         status_code=503,
@@ -457,7 +484,7 @@ async def _write_error_audit(
             "tool": req.tool,
             "query": req.query,
             "intent_plan": {"mvp": "hybrid_only"},
-            "retriever_versions": {"pipeline": _VERSION},
+            "retriever_versions": _retriever_versions(app.state.cfg, req),
             "candidate_ids": [c.entity_id for c in candidates or []],
             "candidate_decisions": [],
             "final_entity_ids": [],
