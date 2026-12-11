@@ -770,6 +770,9 @@ except Exception:
 if not isinstance(alerts, list):
     print("Alertmanager /api/v2/alerts did not return a JSON array")
     raise SystemExit(0)
+if not alerts:
+    print("Alertmanager returned no active alerts")
+    raise SystemExit(0)
 for alert in alerts:
     name = (alert.get("labels") or {}).get("alertname", "<unknown>")
     blob = json.dumps(

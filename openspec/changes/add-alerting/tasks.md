@@ -31,7 +31,7 @@ Each phase is one builder session. Run the named tests at the end of each phase.
 - [x] 4.3 `infra/prometheus/prometheus.yml`: `rule_files: [/etc/prometheus/rules/*.rules.yml]`, `alerting.alertmanagers` → `alertmanager:9093`, scrape job `alertmanager`. Confirm `make check-dashboards` (which runs `promtool check config` on the mounted directory) still passes.
 - [x] 4.4 `infra/grafana/provisioning/datasources/datasources.yaml`: Alertmanager datasource, UID `opencg-alertmanager`, `implementation: prometheus`, `handleGrafanaManagedAlerts: false`.
 - [x] 4.5 `Makefile`: update `up-obs`, `down-v` and `smoke-obs` help text to name Alertmanager. `.env.example`: `OPENCG__ALERTMANAGER__HOST_PORT`, `OPENCG__ALERTMANAGER__CONFIG`, `OPENCG__PROMETHEUS__RULES_DIR`, commented, in the observability block.
-- [ ] 4.6 Validate offline: `docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.observability.yml --profile dev config -q` with a throwaway project name (`-p opencg-alerting-check`), and `make check-alerts`. Do not start anything.
+- [x] 4.6 Validate offline: `docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.observability.yml --profile dev config -q` with a throwaway project name (`-p opencg-alerting-check`), and `make check-alerts`. Do not start anything.
 
 ## 5. Smoke and docs
 

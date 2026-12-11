@@ -1,6 +1,6 @@
-# Open Context Graph — Agent guide
+# openCG — GitHub Copilot instructions
 
-> **This file is the canonical agent guide. Its body is duplicated to `CLAUDE.md` (Claude Code), `.cursor/rules/opencg.mdc` (Cursor) and `.github/copilot-instructions.md` (GitHub Copilot), so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
+> **This file is duplicated from `AGENTS.md` (canonical), along with `CLAUDE.md` and `.cursor/rules/opencg.mdc`, so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
 
 You are working on **Open Context Graph** (openCG) — an open-source, self-hostable enterprise context-engineering pipeline that exposes a private knowledge catalogue to any AI tool through MCP. Read this file before doing anything else.
 
