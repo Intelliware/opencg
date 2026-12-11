@@ -13,7 +13,7 @@
 
 - [ ] 2.1 `infra/postgres/init/115_audit_search.sql`: a re-runnable `CREATE INDEX IF NOT EXISTS audit_log_candidate_ids_ix ON opencg.audit_log USING gin (candidate_ids)` with the `make db-apply` note in its header (design D7). Verify on a throwaway Postgres 16 container (not the shared stack) that it applies twice without error, that the partition gets the index, that `EXPLAIN` of `candidate_ids @> ARRAY[$1::uuid]` can use it, and how long a batch of single-row audit inserts takes with and without the index (design D7, Risks)
 - [ ] 2.2 `storage/audit.py`: `encode_cursor` and `decode_cursor` (design D4's encoding; a malformed cursor raises `ValueError`) and `AuditStore.search(tenant, *, correlation_id, principal, tool, entity_id, since, until, before, limit)` returning `(rows, next_cursor)`: parameterised SQL only, `(created_at, id) DESC`, `limit + 1` rows fetched, `list_recent`'s columns plus `legal_hold` (design D3, D4). Tests with the fake `_Pool`/`_Conn` pattern: every filter's SQL and arguments, the tenant clause always present, `@>` for the entity, the cursor condition, `next_cursor` set only when an extra row exists, and a cursor round trip with microseconds. Run the same SQL through asyncpg against the throwaway Postgres to check parameter types, the keyset with tied `created_at` and the `@>` filter
-- [ ] 2.3 `storage/audit.py`: `AuditStore.place_legal_hold(audit_id, *, tenant, on_conn)` in one transaction: `SELECT … FOR UPDATE`, `UPDATE … SET legal_hold = TRUE` only when unheld, then `on_conn(conn)`; returns `None` for a missing row, else `{id, legal_hold: True, changed}` (design D6). Tests: unheld row (update then `on_conn`), held row (no update, `on_conn` still called), missing row (no update, no `on_conn`), every statement inside the transaction, and an `on_conn` failure rolling back. Run it against the throwaway Postgres with the real trigger
+- [ ] 2.3 `storage/audit.py`: `AuditStore.place_legal_hold(audit_id, *, tenant, on_conn)` in one transaction: `SELECT legal_hold, created_at … FOR UPDATE`, `UPDATE … SET legal_hold = TRUE WHERE id = $1 AND created_at = $2 AND tenant = $3` only when unheld, then `on_conn(conn)`; returns `None` for a missing row, else `{id, legal_hold: True, changed}` (design D6). Tests: unheld row (update then `on_conn`), held row (no update, `on_conn` still called), missing row (no update, no `on_conn`), every statement inside the transaction, and an `on_conn` failure rolling back. Run it against the throwaway Postgres with the real trigger
 - [ ] 2.4 Run `make test-pipeline`
 
 ## 3. Routes and authorization
@@ -22,7 +22,7 @@
 - [ ] 3.2 New `audit_routes.py` router: `GET /audit/search` (parameter validation answering `422` as in design D3) and `POST /audit/{audit_id}/legal-hold` (calling `place_legal_hold` with `security.insert_pending_access_row`; `404` for a missing row). Register it in `app.py` before `GET /audit/{audit_id}` is declared (design D8)
 - [ ] 3.3 Tests in `services/pipeline/tests/test_audit_routes.py`, through the production guard with the shared fakes:
   - search filters and the hold both reach the store with the caller's tenant (an `acme` caller, not the configured tenant);
-  - each `422` case runs no store query;
+  - each `422` case runs no store query, including a cursor or hold `audit_id` outside 1 to 2⁶³−1;
   - a reader gets `403` on both routes, each with an `access_audit_log` deny row;
   - policy unavailable answers `503` with no rows;
   - an allowed search writes no access row;
@@ -39,7 +39,7 @@
 
 - [ ] 5.1 `docs/API.md`: both routes, their parameters, the response fields and the `422`, `403`, `404` and `503` answers
 - [ ] 5.2 `docs/OPERATIONS.md`: "Audit log" gains searching (with `curl` examples), what search returns (the same data as `audit.read`, no document content), placing a legal hold and why a hold can't be cleared; the action list under "Authentication and access control" gains `audit.search` and `audit.legal_hold`; the access audit list gains `audit.legal_hold`; `make db-apply SQL=115_audit_search.sql` for existing volumes
-- [ ] 5.3 `docs/ARCHITECTURE.md`: the init-script list matches the files on disk (it misses `080_retrieval_fts` today) and gains `115_audit_search`; the `audit_log` section names the new index
+- [ ] 5.3 `docs/ARCHITECTURE.md`: the init-script list matches the files in `infra/postgres/init/` (it misses `015_keycloak_db.sh` and `080_retrieval_fts` today) and gains `115_audit_search`; the `audit_log` section names the new index
 - [ ] 5.4 `CHANGELOG.md` under Unreleased, Added: audit search and legal hold (`add-audit-search`)
 - [ ] 5.5 `make check-docs`
 

@@ -28,7 +28,7 @@ The neighbouring work:
 **Non-Goals:**
 
 - Filtering audit records by the viewer's entitlement. That applies to every audit read, not to search alone, and is a new roadmap item, `filter-audit-reads-by-entitlement` (D5).
-- Searching `graph_audit_log` or `access_audit_log` (Open Questions, 2).
+- Searching `graph_audit_log` or `access_audit_log` (Open Questions, 5).
 - Changing `GET /audit/recent`, `GET /audit/{id}` or `audit.read`.
 - Full-text search of query text. `redesign-admin-data-pages` proposes `q` on `/audit/recent`.
 - Releasing a hold, retention, partitions or replay.
@@ -83,7 +83,7 @@ All optional; all combined with AND; always inside `tenant = <caller's tenant>`.
 ### D4. Keyset paging, with a cursor encoding for PR #36 to share
 
 - Order is `(created_at, id) DESC`. The store fetches `limit + 1` rows; if the extra row exists, `next_cursor` names the last returned row, else it is `null`.
-- The cursor is unpadded base64url (RFC 4648 section 5) of `<created_at>|<id>`, where `created_at` is Python's `datetime.isoformat()` of the `timestamptz` asyncpg returns: ISO 8601 with a UTC offset and microseconds, which round-trips to the same `timestamptz`. A cursor without an offset, without an `|`, or with a non-integer ID is malformed. A page condition is `(created_at, id) < ($ts, $id)`.
+- The cursor is unpadded base64url (RFC 4648 section 5) of `<created_at>|<id>`, where `created_at` is Python's `datetime.isoformat()` of the `timestamptz` asyncpg returns: ISO 8601 with a UTC offset and microseconds, which round-trips to the same `timestamptz`. A cursor without an offset, without an `|`, or with an ID that isn't an integer from 1 to 2⁶³−1 (the `BIGSERIAL` range) is malformed, so a crafted cursor answers `422`, not a database error. The hold route's `audit_id` has the same bounds. A page condition is `(created_at, id) < ($ts, $id)`.
 - `redesign-admin-data-pages` D5 proposes "base64url of `created_at|id`" without fixing the timestamp format. This change defines the encoding in `storage/audit.py` (`encode_cursor`, `decode_cursor`); if this change lands first, that change should call these functions so both routes accept each other's cursors. If that change lands first, this change adopts its functions instead, provided they round-trip microseconds and offsets.
 - *Why keyset:* rows arrive continuously, so an offset page shifts and repeats rows. A keyset page is stable.
 
@@ -99,7 +99,7 @@ All optional; all combined with AND; always inside `tenant = <caller's tenant>`.
 
 `POST /audit/{audit_id}/legal-hold`, no body.
 
-- **Storage**, in one transaction: `SELECT legal_hold ... WHERE id = $1 AND tenant = $2 FOR UPDATE`; if no row, return nothing (the route answers `404`, as for another tenant's row); if not held, `UPDATE opencg.audit_log SET legal_hold = TRUE WHERE id = $1 AND tenant = $2`; then the pending access row through `insert_pending_access_row`. The update touches only `legal_hold`, which is the one change the trigger allows.
+- **Storage**, in one transaction: `SELECT legal_hold, created_at ... WHERE id = $1 AND tenant = $2 FOR UPDATE`; if no row, return nothing (the route answers `404`, as for another tenant's row); if not held, `UPDATE opencg.audit_log SET legal_hold = TRUE WHERE id = $1 AND created_at = $2 AND tenant = $3`, which names the full primary key so Postgres prunes to the row's partition once `add-audit-partitions` adds weekly ones; then the pending access row through `insert_pending_access_row`. The update touches only `legal_hold`, which is the one change the trigger allows.
 - **Response:** `200 {"id": <id>, "legal_hold": true, "changed": <bool>}`. `changed` is `false` when the row was already held.
 - **Idempotent and recorded every time.** A second hold changes nothing and still records an access row, as a repeated tombstone does today. `FOR UPDATE` serialises two concurrent holds, so exactly one reports `changed: true`.
 - **No clear.** There is no route to clear a hold, and the trigger refuses it. Releasing a hold would need a database owner to change the trigger, which this change neither does nor documents as a procedure.
@@ -144,7 +144,7 @@ All optional; all combined with AND; always inside `tenant = <caller's tenant>`.
 
 ## Migration Plan
 
-1. Merge. Fresh volumes get `115_audit_search.sql` automatically.
+1. Merge. Fresh volumes get `115_audit_search.sql` automatically once the `postgres` image is rebuilt, because `infra/postgres/Dockerfile` copies `init/` into the image (`make up-d` builds it on a host that has no image yet; elsewhere run `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build postgres` before recreating the volume).
 2. On an existing volume, run `make db-apply SQL=115_audit_search.sql`. Search works without it, only slower for `entity_id`.
 3. Rebuild the pipeline image (`docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build pipeline`) and run `make up-d` to recreate it; `make up-d` alone doesn't rebuild.
 4. Restart OPA so it loads the new data file (`docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev restart opa`); it reads `/policy/data` only at start-up. Until it has the new actions, both routes answer `403 unknown_action` (fail closed).

@@ -11,7 +11,7 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 
 #### Scenario: Entity filter finds denied and returned candidates
 
-- **WHEN** one retrieval returned entity `E1` and another had `E1` denied by policy, and an admin who may read `E1` calls `GET /audit/search?entity_id=E1`
+- **WHEN** one retrieval returned entity `E1` and another had `E1` denied by policy, and an admin calls `GET /audit/search?entity_id=E1`
 - **THEN** both rows are returned, and only the first lists `E1` in `final_entity_ids`
 
 #### Scenario: Another tenant's rows are not found
@@ -45,7 +45,7 @@ The pipeline SHALL expose `GET /audit/search`, which lists retrieval audit rows 
 
 ### Requirement: Audit search input validation
 
-`GET /audit/search` MUST answer `422`, without querying the audit log, for an `entity_id` that is not a UUID, a `since` or `until` without a timezone offset, a `since` not earlier than `until`, an empty text filter, a `limit` outside 1 to 200, or a malformed cursor.
+`GET /audit/search` MUST answer `422`, without querying the audit log, for an `entity_id` that is not a UUID, a `since` or `until` without a timezone offset, a `since` not earlier than `until`, an empty text filter, a `limit` outside 1 to 200, or a malformed cursor, including one whose ID is outside 1 to 2⁶³−1.
 
 #### Scenario: Invalid parameters are refused
 
