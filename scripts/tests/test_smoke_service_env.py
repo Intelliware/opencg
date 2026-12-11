@@ -25,7 +25,7 @@ case "$*" in
   *" ps --services --status running") printf '%b' "$STUB_SERVICES"; exit "${STUB_PS_EXIT:-0}" ;;
   *" ps -q "*) echo "id-${@: -1}" ;;
   "inspect --format {{.Image}} "*) echo "img-${@: -1}" ;;
-  "image inspect "*) id="${@: -1}"; var="STUB_IMG_${id//-/_}"; printf '%b' "${!var:-}" ;;
+  "image inspect "*) id="${@: -1}"; var="STUB_IMG_${id//-/_}"; printf '%b' "${!var:-}"; exit "${STUB_IMG_EXIT:-0}" ;;
   "inspect "*) id="${@: -1}"; var="STUB_ENV_${id//-/_}"; printf '%b' "${!var:-}" ;;
 esac
 """
@@ -125,6 +125,17 @@ def test_hostname_is_not_a_leak(root: Path) -> None:
     assert run(root, env).returncode == 0
 
 
+def test_a_hostname_compose_gives_must_be_held(root: Path) -> None:
+    env = good()
+    services = json.loads(env["STUB_CONFIG"])["services"]
+    services["pipeline"]["environment"]["HOSTNAME"] = "pipeline"
+    env["STUB_CONFIG"] = json.dumps({"services": services})
+    p = run(root, env)
+    assert p.returncode == 1 and "pipeline lacks variables" in p.stderr and "HOSTNAME" in p.stderr
+    env["STUB_ENV_id_pipeline"] += "HOSTNAME=pipeline\\n"
+    assert run(root, env).returncode == 0
+
+
 def test_catches_a_stale_container(root: Path) -> None:
     env = good()
     env["STUB_ENV_id_admin_ui"] = "PATH=/usr/bin\\nOPENCG__ENVIRONMENT=dev\\n"
@@ -165,6 +176,7 @@ def test_fails_when_nothing_is_running(root: Path) -> None:
         ({"STUB_CONFIG_EXIT": "1"}, "could not read the compose configuration"),
         ({"STUB_CONFIG": "not json"}, "could not read the compose configuration"),
         ({"STUB_PS_EXIT": "1"}, "could not list the running services"),
+        ({"STUB_IMG_EXIT": "1"}, "could not read the image environment of"),
     ],
 )
 def test_fails_when_docker_fails(root: Path, override: dict[str, str], message: str) -> None:

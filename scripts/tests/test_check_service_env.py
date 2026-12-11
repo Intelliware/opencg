@@ -232,6 +232,20 @@ def test_python_reads_follow_imports(tmp_path: Path) -> None:
     }
 
 
+def test_python_comments_are_not_reads(tmp_path: Path) -> None:
+    py_tree(
+        tmp_path,
+        {
+            f"{PIPE}/app.py": '# was os.environ.get("OPENCG__OLD__NAME")\n'
+            "X = 1  # settings = load_config(); cfg.providers.rerank\n"
+            'Y = "# not a comment: OPENCG__IN__STRING"\n',
+        },
+    )
+    reads = pipeline_reads(tmp_path)
+    assert reads.problems == []
+    assert reads.names == set()
+
+
 def test_python_config_paths_are_reads(tmp_path: Path) -> None:
     py_tree(
         tmp_path,
@@ -454,6 +468,12 @@ def test_dead_template_line(root: Path) -> None:
         ".env.example: OPENCG__UNUSED__SETTING reaches no service, compose substitution or "
         "host-side reader; remove the line, or give it to the service that reads it"
     ]
+
+
+def test_commented_out_substitution_does_not_count(root: Path) -> None:
+    append(root, ".env.example", "# OPENCG__UNUSED__SETTING=x\n")
+    append(root, "infra/compose/docker-compose.yml", "# x: ${OPENCG__UNUSED__SETTING}\n")
+    assert [p.split(":")[1].split()[0] for p in cse.check(root)] == ["OPENCG__UNUSED__SETTING"]
 
 
 def test_substituted_template_line_passes(root: Path) -> None:

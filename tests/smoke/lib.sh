@@ -145,11 +145,12 @@ check_keycloak_secret_isolation() {
 # configuration holds only the variables its image sets or its compose
 # `environment:` gives a value (an unset bare key gives none), and holds every one
 # compose gives a value. A mismatch means a stale container. Orphans from another
-# overlay are skipped; all four openCG services must be judged. HOSTNAME is
-# ignored: Docker sets it in the process, never as a secret. Names only: compose's resolved configuration, values
-# included, goes straight into a filter on stdin that prints `service<TAB>name`.
+# overlay are skipped; all four openCG services must be judged. A HOSTNAME the
+# container holds is allowed: Docker sets it, and it is never a secret. Names
+# only: compose's resolved configuration, values included, goes straight into a
+# filter on stdin that prints `service<TAB>name`.
 check_service_env() {
-  local expected services svc id image names allowed valued hit judged="" status=0
+  local expected services svc id image image_names names allowed valued hit judged="" status=0
   expected="$(
     set -o pipefail
     "${COMPOSE[@]}" config --format json | python3 -c '
@@ -171,18 +172,16 @@ for service, spec in services.items():
     printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s { f = 1 } END { exit !f }' || continue
     judged+="$svc"$'\n'
     names="$(container_env_names "$svc")" || return 1
-    names="$(printf '%s\n' "$names" | grep -vx HOSTNAME || true)"
     id="$("${COMPOSE[@]}" ps -q "$svc" | head -n 1)"
     image="$(docker inspect --format '{{.Image}}' "$id")" ||
       { echo "could not read the image of $svc's container" >&2; return 1; }
+    image_names="$(
+      set -o pipefail
+      docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" |
+        sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'
+    )" || { echo "could not read the image environment of $svc" >&2; return 1; }
     valued="$(printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s && $2 != "" { print $2 }' | LC_ALL=C sort -u)"
-    allowed="$(
-      {
-        printf '%s\n' "$valued"
-        docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" |
-          sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'
-      } | LC_ALL=C sort -u
-    )"
+    allowed="$(printf '%s\n' "$valued" "$image_names" HOSTNAME | LC_ALL=C sort -u)"
     hit="$(LC_ALL=C comm -23 <(printf '%s\n' "$names") <(printf '%s\n' "$allowed") | sed '/^$/d')"
     if [ -n "$hit" ]; then
       echo "$svc holds variables neither its compose environment nor its image sets: $(printf '%s' "$hit" | tr '\n' ' ')" >&2

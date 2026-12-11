@@ -183,7 +183,7 @@ Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak
 
 A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit it.
 
-Compose gives each openCG service only the settings its code reads. Each service in `infra/compose/docker-compose.yml` has an `environment:` list, and no service loads `.env` as a whole. So a secret reaches only the services that use it: the chat model's key reaches only ingestion, and the admin UI's client secret only the admin UI and Keycloak. A setting you leave out of `.env` reaches no container, and the service uses `opencg.yaml` or its built-in default. `make check-service-env` checks the lists against the code, and `make smoke` checks the running containers against the lists.
+Compose gives each openCG service only the settings its code reads. Each service in `infra/compose/docker-compose.yml` has an `environment:` list, and no service loads `.env` as a whole. So a secret reaches only the services that use it: the chat model's key reaches only ingestion, and the admin UI's client secret only the admin UI and Keycloak. A setting listed without a value (`NAME:`) reaches the container only when your shell or `.env` sets it; otherwise the service uses `opencg.yaml` or its built-in default. A few settings are listed with a compose default (`${NAME:-default}`), such as `OPENCG__ENVIRONMENT` and `OPENCG__OPA__URL`, and always arrive. `make check-service-env` checks the lists against the code, and `make smoke` checks the running containers against the lists.
 
 A variable exported in your shell wins over the same line in `.env`. If a setting seems to have no effect, check that the service reads it (the `.env.example` section says which services do), and that your shell doesn't export the same name: `env | grep -c '^<NAME>='` should print `0`.
 
@@ -206,7 +206,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
 | `OPENCG__POSTGRES__URL` | derived | Set only to use an external database. |
 | `OPENCG__QDRANT__URL` | `http://qdrant:6333` | Vector store. |
-| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | Cache (unused by v0). |
+| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | The admin UI's sign-in sessions. |
 | `OPENCG__OLLAMA__BASE_URL` | `http://ollama:11434` | Compose-internal Ollama by default. |
 | `OPENCG__OLLAMA__EMBEDDING_MODEL` | `nomic-embed-text` | See "Swapping the embedding model" below. |
 | `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction. |

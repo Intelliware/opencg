@@ -37,8 +37,10 @@ Usage:
 
 from __future__ import annotations
 
+import io
 import re
 import sys
+import tokenize
 import types
 import typing
 from dataclasses import dataclass
@@ -253,12 +255,27 @@ class Reads:
     problems: list[str]
 
 
+def strip_python_comments(text: str) -> str:
+    """The source with every `#` comment blanked out (strings are kept)."""
+    lines = text.splitlines(keepends=True)
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return text
+    for token in reversed(tokens):
+        if token.type == tokenize.COMMENT:
+            (row, start), (_, end) = token.start, token.end
+            line = lines[row - 1]
+            lines[row - 1] = line[:start] + line[end:]
+    return "".join(lines)
+
+
 def python_reads(root: Path, service: PythonService, model: type[BaseModel]) -> Reads:
     names: set[str] = set()
     problems: list[str] = []
     for path in python_modules(root, service.entries):
         rel = path.relative_to(root)
-        text = path.read_text()
+        text = strip_python_comments(path.read_text())
         names |= {m.group(2) for m in PY_QUOTED.finditer(text)}
         for match in CFG_BINDING.finditer(text):
             if match.group(1) != "cfg":
@@ -366,7 +383,10 @@ def check(root: Path) -> list[str]:
     }
     substituted = set()
     for path in files:
-        for match in SUBSTITUTION.finditer(path.read_text()):
+        text = "\n".join(
+            line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+        )
+        for match in SUBSTITUTION.finditer(text):
             substituted.add(match.group(1) or match.group(2))
     for key in assigned_names(root / ENV_EXAMPLE, commented=True):
         if key in given or key in substituted:
