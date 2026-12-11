@@ -456,11 +456,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-local-prod-profile
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** new: deployment
-- **Depends on:** none
+- **Depends on:** isolate-service-env, restrict-dynamic-client-registration
 - **Source:** add-foundation 15.2, 15.3
+- **Owner:** `emphilip`
 
 **Problem:** compose has a single `dev` profile with built images and no hot reload, and there is no production-shaped local profile.
 
