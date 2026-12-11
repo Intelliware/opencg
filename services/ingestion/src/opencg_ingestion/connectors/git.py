@@ -1,8 +1,8 @@
 """Git connector — clones a repo into a temp dir, walks files via graphifyy,
 emits documents.
 
-The discovery loop delegates to `graphify.collect_files`, which knows 80+
-file extensions across 28 tree-sitter-supported languages and honours a
+The discovery loop delegates to `graphify.collect_files`, which knows the
+file extensions of every language graphifyy parses and honours a
 `.graphifyignore` file in the cloned repo. Our responsibility is the clone,
 the stable-id derivation, and the GitDocument shape — those are unchanged.
 

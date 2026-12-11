@@ -41,7 +41,6 @@ CI fails a pull request that introduces a high or critical advisory (`dependency
 
 | Package | Severity | Advisory | Why it remains |
 |---|---|---|---|
-| `graphifyy` (ingestion) | moderate | [GHSA-pcc4-rvhr-2pr8](https://github.com/advisories/GHSA-pcc4-rvhr-2pr8) (its Fortran extractor's `#include` handling) | Ships in the ingestion image and can be reached by ingesting a repository with Fortran sources. The `<0.9` pin is the archived `adopt-graphifyy` contract, so the upgrade needs its own OpenSpec change. |
 | `ws` 8.18.1, bundled inside `vite` 6.4.6 (Storybook's dev server) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach a copy compiled into Vite's own files, and no Vite 6 release has the fix. Storybook 8.6 accepts Vite 6 at most, so this clears with a Storybook upgrade that allows a newer Vite. |
 | `ws` 8.21.0, bundled inside `playwright-core` 1.65 (admin UI end-to-end tests) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach Playwright's bundled copy, and 1.65.2, the latest release, still bundles 8.21.0. This clears with the first Playwright release that bundles `ws` 8.23.0 or later. |
 

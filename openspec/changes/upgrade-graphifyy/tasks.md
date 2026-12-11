@@ -58,13 +58,13 @@
 
 ## 3. Docs
 
-- [ ] 3.1 CHANGELOG `[Unreleased]`:
+- [x] 3.1 CHANGELOG `[Unreleased]`:
   - Security: alert 109 fixed, and the ingestion image must be rebuilt;
   - Fixed: `extractor_version` and the temporary-path shell-script IDs;
   - Changed: more languages discovered, stub concepts, the one-time chunk effects on re-ingest
-- [ ] 3.2 `SECURITY.md`: remove the graphifyy row from the advisory table
-- [ ] 3.3 `docs/OPERATIONS.md`: list stylesheets with the paragraph-chunked types, say how to rebuild the ingestion image after a dependency upgrade, and update the "Moderate and low dependency advisories" line to match what remains in `SECURITY.md`. README and `connectors/git.py`: drop the fixed language count
-- [ ] 3.4 `make check-docs` passes
+- [x] 3.2 `SECURITY.md`: remove the graphifyy row from the advisory table
+- [x] 3.3 `docs/OPERATIONS.md`: list stylesheets with the paragraph-chunked types, say how to rebuild the ingestion image after a dependency upgrade, and update the "Moderate and low dependency advisories" line to match what remains in `SECURITY.md`. README and `connectors/git.py`: drop the fixed language count
+- [x] 3.4 `make check-docs` passes
 
 ## 4. Offline checks
 
