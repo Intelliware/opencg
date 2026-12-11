@@ -392,18 +392,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from repository-relative paths. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
 
-### add-sharepoint-connector
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** ingestion
-- **Depends on:** add-connector-framework
-- **Source:** roadmap review (2026-11-27): banks and wealth firms mostly keep documents in SharePoint and Microsoft 365
-
-**Problem:** the most common document store in financial services can't be ingested.
-
-**Scope:** a SharePoint Online connector on the framework using Microsoft Graph with app-only auth: incremental sync by delta query, Office and PDF text extraction, and classification per site or library, optionally mapped from sensitivity labels.
-
 ### add-provider-adapters
 
 - **Status:** ready
@@ -440,18 +428,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** import Apache Ossie semantic-model YAML as confirmed concepts and relationships, with their source recorded. Re-importing is idempotent. Export can follow later.
 
-### add-confluence-connector
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** ingestion
-- **Depends on:** add-connector-framework
-- **Source:** add-foundation 10.3; deferred reason in `services/ingestion`
-
-**Problem:** teams that keep their knowledge in Confluence can't ingest it.
-
-**Scope:** a Confluence connector on the framework: incremental sync, storage-format-to-text conversion with the storage format kept in metadata, and classification per space.
-
 ### add-log-aggregation
 
 - **Status:** ready
@@ -463,8 +439,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
 
 **Scope:** structured JSON logs with `trace_id` and `correlation_id` from every service, Loki in the observability overlay, and trace-to-logs links in Grafana.
-
-## Later
 
 ### add-intent-classifier
 
@@ -657,6 +631,32 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** there is no architecture narrative and no guide for adding a connector or a model provider.
 
 **Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
+
+## Later
+
+### add-sharepoint-connector
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** ingestion
+- **Depends on:** add-connector-framework
+- **Source:** roadmap review (2026-11-27): banks and wealth firms mostly keep documents in SharePoint and Microsoft 365
+
+**Problem:** the most common document store in financial services can't be ingested.
+
+**Scope:** a SharePoint Online connector on the framework using Microsoft Graph with app-only auth: incremental sync by delta query, Office and PDF text extraction, and classification per site or library, optionally mapped from sensitivity labels.
+
+### add-confluence-connector
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** ingestion
+- **Depends on:** add-connector-framework
+- **Source:** add-foundation 10.3; deferred reason in `services/ingestion`
+
+**Problem:** teams that keep their knowledge in Confluence can't ingest it.
+
+**Scope:** a Confluence connector on the framework: incremental sync, storage-format-to-text conversion with the storage format kept in metadata, and classification per space.
 
 ### add-frontier-model-benchmark
 
