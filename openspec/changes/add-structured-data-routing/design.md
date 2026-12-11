@@ -50,7 +50,7 @@ routing:
     audience: ""          # forward: the caller's token must name this audience
     levels: [none, weak]  # coverage levels that may trigger routing
     cues: [...]           # aggregate cues (D3); replace to tune
-    terms: []             # words naming this server's data, e.g. deposits, branch
+    terms: []             # words naming this server's data, e.g. deposit, branch
     timeout_seconds: 20
     max_result_chars: 8000
 ```
@@ -59,13 +59,15 @@ routing:
 
 When `enabled` is true, startup fails, naming the setting, if:
 - `retrieval.coverage.enabled` is false, because routing reads the coverage level;
-- `name` or `tool` is empty;
-- `levels` holds anything other than `none`, `weak` or `partial`;
-- in forward mode, `url` or `audience` is empty, or `url` is not `http` or `https`;
+- `name`, `tool` or `argument` is empty;
+- `levels` is empty or holds anything other than `none`, `weak` or `partial`;
+- `timeout_seconds` is not above 0, or `max_result_chars` is below 1 (these bounds hold whether or not routing is on);
+- in forward mode, `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host;
 - in forward mode, `url` is plain `http` and `OPENCG__ENVIRONMENT` is not `dev` or `test`, because the caller's token would cross the network in clear;
-- in forward mode, `OPENCG__AUTH__MODE` is `none`, because no caller would have a token to forward (D6).
+- in forward mode, `OPENCG__AUTH__MODE` is `none`, because no caller would have a token to forward (D6);
+- in forward mode, `audience` equals `OPENCG__AUTH__OIDC__AUDIENCE`. Every token openCG accepts already names that audience, so the D6 audience test would pass for every caller and forward tokens issued only for openCG.
 
-The first four checks are a Pydantic validator on the configuration model, so loading `opencg.yaml` fails in every service that reads it. The last two need the auth settings, so they run in the pipeline's startup, beside `startup_checks`. Both fail before anything is served.
+The checks up to the `url` shape are a Pydantic validator on the configuration model, so loading `opencg.yaml` fails in every service that reads it. The last three need the auth settings, so they run in the pipeline's startup, beside `startup_checks`. Both fail before anything is served.
 
 ### D3. Trigger: a weak coverage level and a data cue, with no model call
 
@@ -82,7 +84,7 @@ per year, monthly, quarterly, year over year, top, highest, lowest,
 largest, smallest, maximum, minimum
 ```
 
-The question is split into words, which are runs of letters and digits, compared case-insensitively. So "year-over-year" is the three words "year", "over" and "year". A single-word cue matches a whole word, so "total" doesn't match "totally". A multi-word cue matches the same words consecutively. A cue or term also matches a word with a trailing `s` or `es` (`deposit` matches `deposits`). The match uses the caller's question only. "mean" is left out of the defaults, because "What does NSF mean?" is a document question.
+The question is split into words, which are runs of letters and digits, compared case-insensitively. So "year-over-year" is the three words "year", "over" and "year". A single-word cue matches a whole word, so "total" doesn't match "totally". A multi-word cue matches the same words consecutively. A single-word cue or term, or the last word of a multi-word one, also matches with a trailing `s` or `es` (`deposit` matches `deposits`, and `savings account` matches "savings accounts"). The rule works one way only, so operators write terms in the singular. The match uses the caller's question only. "mean" is left out of the defaults, because "What does NSF mean?" is a document question.
 
 `partial` is left out by default. It means most of the question's words are supported, which usually points to a document question with one missing word, the case coverage's note already handles. An operator can add it.
 
@@ -93,11 +95,11 @@ The question is split into words, which are runs of letters and digits, compared
 
 ### D4. Authorization: `route.structured`, decided before anything else
 
-When routing triggers, the stage asks OPA's `opencg.admin` policy for action `route.structured`, with the server's `name` as the resource, through the same `OpaClient.decide` the guard uses. The decision comes before the hint is built and before anything is sent.
+When routing triggers, the stage asks OPA's `opencg.admin` policy for action `route.structured`, with the server's `name` as the resource, through the same `OpaClient.decide` the guard uses. The decision comes before the hint is built and before anything is sent. The identity it sends, and records in any access row, is the one `_retrieve` already resolved (`ident`): the token's in `oidc` and API-key mode, and the body's or the stub's in `none` mode. Entitlement and the retrieval audit row use the same identity. The `auth_method`, the bearer and the token's audiences come from `request.state.auth`.
 
 - **Allow:** continue to the hint (D5) or the forward (D6).
-- **Deny:** `routing` is `null`, the same response as when routing doesn't trigger. An `access_audit_log` row records the deny, as for every deny (entitlement-audit, "What the access audit log records").
-- **Policy unavailable:** `routing` is `null` (fail closed), counted as `policy_unavailable`. The retrieval still returns 200, because routing is advice and the retrieval's own entitlement already succeeded.
+- **Deny:** `routing` is `null`, as when routing doesn't trigger, so the model's text is the same. The usage envelope in `_meta`, which the model doesn't read, still shows the zero-token `routing` stage, as for every triggered call (D10). That tells the caller only that their own question looked like a data question, nothing about any data. An `access_audit_log` row records the deny, as for every deny (entitlement-audit, "What the access audit log records"). If that write fails, the failure is logged and counted (`opencg_audit_writes_total{log="access",outcome="error"}`, through `write_access_row`), and the retrieval still returns 200 with `routing: null`. Nothing left openCG and nothing changed, so losing the caller's fragments would gain nothing.
+- **Policy unavailable:** `routing` is `null` (fail closed), counted as `policy_unavailable`. The retrieval still returns 200, because routing is advice and the retrieval's own action and entitlement decisions already succeeded. This is a deliberate exception to "Fail-closed policy evaluation", which makes `/retrieve` respond 503 when any of its decisions fails. That requirement is modified to say that a failed `route.structured` decision denies only routing.
 
 The default policy data grants `route.structured` to `admin` only. Routing is off by default, so the role list matters only once an operator configures a server. The operator then chooses who may use it, for example by adding `reader` in `infra/opa/data/opencg.json`. The default is the narrowest one, so turning routing on doesn't send readers' questions to a new system unasked (open question 2).
 
@@ -145,13 +147,26 @@ The request goes only to the configured `url`, with redirects off (`httpx`'s def
 
 ### D7. A small MCP client over Streamable HTTP
 
-`structured_client.py` calls one tool with `httpx`, in four steps:
-1. `POST initialize`, with `protocolVersion: "2025-06-18"`, client info `opencg-pipeline`, and `Accept: application/json, text/event-stream`. It keeps the `Mcp-Session-Id` response header, if any, and the version the server returns.
-2. `POST notifications/initialized`, accepting 202 or 200.
-3. `POST tools/call` with `{"name": <tool>, "arguments": {<argument>: <question>}}`, sending the session ID and `MCP-Protocol-Version` headers.
-4. `DELETE` the session when the server gave one; errors are ignored.
+`structured_client.py` calls one tool with `httpx`, in four steps. The bodies are complete JSON-RPC 2.0 messages, because SDK servers validate them. For example, the TypeScript SDK's `InitializeRequestParamsSchema` requires `capabilities` and `clientInfo.version`.
 
-A response is either `application/json` or `text/event-stream`. For a stream, the client reads `data:` events until the one whose `id` matches the request. The result's `text` content items are joined with blank lines. `isError: true`, a JSON-RPC `error`, an HTTP status of 400 or more, a missing match, or a timeout raises `StructuredCallError(reason)`, where the reason is one of `http_<status>`, `rpc_error`, `tool_error`, `timeout`, `protocol` or `transport`. Every request carries the caller's `Authorization` and the request's `x-correlation-id`, and the total time is capped at `timeout_seconds`.
+1. `POST` `{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "opencg-pipeline", "version": "<pipeline version>"}}}`. The client keeps the `Mcp-Session-Id` response header, if any, and `result.protocolVersion`.
+2. `POST` `{"jsonrpc": "2.0", "method": "notifications/initialized"}`, a notification with no `id`.
+3. `POST` `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": <tool>, "arguments": {<argument>: <question>}}}`.
+4. `DELETE` the session, in a `finally` block, when the server gave one. Its errors are ignored, and it has its own short timeout (2 seconds), outside the main cap.
+
+The headers:
+- Every request carries the caller's `Authorization` and the request's `x-correlation-id`.
+- Every `POST` carries `Content-Type: application/json` and `Accept: application/json, text/event-stream`.
+- Every request after `initialize` (steps 2 to 4) carries `Mcp-Session-Id`, when the server issued one, and `MCP-Protocol-Version` with the negotiated version.
+
+The responses:
+- **Status:** `initialize` and `tools/call` must answer 200, and `notifications/initialized` 200 or 202. Any other status, including a 3xx redirect, which `httpx` returns as is because redirects are off, raises `http_<status>`.
+- **Body:** `application/json` or `text/event-stream`. For a stream, the client parses each event's `data:` as JSON and stops at the first JSON-RPC response whose `id` matches the request. The SSE `id:` line is a resumability marker, not the JSON-RPC ID, so it is ignored. Server requests and notifications on the stream are skipped. Any other content type is `protocol`.
+- **Result:** the `text` items of the result's `content`, joined with blank lines. A result with no text item (empty, or only images or resources) is `protocol`, because the agent would get nothing to read.
+- **Size:** a response body over 1 MiB is `protocol`. The body is read in chunks and the read stops at the cap, so a misbehaving server can't exhaust memory. `max_result_chars` then cuts the text.
+- **Time:** steps 1 to 3 together run under one `asyncio.timeout(timeout_seconds)`, so three slow requests can't add up past the cap. Expiry is `timeout`.
+
+`isError: true` raises `tool_error`, a JSON-RPC `error` `rpc_error`, an `httpx` connection error `transport`, and a missing or malformed response `protocol`. Each raises `StructuredCallError(reason)`.
 
 *Alternative:* the official `mcp` Python SDK. Rejected for the pipeline image: it brings `anyio` task groups, `sse-starlette`, `pydantic-settings`, `jsonschema` and more into the request path, for a fixed sequence of three requests. The benchmark harness keeps using the SDK in its own project. The fake server in the tests speaks the protocol from the specification, with both JSON and SSE responses and a session ID, so the client is tested against both response styles.
 
@@ -169,7 +184,7 @@ For a forward, the order is:
 
 If step 3 fails, nothing is sent: `routing.status` is `failed`, counted `failed`, and the retrieval still returns its fragments. No unaudited forward can happen, and failing the whole retrieval for advice that was never sent would gain nothing.
 
-A hint writes no allow row: nothing leaves and nothing changes, like the guard's read actions. A deny always writes its row.
+A hint writes no allow row: nothing leaves and nothing changes, like the guard's read actions. A deny always attempts its row, and a failed deny write is handled as D4 says.
 
 The retrieval `audit_log` row records the outcome in `intent_plan`, which is already JSONB and today holds `{"mvp": "hybrid_only"}`. When routing triggered, `intent_plan.routing` is `{"server", "mode", "outcome"}`, plus `result_sha256` (the SHA-256 of the full text the server returned) for a forward. When routing didn't trigger or is off, the key is absent, so the row stays byte for byte as today. No migration is needed, and the access row and the retrieval row share the correlation ID.
 
@@ -180,7 +195,7 @@ The retrieval `audit_log` row records the outcome in `intent_plan`, which is alr
 - **Usage:** a `routing` entry in `usage.by_stage` with no model, no provider and zero tokens.
 - **Counter:** `opencg_structured_routing_total{tenant,outcome}`, defined in `opencg_shared/metrics.py`, where `outcome` is `suggested`, `forwarded`, `no_credential`, `failed`, `denied` or `policy_unavailable`.
 
-The span, the usage entry and the counter appear only when routing triggered. A retrieval that doesn't trigger routing is unchanged.
+The span, the usage entry and the counter appear only when routing triggered. A retrieval that doesn't trigger routing emits none of them, so its response, usage and audit row are the same as with routing off.
 
 openCG makes no model call here. The external server may call models, and it accounts for those itself. AGENTS.md's token-accounting rule covers openCG's model calls, and this change adds none.
 
@@ -190,7 +205,15 @@ openCG makes no model call here. The external server may call models, and it acc
 
 ### D12. No benchmark row, and no arm changes
 
-The roadmap item calls this a joint demo, not a contest, so it adds no row and no harness change. With the default configuration, routing is off, the `routing` key is `null` in the HTTP response and absent from the MCP text, and every arm sees today's output. The joint demo with auto-ontology is an owner-run live task (tasks, phase 8). Its configuration lives in the operator's environment, not in `opencg.yaml`, so the benchmark's configuration hash, which covers `opencg.yaml`, doesn't move.
+The roadmap item calls this a joint demo, not a contest, so it adds no row and no harness change. With the default configuration, routing is off, the `routing` key is `null` in the HTTP response and absent from the MCP text, and every arm sees today's output. The joint demo with auto-ontology is an owner-run live task (tasks, phase 8).
+
+The benchmark's configuration hash (`bench/src/opencg_bench/manifest.py`) covers:
+- the git trees of `services/`, `packages/`, `infra/` and `opencg.yaml`;
+- the rendered `docker compose config`, which includes `.env`;
+- the embedding model digest;
+- the OPA revision.
+
+So the hash moves when this change merges, as it does for any code change: the code trees change, `opencg.yaml` gains the switched-off block, and the new `route.structured` action changes the OPA revision. What stays the same while the switch is off is the arms' tool list and every tool result's text, so later rows remain comparable with earlier ones. The demo's settings go in `.env`, never in the committed `opencg.yaml`. A run with them still in `.env` names a different stack, as it should, so unset them before any benchmark run (tasks 8.2 and 8.3 say so).
 
 ### D13. Overlap with in-flight work
 

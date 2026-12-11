@@ -12,13 +12,13 @@ The text content of a successful `opencg/retrieve_for_context` result SHALL be J
 
 #### Scenario: Coverage reaches the model
 
-- **WHEN** a client calls `opencg/retrieve_for_context` and the pipeline returns a non-null `coverage`
+- **WHEN** a client calls `opencg/retrieve_for_context` and the pipeline returns a non-null `coverage` and `routing: null`
 - **THEN** the text content parses as JSON with keys `correlation_id`, `fragments` and `coverage`
 - **AND** `coverage` is the pipeline's object, unchanged
 
 #### Scenario: Coverage off
 
-- **WHEN** a client calls `opencg/retrieve_for_context` and the pipeline returns `coverage: null`
+- **WHEN** a client calls `opencg/retrieve_for_context` and the pipeline returns `coverage: null` and `routing: null`
 - **THEN** the text content parses as JSON with keys `correlation_id` and `fragments` only
 
 #### Scenario: Routing reaches the model

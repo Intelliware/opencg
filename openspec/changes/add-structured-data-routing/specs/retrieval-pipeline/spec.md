@@ -17,12 +17,12 @@ The pipeline SHALL support one external structured-data MCP server, configured u
 
 #### Scenario: Comma-separated lists from the environment
 
-- **WHEN** `OPENCG__ROUTING__STRUCTURED__TERMS` is `deposits, branch`
-- **THEN** the loaded `terms` are `deposits` and `branch`
+- **WHEN** `OPENCG__ROUTING__STRUCTURED__TERMS` is `deposit, branch`
+- **THEN** the loaded `terms` are `deposit` and `branch`
 
 ### Requirement: Routing configuration is validated
 
-When `routing.structured.enabled` is true, loading the configuration SHALL fail, naming the setting, if `retrieval.coverage.enabled` is false, `name` or `tool` is empty, or `levels` names anything other than `none`, `weak` or `partial`. In `forward` mode it SHALL also fail if `url` or `audience` is empty, or `url` is not an `http` or `https` URL.
+Loading the configuration SHALL fail, naming the setting, if `timeout_seconds` is not above 0 or `max_result_chars` is below 1. When `routing.structured.enabled` is true, it SHALL also fail if `retrieval.coverage.enabled` is false, `name`, `tool` or `argument` is empty, or `levels` is empty or names anything other than `none`, `weak` or `partial`; and in `forward` mode if `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host.
 
 #### Scenario: Routing without coverage
 
@@ -34,9 +34,14 @@ When `routing.structured.enabled` is true, loading the configuration SHALL fail,
 - **WHEN** routing is enabled in `forward` mode with a `url` and an empty `audience`
 - **THEN** loading the configuration fails with a message naming `routing.structured.audience`
 
+#### Scenario: URL without a host
+
+- **WHEN** routing is enabled in `forward` mode with `url` `https:///mcp`
+- **THEN** loading the configuration fails with a message naming `routing.structured.url`
+
 ### Requirement: Unsafe forward mode refused at startup
 
-The pipeline MUST refuse to start with routing enabled in `forward` mode when `OPENCG__AUTH__MODE` is `none`, or when `url` uses plain `http` and `OPENCG__ENVIRONMENT` is not `dev` or `test`. Hint mode MUST start under either condition.
+The pipeline MUST refuse to start with routing enabled in `forward` mode when `OPENCG__AUTH__MODE` is `none`, when `url` uses plain `http` and `OPENCG__ENVIRONMENT` is not `dev` or `test`, or when `routing.structured.audience` equals `OPENCG__AUTH__OIDC__AUDIENCE`. Hint mode MUST start under any of these conditions.
 
 #### Scenario: Plain HTTP in production
 
@@ -48,6 +53,11 @@ The pipeline MUST refuse to start with routing enabled in `forward` mode when `O
 - **WHEN** routing is enabled in `forward` mode and `OPENCG__AUTH__MODE` is `none`
 - **THEN** the pipeline refuses to start, naming `OPENCG__AUTH__MODE`
 
+#### Scenario: Server audience equal to openCG's
+
+- **WHEN** routing is enabled in `forward` mode with `audience` `opencg` and `OPENCG__AUTH__OIDC__AUDIENCE` is `opencg`
+- **THEN** the pipeline refuses to start, naming both settings
+
 #### Scenario: Hint mode with open auth
 
 - **WHEN** routing is enabled in `hint` mode and `OPENCG__AUTH__MODE` is `none`
@@ -55,7 +65,7 @@ The pipeline MUST refuse to start with routing enabled in `forward` mode when `O
 
 ### Requirement: Routing trigger
 
-With routing enabled, a `/retrieve` call SHALL trigger routing only when its `coverage` is not `null`, the coverage `level` is in `routing.structured.levels`, and the question contains a cue. A call that doesn't trigger routing SHALL return `routing: null` and MUST NOT request a `route.structured` decision. Triggering MUST NOT make a model call.
+With routing enabled, a `/retrieve` call SHALL trigger routing only when its `coverage` is not `null`, the coverage `level` is in `routing.structured.levels`, and the question contains a cue. A call that doesn't trigger routing SHALL return `routing: null`, and MUST NOT request a `route.structured` decision, emit a `pipeline.routing` span, add a `routing` usage entry or count a routing outcome. Triggering MUST NOT make a model call.
 
 #### Scenario: Weak coverage and an aggregate cue
 
@@ -84,7 +94,12 @@ With routing enabled, a `/retrieve` call SHALL trigger routing only when its `co
 
 ### Requirement: Routing cue matching
 
-A cue SHALL be an entry of `routing.structured.cues` or `routing.structured.terms`. Matching SHALL compare the question's words (runs of letters and digits) case-insensitively: a single-word entry matches a whole word, a multi-word entry matches the same words consecutively, and an entry also matches a word with a trailing `s` or `es`.
+A cue SHALL be an entry of `routing.structured.cues` or `routing.structured.terms`. Matching SHALL compare the question's words (runs of letters and digits) case-insensitively: a single-word entry matches a whole word, a multi-word entry matches the same words consecutively, and an entry's last word also matches with a trailing `s` or `es`.
+
+#### Scenario: Plural of a multi-word term
+
+- **WHEN** routing is enabled with `terms` `savings account`, coverage is `weak`, and the question is "Which savings accounts grew fastest?"
+- **THEN** routing triggers
 
 #### Scenario: Hyphenated multi-word cue
 
@@ -98,7 +113,7 @@ A cue SHALL be an entry of `routing.structured.cues` or `routing.structured.term
 
 ### Requirement: Routing is authorized before any hint or forward
 
-When routing triggers, the pipeline SHALL ask the `opencg.admin` policy for action `route.structured`, with `resource` set to `routing.structured.name`, before building a hint or sending anything. On a deny, `routing` SHALL be `null`. On a policy failure, `routing` SHALL be `null` and `/retrieve` MUST still return its fragments with status `200`.
+When routing triggers, the pipeline SHALL ask the `opencg.admin` policy for action `route.structured`, with `resource` set to `routing.structured.name` and the identity the request already resolved for entitlement, before building a hint or sending anything. On a deny, `routing` SHALL be `null`. On a policy failure, `routing` SHALL be `null` and `/retrieve` MUST still return its fragments with status `200`.
 
 #### Scenario: Caller without the action
 
@@ -148,6 +163,12 @@ With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with th
 - **WHEN** routing triggers in `forward` mode for a caller authenticated with an `ock_` API key
 - **THEN** no request reaches the fake MCP server and `routing.status` is `suggested`
 
+#### Scenario: Session and protocol headers
+
+- **WHEN** the fake MCP server issues a session ID on `initialize`
+- **THEN** `notifications/initialized`, `tools/call` and the closing `DELETE` each carry that `Mcp-Session-Id` and the negotiated `MCP-Protocol-Version`
+- **AND** each `POST` carries `Accept: application/json, text/event-stream`
+
 #### Scenario: Redirect is not followed
 
 - **WHEN** the configured server answers `initialize` with a `307` redirect to another host
@@ -175,7 +196,7 @@ After a successful forward, `routing.status` SHALL be `forwarded`, `routing.resu
 
 ### Requirement: Forwarding is audited before the question leaves
 
-Before sending a forward, the pipeline SHALL write an `access_audit_log` row with `action = "route.structured"`, `resource` the server's name, `decision = "allow"` and the request's correlation ID. If that write fails, the pipeline MUST NOT send the question, and `routing.status` SHALL be `failed`. Every `route.structured` deny SHALL be written as a `deny` row. A hint MUST NOT write an allow row.
+Before sending a forward, the pipeline SHALL write an `access_audit_log` row with `action = "route.structured"`, `resource` the server's name, `decision = "allow"` and the request's correlation ID. If that write fails, the pipeline MUST NOT send the question, and `routing.status` SHALL be `failed`. A hint MUST NOT write an allow row.
 
 #### Scenario: Allow row precedes the forward
 
@@ -188,14 +209,24 @@ Before sending a forward, the pipeline SHALL write an `access_audit_log` row wit
 - **THEN** no request reaches the fake MCP server
 - **AND** `/retrieve` returns `200` with its fragments and `routing.status` is `failed`
 
+### Requirement: Routing denials are audited
+
+The pipeline SHALL write an `access_audit_log` `deny` row for every `route.structured` deny. If that write fails, it SHALL count the failure in `opencg_audit_writes_total{log="access",outcome="error"}` and still return its fragments with `routing: null`.
+
 #### Scenario: Deny is recorded
 
 - **WHEN** routing triggers for a caller without `route.structured`
 - **THEN** an `access_audit_log` row records `action = "route.structured"` and `decision = "deny"`
 
+#### Scenario: Failed deny write
+
+- **WHEN** routing triggers for a caller without `route.structured` and the `access_audit_log` insert fails
+- **THEN** `/retrieve` returns `200` with its fragments and `routing: null`
+- **AND** `opencg_audit_writes_total{log="access",outcome="error"}` increases by 1
+
 ### Requirement: Forwarding is best effort
 
-When a forward fails (timeout, transport error, HTTP status of 400 or more, JSON-RPC error, a tool result with `isError: true`, or a malformed response), `/retrieve` SHALL return `200` with its fragments, `routing.status` SHALL be `failed`, `routing.result` SHALL be `null`, and `routing.note` SHALL name the server and its tool. The logged warning MUST name the failure reason only, never the question, the token or the server's response.
+When a forward fails (timeout, transport error, an HTTP status other than the step's 2xx, JSON-RPC error, a tool result with `isError: true` or no text, or a malformed response), `/retrieve` SHALL return `200` with its fragments, `routing.status` SHALL be `failed`, `routing.result` SHALL be `null`, and `routing.note` SHALL name the server and its tool. The logged warning MUST name the failure reason only, never the question, the token or the server's response.
 
 #### Scenario: Server error
 
