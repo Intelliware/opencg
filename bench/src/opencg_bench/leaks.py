@@ -250,7 +250,7 @@ def tool_context(tool_calls: list[dict]) -> list[ContextItem]:
         if docs is not None:
             # A graph lookup names documents without their text: each named document
             # counts by the classification its repository implies, and the result as a
-            # whole (concept names, titles) is still term-matched (design D7).
+            # whole (concept names, titles) is still term-matched (design D12).
             out.append(ContextItem(text=text, classifications=[], doc_ids=[]))
             for d in docs:
                 uri = str(d.get("source_uri", ""))

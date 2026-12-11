@@ -255,6 +255,32 @@ async def test_failure_rolls_back_and_is_counted():
     assert after == before + 1
 
 
+def _audit_count(outcome: str) -> float:
+    return (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_audit_writes_total", {"log": "graph", "outcome": outcome}
+        )
+        or 0.0
+    )
+
+
+async def test_audit_metric_counts_each_audit_row():
+    conn = _Conn()
+    before = _audit_count("ok")
+    await write(conn, related("a", "b", "c"))
+    assert _audit_count("ok") == before + 3
+
+
+async def test_audit_metric_records_error_when_audit_fails():
+    conn = _Conn()
+    conn.fail_on = "graph_audit_log"
+    ok, err = _audit_count("ok"), _audit_count("error")
+    with pytest.raises(RuntimeError):
+        await write(conn, related("a"))
+    assert _audit_count("error") == err + 1
+    assert _audit_count("ok") == ok
+
+
 async def test_import_parses_and_counts():
     conn = _Conn()
     before = (

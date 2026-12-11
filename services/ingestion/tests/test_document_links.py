@@ -133,6 +133,7 @@ def test_markdown_link_cap():
         ("a\tb.md", None),
         ("a%09b.md", None),
         ("a%20b.md", "git://handbook/docs/guides/a b.md"),
+        ("%2Fb.md", None),
     ],
 )
 def test_resolve_markdown_target(target, expected):

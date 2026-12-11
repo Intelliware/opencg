@@ -103,7 +103,7 @@ def resolve_markdown_target(target: str, source_uri: str) -> str | None:
         return None
     cut = min((i for i in (target.find("#"), target.find("?")) if i >= 0), default=len(target))
     path = unquote(target[:cut])
-    if not path or _has_control(path):
+    if not path or path.startswith("/") or _has_control(path):
         return None
     resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), path))
     if resolved in (".", "..") or resolved.startswith("../"):
@@ -240,7 +240,9 @@ async def write_document_links(
                     "source_revision": source_revision,
                     "correlation_id": correlation_id,
                 }
-                await _audit(conn, actor, tenant, lid, None, "confirmed", "declared", None, fields)
+                await _audit_counted(
+                    conn, actor, tenant, lid, None, "confirmed", "declared", None, fields
+                )
                 audits += 1
             for row in removed:
                 await conn.execute(
@@ -255,7 +257,7 @@ async def write_document_links(
                     "source_revision": row["source_revision"],
                     "correlation_id": correlation_id,
                 }
-                await _audit(
+                await _audit_counted(
                     conn,
                     actor,
                     tenant,
@@ -275,8 +277,17 @@ async def write_document_links(
                     rebind,
                 )
     if audits:
-        record_audit_write("graph", "ok")
+        record_audit_write("graph", "ok", audits)
     return "ok", len(added), len(removed)
+
+
+async def _audit_counted(conn: Any, *args: Any) -> None:
+    """`_audit`, counting a failed audit write (the ok count follows the commit)."""
+    try:
+        await _audit(conn, *args)
+    except Exception:
+        record_audit_write("graph", "error")
+        raise
 
 
 async def _audit(

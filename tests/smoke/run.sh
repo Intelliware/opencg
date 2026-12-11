@@ -616,7 +616,10 @@ assert links == sorted([
     && [ "$(psql_value "SELECT reason FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW")" = "tampered" ]; then
     fail "a document_link audit row was updated"
   fi
-  pass "2 document_link audit rows written; UPDATE refused"
+  psql_value "DELETE FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW" >/dev/null 2>&1 || true
+  [ "$(psql_value "SELECT count(*) FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW")" = "1" ] \
+    || fail "a document_link audit row was deleted"
+  pass "2 document_link audit rows written; UPDATE and DELETE refused"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
   skip_auth "document links filtered by entitlement for opencg-smoke and opencg-smoke-legal"

@@ -199,8 +199,8 @@ def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0
         DOCUMENT_LINKS_CHANGED.labels(change="removed").inc(removed)
 
 
-def record_audit_write(log: str, outcome: str) -> None:
-    AUDIT_WRITES.labels(log=log, outcome=outcome).inc()
+def record_audit_write(log: str, outcome: str, count: int = 1) -> None:
+    AUDIT_WRITES.labels(log=log, outcome=outcome).inc(count)
 
 
 def record_ingestion_run(
