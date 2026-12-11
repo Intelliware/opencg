@@ -1,7 +1,7 @@
 ## 1. Roadmap and prerequisites
 
 - [x] 1.1 Add the `add-answer-sandbox` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
-- [ ] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes.
+- [x] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question).
 - [ ] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
 
