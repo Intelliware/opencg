@@ -305,3 +305,71 @@ export interface GraphAuditRow {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
 }
+
+// --- Audit replay ----------------------------------------------------------
+
+export type ReplayMode = "reconstruct" | "rerun";
+export type ReplayOutcome = "verified" | "same" | "diverged" | "unverifiable";
+
+export interface AuditReplayRequest {
+  mode?: ReplayMode;
+}
+
+export interface ReplayedFragment {
+  entity_id: string;
+  text_sha256?: string | null;
+  decision: string;
+  score?: number | null;
+  text?: string | null;
+  title?: string | null;
+  source_uri?: string | null;
+  text_withheld: boolean;
+}
+
+export interface RankMove {
+  entity_id: string;
+  before: number;
+  after: number;
+}
+
+export interface DecisionChange {
+  entity_id: string;
+  before_decision?: string | null;
+  before_reason?: string | null;
+  after_decision?: string | null;
+  after_reason?: string | null;
+}
+
+export interface TextChange {
+  entity_id: string;
+  before_sha256: string;
+  after_sha256: string;
+}
+
+export interface ReplayDiff {
+  fingerprint: {
+    recorded: string | null;
+    current: string | null;
+  };
+  added: readonly string[];
+  removed: readonly string[];
+  moved: readonly RankMove[];
+  decision_changes: readonly DecisionChange[];
+  text_changes: readonly TextChange[];
+  settings: Record<string, { recorded: unknown; current: unknown }>;
+  policy_revisions: {
+    recorded: string | null;
+    current: string | null;
+  };
+}
+
+export interface AuditReplayResponse {
+  replay_id: number;
+  audit_id: number;
+  mode: ReplayMode;
+  outcome: ReplayOutcome;
+  recorded_context_hash: string;
+  recomputed_context_hash?: string | null;
+  fragments: readonly ReplayedFragment[];
+  diff?: ReplayDiff | null;
+}

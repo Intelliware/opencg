@@ -145,15 +145,16 @@ class OpaClient:
         auth_method: str,
         action: str,
         resource: str | None = None,
+        target: Mapping[str, Any] | None = None,
     ) -> AdminDecision:
-        result = await self._query(
-            ADMIN_PATH,
-            {
-                "principal": principal_input(identity, auth_method),
-                "action": action,
-                "resource": resource,
-            },
-        )
+        payload: dict[str, Any] = {
+            "principal": principal_input(identity, auth_method),
+            "action": action,
+            "resource": resource,
+        }
+        if target is not None:
+            payload["target"] = dict(target)
+        result = await self._query(ADMIN_PATH, payload)
         if not isinstance(result.get("allow"), bool):
             raise PolicyUnavailable("OPA admin decision has no boolean 'allow'")
         return AdminDecision(

@@ -42,10 +42,35 @@ class FakeOpa:
     async def ready(self) -> bool:
         return not self.unavailable
 
-    async def decide(self, *, identity, auth_method, action, resource=None) -> AdminDecision:
-        self.decide_calls.append({"principal": identity.principal, "action": action})
+    async def decide(
+        self, *, identity, auth_method, action, resource=None, target=None
+    ) -> AdminDecision:
+        call: dict[str, Any] = {
+            "principal": identity.principal,
+            "action": action,
+            "resource": resource,
+        }
+        if target is not None:
+            call["target"] = dict(target)
+        self.decide_calls.append(call)
         if self.unavailable:
             raise PolicyUnavailable("down")
+        if action == "audit.replay_as":
+            if not isinstance(target, dict) or target.get("tenant") != identity.tenant:
+                return AdminDecision(
+                    allow=False,
+                    reason="cross_tenant",
+                    package="opencg.admin",
+                    revision="rev-test",
+                )
+            target_roles = target.get("roles") or []
+            if not set(target_roles).issubset(set(identity.roles)):
+                return AdminDecision(
+                    allow=False,
+                    reason="role_escalation",
+                    package="opencg.admin",
+                    revision="rev-test",
+                )
         allow = action not in self.deny_actions
         return AdminDecision(
             allow=allow,

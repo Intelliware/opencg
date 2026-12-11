@@ -27,8 +27,11 @@ FULL = {
     ("audit_log", "estimated_cost_usd"),
     ("audit_log", "usage_by_provider"),
     ("audit_log", "auth_method"),
+    ("audit_log", "fragment_provenance"),
     ("access_audit_log", "id"),
     ("entity", "search_tsv"),
+    ("context_text", "text_sha256"),
+    ("audit_replay_log", "id"),
 }
 
 
@@ -60,7 +63,12 @@ async def test_missing_access_audit_table():
 
 async def test_pre_060_volume_names_both_scripts():
     missing = await schema.missing_schema(_Conn({("audit_log", "id")}))
-    assert set(missing) == {"060_audit_cost.sql", "070_access_audit.sql", "080_retrieval_fts.sql"}
+    assert set(missing) == {
+        "060_audit_cost.sql",
+        "070_access_audit.sql",
+        "080_retrieval_fts.sql",
+        "118_audit_replay.sql",
+    }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
 
@@ -69,3 +77,21 @@ async def test_missing_search_column_names_080():
     missing = await schema.missing_schema(_Conn(FULL - {("entity", "search_tsv")}))
     assert missing == {"080_retrieval_fts.sql": ["opencg.entity.search_tsv"]}
     assert "make db-apply SQL=080_retrieval_fts.sql" in schema.describe(missing)
+
+
+async def test_missing_replay_provenance_names_118():
+    missing = await schema.missing_schema(_Conn(FULL - {("audit_log", "fragment_provenance")}))
+    assert missing == {"118_audit_replay.sql": ["opencg.audit_log.fragment_provenance"]}
+
+
+async def test_missing_replay_tables_name_118():
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "context_text"}))
+    assert missing == {"118_audit_replay.sql": ["opencg.context_text"]}
+    assert "make db-apply SQL=118_audit_replay.sql" in schema.describe(missing)
+
+    missing_both = await schema.missing_schema(
+        _Conn({c for c in FULL if c[0] not in ("context_text", "audit_replay_log")})
+    )
+    assert missing_both == {
+        "118_audit_replay.sql": ["opencg.context_text", "opencg.audit_replay_log"]
+    }

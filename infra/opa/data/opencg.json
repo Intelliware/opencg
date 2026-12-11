@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "f2c3c2b5eccb0240ceaec79e23e6515c278d38b2fcc3633a4f2f79e919927518"
+    "revision": "d365b16a1253d18c7c4cf4a9709d0e01823b1ad7d2066f1a68d966e951e74058"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -19,6 +19,8 @@
     "vocab.write": ["admin"],
     "ingestion.run": ["admin"],
     "audit.search": ["admin"],
-    "audit.legal_hold": ["admin"]
+    "audit.legal_hold": ["admin"],
+    "audit.replay": ["admin"],
+    "audit.replay_as": ["admin"]
   }
 }

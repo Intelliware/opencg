@@ -229,3 +229,26 @@ def test_parse_filters_accepts_declared_keys(filters, expected):
 def test_parse_filters_rejects_unknown_keys_and_bad_values(filters):
     with pytest.raises(hybrid_retrieval.InvalidFilters):
         hybrid_retrieval.parse_filters(filters)
+
+
+@pytest.mark.asyncio
+async def test_hybrid_retrieval_telemetry_reports_queried_collections_and_profile():
+    from opencg_pipeline.storage.vector import VectorSearchHits
+
+    class _CollVector(_Vector):
+        async def search(self, *, sources, vector, limit, filters=None):
+            hits = await super().search(
+                sources=sources, vector=vector, limit=limit, filters=filters
+            )
+            return VectorSearchHits(hits, collections=["opencg_web", "opencg_git"])
+
+    vector = _CollVector([_hit("a", 0.9, "nomic-v1", "fp-1")])
+    opts = hybrid_retrieval.RetrievalOptions(
+        profile_name="nomic-v1",
+        profile_fingerprint="fp-1",
+        filters={"source": ["git"]},
+    )
+    _, telemetry = await _run(vector, _Catalog(tombstoned=set()), options=opts)
+    assert telemetry["collections"] == ["opencg_git", "opencg_web"]
+    assert telemetry["profile_name"] == "nomic-v1"
+    assert telemetry["profile_fingerprint"] == "fp-1"

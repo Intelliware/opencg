@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -13,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from opencg_shared import (
     ContextFragment,
+    IdentityContext,
     RetrievalRequest,
     RetrievalResponse,
     StageUsage,
@@ -32,6 +34,7 @@ from opencg_shared.authz import OpaClient, PolicyUnavailable
 from opencg_shared.metrics import observe_stage, record_profile_mismatch
 from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
 from opentelemetry import trace
+from starlette.datastructures import State
 from starlette.routing import Route
 
 from opencg_pipeline import admin_routes, audit_routes, security
@@ -43,7 +46,7 @@ from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.graph import GraphStore
 from opencg_pipeline.storage.vector import VectorIndex
-from opencg_pipeline.util import estimate_tokens, hash_context
+from opencg_pipeline.util import estimate_tokens, hash_context, sha256_text, snapshot_fingerprint
 
 log = logging.getLogger(__name__)
 
@@ -214,15 +217,213 @@ def _elapsed_ms(t0: float) -> int:
     return int((time.perf_counter() - t0) * 1000)
 
 
+@dataclass(frozen=True)
+class RetrievalCoreResult:
+    """Output of `retrieve_core` shared by `/retrieve` and audit replay reruns."""
+
+    fragments: list[ContextFragment]
+    candidates: list[hybrid_retrieval.Candidate]
+    kept: list[hybrid_retrieval.Candidate]
+    decisions: list[dict]
+    telemetry: dict
+    by_stage: list[StageUsage]
+    vector_collection: str
+    vector_snapshot_id: str
+    retriever_versions: dict
+    top_k: int
+    token_budget: int
+    filters: dict[str, list[str]]
+    context_hash: str
+
+
+class _EntitlePolicyUnavailable(PolicyUnavailable):
+    def __init__(self, message: str, candidates: list[hybrid_retrieval.Candidate]) -> None:
+        super().__init__(message)
+        self.candidates = candidates
+
+
+async def retrieve_core(
+    state: State,
+    *,
+    ident: IdentityContext,
+    auth_method: str,
+    correlation_id: str,
+    tool: str,
+    query: str,
+    top_k: int | None,
+    token_budget: int | None,
+    filters: dict[str, list[str]],
+    stage: str = "hybrid_retrieval",
+) -> RetrievalCoreResult:
+    """Run hybrid retrieval -> entitle -> assemble without writing an audit row."""
+    cfg: openCGConfig = state.cfg
+    tracer: trace.Tracer = state.tracer
+    catalog: CatalogStore = state.catalog
+    vector: VectorIndex = state.vector
+    embeddings: OllamaEmbeddings = state.embeddings
+    basics = cfg.retrieval.basics
+    profile = cfg.embeddings.profile
+    eff_top_k = top_k or cfg.retrieval.default_top_k
+    eff_budget = token_budget or cfg.retrieval.default_token_budget
+    by_stage: list[StageUsage] = []
+
+    span_name = "pipeline.hybrid_retrieval" if stage == "hybrid_retrieval" else f"pipeline.{stage}"
+
+    # ----- Stage 3: hybrid retrieval -------------------------------------------
+    t0 = time.perf_counter()
+    with stage_span(tracer, span_name, correlation_id) as span:
+        candidates, retr_tel = await hybrid_retrieval.run(
+            tenant=ident.tenant,
+            query=query,
+            top_k=eff_top_k,
+            catalog=catalog,
+            vector=vector,
+            embeddings=embeddings,
+            limit=hybrid_retrieval.candidate_limit(
+                eff_top_k,
+                backfill=basics.entitle_backfill,
+                overfetch=cfg.retrieval.entitle_overfetch,
+            ),
+            options=hybrid_retrieval.RetrievalOptions(
+                chunks_only=basics.lexical_chunks_only,
+                english_fts=basics.english_fts,
+                query_prefix=profile.query_prefix if basics.query_prefix else "",
+                profile_name=profile.name,
+                profile_fingerprint=profile.document_fingerprint,
+                filters=filters,
+            ),
+        )
+        span.set_attribute("dense_count", retr_tel["dense_count"])
+        span.set_attribute("lexical_count", retr_tel["lexical_count"])
+        span.set_attribute("fused_count", retr_tel["fused_count"])
+        span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
+        span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
+        span.set_attribute("model", retr_tel["embed_model"])
+        span.set_attribute("provider", retr_tel["embed_provider"])
+        span.set_attribute("tokens_in", retr_tel["embed_tokens_in"])
+    observe_stage(stage, time.perf_counter() - t0)
+    if retr_tel["profile_mismatch"] and stage == "hybrid_retrieval":
+        record_profile_mismatch(ident.tenant, retr_tel["profile_mismatch"])
+        _warn_profile_mismatch(retr_tel["profile_mismatch"], cfg.embeddings.profile.name)
+    embed_cost = record_stage_tokens(
+        stage=stage,
+        tenant=ident.tenant,
+        tokens_in=retr_tel["embed_tokens_in"],
+        tokens_out=0,
+        model=retr_tel["embed_model"],
+        provider=retr_tel["embed_provider"],
+    )
+    by_stage.append(
+        StageUsage(
+            stage=stage,
+            model=retr_tel["embed_model"],
+            provider=retr_tel["embed_provider"],
+            tokens_in=retr_tel["embed_tokens_in"],
+            latency_ms=_elapsed_ms(t0),
+            cost_usd=embed_cost,
+        )
+    )
+
+    # ----- Stage 5: entitle (one OPA call; denied never use budget) -----------
+    t0 = time.perf_counter()
+    with stage_span(tracer, "pipeline.entitle", correlation_id) as span:
+        try:
+            ent = await entitle.run(
+                opa=state.opa,
+                identity=ident,
+                auth_method=auth_method,
+                tool=tool,
+                correlation_id=correlation_id,
+                candidates=candidates,
+                top_k=eff_top_k if basics.entitle_backfill else None,
+            )
+        except PolicyUnavailable as exc:
+            log.warning("entitlement unavailable: %s", exc)
+            span.set_attribute("error.reason", "policy_unavailable")
+            raise _EntitlePolicyUnavailable(str(exc), candidates) from None
+        span.set_attribute("candidates_in", len(candidates))
+        span.set_attribute("denied", len(ent.denied))
+        span.set_attribute("requested", ent.requested)
+        span.set_attribute("allowed", len(ent.allowed))
+        span.set_attribute("short", ent.short)
+        span.set_attribute("policy_revision", ent.result.revision)
+        span.set_attribute("latency_ms", _elapsed_ms(t0))
+    observe_stage("entitle", time.perf_counter() - t0)
+    by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
+
+    # ----- Stage 6: assemble (token budget) -----------------------------------
+    t0 = time.perf_counter()
+    with stage_span(tracer, "pipeline.assemble", correlation_id) as span:
+        kept, budget_decisions = assemble.run(
+            candidates=ent.allowed,
+            token_budget=eff_budget,
+            tokens_per_char=cfg.retrieval.tokens_per_char,
+        )
+        span.set_attribute("candidates_in", len(ent.allowed))
+        span.set_attribute("kept", len(kept))
+        span.set_attribute("budget", eff_budget)
+    observe_stage("assemble", time.perf_counter() - t0)
+    by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
+
+    # Every candidate, in retrieval order: deny (policy), drop (budget) or include.
+    by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
+    decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
+
+    fragments = [
+        ContextFragment(
+            entity_id=c.entity_id,
+            source=c.source,
+            source_uri=c.source_uri,
+            title=c.title,
+            text=c.text,
+            score=c.score,
+            tokens=estimate_tokens(c.text, tokens_per_char=cfg.retrieval.tokens_per_char),
+            classification=c.classification,
+        )
+        for c in kept
+    ]
+    context_hash = hash_context([f.model_dump() for f in fragments])
+    collections = retr_tel.get("collections") or []
+    vector_collection = ",".join(collections)
+    vector_snapshot_id = snapshot_fingerprint(
+        profile.document_fingerprint,
+        collections,
+        [(c.entity_id, c.score) for c in candidates],
+    )
+    retriever_versions = {
+        "pipeline": _VERSION,
+        "embed_profile": profile.name,
+        "embed_profile_fingerprint": profile.document_fingerprint,
+        "chunks_only": basics.lexical_chunks_only,
+        "english_fts": basics.english_fts,
+        "query_prefix": basics.query_prefix,
+        "entitle_backfill": basics.entitle_backfill,
+        "entitle_overfetch": cfg.retrieval.entitle_overfetch,
+        "tokens_per_char": cfg.retrieval.tokens_per_char,
+        "policy_revision": ent.result.revision,
+    }
+    return RetrievalCoreResult(
+        fragments=fragments,
+        candidates=candidates,
+        kept=kept,
+        decisions=decisions,
+        telemetry=retr_tel,
+        by_stage=by_stage,
+        vector_collection=vector_collection,
+        vector_snapshot_id=vector_snapshot_id,
+        retriever_versions=retriever_versions,
+        top_k=eff_top_k,
+        token_budget=eff_budget,
+        filters=filters,
+        context_hash=context_hash,
+    )
+
+
 async def _retrieve(
     req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
 ) -> RetrievalResponse:
-    cfg: openCGConfig = app.state.cfg
     tracer: trace.Tracer = app.state.tracer
-    catalog: CatalogStore = app.state.catalog
     audit: AuditStore = app.state.audit
-    vector: VectorIndex = app.state.vector
-    embeddings: OllamaEmbeddings = app.state.embeddings
     cid = req.correlation_id
     auth = security.auth_of(request)
     # oidc / api-key: identity from the token only; none: the body's, else the stub.
@@ -262,127 +463,28 @@ async def _retrieve(
         observe_stage("identity", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="identity", latency_ms=_elapsed_ms(t0)))
 
-        # ----- Stage 3: hybrid retrieval -------------------------------------------
-        t0 = time.perf_counter()
-        with stage_span(tracer, "pipeline.hybrid_retrieval", cid) as span:
-            basics = cfg.retrieval.basics
-            profile = cfg.embeddings.profile
-            top_k = req.top_k or cfg.retrieval.default_top_k
-            candidates, retr_tel = await hybrid_retrieval.run(
-                tenant=ident.tenant,
+        try:
+            core = await retrieve_core(
+                app.state,
+                ident=ident,
+                auth_method=auth.auth_method,
+                correlation_id=cid,
+                tool=req.tool,
                 query=req.query,
-                top_k=top_k,
-                catalog=catalog,
-                vector=vector,
-                embeddings=embeddings,
-                limit=hybrid_retrieval.candidate_limit(
-                    top_k,
-                    backfill=basics.entitle_backfill,
-                    overfetch=cfg.retrieval.entitle_overfetch,
-                ),
-                options=hybrid_retrieval.RetrievalOptions(
-                    chunks_only=basics.lexical_chunks_only,
-                    english_fts=basics.english_fts,
-                    query_prefix=profile.query_prefix if basics.query_prefix else "",
-                    profile_name=profile.name,
-                    profile_fingerprint=profile.document_fingerprint,
-                    filters=filters,
-                ),
-            )
-            span.set_attribute("dense_count", retr_tel["dense_count"])
-            span.set_attribute("lexical_count", retr_tel["lexical_count"])
-            span.set_attribute("fused_count", retr_tel["fused_count"])
-            span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
-            span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
-            span.set_attribute("model", retr_tel["embed_model"])
-            span.set_attribute("provider", retr_tel["embed_provider"])
-            span.set_attribute("tokens_in", retr_tel["embed_tokens_in"])
-        observe_stage("hybrid_retrieval", time.perf_counter() - t0)
-        if retr_tel["profile_mismatch"]:
-            record_profile_mismatch(ident.tenant, retr_tel["profile_mismatch"])
-            _warn_profile_mismatch(retr_tel["profile_mismatch"], cfg.embeddings.profile.name)
-        embed_cost = record_stage_tokens(
-            stage="hybrid_retrieval",
-            tenant=ident.tenant,
-            tokens_in=retr_tel["embed_tokens_in"],
-            tokens_out=0,
-            model=retr_tel["embed_model"],
-            provider=retr_tel["embed_provider"],
-        )
-        by_stage.append(
-            StageUsage(
+                top_k=req.top_k,
+                token_budget=req.token_budget,
+                filters=filters,
                 stage="hybrid_retrieval",
-                model=retr_tel["embed_model"],
-                provider=retr_tel["embed_provider"],
-                tokens_in=retr_tel["embed_tokens_in"],
-                latency_ms=_elapsed_ms(t0),
-                cost_usd=embed_cost,
             )
-        )
-
-        # ----- Stage 5: entitle (one OPA call; denied never use budget) -----------
-        t0 = time.perf_counter()
-        with stage_span(tracer, "pipeline.entitle", cid) as span:
-            try:
-                ent = await entitle.run(
-                    opa=app.state.opa,
-                    identity=ident,
-                    auth_method=auth.auth_method,
-                    tool=req.tool,
-                    correlation_id=cid,
-                    candidates=candidates,
-                    top_k=top_k if basics.entitle_backfill else None,
-                )
-            except PolicyUnavailable as exc:
-                log.warning("entitlement unavailable: %s", exc)
-                span.set_attribute("error.reason", "policy_unavailable")
-                await _write_error_audit(
-                    audit, req, auth.auth_method, "policy_unavailable", request_start, candidates
-                )
-                raise _policy_unavailable() from None
-            span.set_attribute("candidates_in", len(candidates))
-            span.set_attribute("denied", len(ent.denied))
-            span.set_attribute("requested", ent.requested)
-            span.set_attribute("allowed", len(ent.allowed))
-            span.set_attribute("short", ent.short)
-            span.set_attribute("policy_revision", ent.result.revision)
-            span.set_attribute("latency_ms", _elapsed_ms(t0))
-        observe_stage("entitle", time.perf_counter() - t0)
-        by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
-
-        # ----- Stage 6: assemble (token budget) -----------------------------------
-        t0 = time.perf_counter()
-        with stage_span(tracer, "pipeline.assemble", cid) as span:
-            kept, budget_decisions = assemble.run(
-                candidates=ent.allowed,
-                token_budget=req.token_budget or cfg.retrieval.default_token_budget,
-                tokens_per_char=cfg.retrieval.tokens_per_char,
+        except _EntitlePolicyUnavailable as exc:
+            await _write_error_audit(
+                audit, req, auth.auth_method, "policy_unavailable", request_start, exc.candidates
             )
-            span.set_attribute("candidates_in", len(ent.allowed))
-            span.set_attribute("kept", len(kept))
-            span.set_attribute("budget", req.token_budget or cfg.retrieval.default_token_budget)
-        observe_stage("assemble", time.perf_counter() - t0)
-        by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
-        # Every candidate, in retrieval order: deny (policy), drop (budget) or include.
-        by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
-        decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
+            raise _policy_unavailable() from None
+
+        by_stage.extend(core.by_stage)
 
         # ----- Stage 7: build response + write audit -------------------------------
-        fragments = [
-            ContextFragment(
-                entity_id=c.entity_id,
-                source=c.source,
-                source_uri=c.source_uri,
-                title=c.title,
-                text=c.text,
-                score=c.score,
-                tokens=estimate_tokens(c.text, tokens_per_char=cfg.retrieval.tokens_per_char),
-                classification=c.classification,
-            )
-            for c in kept
-        ]
-        context_hash = hash_context([f.model_dump() for f in fragments])
-
         total_in = sum(s.tokens_in for s in by_stage)
         total_out = sum(s.tokens_out for s in by_stage)
         total_lat = int((time.perf_counter() - request_start) * 1000)
@@ -395,15 +497,31 @@ async def _retrieve(
             "roles": list(ident.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {"mvp": "hybrid_only"},
-            "retriever_versions": {"pipeline": _VERSION},
-            "model_versions": {"embeddings": retr_tel["embed_model"]},
-            "vector_collection": None,
-            "vector_snapshot_id": None,
-            "candidate_ids": [c.entity_id for c in candidates],
-            "candidate_decisions": decisions,
-            "final_entity_ids": [c.entity_id for c in kept],
-            "final_context_hash": context_hash,
+            "intent_plan": {
+                "mvp": "hybrid_only",
+                "request": {
+                    "top_k": core.top_k,
+                    "token_budget": core.token_budget,
+                    "filters": core.filters,
+                },
+            },
+            "retriever_versions": core.retriever_versions,
+            "model_versions": {"embeddings": core.telemetry["embed_model"]},
+            "vector_collection": core.vector_collection,
+            "vector_snapshot_id": core.vector_snapshot_id,
+            "candidate_ids": [c.entity_id for c in core.candidates],
+            "candidate_decisions": core.decisions,
+            "final_entity_ids": [c.entity_id for c in core.kept],
+            "fragment_provenance": {
+                c.entity_id: {
+                    "title": c.title,
+                    "source": c.source,
+                    "source_uri": c.source_uri,
+                    "classification": c.classification,
+                }
+                for c in core.kept
+            },
+            "final_context_hash": core.context_hash,
             "tokens_in": total_in,
             "tokens_out": total_out,
             "latency_ms": total_lat,
@@ -412,13 +530,16 @@ async def _retrieve(
             "estimated_cost_usd": estimated_cost,
             "usage_by_provider": [p.model_dump() for p in by_provider],
         }
-        await audit.write(audit_row)
+        context_fragments = [
+            {"text_sha256": sha256_text(c.text), "text": c.text} for c in core.kept
+        ]
+        await audit.write(audit_row, context_fragments=context_fragments)
 
         record_request(tool=req.tool, outcome="ok")
 
         return RetrievalResponse(
             correlation_id=cid,
-            fragments=fragments,
+            fragments=core.fragments,
             usage=UsageEnvelope(
                 total_tokens_in=total_in,
                 total_tokens_out=total_out,
@@ -428,7 +549,9 @@ async def _retrieve(
                 estimated_cost_usd=estimated_cost,
                 cost_complete=cost_complete,
             ),
-            final_context_hash=context_hash,
+            final_context_hash=core.context_hash,
+            vector_collection=core.vector_collection,
+            vector_snapshot_id=core.vector_snapshot_id,
         )
 
 

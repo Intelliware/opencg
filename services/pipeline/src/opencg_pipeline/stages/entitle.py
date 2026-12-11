@@ -77,6 +77,7 @@ async def run(
                     "entity_id": c.entity_id,
                     "decision": "deny",
                     "reason": decision.reason,
+                    "score": c.score,
                     "policy_package": result.package,
                     "policy_revision": result.revision,
                 }
@@ -84,7 +85,12 @@ async def run(
     overflow: list[dict] = []
     if top_k is not None and len(allowed) > top_k:
         overflow = [
-            {"entity_id": c.entity_id, "decision": "drop", "reason": "beyond_top_k"}
+            {
+                "entity_id": c.entity_id,
+                "decision": "drop",
+                "reason": "beyond_top_k",
+                "score": c.score,
+            }
             for c in allowed[top_k:]
         ]
         allowed = allowed[:top_k]

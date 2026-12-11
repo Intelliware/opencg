@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -293,3 +294,233 @@ async def test_failed_access_row_rolls_the_hold_back():
     with pytest.raises(RuntimeError):
         await _store(conn).place_legal_hold(42, tenant="default", on_conn=on_conn)
     assert conn.events == ["begin", "select", "update", "rollback"]
+
+
+# --- context_text write and 118_audit_replay.sql triggers (add-audit-replay) ---------------
+
+
+class _WriteConn:
+    def __init__(self, *, fail_context: bool = False) -> None:
+        self.fail_context = fail_context
+        self.events: list[str] = []
+        self.execute_calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.fetchval_calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def transaction(self) -> _Tx:
+        return _Tx(self)  # type: ignore[arg-type]
+
+    async def execute(self, sql: str, *args: Any) -> None:
+        self.execute_calls.append((sql, args))
+        self.events.append("context_text")
+        if self.fail_context:
+            raise RuntimeError("context_text insert failed")
+
+    async def fetchval(self, sql: str, *args: Any) -> int:
+        self.fetchval_calls.append((sql, args))
+        self.events.append("audit_log")
+        return 99
+
+
+def _base_row() -> dict[str, Any]:
+    return {
+        "correlation_id": "c-1",
+        "tenant": "default",
+        "principal": "alice",
+        "roles": ["reader"],
+        "tool": "retrieve_for_context",
+        "query": "hello",
+        "final_context_hash": "h",
+    }
+
+
+@pytest.mark.asyncio
+async def test_write_inserts_context_text_in_one_batch_inside_audit_transaction():
+    conn = _WriteConn()
+    frags = [
+        {"text_sha256": "aaa", "text": "one"},
+        {"text_sha256": "aaa", "text": "one"},
+        {"text_sha256": "bbb", "text": "two"},
+    ]
+    provenance = {
+        "e1": {"title": "First", "source_uri": "u1", "source": "git", "classification": "public"},
+        "e2": {
+            "title": "Second",
+            "source_uri": "u2",
+            "source": "git",
+            "classification": "internal",
+        },
+    }
+    audit_id = await _store(conn).write(
+        {**_base_row(), "fragment_provenance": provenance}, context_fragments=frags
+    )
+    assert audit_id == 99
+    assert conn.events == ["begin", "context_text", "audit_log", "commit"]
+    assert len(conn.execute_calls) == 1
+    sql, args = conn.execute_calls[0]
+    assert "INSERT INTO opencg.context_text" in sql
+    assert "ON CONFLICT (tenant, text_sha256) DO NOTHING" in sql
+    assert args == ("default", ["aaa", "bbb"], ["one", "two"])
+    assert "title" not in sql and "source_uri" not in sql
+    audit_sql, audit_args = conn.fetchval_calls[0]
+    assert "fragment_provenance" in audit_sql
+    assert json.loads(audit_args[-1]) == provenance
+
+
+@pytest.mark.asyncio
+async def test_write_rolls_back_when_context_text_insert_fails():
+    conn = _WriteConn(fail_context=True)
+    frags = [{"text_sha256": "aaa", "text": "one"}]
+    with pytest.raises(RuntimeError, match="context_text insert failed"):
+        await _store(conn).write(_base_row(), context_fragments=frags)
+    assert conn.events == ["begin", "context_text", "rollback"]
+    assert conn.fetchval_calls == []
+
+
+def test_118_audit_replay_sql_forbids_update_delete_and_truncate():
+    import pathlib
+
+    sql_path = (
+        pathlib.Path(__file__).resolve().parents[3]
+        / "infra"
+        / "postgres"
+        / "init"
+        / "118_audit_replay.sql"
+    )
+    sql = sql_path.read_text()
+    for table in ("opencg.context_text", "opencg.audit_replay_log"):
+        assert f"BEFORE UPDATE OR DELETE ON {table}" in sql
+        assert f"BEFORE TRUNCATE ON {table}" in sql
+        assert f"FOR EACH STATEMENT EXECUTE FUNCTION {table}_immutable();" in sql
+
+
+class _ReplayReadConn:
+    def __init__(self, row: dict[str, Any] | None, text_rows: list[dict[str, Any]]) -> None:
+        self.row = row
+        self.text_rows = text_rows
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
+        self.calls.append((sql, args))
+        return self.row
+
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        self.calls.append((sql, args))
+        return self.text_rows
+
+
+@pytest.mark.asyncio
+async def test_replay_inputs_loads_row_and_referenced_context_texts():
+    row = {
+        "id": 7,
+        "created_at": datetime(2026, 12, 1, tzinfo=UTC),
+        "tenant": "default",
+        "intent_plan": '{"mvp": "hybrid_only"}',
+        "retriever_versions": '{"pipeline": "0.1.0"}',
+        "model_versions": "{}",
+        "candidate_decisions": '[{"entity_id": "e1", "decision": "include", "score": 0.5, "text_sha256": "sha1"}]',
+        "fragment_provenance": '{"e1": {"title": "T", "source": "git", "source_uri": "u1", "classification": "internal"}}',
+        "estimated_cost_usd": None,
+        "usage_by_provider": None,
+    }
+    conn = _ReplayReadConn(row, [{"text_sha256": "sha1", "text": "body"}])
+    loaded = await _store(conn).replay_inputs(7, tenant="default")
+    assert loaded is not None
+    loaded_row, texts = loaded
+    assert loaded_row["intent_plan"] == {"mvp": "hybrid_only"}
+    assert loaded_row["fragment_provenance"] == json.loads(row["fragment_provenance"])
+    assert texts == {"sha1": "body"}
+    assert "fragment_provenance" in conn.calls[0][0]
+    assert conn.calls[0][1] == (7, "default")
+    assert conn.calls[1][1] == ("default", ["sha1"])
+
+
+@pytest.mark.asyncio
+async def test_ordinary_audit_queries_omit_private_fragment_provenance():
+    conn = _ReplayReadConn(_audit_row(7, 0), [])
+    store = _store(conn)
+    await store.get(7, tenant="default")
+    await store.search(tenant="default")
+    await store.list_recent(tenant="default")
+    assert len(conn.calls) == 3
+    assert all("fragment_provenance" not in sql and "SELECT *" not in sql for sql, _ in conn.calls)
+
+
+@pytest.mark.asyncio
+async def test_replay_inputs_returns_none_for_missing_or_foreign_row():
+    conn = _ReplayReadConn(None, [])
+    assert await _store(conn).replay_inputs(7, tenant="acme") is None
+    assert len(conn.calls) == 1
+
+
+class _ReplayWriteConn:
+    def __init__(self, *, fail_replay: bool = False) -> None:
+        self.fail_replay = fail_replay
+        self.events: list[str] = []
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def transaction(self) -> _Tx:
+        return _Tx(self)  # type: ignore[arg-type]
+
+    async def fetchval(self, sql: str, *args: Any) -> int:
+        self.calls.append((sql, args))
+        self.events.append("replay_log")
+        if self.fail_replay:
+            raise RuntimeError("replay_log failed")
+        return 55
+
+
+@pytest.mark.asyncio
+async def test_write_replay_shares_transaction_with_access_audit_row():
+    conn = _ReplayWriteConn()
+    seen: list[Any] = []
+
+    async def on_conn(c: Any) -> None:
+        seen.append(c)
+        conn.events.append("access_row")
+
+    replay_id = await _store(conn).write_replay(
+        {
+            "correlation_id": "c-r",
+            "tenant": "default",
+            "actor": "alice",
+            "actor_roles": ["admin"],
+            "auth_method": "oidc",
+            "audit_id": 42,
+            "audit_created_at": datetime(2026, 12, 1, tzinfo=UTC),
+            "mode": "reconstruct",
+            "as_principal": None,
+            "as_roles": [],
+            "outcome": "verified",
+            "summary": {"hash_match": True},
+            "policy_revision": "rev-1",
+        },
+        on_conn=on_conn,
+    )
+    assert replay_id == 55
+    assert conn.events == ["begin", "replay_log", "access_row", "commit"]
+    assert seen == [conn]
+
+
+@pytest.mark.asyncio
+async def test_write_replay_rolls_back_on_failure():
+    conn = _ReplayWriteConn()
+
+    async def on_conn(_c: Any) -> None:
+        raise RuntimeError("access insert failed")
+
+    with pytest.raises(RuntimeError, match="access insert failed"):
+        await _store(conn).write_replay(
+            {
+                "correlation_id": "c-r",
+                "tenant": "default",
+                "actor": "alice",
+                "actor_roles": ["admin"],
+                "auth_method": "oidc",
+                "audit_id": 42,
+                "audit_created_at": datetime(2026, 12, 1, tzinfo=UTC),
+                "mode": "reconstruct",
+                "outcome": "verified",
+            },
+            on_conn=on_conn,
+        )
+    assert conn.events == ["begin", "replay_log", "rollback"]

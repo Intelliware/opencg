@@ -21,6 +21,8 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Retrieval audit replay** (`add-audit-replay`) verifies the context returned by a past request or compares it with a rerun under current policy. Replay checks the caller's current entitlements before returning text and records each completed replay. Historical disclosure also checks the recorded source and classification. Apply `118_audit_replay.sql` on existing volumes.
+
 - **Audit search and legal hold** (`add-audit-search`):
   - `GET /audit/search` finds retrieval audit rows by correlation ID, user, tool, entity (returned, denied or dropped) and time range, newest first, with a keyset cursor. It needs the new `audit.search` action, which the default policy gives only to `admin`, and returns the fields of `GET /audit/recent` plus `legal_hold`;
   - `POST /audit/{id}/legal-hold` sets an audit row's `legal_hold`, which can never be cleared, under the new state-changing `audit.legal_hold` action (`admin` only). Each hold writes an `access_audit_log` row in the same transaction;

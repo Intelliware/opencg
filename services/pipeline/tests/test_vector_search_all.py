@@ -138,3 +138,42 @@ async def test_search_all_with_filter_pushes_down():
     await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, filters={"source": "git"})
     _, kwargs = fake.queries[0]
     assert kwargs["filter"] is not None
+
+
+@pytest.mark.asyncio
+async def test_search_reports_all_queried_collections_sorted():
+    fake = _FakeQdrant(
+        collections=["opencg_web", "opencg_git"],
+        per_collection={
+            "opencg_git": [_Point(id="g1", score=0.9, payload={"source": "git"})],
+            "opencg_web": [],
+        },
+    )
+    hits = await _vi_with(fake, prefix="opencg_").search(sources=None, vector=[0.1] * 4, limit=5)
+    assert hits.collections == ["opencg_git", "opencg_web"]
+
+
+@pytest.mark.asyncio
+async def test_search_payload_filter_does_not_narrow_reported_collections():
+    fake = _FakeQdrant(
+        collections=["opencg_web", "opencg_git"],
+        per_collection={
+            "opencg_git": [_Point(id="g1", score=0.9, payload={"source": "git"})],
+            "opencg_web": [],
+        },
+    )
+    hits = await _vi_with(fake, prefix="opencg_").search(
+        sources=None, vector=[0.1] * 4, limit=5, filters={"source": "git"}
+    )
+    assert hits.collections == ["opencg_git", "opencg_web"]
+    assert {name for name, _ in fake.queries} == {"opencg_git", "opencg_web"}
+
+
+@pytest.mark.asyncio
+async def test_search_all_reports_prefix_matched_collections_sorted():
+    fake = _FakeQdrant(
+        collections=["opencg_web", "other", "opencg_git"],
+        per_collection={"opencg_git": [], "opencg_web": [], "other": []},
+    )
+    hits = await _vi_with(fake, prefix="opencg_").search_all(vector=[0.1] * 4, limit=5)
+    assert hits.collections == ["opencg_git", "opencg_web"]

@@ -5,12 +5,14 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"]
+write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold", "audit.replay"]
 
 # Reads that are not `*.read`, so readers don't get them.
 admin_read_actions := ["audit.search"]
 
-all_actions := array.concat(array.concat(read_actions, write_actions), admin_read_actions)
+replay_as_actions := ["audit.replay_as"]
+
+all_actions := array.concat(array.concat(array.concat(read_actions, write_actions), admin_read_actions), replay_as_actions)
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
@@ -67,10 +69,69 @@ test_legal_only_principal_cannot_search_or_hold_audit if {
 	}
 }
 
+decide_as(roles, tenant, target_tenant, target_roles) := d if {
+	d := admin.decision with input as {
+		"principal": {"id": "tester", "roles": roles, "tenant": tenant, "auth_method": "oidc"},
+		"action": "audit.replay_as",
+		"resource": sprintf("%s/bob", [target_tenant]),
+		"target": {"tenant": target_tenant, "principal": "bob", "roles": target_roles},
+	}
+}
+
 test_admin_gets_everything if {
-	every action in all_actions {
+	every action in array.concat(array.concat(read_actions, write_actions), admin_read_actions) {
 		decide(["admin"], action).allow == true
 	}
+	decide_as(["admin"], "default", "default", ["admin"]).allow == true
+}
+
+test_replay_as_allows_same_tenant_subset_roles if {
+	d := decide_as(["admin", "reader"], "default", "default", ["reader"])
+	d == {
+		"allow": true,
+		"reason": "allowed",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide_as(["admin"], "default", "default", []).allow == true
+}
+
+test_replay_as_denies_cross_tenant if {
+	d := decide_as(["admin", "reader"], "acme", "default", ["reader"])
+	d == {
+		"allow": false,
+		"reason": "cross_tenant",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+}
+
+test_replay_as_denies_missing_target if {
+	d := decide(["admin"], "audit.replay_as")
+	d.allow == false
+	d.reason == "cross_tenant"
+}
+
+test_replay_as_denies_role_escalation if {
+	d := decide_as(["admin", "reader"], "default", "default", ["reader", "legal"])
+	d == {
+		"allow": false,
+		"reason": "role_escalation",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+}
+
+test_replay_as_checks_guards_before_role_check if {
+	d_tenant := decide_as(["reader"], "acme", "default", ["reader"])
+	d_tenant.allow == false
+	d_tenant.reason == "cross_tenant"
+	d_esc := decide_as(["reader"], "default", "default", ["reader", "legal"])
+	d_esc.allow == false
+	d_esc.reason == "role_escalation"
+	d_role := decide_as(["reader"], "default", "default", ["reader"])
+	d_role.allow == false
+	d_role.reason == "insufficient_role"
 }
 
 test_every_configured_action_is_tested if {

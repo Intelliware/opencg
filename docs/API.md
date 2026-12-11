@@ -38,7 +38,18 @@ The response is `{items, next_cursor}`, where `next_cursor` is `null` on the las
 
 Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 
-### Catalogue and ingestion
+#`POST /audit/{id}/replay` revisits a retrieval in your tenant. Send `{"mode":"reconstruct"}` to verify the historical context from stored text. This is the default if you omit the body. Send `{"mode":"rerun"}` to repeat the retrieval with today's index and policy using the recorded identity.
+
+| Mode | Outcomes |
+|---|---|
+| `reconstruct` | `verified` if the context hash matches, `diverged` if it differs or stored text is missing, or `unverifiable` if the row lacks replay data |
+| `rerun` | `same` if candidate membership, order, decisions and included text match, or `diverged` if any of those changed. Score changes alone keep the outcome `same` |
+
+The response includes `replay_id`, `audit_id`, `mode`, `outcome`, the recorded and recomputed context hashes, `fragments`, and a `diff` for a rerun. The diff covers result membership, order, decisions, text hashes, settings and policy revisions. Older records may show `unknown` for the original request settings. Text, titles and source URIs are returned only for fragments you can read today. Reconstruction also checks access to the recorded source and classification. When that information is missing or access is denied, the fragment carries `text_withheld: true` alongside its ID, hash and decision.
+
+The route requires `audit.replay`, and rerunning also requires `audit.replay_as`. A denied action returns `403`, a missing or foreign row returns `404`, and an invalid ID or mode returns `422`. If policy is unavailable the route returns `503`. If either audit insert fails it returns `500` without replay results. See [Replaying a retrieval](./OPERATIONS.md#replaying-a-retrieval).
+
+## Catalogue and ingestion
 
 | Method and path | Purpose |
 |---|---|

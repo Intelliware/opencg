@@ -85,7 +85,7 @@ class _Audit:
         self.rows: list[dict[str, Any]] = []
         self.fail = fail
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
         if self.fail:
             raise RuntimeError("db down")
         self.rows.append(row)

@@ -134,7 +134,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `audit.replay`, `audit.replay_as`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -146,7 +146,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone and legal-hold rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone, legal-hold and replay rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -603,6 +603,34 @@ curl -X POST -H "Authorization: Bearer <token>" "http://localhost:8000/audit/<au
 ```
 
 Each hold writes an `access_audit_log` row with your principal, `action = "audit.legal_hold"` and the row ID as `resource`, in the same transaction as the hold. Holding a held row returns `changed: false` and is recorded too. The smoke test holds the audit row of its own retrieval each run, so a stack you smoke-test keeps one held row per run.
+
+### Replaying a retrieval
+
+Use replay to verify the context a retrieval returned or to compare it with what the same request returns today. Find the record's ID by [searching the audit log](#searching-the-audit-log). You need `audit.replay` for either mode and `audit.replay_as` to repeat the request as the original caller. The default policy grants both actions to `admin`. You can only replay records from your tenant, and rerunning requires you to hold every role recorded for the original caller.
+
+Verify the historical context with the command below. Replace `<token>` with your access token and `<audit-id>` with the record ID. Look for `outcome: "verified"` when the stored context matches.
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer <token>" \
+  "http://localhost:8000/audit/<audit-id>/replay"
+```
+
+To compare against today's results, add `-H 'Content-Type: application/json' -d '{"mode":"rerun"}'` to the command. Check `outcome` and the `diff` for changes in candidates, decisions or included text. A rerun uses the current embedding provider and can incur its usual costs. See the [API reference](./API.md#retrieval-health-and-audit) for the full response and the outcomes for older rows.
+
+On an existing Postgres volume, apply the replay schema before deploying the new services.
+
+```bash
+make db-apply SQL=118_audit_replay.sql
+```
+
+Reload OPA's updated policy and rebuild the pipeline. Check that the pipeline and ingestion `/readyz` endpoints both return HTTP `200`.
+
+Stored text can contain confidential fragments and persists after a document is re-ingested or tombstoned. Reconstruction checks your current entitlements against both the current document and the source and classification recorded with the retrieval. Include the replay tables and the retrieval audit log in your database and backup capacity planning. To measure space used by the replay tables and their indexes, run this query in the openCG database.
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('opencg.context_text')) AS context_text,
+       pg_size_pretty(pg_total_relation_size('opencg.audit_replay_log')) AS replay_log;
+```
 
 ## Known issues
 

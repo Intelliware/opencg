@@ -32,3 +32,18 @@ def test_assemble_has_no_classification_rules():
     kept, decisions = run(candidates=cands, token_budget=1000, tokens_per_char=0.25)
     assert [c.entity_id for c in kept] == ["e1", "e2"]
     assert all(d["decision"] == "include" for d in decisions)
+
+
+def test_assemble_records_score_and_text_sha256():
+    from opencg_pipeline.util import sha256_text
+
+    cands = [_c("e1", "alpha", score=0.42), _c("e2", "x" * 4000, score=0.11)]
+    kept, decisions = run(candidates=cands, token_budget=50, tokens_per_char=0.25)
+    assert [c.entity_id for c in kept] == ["e1"]
+    assert decisions[0]["decision"] == "include"
+    assert decisions[0]["score"] == 0.42
+    assert decisions[0]["text_sha256"] == sha256_text("alpha")
+    assert len(decisions[0]["text_sha256"]) == 64
+    assert decisions[1]["decision"] == "drop"
+    assert decisions[1]["score"] == 0.11
+    assert "text_sha256" not in decisions[1]

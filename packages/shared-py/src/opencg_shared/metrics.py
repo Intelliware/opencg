@@ -16,6 +16,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_audit_replays_total{mode,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -142,6 +143,18 @@ PROFILE_MISMATCH = Counter(
     labelnames=("tenant",),
     registry=REGISTRY,
 )
+
+
+AUDIT_REPLAYS = Counter(
+    "opencg_audit_replays_total",
+    "Audit replay calls by mode (reconstruct, rerun) and outcome.",
+    labelnames=("mode", "outcome"),
+    registry=REGISTRY,
+)
+
+
+def record_audit_replay(mode: str, outcome: str) -> None:
+    AUDIT_REPLAYS.labels(mode=mode, outcome=outcome).inc()
 
 
 def record_profile_mismatch(tenant: str, count: int) -> None:

@@ -84,8 +84,19 @@ class AuditStore:
             raise RuntimeError("AuditStore.connect() must be called first")
         return self._pool
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(
+        self,
+        row: dict[str, Any],
+        *,
+        context_fragments: list[dict[str, Any]] | None = None,
+    ) -> int:
         pool = self._pool_required()
+        context_sql = """
+        INSERT INTO opencg.context_text (tenant, text_sha256, text)
+        SELECT $1, t.text_sha256, t.text
+        FROM unnest($2::text[], $3::text[]) AS t(text_sha256, text)
+        ON CONFLICT (tenant, text_sha256) DO NOTHING
+        """
         sql = """
         INSERT INTO opencg.audit_log (
           correlation_id, tenant, principal, roles, tool, query,
@@ -93,20 +104,29 @@ class AuditStore:
           vector_collection, vector_snapshot_id,
           candidate_ids, candidate_decisions, final_entity_ids,
           final_context_hash, tokens_in, tokens_out, latency_ms,
-          outcome, error_code, estimated_cost_usd, usage_by_provider, auth_method
+          outcome, error_code, estimated_cost_usd, usage_by_provider, auth_method,
+          fragment_provenance
         ) VALUES (
           $1,$2,$3,$4,$5,$6,
           $7,$8,$9,
           $10,$11,
           $12,$13,$14,
           $15,$16,$17,$18,
-          $19,$20,$21,$22,$23
+          $19,$20,$21,$22,$23,$24
         )
         RETURNING id
         """
         usage = row.get("usage_by_provider")
+        provenance = row.get("fragment_provenance")
+        bodies: dict[str, str] = {}
+        for frag in context_fragments or ():
+            bodies.setdefault(frag["text_sha256"], frag["text"])
         try:
-            async with pool.acquire() as conn:
+            async with pool.acquire() as conn, conn.transaction():
+                if bodies:
+                    await conn.execute(
+                        context_sql, row["tenant"], list(bodies), list(bodies.values())
+                    )
                 audit_id = await conn.fetchval(
                     sql,
                     row["correlation_id"],
@@ -132,6 +152,7 @@ class AuditStore:
                     row.get("estimated_cost_usd"),
                     json.dumps(usage) if usage is not None else None,
                     row.get("auth_method"),
+                    json.dumps(provenance) if provenance is not None else None,
                 )
         except Exception:
             record_audit_write("retrieval", "error")
@@ -275,3 +296,97 @@ class AuditStore:
         async with pool.acquire() as conn:
             rows = await conn.fetch(sql, tenant, entity_id, limit)
         return [dict(row) for row in rows]
+
+    async def replay_inputs(
+        self, audit_id: int, *, tenant: str
+    ) -> tuple[dict[str, Any], dict[str, str]] | None:
+        """Load one tenant-scoped audit row and all stored `context_text` entries it references."""
+        pool = self._pool_required()
+        async with pool.acquire() as conn:
+            raw = await conn.fetchrow(
+                """SELECT id, created_at, correlation_id, tenant, principal,
+                          roles, tool, query, intent_plan, retriever_versions,
+                          model_versions, vector_collection, vector_snapshot_id,
+                          candidate_ids::text[] AS candidate_ids,
+                          candidate_decisions,
+                          final_entity_ids::text[] AS final_entity_ids,
+                          final_context_hash, tokens_in, tokens_out,
+                          latency_ms, outcome, error_code, legal_hold,
+                          estimated_cost_usd, usage_by_provider, auth_method, fragment_provenance
+                   FROM opencg.audit_log WHERE id = $1 AND tenant = $2""",
+                audit_id,
+                tenant,
+            )
+            if raw is None:
+                return None
+            row = _cost_fields(dict(raw))
+            for col in (
+                "intent_plan",
+                "retriever_versions",
+                "model_versions",
+                "candidate_decisions",
+                "fragment_provenance",
+            ):
+                if isinstance(row.get(col), str):
+                    row[col] = json.loads(row[col])
+            decisions = row.get("candidate_decisions") or []
+            shas = sorted(
+                {
+                    d["text_sha256"]
+                    for d in decisions
+                    if isinstance(d, dict)
+                    and d.get("decision") == "include"
+                    and isinstance(d.get("text_sha256"), str)
+                    and d["text_sha256"]
+                }
+            )
+            texts: dict[str, str] = {}
+            if shas:
+                text_rows = await conn.fetch(
+                    """SELECT text_sha256, text
+                       FROM opencg.context_text
+                       WHERE tenant = $1 AND text_sha256 = ANY($2::text[])""",
+                    tenant,
+                    shas,
+                )
+                texts = {r["text_sha256"]: r["text"] for r in text_rows}
+        return row, texts
+
+    async def write_replay(self, row: dict[str, Any], *, on_conn: Any | None = None) -> int:
+        """Record an allowed replay in `audit_replay_log` alongside `on_conn(conn)`."""
+        pool = self._pool_required()
+        sql = """
+        INSERT INTO opencg.audit_replay_log (
+          correlation_id, tenant, actor, actor_roles, auth_method,
+          audit_id, audit_created_at, mode, as_principal, as_roles,
+          outcome, summary, policy_revision
+        ) VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+        )
+        RETURNING id
+        """
+        try:
+            async with pool.acquire() as conn, conn.transaction():
+                replay_id = await conn.fetchval(
+                    sql,
+                    row["correlation_id"],
+                    row["tenant"],
+                    row["actor"],
+                    list(row.get("actor_roles") or ()),
+                    row["auth_method"],
+                    row["audit_id"],
+                    row["audit_created_at"],
+                    row["mode"],
+                    row.get("as_principal"),
+                    list(row.get("as_roles") or ()),
+                    row["outcome"],
+                    json.dumps(row.get("summary") or {}),
+                    row.get("policy_revision"),
+                )
+                if on_conn is not None:
+                    await on_conn(conn)
+        except Exception:
+            record_audit_write("replay", "error")
+            raise
+        record_audit_write("replay", "ok")
+        return replay_id

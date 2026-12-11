@@ -528,15 +528,29 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-audit-replay
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** entitlement-audit, vector-index
-- **Depends on:** none
+- **Capabilities:** entitlement-audit, retrieval-pipeline, vector-index
+- **Depends on:** add-audit-search
 - **Source:** add-foundation 5.10, 9.4, 12.4, 12.6
+- **Owner:** `emphilip`
 
 **Problem:** audit rows record what was returned, but a decision can't be reconstructed: `vector_snapshot_id` is always null and there is no replay.
 
-**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence.
+**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence. The snapshot is a fingerprint of what the index returned plus the returned text, stored by hash, not a Qdrant collection snapshot. A replay as the original caller needs a policy decision, shows the replayer only text they may read, and is always audited.
+
+### bind-audit-replay-provenance
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** entitlement-audit
+- **Depends on:** add-audit-replay
+- **Source:** audit replay implementation review
+- **Owner:** `emphilip`
+
+**Problem:** two sources can return identical text. If the replay text store also keeps the first title and source URI under that text hash, a replay can attribute a fragment to another source and disclose its metadata. Replacing a restricted fragment with a less restricted version can also make the historical copy visible under a check of the live entity alone.
+
+**Scope:** retain fragment provenance and its entitlement inputs per retrieval. Use them alongside the live entitlement decision to guard replayed historical text and metadata. Keep the text deduplicated per tenant and its integrity checks intact. Land the two replay changes together.
 
 ### add-audit-partitions
 
@@ -548,7 +562,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`). Retention must also keep the stored fragment text (`opencg.context_text`, `add-audit-replay`) that retained or held rows refer to.
 
 ### add-graph-communities
 

@@ -238,6 +238,22 @@ class CatalogStore:
             rows = await conn.fetch(sql, tenant, entity_ids)
         return {row["entity_id"] for row in rows}
 
+    async def live_entities_for_entitlement(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Return live (non-tombstoned) entity metadata needed for OPA entitlement."""
+        if not entity_ids:
+            return {}
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, classification, source, source_uri
+        FROM opencg.entity
+        WHERE tenant = $1 AND entity_id = ANY($2::uuid[]) AND tombstoned_at IS NULL
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, entity_ids)
+        return {row["entity_id"]: dict(row) for row in rows}
+
     async def get_evidence_chunks(self, *, tenant: str, edge_id: str) -> list[dict[str, Any]]:
         """Return compact catalog references supporting a graph edge."""
         pool = self._require_pool()
