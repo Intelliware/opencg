@@ -492,7 +492,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-observability-negative-checks
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** none
