@@ -31,7 +31,7 @@
 ## 5. Smoke
 
 - [x] 5.1 Teach `tests/smoke/chat_stub/server.py` a scripted sandbox exchange: when tools are offered and no tool result is present, call `retrieve_for_context` with the question; otherwise answer citing `[F1]`.
-- [ ] 5.2 Add a smoke check: one question, the stream ends in `answer`, `F1` resolves, and the audit row has tool `sandbox`. Also check 503 with the sandbox disabled, through a pipeline unit test rather than a second stack. The check is written in `tests/smoke/run.sh` and the 503 unit test passes; it has not yet run against a stack.
+- [x] 5.2 Add a smoke check: one question, the stream ends in `answer`, `F1` resolves, and the audit row has tool `sandbox`. Also check 503 with the sandbox disabled, through a pipeline unit test rather than a second stack. The check is written in `tests/smoke/run.sh` and the 503 unit test passes. Run 2026-12-11 on a fresh-volume stack, oidc mode: smoke passed (35 checks), the sandbox answered citing [F1] and its retrieval was audited with tool `sandbox`; `make e2e` 23 passed, 1 skipped.
 
 ## 6. Admin UI
 
