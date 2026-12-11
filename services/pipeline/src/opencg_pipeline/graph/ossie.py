@@ -60,15 +60,21 @@ REFERENCES = "references"
 USES = "uses"
 
 _CARDINALITIES = ("ManyToOne", "OneToMany", "OneToOne")
-# One left-to-right pass over an expression: string literals and comments are
-# skipped whole (so a `--` inside a string stays a string), and a reference is a
-# dotted chain of identifiers or "quoted identifiers".
+# An expression is read in two linear passes. The first blanks out comments
+# (outside strings) and string literals, keeping "quoted identifiers"; the
+# second finds references: dotted chains of identifiers or quoted identifiers.
+_NOISE = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?(?:\*/|$)""", re.DOTALL)
 _PART = r'(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")*")'
-_LEX = re.compile(
-    rf"'(?:[^']|'')*'|--[^\n]*|/\*.*?(?:\*/|$)"
-    rf"|(?P<ref>(?<![A-Za-z0-9_$.]){_PART}(?:\s*\.\s*{_PART})*)",
-    re.DOTALL,
-)
+_REF = re.compile(rf"(?<![A-Za-z0-9_$.]){_PART}(?:\s*\.\s*{_PART})*")
+
+
+def _blank_noise(match: re.Match[str]) -> str:
+    text = match.group(0)
+    if text.startswith('"'):
+        return text
+    return "''" if text.startswith("'") else " "
+
+
 # Reserved words a bare column name can't be without quotes.
 _KEYWORDS = frozenset(
     """all and any as asc between by case cast desc distinct else end exists false
@@ -362,18 +368,19 @@ def referenced_fields(
     A two-part name `dataset.field` resolves in any metric; a one-part name
     resolves only in a dataset-scoped metric (`dataset` set), to its own field.
     String literals, comments, function names (`SUM(`), SQL keywords and any
-    reference with a quoted part are never read. One pass, linear in `sql`.
+    reference with a quoted part are never read. Linear in `sql`.
     """
     found: dict[str, None] = {}
-    n = len(sql)
-    for match in _LEX.finditer(sql):
-        token = match.group("ref")
-        if token is None or '"' in token:
+    text = _NOISE.sub(_blank_noise, sql)
+    n = len(text)
+    for match in _REF.finditer(text):
+        token = match.group(0)
+        if '"' in token:
             continue
         j = match.end()
-        while j < n and sql[j].isspace():
+        while j < n and text[j].isspace():
             j += 1
-        if j < n and sql[j] == "(":
+        if j < n and text[j] == "(":
             continue
         parts = [p.strip().lower() for p in token.split(".")]
         key = None

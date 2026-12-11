@@ -41,6 +41,8 @@ _ENTITY_NS = uuid.UUID("6e3a4d1e-0000-0000-0000-000000000013")
 _KIND_NS = uuid.UUID("6e3a4d1e-0000-0000-0000-0000000000df")
 
 WRITER = "ossie"
+# The importer's evidence rows, under any mapping version.
+_OWN_EVIDENCE = MAPPING_VERSION.split("/", 1)[0] + "/%"
 _REASON = "ossie import"
 _REMOVED = "ossie import: removed from model"
 
@@ -206,7 +208,7 @@ class OssieStoreMixin:
                        tombstoned_at
                 FROM opencg.entity
                 WHERE tenant = $1 AND source = $2 AND source_uri = $3
-                FOR UPDATE
+                FOR NO KEY UPDATE
                 """,
                 tenant,
                 SOURCE,
@@ -255,7 +257,10 @@ class OssieStoreMixin:
             before = await _contribution(conn, entity_id)
             await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
             await conn.execute(
-                "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1", entity_id
+                "DELETE FROM opencg.relationship_evidence "
+                "WHERE entity_id = $1 AND extractor_version LIKE $2",
+                entity_id,
+                _OWN_EVIDENCE,
             )
             await conn.execute(
                 "DELETE FROM opencg.concept_link_evidence WHERE entity_id = $1", entity_id
@@ -373,9 +378,13 @@ async def _contribution(conn: Any, entity_id: str) -> dict[str, set[str]]:
     concepts = await conn.fetch(
         "SELECT concept_id::text FROM opencg.concept_source WHERE entity_id = $1", entity_id
     )
+    # Only the importer's own evidence: the name matcher also cites the model's
+    # entity, for `implemented_by` edges this import must neither drop nor count.
     edges = await conn.fetch(
-        "SELECT DISTINCT edge_id::text FROM opencg.relationship_evidence WHERE entity_id = $1",
+        "SELECT DISTINCT edge_id::text FROM opencg.relationship_evidence "
+        "WHERE entity_id = $1 AND extractor_version LIKE $2",
         entity_id,
+        _OWN_EVIDENCE,
     )
     links = await conn.fetch(
         "SELECT link_id::text FROM opencg.concept_link_evidence WHERE entity_id = $1", entity_id
@@ -778,19 +787,32 @@ class _Writer:
         States stay. Tombstoned elements are left alone: no audit row, no kind change.
         """
         counts: dict[str, int] = {}
+        # An edge or link on a tombstoned concept was skipped, not removed.
         tables = {
-            "concepts": ("concept", "opencg.concept", "concept_id"),
-            "edges": ("edge", "opencg.relationship_edge", "edge_id"),
-            "links": ("link", "opencg.concept_link", "link_id"),
+            "concepts": ("concept", "opencg.concept", "concept_id", ""),
+            "edges": (
+                "edge",
+                "opencg.relationship_edge",
+                "edge_id",
+                " AND NOT EXISTS (SELECT 1 FROM opencg.concept c WHERE c.state = 'tombstoned'"
+                " AND c.concept_id IN (t.from_concept_id, t.to_concept_id))",
+            ),
+            "links": (
+                "link",
+                "opencg.concept_link",
+                "link_id",
+                " AND NOT EXISTS (SELECT 1 FROM opencg.concept c WHERE c.state = 'tombstoned'"
+                " AND c.concept_id = t.concept_id)",
+            ),
         }
-        for group, (target_kind, table, column) in tables.items():
+        for group, (target_kind, table, column, live_ends) in tables.items():
             gone = sorted(before[group] - self.written[group])
             rows = []
             if gone:
                 rows = await self.conn.fetch(
-                    f"SELECT {column}::text AS id, state FROM {table} "
-                    f"WHERE {column} = ANY($1::uuid[]) AND state <> 'tombstoned' "
-                    f"ORDER BY {column} FOR UPDATE",
+                    f"SELECT t.{column}::text AS id, t.state FROM {table} t "
+                    f"WHERE t.{column} = ANY($1::uuid[]) AND t.state <> 'tombstoned'{live_ends} "
+                    f"ORDER BY t.{column} FOR UPDATE OF t",
                     gone,
                 )
             counts[group] = len(rows)
@@ -813,11 +835,10 @@ class _Writer:
         return counts
 
     async def _release_kind(self, concept_id: str) -> None:
-        """A concept this model no longer declares gives up the kind its import set.
+        """A concept this model no longer declares loses the kind its import set (D9).
 
-        Another Ossie model that still sources the concept keeps it, with a new
-        `import` lineage row citing that model; otherwise the kind is cleared.
-        Judged by lineage, so a kind tombstoned since is released too.
+        Judged by lineage, so a kind tombstoned since is cleared too, and a kind
+        an owner or another model set is kept.
         """
         conn = self.conn
         row = await conn.fetchrow(
@@ -826,42 +847,9 @@ class _Writer:
         )
         if await _import_owner(conn, row["kind_id"], row["kind_provenance_id"]) != self.entity_id:
             return
-        other = await conn.fetchval(
-            """
-            SELECT cs.entity_id::text
-            FROM opencg.concept_source cs
-            JOIN opencg.entity e ON e.entity_id = cs.entity_id
-            JOIN opencg.entity_graph_state g ON g.entity_id = cs.entity_id
-            WHERE cs.concept_id = $1 AND cs.entity_id <> $2 AND g.writer = $3
-              AND cs.entity_content_hash = e.content_hash
-              AND cs.entity_classification = e.classification
-            ORDER BY cs.entity_id
-            LIMIT 1
-            """,
-            concept_id,
-            self.entity_id,
-            WRITER,
-        )
-        pid = None
-        if other is not None:
-            pid = await write_provenance(
-                conn,
-                tenant=self.tenant,
-                target_kind="concept",
-                target_id=concept_id,
-                activity="import",
-                agent=AGENT,
-                activity_id=self.activity_id,
-                entity_ids=[other],
-                detail={
-                    "element": "kind kept for another model",
-                    "kind_id": row["kind_id"],
-                    "refs": [ref("kind", row["kind_id"])],
-                },
-            )
         await conn.execute(
             "UPDATE opencg.concept SET kind_id = $2, kind_provenance_id = $3 WHERE concept_id = $1",
             concept_id,
-            row["kind_id"] if pid is not None else None,
-            pid,
+            None,
+            None,
         )

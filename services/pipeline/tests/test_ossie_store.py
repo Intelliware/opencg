@@ -100,7 +100,7 @@ class _Conn:
     async def fetchrow(self, sql: str, *args: Any):
         self._check(sql)
         db = self.db
-        if "FROM opencg.entity\n" in sql and "FOR UPDATE" in sql:
+        if "FROM opencg.entity\n" in sql and "FOR NO KEY UPDATE" in sql:
             return db["entity"].get(args[2])
         if "FROM opencg.entity\n" in sql:
             row = db["entity"].get(args[2])
@@ -147,7 +147,12 @@ class _Conn:
                 {"concept_id": s["concept_id"]} for s in db["sources"] if s["entity_id"] == args[0]
             ]
         if "FROM opencg.relationship_evidence WHERE entity_id" in sql:
-            ids = {e["edge_id"] for e in db["evidence"] if e["entity_id"] == args[0]}
+            assert args[1] == "ossie-import/%"
+            ids = {
+                e["edge_id"]
+                for e in db["evidence"]
+                if e["entity_id"] == args[0] and e["version"].startswith("ossie-import/")
+            }
             return [{"edge_id": i} for i in ids]
         if "FROM opencg.concept_link_evidence WHERE entity_id" in sql:
             return [
@@ -161,18 +166,22 @@ class _Conn:
             ]
         if "FROM opencg.relationship_vocab WHERE deprecated_at IS NULL" in sql:
             return [{"name": n} for n in sorted(db["vocab"])]
+        dead = {c["concept_id"] for c in db["concepts"].values() if c["state"] == "tombstoned"}
         for table, rows in (
-            ("opencg.concept ", db["concepts"].values()),
-            ("opencg.relationship_edge ", db["edges"].values()),
-            ("opencg.concept_link ", db["links"].values()),
+            ("opencg.concept t", [(r, ()) for r in db["concepts"].values()]),
+            ("opencg.relationship_edge t", [(r, (k[0], k[2])) for k, r in db["edges"].items()]),
+            ("opencg.concept_link t", [(r, (k[0],)) for k, r in db["links"].items()]),
         ):
-            if f"FROM {table}WHERE" in sql:
-                column = sql.split("SELECT ", 1)[1].split("::", 1)[0]
-                live = "state <> 'tombstoned'" in sql
+            if f"FROM {table} WHERE" in sql:
+                column = sql.split("SELECT t.", 1)[1].split("::", 1)[0]
+                assert "t.state <> 'tombstoned'" in sql and "FOR UPDATE OF t" in sql
+                ends_live = "NOT EXISTS" in sql
                 return [
                     {"id": r[column], "state": r["state"]}
-                    for r in rows
-                    if r[column] in args[0] and not (live and r["state"] == "tombstoned")
+                    for r, ends in rows
+                    if r[column] in args[0]
+                    and r["state"] != "tombstoned"
+                    and not (ends_live and dead & set(ends))
                 ]
         raise AssertionError(f"unexpected fetch: {sql}")
 
@@ -290,7 +299,12 @@ class _Conn:
         elif "DELETE FROM opencg.concept_source" in sql:
             db["sources"] = [s for s in db["sources"] if s["entity_id"] != args[0]]
         elif "DELETE FROM opencg.relationship_evidence" in sql:
-            db["evidence"] = [e for e in db["evidence"] if e["entity_id"] != args[0]]
+            assert args[1] == "ossie-import/%"
+            db["evidence"] = [
+                e
+                for e in db["evidence"]
+                if not (e["entity_id"] == args[0] and e["version"].startswith("ossie-import/"))
+            ]
         elif "DELETE FROM opencg.concept_link_evidence" in sql:
             db["link_evidence"] = [e for e in db["link_evidence"] if e["entity_id"] != args[0]]
         elif "INSERT INTO opencg.kind_label" in sql:
@@ -347,6 +361,7 @@ class _Conn:
                     "edge_id": args[0],
                     "entity_id": args[1],
                     "span": args[2],
+                    "version": args[3],
                     "hash": args[4],
                     "classification": args[5],
                 }
@@ -426,6 +441,14 @@ async def _import(
         classification=classification,
         source_revision=revision or f"sha256:{content_hash[:12]}",
         expected_classification=expected,
+    )
+
+
+def _with_tax(doc: str) -> str:
+    return doc.replace(
+        "      - {name: amount, expression: {sql: amount}}\n",
+        "      - {name: amount, expression: {sql: amount}}\n"
+        "      - {name: tax, expression: {sql: tax}}\n",
     )
 
 
@@ -622,7 +645,8 @@ async def test_a_tombstoned_element_is_not_reported_or_changed_as_removed():
     conn.db["audit"].clear()
     changed = DOC.replace("      - {name: discount, expression: {sql: discount}}\n", "")
     outcome = await _import(conn, changed)
-    assert outcome.removed["concepts"] == 0
+    # Its edge to `orders` and its link were skipped with it, not removed.
+    assert outcome.removed == {"concepts": 0, "edges": 0, "links": 0}
     assert discount["kind_id"] == kind_before
     assert discount["concept_id"] not in {a["target_id"] for a in conn.db["audit"]}
 
@@ -688,8 +712,9 @@ async def test_a_tombstoned_ossie_kind_is_not_recreated():
     field_kind = conn.kind_id("Semantic field")
     next(k for k in conn.db["kinds"] if k["kind_id"] == field_kind)["state"] = "tombstoned"
     conn.db["graph_state"].clear()
-    await _import(conn, DOC.replace("name: sales", "name: sales2"), expected=None)
+    await _import(conn, _with_tax(DOC.replace("name: sales", "name: sales2")), expected=None)
     assert sum(1 for k in conn.db["kinds"] if k["dedupe_key"] == "semantic field") == 1
+    assert conn.concept("orders.tax")["kind_id"] is None
 
 
 async def test_a_renamed_ossie_kind_is_still_used_and_not_recreated():
@@ -697,10 +722,12 @@ async def test_a_renamed_ossie_kind_is_still_used_and_not_recreated():
     await _import(conn)
     field_kind = conn.kind_id("Semantic field")
     next(k for k in conn.db["kinds"] if k["kind_id"] == field_kind)["dedupe_key"] = "measure"
-    await _import(conn, DOC.replace("name: sales", "name: sales2"), expected=None)
+    await _import(conn, _with_tax(DOC.replace("name: sales", "name: sales2")), expected=None)
     assert sum(1 for k in conn.db["kinds"] if k["kind_id"] == field_kind) == 1
     assert not any(k["dedupe_key"] == "semantic field" for k in conn.db["kinds"])
     assert conn.concept("orders.amount")["kind_id"] == field_kind
+    # A field only the second model declares gets the renamed kind from it.
+    assert conn.concept("orders.tax")["kind_id"] == field_kind
 
 
 async def test_children_get_no_parent_when_the_parent_kind_clashes():
@@ -908,29 +935,52 @@ async def test_a_kind_merged_by_an_owner_is_neither_replaced_nor_released():
     assert discount["kind_id"] == "owner-kind"
 
 
-async def test_another_models_kind_is_kept_and_handed_over_on_removal():
+async def test_another_models_kind_is_kept_and_cleared_on_removal():
     conn = _Conn()
     await _import(conn)  # sales, internal: kinds `customers`
     customers = conn.concept("customers")
     pointer = customers["kind_provenance_id"]
-    billing = "ossie://billing"
-    await _import_model(conn, SHARED, billing, "confidential:legal")
+    await _import_model(conn, SHARED, "ossie://billing", "confidential:legal")
     # The confidential model doesn't take over the internal model's assignment.
     assert customers["kind_provenance_id"] == pointer
-    # Sales drops `customers`: the kind passes to billing, which still declares it.
+    # Sales drops `customers`: its kind goes, and nothing is attributed to billing.
     changed = DOC.replace("relationships:", "relationships_dropped:").replace(
         "  - name: customers\n    source: s.customers\n    fields:\n"
         "      - {name: id, expression: {sql: id}}\n",
         "",
     )
+    provenance_before = len(conn.db["provenance"])
     await _import(conn, changed)
-    assert customers["kind_id"] == conn.kind_id("Semantic dataset")
-    handed = conn.db["provenance"][customers["kind_provenance_id"] - 1]
-    assert handed["activity"] == "import"
-    cited = [
-        i["entity_ids"] for i in conn.db["inputs"] if i["provenance_id"] == handed["provenance_id"]
-    ]
-    assert cited == [[entity_id_for("default", billing)]]
+    assert customers["kind_id"] is None and customers["kind_provenance_id"] is None
+    added = conn.db["provenance"][provenance_before:]
+    assert not any(
+        p["target_id"] == customers["concept_id"] and "kind_id" in p["detail"] for p in added
+    )
+
+
+async def test_name_match_evidence_on_the_model_is_neither_dropped_nor_counted():
+    conn = _Conn()
+    await _import(conn)
+    # The name matcher proposed `orders` implemented_by a code symbol, citing the model.
+    conn.db["edges"][("existing-orders", "implemented_by", "code-orders")] = {
+        "edge_id": "name-match-edge",
+        "type": "implemented_by",
+        "state": "candidate",
+        "confidence": 0.8,
+    }
+    match = {
+        "edge_id": "name-match-edge",
+        "entity_id": ENTITY,
+        "span": None,
+        "version": "name-match/v1",
+        "hash": "h",
+        "classification": "internal",
+    }
+    conn.db["evidence"].append(dict(match))
+    outcome = await _import(conn, DOC + "\n# a new revision\n")
+    assert outcome.removed["edges"] == 0
+    assert match in conn.db["evidence"]
+    assert "name-match-edge" not in {a["target_id"] for a in conn.db["audit"]}
 
 
 async def test_concepts_are_locked_up_front_before_any_source_row():

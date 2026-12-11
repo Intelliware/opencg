@@ -214,7 +214,7 @@ Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHA
 
 ### Requirement: Ossie imports keep other writers' kinds
 
-The import MUST set a kind only on a concept with no kind, or whose current kind this model's own import assigned (an `import` lineage row that assigned that kind and cites the model). A concept that drops out of the model SHALL hand that kind to another Ossie model that still sources it, else lose it.
+The import MUST set a kind only on a concept with no kind, or whose current kind this model's own import assigned (an `import` lineage row that assigned that kind and cites the model).
 
 #### Scenario: An owner's kind is kept
 
@@ -226,10 +226,10 @@ The import MUST set a kind only on a concept with no kind, or whose current kind
 - **WHEN** an owner set concept `orders` to the kind `Semantic metric` and a model declares dataset `orders`
 - **THEN** the concept keeps `Semantic metric`
 
-#### Scenario: Another model's kind is kept, then handed over
+#### Scenario: Another model's kind is kept
 
-- **WHEN** model `sales` kinded concept `customers`, model `billing` also declares it, and then `sales` drops it
-- **THEN** importing `billing` leaves the kind's lineage on `sales`, and the later `sales` import hands the kind to `billing` with an `import` lineage row citing `billing`
+- **WHEN** model `sales` kinded concept `customers` and model `billing`, imported later, also declares it
+- **THEN** the concept's kind assignment still cites `sales`
 
 ### Requirement: Ossie import responses describe only the document
 

@@ -456,3 +456,14 @@ def test_names_postgres_cant_store_are_refused(value):
 def test_a_display_name_longer_than_a_name_is_refused():
     doc = DEV.replace("display_name: Order date", "display_name: " + "x" * 300)
     assert "datasets/orders/fields/order_date.display_name" in {e["path"] for e in _errors(doc)}
+
+
+def test_comments_between_a_name_and_its_call_or_qualifier_are_skipped():
+    fields = {"orders": {"sum": "orders.sum", "amount": "orders.amount"}}
+    assert ossie.referenced_fields("SUM /* c */ (1)", fields=fields, dataset="orders") == []
+    assert ossie.referenced_fields(
+        "orders /* c */ . -- d\n amount", fields=fields, dataset=None
+    ) == ["orders.amount"]
+    assert ossie.referenced_fields("'a -- b' || amount", fields=fields, dataset="orders") == [
+        "orders.amount"
+    ]

@@ -37,7 +37,7 @@
 - [x] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
 - [x] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
 - [x] 5.8 Code review round 1: one import lock per tenant; collision-safe ids when an owner's edit holds an element's deterministic id; a kind is the importer's to replace only when an `import` lineage row assigned it, and a removed concept's import kind is cleared even when the kind was tombstoned; tests for each.
-- [x] 5.9 Code review round 2: lock the concepts the import may touch in id order before deleting sources; lock removed rows; replace only this model's own import kind (by lineage, so a kind merge is respected) and hand a removed concept's kind to another model that still sources it; refuse a conflicting `references` type in `110_ossie_import.sql`; tests, and a rollback test with the pending access-audit row.
+- [x] 5.9 Code review round 2: lock the concepts the import may touch in id order before deleting sources; lock removed rows; replace only this model's own import kind (by lineage, so a kind merge is respected) and clear a removed concept's kind only when this model's import set it; refuse a conflicting `references` type in `110_ossie_import.sql`; tests, and a rollback test with the pending access-audit row.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
@@ -53,6 +53,7 @@
 - [x] 7.3 Route tests with the fake stores: success, unchanged, unentitled level, unentitled existing model and unentitled tombstoned model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
 - [x] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
 - [x] 7.5 Code review round 2: the route validates its body itself, so malformed bodies count as `rejected`; parsing runs off the event loop; a blank `source_revision` and an over-long `display_name` are `422`; the smoke check compares the model's own rows, finds the allow row by correlation id, checks the dataset's kind and cleans up on failure.
+- [x] 7.6 Code review round 3: delete and count only the importer's own evidence (name-match evidence survives); lock the entity `FOR NO KEY UPDATE`; skip comments between a name and its call or qualifier; parse the body in the handler so malformed JSON counts; `413` for a body too large to index; the readiness check matches its table; the smoke fixture has a relationship and checks its edge, evidence and AGE label; the operations command takes the classification; an edge or link on a tombstoned concept is skipped, not reported as removed; tests for each.
 
 ## 8. Docs
 

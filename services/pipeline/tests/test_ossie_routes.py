@@ -396,3 +396,28 @@ def test_a_blank_revision_is_a_422():
     assert r.status_code == 422
     assert r.json()["detail"]["errors"][0]["path"] == "source_revision"
     assert store.imports == []
+
+
+def test_malformed_and_non_object_bodies_are_counted_as_rejected():
+    client, store, _ = _client()
+    before = _count("rejected")
+    bad_json = client.post(
+        "/graph/import/ossie", content=b"{not json", headers={"content-type": "application/json"}
+    )
+    a_list = client.post("/graph/import/ossie", json=[DOC])
+    assert bad_json.status_code == a_list.status_code == 422
+    assert _count("rejected") == before + 2
+    assert store.imports == []
+
+
+def test_a_document_too_large_to_index_is_a_413():
+    import asyncpg
+
+    class _TooBig(_Store):
+        async def import_ossie(self, **kwargs: Any) -> ImportOutcome:
+            raise asyncpg.exceptions.ProgramLimitExceededError("string is too long for tsvector")
+
+    client, _, _ = _client(_TooBig())
+    r = client.post("/graph/import/ossie", json={"document": DOC, "classification": "internal"})
+    assert r.status_code == 413
+    assert r.json()["detail"]["code"] == "document_too_large"

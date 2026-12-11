@@ -14,9 +14,10 @@ import hashlib
 import logging
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Request
+import asyncpg
+from fastapi import APIRouter, HTTPException, Request
 from opencg_shared import OssieImportResult
 from opencg_shared.authz import AdminDecision, access_audit_row, is_valid_classification
 from opencg_shared.metrics import observe_stage, record_ossie_import
@@ -71,22 +72,13 @@ async def _deny(request: Request, resource: str, package: str, revision: str) ->
 
 
 @router.post("/import/ossie")
-async def import_ossie(request: Request, payload: Annotated[dict[str, Any], Body()]) -> dict:
+async def import_ossie(request: Request) -> dict:
     tracer = getattr(request.app.state, "tracer", None) or trace.get_tracer("opencg.pipeline")
     outcome = "error"
     t0 = time.perf_counter()
     with tracer.start_as_current_span("pipeline.ossie_import") as span:
         try:
-            # Validated here, not by FastAPI, so a bad body is counted as rejected.
-            try:
-                body = OssieImport.model_validate(payload)
-            except ValidationError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail=exc.errors(
-                        include_url=False, include_context=False, include_input=False
-                    ),
-                ) from None
+            body = await _body(request)
             result = await _import(request, body, span)
             outcome = result["status"]
             return result
@@ -98,6 +90,29 @@ async def import_ossie(request: Request, payload: Annotated[dict[str, Any], Body
             span.set_attribute("outcome", outcome)
             record_ossie_import(outcome)
             observe_stage("ossie_import", time.perf_counter() - t0)
+
+
+async def _body(request: Request) -> OssieImport:
+    """The request body, parsed here rather than by FastAPI so every bad body is counted."""
+    try:
+        payload: Any = await request.json()
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "json_invalid", "loc": ["body"], "msg": "body is not valid JSON"}],
+        ) from None
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "dict_type", "loc": ["body"], "msg": "body must be a JSON object"}],
+        )
+    try:
+        return OssieImport.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_url=False, include_context=False, include_input=False),
+        ) from None
 
 
 async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict:
@@ -183,6 +198,15 @@ async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict
             source_revision=revision,
             expected_classification=existing["classification"] if existing else None,
         )
+    except asyncpg.exceptions.ProgramLimitExceededError:
+        # The catalogue's full-text indexes cover the body; PostgreSQL caps a tsvector.
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "document_too_large",
+                "message": "the document has too many distinct words to index",
+            },
+        ) from None
     except ImportConflict:
         raise HTTPException(
             status_code=409,

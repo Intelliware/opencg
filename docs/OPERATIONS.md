@@ -274,11 +274,11 @@ Until you apply it, the pipeline's and the ingestion service's `/readyz` return 
 
 **Importing.** You need the `graph.import` permission, which only `admin` has by default, and you must be able to read the classification you give the model.
 
-1. Pick the model's classification: `public`, `internal` or `confidential:<domain>`. There is no default.
+1. Pick the model's classification, `<classification>`: `public`, `internal` or `confidential:<domain>`. There is no default.
 2. Send the file `<model-file>` with a token for an admin, `<token>`:
 
    ```bash
-   jq -Rs '{document: ., classification: "internal"}' <model-file> |
+   jq -Rs --arg classification "<classification>" '{document: ., classification: $classification}' <model-file> |
      curl -sS -X POST http://localhost:8000/graph/import/ossie \
        -H "Authorization: Bearer <token>" -H "Content-Type: application/json" --data @-
    ```

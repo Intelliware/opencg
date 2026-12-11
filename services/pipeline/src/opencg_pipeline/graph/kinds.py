@@ -1237,6 +1237,9 @@ async def _held_by_a_writer(tx: KindTx, catalogue: KindCatalogue, kind_id: str) 
     An owner may rename such a kind (say "Semantic field" to "Measure"), so the
     reserved names alone don't keep extraction and induction away from it.
     """
+    if kind_id in (None, "None"):
+        # `create_kind` found no live kind to fall back to: refuse rather than guess.
+        return True
     entry = catalogue.get(kind_id)
     if entry is not None:
         return entry.origin in _WRITER_ORIGINS

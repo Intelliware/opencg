@@ -48,10 +48,11 @@ WHERE table_schema = 'opencg' AND table_name = ANY($1::text[])
 """
 
 _CHECKS_SQL = """
-SELECT con.conname, pg_get_constraintdef(con.oid) AS definition
+SELECT rel.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS definition
 FROM pg_constraint con
-JOIN pg_namespace ns ON ns.oid = con.connamespace
-WHERE ns.nspname = 'opencg' AND con.conname = ANY($1::text[])
+JOIN pg_class rel ON rel.oid = con.conrelid
+JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+WHERE ns.nspname = 'opencg' AND con.contype = 'c' AND con.conname = ANY($1::text[])
 """
 
 
@@ -78,9 +79,9 @@ async def missing_schema(conn: Any) -> dict[str, list[str]]:
     checks = {k: v for k, v in REQUIRED_CHECKS.items() if ("opencg", k[0]) in present_tables}
     if checks:
         rows = await conn.fetch(_CHECKS_SQL, sorted({name for (_, name, _) in checks}))
-        definitions = {r["conname"]: r["definition"] for r in rows}
-        for (_, name, value), script in checks.items():
-            if f"'{value}'" not in (definitions.get(name) or ""):
+        definitions = {(r["table_name"], r["conname"]): r["definition"] for r in rows}
+        for (table, name, value), script in checks.items():
+            if f"'{value}'" not in (definitions.get((table, name)) or ""):
                 missing.setdefault(script, []).append(f"opencg.{name}[{value}]")
     return missing
 

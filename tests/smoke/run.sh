@@ -746,6 +746,17 @@ datasets:
     description: Orders placed in smoke run {model}
     fields:
       - {{name: amount, expression: {{sql: amount}}}}
+      - {{name: customer_id, expression: {{sql: customer_id}}}}
+  - name: {model}_customers
+    source: smoke.public.customers
+    fields:
+      - {{name: id, expression: {{sql: id}}}}
+relationships:
+  - name: {model}_orders_to_customers
+    from: {model}_orders
+    to: {model}_customers
+    from_columns: [customer_id]
+    to_columns: [id]
 """
 print(json.dumps({"document": doc, "classification": classification}))
 ' "$OSSIE_MODEL" "$1"
@@ -760,7 +771,8 @@ OSSIE_OUT="$(mktemp)"
 python3 -c '
 import json, sys
 body = json.load(open(sys.argv[1]))
-assert body["status"] == "imported" and body["datasets"] == 1 and body["fields"] == 1, body
+assert body["status"] == "imported" and body["datasets"] == 2 and body["fields"] == 3, body
+assert body["relationships"] == 1, body
 ' "$OSSIE_OUT" || fail "unexpected Ossie import result: $(cat "$OSSIE_OUT")"
 # The model's own rows: its entity, the lineage rows citing it, the graph audit
 # rows naming it, and its source, evidence and link-evidence rows.
@@ -794,6 +806,25 @@ python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "
   || fail "the unchanged re-import did not write exactly one access-audit allow row"
 OSSIE_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE name = '${OSSIE_MODEL}_orders'")"
 [ -n "$OSSIE_CONCEPT" ] || fail "the import wrote no concept ${OSSIE_MODEL}_orders"
+# The relationship is a `references` edge from the many side, with the model as evidence,
+# reflected into AGE under the new label.
+[ "$(psql_value "
+    SELECT count(*) FROM opencg.relationship_edge r
+    JOIN opencg.concept f ON f.concept_id = r.from_concept_id
+    JOIN opencg.concept t ON t.concept_id = r.to_concept_id
+    JOIN opencg.relationship_evidence ev ON ev.edge_id = r.edge_id
+    JOIN opencg.entity e ON e.entity_id = ev.entity_id
+    WHERE r.type = 'references' AND r.state = 'confirmed'
+      AND f.name = '${OSSIE_MODEL}_orders' AND t.name = '${OSSIE_MODEL}_customers'
+      AND e.source_uri = 'ossie://$OSSIE_MODEL'
+      AND ev.span = 'relationships/${OSSIE_MODEL}_orders_to_customers'")" = 1 ] \
+  || fail "the relationship did not become one references edge with the model as evidence"
+[ "$(psql_value "
+    LOAD 'age'; SET search_path = ag_catalog, \"\$user\", public;
+    SELECT count(*) FROM cypher('opencg', \$\$
+      MATCH (:Concept {name: '${OSSIE_MODEL}_orders'})-[r:references]->(:Concept)
+      RETURN r \$\$) AS (r agtype)" | tail -1)" = 1 ] \
+  || fail "the references edge is not in the AGE graph"
 OSSIE_KIND="$(acurl_as opencg-smoke-reader -fsS "$PIPELINE_URL/graph/concepts/$OSSIE_CONCEPT" \
   | python3 -c 'import json, sys; print(json.load(sys.stdin).get("kind_id") or "")')"
 [ -n "$OSSIE_KIND" ] && [ "$(psql_value "SELECT dedupe_key FROM opencg.concept_kind
