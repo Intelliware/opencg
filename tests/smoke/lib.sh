@@ -514,3 +514,144 @@ else:
     print(f"ok {trace_id} spans={len(names)}")
 ' "$@"
 }
+
+# ----- Loki (observability overlay) ------------------------------------------
+#
+# Loki's OTLP path keeps `service_name` as a stream label and `trace_id`,
+# `span_id` and the record attributes (`correlation_id`, ...) as structured
+# metadata. Every helper asks for categorised labels and merges the stream
+# labels with each entry's metadata, so it reads the same either way.
+
+# loki_entries LOKI_URL QUERY START_NS LIMIT: print a JSON list of
+# {"line", "labels"} objects (labels = stream labels + metadata), or nothing
+# when the query fails.
+loki_entries() {
+  local loki="$1" query="$2" start="$3" limit="$4"
+  curl -fsS -G "$loki/loki/api/v1/query_range" \
+    -H 'X-Loki-Response-Encoding-Flags: categorize-labels' \
+    --data-urlencode "query=$query" \
+    --data-urlencode "start=$start" \
+    --data-urlencode "end=$(( $(date +%s) + 300 ))000000000" \
+    --data-urlencode "limit=$limit" \
+    --data-urlencode "direction=forward" \
+    2>/dev/null | python3 -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)["data"]["result"]
+except Exception:
+    raise SystemExit(0)
+entries = []
+for stream in result:
+    base = dict(stream.get("stream") or {})
+    for value in stream.get("values") or []:
+        labels = dict(base)
+        if len(value) > 2 and isinstance(value[2], dict):
+            for group in value[2].values():
+                if isinstance(group, dict):
+                    labels.update(group)
+        entries.append({"line": value[1], "labels": labels})
+print(json.dumps(entries))
+'
+}
+
+# loki_call_check LOKI_URL CORRELATION_ID TRACE_ID START_NS: prints "ok <n>"
+# when the call's lines come from both the MCP server and the pipeline and all
+# carry TRACE_ID (compared as 32 lower-case hex digits); otherwise why not.
+loki_call_check() {
+  local loki="$1" cid="$2" trace_id="$3" start="$4"
+  loki_entries "$loki" "{service_name=~\"opencg-.+\"} | correlation_id=\"$cid\"" "$start" 1000 \
+    | python3 -c '
+import json, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+norm = lambda t: (t or "").lower().zfill(32)
+want = norm(sys.argv[1])
+services = {e["labels"].get("service_name") for e in entries}
+missing = {"opencg-mcp-server", "opencg-pipeline"} - services
+traces = {norm(e["labels"].get("trace_id")) for e in entries}
+if missing:
+    print(f"no lines from {sorted(missing)} (found {sorted(s for s in services if s)})")
+elif traces != {want}:
+    print(f"lines carry trace ids {sorted(traces)}, want {want}")
+else:
+    print(f"ok {len(entries)}")
+' "$trace_id"
+}
+
+# loki_has_lines LOKI_URL SERVICE START_NS: true when SERVICE has a line since START_NS.
+loki_has_lines() {
+  local count
+  count="$(loki_entries "$1" "{service_name=\"$2\"}" "$3" 1 \
+    | python3 -c 'import json, sys; raw = sys.stdin.read().strip(); print(len(json.loads(raw)) if raw else 0)')"
+  [ "${count:-0}" -gt 0 ]
+}
+
+# loki_leak_check LOKI_URL START_NS TEXT: prints "ok <n>" when no line since
+# START_NS contains TEXT or a bearer token, in its text, labels or metadata.
+# Fails on a full page (5000, Loki's default max_entries_limit_per_query), so a
+# truncated window can't pass.
+loki_leak_check() {
+  local loki="$1" start="$2" text="$3"
+  loki_entries "$loki" '{service_name=~"opencg-.+"}' "$start" 5000 | python3 -c '
+import json, re, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+if len(entries) >= 5000:
+    print(f"{len(entries)} lines: the window was truncated, cannot prove no leak")
+    raise SystemExit(0)
+text = sys.argv[1].lower()
+bearer = re.compile(r"(?i)bearer [a-z0-9._~+/=-]{20,}")
+for entry in entries:
+    blob = entry["line"] + " " + json.dumps(entry["labels"], ensure_ascii=False)
+    service = entry["labels"].get("service_name")
+    if text in blob.lower():
+        print(f"{service} logged the query text (a line or its metadata)")
+        raise SystemExit(0)
+    if bearer.search(blob):
+        print(f"{service} logged a bearer token")
+        raise SystemExit(0)
+print(f"ok {len(entries)}")
+' "$text"
+}
+
+# grafana_loki_wiring_check GRAFANA_URL PASSWORD: prints "ok" when the Loki
+# datasource links trace_id to Tempo with the literal ${__value.raw}, and Tempo
+# links traces to Loki with a custom query holding the literal ${__trace.traceId}.
+grafana_loki_wiring_check() {
+  local grafana="$1" password="$2" loki tempo
+  loki="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-loki" 2>/dev/null || true)"
+  tempo="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-tempo" 2>/dev/null || true)"
+  LOKI_DS="$loki" TEMPO_DS="$tempo" python3 -c '
+import json, os
+try:
+    loki = json.loads(os.environ["LOKI_DS"])
+    tempo = json.loads(os.environ["TEMPO_DS"])
+except Exception:
+    print("could not read the opencg-loki or opencg-tempo datasource")
+    raise SystemExit(0)
+fields = (loki.get("jsonData") or {}).get("derivedFields") or []
+link = [f for f in fields if f.get("matcherRegex") == "trace_id" and f.get("datasourceUid") == "opencg-tempo"]
+t2l = (tempo.get("jsonData") or {}).get("tracesToLogsV2") or {}
+if not link:
+    print("opencg-loki has no trace_id link to opencg-tempo")
+elif link[0].get("url") != "${__value.raw}":
+    url = link[0].get("url")
+    print(f"opencg-loki trace link url is {url!r}, want the literal ${{__value.raw}}")
+elif t2l.get("datasourceUid") != "opencg-loki":
+    print("opencg-tempo has no traces-to-logs link to opencg-loki")
+elif t2l.get("customQuery") is not True or t2l.get("filterByTraceID") is not False:
+    custom, by_trace = t2l.get("customQuery"), t2l.get("filterByTraceID")
+    print(f"opencg-tempo traces-to-logs: customQuery={custom} filterByTraceID={by_trace}")
+elif "${__trace.traceId}" not in (t2l.get("query") or ""):
+    query = t2l.get("query")
+    print(f"opencg-tempo traces-to-logs query lacks the literal ${{__trace.traceId}}: {query!r}")
+else:
+    print("ok")
+'
+}

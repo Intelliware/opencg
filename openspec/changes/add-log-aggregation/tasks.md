@@ -44,9 +44,9 @@
 
 ## 6. Smoke and CI (D9)
 
-- [ ] 6.1 `tests/smoke/lib.sh`: Loki query helpers; `tests/smoke/run.sh`: `LOKI_URL` and `loki` in the overlay `up` list; Loki ready, the call's lines from the MCP server and pipeline with the Tempo trace ID, every service present (admin UI since its container started), no query text or bearer token in lines, labels or metadata, `loki` in the Prometheus targets check; Loki `query_range` with `limit=5000`, failing on a full page; admin UI check skipped visibly when its container started more than 72 h ago; Grafana Loki datasource and derived field with the literal `${__value.raw}`, Tempo link with `customQuery` true, `filterByTraceID` false and the literal `${__trace.traceId}`
-- [ ] 6.2 CI `observability` job: pull `loki`; Loki readiness in the failure evidence
-- [ ] 6.3 `bash -n` and `shellcheck` (if installed) on the smoke scripts; `SMOKE_DRY_RUN=1` still works
+- [x] 6.1 `tests/smoke/lib.sh`: Loki query helpers; `tests/smoke/run.sh`: `LOKI_URL` and `loki` in the overlay `up` list; Loki ready, the call's lines from the MCP server and pipeline with the Tempo trace ID, every service present (admin UI since its container started), no query text or bearer token in lines, labels or metadata, `loki` in the Prometheus targets check; Loki `query_range` with `limit=5000`, failing on a full page; admin UI check skipped visibly when its container started more than 72 h ago; Grafana Loki datasource and derived field with the literal `${__value.raw}`, Tempo link with `customQuery` true, `filterByTraceID` false and the literal `${__trace.traceId}`
+- [x] 6.2 CI `observability` job: pull `loki`; Loki readiness in the failure evidence
+- [x] 6.3 `bash -n` and `shellcheck` (if installed) on the smoke scripts; `SMOKE_DRY_RUN=1` still works (shellcheck was not installed on the build machine; the new Loki and Grafana helpers were exercised against fake responses)
 
 ## 7. Documentation
 

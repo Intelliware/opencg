@@ -11,10 +11,11 @@ QDRANT_URL="${QDRANT_URL:-http://localhost:$(cfg OPENCG__QDRANT__HOST_PORT 6333)
 INGESTION_URL="${INGESTION_URL:-http://localhost:$(cfg OPENCG__INGESTION__HOST_PORT 8100)}"
 MCP_URL="${MCP_URL:-http://localhost:$(cfg OPENCG__MCP__HOST_PORT 8181)}"
 # SMOKE_OBS=1 (`make smoke-obs`) also applies the OPTIONAL observability overlay
-# and checks Prometheus, Tempo and Grafana after the default smoke.
+# and checks Prometheus, Tempo, Loki and Grafana after the default smoke.
 SMOKE_OBS="${SMOKE_OBS:-0}"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://localhost:$(cfg OPENCG__PROMETHEUS__HOST_PORT 9090)}"
 TEMPO_URL="${TEMPO_URL:-http://localhost:$(cfg OPENCG__TEMPO__HOST_PORT 3200)}"
+LOKI_URL="${LOKI_URL:-http://localhost:$(cfg OPENCG__LOKI__HOST_PORT 3100)}"
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:$(cfg OPENCG__GRAFANA__HOST_PORT 3030)}"
 SMOKE_OBS_WAIT_SECONDS="${SMOKE_OBS_WAIT_SECONDS:-120}"
 if [ "$SMOKE_OBS" = "1" ]; then
@@ -38,6 +39,8 @@ SMOKE_PRINCIPAL="service-account-opencg-smoke"
 READER_PRINCIPAL="service-account-opencg-smoke-reader"
 START_SECONDS=$SECONDS
 SMOKE_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Loki queries look at lines written since the smoke started (nanoseconds).
+SMOKE_START_NS="$(date +%s)000000000"
 ACTIVE_PID=""
 OVERALL_TIMER=""
 STAGE_LOG=""
@@ -218,8 +221,8 @@ else
 fi
 
 if [ "$SMOKE_OBS" = "1" ]; then
-  say "Apply the smoke + observability overlays (auth=$TEST_AUTH_MODE; chat stub, fixture mount, Prometheus, Tempo, Grafana)"
-  "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}" otel-collector prometheus tempo grafana
+  say "Apply the smoke + observability overlays (auth=$TEST_AUTH_MODE; chat stub, fixture mount, Prometheus, Tempo, Loki, Grafana)"
+  "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}" otel-collector prometheus tempo loki grafana
 else
   say "Apply the smoke overlay (auth=$TEST_AUTH_MODE; chat stub, fixture mount)"
   "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}"
@@ -826,8 +829,13 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Tempo not ready at $TEMPO_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
   pass "Tempo is ready"
 
+  say "Observability: Loki ready"
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" sh -c "curl -fsS '$LOKI_URL/ready' >/dev/null 2>&1" \
+    || fail "Loki not ready at $LOKI_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
+  pass "Loki is ready"
+
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server otel-collector"
+  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
@@ -879,6 +887,53 @@ if [ "$SMOKE_OBS" = "1" ]; then
   wait_until "$SMOKE_OBS_WAIT_SECONDS" trace_found \
     || fail "Tempo trace for correlation_id $OBS_CORRELATION_ID not complete: ${TRACE_RESULT:-no result}"
   pass "Tempo trace ${TRACE_RESULT#ok } has $TRACE_SPANS, one trace_id, correlation_id on every span"
+  OBS_TRACE_ID="${TRACE_RESULT#ok }"
+  OBS_TRACE_ID="${OBS_TRACE_ID%% *}"
+
+  say "Observability: the call's log lines in Loki carry its trace"
+  logs_found() {
+    LOGS_RESULT="$(loki_call_check "$LOKI_URL" "$OBS_CORRELATION_ID" "$OBS_TRACE_ID" "$SMOKE_START_NS")"
+    case "$LOGS_RESULT" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  LOGS_RESULT=""
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" logs_found \
+    || fail "Loki lines for correlation_id $OBS_CORRELATION_ID: ${LOGS_RESULT:-no result}"
+  pass "Loki has ${LOGS_RESULT#ok } lines from opencg-mcp-server and opencg-pipeline with trace_id $OBS_TRACE_ID"
+
+  say "Observability: every service ships logs to Loki"
+  for service in opencg-pipeline opencg-ingestion opencg-mcp-server; do
+    wait_until "$SMOKE_OBS_WAIT_SECONDS" loki_has_lines "$LOKI_URL" "$service" "$SMOKE_START_NS" \
+      || fail "Loki has no $service lines since the smoke started"
+  done
+  # The admin UI logs a line when it starts and the smoke makes no admin UI
+  # calls, so look back to its container's start, within Loki's 72 h retention.
+  ADMIN_UI_STARTED_NS="$(docker inspect -f '{{.State.StartedAt}}' "$("${COMPOSE[@]}" ps -q admin-ui)" 2>/dev/null \
+    | python3 -c '
+import datetime, sys
+raw = sys.stdin.read().strip()
+try:
+    started = datetime.datetime.fromisoformat(raw[:26].rstrip("Z") + "+00:00")
+except ValueError:
+    raise SystemExit(0)
+print(int(started.timestamp()) * 1_000_000_000)
+')"
+  [ -n "$ADMIN_UI_STARTED_NS" ] || fail "could not read the admin UI container's start time"
+  RETENTION_START_NS="$(( $(date +%s) - 72 * 3600 ))000000000"
+  if [ "$ADMIN_UI_STARTED_NS" -lt "$RETENTION_START_NS" ]; then
+    printf '\e[33m○ skipped: the admin UI container started more than 72 h ago, beyond Loki retention\e[0m\n'
+    pass "Loki has lines from opencg-pipeline, opencg-ingestion and opencg-mcp-server (admin UI skipped)"
+  else
+    wait_until "$SMOKE_OBS_WAIT_SECONDS" loki_has_lines "$LOKI_URL" opencg-admin-ui "$ADMIN_UI_STARTED_NS" \
+      || fail "Loki has no opencg-admin-ui lines since its container started"
+    pass "Loki has lines from opencg-pipeline, opencg-ingestion, opencg-mcp-server and opencg-admin-ui"
+  fi
+
+  say "Observability: logs carry no query text or bearer token"
+  LEAK_RESULT="$(loki_leak_check "$LOKI_URL" "$SMOKE_START_NS" "amber-context protocol")"
+  case "$LEAK_RESULT" in
+    ok\ *) pass "log redaction: none of ${LEAK_RESULT#ok } Loki lines holds the query text or a bearer token" ;;
+    *) fail "log redaction: $LEAK_RESULT" ;;
+  esac
 
   say "Observability: Grafana dashboards"
   GRAFANA_PASSWORD="$(cfg OPENCG__GRAFANA__ADMIN_PASSWORD admin)"
@@ -911,6 +966,11 @@ print(" ".join(sorted(i["uid"] for i in items if i.get("folderTitle") == "openCG
   [ "$ANON_SEARCH" = 401 ] && [ "$ANON_DASHBOARD" = 401 ] \
     || fail "Grafana answered unauthenticated requests with $ANON_SEARCH / $ANON_DASHBOARD (want 401)"
   pass "Grafana returns 401 without credentials"
+
+  say "Observability: Grafana Loki datasource and trace links"
+  WIRING_RESULT="$(grafana_loki_wiring_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
+  [ "$WIRING_RESULT" = ok ] || fail "Grafana Loki wiring: $WIRING_RESULT"
+  pass "Grafana links Loki lines to Tempo traces and Tempo traces to Loki lines"
 fi
 
 TOTAL_SECONDS=$((SECONDS - START_SECONDS))
