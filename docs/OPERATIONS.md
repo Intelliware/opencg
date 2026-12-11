@@ -295,6 +295,33 @@ make smoke
 SMOKE_TIMEOUT_SECONDS=180 make smoke
 ```
 
+Each fixture copy carries a one-word run token in every chunk, and the smoke's queries include it, so a run finds its own copy among the identical copies earlier runs left. Before it builds its fixture, the smoke also prunes those earlier copies: it tombstones their entities, their two chat-stub concepts and those concepts' edges through the pipeline API (so each tombstone is audited), and deletes their points from Qdrant. A copy whose directory is still in the ingestion container is left alone for two hours, in case its run is still going. Pruning never touches anything outside `git://opencg-smoke-` sources.
+
+The prune stage has its own deadline, `SMOKE_PRUNE_TIMEOUT_SECONDS` (120 by default). On a stack that has run the smoke many times, clear the backlog once without a deadline, then run the smoke:
+
+```bash
+tests/smoke/fixture.sh prune
+make smoke
+```
+
+The prune is safe to rerun: each run picks up where the last stopped. Don't run `make smoke` and `make e2e` at the same time, because each recreates the ingestion container the other is using.
+
+The prune removes only copies that a smoke or e2e run recorded as its own: each run notes its fixture commits in a small table in the stack's Postgres. Copies that older versions of openCG left on your stack, before that record existed, are never pruned. To clear them, do this once:
+
+1. List them and confirm. The command shows each copy whose files and text match the smoke fixture exactly, then asks `Register these <n> copies, so that the prune can remove them? [y/N]`. Answer `y` only if every listed ID is a smoke or e2e run; in a script, pass `--yes` instead of answering.
+
+   ```bash
+   tests/smoke/fixture.sh adopt
+   ```
+
+2. Prune them. Success looks like `pruned <n> earlier fixture copies`.
+
+   ```bash
+   tests/smoke/fixture.sh prune
+   ```
+
+If a repository is ingested while the prune runs and rewrites a row the prune was about to tombstone, the prune stops and names that row. Ingest that repository again to restore it.
+
 The real-provider canary is explicit and bounded to one document and two
 chunks:
 
