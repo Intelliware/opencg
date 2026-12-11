@@ -9,8 +9,8 @@
 
 ## 3. Page parsing
 
-- [ ] 3.1 `web_html.py` (D8): HTML to Markdown-style text, title fallbacks, charset detection, canonical URL with `<base href>`, robots meta, links with their `rel`, NUL and size rejection; `normalise_url` (D5)
-- [ ] 3.2 `test_web_html.py`: the `Web page text and title` scenarios, the `Web URLs are normalised` scenario, the robots-directive parsing (targeted, `none`, several headers), `<base href>`, and each D8 rule
+- [x] 3.1 `web_html.py` (D8): HTML to Markdown-style text, title fallbacks, charset detection, canonical URL with `<base href>`, robots meta, links with their `rel`, NUL and size rejection; `normalise_url` (D5)
+- [x] 3.2 `test_web_html.py`: the `Web page text and title` scenarios, the `Web URLs are normalised` scenario, the robots-directive parsing (targeted, `none`, several headers), `<base href>`, and each D8 rule
 
 ## 4. The web connector
 
