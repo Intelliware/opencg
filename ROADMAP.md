@@ -260,6 +260,19 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### fix-chat-fallback-model
+
+- **Status:** proposed
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** none
+- **Source:** owner decision (2026-12-11), after a retired chat model silently stopped graph extraction
+- **Owner:** `emphilip`
+
+**Problem:** when the configured chat model no longer exists, every ingest-time chat call fails quietly: extraction and document understandings are skipped and only a counter moves. The legacy fallback for configs without a `providers.chat` block also names `gemma3:4b`, a model the stack never installs.
+
+**Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
+
 ## Next
 
 ### add-connector-framework
