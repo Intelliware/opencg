@@ -193,6 +193,10 @@ A 200 response that an OpenAI-compatible client rejects MUST raise and increment
 - **THEN** the client raises
 - **AND** `opencg_provider_errors_total{error_code="429"}` increases by one
 
+### Requirement: Ingest skips invalid embedding responses
+
+During an ingest run, a chunk whose embedding call raises `ProviderResponseError` MUST be logged and skipped, as on an HTTP error. The `OllamaEmbeddings` missing-embedding `RuntimeError` MUST keep failing the run, as before.
+
 #### Scenario: Ingest skips a chunk with an invalid OpenAI-compatible embedding response
 
 - **WHEN** during an ingest run `OpenAICompatibleEmbeddings` raises `ProviderResponseError` because one chunk's 200 response is malformed

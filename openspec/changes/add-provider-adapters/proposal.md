@@ -40,7 +40,7 @@ None.
 - **Default behaviour:** unchanged. The shipped `opencg.yaml` sets no `adapter`, so embeddings stay on local Ollama (wire settings from the `ollama` block, as today), chat on Ollama Cloud, and rerank on the rerank-API adapter. Provider labels, metrics, prices and spans are unchanged.
 - **Data:** none. No migration and no audit-row change.
 - **Security:** API keys come only from configuration and are sent only to their own endpoint's `base_url`; they are never logged. Pointing embeddings or chat at a hosted provider sends ingested text of every classification, and queries, to that provider, as Ollama Cloud chat does today; the docs say so.
-- **Docs:** `docs/OPERATIONS.md` (a "Choosing model providers" section and the new settings), `docs/ARCHITECTURE.md`, `CHANGELOG.md`. `.env.example` is unchanged.
+- **Docs:** `docs/OPERATIONS.md` (a "Choosing model providers" section and the new settings), `docs/ARCHITECTURE.md`, `docs/API.md` (the pipeline `/readyz` fields), `CHANGELOG.md`. `.env.example` is unchanged.
 - **Roadmap:**
   - this item's Scope drops the Anthropic adapter, and a new Later item `add-anthropic-adapter` carries it;
   - `add-rerank-and-compression` (#39) must merge and archive first; its `RerankApiClient` registers as the `rerank-api` adapter with no change to the rerank stage;
