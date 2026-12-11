@@ -9,10 +9,12 @@ Nothing here starts Docker or reads a real `.env`.
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from opencg_shared.config import openCGConfig
 
 SCRIPTS = Path(__file__).resolve().parent.parent
@@ -283,3 +285,196 @@ def test_python_unknown_config_path_is_a_problem(tmp_path: Path) -> None:
     py_tree(tmp_path, {f"{PIPE}/app.py": "def f(cfg):\n    return cfg.providers.rerank\n"})
     (problem,) = pipeline_reads(tmp_path).problems
     assert "cfg.providers.rerank" in problem and "CONFIG_METHODS" in problem
+
+
+# --- the whole check, on a copy of the repository --------------------------------------------
+
+COPIED = (
+    "infra/compose",
+    ".env.example",
+    ".env.keycloak.example",
+    "packages/shared-py/src",
+    "services/pipeline/src",
+    "services/ingestion/src",
+    "services/mcp-server/src",
+    "services/admin-ui/src",
+    "bench/src",
+    "tests/smoke/run.sh",
+)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    for rel in COPIED:
+        src, dst = REPO / rel, tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "node_modules"))
+        else:
+            shutil.copy(src, dst)
+    return tmp_path
+
+
+def edit_compose(root: Path, name: str, change) -> None:
+    path = root / "infra" / "compose" / name
+    data = yaml.safe_load(path.read_text())
+    change(data["services"])
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+
+
+def append(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.write_text(path.read_text() + text)
+
+
+def test_repository_passes() -> None:
+    assert cse.check(REPO) == []
+
+
+def test_copy_passes(root: Path) -> None:
+    assert cse.check(root) == []
+
+
+def test_main_exit_codes(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cse.main(["check", str(root)]) == 0
+    assert "✓" in capsys.readouterr().out
+    append(root, ".env.example", "OPENCG__UNUSED__SETTING=x\n")
+    assert cse.main(["check", str(root)]) == 1
+    assert "OPENCG__UNUSED__SETTING" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("file", "service"),
+    [("docker-compose.smoke.yml", "ingestion"), ("docker-compose.yml", "qdrant")],
+)
+def test_env_file_refused(root: Path, file: str, service: str) -> None:
+    edit_compose(root, file, lambda s: s[service].update(env_file="../../.env"))
+    assert cse.check(root) == [
+        f"infra/compose/{file}: service `{service}` has env_file; list the settings it reads "
+        "under environment: instead"
+    ]
+
+
+def test_setting_given_to_a_service_that_does_not_read_it(root: Path) -> None:
+    edit_compose(
+        root,
+        "docker-compose.yml",
+        lambda s: s["mcp-server"]["environment"].update(OPENCG__PROVIDERS__CHAT__API_KEY=None),
+    )
+    assert cse.check(root) == [
+        "infra/compose/docker-compose.yml: `mcp-server` is given OPENCG__PROVIDERS__CHAT__API_KEY, "
+        "which its code doesn't read; remove it from the service's environment:"
+    ]
+
+
+def test_overlay_key_must_be_read_too(root: Path) -> None:
+    edit_compose(
+        root,
+        "docker-compose.oidc.yml",
+        # The overlay's services share one anchor; give admin-ui its own copy.
+        lambda s: s["admin-ui"].update(
+            environment={**s["admin-ui"]["environment"], "OPENCG__OPA__URL": "http://opa:8181"}
+        ),
+    )
+    assert cse.check(root) == [
+        "infra/compose/docker-compose.oidc.yml: `admin-ui` is given OPENCG__OPA__URL, which its "
+        "code doesn't read; remove it from the service's environment:"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("service", "key"),
+    [
+        ("admin-ui", "OPENCG__PIPELINE__URL"),
+        ("ingestion", "OPENCG__PROVIDERS__CHAT__MODEL"),  # one leaf of `cfg.providers.chat`
+        ("ingestion", "OPENCG__INGESTION__GIT__LOCAL_ROOTS"),  # an overlay doesn't count
+        ("ingestion", "PROMETHEUS_MULTIPROC_DIR"),  # required wiring
+        ("pipeline", "OPENCG__MCP__OAUTH_PASSWORD"),  # a removed stopgap it refuses
+    ],
+)
+def test_setting_read_but_not_given(root: Path, service: str, key: str) -> None:
+    def drop(services: dict) -> None:
+        env = services[service]["environment"]
+        assert key in env
+        del env[key]
+
+    edit_compose(root, "docker-compose.yml", drop)
+    assert cse.check(root) == [
+        f"infra/compose/docker-compose.yml: `{service}` reads {key} but isn't given it; "
+        f"add `{key}:` to the service's environment:"
+    ]
+
+
+def test_keycloak_secret_refused(root: Path) -> None:
+    edit_compose(
+        root,
+        "docker-compose.yml",
+        lambda s: s["ingestion"]["environment"].update(OPENCG__KEYCLOAK__ADMIN_PASSWORD=None),
+    )
+    assert cse.check(root) == [
+        "infra/compose/docker-compose.yml: `ingestion` is given OPENCG__KEYCLOAK__ADMIN_PASSWORD, "
+        "a bundled Keycloak secret from .env.keycloak.example; no openCG service may receive it"
+    ]
+
+
+def test_missing_service_is_reported(root: Path) -> None:
+    edit_compose(root, "docker-compose.yml", lambda s: s.pop("mcp-server"))
+    assert "infra/compose/docker-compose.yml: no service `mcp-server`" in cse.check(root)
+
+
+def test_new_node_read_needs_the_setting(root: Path) -> None:
+    write(
+        root,
+        "services/admin-ui/src/lib/new.ts",
+        "export const x = process.env.OPENCG__ADMIN_UI__NEW_SETTING;\n",
+    )
+    assert cse.check(root) == [
+        "infra/compose/docker-compose.yml: `admin-ui` reads OPENCG__ADMIN_UI__NEW_SETTING but isn't "
+        "given it; add `OPENCG__ADMIN_UI__NEW_SETTING:` to the service's environment:"
+    ]
+
+
+def test_new_python_read_in_shared_code_needs_it_in_both(root: Path) -> None:
+    append(root, f"{SHARED}/authz.py", '\nNEW = os.environ.get("OPENCG__OPA__NEW")\n')
+    problems = cse.check(root)
+    assert len(problems) == 2
+    assert all("reads OPENCG__OPA__NEW" in p for p in problems)
+    assert {p.split("`")[1] for p in problems} == {"pipeline", "ingestion"}
+
+
+def test_python_name_rule_in_a_service_module(root: Path) -> None:
+    append(root, f"{PIPE}/app.py", "\nsettings = load_config()\n")
+    (problem,) = cse.check(root)
+    assert problem.startswith(f"{PIPE}/app.py: holds the configuration in `settings`")
+
+
+def test_dead_template_line(root: Path) -> None:
+    append(root, ".env.example", "# OPENCG__UNUSED__SETTING=x\n")
+    assert cse.check(root) == [
+        ".env.example: OPENCG__UNUSED__SETTING reaches no service, compose substitution or "
+        "host-side reader; remove the line, or give it to the service that reads it"
+    ]
+
+
+def test_substituted_template_line_passes(root: Path) -> None:
+    # OPENCG__POSTGRES__USER reaches no container by name, only through ${...}.
+    assert "OPENCG__POSTGRES__USER" in cse.assigned_names(root / ".env.example", commented=True)
+    assert cse.check(root) == []
+
+
+def test_host_side_reader_must_mention_the_name(root: Path) -> None:
+    path = root / "tests/smoke/run.sh"
+    path.write_text(path.read_text().replace("SMOKE_CHAT_MODE", "SMOKE_MODE"))
+    assert [p.split(":")[1].split()[0] for p in cse.check(root)] == ["SMOKE_CHAT_MODE"]
+
+
+def test_never_opens_the_operator_env_files(root: Path) -> None:
+    for name in (".env", ".env.keycloak"):
+        path = root / name
+        path.write_text("OPENCG__UNUSED__SETTING=x\n")
+        path.chmod(0)
+    try:
+        assert cse.check(root) == []
+    finally:
+        for name in (".env", ".env.keycloak"):
+            (root / name).chmod(0o600)
