@@ -7,46 +7,46 @@
 
 ## 2. One tool list
 
-- [ ] 2.1 Export the MCP server's `TOOL_DEFINITIONS` and its implemented-tool list to `packages/shared/mcp-tools.json` with a generator script (`pnpm --filter mcp-server gen:tools`).
-- [ ] 2.2 Add a vitest that regenerates the file in memory and fails when the committed copy differs (D2).
-- [ ] 2.3 Load the file in the pipeline at start-up; a unit test asserts the sandbox offers exactly `retrieve_for_context` and `traverse_graph` with the MCP descriptions and schemas.
+- [x] 2.1 Export the MCP server's `TOOL_DEFINITIONS` and its implemented-tool list to `packages/shared/mcp-tools.json` with a generator script (`pnpm --filter mcp-server gen:tools`).
+- [x] 2.2 Add a vitest that regenerates the file in memory and fails when the committed copy differs (D2).
+- [x] 2.3 Load the file in the pipeline at start-up; a unit test asserts the sandbox offers exactly `retrieve_for_context` and `traverse_graph` with the MCP descriptions and schemas.
 
 ## 3. Chat client
 
-- [ ] 3.1 Add `OllamaChat.turn(messages, tools, think)` returning text, tool calls, reasoning text, stop reason, tokens and latency; unparseable arguments come back marked, not raised. Unit tests with `httpx.MockTransport` for a tool call, malformed arguments, a reasoning field and a timeout.
-- [ ] 3.2 Read capabilities from `/api/show` at start-up; a failed read logs a warning and means no `thinking`. Tests for both.
-- [ ] 3.3 Build the pipeline's chat client from `providers.chat` when set; leave it unset otherwise.
+- [x] 3.1 Add `OllamaChat.turn(messages, tools, think)` returning text, tool calls, reasoning text, stop reason, tokens and latency; unparseable arguments come back marked, not raised. Unit tests with `httpx.MockTransport` for a tool call, malformed arguments, a reasoning field and a timeout.
+- [x] 3.2 Read capabilities from `/api/show` at start-up; a failed read logs a warning and means no `thinking`. Tests for both.
+- [x] 3.3 Build the pipeline's chat client from `providers.chat` when set; leave it unset otherwise.
 
 ## 4. Sandbox route and loop
 
-- [ ] 4.1 Add `SandboxCfg` (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`) to the config loader, with defaults and `.env.example` lines.
-- [ ] 4.2 Add wire types for the request and every event (D6) in `opencg_shared/types.py` and `packages/shared`.
-- [ ] 4.3 Add the `sandbox/` package: the system prompt `sandbox-prompt/v1` (D4), fragment labelling and tool-result text (D5), the loop (D3), citation parsing, and the event stream (D6).
-- [ ] 4.4 Run `retrieve_for_context` through `_retrieve` with tool `sandbox` and the question's correlation ID, and `traverse_graph` through the graph handler, both with the caller's auth (D2).
-- [ ] 4.5 Add `("POST", "/sandbox/chat"): "sandbox.chat"` to `ROUTE_ACTIONS`; add `sandbox.chat` for `reader` and `admin` to `infra/opa/data/opencg.json` and the demo data; policy tests; `make opa-revision && make opa-test`.
-- [ ] 4.6 Limits (D8): 422 for size, 429 `sandbox_rate_limited` with `Retry-After` from a Valkey hourly counter, 409 `sandbox_busy` from a Valkey lock, 503 `sandbox_unavailable`.
-- [ ] 4.7 Accounting: `record_stage_tokens(stage="sandbox_answer", ...)` on every model call, `opencg_sandbox_turns_total{outcome}` in `metrics.py`, and a panel on the retrieval dashboard; `make check-dashboards` passes.
-- [ ] 4.8 Unit tests with a scripted fake chat client: a tool call then an answer; the tool-call limit; a tool error; a provider timeout; citations, unknown citations and unused fragments; context events in order; no question or answer text in logs (caplog).
+- [x] 4.1 Add `SandboxCfg` (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`) to the config loader, with defaults and `.env.example` lines.
+- [x] 4.2 Add wire types for the request and every event (D6) in `opencg_shared/types.py` and `packages/shared`.
+- [x] 4.3 Add the `sandbox/` package: the system prompt `sandbox-prompt/v1` (D4), fragment labelling and tool-result text (D5), the loop (D3), citation parsing, and the event stream (D6).
+- [x] 4.4 Run `retrieve_for_context` through `_retrieve` with tool `sandbox` and the question's correlation ID, and `traverse_graph` through the graph handler, both with the caller's auth (D2).
+- [x] 4.5 Add `("POST", "/sandbox/chat"): "sandbox.chat"` to `ROUTE_ACTIONS`; add `sandbox.chat` for `reader` and `admin` to `infra/opa/data/opencg.json` and the demo data; policy tests; `make opa-revision && make opa-test`. The demo overlay (`infra/opa/demo/`) carries only confidential domains, so the base data's grant covers the demo stack; both revisions were recomputed.
+- [x] 4.6 Limits (D8): 422 for size, 429 `sandbox_rate_limited` with `Retry-After` from a Valkey hourly counter, 409 `sandbox_busy` from a Valkey lock, 503 `sandbox_unavailable`.
+- [x] 4.7 Accounting: `record_stage_tokens(stage="sandbox_answer", ...)` on every model call, `opencg_sandbox_turns_total{outcome}` in `metrics.py`, and a panel on the retrieval dashboard; `make check-dashboards` passes. There is no retrieval dashboard; the panels are an "Answer sandbox" row on `opencg-requests.json`.
+- [x] 4.8 Unit tests with a scripted fake chat client: a tool call then an answer; the tool-call limit; a tool error; a provider timeout; citations, unknown citations and unused fragments; context events in order; no question or answer text in logs (caplog).
 
 ## 5. Smoke
 
-- [ ] 5.1 Teach `tests/smoke/chat_stub/server.py` a scripted sandbox exchange: when tools are offered and no tool result is present, call `retrieve_for_context` with the question; otherwise answer citing `[F1]`.
-- [ ] 5.2 Add a smoke check: one question, the stream ends in `answer`, `F1` resolves, and the audit row has tool `sandbox`. Also check 503 with the sandbox disabled, through a pipeline unit test rather than a second stack.
+- [x] 5.1 Teach `tests/smoke/chat_stub/server.py` a scripted sandbox exchange: when tools are offered and no tool result is present, call `retrieve_for_context` with the question; otherwise answer citing `[F1]`.
+- [ ] 5.2 Add a smoke check: one question, the stream ends in `answer`, `F1` resolves, and the audit row has tool `sandbox`. Also check 503 with the sandbox disabled, through a pipeline unit test rather than a second stack. The check is written in `tests/smoke/run.sh` and the 503 unit test passes; it has not yet run against a stack.
 
 ## 6. Admin UI
 
-- [ ] 6.1 Add the streaming route handler under `src/app/api/proxy/sandbox/chat/route.ts` (no buffering, `Cache-Control: no-store`, abort forwarded upstream).
+- [x] 6.1 Add the streaming route handler under `src/app/api/proxy/sandbox/chat/route.ts` (no buffering, `Cache-Control: no-store`, abort forwarded upstream).
 - [ ] 6.2 Add components with stories: `SandboxChat`, `SandboxAnswer` (with citation chips), `SandboxTimeline`, `ContextWindowView`, `SourceFragmentCard` and `SandboxStates`.
 - [ ] 6.3 Add `src/app/sandbox/page.tsx` with the layout and states in D11; plain-text rendering only; "Copy trace".
 - [ ] 6.4 Add "Ask" to `nav.ts`, "Ask a question" to `commands.ts`, and `G A` to `shortcuts.ts`.
-- [ ] 6.5 Vitest for the event parser and the citation-to-fragment mapping; a test that markup in an answer renders literally.
+- [ ] 6.5 Vitest for the event parser and the citation-to-fragment mapping; a test that markup in an answer renders literally. The event parser and citation mapping (`src/lib/sandbox.ts`) have vitest, including markup kept as text; the rendering test waits for the components.
 - [ ] 6.6 Add `e2e/sandbox.spec.ts` as `alice` and `bob` against the chat stub, and `/sandbox` to the accessibility, layout and hydration-stress route lists.
 
 ## 7. Documentation
 
 - [ ] 7.1 `docs/ADMIN_UI.md`: the Ask page and what each tab shows.
-- [ ] 7.2 `docs/API.md`: `POST /sandbox/chat`, its request, its events and its error codes.
-- [ ] 7.3 `docs/OPERATIONS.md`: enabling and narrowing the sandbox, limits, and cost.
+- [x] 7.2 `docs/API.md`: `POST /sandbox/chat`, its request, its events and its error codes.
+- [x] 7.3 `docs/OPERATIONS.md`: enabling and narrowing the sandbox, limits, and cost.
 - [ ] 7.4 The README's admin UI line, and the "Admin UI pages" line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`; `make check-agent-guides` and `make check-docs` pass.
 
 ## 8. Verification and acceptance
