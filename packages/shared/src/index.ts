@@ -16,6 +16,18 @@ export interface RetrievalRequest {
   top_k?: number;
   token_budget?: number;
   filters?: Record<string, unknown>;
+  /** Keep superseded document versions, ranked after current ones. */
+  include_superseded?: boolean;
+}
+
+/** Which version of its document a fragment comes from (front matter, plus the status). */
+export interface FragmentVersion {
+  document_id: string | null;
+  version: string | null;
+  effective: string | null;
+  status: "current" | "superseded";
+  supersedes: readonly string[];
+  superseded_by: readonly string[];
 }
 
 export interface ContextFragment {
@@ -27,6 +39,8 @@ export interface ContextFragment {
   score: number;
   tokens: number;
   classification: string;
+  /** Only on fragments from versioned documents. */
+  version?: FragmentVersion;
 }
 
 export interface StageUsage {

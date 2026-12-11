@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 
 class IdentityContext(BaseModel):
@@ -24,6 +24,20 @@ class RetrievalRequest(BaseModel):
     top_k: int = Field(default=20, ge=1, le=200)
     token_budget: int = 4000
     filters: dict[str, Any] = Field(default_factory=dict)
+    # Keep superseded document versions, ranked after current ones.
+    include_superseded: bool = Field(default=False, strict=True)
+
+
+class FragmentVersion(BaseModel):
+    """Which version of its document a fragment comes from. Every field but `status`
+    is the document's own front matter; `status` is what the catalogue holds."""
+
+    document_id: str | None = None
+    version: str | None = None
+    effective: str | None = None
+    status: Literal["current", "superseded"]
+    supersedes: list[str] = Field(default_factory=list)
+    superseded_by: list[str] = Field(default_factory=list)
 
 
 class ContextFragment(BaseModel):
@@ -35,6 +49,16 @@ class ContextFragment(BaseModel):
     score: float
     tokens: int
     classification: str = "internal"
+    version: FragmentVersion | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_version(self, handler):
+        """Only fragments from versioned documents carry a `version` key, so every
+        other fragment, and the tokens the model reads, stay as they were."""
+        data = handler(self)
+        if self.version is None and isinstance(data, dict):
+            data.pop("version", None)
+        return data
 
 
 class StageUsage(BaseModel):

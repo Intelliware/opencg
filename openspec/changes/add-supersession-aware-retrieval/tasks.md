@@ -6,10 +6,10 @@
 
 ## 1. Configuration and wire types (D6, D7, D9)
 
-- [ ] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `retrieval.supersession.enabled` (default `true`). Tests for the default and `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED=false`
-- [ ] 1.2 `opencg_shared/types.py`: `RetrievalRequest.include_superseded` (strict boolean, default `false`); `FragmentVersion`; `ContextFragment.version`, dropped from the JSON when unset by a wrap serializer (D6). Tests that an unversioned fragment serialises without a `version` key, through `model_dump` and a FastAPI response model, and a versioned one with it
-- [ ] 1.3 `packages/shared/src/index.ts`: the same fields on `RetrievalRequest` and `ContextFragment`
-- [ ] 1.4 `opencg_shared/metrics.py`: `opencg_retrieval_superseded_total{tenant,action}` and its recorder. Test
+- [x] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `retrieval.supersession.enabled` (default `true`). Tests for the default and `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED=false`
+- [x] 1.2 `opencg_shared/types.py`: `RetrievalRequest.include_superseded` (strict boolean, default `false`); `FragmentVersion`; `ContextFragment.version`, dropped from the JSON when unset by a wrap serializer (D6). Tests that an unversioned fragment serialises without a `version` key, through `model_dump` and a FastAPI response model, and a versioned one with it
+- [x] 1.3 `packages/shared/src/index.ts`: the same fields on `RetrievalRequest` and `ContextFragment`
+- [x] 1.4 `opencg_shared/metrics.py`: `opencg_retrieval_superseded_total{tenant,action}` and its recorder. Test
 
 ## 2. Ingestion (D2)
 

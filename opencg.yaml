@@ -79,6 +79,10 @@ retrieval:
     query_prefix: true
     document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
     entitle_backfill: true
+  # Leave superseded document versions (declared in front matter) out of retrieval,
+  # unless a request asks for history. Off ignores declared versions.
+  supersession:
+    enabled: true
 
 embeddings:
   # How text is wrapped before embedding. Vectors record the profile name and a
