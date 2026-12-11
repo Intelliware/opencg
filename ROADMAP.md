@@ -168,7 +168,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** proposed
 - **Size:** S
 - **Capabilities:** retrieval-pipeline, ingestion, mcp-server
-- **Depends on:** add-benchmark-harness
+- **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
 

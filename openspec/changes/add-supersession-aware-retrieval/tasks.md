@@ -7,13 +7,13 @@
 ## 1. Configuration and wire types (D6, D7, D9)
 
 - [ ] 1.1 `opencg_shared/config.py` and `opencg.yaml`: `retrieval.supersession.enabled` (default `true`). Tests for the default and `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED=false`
-- [ ] 1.2 `opencg_shared/types.py`: `RetrievalRequest.include_superseded` (default `false`); `FragmentVersion`; `ContextFragment.version`, left out of the JSON when unset. Tests that an unversioned fragment serialises without a `version` key and a versioned one with it
+- [ ] 1.2 `opencg_shared/types.py`: `RetrievalRequest.include_superseded` (strict boolean, default `false`); `FragmentVersion`; `ContextFragment.version`, dropped from the JSON when unset by a wrap serializer (D6). Tests that an unversioned fragment serialises without a `version` key, through `model_dump` and a FastAPI response model, and a versioned one with it
 - [ ] 1.3 `packages/shared/src/index.ts`: the same fields on `RetrievalRequest` and `ContextFragment`
 - [ ] 1.4 `opencg_shared/metrics.py`: `opencg_retrieval_superseded_total{tenant,action}` and its recorder. Test
 
 ## 2. Ingestion (D2)
 
-- [ ] 2.1 `connectors/git.py`: read the front matter once per Markdown file for the title and the version keys (`doc_id`, `supersedes`, `superseded_by`, `version`, `effective`), with the D2 limits. Tests: each key, a scalar `superseded_by`, lists, invalid shapes and lengths, invalid YAML, no front matter, non-Markdown files, the switches don't matter, and chunks inheriting the keys through the runner
+- [ ] 2.1 `connectors/git.py`: read the front matter for the title and the version keys (`doc_id`, `supersedes`, `superseded_by`, `version`, `effective`), with the D2 limits. Tests: each key, a scalar `superseded_by`, lists, stripped whitespace, invalid shapes and lengths, a list with one bad item, an empty list, invalid YAML, no front matter, non-Markdown files, the switches don't matter, and chunks inheriting the keys through the runner
 
 ## 3. Lookup query and index (D3, D8)
 
@@ -24,7 +24,7 @@
 ## 4. Supersession stage (D3–D6, D9)
 
 - [ ] 4.1 `stages/supersession.py`: resolve links into superseded documents and `version` objects; order (current first); exclude after entitle, replacing `beyond_top_k` entries for superseded candidates and leaving denials alone; history mode. Unit tests for each rule, chains, mutual claims and a missing replacement
-- [ ] 4.2 `app.py`: run the stage when the switch is on; pass the ordered list to entitle; exclude before assemble; merge the decisions; `version` on fragments; `retriever_versions.supersession`; the span, stage latency, usage entry and counter. Tests through `/retrieve` with fakes: the old version left out and backfilled with one OPA call over every candidate, history ordering, the `version` key, a denied superseded candidate, switch off (no lookup, no `version`), lookup failure (500), and the audit decisions
+- [ ] 4.2 `app.py`: run the stage when the switch is on; pass the ordered list to entitle; exclude before assemble; merge the decisions; `version` on fragments; `retriever_versions.supersession` on every audit row, error rows included; the stage span, `superseded_excluded` on the request span, stage latency, usage entry, and the counter after entitle succeeds. Tests through `/retrieve` with fakes: the old version left out and backfilled with one OPA call over every candidate, the audit row's `candidate_ids` in fused order, superseded overflow recorded as `superseded`, history ordering, the `version` key, a denied superseded candidate, switch off (no lookup, no `version`), lookup failure (500), policy unavailable (no counter change, and the error row records the mode), and the audit decisions
 - [ ] 4.3 Update the existing `/retrieve` test fakes for the new catalogue method
 
 ## 5. MCP server (D7)
@@ -44,17 +44,18 @@
 
 ## 8. Live stack (owner)
 
-- [ ] 8.1 Apply the index to the live volume: `make db-apply SQL=095_supersession_index.sql`; rebuild with `make up-d`
+- [ ] 8.1 Apply the index to the live volume: `make db-apply SQL=095_supersession_index.sql`; build the images, `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build pipeline ingestion mcp-server`, then `make up-d`
 - [ ] 8.2 `make smoke` and `make e2e` pass
 
 ## 9. Measure (D10; owner, paid gemma4:31b run)
 
 - [ ] 9.1 Wait for `add-benchmark-harness` to publish corpus v1.1.0 (its task 6.3) and its reference row in `bench/scorecards/LEDGER.md`
-- [ ] 9.2 Re-seed with this build: `make demo-reset && make demo-seed CORPUS=juniper-bay@1.1.0`; confirm a superseded document's metadata has `superseded_by` and `make demo-corpus-smoke` reports no leaks
+- [ ] 9.2 Re-seed with this build: `make demo-seed CORPUS=juniper-bay@1.1.0` (re-ingest updates metadata in place); confirm a superseded document's metadata has `superseded_by`, and that `make demo-corpus-smoke CORPUS=juniper-bay@1.1.0` reports no leaks
 - [ ] 9.3 Optional development-slice look: `make bench ARMS=A4-supersession MODELS=gemma SLICE=dev RUNS=1`; stop if supersession accuracy or leaks clearly get worse
 - [ ] 9.4 Evaluation-set keep decision: `make bench ARMS=A4-supersession SLICE=eval`, then `make bench-report RUN=<run-id> BASELINE=<reference-run-id> KEEP=A4-supersession`. Compare against the reference row: entitled accuracy (the keep target), `supersession` accuracy by kind, the entitled `stale` and `mixed` shares, leaks, reader withholding and abstention. Record the ledger entry; the pull request states kept or not kept
-- [ ] 9.5 If not kept, set `retrieval.supersession.enabled` to `false` by default and bring the scorecard to the owner
+- [ ] 9.5 If not kept, before archiving: set the default of `retrieval.supersession.enabled` to `false` in `opencg.yaml`, the config model, `design.md` and the spec, and bring the scorecard to the owner
 
 ## 10. Archive
 
-- [ ] 10.1 `openspec archive add-supersession-aware-retrieval` and delete its `ROADMAP.md` item in the same pull request
+- [ ] 10.1 If `improve-retrieval-basics` was archived first, rewrite this change's entitlement wording as a MODIFIED "Entitlement enforcement at assembly" (the cut follows the supersession order; superseded overflow is `superseded`, not `beyond_top_k`), and validate (design, Risks)
+- [ ] 10.2 `openspec archive add-supersession-aware-retrieval` and delete its `ROADMAP.md` item in the same pull request

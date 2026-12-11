@@ -23,7 +23,7 @@ supersedes: [heloc-interest-and-limit-parameters-v1]
 Today:
 
 - **Ingestion** reads front matter only for the title (`connectors/git.py`, `document_title`, YAML `BaseLoader`). A document's metadata is `{path, ext, size}`, and each chunk's metadata copies it (`pipeline_runner.py`, `meta = {**doc.metadata, **ch.metadata, ...}`).
-- **Retrieval** (`app.py`, `_retrieve`) runs hybrid retrieval, then entitle, which makes one OPA call over every candidate and keeps the first `top_k` allowed (`stages/entitle.py`), then assemble, which applies the token budget. The audit row lists every candidate's decision in retrieval order.
+- **Retrieval** (`app.py`, `_retrieve`) runs hybrid retrieval, then entitle, which makes one OPA call over every candidate (`stages/entitle.py`), then assemble, which applies the token budget. With `retrieval.basics.entitle_backfill` on (the default), hybrid retrieval overfetches and entitle keeps the first `top_k` allowed; with it off, hybrid retrieval returns `top_k` and entitle keeps every allowed candidate. The audit row lists every candidate's decision in retrieval order.
 - **The knowledge graph** has a seeded `supersedes` relationship between concepts. Concepts come from the text extractor or graphifyy, and a concept records only `source_entity_id`, the chunk where it was first seen.
 
 Two sibling items change the same retrieve path in parallel: `add-rerank-and-compression` and `add-answerability-check`. So this change keeps its logic in its own module, behind one switch, and makes small edits to `app.py` and the shared response models.
@@ -44,7 +44,7 @@ Two sibling items change the same retrieve path in parallel: `add-rerank-and-com
 - Inferring versions from prose, titles or dates. Only declared links count.
 - Fetching a successor that retrieval didn't return. The successor competes in retrieval like any document.
 - Changing the benchmark, its scorer or its targets.
-- Admin UI changes. The audit page already shows each candidate's decision and reason.
+- Admin UI changes. `GET /audit/{id}` already returns every candidate's decision and reason; showing decisions on the `/queries` page is out of scope.
 
 ## Decisions
 
@@ -65,13 +65,13 @@ For Markdown files (`.md`, `.markdown`) with YAML front matter, the git connecto
 
 | Front matter | Metadata | Kept when |
 |---|---|---|
-| `id` | `doc_id` | a non-empty string of at most 200 characters |
-| `supersedes` | `supersedes` | a string or a list of such strings; at most 50 kept |
-| `superseded_by` | `superseded_by` | the same; a single value becomes a one-item list |
-| `version` | `version` | a non-empty string of at most 200 characters |
+| `id` | `doc_id` | a string of 1 to 200 characters after stripping whitespace |
+| `supersedes` | `supersedes` | a string, or a list of 1 to 50 such strings; a single string becomes a one-item list |
+| `superseded_by` | `superseded_by` | the same |
+| `version` | `version` | a string of 1 to 200 characters after stripping whitespace |
 | `effective` | `effective` | the same |
 
-Anything else is left out, and invalid YAML is ignored as it is for titles. Chunks inherit the keys through the existing metadata copy. The keys are recorded whatever the switch says, so turning the switch on later needs no re-ingest. They don't depend on `retrieval.basics.document_profile` either, which controls titles and embedded text.
+A list that is empty, longer than 50 or holds any invalid item is left out whole, rather than trimmed: a partial list could retire the wrong documents. Anything else is left out too, and invalid YAML is ignored as it is for titles. Chunks inherit the keys through the existing metadata copy. The keys are recorded whatever the switch says, so turning the switch on later needs no re-ingest. They don't depend on `retrieval.basics.document_profile` either, which controls titles and embedded text.
 
 - **Why metadata, not columns:** the catalogue already has a `metadata` JSONB column, and these keys only matter to this stage. A schema change would touch every store and `/readyz`.
 - **Re-ingest:** `insert_entity` overwrites `metadata` on conflict, so re-ingesting a source fills the keys in for existing documents.
@@ -82,7 +82,7 @@ Document *S* supersedes document *D* when all of these hold:
 
 1. *D* declares `superseded_by` containing *S*'s `doc_id`, or *S* declares `supersedes` containing *D*'s `doc_id`;
 2. both are document rows (`parent_entity_id IS NULL`), live (`tombstoned_at IS NULL`), in the request's tenant, and *S* is not *D*;
-3. they have the same `source` and the same repository, meaning the same source URI authority (`git://<repo>/…`);
+3. they have the same `source` and the same non-empty repository, meaning the same source URI authority (`git://<repo>/…`);
 4. they have the same `classification`;
 5. they don't each claim to supersede the other.
 
@@ -103,6 +103,7 @@ The stage runs between hybrid retrieval and entitle:
 4. **Exclude** (the default): remove every superseded candidate from the allowed list, and replace any `beyond_top_k` overflow entry for a superseded candidate. Each becomes a `drop` decision with `reason = "superseded"` and `superseded_by`, the successors' entity IDs. A denied superseded candidate keeps its `deny` decision, so policy decisions are never hidden.
 5. **Assemble** applies the budget to what is left.
 
+- **Backfill off:** with `retrieval.basics.entitle_backfill` off there is no overfetch and no cut, so removing superseded candidates leaves fewer than `top_k`. Backfill is on by default.
 - **Why reorder rather than drop before entitle:** the baseline requirement "Entitlement enforcement at assembly" says entitle sends *all* candidates to OPA in one request. Reordering keeps that true and needs no change to `stages/entitle.py`. It still lets backfill replace superseded candidates with current ones.
 - **Alternative: drop after entitle without reordering.** Rejected: superseded candidates would take `top_k` places and leave the caller short.
 - **Alternative: a second OPA call for successors.** Rejected: the spec allows exactly one entitlement request per retrieval.
@@ -132,7 +133,7 @@ A fragment gets a `version` object when its document declares `supersedes` or `s
 
 `status` is `superseded` when the stage found a live successor (D3), else `current`. Every other field is the document's own declaration, so it is text the caller may already read: the front matter is part of the document's body. The only fact from another document is the `superseded` status itself, and D3 limits it to a successor of the same repository and classification. A declared `superseded_by` whose target isn't live leaves the status `current`. The status is what openCG holds, not what the document claims.
 
-Fragments from other documents carry no `version` key: the field is excluded from the JSON when unset. That keeps their text, the context hash's inputs and the tokens the model reads exactly as before.
+When the stage runs, fragments from other documents carry no `version` key: a wrap serializer on `ContextFragment` (`@model_serializer(mode="wrap")`, which works with the `pydantic>=2.9` floor) drops the key when it is unset. Setting `response_model_exclude_none` on `/retrieve` instead would also drop meaningful nulls, such as an unpriced stage's `cost_usd`. That keeps the response shape and the tokens the model reads exactly as before. (`final_context_hash` hashes only `entity_id`, `score` and `text`, so `version` never changes it.)
 
 - **Alternative: always send `"version": null`.** Rejected: about five tokens per fragment on every call, for nothing.
 - **Alternative: the successor's title or URI on a superseded fragment.** Rejected: that is another document's data, which the caller may not be entitled to under a custom policy.
@@ -158,7 +159,7 @@ CREATE INDEX IF NOT EXISTS entity_document_metadata_ix
   WHERE parent_entity_id IS NULL;
 ```
 
-The repository is compared with `split_part(source_uri, '/', 3)`, which is the repository name for `git://<repo>/<path>` URIs, the only kind today. Another connector with another URI shape would need its own scope rule (Risks).
+The repository is compared with `split_part(source_uri, '/', 3)`, which is the repository name for `git://<repo>/<path>` URIs, the only kind today. An empty value, from a URI without an authority, never matches. Another connector with another URI shape would need its own scope rule (Risks).
 
 - **Why an index:** the successor search scans document rows by metadata. On the corpus, about 1,600 document rows, a scan per candidate is a few milliseconds, but it grows with the catalogue. The partial GIN index covers both branches.
 - **Why not in `/readyz`:** without the index the query is correct, only slower, so a missing index shouldn't make the service unready.
@@ -167,8 +168,9 @@ The repository is compared with `split_part(source_uri, '/', 3)`, which is the r
 
 - **Switch:** `retrieval.supersession.enabled`, default `true`, in its own config block so sibling items' blocks don't conflict. Off: the stage is skipped entirely, with no query, reordering, `version` key or span, and `include_superseded` is accepted but has no effect.
 - **Audit:** `retriever_versions.supersession` is `exclude`, `history` or `off`. Superseded drops are ordinary `drop` decisions, which the audit spec already allows, with `reason = "superseded"`.
-- **Span** `pipeline.supersession`: `mode`, `candidates_in`, `superseded`, `excluded`, `demoted` and `latency_ms`. Stage latency goes to `opencg_stage_latency_seconds{stage="supersession"}`, and `usage.by_stage` gets a `supersession` entry with zero tokens. There is no model call, so no token or cost counter moves.
-- **Counter** `opencg_retrieval_superseded_total{tenant,action}`, with `action` `excluded` or `demoted`, defined in the shared metrics module. Its labels hold no IDs.
+- **Span** `pipeline.supersession`: `mode`, `candidates_in`, `superseded`, `demoted` and `latency_ms`. It ends before entitle, so it can't hold the exclusion count, which is only known after entitle; that goes on the enclosing `pipeline.retrieve` span as `superseded_excluded`. Keeping the stage span open across entitle would nest `pipeline.entitle` inside it and add OPA's latency to the stage's. Stage latency goes to `opencg_stage_latency_seconds{stage="supersession"}`, and `usage.by_stage` gets a `supersession` entry with zero tokens. There is no model call, so no token or cost counter moves.
+- **Counter** `opencg_retrieval_superseded_total{tenant,action}`, defined in the shared metrics module, with no IDs in its labels. It moves only after entitle succeeds, so a `503 policy_unavailable` counts nothing. `excluded` counts the superseded candidates removed after entitle, within `top_k` or beyond it. `demoted` counts, in history mode, the superseded candidates ranked last.
+- **Error audit rows** (`outcome = "error"`) record the mode too. It depends only on the switch and the request, so it is known even when the request fails before the stage runs.
 
 A failed lookup query fails the request (HTTP 500, counted as an error), as a failed lexical search does. It never returns superseded documents silently.
 
@@ -190,7 +192,8 @@ An optional development-slice look first (`make bench ARMS=A4-supersession MODEL
 - **Longer cycles** hide every document in them. Mutual claims are handled; a three-document cycle is an authoring error that the audit row shows as `superseded` drops.
 - **Repository scope assumes git URIs.** `split_part(source_uri, '/', 3)` is the repository for `git://` URIs. `add-connector-framework` must give each connector a scope rule when it adds another URI shape; until then, every source is git.
 - **A rerank stage could undo the ordering.** `add-rerank-and-compression` reorders candidates. If it runs after this stage, history mode loses its "below the replacement" ordering; the exclusion still holds. Its proposal should place the rerank before supersession, or reapply the partition. This is called out for the merge.
-- **Not kept.** The 40 or so supersession questions are a small part of the entitled set, so the overall gain may not clear the keep rule's significance test even if `stale` answers fall. Then the switch goes off by default and the result is reported (open question 2).
+- **Not kept.** The 40 or so supersession questions are a small part of the entitled set, so the overall gain may not clear the keep rule's significance test even if `stale` answers fall. Then, before this change is archived, the switch's default goes to `false` in `opencg.yaml`, the config model, this design and the spec, and the result is reported (open question 2).
+- **The entitlement requirement's wording.** The in-flight `improve-retrieval-basics` change words its "Entitlement enforcement at assembly" requirement as keeping the first `top_k` allowed candidates "in fused order", with allowed overflow recorded as `beyond_top_k`. This change's ADDED requirements say the cut follows the supersession order and superseded overflow is recorded as `superseded`. Whichever change is archived second rewrites its delta as a MODIFIED "Entitlement enforcement at assembly" that states both, so the baseline doesn't contradict itself (task 10.1).
 - **Stale metadata until re-ingest.** Documents ingested before this change have no `doc_id`, so nothing is superseded until their source is re-ingested. That fails safe: today's behaviour.
 
 **Rollback:** set `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED=false` and recreate the pipeline. The metadata keys and the index can stay; nothing else reads them.
@@ -198,8 +201,8 @@ An optional development-slice look first (`make bench ARMS=A4-supersession MODEL
 ## Migration Plan
 
 1. Apply the index to an existing volume: `make db-apply SQL=095_supersession_index.sql`. A new volume gets it at first start.
-2. Deploy the pipeline, ingestion service and MCP server from this build.
-3. Re-ingest every source whose documents declare `supersedes` or `superseded_by`; for the demo, `make demo-reset` and `make demo-seed`.
+2. Build the pipeline, ingestion and MCP server images from this build (`docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build pipeline ingestion mcp-server`), then `make up-d` to recreate them. `make up-d` alone doesn't rebuild.
+3. Re-ingest every source whose documents declare `supersedes` or `superseded_by`. For the demo, `make demo-seed CORPUS=juniper-bay@<version>`: re-ingest updates each document's metadata in place, so no reset is needed (`make demo-reset` only tombstones the showcase packs).
 
 ## Open Questions
 
@@ -208,4 +211,4 @@ Each was decided by the conservative default; the owner can change any of them a
 1. **Graph edges.** Should `add-document-links` import front-matter `supersedes` links as confirmed graph edges, and should retrieval then read them from the graph instead of from metadata? **Default:** no. Front matter stays the source of truth, and this change reads no graph edges. The roadmap item's Scope and Capabilities are edited to match.
 2. **Keep target.** The harness's keep rule offers entitled accuracy, calculation accuracy, reader withholding and abstention, but no supersession measure, and 40 questions may be too few to move entitled accuracy significantly. **Default:** entitled accuracy, with the supersession accuracy and `stale` and `mixed` shares reported beside it. Adding a supersession target to the harness would be its own benchmark change, pre-registered before the run.
 3. **A successor the caller can't read.** **Default:** the old version is still dropped (D3 makes this impossible under the shipped policy). The alternative, deciding successors in the same OPA call, would change the entitle stage and its audit decisions for a case the shipped policy can't produce.
-4. **Default on.** **Default:** `retrieval.supersession.enabled` is on, as the item's Scope says ("leave superseded versions out by default") and as the `improve-retrieval-basics` switches are. If the change is not kept, the switch goes off by default in a follow-up.
+4. **Default on.** **Default:** `retrieval.supersession.enabled` is on, as the item's Scope says ("leave superseded versions out by default") and as the `improve-retrieval-basics` switches are. If the change is not kept, the default goes off in this change before it is archived (Risks).

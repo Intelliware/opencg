@@ -26,13 +26,23 @@ The git connector SHALL read the YAML front matter of every Markdown file (`.md`
 
 ### Requirement: Limits on declared versions
 
-`doc_id`, `version` and `effective` SHALL be non-empty strings of at most 200 characters. `supersedes` and `superseded_by` MUST be stored as lists of such strings, at most 50 each, with a single string stored as a one-item list. Invalid values MUST be left out, and invalid YAML MUST NOT fail the file or the run.
+Each string SHALL be stripped of surrounding whitespace, and kept only when it is then 1 to 200 characters. `supersedes` and `superseded_by` MUST be stored as lists, a single string as a one-item list; a list that is empty, has more than 50 items or has any invalid item MUST be left out whole. Invalid values MUST be left out, and invalid YAML MUST NOT fail the file or the run.
 
 #### Scenario: Invalid declarations are ignored
 
 - **WHEN** a Markdown file's front matter declares `supersedes: {a: b}` and an `id` of 300 characters
 - **THEN** the document's metadata has neither `supersedes` nor `doc_id`
 - **AND** the file is still ingested
+
+#### Scenario: One bad item drops the list
+
+- **WHEN** a Markdown file's front matter declares `supersedes: [fee-schedule-v1, {a: b}]`, or `supersedes: []`
+- **THEN** the document's metadata has no `supersedes`
+
+#### Scenario: Whitespace is stripped
+
+- **WHEN** a Markdown file's front matter declares `id: "  fee-schedule  "`
+- **THEN** the document's metadata holds `doc_id = "fee-schedule"`
 
 #### Scenario: Invalid YAML
 
