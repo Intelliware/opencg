@@ -322,6 +322,10 @@ class _Crawler:
         if not self.in_scope(url):
             r.outcomes[url] = "out_of_scope"
             return
+        if r.requests >= self.o.max_pages or self.c._clock() >= self.deadline:
+            # Out of budget: stop before touching a new site's robots.txt.
+            r.truncated = True
+            return
         robots = self.robots_for(url)
         if robots.parser is None:
             r.outcomes[url] = "unavailable"
@@ -329,9 +333,6 @@ class _Crawler:
             return
         if not robots.allows(url):
             r.outcomes[url] = "disallowed"
-            return
-        if r.requests >= self.o.max_pages:
-            r.truncated = True
             return
         if not self._pace(self._origin(url)):
             return

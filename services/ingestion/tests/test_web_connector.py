@@ -502,6 +502,14 @@ def test_page_budget(site):
     assert changes.complete is False
 
 
+def test_no_new_robots_txt_after_the_budget(site):
+    other = "https://kb.example.com"
+    site.page(START, _html(f"{other}/kb/a"))
+    with _connector(max_pages=1, allowed_prefixes=[START, f"{other}/kb/"]) as connector:
+        connector.list_changes(None)
+    assert f"{other}/robots.txt" not in [u for u, _, _ in site.requests]
+
+
 def test_a_huge_crawl_delay_does_not_hold_the_run(site):
     site.robots("User-agent: *\nCrawl-delay: 86400\n")
     site.page(START, _html("a"))
