@@ -58,10 +58,10 @@
 
 ## 8. Offline checks
 
-- [ ] 8.1 `make lint typecheck`
-- [ ] 8.2 `make test-shared test-pipeline test-ingestion test-mcp test-ui test-scripts`
-- [ ] 8.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
-- [ ] 8.4 `make secrets-scan` (if offline); `openspec validate add-log-aggregation --strict`
+- [x] 8.1 `make lint typecheck`
+- [x] 8.2 `make test-shared test-pipeline test-ingestion test-mcp test-ui test-scripts`
+- [x] 8.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
+- [x] 8.4 `make secrets-scan` (if offline); `openspec validate add-log-aggregation --strict` (gitleaks scanned 0 commits from the build worktree, whose `.git` is a file the container can't follow; the diff's secret-pattern greps were run instead. Owner: run `make secrets-scan` from the main checkout)
 
 ## 9. Live stack (owner)
 
