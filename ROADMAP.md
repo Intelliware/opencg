@@ -278,7 +278,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 - **Status:** proposed
 - **Size:** S
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, observability
 - **Depends on:** none
 - **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
 - **Owner:** `emphilip`

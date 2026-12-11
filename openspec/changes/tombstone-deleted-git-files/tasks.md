@@ -3,7 +3,7 @@
 ## 1. Proposal
 
 - [x] 1.1 Proposal, design, `ingestion` spec delta and tasks; `openspec validate tombstone-deleted-git-files --strict` and `make check-roadmap` pass
-- [x] 1.2 `ROADMAP.md`: Status `proposed`, `Owner`, and the Scope widened to stale chunks of surviving files to files the run no longer yields, and to the vector point cleanup (proposal Impact)
+- [x] 1.2 `ROADMAP.md`: Status `proposed`, `Owner`, and the Scope widened to stale chunks of surviving files, to files the run no longer yields, and to the vector point cleanup (proposal Impact)
 - [ ] 1.3 Blind proposal review; every finding fixed or rejected with evidence
 - [ ] 1.4 Approval recorded (Status `in-progress`)
 
@@ -13,7 +13,7 @@
 - [ ] 2.2 `CatalogStore.stale_entities(tenant, source, uri_prefix, written_before)`: the D1 candidate query with `starts_with`, returning `(entity_id, parent_entity_id)` with chunks first
 - [ ] 2.3 `CatalogStore.tombstone(..., written_before=None)`: with the argument, the `UPDATE` adds `AND tombstoned_at IS NULL AND updated_at < $3`; without it, the SQL is unchanged
 - [ ] 2.4 `CatalogStore.tombstoned_chunk_ids(tenant, source, uri_prefix)` for the D5 cleanup; `VectorIndex.delete(source, entity_ids)`: deletes points by ID in batches of 500; an empty list makes no call
-- [ ] 2.5 Tests (fake `_Pool`/`_Conn`, as in `tests/test_catalog.py`): the candidate SQL and its arguments, including a prefix with `_` and `%`; the guarded and unguarded tombstone SQL; `on_conn` runs only when a row is updated; `delete` batches and skips an empty list
+- [ ] 2.5 Tests (fake `_Pool`/`_Conn`, as in `tests/test_catalog.py`): the candidate SQL and the `tombstoned_chunk_ids` SQL with their arguments, both using `starts_with` with a prefix holding `_` and `%`; the guarded and unguarded tombstone SQL; `on_conn` runs only when a row is updated; `delete` batches and skips an empty list
 
 ## 3. Metrics and wire types (`packages/`)
 
@@ -31,7 +31,7 @@
   - delete: the removed file's parent and chunks are tombstoned, chunks first, one audit row each with the D4 values;
   - rename: the old path is swept, the new path is written, the chunk points are deleted;
   - unchanged re-run: nothing tombstoned, no audit row, `tombstoned == 0`;
-  - stale chunk of a surviving file is swept; an oversize file and a file that stops being UTF-8 are swept; an unreadable file and its chunks are kept;
+  - stale chunk of a surviving file is swept; an oversize file, a file that stops being UTF-8 and a code file newly covered by `.graphifyignore` are swept; an unreadable file and its chunks are kept;
   - the candidate query is scoped by prefix: `git://alpha/` never selects `git://alpha_beta/` rows (and the SQL uses `starts_with`, not `LIKE`);
   - a row updated after `run()`'s clock read (during the clone) and missing from this run's documents stays live;
   - truncated run: no candidate query, `tombstoned is None`;
@@ -48,7 +48,7 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/OPERATIONS.md`: what a complete re-ingest does with removed files and stale chunks, when it skips the sweep, the distinct-repository-name rule, how to find the audit rows (`service = 'ingestion' AND reason = 'source_removed'`), and how to restore a file
+- [ ] 5.1 `docs/OPERATIONS.md`: what a complete re-ingest does with removed files and stale chunks, when it skips the sweep, the distinct-repository-name rule, how to find the audit rows (`service = 'ingestion' AND reason = 'source_removed'`), how to restore a file, and the new counter in the Metric catalogue table
 - [ ] 5.2 `docs/ARCHITECTURE.md`: both Qdrant notes, in the Qdrant section and in Business rules (swept chunks' points are deleted; admin tombstones keep theirs); the README Quickstart's example summary line gains `tombstoned=0`
 - [ ] 5.3 `docs/API.md`: `/runs/recent` carries `tombstoned`
 - [ ] 5.4 `CHANGELOG.md`: an Unreleased entry, including the first-run-after-upgrade behaviour
@@ -62,8 +62,8 @@
   2. Ingest it twice with `make ingest-git REPO=/tmp/opencg-tombstone-check`; the second summary ends `tombstoned=0`
   3. Note the time with `tests/smoke/fixture.sh sql "SELECT now()"`. `git rm gone.md`, `git mv move.md moved.md` and commit in the same container, then ingest again; the summary reports `tombstoned=<n>` with `n` = the parents and chunks of `gone.md` and `move.md`
   4. `tests/smoke/fixture.sh sql "SELECT count(*) FROM opencg.entity WHERE source_uri LIKE 'git://opencg-tombstone-check/%' AND tombstoned_at IS NOT NULL"` prints that `n`, and the same query on `access_audit_log` (`service = 'ingestion' AND reason = 'source_removed' AND created_at >= '<the time from step 3>'`) prints `n` rows, all with one `correlation_id`
-  5. Qdrant holds no point for the swept chunks: `curl -sS -X POST http://localhost:${OPENCG__QDRANT__HOST_PORT:-6333}/collections/default__git/points -H 'content-type: application/json' -d '{"ids":[<swept chunk ids>]}'` returns an empty `result` (a read-only call; take the IDs from step 4's tombstoned rows with `parent_entity_id IS NOT NULL`). `POST /search/vector` for "move me" returns only `moved.md`
-  6. Remove the scratch repository directory. `keep.md` and `moved.md` stay live in the catalogue; tombstone them through `DELETE /entities/{id}` if you want the stack clean
+  5. Qdrant holds no point for the swept chunks: `curl -sS -X POST http://localhost:${OPENCG__QDRANT__HOST_PORT:-6333}/collections/default__git/points -H 'content-type: application/json' -d '{"ids":[<swept chunk ids>]}'` returns an empty `result` (a read-only call; take the IDs from step 4's tombstoned rows with `parent_entity_id IS NOT NULL`). `POST /search/vector` for "move me" (in `oidc` mode, send an admin bearer token piped from `demo/scripts/client-token.sh opencg-smoke`, never printed to the terminal) returns `moved.md` and not `move.md`
+  6. Remove the scratch repository directory. `keep.md` and `moved.md` and their chunks stay live in the catalogue. To clean up, commit an empty tree (`git rm -q keep.md moved.md && git commit -qm empty`) and ingest once more: the sweep tombstones both files and their chunks, which also exercises the empty-tree case. `DELETE /entities/{id}` alone would not do, because it does not cascade to chunks
 - [ ] 6.3 Live stack (owner): `make smoke` and `make e2e` pass (regression; smoke's run-named fixture copies leave nothing to sweep)
 
 ## 7. Finish

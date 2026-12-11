@@ -2,7 +2,7 @@
 
 ### Requirement: Removed-source sweep
 
-After a complete git run, the ingestion service SHALL tombstone every live entity of the run's tenant with `source = "git"` whose `source_uri` starts with the repository prefix `git://<repo-name>/` and that the run did not write. `<repo-name>` MUST come from the function that builds the run's source URIs. A run is complete when its file walk finished and no document or chunk limit stopped it. A file the walk skips as too large or not UTF-8, or no longer yields, counts as not written.
+After a complete git run, the ingestion service SHALL tombstone every live `git` entity of the tenant under the repository prefix `git://<repo-name>/` that the run did not write. `<repo-name>` MUST come from the function that builds the run's source URIs. A run is complete when its file walk finished and no document or chunk limit stopped it. A file the walk skips as too large or not UTF-8, or no longer discovers, counts as not written, except an unreadable one (`Sweep safety`).
 
 #### Scenario: Deleted file and its chunks are tombstoned
 
@@ -40,7 +40,7 @@ After a complete git run, the ingestion service SHALL tombstone every live entit
 
 #### Scenario: Newly ignored file is tombstoned
 
-- **WHEN** a previously ingested `vendor/lib.md` becomes covered by a `.graphifyignore` entry and the repository is ingested again
+- **WHEN** a previously ingested code file `vendor/lib.py` becomes covered by a `.graphifyignore` entry `vendor/` and the repository is ingested again
 - **THEN** that file's parent entity and chunks are tombstoned
 
 #### Scenario: Other repositories are untouched

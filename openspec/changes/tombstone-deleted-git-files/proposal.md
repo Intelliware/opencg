@@ -39,6 +39,7 @@ None.
 ### Modified Capabilities
 
 - `ingestion`: five new requirements (the removal sweep, its safety rules, its audit rows, its vector cleanup and its reporting), the `Git connector` requirement fails the run when the whole file listing fails, and the `Ingestion HTTP surface` requirement gains the `tombstoned` run field and the sweep's audit attribution.
+- `observability`: the `Ingestion and MCP metric families` requirement lists `opencg_ingestion_tombstoned_total{connector}`.
 
 ## Impact
 
@@ -51,5 +52,5 @@ None.
   - `packages/shared-py` (`metrics.py`, `types.py`) and `packages/shared/src/index.ts`.
 - **Schema:** no migration. The sweep uses existing columns and the existing `access_audit_log` table.
 - **Behaviour change:** after this ships, the first complete re-ingest of each repository tombstones every file deleted since it was last ingested, and every stale chunk. `make demo-seed` and smoke are unaffected: smoke ingests a fresh, run-named copy of its fixture (its stub-mode limits of 10 documents and 20 chunks are not reached, so the sweep runs but finds nothing), and the demo re-ingests whole packs.
-- **Roadmap:** the item's Status becomes `proposed` with `Owner`, and its Scope adds every chunk a still-present file no longer produces, every file the run no longer yields (too large, not UTF-8, newly ignored), and deleting tombstoned chunks' vector points, for the reasons in Why and What Changes.
+- **Roadmap:** the item's Capabilities add `observability` (the new counter), its Status becomes `proposed` with `Owner`, and its Scope adds every chunk a still-present file no longer produces, every file the run no longer yields (too large, not UTF-8, newly ignored), and deleting tombstoned chunks' vector points, for the reasons in Why and What Changes.
 - **Merge order:** builds on `roadmap-next-band` (PR #24). It touches the same ingestion files as `add-domain-ontology` (PR #27), so whichever merges second needs a small rebase in `pipeline_runner.py`, `server.py`, `runs.py` and `types.py`.
