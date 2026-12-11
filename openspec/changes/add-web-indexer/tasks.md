@@ -22,10 +22,10 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/OPERATIONS.md`: configuring a web source (options, scope, private hosts, politeness, limits, the `User-Agent`), what is deleted and when, scope changes leaving old pages live, the egress-policy recommendation
-- [ ] 5.2 `docs/API.md`: `web` in the connectors list; `docs/ARCHITECTURE.md`: the connector list
-- [ ] 5.3 Commented `web` example in `opencg.yaml`
-- [ ] 5.4 `CHANGELOG.md` entry; `make check-docs`
+- [x] 5.1 `docs/OPERATIONS.md`: configuring a web source (options, scope, private hosts, politeness, limits, the `User-Agent`), what is deleted and when, scope changes leaving old pages live, the egress-policy recommendation
+- [x] 5.2 `docs/API.md`: `web` in the connectors list; `docs/ARCHITECTURE.md`: the connector list
+- [x] 5.3 Commented `web` example in `opencg.yaml`
+- [x] 5.4 `CHANGELOG.md` entry; `make check-docs`
 
 ## 6. Verification
 

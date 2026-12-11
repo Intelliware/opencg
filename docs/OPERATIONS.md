@@ -337,7 +337,7 @@ Secrets are read at the start of every run, so a rotated file is picked up witho
 
 **Classification maps.** A connector that reports a label per document (such as a space or a sensitivity label) can map labels to classifications with `classification_map`. A document whose label isn't in the map is skipped and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`, never ingested under a weaker label; a copy ingested before the map existed is tombstoned. The git connector reports no labels, so a git source uses its `classification`.
 
-**Deletions.** When a connector reports that an item was deleted at the source, ingestion tombstones its document and chunks, writing one `access_audit_log` row per entity with `reason = source_deleted`. The git connector doesn't report deletions yet.
+**Deletions.** When a connector reports that an item was deleted at the source, ingestion tombstones its document and chunks, writing one `access_audit_log` row per entity with `reason = source_deleted`. The git connector doesn't report deletions yet; the web connector does (see [Crawling web pages](#crawling-web-pages)).
 
 The position and last-run state live in `opencg.connector_state`. On an existing volume, create the table once:
 
@@ -346,6 +346,63 @@ make db-apply SQL=110_connector_state.sql
 ```
 
 Until you do, `/readyz` on the pipeline and ingestion services reports the missing table.
+
+### Crawling web pages
+
+The `web` connector turns an allow-listed part of a website, public or intranet, into documents you can search. Use it for a handbook, a policy site or a product guide that has no git repository. It reads each HTML or plain-text page once per run, follows links inside the scope you set, and obeys the site's robots.txt.
+
+To add a web source:
+
+1. Add it under `ingestion.sources` in `opencg.yaml`:
+
+   ```yaml
+   ingestion:
+     sources:
+       - name: handbook-site
+         connector: web
+         classification: internal
+         schedule: {every_minutes: 1440}       # once a day suits most sites
+         options:
+           start_urls:
+             - https://intranet.example.com/handbook/
+           allowed_prefixes: []                 # default: each start URL's directory
+           allow_private_hosts:                 # needed for intranet hosts
+             - intranet.example.com
+   ```
+
+2. Rebuild and restart the ingestion service, as for any source.
+3. Run it once by hand and check the summary line, which names the pages and chunks ingested:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml exec ingestion \
+     uv run --package opencg-ingestion \
+     python -m opencg_ingestion.cli source handbook-site
+   ```
+
+**Scope.** A page is fetched only when its URL starts with one of `allowed_prefixes`. Each prefix must end in `/`, so `https://intranet.example.com/handbook/` never matches `/handbook-old/`. Links, redirects and canonical URLs outside the prefixes are ignored. Every start URL must fall under a prefix.
+
+**Private and intranet hosts.** Ingestion never connects to loopback, link-local or cloud metadata addresses, and connects to private addresses (such as `10.0.0.0/8`) only for hosts listed in `allow_private_hosts`. It checks every address a host resolves to, connects only to an address it checked, and re-checks each redirect. Proxy settings from the environment are ignored. For production, also restrict the ingestion container's outbound traffic with a network egress policy.
+
+**Politeness.** Every request carries the `User-Agent` `opencg-web-indexer/1.0 (+https://github.com/Intelliware/opencg)`, and robots.txt rules for `opencg-web-indexer` (or `*`) are obeyed. Requests go one at a time, spaced by `delay_seconds` or the site's `Crawl-delay`, whichever is longer. A page marked `noindex` isn't ingested, and links on a `nofollow` page, or with `rel="nofollow"`, aren't followed. If robots.txt can't be read (a server error or a timeout), nothing on that site is fetched that run.
+
+**What a page becomes.** Each page is one document, identified by its canonical URL (from `<link rel="canonical">` when it is in scope), so two URLs for one page give one document. Scripts, styles and embedded objects are dropped, and nothing on the page is run. Links to files such as PDFs, images and archives aren't followed, and responses that aren't HTML, XHTML or plain text are skipped and counted in `opencg_ingestion_skipped_total{reason="unsupported"}`. A source's `classification_map` maps page hosts to classifications, for example `{"hr.intranet.example.com": "confidential:hr"}`.
+
+**Limits.** These options bound each run:
+
+| Option | Default | Range | Bounds |
+|---|---|---|---|
+| `max_depth` | 3 | 0–10 | Link hops from a start URL |
+| `max_pages` | 500 | 1–5,000 | Page requests per run (robots.txt not counted) |
+| `max_run_minutes` | 60 | 1–720 | Run time; a long `Crawl-delay` stops the run early rather than sleeping past it |
+| `delay_seconds` | 1.0 | 0.5–60 | Seconds between requests to one site |
+| `timeout_seconds` | 20 | 1–120 | One request, redirects included |
+| `max_page_bytes` | 5,000,000 | 1,024–20,000,000 | One response |
+
+Plain `http` start URLs need `allow_http: true`; a redirect from `https` to `http` is never followed. At the default delay, 500 pages take about nine minutes, during which the scheduler runs nothing else.
+
+**Changes and deletions.** A run that finds the same pages with the same text prints `unchanged` and re-embeds nothing. Otherwise every crawled page is ingested again. A page ingested before is tombstoned only on a definite answer: it now returns `404` or `410`, is `noindex`, is disallowed by robots.txt, redirects permanently, names another canonical URL, or is no longer HTML. A page that fails (a timeout, a server error) is kept and checked again next run. A page that is still there but no longer linked stays too. If you narrow `allowed_prefixes`, pages that fall outside aren't tombstoned automatically: tombstone them from the admin UI.
+
+Renaming a source changes its documents' identities, so the next run ingests every page again under the new name.
 
 ### Bounded ingestion
 

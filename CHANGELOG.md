@@ -22,6 +22,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Web indexer** (`add-web-indexer`): a `web` connector for configured sources that crawls an allow-listed part of a public or intranet site. It obeys robots.txt (with the `protego` parser), `nofollow` and `noindex`, paces its requests and identifies itself; identifies each page by its canonical URL; skips binaries; and tombstones a page only when the site says it is gone. Every request goes through a new safe-HTTP module that refuses loopback, link-local, cloud metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, re-checks redirects and caps size and time. `GET /connectors` lists `web` as supported. See `docs/OPERATIONS.md` "Crawling web pages".
 - **Connector framework and scheduled sources** (`add-connector-framework`):
   - one connector interface (`discover`, `list_changes`, `fetch`, `chunk`, `metadata`) and one runner, which git now uses; one-off git runs produce the same entities as before;
   - configured sources in `opencg.yaml` (`ingestion.sources`), each with its own classification, an optional map from source labels to classifications, an optional schedule, retry settings and secret references (environment variables or files only), checked at startup;

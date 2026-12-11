@@ -260,4 +260,11 @@ ingestion:
   #     classification: internal
   #     schedule: {every_minutes: 60}
   #     options: {repo_url: https://github.com/<org>/<repo>}
+  #   - name: handbook-site
+  #     connector: web
+  #     classification: internal
+  #     schedule: {every_minutes: 1440}
+  #     options:
+  #       start_urls: [https://docs.example.com/handbook/]
+  #       max_pages: 500
   sources: []
