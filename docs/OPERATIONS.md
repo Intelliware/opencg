@@ -269,7 +269,7 @@ It then deletes the vector points of every tombstoned chunk under the prefix. Th
 The sweep never runs when it can't trust the tree:
 
 - A run that fails, or whose file listing fails, tombstones nothing.
-- A run stopped early by `--max-documents` or `--max-chunks` skips the sweep: the CLI prints `tombstoned=skipped`, and `GET /runs/recent` leaves `tombstoned` empty (`null`).
+- A CLI run stopped early by `--max-documents` or `--max-chunks` skips the sweep and prints `tombstoned=skipped`. In `GET /runs/recent`, `tombstoned` stays empty (`null`) until a run succeeds.
 - A file that is found but can't be read keeps its rows, in case the error is temporary.
 - A row another run wrote after this run started is kept.
 
