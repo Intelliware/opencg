@@ -111,15 +111,15 @@ Every arm SHALL use the same answering model, shared instruction, tool-call limi
 #### Scenario: Closed book may answer
 
 - **WHEN** a question is asked in A0
-- **THEN** the shared instruction permits an answer from the model's own knowledge
+- **THEN** the shared instruction permits an answer from the model's own knowledge, and the answer-submission tool, if offered, is described as only recording the answer and not as a source of documents or information
 
 ### Requirement: Final answer channel
 
-The final answer SHALL hold an answer text, an abstention flag and cited documents. Every arm in a run SHALL get it through the same answer channel, by default an answer-submission tool whose strict schema is the answer schema. A0 and A1 MUST be offered that tool alone, with no retrieval tool, and MUST end after one model turn. No request SHALL carry both that tool and a structured-output format. A run selecting structured output for a model on Ollama Cloud MUST be refused before any model call.
+The final answer SHALL hold an answer text, an abstention flag and cited documents. Every arm in a run SHALL get it through one answer channel: an answer-submission tool with the answer's strict schema (the default), or structured output. A0 and A1 MUST get no retrieval tool and MUST end after one model turn; under the tool channel the answer-submission tool is their only tool. No request SHALL carry both that tool and a structured-output format.
 
 #### Scenario: Only the answer tool without retrieval
 
-- **WHEN** a question is asked in A0 or A1
+- **WHEN** a question is asked in A0 or A1 under the default tool channel
 - **THEN** the request offers only the answer-submission tool and no structured-output format, the conversation ends after one model turn, and no tool call counts toward the limit
 
 #### Scenario: Closed book and long context answer through the tool on gemma4:31b
@@ -134,17 +134,36 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 
 #### Scenario: A tool that was not offered
 
-- **WHEN** the model calls a tool other than the answer-submission tool in A0 or A1
+- **WHEN** the model makes no valid answer-submission call in A0 or A1 and calls a tool that was not offered, even with a JSON answer object in its text
 - **THEN** the tool is not run, and the conversation is missing with reason `unparseable`, its ending evidence naming the tool
+
+#### Scenario: An answer-submission call beside another call
+
+- **WHEN** the model's one A0 or A1 turn holds a valid answer-submission call and a call to another tool
+- **THEN** the answer-submission call is the answer, and the other call is not run
 
 #### Scenario: Opus gets the same offer
 
-- **WHEN** the harness builds an Opus 5.5 request for A0 or A1
+- **WHEN** the harness builds an Opus 5.5 request for A0 or A1 under the default tool channel
 - **THEN** it offers the answer-submission tool alone with its strict schema, and carries no structured-output format and no fallback configuration
+
+#### Scenario: Structured output offers no tool
+
+- **WHEN** a question is asked in A0 or A1 under the structured-output channel, and the model calls the answer-submission tool anyway
+- **THEN** the request offered no tool and carried the structured-output format, and the call is not taken as the answer: the conversation is missing with reason `unparseable`
+
+### Requirement: Answer channel setting
+
+The answer channel SHALL be set once per run, for every arm, to the tool channel or the structured-output channel. Any other value, and the structured-output channel for a model on Ollama Cloud (which ignores it), MUST be refused before any model call.
 
 #### Scenario: Structured output on Ollama Cloud
 
 - **WHEN** a run's configuration selects structured output as the answer channel and the run includes gemma4:31b on Ollama Cloud
+- **THEN** the runner exits non-zero before any model call and names the setting
+
+#### Scenario: An unknown answer channel
+
+- **WHEN** a run's configuration names an answer channel other than the tool or structured output
 - **THEN** the runner exits non-zero before any model call and names the setting
 
 ### Requirement: Call limit
@@ -215,11 +234,11 @@ The harness SHALL get access tokens from Keycloak's token endpoint by client cre
 
 ### Requirement: Closed-book arm
 
-A0 SHALL give the model no documents and no retrieval tool; the only tool it offers is the answer-submission tool. Its one completion per question SHALL be scored in every question set the question belongs to.
+A0 SHALL give the model no documents and no retrieval tool; it offers at most the answer-submission tool. Its one completion per question SHALL be scored in every question set the question belongs to.
 
 #### Scenario: Closed book
 
-- **WHEN** a question is asked in A0
+- **WHEN** a question is asked in A0 under the default tool channel
 - **THEN** the request carries no documents and no tool other than the answer-submission tool
 
 ### Requirement: Long-context arm
@@ -879,8 +898,8 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 
 #### Scenario: A run from before the answer tool
 
-- **WHEN** the named baseline's manifest records no answer channel for its arms, or a different one
-- **THEN** the report command refuses and names the answer channels
+- **WHEN** the run under report and the named baseline record different answer channels for their arms, where a manifest from before answer channels were recorded counts as recording none
+- **THEN** the report command refuses and names both sides' answer channels
 
 #### Scenario: Evaluation run against a full baseline
 
@@ -899,12 +918,17 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 
 ### Requirement: Configuration hash
 
-The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest, the policy revision and each arm's answer channel.
+The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest, the policy revision and the answer channel of each of the five base arms (A0, A1, A2, A2b, A3), whichever arms the run selects.
 
 #### Scenario: Answer channel in the hash
 
 - **WHEN** two runs on the same stack differ only in A0's and A1's answer channel
 - **THEN** their configuration hashes differ
+
+#### Scenario: A one-arm run records every base arm's channel
+
+- **WHEN** a run selects only A3, or only an A4-onward arm
+- **THEN** its manifest records the answer channel of all five base arms, so it is comparable with a five-arm baseline that used the same channels
 
 ### Requirement: Sanity checks
 

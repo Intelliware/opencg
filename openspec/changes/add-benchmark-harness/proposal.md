@@ -57,6 +57,7 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
 
 ## Deviations from the roadmap
 
+- **A0 has an answer tool.** The Now summary called A0 "no tools" and the method "a no-tools control". gemma4:31b on Ollama Cloud ignores structured output (task 3.1), so A0 and A1, like every arm, end with a `submit_answer` tool, and A0 has no retrieval tool instead of no tool (design D4, open question 2). This change edits the two phrases to "no retrieval tool" and "a closed-book control with no retrieval tool".
 - **A1 is narrowed.** The Now summary says A1 gets "the persona's entitled documents". All of them come to about 1.4 million tokens, over any context window, so A1 uses the documents of the question's divisions (design D3). The owner approved the new wording on 2026-12-02, and this change edits the summary line to match.
 - **Who asks what.** The item says every question is asked "as the entitled persona and as `demo-reader`". A question with no confidential document is asked once, because both identities are entitled to it; unanswerable questions are asked as their division's account; the reader set covers questions with a confidential document only. The item's Scope is edited to say so.
 - **No scheduled run.** The item says "by hand or nightly with keys". This change ships no schedule; the docs describe a nightly-sized slice an operator can schedule. The item's Scope is edited to say so.

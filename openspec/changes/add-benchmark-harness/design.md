@@ -108,7 +108,7 @@ A run that fails check 1, 2 or 6 may continue only with `BENCH_UNPINNED=1`, and 
 
 **A4 onward** is A3 against a later stack, labelled with its git SHA and configuration hash (D15).
 
-### D4. One agent loop and a structured final answer
+### D4. One agent loop and one final-answer channel
 
 Every arm uses the same loop and the same **shared instruction**, byte for byte:
 
@@ -118,17 +118,23 @@ The instruction is the first system block; A1's documents follow in a separate s
 
 **Final answer.** JSON `{"answer": str, "abstain": bool, "citations": [str]}`. The `citations` field's schema description repeats: document IDs or source URIs, not titles.
 - **Every arm ends with `submit_answer`** (open question 2, option (a); revised 2026-12-10). It is a tool whose strict schema is the answer schema. A2, A2b and A3 are offered it beside their tools, and alone in the final turn. A0 and A1 are offered it alone, so they have no retrieval tool, where they first had no tool at all.
-- **One model turn in A0 and A1.** Their first turn ends the conversation, and no tool call counts toward the call limit:
-  - a valid `submit_answer` call is the answer;
-  - with no `submit_answer` call, a JSON answer object in the reply's text is accepted, as it is in every arm;
-  - a plain-text reply, a malformed call or a call to a tool that wasn't offered is missing as `unparseable`, with its ending evidence (below). The tool isn't run, and its name is kept.
+- **One model turn in A0 and A1.** Their first turn ends the conversation, and no tool call counts toward the call limit. The turn is read in this order, and the first rule that applies decides:
+  1. a `submit_answer` call is the answer if its arguments match the schema, and `unparseable` if they don't; no other call in the turn runs;
+  2. otherwise, a call to a tool that wasn't offered is `unparseable`, naming the tool, even if the text also holds a JSON answer; the tool isn't run;
+  3. otherwise, a JSON answer object in the reply's text is the answer, as in every arm;
+  4. otherwise, the reply is `unparseable`.
+
+  Every `unparseable` ending keeps its ending evidence (below). Under `final_answer: structured`, `submit_answer` wasn't offered, in any arm, so rule 1 doesn't apply and a call to it falls under rule 2; its arguments are still kept for the leak scorer.
 - **One answer channel per run, in every arm.** `final_answer` in `bench/config.yaml` (first named `retrieval_final_answer`) sets it. `tool` is the default and the plan's. `structured` uses structured outputs (Anthropic `output_config.format`, Ollama `format`) and offers no `submit_answer`, so A0, A1 and the final turn carry no tool at all. No request carries both, so a conversation can't answer twice. The runner refuses `structured` for an Ollama Cloud model, which ignores `format` (task 3.1), and refuses any other value.
 - **The tool isn't forced.** Neither provider is told to call it (`tool_choice`): Anthropic accepts only `auto` or `none` with thinking on, and Ollama's chat API has no such option. A model that still answers in plain text is missing, which the A0 and A1 check before the baseline (task 3.11), calibration and the 5% rule (D10) measure.
 - **The shared instruction is unchanged**, byte for byte; option (b), adding a sentence to it, was not taken. It already names the tool's fields (`abstain`, `citations`).
+- **The closed-book permission still holds.** The instruction says to answer from the model's own knowledge when it is given no documents or tools. `submit_answer` is a tool, so A0's offer could be read as withdrawing that permission. The tool's description therefore says what it is, the same in every arm: "Give your final answer. Call this once, when you are done. It only records your answer: it is not a source of documents or information." So A0 is still given nothing to draw on. The A0 sanity check (D14) and the calibration audit (task 7.2) read A0's answers on questions that aren't `fictional`, which is where a withdrawn permission would show as abstentions.
+- **`answer_channels`** is a fixed map over the five base arms, `{"A0": …, "A1": …, "A2": …, "A2b": …, "A3": …}`, whatever `ARMS=` selects; an A4-onward arm is A3 against a later stack and takes A3's channel. So a one-arm `KEEP=` or `REFRESH_REFERENCE=1` run records the same map as the five-arm baseline it is compared with. Its values are `submit_answer` or `structured output`.
 - **Before any run.** This is a pre-run design change. No baseline or scored run has happened (task 9.2 is open). The only harness run so far, task 3.1's one-question calibration run, was A3 only, and A3's answer channel doesn't change.
   - **Nothing moves:** nothing published is re-scored, and no pre-registered number moves.
   - **The scorer stays at 2.6:** it reads a parsed answer the same way whichever channel brought it.
-  - **Recorded:** the manifest records each arm's answer channel (`answer_channels`), and the configuration hash and the comparability check cover it (D15). A run from before this change records none, so it is never compared with, resumed as, or refreshed into a later one.
+  - **Recorded:** the manifest records each arm's answer channel (`answer_channels`), and the configuration hash, the comparability check and a resumed run's check cover it (D15, D10). A run from before this change records none, so it is never compared with, resumed as, or refreshed into a later one.
+  - **Why the configuration hash too:** the hash labels an A4-onward row, and `REFRESH_REFERENCE=1` refuses a re-run whose hash differs. It covers the stack, and with this change also the one harness setting that changes what every arm's model is offered; the shared instruction, model settings and scorer version stay in the comparability check alone, as before.
   - **For the statistician:** task 8.1 carries a note that A0's and A1's answer channel changed before any run.
 - **Cost.** The tool's definition adds about 150 input tokens to each A0 and A1 request, well inside the planning values (D9). A1's cached prefix includes it, the same in every A1 request, so caching is unchanged.
 
