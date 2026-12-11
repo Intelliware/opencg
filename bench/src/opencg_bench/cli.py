@@ -45,6 +45,7 @@ from opencg_bench.stack import (
 
 # Flags that fix a run's plan; a resumed run restores them from its manifest.
 RUN_OPTION_FLAGS = ("arms", "models", "runs", "kinds", "slice", "limit", "corpus")
+PUBLIC_OPTION_FLAGS = ("arms", "models", "runs", "sample", "limit")
 
 # the keys, and the chat endpoint that decides where the chat key may go
 KEY_NAMES = [
@@ -248,6 +249,176 @@ async def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _same_set(given: str, label: str) -> bool:
+    """`SET=` given with `RESUME=` names the run's set (its version optional)."""
+    name, _, version = given.partition("@")
+    run_name, _, run_version = label.partition("@")
+    return name == run_name and (not version or version == run_version)
+
+
+async def _public_run(args: argparse.Namespace) -> int:
+    """`make bench-public`: a public set (add-public-benchmarks D9). A retrieval set needs
+    no key and no model; an answering set runs through the harness's Runner."""
+    from opencg_bench import public
+    from opencg_bench import public_run as pr
+    from opencg_bench.runner import CorpusRef
+
+    cfg = load_config()
+    pub = cfg.get("public") or {}
+    previous = None
+    if args.resume:
+        given = [f"--{n}" for n in PUBLIC_OPTION_FLAGS if getattr(args, n) is not None]
+        if given:
+            print(
+                f"✗ RESUME restores the run's own options; drop {', '.join(given)}", file=sys.stderr
+            )
+            return 2
+        resumed = RunStore(args.resume)
+        if not resumed.manifest_path.is_file():
+            print(f"✗ there is no run {args.resume} to resume", file=sys.stderr)
+            return 2
+        previous = resumed.manifest()
+        if previous.get("run_type") != "public":
+            print(
+                f"✗ {args.resume} is not a public run; resume it with make bench", file=sys.stderr
+            )
+            return 2
+        if args.set and not _same_set(args.set, previous["set"]):
+            print(f"✗ {args.resume} ran {previous['set']}, not {args.set}", file=sys.stderr)
+            return 2
+    elif not args.set:
+        print("✗ name a public set: make bench-public SET=<name>", file=sys.stderr)
+        return 2
+    ref = public.resolve_public(previous["set"] if previous else args.set)
+    ep = endpoints()
+    run_id = args.resume or new_run_id(dt.datetime.now(dt.UTC), head_sha())
+    store = RunStore(run_id)
+    if args.concurrency:
+        cfg["concurrency"] = args.concurrency
+    restored = previous or {}
+    arms = restored.get("arms") or (
+        args.arms.split(",") if args.arms else pr.DEFAULT_ARMS[ref.task]
+    )
+    limit = restored.get("limit") if previous else args.limit
+    gate = cost_gate_options()
+    async with httpx.AsyncClient() as http:
+        secrets: dict[str, str] = {}
+        tokens = TokenCache(ep.token_url, secrets, http)
+        stack = LiveStack(ep, http, tokens, cfg)
+        if ref.task == "retrieval":
+            if args.models or args.sample:
+                print(
+                    f"✗ {ref.label} is scored on retrieval only: it has no answering model "
+                    "and no sample; leave MODELS and SAMPLE out",
+                    file=sys.stderr,
+                )
+                return 2
+            opts = pr.PublicOptions(
+                arms=arms,
+                models=[],
+                runs=int(restored.get("runs") or args.runs or 1),
+                limit=limit,
+                resume=args.resume,
+                retry_missing=args.retry_missing,
+                unpinned_ok=os.environ.get("BENCH_UNPINNED") == "1",
+            )
+            secrets.update(load_secrets({READER}))  # serially, kcadm
+            rs = public.load_retrieval(ref)
+            run = pr.RetrievalRun(stack, rs, store, int(cfg.get("concurrency", 8)))
+            await pr.start_retrieval(run, ref, opts)
+            keys = pr.retrieval_keys(rs, opts.arms, opts.runs, opts.limit)
+            print(f"• run {run_id}: {len(keys)} retrievals, no model cost")
+            done = await run.execute(keys, opts.retry_missing)
+        else:
+            import anthropic
+
+            from opencg_bench.models import ModelSetupError, check_keys, setup_models
+
+            model_keys = restored.get("models") or (
+                args.models.split(",") if args.models else plan_models(cfg)
+            )
+            unknown = [k for k in model_keys if k not in cfg["models"]]
+            if unknown:
+                print(f"✗ unknown model(s) {', '.join(unknown)}", file=sys.stderr)
+                return 2
+            keys_env = read_env(KEY_NAMES)
+            try:
+                check_keys(cfg, model_keys, keys_env)
+            except ModelSetupError as exc:
+                print(f"✗ {exc}", file=sys.stderr)
+                return 2
+            seed = str(restored.get("sample_seed") or pub.get("sample_seed") or "")
+            if not seed:
+                print("✗ bench/config.yaml has no public.sample_seed", file=sys.stderr)
+                return 2
+            default = int(pub.get("per_type", public.DEFAULT_PER_TYPE))
+            sample_arg = restored.get("sample") if previous else (args.sample or str(default))
+            per_type = None if sample_arg == "all" else int(sample_arg)
+            ds = public.load_multihop(ref)
+            ds.questions = public.sample(ds.questions, seed, per_type)
+            cfg["planning"] = pr.public_planning(cfg, ref.name)
+            model_ids = {k: cfg["models"][k]["model"] for k in model_keys}
+            runner = Runner(
+                ds,
+                CorpusRef(ref.root, ref.label, ref.sources_sha256, True, ref.tree_sha256),
+                {},
+                cfg,
+                load_prices(),
+                stack,
+                {},
+                model_ids,
+                {},
+                store,
+                tokens,
+            )
+
+            async def prepare() -> None:
+                setup = await setup_models(
+                    cfg, model_keys, keys_env, http, lambda k: anthropic.AsyncAnthropic(api_key=k)
+                )
+                runner.models.update(setup.clients)
+                runner.windows.update(setup.windows)
+                runner.window_sources.update(setup.window_sources)
+                runner.digests.update(setup.digests)
+                secrets.update(load_secrets({READER}))  # serially, kcadm
+
+            runner.prepare = prepare
+            opts = pr.PublicOptions(
+                arms=arms,
+                models=model_keys,
+                runs=int(restored.get("runs") or (args.runs if args.runs is not None else 3)),
+                per_type=per_type,
+                default_per_type=default,
+                limit=limit,
+                resume=args.resume,
+                retry_missing=args.retry_missing,
+                unpinned_ok=os.environ.get("BENCH_UNPINNED") == "1",
+                **gate,
+            )
+            await pr.start_answering(runner, ref, opts, seed)
+            est = runner.session_estimate
+            assert est is not None
+            print(
+                f"• run {run_id}: {est.conversations} conversations, about US${est.usd:.2f}, "
+                f"about {est.hours:.2f} h"
+            )
+            done = await pr.run_answering(runner, opts, seed)
+    print(f"✓ {done} run; score with: make bench-public-report RUN={run_id}")
+    return 0
+
+
+def _public_report(args: argparse.Namespace) -> int:
+    from opencg_bench import public_report
+
+    store = RunStore(args.run)
+    baseline = RunStore(args.baseline) if args.baseline else None
+    card = public_report.build(store, baseline)
+    print(f"✓ {store.dir / 'scorecard.md'}")
+    if not card["publishable"]:
+        print("  note: not publishable: " + "; ".join(card["unpublishable_reasons"]))
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     store = RunStore(args.run)
     baselines = [RunStore(b) for b in args.baseline.split(",")] if args.baseline else []
@@ -318,6 +489,19 @@ def main(argv: list[str] | None = None) -> int:
         help="the gated metric the change targets: its registered one by default, else "
         "entitled accuracy (D16 S5)",
     )
+    pr = sub.add_parser("public-run", help="run a public set against the live dev stack")
+    pr.add_argument("--set", help="a set in demo/public-sets.json: <name>[@<version>]")
+    pr.add_argument("--arms")
+    pr.add_argument("--models")
+    pr.add_argument("--runs", type=int)
+    pr.add_argument("--sample", help="questions per type, or all (MultiHop-RAG only)")
+    pr.add_argument("--limit", type=int)
+    pr.add_argument("--resume")
+    pr.add_argument("--retry-missing", action="store_true")
+    pr.add_argument("--concurrency", type=int)
+    prep = sub.add_parser("public-report", help="score a public run offline")
+    prep.add_argument("--run", required=True)
+    prep.add_argument("--baseline")
     tgt = sub.add_parser(
         "target", help="register a change's target metric in the ledger before its run"
     )
@@ -338,6 +522,10 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_run(args))
         if args.cmd == "target":
             return _target(args)
+        if args.cmd == "public-run":
+            return asyncio.run(_public_run(args))
+        if args.cmd == "public-report":
+            return _public_report(args)
         return _report(args)
     except (RunError, ReportError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
@@ -348,9 +536,18 @@ def main(argv: list[str] | None = None) -> int:
         from opencg_bench.preflight import PreflightError
         from opencg_bench.prereg import PreregError
         from opencg_bench.prices import CostGateError
+        from opencg_bench.public import PublicSetError
+        from opencg_bench.public_report import PublicReportError
 
         if isinstance(
-            exc, PreflightError | PreregError | CostGateError | ModelSetupError | SecretError
+            exc,
+            PreflightError
+            | PreregError
+            | CostGateError
+            | ModelSetupError
+            | SecretError
+            | PublicSetError
+            | PublicReportError,
         ):
             print(f"✗ {exc}", file=sys.stderr)
             return 1
