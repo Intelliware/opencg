@@ -49,7 +49,7 @@
 
 ## 8. Verification
 
-- [ ] 8.1 Offline: `make lint typecheck test-ingestion test-pipeline test-shared test-ui storybook check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-connector-framework --strict`
+- [x] 8.1 Offline: `make lint typecheck test-ingestion test-pipeline test-shared test-ui storybook check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-connector-framework --strict`
 - [ ] 8.2 Live stack (owner): `make db-apply SQL=110_connector_state.sql`, rebuild the ingestion, pipeline and admin UI images, then `make smoke` and `make e2e`
 - [ ] 8.3 Live stack (owner): add a scheduled git source for a small public repository to `opencg.yaml`, rebuild and restart ingestion (the file is baked into the image), and check that `/connectors` shows it `scheduled`, that a second run inside the interval is skipped as unchanged (`opencg-ingest source <name>` prints `unchanged`), and that `/ingestion` shows the source row
 
