@@ -23,8 +23,15 @@ export function EntityRow({ entity }: EntityRowProps) {
         tombstoned && "opacity-55",
       )}
     >
-      <span className="truncate" title={entity.source_uri}>
-        {entity.title ?? entity.source_uri}
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate" title={entity.source_uri}>
+          {entity.title ?? entity.source_uri}
+        </span>
+        {entity.description ? (
+          <span className="truncate text-xs text-muted-foreground" title={entity.description}>
+            {entity.description}
+          </span>
+        ) : null}
       </span>
       <span className="font-mono text-xs text-muted-foreground">{entity.source}</span>
       <span className="text-xs text-muted-foreground">{entity.classification}</span>

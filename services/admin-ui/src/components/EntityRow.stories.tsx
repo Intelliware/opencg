@@ -42,5 +42,20 @@ export const NoTitle: Story = {
   args: { entity: { ...base.entity, title: null } },
 };
 
+export const WithDescription: Story = {
+  args: {
+    entity: {
+      ...base.entity,
+      description:
+        "Shows how prompt caching cuts latency and cost for long, repeated prompts, with timings for each call.",
+      doc_type: "notebook",
+    },
+  },
+};
+
+export const WithoutDescription: Story = {
+  args: { entity: { ...base.entity, description: null } },
+};
+
 export const Empty: Story = NoTitle;
 export const Error: Story = Tombstoned;

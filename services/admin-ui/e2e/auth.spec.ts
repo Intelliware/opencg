@@ -95,6 +95,17 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
         WHERE principal = 'bob' AND action = 'entity.tombstone' AND resource = ${lit(entityId)}`);
       expect(denials, "access_audit_log rows for bob's tombstone").toEqual([["deny", "insufficient_role"]]);
     });
+
+    test("a reader sees no Edit button on an entity's description", async ({ page, run }) => {
+      const [[entityId]] = sql(`
+        SELECT entity_id FROM opencg.entity
+        WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+        ORDER BY source_uri LIMIT 1`);
+      await page.goto(`/entities/${entityId}`);
+      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      await expect(page.getByTestId("description-editor")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    });
   });
 
   test("an admin action is attributed to the signed-in user", async ({ page, pipeline, run }) => {

@@ -42,10 +42,10 @@
 
 ## 7. Minimal admin UI
 
-- [ ] 7.1 `EntityRow`: muted, truncated description line under the title with a tooltip; nothing extra when null
-- [ ] 7.2 `EntityDetail`: Description, Document type and Owner rows above the metadata; descriptions under lineage parent and children
-- [ ] 7.3 Stories with and without a description for both components; unit tests for both states
-- [ ] 7.4 If `redesign-admin-data-pages` has replaced these components before this lands, drop 7.1–7.3 and confirm the redesigned pages read the new fields instead
+- [x] 7.1 `EntityRow`: muted, truncated description line under the title with a tooltip; nothing extra when null
+- [x] 7.2 `EntityDetail`: Description, Document type and Owner rows above the metadata; descriptions under lineage parent and children
+- [x] 7.3 Stories with and without a description for both components; unit tests for both states
+- [x] 7.4 If `redesign-admin-data-pages` has replaced these components before this lands, drop 7.1–7.3 and confirm the redesigned pages read the new fields instead (checked 2026-12-11: #36 has not landed, `EntityRow` and `EntityDetail` are still today's components, so 7.1–7.3 are implemented here; whichever lands second rebases)
 
 ## 7b. Editable descriptions
 
@@ -54,8 +54,8 @@
 - [x] 7b.3 `storage/catalog.py`: `edit_description(tenant, entity_id, text | None, principal, correlation_id)` updating the row and inserting the log row in one transaction; upsert keeps edited descriptions; fake `_Pool` / `_Conn` tests. While a description is edited, `metadata.description_derived_source` keeps the rule's source so a reset can restore it without ingestion code in the pipeline
 - [x] 7b.4 `admin_routes.py`: `PATCH /entities/{entity_id}` with validation (D16), entitlement 404, tombstoned 409; `security.py` `ROUTE_ACTIONS` entry `entity.edit`; route tests for every scenario in `specs/retrieval-pipeline/spec.md`. `entity.edit` is also in `STATE_CHANGING`, so the allow row in `access_audit_log` is written in the edit's transaction, like a tombstone
 - [x] 7b.5 `infra/opa/data/opencg.json`: `entity.edit` for `admin`; `admin_test.rego` cases; `make opa-revision && make opa-test`
-- [ ] 7b.6 Admin UI: proxy route under `src/app/api/proxy/entities/[id]`, `DescriptionEditor` component with stories (view, editing, edited with derived text, error) and tests; wired into `EntityDetail` for admins
-- [ ] 7b.7 e2e: an admin edits and resets a description; a reader sees no Edit button
+- [x] 7b.6 Admin UI: proxy route under `src/app/api/proxy/entities/[id]`, `DescriptionEditor` component with stories (view, editing, edited with derived text, error) and tests; wired into `EntityDetail` for admins. `adminWrite()` from `surface-admin-write-errors` is not on this branch, so the save uses the existing write pattern (`fetch` to the proxy route, `checkProxyAuth` for 401/403, the pipeline's error message shown in the editor); switch to `adminWrite()` when that change lands. The proxy route is `PATCH` in `src/app/api/proxy/entities/[id]/route.ts`, passing the pipeline's status and body through; Edit is offered when the session has the `admin` role (always in `none` mode, where the pipeline's stub identity decides)
+- [x] 7b.7 e2e: an admin edits and resets a description; a reader sees no Edit button (written in `e2e/entities.spec.ts` and `e2e/auth.spec.ts`; not run here, it needs the live stack: runs with `make e2e` in 8.4)
 
 ## 8. Verification on the live stack
 

@@ -7,7 +7,13 @@ import { EntityDetail } from "@/components/EntityDetail";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
-export function EntityDetailView({ entity }: { entity: Entity }) {
+export function EntityDetailView({
+  entity,
+  canEditDescription = false,
+}: {
+  entity: Entity;
+  canEditDescription?: boolean;
+}) {
   const router = useRouter();
   const [showFullBody, setShowFullBody] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,6 +44,28 @@ export function EntityDetailView({ entity }: { entity: Entity }) {
     router.refresh();
   };
 
+  // Resolves to an error message for the editor to show, or nothing on success.
+  const handleSaveDescription = async (text: string | null): Promise<string | null> => {
+    setDenied(null);
+    const res = await fetch(`/api/proxy/entities/${entity.entity_id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ description: text }),
+    });
+    const auth = await checkProxyAuth(res, "edit this entity's description");
+    if (auth.kind === "signin") return null;
+    if (auth.kind === "denied") return auth.message;
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as {
+        detail?: { message?: string } | string;
+      };
+      const message = typeof body.detail === "string" ? body.detail : body.detail?.message;
+      return `Save failed (${res.status})${message ? `: ${message}` : ""}`;
+    }
+    router.refresh();
+    return null;
+  };
+
   return (
     <>
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
@@ -51,6 +79,8 @@ export function EntityDetailView({ entity }: { entity: Entity }) {
         showFullBody={showFullBody}
         onToggleFullBody={() => setShowFullBody((v) => !v)}
         onTombstone={busy ? undefined : handleTombstone}
+        canEditDescription={canEditDescription}
+        onSaveDescription={handleSaveDescription}
       />
     </>
   );

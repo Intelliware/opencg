@@ -33,6 +33,18 @@ describe("EntityRow", () => {
     expect(screen.getByText("RIP")).toBeInTheDocument();
   });
 
+  it("shows the description on a muted line with the full text as a tooltip", () => {
+    render(<EntityRow entity={{ ...base, description: "What this document is for." }} />);
+    const line = screen.getByText("What this document is for.");
+    expect(line).toHaveAttribute("title", "What this document is for.");
+    expect(line).toHaveClass("text-muted-foreground", "truncate");
+  });
+
+  it("adds no line when the description is null", () => {
+    const { container } = render(<EntityRow entity={{ ...base, description: null }} />);
+    expect(container.querySelectorAll(".text-muted-foreground.truncate")).toHaveLength(0);
+  });
+
   it("links to the detail page", () => {
     render(<EntityRow entity={base} />);
     expect(screen.getByRole("link")).toHaveAttribute("href", "/entities/e1");

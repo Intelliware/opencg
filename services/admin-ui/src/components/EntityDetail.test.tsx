@@ -102,4 +102,58 @@ describe("EntityDetail", () => {
     );
     expect(screen.getByText("prompt caching")).toHaveAttribute("href", "/queries/9");
   });
+
+  it("shows Description, Document type and Owner above the metadata", () => {
+    render(
+      <EntityDetail
+        entity={{
+          ...base,
+          description: "What this policy is for.",
+          doc_type: "policy",
+          owner: "Chief Human Resources Officer",
+          lineage: {
+            parent: null,
+            children: [
+              { entity_id: "c1", title: "y (chunk 0)", source_uri: "u#0", description: "Chunk lead." },
+              { entity_id: "c2", title: "y (chunk 1)", source_uri: "u#1", description: null },
+            ],
+          },
+        }}
+      />,
+    );
+    const description = screen.getByText("What this policy is for.");
+    const metadata = screen.getByRole("heading", { name: "Metadata" });
+    expect(
+      description.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("Document type")).toBeInTheDocument();
+    expect(screen.getByText("policy")).toBeInTheDocument();
+    expect(screen.getByText("Owner")).toBeInTheDocument();
+    expect(screen.getByText("Chunk lead.")).toBeInTheDocument();
+  });
+
+  it("without a description shows no Document type or Owner rows", () => {
+    render(<EntityDetail entity={{ ...base, description: null }} />);
+    expect(screen.getByText("No description.")).toBeInTheDocument();
+    expect(screen.queryByText("Document type")).not.toBeInTheDocument();
+    expect(screen.queryByText("Owner")).not.toBeInTheDocument();
+  });
+
+  it("offers Edit only to admins, and not on a tombstoned entity", () => {
+    const onSave = vi.fn();
+    const { rerender } = render(<EntityDetail entity={{ ...base, description: "d" }} />);
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    rerender(
+      <EntityDetail entity={{ ...base, description: "d" }} canEditDescription onSaveDescription={onSave} />,
+    );
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    rerender(
+      <EntityDetail
+        entity={{ ...base, description: "d", tombstoned_at: new Date().toISOString() }}
+        canEditDescription
+        onSaveDescription={onSave}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
 });

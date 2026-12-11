@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth/oidc", () => ({ refreshTokens: vi.fn() }));
 
 const { listEntities, tombstoneEntity, runGit } = await import("./api");
-const { DELETE } = await import("@/app/api/proxy/entities/[id]/route");
+const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -115,6 +115,31 @@ describe("pipeline calls in oidc mode", () => {
       action: "tombstone this entity",
       message: "You don't have permission to tombstone this entity.",
     });
+  });
+
+  it("forwards a description edit with the token and passes the pipeline's answer through", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(
+      Response.json({ detail: { code: "invalid_arguments", message: "too long" } }, { status: 422 }),
+    );
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: "New." }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(422);
+    expect((await res.json()).detail.code).toBe("invalid_arguments");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/entities\/e1$/);
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe('{"description":"New."}');
+    expect(sentAuthorization()).toBe("Bearer alice-token");
+  });
+
+  it("names the description edit in a 403 from the entity proxy", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: null }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(403);
+    expect((await res.json()).action).toBe("edit this entity's description");
   });
 
   it("names graph actions in a 403 from the graph proxy", async () => {
