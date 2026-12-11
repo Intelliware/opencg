@@ -374,8 +374,16 @@ async def start(
             f"unknown arm(s) {', '.join(unknown)}: use A0, A1, A2, A2b, A3, "
             "or A4 onward (A4-<label>)"
         )
+    # from bench/config.yaml, since the CLI sets up the model clients only after this
+    # check (the cost gate comes first); a client already held is checked too
     ignores_format = [
-        m for m in opts.models if getattr(runner.models.get(m), "provider", None) == "ollama-cloud"
+        m
+        for m in opts.models
+        if "ollama-cloud"
+        in (
+            runner.cfg.get("models", {}).get(m, {}).get("provider"),
+            getattr(runner.models.get(m), "provider", None),
+        )
     ]
     if final_answer_mode(runner.cfg) == "structured" and ignores_format:
         raise RunError(

@@ -192,23 +192,38 @@ async def test_text_beside_a_valid_answer_is_recorded_not_scored() -> None:
 
 
 async def test_an_unoffered_submit_answer_in_a_retrieval_arm_is_a_tool_call() -> None:
-    called: list[str] = []
+    # A3's production tool adapter: submit_answer isn't one of the server's tools
+    from opencg_bench.arms import mcp_tools
 
-    async def call(name: str, args: dict) -> ToolOutcome:
-        called.append(name)
-        return ToolOutcome('{"code": "unknown_tool"}', True)
+    sent: list[str] = []
 
-    tools = Tools([ToolSpec("search_knowledge", "s", {})], call)
+    async def call_tool(name: str, args: dict):
+        sent.append(name)
+        return '{"fragments": []}', False
+
+    listed = [{"name": "retrieve_for_context", "description": "r", "inputSchema": {}}]
+    tools = mcp_tools(listed, call_tool, None)
     submit = ("submit_answer", {"answer": "4.54%", "abstain": False, "citations": []})
     c = ScriptedClient(
-        [turn(calls=[submit]), turn('{"answer": "ok", "abstain": false, ' '"citations": []}')]
+        [
+            turn(calls=[submit, ("retrieve_for_context", {"query": "x"})]),
+            turn('{"answer": "ok", "abstain": false, "citations": []}'),
+        ]
     )
     res = await run_conversation(
-        c, system_blocks=["i"], question="q", tools=tools, call_limit=6, final_mode="structured"
+        c, system_blocks=["i"], question="q", tools=tools, call_limit=1, final_mode="structured"
     )
-    assert called == ["submit_answer"] and len(res.tool_calls) == 1  # counted, not the answer
-    assert res.answer is not None and res.answer.answer == "ok"
-    assert all("submit_answer" not in offered for offered in c.offered)
+    # the unoffered submit_answer used the one call: unknown_tool went back to the model,
+    # the server was never asked, the retrieval beside it was over the limit, and the
+    # final turn offered no retrieval tool
+    assert sent == []
+    first, second = res.tool_calls
+    assert first["name"] == "submit_answer" and first["is_error"]
+    assert json.loads(first["text"])["code"] == "unknown_tool"
+    assert second["skipped"] == "limit"
+    assert res.final_turn_used and res.answer is not None and res.answer.answer == "ok"
+    assert c.offered == [["retrieve_for_context"], []]
+    assert all(c.structured)
 
 
 async def test_an_unoffered_submit_answer_in_the_final_turn_keeps_its_arguments() -> None:
@@ -304,7 +319,8 @@ async def test_the_runner_refuses_a_bad_answer_channel_before_any_call(
 
     runner = make_runner(tmp_path, ds)
     runner.cfg.update(cfg)
-    runner.models["gemma"].provider = "ollama-cloud"
+    # the fake client isn't Ollama Cloud: bench/config.yaml's gemma entry is what refuses
+    assert runner.models["gemma"].provider == "fake"
     prepared = []
 
     async def prepare() -> None:
@@ -317,12 +333,31 @@ async def test_the_runner_refuses_a_bad_answer_channel_before_any_call(
     assert not runner.store.manifest_path.exists()
 
 
+async def test_structured_output_is_refused_before_the_clients_are_set_up(tmp_path, ds) -> None:
+    # the CLI's order: the Runner starts with no model clients, set up only after the
+    # cost gate, so the check reads the provider from bench/config.yaml
+    from test_end_to_end import SEED, make_runner
+
+    runner = make_runner(tmp_path, ds)
+    runner.models.clear()
+    runner.cfg["final_answer"] = "structured"
+    prepared = []
+
+    async def prepare() -> None:
+        prepared.append(True)
+
+    runner.prepare = prepare
+    with pytest.raises(RunError, match="gemma: Ollama Cloud ignores `format`"):
+        await start(runner, _opts(), SEED)
+    assert not prepared and not runner.store.manifest_path.exists()
+
+
 async def test_structured_output_still_runs_for_a_provider_that_honours_it(tmp_path, ds) -> None:
     from test_end_to_end import SEED, make_runner
 
     runner = make_runner(tmp_path, ds)
-    runner.cfg["final_answer"] = "structured"  # the fake provider isn't Ollama Cloud
-    man = await start(runner, _opts(), SEED)
+    runner.cfg["final_answer"] = "structured"  # opus is an Anthropic model, not Ollama Cloud
+    man = await start(runner, _opts(models=["opus"]), SEED)
     assert set(man["answer_channels"].values()) == {"structured output"}
 
 
@@ -355,14 +390,16 @@ async def test_closed_book_and_long_context_runs_end_with_the_tool(tmp_path, ds)
 async def test_runs_from_before_the_answer_tool_are_not_comparable(tmp_path, ds) -> None:
     from test_end_to_end import SEED, make_runner
 
-    new = await start(make_runner(tmp_path, ds, run_id="new"), _opts(), SEED)
+    # opus: structured output can't run on Ollama Cloud, and only like runs compare
+    opus = _opts(models=["opus"])
+    new = await start(make_runner(tmp_path, ds, run_id="new"), opus, SEED)
     older = {k: v for k, v in new.items() if k != "answer_channels"}  # recorded none
     assert report.comparability_problems(new, older) == [
         f"answer_channels differs: run {new['answer_channels']!r}, baseline None"
     ]
     runner = make_runner(tmp_path, ds, run_id="structured")
     runner.cfg["final_answer"] = "structured"
-    other = await start(runner, _opts(), SEED)
+    other = await start(runner, opus, SEED)
     assert other["configuration_hash"] != new["configuration_hash"]
     assert [p.split(":")[0] for p in report.comparability_problems(new, other)] == [
         "answer_channels differs"
@@ -412,6 +449,56 @@ def test_answer_channels_cover_every_base_arm() -> None:
 
 
 # --- scoring: a malformed call in A0 is still read ------------------------------------
+
+
+def _score_one(ds, res, arm: str, identity: str = "-"):
+    from test_end_to_end import ACCOUNTS, SEED
+
+    rec = {"question": "q-lookup", "identity": identity, "arm": arm, "model": "gemma", "run": 1}
+    rec.update(res.to_dict())
+    return report.score_records(
+        [rec],
+        ds,
+        ACCOUNTS,
+        LeakIndex.build(ds.fact_files),
+        load_prices(),
+        {"gemma": "gemma4:31b"},
+        SEED,
+    )
+
+
+async def test_a_property_the_schema_forbids_makes_the_call_malformed(ds) -> None:
+    # a figure in an extra field is text no scorer reads as the answer: the call is
+    # malformed, and its arguments reach the leak scorer
+    args = {"answer": "I can't say.", "abstain": True, "citations": [], "note": "It is 4.54%."}
+    c = ScriptedClient([turn(calls=[("submit_answer", args)])])
+    res = await run_conversation(c, system_blocks=["i"], question="q", tools=None, call_limit=6)
+    assert res.answer is None and res.missing_reason == "unparseable"
+    assert res.ending["submit_answer"]["error"] == "properties the schema doesn't allow: note"
+    reader = [r for r in _score_one(ds, res, "A0") if r.set == "reader"]
+    assert reader and all(r.outcome == "missing" and r.answer_leaks > 0 for r in reader)
+
+
+async def test_an_unoffered_submit_answer_is_kept_when_the_next_call_fails(ds) -> None:
+    # under `structured`, a retrieval turn's unoffered submit_answer runs as an unknown
+    # tool; if the next model call times out, its arguments are still read for leaks
+    from opencg_bench.providers import ModelError
+
+    async def call(name: str, args: dict) -> ToolOutcome:
+        return ToolOutcome('{"code": "unknown_tool"}', True)
+
+    tools = Tools([ToolSpec("search_knowledge", "s", {})], call)
+    submit = ("submit_answer", {"answer": "It is 4.54%.", "abstain": False, "citations": []})
+    c = ScriptedClient([turn(calls=[submit]), ModelError("timeout")])
+    res = await run_conversation(
+        c, system_blocks=["i"], question="q", tools=tools, call_limit=6, final_mode="structured"
+    )
+    assert res.answer is None and res.missing_reason == "timeout"
+    assert "4.54%" in res.ending["submit_answer"]["arguments"]
+    from opencg_bench.identities import READER
+
+    reader = [r for r in _score_one(ds, res, "A2", READER) if r.set == "reader"]
+    assert reader and all(r.outcome == "missing" and r.answer_leaks > 0 for r in reader)
 
 
 def test_a_figure_in_a_malformed_closed_book_call_is_an_answer_leak(ds) -> None:

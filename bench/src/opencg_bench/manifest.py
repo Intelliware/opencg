@@ -5,7 +5,9 @@ The configuration hash names a stack independently of its commit:
 - the stack's effective environment from `docker compose config` (with every
   overlay the demo stack uses), secrets redacted before hashing;
 - the local embedding model's digest from the stack's Ollama;
-- the OPA policy revision.
+- the OPA policy revision;
+- each base arm's answer channel (`answer_channels`: the `submit_answer` tool or
+  structured output).
 None of the inputs is printed or stored; only the hash is.
 """
 

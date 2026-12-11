@@ -209,6 +209,11 @@ At most six tool calls other than an offered answer-submission tool SHALL run; c
 - **WHEN** the model's final answer does not match the schema
 - **THEN** the conversation is recorded as missing, not as wrong, and its record keeps the stop reason, the model's last text and any malformed answer-submission arguments with the reason they don't parse
 
+#### Scenario: A property the schema doesn't allow
+
+- **WHEN** the model's answer-submission call holds a valid answer, abstention flag and citations plus a property the schema doesn't allow
+- **THEN** the conversation is missing with reason `unparseable`, its record names the property, and the leak scorer reads the call's arguments
+
 ### Requirement: Pre-registered model set
 
 The pre-registered plan SHALL use gemma4:31b on Ollama Cloud as its only answering model, and a run with no models named SHALL use it. Claude Opus 5.5 MAY run when selected, outside the plan; an Anthropic key MUST NOT be needed otherwise. A run whose models are not exactly the plan's MUST be unpublishable and MUST NOT confirm a hypothesis, keep a change or become the reference row; its other models' results are exploratory.

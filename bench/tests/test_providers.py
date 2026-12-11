@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -186,10 +188,19 @@ async def test_ollama_errors_after_retries() -> None:
 
 @respx.mock
 async def test_ollama_structured_answer() -> None:
-    respx.post("https://ollama.test/api/chat").respond(200, json=ollama_body("ollama_answer"))
+    route = respx.post("https://ollama.test/api/chat").respond(
+        200, json=ollama_body("ollama_answer")
+    )
     async with httpx.AsyncClient() as http:
         client = OllamaClient(http, "https://ollama.test", None, "gemma4:31b", 8192)
         res = await run_conversation(
-            client, system_blocks=["i"], question="q", tools=None, call_limit=6
+            client,
+            system_blocks=["i"],
+            question="q",
+            tools=None,
+            call_limit=6,
+            final_mode="structured",
         )
     assert res.answer is not None and res.answer.answer == "4.54%"
+    body = json.loads(route.calls[0].request.content)
+    assert "format" in body and not body.get("tools")  # structured output, no tool
