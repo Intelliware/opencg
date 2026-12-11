@@ -234,6 +234,47 @@ services:
       start_period: 30s
     profiles: [dev]
 
+  # Optional cross-encoder for the pipeline's rerank stage (retrieval.rerank),
+  # in its own `rerank` profile so the default stack never downloads it:
+  # `make up-d RERANK=1` or `make demo-up RERANK=1`. Compose-internal only, with
+  # no host port: the pipeline reaches it at reranker:8080 and never sends
+  # `top_n` (unvalidated in llama.cpp, CVE-2026-52132; this build is later).
+  # The image and the model file are pinned, so a benchmark row names one model.
+  # Each (query, passage) pair gets 8192 / 4 = 2048 tokens and must fit one batch.
+  reranker:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13151
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --rerank
+      - --no-webui
+      - --alias
+      - bge-reranker-v2-m3
+      - --model-url
+      - https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/3093af03b1a635e67b084b1d8c03c5f5e020fd05/bge-reranker-v2-m3-Q8_0.gguf
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "4"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "2048"
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - reranker-models:/models
+    healthcheck:
+      # Healthy once the model is loaded; the first start downloads ~640 MB.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    profiles: [rerank]
+
   # -----------------------------------------------------------------------
   # Application services (built in Phase D/E/F/G)
   # -----------------------------------------------------------------------
@@ -247,6 +288,11 @@ services:
       # Derived from the Postgres credentials unless .env sets the URL itself
       # (e.g. to point at an external database).
       OPENCG__POSTGRES__URL: ${OPENCG__POSTGRES__URL:-postgresql://${OPENCG__POSTGRES__USER:-opencg}:${OPENCG__POSTGRES__PASSWORD:-opencg}@postgres:5432/${OPENCG__POSTGRES__DB:-opencg}}
+      # Rerank and compression switches, named so the rendered configuration (and
+      # the benchmark's configuration hash) shows them when set in the shell or
+      # .env. No default here: any value would override opencg.yaml.
+      OPENCG__RETRIEVAL__RERANK__ENABLED:
+      OPENCG__RETRIEVAL__COMPRESSION__ENABLED:
       <<: *opencg-auth-env
     depends_on:
       postgres: { condition: service_healthy }
@@ -353,3 +399,4 @@ volumes:
   qdrant-data:
   valkey-data:
   ollama-data:
+  reranker-models:
