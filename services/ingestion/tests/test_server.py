@@ -206,3 +206,31 @@ def test_guard_runs_before_the_response():
     (dep,) = server.app.router.dependencies
     assert dep.dependency is server.guard
     assert dep.scope == "function"
+
+
+def test_policy_unavailable_counts_ingestion_service_and_action(make_client):
+    from opencg_shared.metrics import REGISTRY
+    from opencg_shared.testing import FakeOpa
+
+    client = make_client()
+    client.app.state.opa = FakeOpa(unavailable=True)
+    before = (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total",
+            {"service": "ingestion", "action": "ingestion.read"},
+        )
+        or 0.0
+    )
+
+    resp = client.get("/connectors")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    after = (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total",
+            {"service": "ingestion", "action": "ingestion.read"},
+        )
+        or 0.0
+    )
+    assert after == before + 1.0

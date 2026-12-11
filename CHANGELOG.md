@@ -21,6 +21,8 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Alerting rules and Alertmanager in the observability overlay** (`add-alerting`): added `opencg_policy_unavailable_total{service,action}` across the pipeline and ingestion fail-closed 503 paths, eight Prometheus alert rules in `infra/prometheus/rules/opencg.rules.yml` (`OpencgTargetDown`, `OpencgRequestErrors`, `OpencgProviderErrors`, `OpencgPolicyUnavailable`, `OpencgToolLatencyHigh`, `OpencgDailyCostHigh`, `OpencgUnpricedTokens`, `OpencgAlertingWatchdog`) with offline `promtool` unit tests, `prom/alertmanager:v0.35.1` (loopback-only on port 9093, safe no-op default receivers) and the `opencg-alertmanager` Grafana datasource in the opt-in observability overlay (`make up-obs`), `make check-alerts` in `make ci-static`, alerting checks in `make smoke-obs`, and per-alert runbook sections in `docs/OPERATIONS.md`.
+
 - **Structured logs and Loki** (`add-log-aggregation`):
   - every service (pipeline, ingestion server and CLI, MCP server, admin UI server) writes one JSON line per log record to stderr, with `trace_id`, `span_id` and `correlation_id` when they are in scope;
   - one summary line per unit of work: a `request` line in the pipeline and ingestion service (route template, never the path or query string), a `tool call` line in the MCP server, a `pipeline call` line in the admin UI, and an `ingestion run finished` line under the run ID;

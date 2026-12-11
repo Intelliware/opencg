@@ -1,0 +1,115 @@
+# Prometheus alert rules for the opt-in observability overlay
+# (add-alerting, design D3-D5).
+#
+# Every expression aggregates onto allowlisted labels only (`job`, `tool`,
+# `stage`, `provider`, `model`, `error_code`, `action`) so notifications never
+# carry tenants, principals, hostnames (`instance`), query text or secrets.
+# Override thresholds by editing this file or pointing
+# OPENCG__PROMETHEUS__RULES_DIR at your own rules directory.
+
+groups:
+  - name: opencg
+    rules:
+      - alert: OpencgTargetDown
+        # Threshold: any scraped core service target down (up == 0) for 2m.
+        expr: min by (job) (up{job=~"pipeline|ingestion|mcp-server"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "openCG service {{ $labels.job }} is down"
+          description: "Prometheus has been unable to scrape {{ $labels.job }} for more than 2 minutes."
+          runbook: "docs/OPERATIONS.md#opencgtargetdown"
+
+      - alert: OpencgRequestErrors
+        # Threshold: > 5% error share over 10m with at least 10 total requests.
+        expr: |
+          (
+            sum by (tool) (increase(opencg_requests_total{outcome="error"}[10m]))
+            /
+            sum by (tool) (increase(opencg_requests_total[10m]))
+          ) > 0.05
+          and
+          sum by (tool) (increase(opencg_requests_total[10m])) >= 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate on tool {{ $labels.tool }}"
+          description: "Tool {{ $labels.tool }} error share over the last 10 minutes is {{ $value | humanizePercentage }} (threshold 5%, minimum 10 requests)."
+          runbook: "docs/OPERATIONS.md#opencgrequesterrors"
+
+      - alert: OpencgProviderErrors
+        # Threshold: >= 5 model provider errors for one (provider, error_code) in 10m.
+        expr: |
+          sum by (provider, error_code) (increase(opencg_provider_errors_total[10m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model provider {{ $labels.provider }} errors ({{ $labels.error_code }})"
+          description: "Provider {{ $labels.provider }} emitted {{ $value | humanize }} errors with code {{ $labels.error_code }} over the last 10 minutes (threshold 5)."
+          runbook: "docs/OPERATIONS.md#opencgprovidererrors"
+
+      - alert: OpencgPolicyUnavailable
+        # Threshold: any 503 policy_unavailable response in 5m.
+        expr: |
+          sum by (action) (increase(opencg_policy_unavailable_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Access policy unavailable for action {{ $labels.action }}"
+          description: "openCG answered {{ $value | humanize }} requests for {{ $labels.action }} with 503 policy_unavailable in the last 5 minutes."
+          runbook: "docs/OPERATIONS.md#opencgpolicyunavailable"
+
+      - alert: OpencgToolLatencyHigh
+        # Threshold: p95 > 10s (a histogram bucket edge) over 10m with at least 10 MCP calls.
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(opencg_stage_latency_seconds_bucket{stage="mcp"}[10m]))
+          ) > 10
+          and
+          sum(increase(opencg_stage_latency_seconds_count{stage="mcp"}[10m])) >= 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MCP tool p95 latency above 10s"
+          description: "MCP tool p95 latency over the last 10 minutes is {{ $value | humanizeDuration }} (threshold 10s, minimum 10 calls)."
+          runbook: "docs/OPERATIONS.md#opencgtoollatencyhigh"
+
+      - alert: OpencgDailyCostHigh
+        # Threshold: > USD 20 estimated model cost over a rolling 24-hour window.
+        expr: |
+          sum(increase(opencg_cost_usd_total[24h])) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Estimated model cost exceeded USD 20 in 24h"
+          description: "Estimated model cost over the rolling 24-hour window is USD {{ $value | humanize }} (threshold USD 20)."
+          runbook: "docs/OPERATIONS.md#opencgdailycosthigh"
+
+      - alert: OpencgUnpricedTokens
+        # Threshold: any tokens spent on a (provider, model) pair with no price entry in 1h.
+        expr: |
+          sum by (provider, model) (increase(opencg_cost_unpriced_tokens_total[1h])) > 0
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Unpriced tokens for {{ $labels.provider }} / {{ $labels.model }}"
+          description: "{{ $value | humanize }} tokens for {{ $labels.provider }} / {{ $labels.model }} had no price entry over the last hour; daily cost estimates exclude them."
+          runbook: "docs/OPERATIONS.md#opencgunpricedtokens"
+
+      - alert: OpencgAlertingWatchdog
+        # Always-firing watchdog proving rule evaluation and Alertmanager delivery work.
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "openCG alerting pipeline watchdog"
+          description: "Always-firing watchdog proving Prometheus evaluates the opencg rule group and delivers to Alertmanager."
+          runbook: "docs/OPERATIONS.md#opencgalertingwatchdog"

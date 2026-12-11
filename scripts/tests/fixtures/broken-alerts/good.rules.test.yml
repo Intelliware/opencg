@@ -1,0 +1,20 @@
+rule_files:
+  - good.rules.yml
+evaluation_interval: 15s
+tests:
+  - name: fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpencgGoodAlert
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgGoodAlert
+              severity: warning
+              provider: ollama
+              error_code: timeout
+            exp_annotations:
+              summary: "x"
+              description: "y"
+              runbook: "docs/OPERATIONS.md#opencggoodalert"

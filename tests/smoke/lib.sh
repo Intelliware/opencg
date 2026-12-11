@@ -663,3 +663,153 @@ else:
     print("ok")
 '
 }
+
+# prom_rule_group_check PROMETHEUS_URL GROUP EXPECTED_COUNT: prints "ok <count>"
+# when Prometheus lists rule group GROUP with EXPECTED_COUNT alerting rules,
+# every rule with health == "ok".
+prom_rule_group_check() {
+  local prom="$1" group="$2" expected="$3" payload
+  payload="$(curl -fsS "$prom/api/v1/rules?type=alert" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+group_name, expected = sys.argv[1], int(sys.argv[2])
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("could not decode Prometheus /api/v1/rules response")
+    raise SystemExit(0)
+if data.get("status") != "success":
+    print(f"Prometheus rules API status={data.get(\"status\")!r}")
+    raise SystemExit(0)
+groups = (data.get("data") or {}).get("groups") or []
+matches = [g for g in groups if g.get("name") == group_name]
+if not matches:
+    print(f"rule group {group_name!r} is missing from Prometheus /api/v1/rules")
+    raise SystemExit(0)
+rules = matches[0].get("rules") or []
+if len(rules) != expected:
+    print(f"rule group {group_name!r} has {len(rules)} rules, expected {expected}")
+    raise SystemExit(0)
+unhealthy = [
+    f"{r.get(\"name\")}:{r.get(\"health\")}"
+    for r in rules
+    if r.get("health") != "ok"
+]
+if unhealthy:
+    print(f"unhealthy rules in {group_name!r}: {unhealthy}")
+    raise SystemExit(0)
+print(f"ok {len(rules)}")
+' "$group" "$expected"
+}
+
+# prom_alertmanagers_check PROMETHEUS_URL: prints "ok <count>" when Prometheus
+# has at least one active Alertmanager.
+prom_alertmanagers_check() {
+  local prom="$1" payload
+  payload="$(curl -fsS "$prom/api/v1/alertmanagers" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("could not decode Prometheus /api/v1/alertmanagers response")
+    raise SystemExit(0)
+if data.get("status") != "success":
+    print(f"Prometheus alertmanagers API status={data.get(\"status\")!r}")
+    raise SystemExit(0)
+active = (data.get("data") or {}).get("activeAlertmanagers") or []
+if not active:
+    print("Prometheus lists no active Alertmanagers")
+    raise SystemExit(0)
+print(f"ok {len(active)}")
+'
+}
+
+# am_watchdog_check ALERTMANAGER_URL: prints "ok" when OpencgAlertingWatchdog
+# is listed as active in Alertmanager's /api/v2/alerts.
+am_watchdog_check() {
+  local am="$1" payload
+  payload="$(curl -fsS "$am/api/v2/alerts" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    alerts = json.load(sys.stdin)
+except Exception:
+    print("could not decode Alertmanager /api/v2/alerts response")
+    raise SystemExit(0)
+if not isinstance(alerts, list):
+    print("Alertmanager /api/v2/alerts did not return a JSON array")
+    raise SystemExit(0)
+if not alerts:
+    print("Alertmanager returned no active alerts")
+    raise SystemExit(0)
+for alert in alerts:
+    labels = alert.get("labels") or {}
+    state = (alert.get("status") or {}).get("state")
+    if labels.get("alertname") == "OpencgAlertingWatchdog" and state == "active":
+        print("ok")
+        raise SystemExit(0)
+print("OpencgAlertingWatchdog not active in Alertmanager")
+'
+}
+
+# am_leak_check ALERTMANAGER_URL QUERY_TEXT: prints "ok <count>" when Alertmanager
+# holds active alerts and none of their labels or annotations contains QUERY_TEXT
+# or "Bearer ".
+am_leak_check() {
+  local am="$1" text="$2" payload
+  payload="$(curl -fsS "$am/api/v2/alerts" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+needle = sys.argv[1].lower()
+try:
+    alerts = json.load(sys.stdin)
+except Exception:
+    print("could not decode Alertmanager /api/v2/alerts response")
+    raise SystemExit(0)
+if not isinstance(alerts, list):
+    print("Alertmanager /api/v2/alerts did not return a JSON array")
+    raise SystemExit(0)
+for alert in alerts:
+    name = (alert.get("labels") or {}).get("alertname", "<unknown>")
+    blob = json.dumps(
+        {"labels": alert.get("labels") or {}, "annotations": alert.get("annotations") or {}},
+        ensure_ascii=False,
+    )
+    if needle in blob.lower():
+        print(f"alert {name} leaked query text")
+        raise SystemExit(0)
+    if "Bearer " in blob or "bearer " in blob.lower():
+        print(f"alert {name} leaked a Bearer token")
+        raise SystemExit(0)
+print(f"ok {len(alerts)}")
+' "$text"
+}
+
+# grafana_alertmanager_check GRAFANA_URL PASSWORD: prints "ok" when Grafana
+# provisions the `opencg-alertmanager` datasource pointing at Alertmanager.
+grafana_alertmanager_check() {
+  local grafana="$1" password="$2" payload
+  payload="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-alertmanager" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    ds = json.load(sys.stdin)
+except Exception:
+    print("could not read the opencg-alertmanager datasource")
+    raise SystemExit(0)
+jd = ds.get("jsonData") or {}
+if ds.get("uid") != "opencg-alertmanager":
+    print(f"unexpected datasource uid {ds.get(\"uid\")!r}")
+elif ds.get("type") != "alertmanager":
+    print(f"opencg-alertmanager type is {ds.get(\"type\")!r}, want alertmanager")
+elif ds.get("url") != "http://alertmanager:9093":
+    print(f"opencg-alertmanager url is {ds.get(\"url\")!r}, want http://alertmanager:9093")
+elif jd.get("implementation") != "prometheus":
+    print(f"opencg-alertmanager implementation is {jd.get(\"implementation\")!r}, want prometheus")
+elif jd.get("handleGrafanaManagedAlerts") is not False:
+    print("opencg-alertmanager must set handleGrafanaManagedAlerts=false")
+else:
+    print("ok")
+'
+}

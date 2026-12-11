@@ -1,6 +1,6 @@
-# openCG — GitHub Copilot instructions
+# Open Context Graph — Agent guide
 
-> **This file is duplicated from `AGENTS.md` (canonical), along with `CLAUDE.md` and `.cursor/rules/opencg.mdc`, so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
+> **This file is the canonical agent guide. Its body is duplicated to `CLAUDE.md` (Claude Code), `.cursor/rules/opencg.mdc` (Cursor) and `.github/copilot-instructions.md` (GitHub Copilot), so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
 
 You are working on **Open Context Graph** (openCG) — an open-source, self-hostable enterprise context-engineering pipeline that exposes a private knowledge catalogue to any AI tool through MCP. Read this file before doing anything else.
 
@@ -57,7 +57,7 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 | Storybook | **`@storybook/react-vite`** (NOT `@storybook/nextjs`) |
 | Tests | pytest, vitest, Playwright (admin UI e2e) |
 | Compose | Docker, `dev` profile only |
-| Observability | OpenTelemetry → Collector (always on); JSON logs on stderr from every service; Prometheus `v3.15.1`, Tempo `3.1.1`, Loki `3.7.11`, Grafana `13.2.5` only in the opt-in overlay (`make up-obs`), never in the default stack |
+| Observability | OpenTelemetry → Collector (always on); JSON logs on stderr from every service; Prometheus `v3.15.1`, Alertmanager `v0.35.1`, Tempo `3.1.1`, Loki `3.7.11`, Grafana `13.2.5` only in the opt-in overlay (`make up-obs`), never in the default stack |
 
 ## Project conventions
 
@@ -68,7 +68,8 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 - **Compose ports**: use `${OPENCG__SERVICE__HOST_PORT:-default}` so collisions can be dodged via `.env`.
 - **Audit logs are append-only**: enforced by triggers on `opencg.audit_log` and `opencg.graph_audit_log`. Don't UPDATE them; write a state-transition row instead.
 - **Token accounting on every model call**: emit an OTel span attribute AND increment `opencg_tokens_total{stage,model,provider,tenant,direction}`. The spec's "per-stage token accounting" requirement is non-negotiable.
-- **Metrics and dashboards**: every service serves `/metrics`; metric families live in `packages/shared-py/src/opencg_shared/metrics.py` (the MCP server mirrors two in `services/mcp-server/src/metrics.ts`). Ingestion runs in Prometheus multiprocess mode, so use only counters and histograms there (a gauge needs a `multiprocess_mode`). Dashboards are JSON in `infra/grafana/dashboards/`; `make check-dashboards` fails on an `opencg_*` metric the shared module doesn't define. The observability overlay is opt-in: never add Prometheus, Tempo, Loki, Grafana or a log shipper to the default `dev` stack or the `stack` CI job.
+- **Metrics and dashboards**: every service serves `/metrics`; metric families live in `packages/shared-py/src/opencg_shared/metrics.py` (the MCP server mirrors two in `services/mcp-server/src/metrics.ts`). Ingestion runs in Prometheus multiprocess mode, so use only counters and histograms there (a gauge needs a `multiprocess_mode`). Dashboards are JSON in `infra/grafana/dashboards/`; `make check-dashboards` fails on an `opencg_*` metric the shared module doesn't define. The observability overlay is opt-in: never add Prometheus, Alertmanager, Tempo, Loki, Grafana or a log shipper to the default `dev` stack or the `stack` CI job.
+- **Alerting**: alert rules (`infra/prometheus/rules/opencg.rules.yml`) query only shared metric families (plus `up`) and keep allowlisted labels only (`job`, `tool`, `stage`, `provider`, `model`, `error_code`, `action`); run `make check-alerts` to verify rules, `promtool test rules` and Alertmanager config.
 - **Logging**: log through the shared loggers only: `logging.getLogger(__name__)` in Python (`opencg_shared.logs` formats it; structured fields go in `extra={"fields": {...}}`), `log()` from `services/mcp-server/src/logger.ts` or `services/admin-ui/src/lib/log.ts` in TypeScript; no `print` or `console.*` on the server side. Lines are JSON on stderr, never stdout. Never log query text, chunk or document content, titles, model prompts or output, request bodies or secrets; on a document-processing failure log the exception type and the document's identifier, not the message. The redactor (`packages/shared/log-redaction-cases.json`, run by both languages' tests) is a second line of defence, not a licence. Python services never set a global OTel logger provider (FastAPI would export unredacted exception records).
 - **Best-effort extraction**: ingest-time chat-model calls (the knowledge-graph text extractor) MUST NOT fail the ingest on extractor errors. Log + counter + continue.
 
@@ -107,14 +108,15 @@ infra/keycloak/                     bundled Keycloak realm import + entrypoint
 infra/ollama/                       entrypoint + healthcheck scripts
 infra/otel/                         collector config (+ otel-collector.tempo.yaml and otel-collector.loki.yaml for the overlay)
 infra/loki/                         loki.yaml, single binary, 72 h retention (observability overlay only)
-infra/prometheus/                   prometheus.yml (observability overlay only)
+infra/alertmanager/                 alertmanager.yml, safe no-op receivers by default (observability overlay only)
+infra/prometheus/                   prometheus.yml + rules/opencg.rules.yml & opencg.rules.test.yml (observability overlay only)
 infra/tempo/                        tempo.yaml, Tempo 3 monolithic (observability overlay only)
 infra/grafana/                      provisioning/ + dashboards/*.json (observability overlay only)
 infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
-infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Loki/Grafana overlay (make up-obs)
+infra/compose/docker-compose.observability.yml  opt-in Prometheus/Alertmanager/Tempo/Loki/Grafana overlay (make up-obs)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
-scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py (+ tests/)
+scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-alerts.py, check-roadmap.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)
 demo/                               synthetic demo packs, personas and demo-seed/reset/smoke scripts (docs/DEMO.md)
 infra/compose/docker-compose.demo.yml  demo overlay: packs mounted into ingestion, persona API keys file

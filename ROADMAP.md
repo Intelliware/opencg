@@ -481,7 +481,8 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-alerting
 
-- **Status:** proposed
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** M
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** add-log-aggregation

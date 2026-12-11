@@ -231,7 +231,9 @@ async def _retrieve(
 
     if getattr(request.state, "policy_unavailable", False):
         await _write_error_audit(audit, req, auth.auth_method, "policy_unavailable", request_start)
-        raise _policy_unavailable()
+        raise security.policy_unavailable_response(
+            security.SERVICE, security.route_action_of(request)
+        )
 
     # Continue the caller's trace (the MCP server sends W3C traceparent).
     parent = extract_context(request.headers)
@@ -336,7 +338,9 @@ async def _retrieve(
                 await _write_error_audit(
                     audit, req, auth.auth_method, "policy_unavailable", request_start, candidates
                 )
-                raise _policy_unavailable() from None
+                raise security.policy_unavailable_response(
+                    security.SERVICE, security.route_action_of(request)
+                ) from None
             span.set_attribute("candidates_in", len(candidates))
             span.set_attribute("denied", len(ent.denied))
             span.set_attribute("requested", ent.requested)
@@ -427,16 +431,6 @@ async def _retrieve(
             ),
             final_context_hash=context_hash,
         )
-
-
-def _policy_unavailable() -> HTTPException:
-    return HTTPException(
-        status_code=503,
-        detail={
-            "code": "policy_unavailable",
-            "message": "the access policy could not be evaluated",
-        },
-    )
 
 
 async def _write_error_audit(

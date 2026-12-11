@@ -28,7 +28,11 @@ from fastapi import HTTPException, Request
 from opencg_shared import IdentityContext
 from opencg_shared.auth import AuthenticatedIdentity, AuthError, unauthorized
 from opencg_shared.authz import OpaClient, PolicyUnavailable, access_audit_row
-from opencg_shared.metrics import record_audit_write, record_auth_failure
+from opencg_shared.metrics import (
+    record_audit_write,
+    record_auth_failure,
+    record_policy_unavailable,
+)
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +149,29 @@ def _resource(request: Request) -> str | None:
     return str(next(iter(params.values()))) if params else None
 
 
+def route_action_of(
+    request: Request,
+    route_actions: dict[tuple[str, str], str] = ROUTE_ACTIONS,
+) -> str:
+    """Return the bounded `ROUTE_ACTIONS` action for `request`."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", request.url.path)
+    return route_actions.get((request.method, path), "unknown")
+
+
+def policy_unavailable_response(
+    service: str,
+    action: str,
+    message: str = "the access policy could not be evaluated",
+) -> HTTPException:
+    """Count a fail-closed 503 `policy_unavailable` response and build the error."""
+    record_policy_unavailable(service, action)
+    return HTTPException(
+        status_code=503,
+        detail={"code": "policy_unavailable", "message": message},
+    )
+
+
 def make_guard(
     service: str,
     route_actions: dict[tuple[str, str], str],
@@ -189,9 +216,7 @@ def make_guard(
                 request.state.policy_unavailable = True
                 yield
                 return
-            raise HTTPException(
-                status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
-            ) from None
+            raise policy_unavailable_response(service, action, str(exc)) from None
 
         row = access_audit_row(
             correlation_id=_correlation_id(request),
