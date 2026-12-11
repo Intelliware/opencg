@@ -29,8 +29,8 @@ from opencg_shared import (
 )
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, PolicyUnavailable
+from opencg_shared.logs import configure_logging, request_log_middleware
 from opencg_shared.metrics import observe_stage, record_profile_mismatch
-from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
 from opentelemetry import trace
 from starlette.routing import Route
 
@@ -45,6 +45,8 @@ from opencg_pipeline.storage.graph import GraphStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_pipeline.util import estimate_tokens, hash_context
 
+# JSON lines on stderr from import on, so uvicorn's start-up lines are JSON too.
+configure_logging("opencg-pipeline")
 log = logging.getLogger(__name__)
 
 _VERSION = "0.0.0"
@@ -64,6 +66,7 @@ async def lifespan(app: FastAPI):
         "opencg-pipeline",
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
+        export_logs=cfg.telemetry.export_logs,
     )
     catalog = CatalogStore(cfg.postgres.url)
     audit = AuditStore(cfg.postgres.url)
@@ -117,12 +120,9 @@ app = FastAPI(
 app.router.routes.append(Route("/metrics", metrics_app))
 
 
-@app.middleware("http")
-async def _tag_correlation_id(request: Request, call_next):
-    # FastAPI traces each request itself; tag its span so it (and, through
-    # CorrelationIdSpanProcessor, its children) carry the caller's ID.
-    tag_request_span(request.headers.get(CORRELATION_HEADER))
-    return await call_next(request)
+# One request line per request (route template, never the path or query string);
+# it also tags FastAPI's request span with the caller's correlation ID.
+app.middleware("http")(request_log_middleware)
 
 
 app.include_router(admin_routes.router)

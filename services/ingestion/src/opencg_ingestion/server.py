@@ -31,7 +31,7 @@ from opencg_shared import (
 )
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, is_valid_classification
-from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
+from opencg_shared.logs import configure_logging, correlation_scope, request_log_middleware
 from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
 from starlette.routing import Route
@@ -40,6 +40,8 @@ from opencg_ingestion.pipeline_runner import run as ingest_run
 from opencg_ingestion.repo_url import RepoUrlError, validate_repo_url
 from opencg_ingestion.runs import RunStore
 
+# JSON lines on stderr from import on, so uvicorn's start-up lines are JSON too.
+configure_logging("opencg-ingestion")
 log = logging.getLogger(__name__)
 
 
@@ -61,6 +63,7 @@ async def lifespan(app: FastAPI):
         "opencg-ingestion",
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
+        export_logs=cfg.telemetry.export_logs,
     )
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
@@ -94,12 +97,9 @@ app = FastAPI(
 app.router.routes.append(Route("/metrics", metrics_app))
 
 
-@app.middleware("http")
-async def _tag_correlation_id(request: Request, call_next):
-    # FastAPI traces each request itself; tag its span so it (and, through
-    # CorrelationIdSpanProcessor, its children) carry the caller's ID.
-    tag_request_span(request.headers.get(CORRELATION_HEADER))
-    return await call_next(request)
+# One request line per request (route template, never the path or query string);
+# it also tags FastAPI's request span with the caller's correlation ID.
+app.middleware("http")(request_log_middleware)
 
 
 @app.get("/healthz")
@@ -189,26 +189,30 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
     )
 
     async def task() -> None:
-        try:
-            await runs.update(run.run_id, status="running")
-            parents, chunks = await ingest_run(
-                req.repo_url, cfg, run_id=run.run_id, classification=req.classification
-            )
-            await runs.update(
-                run.run_id,
-                status="succeeded",
-                parents=parents,
-                chunks=chunks,
-                finished=True,
-            )
-        except Exception as exc:
-            log.exception("git ingest failed for %s", req.repo_url)
-            await runs.update(
-                run.run_id,
-                status="failed",
-                error=str(exc),
-                finished=True,
-            )
+        with correlation_scope(run.run_id):
+            try:
+                await runs.update(run.run_id, status="running")
+                parents, chunks = await ingest_run(
+                    req.repo_url, cfg, run_id=run.run_id, classification=req.classification
+                )
+                await runs.update(
+                    run.run_id,
+                    status="succeeded",
+                    parents=parents,
+                    chunks=chunks,
+                    finished=True,
+                )
+            except Exception as exc:
+                # The type and the repository, not the message or traceback: a
+                # failure while processing a document can quote it. The run
+                # history keeps the error for the admin UI.
+                log.error("git ingest failed for %s: %s", req.repo_url, type(exc).__name__)
+                await runs.update(
+                    run.run_id,
+                    status="failed",
+                    error=str(exc),
+                    finished=True,
+                )
 
     bg.add_task(task)
     return run

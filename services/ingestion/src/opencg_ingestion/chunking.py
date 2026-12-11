@@ -274,7 +274,9 @@ def chunk_code_by_symbols(
     try:
         result = gex.extract([path], parallel=False)
     except Exception as exc:
-        log.warning("graphifyy.extract failed on %s: %s; falling back to text", path, exc)
+        log.warning(
+            "graphifyy.extract failed on %s: %s; falling back to text", path, type(exc).__name__
+        )
         return chunk_text(
             source_text, target_chars=target_chars, overlap_chars=overlap_chars, headings=False
         )

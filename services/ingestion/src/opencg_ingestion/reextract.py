@@ -91,7 +91,9 @@ async def reextract_chunks(
                 summary.succeeded += 1
             except Exception as exc:
                 summary.failed += 1
-                log.warning("re-extract failed for chunk %s: %s", row["entity_id"], exc)
+                log.warning(
+                    "re-extract failed for chunk %s: %s", row["entity_id"], type(exc).__name__
+                )
         return summary
     finally:
         await chat.close()

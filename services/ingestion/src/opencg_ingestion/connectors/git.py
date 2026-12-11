@@ -161,7 +161,7 @@ def walk_repo(
     try:
         paths = _discover_files(repo_path)
     except Exception as exc:
-        log.error("file discovery failed for %s: %s", repo_path, exc)
+        log.error("file discovery failed for %s: %s", repo_path, type(exc).__name__)
         return
 
     for path in paths:
@@ -170,7 +170,7 @@ def walk_repo(
                 continue
             data = path.read_bytes()
         except OSError as exc:
-            log.warning("skip %s: %s", path, exc)
+            log.warning("skip %s: %s", path, type(exc).__name__)
             continue
         if len(data) > MAX_FILE_BYTES:
             log.info("skip large file %s (%d bytes)", path, len(data))
