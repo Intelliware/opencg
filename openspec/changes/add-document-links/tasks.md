@@ -31,8 +31,8 @@
 
 ## 5. MCP server
 
-- [ ] 5.1 `opencg/lookup_graph` in `tools.ts` (a config-derived tool list used for listing, dispatch and `toolLabel`), `server.ts` (`tools/list` from that list), `pipeline-client.ts` (`lookup`) and `config.ts` (`OPENCG__MCP__GRAPH_LOOKUP`, default on, strict parsing); pass it through `infra/compose/docker-compose.yml` and document it in `.env.example` (D8)
-- [ ] 5.2 Tests: forwarding with the caller's token, argument validation (empty, 501 characters, control characters, bad `limit`), an invalid switch value refused at start, a disabled lookup labelled `unknown` in metrics, a disabled lookup handled exactly as an unknown tool name with a five-tool list, and six tools listed over both stdio and `/mcp` when on, checking the serialised results (D8)
+- [x] 5.1 `opencg/lookup_graph` in `tools.ts` (a config-derived tool list used for listing, dispatch and `toolLabel`), `server.ts` (`tools/list` from that list), `pipeline-client.ts` (`lookup`) and `config.ts` (`OPENCG__MCP__GRAPH_LOOKUP`, default on, strict parsing); pass it through `infra/compose/docker-compose.yml` and document it in `.env.example` (D8)
+- [x] 5.2 Tests: forwarding with the caller's token, argument validation (empty, 501 characters, control characters, bad `limit`), an invalid switch value refused at start, a disabled lookup labelled `unknown` in metrics, a disabled lookup handled exactly as an unknown tool name with a five-tool list, and six tools listed over both stdio and `/mcp` when on, checking the serialised results (D8)
 
 ## 6. Smoke and docs
 
