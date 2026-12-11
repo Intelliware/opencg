@@ -8,7 +8,7 @@
 
 - [x] 2.1 Add `infra/postgres/init/096_entity_description.sql` (`ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT`), with the re-runnable header comment used by `080_retrieval_fts.sql`
 - [x] 2.2 Add `("opencg", "entity", "description") → "096_entity_description.sql"` to `storage/schema.py` `REQUIRED`; extend the readiness unit tests for the pipeline and ingestion
-- [ ] 2.3 Apply the script twice to a scratch volume and confirm both runs succeed (not run: needs the Docker stack, which another agent was using; folds into 8.1)
+- [x] 2.3 Apply the script twice to a scratch volume and confirm both runs succeed Done 2026-12-11 on a fresh scratch volume: `/readyz` was 503 naming the missing column and table, both `make db-apply` runs succeeded, then `/readyz` 200.
 
 ## 3. Description and front-matter rules (ingestion)
 
@@ -59,10 +59,10 @@
 
 ## 8. Verification on the live stack
 
-- [ ] 8.1 Apply `096_entity_description.sql` with `make db-apply`, confirm `/readyz` goes from 503 to 200, run `make backfill-descriptions DRY_RUN=1`, then `make backfill-descriptions`, then again (0 rows changed)
-- [ ] 8.2 Record the judging SQL from design.md in the pull request: corpus front-matter coverage at least 95%, all 32 demo-pack documents from `first_paragraph`, corpus chunk coverage at least 85%, no description over 300 characters or with a newline, no forbidden `front_matter` keys, no chunk `front_matter`, and `content_hash`, `updated_at`, `body`, `title`, `classification` unchanged against a pre-backfill snapshot
-- [ ] 8.3 Smoke: assert the smoke Markdown and Python fixtures have a non-null description through `GET /entities/{id}`, and that the confidential fixture's detail is a 404 for the reader identity
-- [ ] 8.4 `make smoke` and `make e2e` pass; `make test`, `make lint` and `make typecheck` pass
+- [x] 8.1 Apply `096_entity_description.sql` with `make db-apply`, confirm `/readyz` goes from 503 to 200, run `make backfill-descriptions DRY_RUN=1`, then `make backfill-descriptions`, then again (0 rows changed) Done 2026-12-11 on the local stack holding the Juniper Bay corpus and demo packs (7,655 entities): `/readyz` 503 then 200. Dry run: would change 7,655 (front_matter 1,543, first_paragraph 4,680, docstring 1,014, null 418). Real run: changed 7,655 in 6 s. Second run: changed 0 in 3 s.
+- [x] 8.2 Record the judging SQL from design.md in the pull request: corpus front-matter coverage at least 95%, all 32 demo-pack documents from `first_paragraph`, corpus chunk coverage at least 85%, no description over 300 characters or with a newline, no forbidden `front_matter` keys, no chunk `front_matter`, and `content_hash`, `updated_at`, `body`, `title`, `classification` unchanged against a pre-backfill snapshot Results 2026-12-11, same stack (to copy into the pull request): live corpus parents 1,524, all `front_matter` (100%), and all 1,524 equal to their file's front-matter `summary`; demo-pack parents 32 of 32 `first_paragraph`, none starting `Owner:`; corpus chunks 3,868 of 4,275 have a description (90.5%); no description over 300 characters (longest 300) or with a newline; 0 rows with a forbidden `front_matter` key and 0 chunks with `front_matter`; a snapshot of `content_hash`, `updated_at`, `body`, `title` and `classification` for all 7,660 rows was identical before and after the backfill.
+- [x] 8.3 Smoke: assert the smoke Markdown and Python fixtures have a non-null description through `GET /entities/{id}`, and that the confidential fixture's detail is a 404 for the reader identity Added 2026-12-11 to `tests/smoke/run.sh`: both fixtures' parents return a one-line description of at most 300 characters; in oidc mode `opencg-smoke-reader` gets 404 for the `confidential:legal` copy's README and 200 for the internal one.
+- [x] 8.4 `make smoke` and `make e2e` pass; `make test`, `make lint` and `make typecheck` pass Run 2026-12-11 on a fresh-volume stack, oidc mode: smoke passed (37 checks), e2e 25 passed, 1 skipped (the none-mode banner test); `make ci-static` passed.
 
 ## 9. Documentation
 

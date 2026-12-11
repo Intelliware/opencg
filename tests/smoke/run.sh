@@ -525,6 +525,44 @@ else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
 fi
 
+say "Entity descriptions: the Markdown and Python fixtures get one (add-entity-descriptions)"
+for name in README.md context_tools.py; do
+  DESC_ID="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${SOURCE_PREFIX}${name}' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$DESC_ID" ] || fail "no current-run parent entity for $name"
+  [ "$name" = README.md ] && DESC_README_ID="$DESC_ID"
+  acurl -fsS "$PIPELINE_URL/entities/$DESC_ID" | python3 -c '
+import json, sys
+desc = json.load(sys.stdin).get("description")
+assert isinstance(desc, str) and desc.strip(), f"{sys.argv[1]}: description is {desc!r}"
+assert len(desc) <= 300 and "\n" not in desc, f"{sys.argv[1]}: description breaks the 300-character, one-line rule: {desc!r}"
+' "$name" || fail "GET /entities/$DESC_ID ($name) has no description"
+done
+pass "README.md and context_tools.py each have a description through GET /entities/{id}"
+
+if oidc; then
+  say "Entity descriptions: a reader gets a 404 for the confidential copy's detail"
+  LEGAL_PARENT="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${LEGAL_PREFIX}README.md' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$LEGAL_PARENT" ] || fail "no confidential:legal parent entity for README.md"
+  LEGAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$LEGAL_PARENT")"
+  [ "$LEGAL_DETAIL_CODE" = 404 ] \
+    || fail "reader GET /entities/$LEGAL_PARENT (confidential:legal) returned $LEGAL_DETAIL_CODE, expected 404"
+  # Control: the same reader can read the internal copy of the same file.
+  INTERNAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$DESC_README_ID")"
+  [ "$INTERNAL_DETAIL_CODE" = 200 ] \
+    || fail "reader GET /entities/$DESC_README_ID (internal) returned $INTERNAL_DETAIL_CODE, expected 200"
+  pass "reader gets 404 for the confidential:legal entity's detail (200 for the internal copy), so its description isn't returned"
+else
+  skip_auth "reader gets 404 for the confidential:legal entity's detail"
+fi
+
 say "Tombstone a current-run chunk"
 ENTITY_ID="$(psql_value "
   SELECT entity_id
