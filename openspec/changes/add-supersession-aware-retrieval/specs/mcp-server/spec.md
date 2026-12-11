@@ -14,6 +14,11 @@
 - **WHEN** a client calls `opencg/retrieve_for_context` without `include_superseded`
 - **THEN** the pipeline request has no `include_superseded` key
 
+#### Scenario: Fragment version reaches the model
+
+- **WHEN** the pipeline returns a fragment with a `version` object and one without
+- **THEN** the tool result's text content holds the first fragment's `version` unchanged and no `version` key on the second
+
 #### Scenario: A non-boolean is rejected
 
 - **WHEN** a client calls `opencg/retrieve_for_context` with `include_superseded: "yes"`
