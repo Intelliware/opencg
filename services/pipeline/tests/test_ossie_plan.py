@@ -323,3 +323,100 @@ def test_aliases_are_capped(monkeypatch):
 def test_the_uri_is_percent_encoded():
     doc = "version: 0.3.0.dev0\nname: a b/c\ndatasets: [{name: x, source: s}]\n"
     assert plan_import(doc).source_uri == "ossie://a%20b%2Fc"
+
+
+# --- Expressions, nesting and scalars (code review round 1) ---------------------
+
+
+def _dev_metric(expression: str, fields: str = "[{name: amount, expression: {sql: amount}}]"):
+    return f"""
+version: 0.3.0.dev0
+name: m
+datasets:
+  - name: orders
+    source: s.orders
+    fields: {fields}
+    metrics:
+      - name: total
+        expression: {expression}
+"""
+
+
+def test_a_dataset_metric_resolves_qualified_names_too():
+    fields = {"orders": {"amount": "orders.amount"}, "customers": {"id": "customers.id"}}
+    assert ossie.referenced_fields(
+        "SUM(orders.amount) / COUNT(customers.id)", fields=fields, dataset="orders"
+    ) == ["orders.amount", "customers.id"]
+
+
+def test_comments_and_function_names_create_nothing():
+    fields = {"orders": {"amount": "orders.amount", "sum": "orders.sum"}}
+    sql = "SUM(1) -- amount\n + /* orders.amount */ 0 + amount (1) + 'it''s -- not a comment'"
+    assert ossie.referenced_fields(sql, fields=fields, dataset="orders") == []
+    assert ossie.referenced_fields("'--' || amount", fields=fields, dataset="orders") == [
+        "orders.amount"
+    ]
+
+
+def test_a_field_named_like_a_function_is_not_used_by_the_call():
+    doc = _dev_metric(
+        '{sql: "SUM(amount)"}',
+        fields="[{name: sum, expression: {sql: s}}, {name: amount, expression: {sql: amount}}]",
+    )
+    uses = {t for f, kind, t in _edges(plan_import(doc)) if kind == "uses"}
+    assert uses == {"orders.amount"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "path"),
+    [
+        ("{}", "datasets[0].metrics[0].expression"),
+        ("{sql: ''}", "datasets[0].metrics[0].expression.sql"),
+        ("{sql: 3}", "datasets[0].metrics[0].expression.sql"),
+        ("{nonportable_dialects: yes}", "datasets[0].metrics[0].expression.nonportable_dialects"),
+        (
+            "{nonportable_dialects: [{dialect: X}]}",
+            "datasets[0].metrics[0].expression.nonportable_dialects[0].expression",
+        ),
+        ("not-a-mapping", "datasets[0].metrics[0].expression"),
+    ],
+)
+def test_a_metric_needs_a_readable_expression(expression, path):
+    assert path in {e["path"] for e in _errors(_dev_metric(expression))}
+
+
+def test_a_released_metric_needs_a_dialect_list():
+    doc = RELEASED.replace(
+        """          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(store_sales.ss_net_paid)""",
+        "          dialects: 7",
+    )
+    assert "metrics[0].expression.dialects" in {e["path"] for e in _errors(doc)}
+
+
+def test_the_released_version_ignores_dataset_metrics():
+    doc = RELEASED.replace(
+        "        fields:\n",
+        "        metrics: [{name: local, expression: {dialects: 7}}]\n        fields:\n",
+        1,
+    )
+    plan = plan_import(doc)
+    assert "store_sales.local" not in {c.key for c in plan.concepts}
+    assert plan.counts["metrics"] == 1
+
+
+def test_deep_nesting_is_a_422_not_a_crash():
+    doc = "version: 0.3.0.dev0\nname: m\nx: " + "[" * 5000 + "]" * 5000 + "\n"
+    errors = _errors(doc)
+    assert errors and errors[0]["path"] == ""
+
+
+def test_an_impossible_timestamp_is_a_422_not_a_crash():
+    errors = _errors("version: 0.3.0.dev0\nname: m\nwhen: 2024-13-45\n")
+    assert "can't be read" in errors[0]["message"]
+
+
+def test_relationship_columns_must_not_be_blank():
+    doc = DEV.replace("from_columns: [customer_id]", "from_columns: ['  ']")
+    assert "relationships[0].from_columns" in {e["path"] for e in _errors(doc)}

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-import pytest
 from authfakes import FakeOpa, guarded_app
 from fastapi.testclient import TestClient
 from opencg_pipeline.graph import ossie_routes
@@ -155,9 +154,9 @@ def test_a_level_the_importer_cant_read_is_refused():
     assert _count("rejected") == before + 1
 
 
-@pytest.mark.parametrize("tombstoned", [False, True])
-def test_a_stored_model_the_importer_cant_read_is_refused_alike(tombstoned):
-    # find_ossie_entity returns tombstoned rows too; the route judges them the same way.
+def test_a_stored_model_the_importer_cant_read_is_refused_alike():
+    # The stored model may be tombstoned: `find_ossie_entity` returns it either way
+    # (test_ossie_store.py), and the route judges it by its classification alone.
     existing = {
         "entity_id": "entity-1",
         "classification": "confidential:legal",
@@ -173,6 +172,11 @@ def test_a_stored_model_the_importer_cant_read_is_refused_alike(tombstoned):
     assert refused.status_code == unentitled_level.status_code == 403
     assert refused.json() == unentitled_level.json()
     assert store.imports == []
+    deny = _rows(client, "deny")
+    assert [(r[6], r[7], r[9]) for r in deny] == [
+        ("graph.import", URI, "classification_not_entitled")
+    ]
+    assert _rows(client, "allow") == []
 
 
 def test_a_reader_cant_import():
@@ -295,6 +299,16 @@ def _imported_world():
     store.add_concept("customers", "customers", state="confirmed", source_entity_id="pub-doc")
     store.add_source("customers", "pub-doc", description="People who buy things")
     imported("customers", "customers", "internal-model", description="Customer master data")
+    store.add_concept("invoices", "invoices", state="confirmed", source_entity_id="legal-model")
+    store.add_source("invoices", "legal-model")
+    store.add_edge(
+        "invoices-references-orders",
+        "invoices",
+        "orders",
+        evidence=[("legal-model", 1.0)],
+        state="confirmed",
+        relationship_type="references",
+    )
     return store
 
 
@@ -317,6 +331,7 @@ def test_a_confidential_model_is_invisible_to_a_caller_without_its_role():
     assert reader.get("/graph/concepts/orders").status_code == 404
     assert reader.get("/graph/concepts/orders/links").status_code == 404
     assert reader.get("/graph/lineage/concept/orders").status_code == 404
+    assert reader.get("/graph/edges", params={"type": "references"}).json()["items"] == []
 
     legal = _graph_client(store, set())
     concept = legal.get("/graph/concepts/orders").json()
@@ -326,6 +341,8 @@ def test_a_confidential_model_is_invisible_to_a_caller_without_its_role():
         ("defined_in", "import", "legal-model")
     ]
     lineage = legal.get("/graph/lineage/concept/orders").json()["items"]
+    edges = legal.get("/graph/edges", params={"type": "references"}).json()["items"]
+    assert [e["edge_id"] for e in edges] == ["invoices-references-orders"]
     row = next(r for r in lineage if r["activity"] == "import")
     assert row["inputs"][0]["source"] == "ossie"
     assert row["inputs"][0]["source_uri"] == "ossie://legal-model"

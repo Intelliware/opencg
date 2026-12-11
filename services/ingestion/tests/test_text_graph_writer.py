@@ -402,3 +402,12 @@ async def test_lineage_rolls_back_with_a_failed_graph_write():
             **BINDING,
         )
     assert _provenance(conn) and conn.rolled_back
+
+
+@pytest.mark.asyncio
+async def test_the_extractor_vocabulary_leaves_out_import_only_types():
+    conn = _Conn()
+    assert await text_graph_writer.load_vocabulary(_catalog(conn), "default") == []
+    sql, args = conn.statements[-1]
+    assert "deprecated_at IS NULL" in sql and "name <> ALL($1::text[])" in sql
+    assert args == (["references"],)

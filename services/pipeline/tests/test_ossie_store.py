@@ -84,6 +84,7 @@ class _Conn:
         self.calls: list[str] = []
         self.rolled_back = False
         self.fail_on: str | None = None
+        self.lock_keys: list[str] = []
 
     def transaction(self) -> _Tx:
         return _Tx(self)
@@ -100,17 +101,28 @@ class _Conn:
         db = self.db
         if "FROM opencg.entity\n" in sql and "FOR UPDATE" in sql:
             return db["entity"].get(args[2])
+        if "FROM opencg.entity\n" in sql:
+            row = db["entity"].get(args[2])
+            if row is None or "tombstoned_at IS NULL" in sql:
+                return None if row is None or row["tombstoned_at"] else dict(row)
+            return {
+                "entity_id": row["entity_id"],
+                "source": args[1],
+                "source_uri": args[2],
+                "classification": row["classification"],
+            }
         if "FROM opencg.entity_graph_state" in sql:
             return db["graph_state"].get(args[0])
         if "FROM opencg.concept\n" in sql and "dedupe_key = $2 FOR UPDATE" in sql:
-            row = db["concepts"][args[1]]
-            return {k: row[k] for k in ("concept_id", "name", "state", "kind_id")}
+            row = db["concepts"].get(args[1])
+            keys = ("concept_id", "name", "state", "kind_id", "kind_provenance_id")
+            return {k: row[k] for k in keys} if row else None
         if "FROM opencg.concept_link\n" in sql:
-            row = db["links"][(args[1], args[2])]
-            return {"link_id": row["link_id"], "state": row["state"]}
+            row = db["links"].get((args[1], args[2]))
+            return {"link_id": row["link_id"], "state": row["state"]} if row else None
         if "FROM opencg.relationship_edge\n" in sql:
-            row = db["edges"][(args[1], args[2], args[3])]
-            return {k: row[k] for k in ("edge_id", "state", "confidence")}
+            row = db["edges"].get((args[1], args[2], args[3]))
+            return {k: row[k] for k in ("edge_id", "state", "confidence")} if row else None
         raise AssertionError(f"unexpected fetchrow: {sql}")
 
     async def fetch(self, sql: str, *args: Any):
@@ -154,7 +166,9 @@ class _Conn:
         self._check(sql)
         db = self.db
         if "INSERT INTO opencg.concept (" in sql:
-            if args[3] in db["concepts"]:
+            if args[3] in db["concepts"] or any(
+                r["concept_id"] == args[0] for r in db["concepts"].values()
+            ):
                 return None
             db["concepts"][args[3]] = {
                 "concept_id": args[0],
@@ -167,7 +181,7 @@ class _Conn:
             return args[0]
         if "INSERT INTO opencg.concept_link (" in sql:
             key = (args[2], args[3])
-            if key in db["links"]:
+            if key in db["links"] or any(r["link_id"] == args[0] for r in db["links"].values()):
                 return None
             db["links"][key] = {
                 "link_id": args[0],
@@ -179,7 +193,7 @@ class _Conn:
             return args[0]
         if "INSERT INTO opencg.relationship_edge (" in sql:
             key = (args[3], args[2], args[4])
-            if key in db["edges"]:
+            if key in db["edges"] or any(r["edge_id"] == args[0] for r in db["edges"].values()):
                 return None
             db["edges"][key] = {
                 "edge_id": args[0],
@@ -220,6 +234,10 @@ class _Conn:
             return pid
         if "FROM opencg.concept_link_vocab" in sql:
             return db["link_vocab_live"]
+        if "SELECT activity FROM opencg.graph_provenance" in sql:
+            return next(
+                (p["activity"] for p in db["provenance"] if p["provenance_id"] == args[0]), None
+            )
         raise AssertionError(f"unexpected fetchval: {sql}")
 
     # --- writes --------------------------------------------------------------
@@ -228,6 +246,7 @@ class _Conn:
         self._check(sql)
         db = self.db
         if "pg_advisory_xact_lock" in sql:
+            self.lock_keys.append(args[0])
             return
         if "INSERT INTO opencg.access_audit_log" in sql:
             db["access"].append(args)
@@ -273,13 +292,10 @@ class _Conn:
             row = self._concept_by_id(args[0])
             row["kind_id"], row["kind_provenance_id"] = args[1], args[2]
         elif "UPDATE opencg.concept c SET kind_id = NULL" in sql:
-            cited = {i["provenance_id"] for i in db["inputs"] if args[2] in i["entity_ids"]}
+            imports = {p["provenance_id"] for p in db["provenance"] if p["activity"] == "import"}
+            cited = {i["provenance_id"] for i in db["inputs"] if args[1] in i["entity_ids"]}
             for row in db["concepts"].values():
-                if (
-                    row["concept_id"] in args[0]
-                    and row["kind_id"] in args[1]
-                    and row["kind_provenance_id"] in cited
-                ):
+                if row["concept_id"] in args[0] and row["kind_provenance_id"] in cited & imports:
                     row["kind_id"] = row["kind_provenance_id"] = None
         elif "INSERT INTO opencg.concept_source" in sql:
             db["sources"].append(
@@ -738,3 +754,78 @@ async def test_a_failure_leaves_nothing():
     assert conn.rolled_back
     assert conn.db["entity"] == {} and conn.db["concepts"] == {}
     assert conn.db["audit"] == [] and conn.db["provenance"] == []
+
+
+# --- Owner edits, kind ownership and locking (code review round 1) --------------
+
+
+async def test_a_renamed_concept_does_not_block_the_next_import():
+    conn = _Conn()
+    await _import(conn)
+    # An owner renames `orders.discount`: same id, new dedupe key.
+    renamed = conn.db["concepts"].pop("orders.discount")
+    renamed.update(name="Order discount", dedupe_key="order discount")
+    conn.db["concepts"]["order discount"] = renamed
+    edited = next(r for r in conn.db["edges"].values() if r["type"] == "references")
+    # And moves the references edge onto other endpoints, keeping its id.
+    for key in [k for k, r in conn.db["edges"].items() if r is edited]:
+        conn.db["edges"][("elsewhere", "references", "other")] = conn.db["edges"].pop(key)
+    outcome = await _import(conn, DOC + "\n# a new revision\n")
+    assert outcome.status == "imported"
+    readded = conn.concept("orders.discount")
+    assert readded["concept_id"] != renamed["concept_id"]
+    assert readded["state"] == "confirmed"
+    references = [k for k, r in conn.db["edges"].items() if r["type"] == "references"]
+    assert len(references) == 2
+    assert conn.db["edges"][references[1]]["edge_id"] != edited["edge_id"]
+
+
+async def test_an_ossie_kind_set_by_an_owner_is_kept():
+    conn = _Conn()
+    owner_pid = len(conn.db["provenance"]) + 1
+    conn.db["provenance"].append(
+        {"provenance_id": owner_pid, "activity": "edit", "target_id": "existing-orders"}
+    )
+    await _import(conn)  # creates the kinds
+    metric_kind = conn.kind_id("Semantic metric")
+    orders = conn.concept("orders")
+    orders.update(kind_id=metric_kind, kind_provenance_id=owner_pid)
+    await _import(conn, DOC + "\n# a new revision\n")
+    assert orders["kind_id"] == metric_kind
+    assert orders["kind_provenance_id"] == owner_pid
+    # A kind the importer assigned is still the importer's to change.
+    field = conn.concept("orders.amount")
+    assert field["kind_id"] == conn.kind_id("Semantic field")
+
+
+async def test_a_removed_concepts_kind_is_cleared_even_when_its_kind_was_tombstoned():
+    conn = _Conn()
+    await _import(conn)
+    discount = conn.concept("orders.discount")
+    field_kind = discount["kind_id"]
+    next(k for k in conn.db["kinds"] if k["kind_id"] == field_kind)["state"] = "tombstoned"
+    changed = DOC.replace("      - {name: discount, expression: {sql: discount}}\n", "")
+    await _import(conn, changed)
+    assert discount["kind_id"] is None and discount["kind_provenance_id"] is None
+
+
+async def test_imports_take_one_lock_per_tenant():
+    conn = _Conn()
+    await _import(conn)
+    await _import(conn, DOC.replace("name: sales", "name: other"), expected=None)
+    # Keyed by the tenant alone, so two models that share concepts never deadlock.
+    assert conn.lock_keys == ["ossie-import:default", "ossie-import:default"]
+    assert "pg_advisory_xact_lock" in conn.calls[0]
+
+
+async def test_the_entitlement_lookup_finds_a_tombstoned_model():
+    conn = _Conn()
+    await _import(conn, classification="confidential:legal")
+    conn.db["entity"][URI]["tombstoned_at"] = "2026-12-10"
+    found = await _store(conn).find_ossie_entity(tenant="default", source_uri=URI)
+    assert found == {
+        "entity_id": ENTITY,
+        "source": "ossie",
+        "source_uri": URI,
+        "classification": "confidential:legal",
+    }

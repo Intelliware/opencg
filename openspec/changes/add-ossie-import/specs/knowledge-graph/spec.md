@@ -35,7 +35,7 @@ The importer SHALL accept Ossie core version `0.1.1`, whose `semantic_model` arr
 
 ### Requirement: Ossie document validation
 
-The importer MUST parse with a safe loader that refuses YAML aliases. It MUST reject a document over 2 MiB with `413 document_too_large`, and a document with more than 10,000 elements or a structural error with `422 invalid_ossie_document` listing each error with its path. It MUST write nothing for an invalid document.
+The importer MUST parse with a safe loader that refuses YAML aliases. It MUST reject a document over 2 MiB with `413 document_too_large`, and a document with more than 10,000 elements, a structural error, a metric with no readable primary expression, nesting too deep to parse or a value YAML can't construct with `422 invalid_ossie_document` listing each error with its path. A `0.1.1` document's dataset-scoped `metrics` SHALL be ignored. It MUST write nothing for an invalid document.
 
 #### Scenario: Structural errors are reported with their paths
 
@@ -120,7 +120,7 @@ The import SHALL map each dataset to a concept named by its name, of kind `Seman
 
 ### Requirement: Ossie structure becomes edges
 
-The import SHALL write a `defined_in` edge from each field and dataset-scoped metric to its dataset. Each relationship SHALL become a `references` edge from the many side to the one side: `from` to `to` for `ManyToOne`, `OneToOne` or no cardinality, `to` to `from` for `OneToMany`. Each metric SHALL get a `uses` edge to every declared field its primary expression names, and nothing else in the expression SHALL create an edge.
+The import SHALL write a `defined_in` edge from each field and dataset-scoped metric to its dataset. Each relationship SHALL become a `references` edge from the many side to the one side: `from` to `to` for `ManyToOne`, `OneToOne` or no cardinality, `to` to `from` for `OneToMany`.
 
 #### Scenario: Fields belong to their dataset
 
@@ -132,6 +132,10 @@ The import SHALL write a `defined_in` edge from each field and dataset-scoped me
 - **WHEN** relationship `orders_to_customers` runs from `orders` to `customers` with no cardinality, and `customers_to_orders` from `customers` to `orders` with `cardinality: OneToMany`
 - **THEN** both produce the one `references` edge from `orders` to `customers`, with two evidence rows whose spans name the two relationships
 
+### Requirement: Ossie metrics use the fields they name
+
+Each metric SHALL get a `uses` edge to every declared field its primary expression names, as `dataset.field` in any metric or as a bare field name in a dataset-scoped metric. Nothing else in the expression (quoted text, comments, function names) SHALL create an edge.
+
 #### Scenario: Metrics use the fields they name
 
 - **WHEN** model-scoped metric `revenue_per_customer` has `sql: SUM(orders.amount) / COUNT(DISTINCT customers.id)`
@@ -141,6 +145,29 @@ The import SHALL write a `defined_in` edge from each field and dataset-scoped me
 
 - **WHEN** a dataset-scoped metric's expression names `source.quantity` and an undeclared identifier
 - **THEN** no `uses` edge is written for either
+
+#### Scenario: Comments and function calls create nothing
+
+- **WHEN** dataset `orders` declares fields `sum` and `amount`, and its metric's `sql` is `SUM(amount) -- orders.sum`
+- **THEN** the metric has a `uses` edge to `orders.amount` only
+
+### Requirement: The references type is import-only
+
+The text extractor SHALL NOT be offered the `references` relationship type, and SHALL NOT write it.
+
+#### Scenario: Extraction never sees references
+
+- **WHEN** a chunk is extracted after `110_ossie_import.sql` is applied
+- **THEN** the relationship types given to the extractor are those it had before, without `references`
+
+### Requirement: Owner edits never block an import
+
+An owner's edit that moved another row onto an imported element's deterministic id (a rename, an edge edit or a link retarget) MUST NOT fail the import; the element SHALL be written under a fresh id.
+
+#### Scenario: A renamed concept doesn't block the import
+
+- **WHEN** an owner renamed the imported concept `orders.discount` to "Order discount" and a new version of the model still declares `orders.discount`
+- **THEN** the import succeeds and writes a new concept `orders.discount` beside the renamed one
 
 ### Requirement: Ossie imports cite the model
 
@@ -163,7 +190,7 @@ Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row 
 
 ### Requirement: Ossie imports never undo an owner's decision
 
-Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHALL be promoted with a `graph_audit_log` row. The import MUST NOT change a `tombstoned` concept, edge or link (state, kind or text) or write a new row for it, though it replaces the model's own earlier rows on it. It MUST skip edges that touch a skipped concept or have a deprecated type, and MUST set a kind only on a concept with no kind or an Ossie kind.
+Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHALL be promoted with a `graph_audit_log` row. The import MUST NOT change a `tombstoned` concept, edge or link (state, kind or text) or write a new row for it, though it replaces the model's own earlier rows on it. It MUST skip edges that touch a skipped concept or have a deprecated type.
 
 #### Scenario: A candidate is promoted
 
@@ -175,10 +202,19 @@ Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHA
 - **WHEN** an owner tombstoned concept `orders.legacy_flag` and a model declares that field
 - **THEN** the concept stays `tombstoned` and gets no source, link or lineage row from the model
 
+### Requirement: Ossie imports keep other writers' kinds
+
+The import MUST set a kind only on a concept with no kind, or whose kind an Ossie import assigned (its kind lineage row has activity `import`).
+
 #### Scenario: An owner's kind is kept
 
 - **WHEN** concept `customers` has the confirmed kind `Party` and a model declares dataset `customers`
 - **THEN** the concept keeps the kind `Party`
+
+#### Scenario: An owner's choice of an Ossie kind is kept
+
+- **WHEN** an owner set concept `orders` to the kind `Semantic metric` and a model declares dataset `orders`
+- **THEN** the concept keeps `Semantic metric`
 
 ### Requirement: Ossie import responses describe only the document
 
@@ -191,7 +227,7 @@ The import's response MUST NOT say which elements were skipped, reused or merged
 
 ### Requirement: Unchanged Ossie re-import writes nothing
 
-Re-importing a document to a live (not tombstoned) model with the same content hash, classification and revision, at the same mapping version, SHALL write no entity, graph, `graph_audit_log` or lineage row and SHALL answer `status: "unchanged"`; the request's `access_audit_log` allow row SHALL still be written. Concurrent imports of one model SHALL be serialised.
+Re-importing a document to a live (not tombstoned) model with the same content hash, classification and revision, at the same mapping version, SHALL write no entity, graph, `graph_audit_log` or lineage row and SHALL answer `status: "unchanged"`; the request's `access_audit_log` allow row SHALL still be written. Concurrent imports in one tenant SHALL be serialised.
 
 #### Scenario: The same document twice
 
@@ -200,7 +236,7 @@ Re-importing a document to a live (not tombstoned) model with the same content h
 
 ### Requirement: Changed Ossie re-import replaces the contribution
 
-Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per live concept, edge and link the model contributed before and no longer does. Their states SHALL be left alone, a removed concept's Ossie kind assigned by this model SHALL be cleared, and the response SHALL report their counts.
+Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per live concept, edge and link the model contributed before and no longer does. Their states SHALL be left alone, a removed concept's kind assigned by this model's import SHALL be cleared, even when that kind was tombstoned since, and the response SHALL report their counts.
 
 #### Scenario: Re-importing a tombstoned model restores it
 

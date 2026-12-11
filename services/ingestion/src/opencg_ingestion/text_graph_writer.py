@@ -341,8 +341,13 @@ async def _ensure_concept(
 # --- Vocabulary loader -----------------------------------------------------
 
 
+# Types only an importer writes: never offered to, or accepted from, the text
+# extractor (`references` is an Ossie key relationship, add-ossie-import D6).
+IMPORT_ONLY_TYPES = ("references",)
+
+
 async def load_vocabulary(catalog: CatalogStore, tenant: str) -> list[str]:
-    """Fetch active (non-deprecated) vocabulary names.
+    """Fetch active (non-deprecated) vocabulary names the text extractor may use.
 
     Tenant is unused at the schema level (vocab is global), but accepted
     for symmetry with other helpers in case we tenant-scope it later.
@@ -350,6 +355,8 @@ async def load_vocabulary(catalog: CatalogStore, tenant: str) -> list[str]:
     pool = catalog._require_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT name FROM opencg.relationship_vocab WHERE deprecated_at IS NULL ORDER BY name"
+            "SELECT name FROM opencg.relationship_vocab "
+            "WHERE deprecated_at IS NULL AND name <> ALL($1::text[]) ORDER BY name",
+            list(IMPORT_ONLY_TYPES),
         )
     return [r["name"] for r in rows]

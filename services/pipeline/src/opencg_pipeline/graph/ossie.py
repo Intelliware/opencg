@@ -60,7 +60,8 @@ REFERENCES = "references"
 USES = "uses"
 
 _CARDINALITIES = ("ManyToOne", "OneToMany", "OneToOne")
-_QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+# Quoted strings and comments, in one pass so a `--` inside a string stays a string.
+_STRIPPED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|$)", re.DOTALL)
 _TOKEN = re.compile(
     r"(?<![A-Za-z0-9_.$])[A-Za-z_][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_$]*)*"
 )
@@ -126,11 +127,17 @@ def load_document(text: str) -> Any:
     try:
         return yaml.load(text, Loader=_NoAliasLoader)
     except yaml.YAMLError as exc:
-        raise OssieDocumentError(
-            "invalid_ossie_document",
-            "the document is not valid YAML or JSON",
-            [{"path": "", "message": _yaml_message(exc)}],
-        ) from None
+        message = _yaml_message(exc)
+    except RecursionError:
+        message = "the document is nested too deeply"
+    except (ValueError, TypeError, OverflowError) as exc:
+        # A scalar PyYAML can't construct, such as the timestamp 2024-13-45.
+        message = f"a value can't be read: {exc}"
+    raise OssieDocumentError(
+        "invalid_ossie_document",
+        "the document is not valid YAML or JSON",
+        [{"path": "", "message": message}],
+    )
 
 
 def _yaml_message(exc: yaml.YAMLError) -> str:
@@ -268,22 +275,47 @@ def _model_root(doc: Any) -> tuple[str, Mapping[str, Any]]:
     return version, doc
 
 
-def _primary_expression(version: str, expression: Any) -> str | None:
-    """The expression text to read references from (D6); None when there is none."""
+def _dialect_texts(check: _Checker, value: Any, path: str) -> list[tuple[Any, str]]:
+    """`(dialect, expression)` per entry of a dialect list, or errors with paths."""
+    if not isinstance(value, list) or not value:
+        check.error(path, "must be a non-empty list")
+        return []
+    out: list[tuple[Any, str]] = []
+    for i, entry in enumerate(value):
+        text = entry.get("expression") if isinstance(entry, Mapping) else None
+        if not isinstance(text, str) or not text.strip():
+            check.error(f"{path}[{i}].expression", "must be a non-empty string")
+            continue
+        out.append((entry.get("dialect"), text))
+    return out
+
+
+def _primary_expression(check: _Checker, version: str, expression: Any, path: str) -> str:
+    """The expression text to read references from (D6), checking its structure.
+
+    `0.1.1`: the `ANSI_SQL` entry of `dialects`, else the first. `0.3.0.dev0`:
+    `sql`, else the first `nonportable_dialects` entry.
+    """
     if not isinstance(expression, Mapping):
-        return None
+        check.error(path, "must be a mapping")
+        return ""
     if version == "0.1.1":
-        dialects = [d for d in expression.get("dialects") or [] if isinstance(d, Mapping)]
-        chosen = next((d for d in dialects if d.get("dialect") == "ANSI_SQL"), None)
-        chosen = chosen or (dialects[0] if dialects else None)
-        text = chosen.get("expression") if chosen else None
-        return text if isinstance(text, str) else None
+        texts = _dialect_texts(check, expression.get("dialects"), f"{path}.dialects")
+        chosen = next((t for d, t in texts if d == "ANSI_SQL"), None)
+        return chosen or (texts[0][1] if texts else "")
     sql = expression.get("sql")
-    if isinstance(sql, str):
+    if sql is not None:
+        if not isinstance(sql, str) or not sql.strip():
+            check.error(f"{path}.sql", "must be a non-empty string")
+            return ""
         return sql
-    variants = [d for d in expression.get("nonportable_dialects") or [] if isinstance(d, Mapping)]
-    text = variants[0].get("expression") if variants else None
-    return text if isinstance(text, str) else None
+    if expression.get("nonportable_dialects") is None:
+        check.error(path, "needs sql or nonportable_dialects")
+        return ""
+    texts = _dialect_texts(
+        check, expression.get("nonportable_dialects"), f"{path}.nonportable_dialects"
+    )
+    return texts[0][1] if texts else ""
 
 
 def referenced_fields(
@@ -295,17 +327,21 @@ def referenced_fields(
     """Concept keys of the declared fields `sql` names, in order of first use.
 
     `fields` maps a lower-cased dataset name to {lower-cased field name: key}.
-    A dataset-scoped metric (`dataset` set) names its own fields by one-part
-    names; a model-scoped metric names `dataset.field`.
+    A two-part name `dataset.field` resolves in any metric; a one-part name
+    resolves only in a dataset-scoped metric (`dataset` set), to its own field.
+    Quoted strings, comments and function names (`SUM(`) are never read.
     """
     found: dict[str, None] = {}
-    for match in _TOKEN.finditer(_QUOTED.sub(" ", sql)):
+    text = _STRIPPED.sub(" ", sql)
+    for match in _TOKEN.finditer(text):
+        if text[match.end() :].lstrip().startswith("("):
+            continue
         parts = [p.strip().lower() for p in match.group(0).split(".")]
         key = None
-        if dataset is not None and len(parts) == 1:
-            key = fields.get(dataset.lower(), {}).get(parts[0])
-        elif dataset is None and len(parts) == 2:
+        if len(parts) == 2:
             key = fields.get(parts[0], {}).get(parts[1])
+        elif len(parts) == 1 and dataset is not None:
+            key = fields.get(dataset.lower(), {}).get(parts[0])
         if key is not None:
             found.setdefault(key, None)
     return list(found)
@@ -326,7 +362,7 @@ def plan_import(text: str) -> OssiePlan:
     owners: dict[str, str] = {}  # concept key -> path that claimed it
     dataset_keys: dict[str, str] = {}  # lower-cased dataset name -> concept key
     field_keys: dict[str, dict[str, str]] = {}
-    metrics: list[tuple[str, str, Any, str | None]] = []  # key, path, expression, dataset
+    metrics: list[tuple[str, str, str, str | None]] = []  # key, path, primary SQL, dataset
 
     def claim(name: str, element: str, path: str, obj: Mapping[str, Any]) -> str | None:
         key = normalise_name(name)
@@ -383,7 +419,9 @@ def plan_import(text: str) -> OssiePlan:
                 edges.append(
                     PlannedEdge(key, DEFINED_IN, ds_key, f"datasets/{name}/fields/{fname}")
                 )
-        for j, raw_metric in enumerate(check.items(ds, path, "metrics")):
+        # Dataset-scoped metrics exist only in 0.3.0.dev0 (D1); 0.1.1 ignores the property.
+        ds_metrics = check.items(ds, path, "metrics") if version != "0.1.1" else []
+        for j, raw_metric in enumerate(ds_metrics):
             mpath = f"{path}.metrics[{j}]"
             check.count()
             md = check.mapping(raw_metric, mpath)
@@ -394,13 +432,12 @@ def plan_import(text: str) -> OssiePlan:
                 check.error(f"{mpath}.name", f"{mname!r} is declared twice in {name!r}")
                 continue
             local.add(mname.lower())
-            if not isinstance(md.get("expression"), Mapping):
-                check.error(f"{mpath}.expression", "must be a mapping")
+            sql = _primary_expression(check, version, md.get("expression"), f"{mpath}.expression")
             mpath_id = f"datasets/{name}/metrics/{mname}"
             key = claim(f"{name}.{mname}", "metric", mpath_id, md)
             if key is not None:
                 edges.append(PlannedEdge(key, DEFINED_IN, ds_key, mpath_id))
-                metrics.append((key, mpath_id, md.get("expression"), name))
+                metrics.append((key, mpath_id, sql, name))
 
     for i, raw_metric in enumerate(check.items(model, "model", "metrics")):
         mpath = f"metrics[{i}]"
@@ -409,11 +446,10 @@ def plan_import(text: str) -> OssiePlan:
         mname = check.name(md, mpath) if md is not None else None
         if md is None or mname is None:
             continue
-        if not isinstance(md.get("expression"), Mapping):
-            check.error(f"{mpath}.expression", "must be a mapping")
+        sql = _primary_expression(check, version, md.get("expression"), f"{mpath}.expression")
         key = claim(mname, "metric", f"metrics/{mname}", md)
         if key is not None:
-            metrics.append((key, f"metrics/{mname}", md.get("expression"), None))
+            metrics.append((key, f"metrics/{mname}", sql, None))
 
     relationships = check.items(model, "model", "relationships")
     rel_names: set[str] = set()
@@ -437,7 +473,7 @@ def plan_import(text: str) -> OssiePlan:
             if (
                 not isinstance(value, list)
                 or not value
-                or not all(isinstance(c, str) and c for c in value)
+                or not all(isinstance(c, str) and c.strip() for c in value)
             ):
                 check.error(f"{rpath}.{key}", "must be a non-empty list of field names")
                 value = None
@@ -471,9 +507,8 @@ def plan_import(text: str) -> OssiePlan:
             check.errors,
         )
 
-    for key, mpath, expression, dataset in metrics:
-        sql = _primary_expression(version, expression)
-        for target in referenced_fields(sql or "", fields=field_keys, dataset=dataset):
+    for key, mpath, sql, dataset in metrics:
+        for target in referenced_fields(sql, fields=field_keys, dataset=dataset):
             edges.append(PlannedEdge(key, USES, target, mpath))
 
     return OssiePlan(

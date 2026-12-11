@@ -128,9 +128,15 @@ async def ossie_kind_ids(conn: Any, tenant: str, actor: str) -> dict[str, str | 
             parent_kind_id=parent,
         )
         if stored != ids[name]:
-            # Created concurrently under the same name; only an Ossie kind is used.
-            origin = await conn.fetchval(
-                "SELECT origin FROM opencg.concept_kind WHERE kind_id = $1", stored
+            # Another writer took the name since the read above (imports themselves
+            # are serialised per tenant). Only an Ossie kind is used; `create_kind`
+            # answers "None" when that row was tombstoned meanwhile.
+            origin = (
+                await conn.fetchval(
+                    "SELECT origin FROM opencg.concept_kind WHERE kind_id = $1", stored
+                )
+                if stored not in (None, "None")
+                else None
             )
             found[name] = stored if origin == WRITER else None
             continue
@@ -189,8 +195,10 @@ class OssieStoreMixin:
         """
         uri = plan.source_uri
         async with self._require_pool().acquire() as conn, conn.transaction():
+            # One import at a time per tenant: two models that share concepts
+            # would otherwise lock them in opposite orders and deadlock.
             await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"{tenant}:{uri}"
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"ossie-import:{tenant}"
             )
             previous = await conn.fetchrow(
                 """
@@ -363,6 +371,37 @@ async def _contribution(conn: Any, entity_id: str) -> dict[str, set[str]]:
     }
 
 
+async def _insert_or_find(
+    conn: Any, insert: Any, select: tuple[Any, ...], preferred_id: str
+) -> tuple[bool, Any]:
+    """Insert a row under its deterministic id, else find it by its natural key.
+
+    When an owner's edit has moved another row onto the deterministic id, the
+    natural key finds nothing and the row is inserted under a fresh id.
+    """
+    inserted = await insert(preferred_id)
+    row = await conn.fetchrow(*select)
+    if row is None:
+        inserted = await insert(str(uuid.uuid4()))
+        row = await conn.fetchrow(*select)
+    if row is None:  # pragma: no cover - only a concurrent writer could cause this
+        raise RuntimeError("ossie import: could not insert or find a graph row")
+    return inserted is not None, row
+
+
+async def _assigned_by_import(conn: Any, provenance_id: Any) -> bool:
+    """Whether a concept's current kind came from an Ossie import (not an owner)."""
+    if provenance_id is None:
+        return False
+    return (
+        await conn.fetchval(
+            "SELECT activity FROM opencg.graph_provenance WHERE provenance_id = $1",
+            provenance_id,
+        )
+        == "import"
+    )
+
+
 class _Writer:
     """One import's concept, kind, link and edge writes, on the caller's transaction."""
 
@@ -388,7 +427,6 @@ class _Writer:
         self.concept_ids: dict[str, str] = {}  # plan key -> concept id, for written concepts
         self.written: dict[str, set[str]] = {"concepts": set(), "edges": set(), "links": set()}
         self.skipped = 0
-        self.ossie_kinds: list[str] = []
 
     def _after(self, element: str | None = None) -> dict[str, Any]:
         after: dict[str, Any] = {
@@ -416,8 +454,6 @@ class _Writer:
 
     async def write(self) -> None:
         kinds = await ossie_kind_ids(self.conn, self.tenant, self.actor)
-        ossie_kinds = [k for k in kinds.values() if k]
-        self.ossie_kinds = ossie_kinds
         link_type_live = bool(
             await self.conn.fetchval(
                 "SELECT true FROM opencg.concept_link_vocab "
@@ -425,7 +461,7 @@ class _Writer:
             )
         )
         for concept in self.plan.concepts:
-            await self._concept(concept, kinds.get(concept.element), ossie_kinds, link_type_live)
+            await self._concept(concept, kinds.get(concept.element), link_type_live)
         rows = await self.conn.fetch(
             "SELECT name FROM opencg.relationship_vocab WHERE deprecated_at IS NULL"
         )
@@ -434,35 +470,42 @@ class _Writer:
         for edge in self.plan.edges:
             await self._edge(edge, live_types, evidenced)
 
-    async def _concept(
-        self, concept: Any, kind_id: str | None, ossie_kinds: list[str], link_type_live: bool
-    ) -> None:
+    async def _concept(self, concept: Any, kind_id: str | None, link_type_live: bool) -> None:
         conn, tenant = self.conn, self.tenant
-        inserted = await conn.fetchval(
+        select = (
             """
-            INSERT INTO opencg.concept (
-              concept_id, tenant, name, dedupe_key, description, aliases, state,
-              confidence, extractor_version, source_entity_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, 'confirmed', 1.0, $7, $8)
-            ON CONFLICT (tenant, dedupe_key) DO NOTHING
-            RETURNING concept_id::text
-            """,
-            _concept_id(tenant, concept.key),
-            tenant,
-            concept.name,
-            concept.key,
-            concept.description,
-            list(concept.aliases),
-            MAPPING_VERSION,
-            self.entity_id,
-        )
-        row = await conn.fetchrow(
-            """
-            SELECT concept_id::text, name, state, kind_id::text FROM opencg.concept
+            SELECT concept_id::text, name, state, kind_id::text, kind_provenance_id
+            FROM opencg.concept
             WHERE tenant = $1 AND dedupe_key = $2 FOR UPDATE
             """,
             tenant,
             concept.key,
+        )
+
+        async def insert(concept_id: str) -> str | None:
+            # No conflict target: an owner rename keeps the id but changes the
+            # dedupe key, so the deterministic id can collide on the key's behalf.
+            return await conn.fetchval(
+                """
+                INSERT INTO opencg.concept (
+                  concept_id, tenant, name, dedupe_key, description, aliases, state,
+                  confidence, extractor_version, source_entity_id
+                ) VALUES ($1, $2, $3, $4, $5, $6, 'confirmed', 1.0, $7, $8)
+                ON CONFLICT DO NOTHING
+                RETURNING concept_id::text
+                """,
+                concept_id,
+                tenant,
+                concept.name,
+                concept.key,
+                concept.description,
+                list(concept.aliases),
+                MAPPING_VERSION,
+                self.entity_id,
+            )
+
+        inserted, row = await _insert_or_find(
+            conn, insert, select, _concept_id(tenant, concept.key)
         )
         if row["state"] == "tombstoned":
             self.skipped += 1
@@ -503,7 +546,11 @@ class _Writer:
             self.content_hash,
             self.classification,
         )
-        assign = kind_id is not None and (row["kind_id"] is None or row["kind_id"] in ossie_kinds)
+        # An owner's or another writer's kind is kept; one an import assigned
+        # (by its lineage) is the importer's to replace (D7).
+        assign = kind_id is not None and (
+            row["kind_id"] is None or await _assigned_by_import(conn, row["kind_provenance_id"])
+        )
         extra = {"kind_id": kind_id, "refs": [ref("kind", kind_id)]} if assign else None
         pid = await self._lineage("concept", concept_id, concept.path, extra)
         if assign:
@@ -533,21 +580,24 @@ class _Writer:
 
     async def _link(self, concept_id: str, element: str) -> None:
         conn = self.conn
-        inserted = await conn.fetchval(
-            """
-            INSERT INTO opencg.concept_link (
-              link_id, tenant, concept_id, link_type, entity_id, origin, state, confidence
-            ) VALUES ($1, $2, $3, 'defined_in', $4, 'import', 'confirmed', 1.0)
-            ON CONFLICT (tenant, concept_id, link_type, (COALESCE(entity_id::text, target_iri)))
-            DO NOTHING
-            RETURNING link_id::text
-            """,
-            _link_id(self.tenant, concept_id, self.entity_id),
-            self.tenant,
-            concept_id,
-            self.entity_id,
-        )
-        row = await conn.fetchrow(
+
+        async def insert(link_id: str) -> str | None:
+            # No conflict target: a retargeted link keeps its id.
+            return await conn.fetchval(
+                """
+                INSERT INTO opencg.concept_link (
+                  link_id, tenant, concept_id, link_type, entity_id, origin, state, confidence
+                ) VALUES ($1, $2, $3, 'defined_in', $4, 'import', 'confirmed', 1.0)
+                ON CONFLICT DO NOTHING
+                RETURNING link_id::text
+                """,
+                link_id,
+                self.tenant,
+                concept_id,
+                self.entity_id,
+            )
+
+        select = (
             """
             SELECT link_id::text, state FROM opencg.concept_link
             WHERE tenant = $1 AND concept_id = $2 AND link_type = 'defined_in'
@@ -557,6 +607,9 @@ class _Writer:
             self.tenant,
             concept_id,
             self.entity_id,
+        )
+        inserted, row = await _insert_or_find(
+            conn, insert, select, _link_id(self.tenant, concept_id, self.entity_id)
         )
         if row["state"] == "tombstoned":
             self.skipped += 1
@@ -605,23 +658,27 @@ class _Writer:
         if from_id is None or to_id is None or edge.type not in live_types:
             self.skipped += 1
             return
-        inserted = await conn.fetchval(
-            """
-            INSERT INTO opencg.relationship_edge (
-              edge_id, tenant, type, from_concept_id, to_concept_id,
-              state, confidence, extractor_version
-            ) VALUES ($1, $2, $3, $4, $5, 'confirmed', 1.0, $6)
-            ON CONFLICT (tenant, from_concept_id, type, to_concept_id) DO NOTHING
-            RETURNING edge_id::text
-            """,
-            _edge_id(tenant, from_id, edge.type, to_id),
-            tenant,
-            edge.type,
-            from_id,
-            to_id,
-            MAPPING_VERSION,
-        )
-        row = await conn.fetchrow(
+
+        async def insert(edge_id: str) -> str | None:
+            # No conflict target: an edited edge keeps its id under a new triple.
+            return await conn.fetchval(
+                """
+                INSERT INTO opencg.relationship_edge (
+                  edge_id, tenant, type, from_concept_id, to_concept_id,
+                  state, confidence, extractor_version
+                ) VALUES ($1, $2, $3, $4, $5, 'confirmed', 1.0, $6)
+                ON CONFLICT DO NOTHING
+                RETURNING edge_id::text
+                """,
+                edge_id,
+                tenant,
+                edge.type,
+                from_id,
+                to_id,
+                MAPPING_VERSION,
+            )
+
+        select = (
             """
             SELECT edge_id::text, state, confidence FROM opencg.relationship_edge
             WHERE tenant = $1 AND from_concept_id = $2 AND type = $3 AND to_concept_id = $4
@@ -631,6 +688,9 @@ class _Writer:
             from_id,
             edge.type,
             to_id,
+        )
+        inserted, row = await _insert_or_find(
+            conn, insert, select, _edge_id(tenant, from_id, edge.type, to_id)
         )
         if row["state"] == "tombstoned":
             self.skipped += 1
@@ -705,7 +765,7 @@ class _Writer:
                     gone,
                 )
             counts[group] = len(rows)
-            if group == "concepts" and rows and self.ossie_kinds:
+            if group == "concepts" and rows:
                 await self._clear_kinds([r["id"] for r in rows])
             for r in rows:
                 await _audit(
@@ -723,18 +783,22 @@ class _Writer:
         return counts
 
     async def _clear_kinds(self, concept_ids: list[str]) -> None:
-        """Drop the Ossie kind this model assigned to concepts it no longer declares."""
+        """Drop the kind this model's import assigned to concepts it no longer declares.
+
+        Judged by the assignment's lineage, so a kind an owner tombstoned since is
+        cleared too, and a kind someone else assigned is never touched.
+        """
         await self.conn.execute(
             """
             UPDATE opencg.concept c SET kind_id = NULL, kind_provenance_id = NULL
             WHERE c.concept_id = ANY($1::uuid[])
-              AND c.kind_id = ANY($2::uuid[])
               AND EXISTS (
-                SELECT 1 FROM opencg.graph_provenance_input i
-                WHERE i.provenance_id = c.kind_provenance_id AND i.entity_id = $3
+                SELECT 1 FROM opencg.graph_provenance p
+                JOIN opencg.graph_provenance_input i ON i.provenance_id = p.provenance_id
+                WHERE p.provenance_id = c.kind_provenance_id
+                  AND p.activity = 'import' AND i.entity_id = $2
               )
             """,
             concept_ids,
-            self.ossie_kinds,
             self.entity_id,
         )

@@ -24,21 +24,24 @@
 - [x] 4.3 Structural validation with paths: names and sources are strings, datasets non-empty and unique, relationships name declared datasets with column lists of equal length, metrics have an expression, cardinality is known, no two elements map to one concept name (D2, D6).
 - [x] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
 - [x] 4.5 Unit tests on hand-written fixture documents for both versions: the mapping, the direction rule, expression references, every validation error, aliases refused, the limits.
+- [x] 4.6 Code review round 1: validate each metric's primary expression; resolve `dataset.field` in any metric; ignore comments and function names; ignore `0.1.1` dataset metrics; deep nesting and unconstructable scalars are `422`; tests for each.
 
 ## 5. The writer (`storage/ossie.py`)
 
-- [x] 5.1 One transaction, in this order: an advisory lock on the tenant and URI; re-read the entity, tombstoned or not, and answer `409` when its classification isn't the one checked; the unchanged test, returning before anything is written (the guard then writes the allow row); insert the pending access-audit row; upsert the entity (D3, D4, D9, D10).
+- [x] 5.1 One transaction, in this order: an advisory lock on the tenant (5.8); re-read the entity, tombstoned or not, and answer `409` when its classification isn't the one checked; the unchanged test, returning before anything is written (the guard then writes the allow row); insert the pending access-audit row; upsert the entity (D3, D4, D9, D10).
 - [x] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
 - [x] 5.3 Ossie kinds on first use, found by their fixed ids (a renamed kind is used, a tombstoned one neither used nor recreated); kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin, and no parent when `Semantic model` is unavailable (D7).
 - [x] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
 - [x] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence, keeping a manual link's origin, promoting a candidate and skipping a tombstoned one (D3, D8).
 - [x] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
 - [x] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
+- [x] 5.8 Code review round 1: one import lock per tenant; collision-safe ids when an owner's edit holds an element's deterministic id; a kind is the importer's to replace only when an `import` lineage row assigned it, and a removed concept's import kind is cleared even when the kind was tombstoned; tests for each.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
 - [x] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names go in a `RESERVED_KIND_NAMES` set that `is_generic` checks, leaving the induction prompt unchanged; the contribution query skips entities last written by the Ossie importer (D7).
 - [x] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
+- [x] 6.3 Keep `references` out of the text extractor's vocabulary (`IMPORT_ONLY_TYPES` in `services/ingestion/src/opencg_ingestion/text_graph_writer.py`), with a test.
 
 ## 7. The route (`graph/ossie_routes.py`)
 

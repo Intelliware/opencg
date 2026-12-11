@@ -758,9 +758,23 @@ import json, sys
 body = json.load(open(sys.argv[1]))
 assert body["status"] == "imported" and body["datasets"] == 1 and body["fields"] == 1, body
 ' "$OSSIE_OUT" || fail "unexpected Ossie import result: $(cat "$OSSIE_OUT")"
+ossie_rows() {
+  psql_value "SELECT (SELECT count(*) FROM opencg.graph_provenance) || ':' ||
+    (SELECT count(*) FROM opencg.graph_audit_log) || ':' ||
+    (SELECT count(*) FROM opencg.entity WHERE source = 'ossie') || ':' ||
+    (SELECT count(*) FROM opencg.access_audit_log
+      WHERE action = 'graph.import' AND decision = 'allow')"
+}
+OSSIE_BEFORE="$(ossie_rows)"
 [ "$(ossie_import opencg-smoke internal)" = 200 ] || fail "Ossie re-import failed: $(cat "$OSSIE_OUT")"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "unchanged"' "$OSSIE_OUT" \
   || fail "re-importing the same model was not unchanged: $(cat "$OSSIE_OUT")"
+# Same lineage, graph audit and entity counts; exactly one more access-audit allow row.
+python3 -c '
+import sys
+before, after = ([int(n) for n in v.split(":")] for v in sys.argv[1:3])
+assert after[:3] == before[:3] and after[3] == before[3] + 1, (before, after)
+' "$OSSIE_BEFORE" "$(ossie_rows)" || fail "the unchanged re-import wrote rows: $OSSIE_BEFORE -> $(ossie_rows)"
 OSSIE_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE name = '${OSSIE_MODEL}_orders'")"
 [ -n "$OSSIE_CONCEPT" ] || fail "the import wrote no concept ${OSSIE_MODEL}_orders"
 acurl_as opencg-smoke-reader -fsS "$PIPELINE_URL/graph/lineage/concept/$OSSIE_CONCEPT" | python3 -c '
