@@ -23,7 +23,7 @@ When `retrieval.coverage.enabled` is true, `/retrieve` SHALL return a `coverage`
 
 ### Requirement: Coverage terms
 
-Coverage SHALL list in `terms` the query's content words in query order, each as the caller typed it, with `fragments`: the number of returned fragments whose title or text contains it. Words SHALL be matched with Postgres's `english` text-search configuration: stop words are left out, words with the same stem count once, and a hyphenated word is judged by its parts. At most `retrieval.coverage.max_terms` (default 32) words SHALL be listed.
+With fragments returned, `terms` SHALL list the query's content words in query order as `{"term", "fragments"}`: the word as typed, and how many returned fragments contain it in their title or text. Matching SHALL always use Postgres's `english` configuration (no stop words, one entry per stem, hyphenated words by their parts), with at most `retrieval.coverage.max_terms` (default 32) words. With no fragment returned, `terms` SHALL be empty.
 
 #### Scenario: A term no fragment contains
 
@@ -52,12 +52,12 @@ Coverage SHALL report `term_coverage`, the share of `terms` with at least one fr
 
 #### Scenario: Stop-word-only query
 
-- **WHEN** coverage is on, fragments are returned, and the query has no content words
-- **THEN** `terms` is empty, `term_coverage` is `null`, and `level` depends on `top_dense_score` alone
+- **WHEN** coverage is on, fragments are returned, the query has no content words, and `top_dense_score` is at or above `min_dense_score`
+- **THEN** `terms` is empty, `term_coverage` is `null`, and `level` is `strong`
 
 ### Requirement: Coverage level
 
-`level` SHALL be `none` when no fragment is returned; otherwise `weak` when `term_coverage` is below `retrieval.coverage.min_term_coverage` (default 0.5) or `top_dense_score` is below `retrieval.coverage.min_dense_score` (default 0.5); otherwise `partial` when any term has no fragment; otherwise `strong`. A `null` value SHALL skip its test.
+`level` SHALL be `none` when no fragment is returned; otherwise `weak` when `term_coverage` is below `retrieval.coverage.min_term_coverage` (default 0.5), when `top_dense_score` is below `retrieval.coverage.min_dense_score` (default 0.5; `null` turns the test off), or when neither test applies; otherwise `partial` when any term has no fragment; otherwise `strong`. A `null` value SHALL skip its own test.
 
 #### Scenario: Partial coverage
 
@@ -79,6 +79,21 @@ Coverage SHALL report `term_coverage`, the share of `terms` with at least one fr
 - **WHEN** coverage is on, every term is supported, and `top_dense_score` is below `min_dense_score`
 - **THEN** `level` is `weak`
 
+#### Scenario: No evidence either way
+
+- **WHEN** coverage is on, fragments are returned, the query has no content words, and every returned fragment came from keyword search alone
+- **THEN** `term_coverage` and `top_dense_score` are both `null`, and `level` is `weak`
+
+#### Scenario: No test applies with the dense test off
+
+- **WHEN** coverage is on with `min_dense_score` set to `null`, fragments are returned, and the query has no content words
+- **THEN** `level` is `weak`
+
+#### Scenario: Dense test turned off
+
+- **WHEN** coverage is on with `min_dense_score` set to `null`, and every term is supported
+- **THEN** `level` is `strong` whatever `top_dense_score` is
+
 #### Scenario: No fragments
 
 - **WHEN** coverage is on and no fragment is returned, either because nothing matched or because the caller was denied every candidate
@@ -87,7 +102,7 @@ Coverage SHALL report `term_coverage`, the share of `terms` with at least one fr
 
 ### Requirement: Coverage note
 
-Coverage SHALL carry `note`: `null` when the level is `strong`; otherwise one sentence that names, in double quotes, each term with no fragment, and says to answer that the answer can't be found rather than guess or give a nearby value. The note MUST quote only the caller's words, never fragment text. It MUST be the same for a `none` result whether nothing matched or every candidate was denied.
+Coverage SHALL carry `note`: `null` when the level is `strong`; otherwise one or two short sentences that name, in double quotes, each term with no fragment (when there is any), and say to answer that the answer can't be found rather than guess or give a nearby value. The note MUST quote only the caller's words, never fragment text. It MUST be the same for a `none` result whether nothing matched or every candidate was denied.
 
 #### Scenario: Note names the missing term
 
@@ -116,7 +131,7 @@ If the coverage query fails, `/retrieve` SHALL still succeed with its fragments 
 
 ### Requirement: Coverage tracing and stage usage
 
-When coverage is on, each `/retrieve` call that reaches assembly SHALL emit a `pipeline.coverage` span carrying `level`, `terms` (the number of terms), `supported_terms` and, when not null, `top_dense_score`. It SHALL observe `opencg_stage_latency_seconds{stage="coverage"}` and add a `coverage` entry with its latency to `usage.by_stage`. A failed coverage query SHALL set `error.reason` on the span and log a warning that leaves out the query text.
+When coverage is on, each `/retrieve` call that reaches assembly SHALL emit a `pipeline.coverage` span with `level`, `terms` (a count), `supported_terms` and any non-null `top_dense_score`, observe `opencg_stage_latency_seconds{stage="coverage"}`, and add a `coverage` entry to `usage.by_stage`, also when the query fails. On failure the span SHALL carry `level = "unavailable"` and `error.reason` instead of the counts, and the logged warning SHALL leave out the query text.
 
 #### Scenario: Span and stage
 
@@ -127,11 +142,12 @@ When coverage is on, each `/retrieve` call that reaches assembly SHALL emit a `p
 #### Scenario: Failure traced
 
 - **WHEN** coverage is on and the coverage query fails
-- **THEN** the `pipeline.coverage` span has `error.reason` set
+- **THEN** the `pipeline.coverage` span has `level = "unavailable"` and `error.reason` set
+- **AND** `usage.by_stage` still has a `coverage` entry
 
 ### Requirement: Coverage level counter
 
-When coverage is on, each `/retrieve` call SHALL increment `opencg_retrieval_coverage_total{tenant,level}` once, where `level` is the coverage level, or `unavailable` when the coverage query failed.
+When coverage is on, each `/retrieve` call that reaches assembly SHALL increment `opencg_retrieval_coverage_total{tenant,level}` once, where `level` is the coverage level, or `unavailable` when the coverage query failed.
 
 #### Scenario: Level counted
 
@@ -141,4 +157,4 @@ When coverage is on, each `/retrieve` call SHALL increment `opencg_retrieval_cov
 #### Scenario: Failure counted
 
 - **WHEN** coverage is on and the coverage query fails
-- **THEN** `opencg_retrieval_coverage_total{level="unavailable"}` increases by 1
+- **THEN** `opencg_retrieval_coverage_total{tenant="default",level="unavailable"}` increases by 1

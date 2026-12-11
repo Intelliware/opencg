@@ -1,17 +1,17 @@
 ## Why
 
-Roadmap item `add-answerability-check` (Now band, benchmark programme; depends on `add-benchmark-harness`). Retrieval always returns its best fragments, even when nothing in the catalogue covers the question. An agent then answers from weak context instead of saying it can't. The benchmark's unanswerable set is built to expose this: about 100 questions sit near real topics and name a term the corpus never states (a fictional project, a fee that doesn't exist), so dense search finds plausible neighbours and the model quotes a nearby figure.
+Roadmap item `add-answerability-check` (Now band, benchmark programme). It depends on `add-benchmark-harness` and, as this proposal adds to the roadmap item, on `improve-retrieval-basics`: it builds on that change's English text search and its `_meta` split of the MCP result, and modifies a requirement that change adds. Retrieval always returns its best fragments, even when nothing in the catalogue covers the question. An agent then answers from weak context instead of saying it can't. The benchmark's unanswerable set is built to expose this: about 100 questions sit near real topics and name a term the corpus never states (a fictional project, a fee that doesn't exist), so dense search finds plausible neighbours and the model quotes a nearby figure.
 
 The programme's target is at least 90% abstention on those questions with no drop in accuracy on answerable ones (`ROADMAP.md`, Now summary). The harness scores abstention from the model's own `abstain: true` in its final answer (`bench/src/opencg_bench/scoring.py`, `outcome`), so the model has to see the evidence that the catalogue doesn't cover the question in the tool result it reads.
 
 ## What Changes
 
 - **A coverage signal on `/retrieve` and `retrieve_for_context`**, behind a new switch `retrieval.coverage.enabled` (default off). When on, the response carries `coverage`:
-  - `terms`: each content word of the question, as the caller typed it, with the number of returned fragments that contain it (English stemming, the keyword leg's configuration);
+  - `terms`: each content word of the question, as the caller typed it, with the number of returned fragments that contain it (always Postgres's `english` stemming, the keyword leg's default configuration);
   - `term_coverage`: the share of those words found in at least one fragment;
   - `top_dense_score`: the best dense (cosine) similarity among the returned fragments;
   - `level`: `strong`, `partial`, `weak` or `none`, from two configurable thresholds;
-  - `note`: one plain sentence for the model when the level is not `strong`, naming the words no fragment contains and suggesting it say it can't find the answer rather than give a nearby value.
+  - `note`: one or two plain sentences for the model when the level is not `strong`, naming the words no fragment contains and suggesting it say it can't find the answer rather than give a nearby value.
 - **Computed only from what the caller receives:** the question and the fragments returned after entitlement and the token budget. Denied or trimmed candidates never count, so coverage reveals nothing the fragments don't.
 - **No model call.** Coverage is one Postgres text-search query over the question and the returned fragment text (no table read), plus the cosine score the dense leg already computes. With the switch off, no query runs and the response's `coverage` is `null`.
 - **MCP result:** `retrieve_for_context`'s text content gains `coverage` when the pipeline returns it, so the model reads it. With the switch off the text is unchanged, byte for byte. The tool's description and input schema are unchanged, and no tool is added.
