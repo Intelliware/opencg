@@ -1,6 +1,6 @@
 ## Why
 
-Roadmap item `redact-trace-attributes` (Next band, size S), from the code review of `add-log-aggregation` (PR #54). Traces leave every service through the OTLP exporter to the collector's `debug` log and, in the observability overlay, to Tempo. Two kinds of request content reach them today:
+Roadmap item `redact-trace-attributes` (Next band, size S), from the code review of `add-log-aggregation` (PR #54). It is pulled ahead of the Now band because it closes a live request-content and error-body leak on every trace export and is a small, self-contained fix. Traces leave every service through the OTLP exporter to the collector's `debug` log and, in the observability overlay, to Tempo. Two kinds of request content reach them today:
 
 - **Request URLs.** FastAPI `0.162` traces every request natively once a global tracer provider exists. Its `SERVER` span records `url.path` (the raw path) and `url.query` (the query string, with only a fixed list of cloud-signature parameters masked). So `GET /graph/concepts?search=<text>` puts the search text in Tempo, and paths such as `/entities/{entity_id}` put entity IDs and concept names there. The roadmap item says `http.url`/`http.target`; those are the old contrib instrumentation's names, which openCG doesn't use (`opentelemetry-instrumentation-fastapi` is a declared but unused dependency). The leak is real under the new names.
 - **Error messages.** The MCP server's `withSpan` calls `recordException(err)` and sets the span status message to `err.message`. A `PipelineRequestError` message is `pipeline <status>: <response body>`, so pipeline error bodies reach the `mcp.<tool>` span. The Python services do the same: `start_as_current_span` records every escaping exception (message and traceback) by default, and `_fail_model_span` and the graphifyy fallback call `record_exception` and put `str(exc)` in the status.
@@ -12,7 +12,7 @@ The baseline scenario "Direct pipeline call without a trace context" also says `
 - Each service's trace export goes through one **trace sanitiser** that wraps the span exporter (Python `opencg_shared.otel`, TypeScript `services/mcp-server/src/telemetry.ts`). Before export it drops `url.query`, `url.full`, `url.path`, `http.url` and `http.target` (`http.route` keeps the route template), strips `exception.message` and `exception.stacktrace` from exception events (keeping `exception.type`), and clears every span status description (keeping the code).
 - At the source, the MCP server's `withSpan` and the pipeline's `_fail_model_span` set `error.type` and an `ERROR` status with no description instead of recording the message, so in-process span data is clean too and the error type survives sanitising.
 - Tests in the pipeline, ingestion and MCP server put a marker in a query string, a path and an error body, export through the same chain the service installs, and fail if the marker appears anywhere in an exported span.
-- The observability spec's root-span scenario names FastAPI's request span (`POST /retrieve`) as the root, with `pipeline.retrieve` as its child.
+- The observability spec's root-span scenario names FastAPI's request span (`POST /retrieve`) as the root, with `pipeline.retrieve` nested under it.
 
 ## Capabilities
 

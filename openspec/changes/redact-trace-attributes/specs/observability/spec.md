@@ -64,4 +64,4 @@ The MCP server MUST open a root span named `mcp.<tool>` (for example `mcp.retrie
 
 - **WHEN** a caller posts to the pipeline's `/retrieve` without a `traceparent` header
 - **THEN** the pipeline starts a new trace whose root span is its `SERVER` request span `POST /retrieve`
-- **AND** `pipeline.retrieve` is a child of that root span
+- **AND** `pipeline.retrieve` is a descendant of that root span

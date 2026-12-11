@@ -55,8 +55,8 @@ def _fail_model_span(span, provider: str, exc: BaseException) -> None:
     if code is not None:
         record_provider_error(provider, code)
         span.set_attribute("error_code", code)
-    span.record_exception(exc)
-    span.set_status(Status(StatusCode.ERROR, str(exc)))
+    span.set_attribute("error.type", type(exc).__name__)
+    span.set_status(Status(StatusCode.ERROR))
 
 
 @dataclass
@@ -124,7 +124,9 @@ class OllamaEmbeddings:
         span = _start_model_span("embed", self._provider, self._model)
         t0 = time.perf_counter()
         try:
-            with trace.use_span(span, end_on_exit=False):
+            with trace.use_span(
+                span, end_on_exit=False, record_exception=False, set_status_on_exception=False
+            ):
                 vector = await self._embed_vector(text)
             tokens_in = max(1, len(text) // 4)
             cost = _finish_model_span(
@@ -265,7 +267,9 @@ class OllamaChat:
         span = _start_model_span("chat", self._provider, self._model)
         t0 = time.perf_counter()
         try:
-            with trace.use_span(span, end_on_exit=False):
+            with trace.use_span(
+                span, end_on_exit=False, record_exception=False, set_status_on_exception=False
+            ):
                 resp = await self._client.post(f"{self._base}/api/chat", json=body)
                 resp.raise_for_status()
                 data = resp.json()

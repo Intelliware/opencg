@@ -4,7 +4,7 @@ Verified on `main` (FastAPI `0.162.2`, OTel Python SDK, OTel JS SDK `2.12.0`):
 
 - **FastAPI request spans.** Neither service calls `FastAPIInstrumentor`. FastAPI's native telemetry (`fastapi/telemetry/_asgi.py`) opens a `SERVER` span per request as soon as `setup_otel` installs the global SDK tracer provider. At span start it sets `url.path = scope["path"]` and, when there is a query string, `url.query` (only `sig`, `X-Amz-Signature` and similar cloud-signature keys become `REDACTED`). At the end it adds `http.route`, `http.response.status_code` and, on failure, `error.type`. Its own spans pass `record_exception=False`, so they hold no exception messages. This applies to the pipeline and the ingestion service, and to any query parameter, whether or not the route declares it.
 - **MCP server.** `withSpan` (`telemetry.ts`) calls `span.recordException(err)` and `setStatus({ code: ERROR, message: err.message })`. `instrumentedCallTool` uses it for every `mcp.<tool>` span. `PipelineRequestError`'s message is `pipeline <status>: <response body>`.
-- **Python stage spans.** `stage_span` and the direct `start_as_current_span` calls use the SDK defaults `record_exception=True` and `set_status_on_exception=True`, so an exception escaping `pipeline.retrieve`, `ingestion.run` or a graph-route span adds an `exception` event (message and traceback) and a status description `"<Type>: <message>"`. `_fail_model_span` (`providers.py`) does the same explicitly. The graphifyy fallback in `pipeline_runner.py` calls `record_exception`; #54 replaces that with `error.type`.
+- **Python stage spans.** `stage_span` and the direct `start_as_current_span` calls use the SDK defaults `record_exception=True` and `set_status_on_exception=True`, so an exception escaping `pipeline.retrieve`, `pipeline.vector_search`, `pipeline.graph_extract_text` or `ingestion.run` adds an `exception` event (message and traceback) and a status description `"<Type>: <message>"`. `_fail_model_span` (`providers.py`) does the same explicitly. The graphifyy fallback in `pipeline_runner.py` calls `record_exception`; #54 replaces that with `error.type`.
 - **#54's approach**, which this change follows: content stays out of telemetry by construction, error type rather than message, and no global OTel logger provider (`setup_otel` never calls `set_logger_provider`, so FastAPI's own exception log records stay off). #54 records that FastAPI's request span is now the root of a direct `/retrieve` trace and leaves the baseline scenario alone; this change corrects it.
 
 ## Goals / Non-Goals
@@ -47,7 +47,7 @@ One helper per language serialises every exported span (name, attributes, events
 
 ### D5. Root-span scenario
 
-The scenario becomes: without a `traceparent`, the trace's root is the pipeline's `SERVER` span `POST /retrieve` and `pipeline.retrieve` is its child. `test_retrieve_without_traceparent_starts_new_trace` asserts that root's name and kind.
+The scenario becomes: without a `traceparent`, the trace's root is the pipeline's `SERVER` span `POST /retrieve` and `pipeline.retrieve` is nested under it (via FastAPI's `fastapi.endpoint` span). `test_retrieve_without_traceparent_starts_new_trace` asserts that root's name and kind.
 
 ## Risks / Trade-offs
 
