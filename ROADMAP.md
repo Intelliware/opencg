@@ -177,11 +177,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-public-benchmarks
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** new: benchmark
+- **Capabilities:** benchmark
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** results on our own synthetic corpus alone invite the criticism that we chose the ground. Open-source credibility needs public datasets others already trust.
 

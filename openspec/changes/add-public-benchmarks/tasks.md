@@ -1,0 +1,64 @@
+The phases run in this order: roadmap; pins and preparation; seeding and the CI guard; harness hooks; public runs; scorecards; docs; offline checks; then the live, paid and owner tasks; and the archive.
+
+## 0. Roadmap
+
+- [x] 0.1 Set `add-public-benchmarks` in `ROADMAP.md` to `proposed`, with Owner; correct its Capabilities to `benchmark` (in flight in `add-benchmark-harness`)
+- [ ] 0.2 On approval, set it to `in-progress` and record the approval in `proposal.md`
+
+## 1. Pins and preparation
+
+- [ ] 1.1 `demo/public-sets.json`: MultiHop-RAG (`2024-01-30`, Hugging Face revision `71ac0d0…`, both files' SHA-256) and FiQA (`2021-02-11`, BEIR's `fiqa.zip` SHA-256), each with licence, licence URL, source and attribution; FiQA with `acknowledge: "non-commercial"` (D1, D2)
+- [ ] 1.2 `demo/scripts/public_sets.py` (standard library only): `prepare` (lock, download, checksum refusal, the FiQA acknowledgement, deterministic conversion, `.verified-sha256` and `.tree-sha256`, publish by rename, reuse or rebuild), `count` and `check` (D2)
+- [ ] 1.3 Tests in `scripts/tests/` on small fixtures in each source's shape served from a temporary directory: conversion output and determinism, metadata in the MultiHop-RAG text, evidence mapped by URL and deduplicated, checksum mismatch, unknown version, the acknowledgement, an edited tree rebuilt; nothing downloaded
+
+## 2. Seeding and the CI guard
+
+- [ ] 2.1 `seed.sh` and `common.sh`: `PUBLIC_SET` (refused with `CORPUS`, `CORPUS_DIR` or an explicit `PACK`), prepare first, personas and service accounts, no packs, one ingest of `docs/` as `public` with extraction forced off, then the live count check (D3)
+- [ ] 2.2 `Makefile`: `PUBLIC_SET` on `demo-seed`; `bench-public` and `bench-public-report`
+- [ ] 2.3 `scripts/check-bench-workflows.py`: `bench-public`, `bench-public-report`, `public_sets.py`, and `PUBLIC_SET` with `demo-seed`, in an `env:` block, with `export` or through `$GITHUB_ENV`; its tests (D11)
+
+## 3. Harness hooks (Juniper Bay unchanged)
+
+- [ ] 3.1 `Runner.instruction`, defaulting to `SHARED_INSTRUCTION`; a test that a Juniper Bay conversation's first system block is unchanged (D4, D10)
+- [ ] 3.2 `Question.a1_divisions` and `question_divisions` honouring it; tests (D4)
+- [ ] 3.3 The dataset prefix as a parameter of `fragment_doc`, `unique_docs` and `recall`, defaulting to the corpus's; tests (D5)
+- [ ] 3.4 `check_oidc` and `probe_oidc` split out of the access-control check and probe; existing tests still pass (D9)
+
+## 4. Public runs
+
+- [ ] 4.1 `public.py`: resolve a prepared set (verified and intact, or refuse), load MultiHop-RAG as a `Dataset` (categories as divisions, `expect` from the gold answer, `a1_divisions` for null questions), load FiQA queries and judgements, the expected universe, the stratified seeded sample (D2, D4, D6)
+- [ ] 4.2 `public_scoring.py`: the polar and phrase rules, null abstention, the paper's word-overlap metric, nDCG@k and recall@k; tests with hand-computed values, including every scenario in the spec (D5, D7)
+- [ ] 4.3 `public_run.py`: the public preflight (universe, sign-in, retrieval probe, clean tree, the `BENCH_UNPINNED` waiver), the MultiHop-RAG start (plan, cost gate, model setup, `demo-reader`'s secret, manifest, resume checks) over the harness's `Runner`, and the FiQA retrieval loop (A2 and A3 with `top_k` 200 and a 1,000,000-token budget, outages missing, `RETRY_MISSING`) (D3, D7, D9)
+- [ ] 4.4 `bench/config.yaml` `public:` section (sample seed, per-type size, MultiHop-RAG A1 planning value) and the CLI's `public-run` and `public-report`; tests that no public path reads `bench/hypotheses.yaml` or the ledger
+- [ ] 4.5 End-to-end tests against the harness's fake stack and models: a MultiHop-RAG run with every default arm and a FiQA run, then their scorecards; the universe and retrieval preflight failures; a resumed run refusing a changed sample
+
+## 5. Scorecards
+
+- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations, recall, tokens and cost per correct answer, missing, clusters and design effect, flips, Manski bounds); FiQA means with bootstrap intervals and A3 − A2 paired; the set's licence and attribution in the header; `BASELINE` with the comparability check; byte-identical re-scoring; no ledger write (D8, D9)
+
+## 6. Docs
+
+- [ ] 6.1 `docs/BENCHMARK.md`: a "Public datasets" section following `docs/STYLE.md` (what each set measures, licences, one set per stack, seeding, running, cost and time, reading the public scorecard, what it can't show); `make check-docs`
+- [ ] 6.2 `docs/DEMO.md`: seeding a public set, pointing to the benchmark page
+- [ ] 6.3 `THIRD_PARTY_NOTICES.md`: the two datasets, downloaded at run time and not distributed, with their licences and attribution
+- [ ] 6.4 `CHANGELOG.md` entry
+
+## 7. Offline checks
+
+- [ ] 7.1 `make lint typecheck test-bench test-scripts check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-public-benchmarks --strict`, all green
+
+## 8. Live, paid and owner tasks
+
+- [ ] 8.1 **Owner: FiQA's licence** (design, Open questions 1): decide whether FiQA scores may be published under the organisers' non-commercial terms; record the decision in the design
+- [ ] 8.2 **Statistician** (design D8): decide on confirmatory public hypotheses, a public keep-rule guard, MultiHop-RAG's clustering and the sample size; any change lands in a later change's pre-registration, not here
+- [ ] 8.3 **Not before the harness's open question 2 (gemma ignores `format`) is decided and implemented.** On a fresh stack: `make down-v && make demo-up && make demo-seed PUBLIC_SET=multihop-rag`, then a slice, `make bench-public SET=multihop-rag SAMPLE=5 RUNS=1` and `make bench-public-report RUN=<run-id>`: no `unparseable` A0 or A1 answers, the preflight passes, and the per-conversation times and cost are within the estimate
+- [ ] 8.4 Full MultiHop-RAG run: `BENCH_MAX_USD=75 make bench-public SET=multihop-rag`, then `make bench-public-report RUN=<run-id>`; `make bench-public SET=multihop-rag RESUME=<run-id> RETRY_MISSING=1` once for transient failures if needed
+- [ ] 8.5 FiQA, after 8.1 allows running it: on a fresh stack, `BENCH_ACCEPT_LICENCE=fiqa make demo-seed PUBLIC_SET=fiqa` (record the seed time in `docs/BENCHMARK.md`), then `make bench-public SET=fiqa` and `make bench-public-report RUN=<run-id>`
+- [ ] 8.6 Re-seed the owner's Juniper Bay stack afterwards: `make down-v && make demo-up && make demo-seed CORPUS=juniper-bay@<version>`
+- [ ] 8.7 Commit the MultiHop-RAG scorecard (and FiQA's, if 8.1 allows) under `bench/scorecards/public/`; run folders stay local (design, Open questions 2)
+- [ ] 8.8 `make smoke` and `make e2e` on the live stack (this change touches no service, so they guard only the seed script's default path)
+
+## 9. Ship
+
+- [ ] 9.1 Commit, push, open the pull request
+- [ ] 9.2 After merge, and after `add-benchmark-harness` is archived (this change's delta adds to its `benchmark` spec): `openspec archive add-public-benchmarks`, and delete the roadmap item in the same pull request
