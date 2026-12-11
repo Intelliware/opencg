@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-audit-search` (Next band; from `add-foundation` tasks 12.3 and 12.5). The pipeline's audit API offers two reads of the retrieval audit log, `opencg.audit_log`: `GET /audit/recent` (the newest rows) and `GET /audit/{id}` (one row). An investigator who asks "what did this user retrieve last Tuesday?", "which requests touched this document?" or "what happened under this correlation ID?" has to page through recent rows or query Postgres by hand. The table has a `legal_hold` column, and its immutability trigger already lets that column go from `false` to `true` and never back, but no API sets it. So a row can't be preserved for a legal matter without a direct SQL `UPDATE`, which leaves no record of who asked.

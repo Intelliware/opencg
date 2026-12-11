@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set the `add-audit-search` item in `ROADMAP.md` to `proposed` with Owner `emphilip`. Change its Capabilities to `entitlement-audit, retrieval-pipeline` and add to its Scope that the change is API-only, because PRs #19 and #36 are rebuilding the query pages (design D9). Add to `add-audit-partitions`' Scope that dropping a partition must keep rows under legal hold (design D6). Add the Next item `filter-audit-reads-by-entitlement` (design D5). Verify with `make check-roadmap` and `openspec validate add-audit-search --strict`
-- [ ] 0.2 Record approval: set the item to `in-progress` and add the approval line at the top of `proposal.md`. Verify with `make check-roadmap`
+- [x] 0.2 Record approval: set the item to `in-progress` and add the approval line at the top of `proposal.md`. Verify with `make check-roadmap`
 
 ## 1. Policy
 
