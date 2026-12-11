@@ -1,5 +1,7 @@
 # add-provider-adapters
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-provider-adapters` (Next band). Embeddings and chat have only an Ollama adapter, local and Cloud; rerank has its own rerank-API adapter from #39. Every embeddings and chat call site names a concrete Ollama client: query embedding in the pipeline, chunk embedding and text extraction in ingestion, and re-extraction. A deployment that runs its models on vLLM, LM Studio, llama.cpp's chat server, OpenAI or another OpenAI-compatible server has to change code to use it.
