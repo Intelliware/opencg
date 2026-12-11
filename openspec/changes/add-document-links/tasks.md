@@ -18,8 +18,8 @@
 
 ## 3. Ingestion: the writer
 
-- [ ] 3.1 `write_document_links`: lock, content-hash check, diff, insert, delete, rebind and one audit row per change (with the correlation ID, counted by `record_audit_write`) in one transaction; `link_id` by `uuid5`; tests with the fake `_Pool`/`_Conn` for a first import, an unchanged re-ingest (no writes), edited text with the same links (rebind, no audit), an add-and-withdraw re-ingest, an empty set and a stale run (no writes, `outcome="stale"`) (D4)
-- [ ] 3.2 `pipeline_runner.py`: call it for every Markdown document after the document row, gated by `graph.document_links.enabled`, independent of extraction; a failure logs, counts and continues; tests for extraction off, switch off, non-Markdown and failure (D4)
+- [x] 3.1 `write_document_links`: lock, content-hash check, diff, insert, delete, rebind and one audit row per change (with the correlation ID, counted by `record_audit_write`) in one transaction; `link_id` by `uuid5`; tests with the fake `_Pool`/`_Conn` for a first import, an unchanged re-ingest (no writes), edited text with the same links (rebind, no audit), an add-and-withdraw re-ingest, an empty set and a stale run (no writes, `outcome="stale"`) (D4)
+- [x] 3.2 `pipeline_runner.py`: call it for every Markdown document after the document row, gated by `graph.document_links.enabled`, independent of extraction; a failure logs, counts and continues; tests for extraction off, switch off, non-Markdown and failure (D4)
 
 ## 4. Pipeline: resolution, visibility and lookup
 
