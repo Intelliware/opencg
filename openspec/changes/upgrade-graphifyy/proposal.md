@@ -1,5 +1,7 @@
 # upgrade-graphifyy: take the graphifyy 0.9 security fix without changing code-symbol IDs
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `upgrade-graphifyy` (Next band, size S). Dependabot alert 109, [GHSA-pcc4-rvhr-2pr8](https://github.com/advisories/GHSA-pcc4-rvhr-2pr8): graphifyy before 0.9.70 runs capital-F Fortran files (`.F`, `.F90`, `.F95`, `.F03`, `.F08`) through `cpp`, and its `-nostdinc -I /dev/null` hardening does not stop `#include "/abs/path"` or `#include "../../.."`. Indexing an untrusted repository therefore reads host files and inlines them into the code graph. The ingestion image installs `build-essential`, so GNU `cpp` is on its `PATH` and the flaw is live in `make ingest-git` and `POST /run/git`. With a stand-in `cpp` that resolves includes the way GNU `cpp` does, a two-line fixture makes 0.8.38 store a temp-file canary as a concept label, which the graph routes and MCP tools then serve.

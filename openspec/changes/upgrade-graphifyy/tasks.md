@@ -2,8 +2,8 @@
 
 - [x] 0.1 Set the `upgrade-graphifyy` item in `ROADMAP.md` to `proposed`, with Owner `emphilip`, and reword its Scope as the proposal's Impact says (design D4)
 - [x] 0.2 `openspec validate upgrade-graphifyy --strict` and `make check-roadmap` pass
-- [ ] 0.3 Blind proposal review; address every finding
-- [ ] 0.4 Record approval and set the item to `in-progress`
+- [x] 0.3 Blind proposal review; address every finding (three rounds, logged in the pull request)
+- [x] 0.4 Record approval and set the item to `in-progress` (approved under the owner's instruction of 2026-12-08 to execute the whole roadmap; the merge is the owner's final approval)
 
 ## 1. Negative control and the adapter
 
