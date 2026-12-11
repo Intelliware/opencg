@@ -16,6 +16,12 @@ The shared metrics module SHALL define `opencg_policy_unavailable_total{service,
 - **THEN** the response is HTTP 503 with code `policy_unavailable`
 - **AND** `opencg_policy_unavailable_total` increases by one for that route's action
 
+#### Scenario: Ingestion route fails closed
+
+- **WHEN** OPA is unreachable and a client calls an ingestion route
+- **THEN** the response is HTTP 503 with code `policy_unavailable`
+- **AND** `opencg_policy_unavailable_total{service="ingestion"}` increases by one for that route's action
+
 #### Scenario: Allowed request not counted
 
 - **WHEN** OPA is healthy and allows a `/retrieve` call

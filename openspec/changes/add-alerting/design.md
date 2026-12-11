@@ -4,7 +4,7 @@
 
 The opt-in observability overlay (`make up-obs`) runs Prometheus `v3.15.1`, Tempo, Grafana and, after `add-log-aggregation`, Loki. Prometheus scrapes the pipeline, the ingestion service, the MCP server, the collector, Tempo and Loki every 15 seconds and already sets `evaluation_interval: 15s`, but it loads no rules and knows no Alertmanager. Grafana has six dashboards and no alerting configuration.
 
-The metric families an alert needs already exist, except one: when OPA can't decide, the pipeline answers 503 `policy_unavailable` from three places (`security.py`'s dependency for every non-retrieve route, `/retrieve`'s entitlement stage in `app.py`, and the admin entity filter in `admin_routes.py`) and records nothing in Prometheus.
+The metric families an alert needs already exist, except one: when OPA can't decide, the services answer 503 `policy_unavailable` from four places and record nothing in Prometheus: the shared `make_guard` dependency in `security.py` for every non-retrieve action (the pipeline builds it with `make_guard("pipeline", ...)`, the ingestion service with `make_guard("ingestion", ...)` in `services/ingestion/src/opencg_ingestion/server.py`); `/retrieve` in `app.py`, twice (the early `request.state.policy_unavailable` path set by the guard, and the entitlement stage's `except PolicyUnavailable`); and `_allowed_ids` in `admin_routes.py`, which serves `GET /entities`, `GET /entities/{id}` and `POST /search/vector`.
 
 The project's rules constrain the design:
 
@@ -31,9 +31,9 @@ Rules live in a Prometheus rule file. Prometheus sends firing alerts to an Alert
 
 ### D2. Count policy-unavailable responses with one new counter
 
-`opencg_policy_unavailable_total{service,action}`, a counter in `opencg_shared.metrics`, incremented once per response answered with `policy_unavailable`. `service` is the calling service (`pipeline` today). `action` is the route's action from `ROUTE_ACTIONS` (`retrieve` for `/retrieve`, the admin read action for the entity filter), so it is bounded.
+`opencg_policy_unavailable_total{service,action}`, a counter in `opencg_shared.metrics`, incremented once per response answered with `policy_unavailable`. `service` is `make_guard`'s `service` argument (`pipeline` or `ingestion`), and `pipeline` at the `app.py` and `admin_routes.py` sites. `action` is always `ROUTE_ACTIONS[(request.method, route.path)]` for the request being answered (`retrieve` for `/retrieve`, `search.vector` for `POST /search/vector`, the entities read action for `/entities`), never the OPA `tool` argument such as `entity.list`, so it is bounded and matches the guard's own decision.
 
-*Why:* it is the only alert signal with no metric. Counting responses, not OPA client errors, matches what users experience, and counting at the three response sites is exact. A counter is safe in the ingestion service's multiprocess mode if ingestion later answers `policy_unavailable` too.
+*Why:* it is the only alert signal with no metric. Counting responses, not OPA client errors, matches what users experience, and counting at the response sites is exact. Counting inside `make_guard` covers the ingestion service with no ingestion code change, and a counter is safe in its multiprocess mode.
 
 *Alternatives:* (a) scrape OPA's own metrics: OPA isn't scraped, and OPA being up doesn't mean the policy is loaded (`OPA returned no result` is one of the failure modes). (b) Count inside `OpaClient`: one request can call OPA several times, and the entitlement stage raises after a partial answer, so the count would not equal failed responses. (c) Derive it from `opencg_requests_total{outcome="error"}`: admin routes aren't counted there, and `error` mixes causes.
 
@@ -56,7 +56,7 @@ Every alert carries a `severity` label and `summary`, `description` and `runbook
 
 *Why these:* the roadmap's four signals (provider errors, policy unavailable, latency, daily cost) plus two that keep the others honest. Without `OpencgTargetDown`, a crashed pipeline stops producing the series every other alert reads, so nothing fires. Without `OpencgRequestErrors`, a failing tool with healthy providers is silent. `OpencgUnpricedTokens` exists because the cost alert is blind to tokens the price table can't price. The watchdog always fires so the smoke and operators can see the delivery path works; its receiver sends nothing by default.
 
-*Volume guards:* the ratio and latency alerts require a minimum number of requests so one failed call on an idle system doesn't page anyone. The latency threshold of 10 s is a histogram bucket boundary, so the quantile is not interpolated past the last bucket.
+*Volume guards:* the ratio and latency alerts require a minimum number of requests so one failed call on an idle system doesn't page anyone. The latency threshold of 10 s is a histogram bucket edge.
 
 *Daily means rolling:* `increase(...[24h])` is a rolling 24-hour window, not a calendar day; it handles counter resets on restart. The docs say so.
 
@@ -112,9 +112,9 @@ Grafana: an Alertmanager datasource (`type: alertmanager`, `jsonData.implementat
 - **Noisy or silent defaults.** Thresholds are guesses until the benchmark programme and real use produce numbers. → Volume guards, conservative `for` durations, documented defaults, the override directory, and Open question 1.
 - **Watchdog noise.** An always-firing alert confuses an operator who adds a receiver to the default route. → It routes to its own `watchdog` receiver; the docs explain it as a dead-man's switch.
 - **`check-alerts` needs Docker in CI's `static` job.** → GitHub-hosted runners have Docker; the images are small and the pull is cached by digest. Locally it skips, with a message.
-- **Counter placement drift.** A new route that answers `policy_unavailable` without recording the counter would be invisible. → A unit test sends a `PolicyUnavailable` through each site; the three sites share one pipeline helper that records the counter and builds the 503, so a new caller gets both.
+- **Counter placement drift.** A new route that answers `policy_unavailable` without recording the counter would be invisible. → A unit test sends a `PolicyUnavailable` through each site; every site (the guard, both `/retrieve` branches, `_allowed_ids`) uses one helper in `security.py` that records the counter and builds the 503, so a new caller gets both.
 - **Rolling 24-hour cost lags.** A spike stays above threshold for 24 hours after it stops. → Documented; the alert's `for` is short and it resolves itself.
-- **Prometheus restarts lose `for` state.** → Prometheus 3 restores `for` state from its TSDB; acceptable for an opt-in dev overlay.
+- **Prometheus restarts lose `for` state.** → Prometheus 3 doesn't restore `for` state by default, so a pending alert's timer resets on restart and a firing alert waits its `for` again. That is acceptable for the opt-in overlay.
 
 ## Migration Plan
 
