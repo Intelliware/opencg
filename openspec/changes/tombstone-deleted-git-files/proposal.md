@@ -10,17 +10,17 @@ The item is in Next, not Now. It is not a benchmark row: the benchmark ingests f
 
 ## What Changes
 
-- **A removal sweep after every complete git run.** When a run has written every file in the clone, it tombstones each live entity under that repository's `git://<repo-name>/` source URI prefix that the run did not write: a file no longer in the tree, every chunk under it, and any chunk a still-present file no longer produces. A file the run skips (larger than 1 MB, not UTF-8, unreadable) counts as not written, because its stored text is no longer what the source holds.
+- **A removal sweep after every complete git run.** When a run has written every file in the clone, it tombstones each live entity under that repository's `git://<repo-name>/` source URI prefix that the run did not write: a file no longer in the tree, every chunk under it, and any chunk a still-present file no longer produces. A file the run skips as larger than 1 MB or not UTF-8 counts as not written, because its content changed and its stored text is no longer what the source holds. A file the walk finds but can't read keeps its rows, because the error may be transient.
 - **A failed or partial run never tombstones anything.**
   - A run that raises before the loop finishes, or that stops early at `--max-documents` or `--max-chunks`, skips the sweep.
   - A failure to list the repository's files now fails the run. Today the walker logs it and yields no files, so the run "succeeds" with zero documents; with a sweep, that would tombstone the whole repository.
-  - A row rewritten after the run started, for example by a concurrent run of the same repository, is never tombstoned.
+  - A row written after the run started, read from the database clock before the clone, is never tombstoned. That covers a concurrent run of the same repository, including one that writes while this run is still cloning.
 - **Through the existing audited tombstone path.** Each entity is tombstoned with `CatalogStore.tombstone`, which writes its `opencg.access_audit_log` row in the same transaction: `service = "ingestion"`, `action = "entity.tombstone"`, `resource = <entity_id>`, `decision = "allow"`, `reason = "source_removed"`, `correlation_id = <run_id>`, and the run's requester as principal. The audit log stays append-only; nothing is updated or deleted there. The sweep is authorised by the run's `ingestion.run` permission, which already lets the same principal overwrite those rows.
 - **Vector points of swept chunks are deleted, best-effort.** After the Postgres tombstones commit, the run deletes the swept chunks' Qdrant points. A failure is logged and the run still succeeds, because every vector hit is checked against the catalogue anyway. Without this, each rename would leave another identical dead vector in front of the live one, crowding the dense leg's overfetch window. A later re-ingest of the same file re-creates the points, as it re-embeds every chunk.
 - **The count is reported.**
   - The CLI summary adds `tombstoned=<n>`, or `tombstoned=skipped` for a truncated run.
   - `GET /runs/recent` entries gain `tombstoned` (and the TypeScript `IngestionRun` mirror).
-  - The `ingestion.run` span gets a `tombstoned` attribute.
+  - The `ingestion.run` span gets a `tombstoned` attribute, or `tombstone_skipped` when the sweep was skipped.
   - A new counter, `opencg_ingestion_tombstoned_total{connector}`, lives in the shared metrics module.
 - **Docs:** `docs/OPERATIONS.md` (what re-ingest does with removed files, how to find the audit rows, how to restore), `docs/ARCHITECTURE.md` (the Qdrant note), `docs/API.md` (the new run field), and a CHANGELOG entry.
 
@@ -38,7 +38,7 @@ None.
 
 ### Modified Capabilities
 
-- `ingestion`: five new requirements (the removal sweep, its safety rules, its audit rows, its vector cleanup and its reporting), and the `Ingestion HTTP surface` requirement gains the `tombstoned` run field and the sweep's audit attribution.
+- `ingestion`: five new requirements (the removal sweep, its safety rules, its audit rows, its vector cleanup and its reporting), the `Git connector` requirement fails the run when the whole file listing fails, and the `Ingestion HTTP surface` requirement gains the `tombstoned` run field and the sweep's audit attribution.
 
 ## Impact
 
@@ -50,6 +50,6 @@ None.
   - `storage/vector.py`: `delete`;
   - `packages/shared-py` (`metrics.py`, `types.py`) and `packages/shared/src/index.ts`.
 - **Schema:** no migration. The sweep uses existing columns and the existing `access_audit_log` table.
-- **Behaviour change:** after this ships, the first complete re-ingest of each repository tombstones every file deleted since it was last ingested, and every stale chunk. `make demo-seed` and smoke copy fresh fixtures, so they are unaffected; smoke's bounded runs that hit a limit skip the sweep.
-- **Roadmap:** the item's Status becomes `proposed` with `Owner`, and its Scope adds "and every chunk a still-present file no longer produces", for the reason in Why.
+- **Behaviour change:** after this ships, the first complete re-ingest of each repository tombstones every file deleted since it was last ingested, and every stale chunk. `make demo-seed` and smoke are unaffected: smoke ingests a fresh, run-named copy of its fixture (its stub-mode limits of 10 documents and 20 chunks are not reached, so the sweep runs but finds nothing), and the demo re-ingests whole packs.
+- **Roadmap:** the item's Status becomes `proposed` with `Owner`, and its Scope adds "every chunk a still-present file no longer produces" and "every file the run skips as too large or not UTF-8", for the reason in Why.
 - **Merge order:** builds on `roadmap-next-band` (PR #24). It touches the same ingestion files as `add-domain-ontology` (PR #27), so whichever merges second needs a small rebase in `pipeline_runner.py`, `server.py`, `runs.py` and `types.py`.

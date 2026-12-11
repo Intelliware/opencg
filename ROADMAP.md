@@ -285,7 +285,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, and every chunk a still-present file no longer produces; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, every chunk a still-present file no longer produces, and every file the run skips as too large or not UTF-8; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### upgrade-graphifyy
 

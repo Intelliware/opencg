@@ -21,7 +21,7 @@ How the git connector stores a repository today (verified against the code at th
 
 ### D1. Mark and sweep, after the loop
 
-The run records the IDs it writes (`seen`: every parent and chunk passed to `insert_entity`) and reads the database clock once before the loop (`started_at = SELECT now()`). After the loop finishes without truncation, it selects the candidates:
+`run()` reads the database clock once, before it clones the repository (`started_at = SELECT now()`), and passes it down. Reading it any later would let a row that a concurrent run commits during the clone or walk look older than this run, and be tombstoned. The run also records the IDs it writes (`seen`: every parent and chunk passed to `insert_entity`). After the loop finishes without truncation, it selects the candidates:
 
 ```sql
 SELECT entity_id::text, parent_entity_id::text
@@ -30,11 +30,12 @@ WHERE tenant = $1 AND source = $2
   AND starts_with(source_uri, $3)
   AND tombstoned_at IS NULL
   AND updated_at < $4
+ORDER BY (parent_entity_id IS NULL), entity_id  -- chunks first
 ```
 
-It then drops any ID in `seen`. A row written by this run always has `updated_at >= started_at`, so the timestamp alone excludes it; `seen` is a second guard that holds even if the database clock steps backwards during a run.
+It then drops any ID in `seen`, and any row belonging to a file the walk discovered but could not read (D6). A row written by this run always has `updated_at >= started_at`, so the timestamp alone excludes it; `seen` is a second guard that holds even if the database clock steps backwards during a run.
 
-`starts_with` rather than `LIKE`, because repository names can hold `_` and `%`, which `LIKE` reads as wildcards. The filter runs on `(tenant, source)` from `entity_source_uri_uq` and then scans that repository's rows, which is fine at the sizes the connector handles (the whole bank-scale demo corpus is about 1,500 documents, loaded folder by folder).
+`starts_with` rather than `LIKE`, because repository names can hold `_` and `%`, which `LIKE` reads as wildcards. The query uses `entity_source_uri_uq` for `(tenant, source)`, then scans the tenant's git rows and filters them by prefix, which is fine at the sizes the connector handles (the whole bank-scale demo corpus is about 1,500 documents, loaded folder by folder).
 
 *Alternatives:* compare paths, tombstoning only parents whose path is absent from the clone. Rejected: it misses stale chunks inside surviving files, and it needs its own chunk lookup anyway. Compare against `content_hash` or a stored revision. Rejected: both change on every edit and say nothing about absence.
 
@@ -94,21 +95,22 @@ This differs from the admin tombstone, which keeps the point. That is fine becau
 | A limit stopped the run early | skipped, `tombstoned=skipped` | succeeds |
 | Any exception before the loop ends (clone, a catalogue write) | not reached | fails |
 | File discovery fails | not reached | fails (changed: `walk_repo` raises instead of yielding nothing) |
-| A single file is skipped (too large, not UTF-8, unreadable) | runs; that file counts as not written | succeeds |
+| A file is skipped as larger than 1 MB or not UTF-8 | runs; that file counts as not written, because its content changed | succeeds |
+| A discovered file can't be read (`OSError`) | runs; that file's existing rows are kept, because the error may be transient | succeeds |
 | Embedding fails for a chunk | runs; the chunk row was written, so it stays live | succeeds (unchanged) |
 | Qdrant delete fails | Postgres tombstones kept | succeeds, warning logged |
 | A tombstone or its audit insert fails | stops; earlier tombstones kept | fails, with the error |
 
-A limit that was set but not reached is a complete run, so the sweep runs. The sweep's own failure fails the run because a tombstone whose audit row cannot be written must not pass silently.
+A limit that was set but not reached is a complete run, so the sweep runs. For an unreadable file, `walk_repo` adds the file's entity ID (the same `uuid5` it would have yielded) to an `unreadable` set that `run()` passes to the sweep; candidates whose `entity_id` or `parent_entity_id` is in it are dropped. The sweep's own failure fails the run because a tombstone whose audit row cannot be written must not pass silently.
 
-Raising on discovery failure narrows the existing "per-file failures continue" rule only for the whole-repository listing, which is not a per-file failure.
+Raising on discovery failure narrows the existing "per-file failures continue" rule only for the whole-repository listing, which is not a per-file failure; the spec delta modifies the `Git connector` requirement to say so.
 
 ### D7. Reporting
 
 - `IngestionSummary.tombstoned: int | None`: the number of entities (parents and chunks) tombstoned, or `None` when the sweep was skipped. `ingest_documents` without a `repo_prefix` (direct callers and existing tests) never sweeps and reports `None`.
 - CLI: ` tombstoned=<n>` or ` tombstoned=skipped` after the truncation suffix.
 - `IngestionRun.tombstoned: int | None`, set on success; the TypeScript mirror gains `tombstoned?: number | null`.
-- `ingestion.run` span: `tombstoned` attribute.
+- `ingestion.run` span: an integer `tombstoned` attribute when the sweep ran, or `tombstone_skipped = true` when it was skipped. OpenTelemetry drops `None` values and one key should keep one type, so the two never share a key.
 - `opencg_ingestion_tombstoned_total{connector}`: a counter in `opencg_shared.metrics`, incremented through `record_ingestion_run(tombstoned=...)`. A counter, so it works in the ingestion container's multiprocess mode.
 
 No dashboard panel in this change; see Open questions.

@@ -30,8 +30,13 @@ After a complete git run, the ingestion service SHALL tombstone every live catal
 
 #### Scenario: Skipped file counts as removed
 
-- **WHEN** a previously ingested file grows past the 1 MB size cap and the repository is ingested again
+- **WHEN** a previously ingested file grows past the 1 MB size cap, or stops being valid UTF-8, and the repository is ingested again
 - **THEN** that file's parent entity and chunks are tombstoned
+
+#### Scenario: Unreadable file keeps its rows
+
+- **WHEN** a previously ingested file is discovered but reading it raises an `OSError` during a re-ingest
+- **THEN** that file's parent entity and chunks stay live
 
 #### Scenario: Other repositories are untouched
 
@@ -40,7 +45,7 @@ After a complete git run, the ingestion service SHALL tombstone every live catal
 
 ### Requirement: Sweep safety
 
-The sweep MUST NOT run when the run raised before every discovered file was processed, or when a document or chunk limit stopped the run. A failure to list the repository's files MUST fail the run instead of producing an empty file list. An entity whose row was written at or after the run's start, as read from the database clock, MUST NOT be tombstoned by that run, including a row another run writes between the candidate query and the tombstone.
+The sweep MUST NOT run when the run raised before every discovered file was processed, or when a document or chunk limit stopped the run. The run's start MUST be read from the database clock before the repository is cloned, and an entity whose row was written at or after that start MUST NOT be tombstoned by that run, whenever the write happened.
 
 #### Scenario: Failed run tombstones nothing
 
@@ -60,6 +65,11 @@ The sweep MUST NOT run when the run raised before every discovered file was proc
 - **AND** no entity from that repository is tombstoned
 
 #### Scenario: Row rewritten by a concurrent run is kept
+
+- **WHEN** another run writes an entity's row while this run is cloning, and this run's tree lacks that file
+- **THEN** this run's sweep leaves the row live
+
+#### Scenario: Row rewritten between the candidate query and the tombstone is kept
 
 - **WHEN** an entity is a sweep candidate, and another run rewrites its row before the sweep's tombstone
 - **THEN** the sweep leaves the row live and writes no audit row for it
@@ -108,7 +118,7 @@ After the sweep's Postgres tombstones commit, the run SHALL delete the Qdrant po
 
 ### Requirement: Sweep reporting
 
-The run SHALL report the number of entities its sweep tombstoned: in the CLI summary as `tombstoned=<n>`, or `tombstoned=skipped` when a limit stopped the run; as the `tombstoned` attribute of the `ingestion.run` span; and as an increment of the counter `opencg_ingestion_tombstoned_total{connector}`, defined in the shared metrics module.
+The run SHALL report the number of entities its sweep tombstoned: in the CLI summary as `tombstoned=<n>`, or `tombstoned=skipped` when a limit stopped the run; as the integer `tombstoned` attribute of the `ingestion.run` span, set only when the sweep ran (a skipped sweep sets `tombstone_skipped = true` instead); and as an increment of the counter `opencg_ingestion_tombstoned_total{connector}`, defined in the shared metrics module.
 
 #### Scenario: Count in the CLI summary and the metric
 
@@ -127,6 +137,52 @@ The run SHALL report the number of entities its sweep tombstoned: in the CLI sum
 - **THEN** the second summary line ends with `tombstoned=0`
 
 ## MODIFIED Requirements
+
+### Requirement: Git connector
+
+The git connector SHALL clone the repo, derive stable entity IDs from `(tenant, source_uri)`, compute content hashes, and emit `GitDocument`s.
+
+File discovery MUST use `graphify.collect_files(repo_path)` and honour `.graphifyignore`. Code files MUST use symbol-aware graphifyy chunking; non-code files MUST use the paragraph chunker. Per-file read or parse failures MUST log a structured warning and allow the ingest to continue. A failure to list the repository's files at all (`collect_files` or the text-file walk raising) MUST fail the run, because an empty file list would make the removal sweep tombstone the whole repository.
+
+The git connector's per-chunk pipeline SHALL gain a final step that calls `extract_for_chunk` after the chunk's vector is upserted into Qdrant. The extraction step MUST run synchronously in the same chunk loop and MUST be wrapped in try/except so a single failure does not abort the ingest.
+
+The connector MUST NOT block on extraction longer than the configured `extraction.timeout_seconds` (default 30). Exceeding the timeout cancels the extractor call, logs the timeout, and proceeds to the next chunk.
+
+#### Scenario: Discovery uses graphifyy's language-aware filter
+
+- **WHEN** the git connector ingests a repo that contains `.kt` (Kotlin) and `.swift` files
+- **THEN** the Kotlin and Swift files appear in the document stream
+- **AND** the connector code contains no extension allow-list
+
+#### Scenario: `.graphifyignore` is respected
+
+- **WHEN** the cloned repo contains a `.graphifyignore` file listing `vendor/`
+- **THEN** files under `vendor/` are not yielded by the connector
+
+#### Scenario: Per-file parse failure does not abort the ingest
+
+- **WHEN** reading or extracting a single corrupted file raises
+- **THEN** the connector logs a structured warning naming the path
+- **AND** the surrounding files in the same repo are still ingested
+
+#### Scenario: Whole-repository discovery failure fails the run
+
+- **WHEN** `collect_files` raises for the cloned repository
+- **THEN** the connector raises instead of yielding an empty document stream
+- **AND** the run fails with an error
+
+#### Scenario: Extraction runs after vector upsert
+
+- **WHEN** the git connector processes a chunk that produces an embedding successfully
+- **THEN** the embedding is upserted to Qdrant
+- **AND** `extract_for_chunk` is then called for the same chunk
+
+#### Scenario: Extraction timeout does not stop the ingest
+
+- **WHEN** the chat model hangs and the extractor times out on chunk N
+- **THEN** chunk N's catalog row and Qdrant point remain in place
+- **AND** the connector continues to chunk N+1
+- **AND** a structured warning is logged naming the chunk's `entity_id`
 
 ### Requirement: Ingestion HTTP surface
 
