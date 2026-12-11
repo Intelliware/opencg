@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set `add-log-aggregation` in `ROADMAP.md` to `proposed` with Owner; `make check-roadmap` and `openspec validate add-log-aggregation --strict` pass
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress`
 
 ## 1. Shared Python logging (D1, D2, D3, D4, D7)
 

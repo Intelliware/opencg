@@ -1,5 +1,7 @@
 # add-log-aggregation
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-log-aggregation` (Next band, Size M, capabilities `observability` and `smoke-testing`, no dependencies; source: `add-observability-stack` task 9.4a and `add-foundation` 13.1). Its problem: traces and metrics are in the opt-in observability overlay, but logs are not, so there is no jump from a trace to its log lines.
