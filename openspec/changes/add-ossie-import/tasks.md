@@ -19,11 +19,11 @@
 
 ## 4. Parse, validate and map (`graph/ossie.py`)
 
-- [ ] 4.1 Safe YAML loading with aliases refused; size and element limits; declare `pyyaml` in `services/pipeline/pyproject.toml` (D11).
-- [ ] 4.2 Version handling: `0.1.1` with exactly one model, `0.3.0.dev0` flat, anything else `unsupported_version` (D1).
-- [ ] 4.3 Structural validation with paths: names and sources are strings, datasets non-empty and unique, relationships name declared datasets with column lists of equal length, metrics have an expression, cardinality is known, no two elements map to one concept name (D2, D6).
-- [ ] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
-- [ ] 4.5 Unit tests on hand-written fixture documents for both versions: the mapping, the direction rule, expression references, every validation error, aliases refused, the limits.
+- [x] 4.1 Safe YAML loading with aliases refused; size and element limits; declare `pyyaml` in `services/pipeline/pyproject.toml` (D11).
+- [x] 4.2 Version handling: `0.1.1` with exactly one model, `0.3.0.dev0` flat, anything else `unsupported_version` (D1).
+- [x] 4.3 Structural validation with paths: names and sources are strings, datasets non-empty and unique, relationships name declared datasets with column lists of equal length, metrics have an expression, cardinality is known, no two elements map to one concept name (D2, D6).
+- [x] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
+- [x] 4.5 Unit tests on hand-written fixture documents for both versions: the mapping, the direction rule, expression references, every validation error, aliases refused, the limits.
 
 ## 5. The writer (`storage/ossie.py`)
 
