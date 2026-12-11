@@ -1,0 +1,6 @@
+# Negative-check compose override: mount the no-tempo collector overlay config
+# over /etc/otelcol-contrib/tempo.yaml so traces stop reaching Tempo.
+services:
+  otel-collector:
+    volumes:
+      - ../../tests/smoke/faults/otel-collector.no-tempo.yaml:/etc/otelcol-contrib/tempo.yaml:ro

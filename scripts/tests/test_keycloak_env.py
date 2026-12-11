@@ -614,7 +614,7 @@ def test_ci_compose_commands_add_the_keycloak_file_only_when_it_exists() -> None
         flag = line.index('"${extra[@]}"')
         assert not re.search(r"\b(up|pull|logs|ps)\b", line[:flag]), line
     guard = "extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)"
-    assert text.count(guard) == 5
+    assert text.count(guard) == 8
 
 
 def test_make_demo_up_in_dev_creates_the_file_and_passes_it(make_root: Path) -> None:

@@ -599,7 +599,8 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-observability-negative-checks
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** none

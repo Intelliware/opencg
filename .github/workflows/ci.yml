@@ -442,3 +442,131 @@ jobs:
             prometheus-targets.json
           retention-days: 14
           if-no-files-found: ignore
+
+  observability-negative:
+    name: observability-negative
+    needs: static
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OLLAMA_CACHE_DIR: /tmp/ollama-models
+      OPENCG_TEST_AUTH_MODE: oidc
+      IDP_IMAGES_TAR: /tmp/idp-images/images.tar
+      COMPOSE_OBS: >-
+        docker compose -f infra/compose/docker-compose.yml
+        -f infra/compose/docker-compose.observability.yml --env-file .env --profile dev
+      COMPOSE_OBS_TEST: >-
+        docker compose -f infra/compose/docker-compose.yml
+        -f infra/compose/docker-compose.smoke.yml -f infra/compose/docker-compose.oidc.yml
+        -f infra/compose/docker-compose.observability.yml --env-file .env --profile dev --profile idp
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create .env from the example
+        run: cp .env.example .env
+
+      - uses: docker/setup-buildx-action@v4
+      - name: Build images (layer cache per image, shared with the stack job)
+        uses: docker/bake-action@v7
+        with:
+          source: ./infra/compose
+          files: docker-compose.yml
+          allow: fs.read=../..
+          targets: postgres,pipeline,ingestion,mcp-server,admin-ui
+          load: true
+          set: |
+            postgres.cache-from=type=gha,scope=postgres
+            pipeline.cache-from=type=gha,scope=pipeline
+            ingestion.cache-from=type=gha,scope=ingestion
+            mcp-server.cache-from=type=gha,scope=mcp-server
+            admin-ui.cache-from=type=gha,scope=admin-ui
+
+      - name: Ollama model cache key
+        id: ollama
+        run: |
+          model="$(sed -n 's/^OPENCG__OLLAMA__EMBEDDING_MODEL=//p' .env.example)"
+          tag="$(sed -n 's|.*image: ollama/ollama:||p' infra/compose/docker-compose.yml)"
+          echo "key=ollama-models-${model}-${tag}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: ollama-cache
+        with:
+          path: ${{ env.OLLAMA_CACHE_DIR }}
+          key: ${{ steps.ollama.outputs.key }}
+      - name: Seed the Ollama volume from the cache
+        if: steps.ollama-cache.outputs.cache-hit == 'true'
+        run: |
+          docker volume create \
+            --label com.docker.compose.project=opencg \
+            --label com.docker.compose.volume=ollama-data \
+            opencg_ollama-data
+          docker run --rm -v opencg_ollama-data:/root/.ollama -v "$OLLAMA_CACHE_DIR:/cache:ro" \
+            alpine:3 sh -c 'mkdir -p /root/.ollama/models && cp -a /cache/. /root/.ollama/models/'
+
+      - name: Keycloak and OPA image cache key
+        id: idp-images
+        run: |
+          images="$(sed -n -e 's|^ *image: \(quay.io/keycloak/keycloak:.*\)$|\1|p' \
+            -e 's|^ *image: \(openpolicyagent/opa:.*\)$|\1|p' infra/compose/docker-compose.yml | sort -u | xargs)"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "key=idp-images-$(echo "$images" | tr ' /:' '-__')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: /tmp/idp-images
+          key: ${{ steps.idp-images.outputs.key }}
+      - name: Load the Keycloak and OPA images (pull on a cache miss)
+        env:
+          IMAGES: ${{ steps.idp-images.outputs.images }}
+        run: |
+          if [ -f "$IDP_IMAGES_TAR" ]; then
+            docker load -i "$IDP_IMAGES_TAR"
+            exit 0
+          fi
+          for image in $IMAGES; do
+            for attempt in 1 2 3; do
+              docker pull --quiet "$image" && break
+              [ "$attempt" = 3 ] && exit 1
+              echo "pull of $image failed (attempt $attempt of 3); retrying in 15 s"
+              sleep 15
+            done
+          done
+
+      - name: Pull the observability images (with retries)
+        run: |
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          for attempt in 1 2 3; do
+            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus tempo grafana otel-collector && exit 0
+            echo "pull failed (attempt $attempt of 3); retrying in 15 s"
+            sleep 15
+          done
+          exit 1
+
+      - name: Start the stack with the observability overlay and wait for health
+        run: |
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          $COMPOSE_OBS "${extra[@]}" up -d --wait --wait-timeout 900
+
+      - run: make smoke-obs-negative
+
+      - name: Collect compose logs and Prometheus target state
+        if: failure()
+        run: |
+          extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps > compose-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" ps -a >> compose-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
+          $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
+          curl -fsS http://localhost:9090/api/v1/targets > prometheus-targets.json 2>&1 || true
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: observability-negative-failure-evidence
+          path: |
+            compose-logs.txt
+            opa-logs.txt
+            keycloak-logs.txt
+            prometheus-targets.json
+            tests/smoke/.obs-negative/*.log
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
