@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Add `add-document-understanding` to the Now band of `ROADMAP.md` after `add-entity-descriptions`, Status `proposed`, Owner `emphilip`, Size M, Depends on `add-entity-descriptions`; add the quality score to `add-usage-feedback`'s Scope; `make check-roadmap` passes
-- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`
+- [x] 1.2 Owner approves the proposal; set the item to `in-progress` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Measure body sizes of live parent documents on the dev stack (SQL in the PR); set `max_input_tokens` from the share covered whole, and record it in design D2
 - [ ] 1.4 Rebase onto `add-entity-descriptions` once it has merged; check the file overlaps with `redesign-admin-data-pages` (#36) and `redesign-admin-graph-and-vectors` (#35)
 
