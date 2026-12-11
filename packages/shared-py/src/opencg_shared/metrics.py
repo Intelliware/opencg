@@ -12,6 +12,9 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
+  opencg_ingestion_retries_total{connector}
+  opencg_ingestion_skipped_total{connector,reason}
+  opencg_ingestion_tombstoned_total{connector}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
@@ -116,6 +119,24 @@ INGESTION_RUN_DURATION = Histogram(
     buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600),
     registry=REGISTRY,
 )
+INGESTION_RETRIES = Counter(
+    "opencg_ingestion_retries_total",
+    "Retries of a failed configured-source run started by the scheduler.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
+INGESTION_SKIPPED = Counter(
+    "opencg_ingestion_skipped_total",
+    "Source items an ingestion run skipped, by reason.",
+    labelnames=("connector", "reason"),
+    registry=REGISTRY,
+)
+INGESTION_TOMBSTONED = Counter(
+    "opencg_ingestion_tombstoned_total",
+    "Entities tombstoned by ingestion runs because their source item is gone.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
 AUTH_FAILURES = Counter(
     "opencg_auth_failures_total",
     "Failed authentications by service and reason.",
@@ -186,14 +207,26 @@ def record_ingestion_run(
     documents: int = 0,
     chunks: int = 0,
     duration_seconds: float | None = None,
+    tombstoned: int | None = None,
 ) -> None:
     INGESTION_RUNS.labels(connector=connector, status=status).inc()
     if documents:
         INGESTION_DOCUMENTS.labels(connector=connector).inc(documents)
     if chunks:
         INGESTION_CHUNKS.labels(connector=connector).inc(chunks)
+    if tombstoned:
+        INGESTION_TOMBSTONED.labels(connector=connector).inc(tombstoned)
     if duration_seconds is not None:
         INGESTION_RUN_DURATION.labels(connector=connector).observe(duration_seconds)
+
+
+def record_ingestion_skip(*, connector: str, reason: str, count: int = 1) -> None:
+    if count:
+        INGESTION_SKIPPED.labels(connector=connector, reason=reason).inc(count)
+
+
+def record_ingestion_retry(*, connector: str) -> None:
+    INGESTION_RETRIES.labels(connector=connector).inc()
 
 
 def record_stage_tokens(

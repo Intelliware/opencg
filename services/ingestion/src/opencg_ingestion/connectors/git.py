@@ -11,20 +11,29 @@ See openspec/changes/adopt-graphifyy/specs/ingestion/spec.md for the contract.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import subprocess
 import tempfile
-import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 from graphify import collect_files
+from pydantic import BaseModel, ConfigDict, Field
 
+from opencg_ingestion.connectors.base import (
+    ChangeSet,
+    Connector,
+    Document,
+    ItemRef,
+    Source,
+    content_hash,
+    stable_entity_id,
+)
 from opencg_ingestion.markdown import MARKDOWN_EXTS, FenceTracker, front_matter
+from opencg_ingestion.repo_url import validate_repo_url
 
 log = logging.getLogger(__name__)
 
@@ -51,26 +60,9 @@ TEXT_EXTS = {
 MAX_FILE_BYTES = 1_000_000  # 1 MB cap per file
 
 
-@dataclass
-class GitDocument:
-    entity_id: str
-    title: str
-    body: str
-    source: str
-    source_uri: str
-    source_revision: str
-    content_hash: str
-    metadata: dict
-
-
-def _stable_id(tenant: str, source_uri: str) -> str:
-    """Deterministic UUID for (tenant, source_uri). Re-ingest keeps the same id."""
-    ns = uuid.UUID("6e3a4d1e-0000-0000-0000-000000000001")
-    return str(uuid.uuid5(ns, f"{tenant}:{source_uri}"))
-
-
-def _content_hash(body: bytes) -> str:
-    return hashlib.sha256(body).hexdigest()
+GitDocument = Document
+_stable_id = stable_entity_id
+_content_hash = content_hash
 
 
 def clone(repo_url: str, dest: Path) -> str:
@@ -210,3 +202,101 @@ def ingest_repo(
             revision=sha,
             content_titles=content_titles,
         )
+
+
+def _repo_name(repo_url: str) -> str:
+    return repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+
+def remote_head(repo_url: str) -> str:
+    """The SHA `HEAD` points at on the remote, without cloning."""
+    out = subprocess.run(
+        ["git", "ls-remote", "--", repo_url, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    if not out:
+        raise RuntimeError("git ls-remote returned no HEAD")
+    return out[0]
+
+
+class GitOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo_url: str = Field(min_length=1)
+
+
+class GitConnector(Connector):
+    """A git repository on the connector framework (add-connector-framework, D11).
+
+    One-off runs clone and walk exactly as `ingest_repo` always has. A configured
+    source first passes its URL through the HTTP route's guard, then compares the
+    remote `HEAD` with its cursor and skips the clone when nothing moved.
+    """
+
+    name = "git"
+    options_model = GitOptions
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._docs: dict[str, Document] | None = None
+        self._head: str | None = None
+
+    @classmethod
+    def uri_prefix_for(cls, source: Source) -> str:
+        return f"git://{_repo_name(str(source.options.get('repo_url', '')))}/"
+
+    @classmethod
+    def validate_source(cls, source: Source) -> None:
+        repo_url = GitOptions.model_validate(source.options).repo_url
+        if "://" in repo_url and urlsplit(repo_url).password:
+            raise ValueError("options.repo_url: contains a password; put credentials in secrets")
+
+    @classmethod
+    def sensitive_strings(cls, source: Source) -> dict[str, str]:
+        strings = super().sensitive_strings(source)
+        name = _repo_name(str(source.options.get("repo_url", "")))
+        if len(name) >= 4:
+            strings.setdefault(name, "<repo>")
+        return strings
+
+    def _guard(self) -> None:
+        if not self.transient:
+            git_cfg = self.cfg.ingestion.git
+            validate_repo_url(
+                self.options.repo_url,
+                allowed_hosts=git_cfg.allowed_hosts,
+                local_roots=git_cfg.local_roots,
+            )
+
+    def _walk(self) -> dict[str, Document]:
+        if self._docs is None:
+            self._guard()
+            docs = ingest_repo(
+                self.options.repo_url,
+                self.tenant,
+                content_titles=self.cfg.retrieval.basics.document_profile,
+            )
+            self._docs = {doc.source_uri: doc for doc in docs}
+        return self._docs
+
+    def list_changes(self, cursor: str | None) -> ChangeSet:
+        if not self.transient:
+            self._guard()
+            self._head = remote_head(self.options.repo_url)
+            if cursor is not None and self._head == cursor:
+                return ChangeSet(changed=[], cursor=cursor, complete=False)
+        docs = self._walk()
+        revision = next(iter(docs.values())).source_revision if docs else self._head
+        refs = [ItemRef(uri=uri, revision=doc.source_revision) for uri, doc in docs.items()]
+        return ChangeSet(changed=refs, cursor=revision, complete=True)
+
+    def discover(self) -> list[ItemRef]:
+        return [ItemRef(uri=uri, revision=d.source_revision) for uri, d in self._walk().items()]
+
+    def fetch(self, ref: ItemRef) -> Document | None:
+        return self._walk().get(ref.uri)
+
+    def close(self) -> None:
+        self._docs = None

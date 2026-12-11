@@ -5,15 +5,15 @@
 
 ## 1. Interface, registry and contract tests
 
-- [ ] 1.1 `connectors/base.py`: `ItemRef`, `ChangeSet`, `ChunkPlan`, `DocumentMetadata`, `Document` (with `classification`), `stable_entity_id`, the `Connector` base class with the default `list_changes`, `chunk` (D8) and `metadata`; `GitDocument` and `git._stable_id` kept as aliases. Tests for the defaults
-- [ ] 1.2 `connectors/registry.py`: name-to-class registry and the deferred reasons. Tests
-- [ ] 1.3 `connectors/testing.py`: `FixtureConnector`, `make_git_repo` and `commit`, and `check_connector_contract` (D14). Tests that a correct fixture passes, that a connector with only `discover` and `fetch` passes, and that each broken case (prefix not `<name>://.../`, duplicate URI, outside prefix, incomplete full listing, changes on an unchanged cursor, wrong `source_uri`, wrong `entity_id`, wrong `source`, bad `content_hash`) fails naming the problem
+- [x] 1.1 `connectors/base.py`: `ItemRef`, `ChangeSet`, `ChunkPlan`, `DocumentMetadata`, `Document` (with `classification`), `stable_entity_id`, the `Connector` base class with the default `list_changes`, `chunk` (D8) and `metadata`; `GitDocument` and `git._stable_id` kept as aliases. Tests for the defaults
+- [x] 1.2 `connectors/registry.py`: name-to-class registry and the deferred reasons. Tests
+- [x] 1.3 `connectors/testing.py`: `FixtureConnector`, `make_git_repo` and `commit`, and `check_connector_contract` (D14). Tests that a correct fixture passes, that a connector with only `discover` and `fetch` passes, and that each broken case (prefix not `<name>://.../`, duplicate URI, outside prefix, incomplete full listing, changes on an unchanged cursor, wrong `source_uri`, wrong `entity_id`, wrong `source`, bad `content_hash`) fails naming the problem
 
 ## 2. Configuration, secrets and classification
 
-- [ ] 2.1 `opencg_shared.config`: `IngestionSourceCfg` (name, connector, classification, classification map, `force_text`, schedule, retry, secret references, options), `IngestionSchedulerCfg`, `IngestionCfg.sources` with unique names; remove `ingestion.git.repos` (config, `opencg.yaml` and the `repos` case in `_apply_env_overrides`). Tests for every rejection in the `Configured sources` and `Source secrets` scenarios
-- [ ] 2.2 `sources.py`: resolve sources against the registry at startup (unknown connector, options, required secrets, prefix form and overlapping URI prefixes; git password check); empty classification map as none; `Secrets` (env and file, trailing newline, redacted `repr`), `redact`; `settings_fingerprint`; classification resolution (D5). Tests
-- [ ] 2.3 `opencg_shared.metrics`: `opencg_ingestion_retries_total{connector}`, `opencg_ingestion_skipped_total{connector,reason}`, `opencg_ingestion_tombstoned_total{connector}`; `record_ingestion_run(tombstoned=...)`, `record_ingestion_skip`, `record_ingestion_retry`. Tests, including multiprocess mode
+- [x] 2.1 `opencg_shared.config`: `IngestionSourceCfg` (name, connector, classification, classification map, `force_text`, schedule, retry, secret references, options), `IngestionSchedulerCfg`, `IngestionCfg.sources` with unique names; remove `ingestion.git.repos` (config, `opencg.yaml` and the `repos` case in `_apply_env_overrides`). Tests for every rejection in the `Configured sources` and `Source secrets` scenarios
+- [x] 2.2 `sources.py`: resolve sources against the registry at startup (unknown connector, options, required secrets, prefix form and overlapping URI prefixes; git password check); empty classification map as none; `Secrets` (env and file, trailing newline, redacted `repr`), `redact`; `settings_fingerprint`; classification resolution (D5). Tests
+- [x] 2.3 `opencg_shared.metrics`: `opencg_ingestion_retries_total{connector}`, `opencg_ingestion_skipped_total{connector,reason}`, `opencg_ingestion_tombstoned_total{connector}`; `record_ingestion_run(tombstoned=...)`, `record_ingestion_skip`, `record_ingestion_retry`. Tests, including multiprocess mode
 
 ## 3. State, runs and deletions
 
@@ -26,7 +26,7 @@
 
 ## 4. Git on the framework
 
-- [ ] 4.1 `GitConnector` (D11): `validate_repo_url` before any git command of a configured run, prefix, `ls-remote` before the clone for configured sources only (short cut and empty-tree cursor), `discover` without a prior `list_changes`, `ingest_repo` with `content_titles` from the config, cached fetch, `close`; registered as `git`. Contract test on a fixture repository; tests for the unchanged short cut and a new commit
+- [x] 4.1 `GitConnector` (D11): `validate_repo_url` before any git command of a configured run, prefix, `ls-remote` before the clone for configured sources only (short cut and empty-tree cursor), `discover` without a prior `list_changes`, `ingest_repo` with `content_titles` from the config, cached fetch, `close`; registered as `git`. Contract test on a fixture repository; tests for the unchanged short cut and a new commit
 - [ ] 4.2 `pipeline_runner.run` through `sync.run_source` with a one-off source, `GitConnector` calling `ingest_repo`. Test that a fixture repository gives the same entity IDs, URIs, titles (with `document_profile` on and off), classifications, vector payloads and summary as `ingest_repo` plus `ingest_documents` did. Existing runner and CLI tests pass as they are (they patch `ingest_repo` and `run_sync`), except that `test_pipeline_runner.py`'s `_doc` derives its `entity_id` with `_stable_id`; server test stubs that return a bare `(parents, chunks)` tuple are updated to return an `IngestionSummary`
 
 ## 5. Scheduler, status and CLI

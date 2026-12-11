@@ -251,5 +251,13 @@ telemetry:
   service_namespace: opencg
 
 ingestion:
-  git:
-    repos: []  # populated at runtime via the ingestion CLI or admin UI
+  scheduler:
+    enabled: true
+  # Configured sources, each with its connector, classification and optional
+  # schedule. See docs/OPERATIONS.md (Configured sources). For example:
+  #   - name: handbook
+  #     connector: git
+  #     classification: internal
+  #     schedule: {every_minutes: 60}
+  #     options: {repo_url: https://github.com/<org>/<repo>}
+  sources: []
