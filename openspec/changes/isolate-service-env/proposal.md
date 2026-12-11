@@ -1,3 +1,7 @@
+# isolate-service-env
+
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `isolate-service-env` (Now band; follow-up from the `split-keycloak-env` review, 2026-12-02). Compose gives the pipeline, ingestion, MCP server and admin UI the whole shared `.env` through `env_file: ../../.env` (`infra/compose/docker-compose.yml:245`, `:272`, `:291`, `:335`). Each of those containers therefore holds every setting in the file, including secrets it never reads:

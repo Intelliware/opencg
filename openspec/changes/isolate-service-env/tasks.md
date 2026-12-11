@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set the `isolate-service-env` item in `ROADMAP.md` to `proposed`
-- [ ] 0.2 Proposal passes blind review; record the approval and set the item to `in-progress`
+- [x] 0.2 Proposal passes blind review; record the approval and set the item to `in-progress`
 
 ## 1. The static check
 
