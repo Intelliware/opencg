@@ -171,6 +171,11 @@ A valid answer-submission call SHALL be the answer; in A0 and A1 no other call i
 - **WHEN** the model's one A0 or A1 turn holds a valid answer-submission call and a call to another tool
 - **THEN** the answer-submission call is the answer, and the other call is not run
 
+#### Scenario: A malformed answer call before a valid one
+
+- **WHEN** a turn holds a malformed answer-submission call followed by a valid one
+- **THEN** the valid call is the answer
+
 #### Scenario: Structured output offers no tool
 
 - **WHEN** a question is asked in A0 or A1 under the structured-output channel, and the model calls the answer-submission tool anyway
@@ -178,12 +183,17 @@ A valid answer-submission call SHALL be the answer; in A0 and A1 no other call i
 
 ### Requirement: Answer channel setting
 
-The answer channel SHALL be set once per run, for every arm, to the tool channel or the structured-output channel. Any other value, and the structured-output channel for a model on Ollama Cloud (which ignores it), MUST be refused before any model call.
+The answer channel SHALL be set once per run, for every arm, to the tool channel or the structured-output channel. Any other value, and the structured-output channel for a model on Ollama Cloud (which ignores it) or for any model whose configured provider is not one known to honour it, MUST be refused before any model call and before any model client is set up.
 
 #### Scenario: Structured output on Ollama Cloud
 
 - **WHEN** a run's configuration selects structured output as the answer channel and the run includes gemma4:31b on Ollama Cloud
 - **THEN** the runner exits non-zero before any model call and names the setting
+
+#### Scenario: Structured output with an unknown provider
+
+- **WHEN** a run's configuration selects structured output and a selected model's configured provider is misspelt
+- **THEN** the runner exits non-zero before any model call and names the model
 
 #### Scenario: An unknown answer channel
 

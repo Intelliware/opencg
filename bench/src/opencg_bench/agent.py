@@ -333,20 +333,19 @@ async def run_conversation(
         # under structured output, submit_answer wasn't offered: never the answer
         submits = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name and not structured]
         if submits:
-            answer = parse_answer(submits[0].input)
+            # the first valid call is the answer; with none valid, the first malformed one
+            # is the evidence and the others are kept beside it
+            answer = next(filter(None, (parse_answer(c.input) for c in submits)), None)
             if answer:
                 return done(answer, None, final_text=turn.text.strip() or None)
             return done(None, "unparseable", ending_evidence(turn, submits[0]))
 
         tool_calls = [c for c in turn.tool_calls if c not in submits]
-        # an unoffered submit_answer's arguments are kept for the leak scorer if this turn
-        # ends the conversation
-        unoffered = next((c for c in tool_calls if c.name == SUBMIT_ANSWER.name), None)
         if tool_calls and tools is None:
             # A0 and A1 offer no retrieval tool: nothing runs, and their one turn is over
             names = ", ".join(c.name for c in tool_calls)
             error = f"called a tool that wasn't offered: {names}"
-            return done(None, "unparseable", ending_evidence(turn, unoffered, error=error))
+            return done(None, "unparseable", ending_evidence(turn, error=error))
         if not tool_calls:
             if final and not turn.text.strip():
                 return done(None, "call_limit", ending_evidence(turn, error="no final answer"))
@@ -366,7 +365,7 @@ async def run_conversation(
         if final:
             # Retrieval tools were not offered in the final turn; no answer came.
             error = "called a tool in the final turn instead of answering"
-            return done(None, "call_limit", ending_evidence(turn, unoffered, error=error))
+            return done(None, "call_limit", ending_evidence(turn, error=error))
 
         results: list[tuple[ToolCall, str, bool]] = []
         for call in tool_calls:

@@ -24,7 +24,8 @@ a1_reserve_tokens: 16000
 # How every arm gets its final answer (D4): "tool", a strict submit_answer tool,
 # offered alone in A0, A1 and the final turn and beside the tools in A2, A2b and A3;
 # or "structured", structured outputs with no submit_answer offered. The runner
-# refuses "structured" for Ollama Cloud, which ignores `format` (task 3.1).
+# refuses "structured" for Ollama Cloud, which ignores `format` (task 3.1), and
+# for any provider but anthropic.
 final_answer: tool
 
 # The pre-registered plan's answering models, and the default when MODELS isn't given

@@ -375,20 +375,20 @@ async def start(
             "or A4 onward (A4-<label>)"
         )
     # from bench/config.yaml, since the CLI sets up the model clients only after this
-    # check (the cost gate comes first); a client already held is checked too
+    # check (the cost gate comes first), and fail-safe: only an Anthropic model is known
+    # to honour structured output, so a misspelt provider (set up as Ollama) is refused
+    # too; a client already held is checked as well
     ignores_format = [
         m
         for m in opts.models
-        if "ollama-cloud"
-        in (
-            runner.cfg.get("models", {}).get(m, {}).get("provider"),
-            getattr(runner.models.get(m), "provider", None),
-        )
+        if runner.cfg.get("models", {}).get(m, {}).get("provider") != "anthropic"
+        or getattr(runner.models.get(m), "provider", None) == "ollama-cloud"
     ]
     if final_answer_mode(runner.cfg) == "structured" and ignores_format:
         raise RunError(
             "bench/config.yaml: final_answer: structured can't be used with "
-            f"{', '.join(ignores_format)}: Ollama Cloud ignores `format` (task 3.1); use tool"
+            f"{', '.join(ignores_format)}: Ollama Cloud ignores `format` (task 3.1), and only "
+            "an Anthropic model is known to honour it; use tool"
         )
     previous = None
     if opts.resume:

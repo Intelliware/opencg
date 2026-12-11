@@ -170,6 +170,47 @@ async def test_a_submit_answer_beside_another_call_is_the_answer() -> None:
     assert res.tool_calls == [] and res.turns == 1  # search_knowledge wasn't run
 
 
+@pytest.mark.parametrize("tools", [None, "retrieval"], ids=["A0", "A3"])
+async def test_a_valid_submit_answer_after_a_malformed_one_is_the_answer(tools) -> None:
+    arm_tools = None
+    if tools:
+
+        async def call(name: str, args: dict) -> ToolOutcome:
+            raise AssertionError("no tool runs in an answer turn")
+
+        arm_tools = Tools([ToolSpec("search_knowledge", "s", {})], call)
+    calls = [
+        ("submit_answer", {"answer": "4.54%", "abstain": "no", "citations": []}),
+        ("submit_answer", {"answer": "4.54%", "abstain": False, "citations": ["m"]}),
+    ]
+    res = await run_conversation(
+        ScriptedClient([turn(calls=calls)]),
+        system_blocks=["i"],
+        question="q",
+        tools=arm_tools,
+        call_limit=6,
+    )
+    assert res.missing_reason is None and res.answer is not None
+    assert res.answer.citations == ["m"]
+
+
+async def test_two_malformed_submit_answers_keep_both_as_evidence() -> None:
+    calls = [
+        ("submit_answer", {"answer": "4.54%", "abstain": "no", "citations": []}),
+        ("submit_answer", {"answer": "4.55%", "citations": []}),
+    ]
+    res = await run_conversation(
+        ScriptedClient([turn(calls=calls)]),
+        system_blocks=["i"],
+        question="q",
+        tools=None,
+        call_limit=6,
+    )
+    assert res.answer is None and res.missing_reason == "unparseable"
+    assert "4.54%" in res.ending["submit_answer"]["arguments"]
+    assert "4.55%" in res.ending["more_submit_answers"][0]["arguments"]
+
+
 async def test_text_beside_a_valid_answer_is_recorded_not_scored() -> None:
     call = ("submit_answer", {"answer": "I can't say.", "abstain": True, "citations": []})
     c = ScriptedClient([turn("  It is 4.54%, but I'll abstain.  ", calls=[call])])
@@ -352,6 +393,19 @@ async def test_structured_output_is_refused_before_the_clients_are_set_up(tmp_pa
     assert not prepared and not runner.store.manifest_path.exists()
 
 
+async def test_structured_output_is_refused_for_a_misspelt_provider(tmp_path, ds) -> None:
+    # model setup treats any provider but anthropic as Ollama: the check is fail-safe
+    from test_end_to_end import SEED, make_runner
+
+    runner = make_runner(tmp_path, ds)
+    runner.models.clear()
+    runner.cfg["final_answer"] = "structured"
+    runner.cfg["models"]["gemma"]["provider"] = "olama-cloud"
+    with pytest.raises(RunError, match="can't be used with gemma"):
+        await start(runner, _opts(), SEED)
+    assert not runner.store.manifest_path.exists()
+
+
 async def test_structured_output_still_runs_for_a_provider_that_honours_it(tmp_path, ds) -> None:
     from test_end_to_end import SEED, make_runner
 
@@ -406,11 +460,13 @@ async def test_runs_from_before_the_answer_tool_are_not_comparable(tmp_path, ds)
     ]
 
 
-async def test_a_one_arm_run_records_every_base_arm(tmp_path, ds) -> None:
+@pytest.mark.parametrize("arm", ["A3", "A4-rerank"])
+async def test_a_one_arm_run_records_every_base_arm(tmp_path, ds, arm) -> None:
     from test_end_to_end import SEED, make_runner
 
-    five = await start(make_runner(tmp_path, ds, run_id="five"), _opts(), SEED)
-    one = await start(make_runner(tmp_path, ds, run_id="one"), _opts(arms=["A3"]), SEED)
+    arms = ["A0", "A1", "A2", "A2b", "A3"]
+    five = await start(make_runner(tmp_path, ds, run_id="five"), _opts(arms=arms), SEED)
+    one = await start(make_runner(tmp_path, ds, run_id="one"), _opts(arms=[arm]), SEED)
     assert one["answer_channels"] == five["answer_channels"]
     assert set(one["answer_channels"]) == {"A0", "A1", "A2", "A2b", "A3"}
     assert one["configuration_hash"] == five["configuration_hash"]
