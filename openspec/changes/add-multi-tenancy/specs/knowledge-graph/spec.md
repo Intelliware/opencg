@@ -2,7 +2,15 @@
 
 ### Requirement: Named relationship vocabulary
 
-The graph schema SHALL represent concept-to-concept relationships as named edges drawn from `opencg.relationship_vocab` (seeded with the ten default types, FK from `relationship_edge.type`, non-destructive deprecation), shared by all tenants. `GET /graph/vocab` SHALL stay readable by every tenant. Vocabulary writes (`POST /graph/vocab`, `PATCH /graph/vocab/{name}`, `POST /graph/vocab/{name}/deprecate`) MUST be allowed only for a deployment-tenant admin; any other tenant MUST receive `403` with `code = "vocab_deployment_only"` before OPA with an `access_audit_log` deny row.
+The graph schema SHALL represent concept-to-concept relationships as **named edges** drawn from a curated, extensible vocabulary stored in `opencg.relationship_vocab`. Vocabulary rows SHALL include `name` (primary key), `description`, `inverse` (optional name of the inverse relation), `directed` (boolean, default true), and `deprecated_at` (nullable timestamp). The vocabulary MUST be seeded at DB init with at least: `depends_on`, `defined_in`, `supersedes`, `mentions`, `related_to`, `causes`, `derived_from`.
+
+The deterministic code extractor also requires the seeded names `calls`, `imports`, and `uses`, for a total of ten default vocabulary entries.
+
+Edges in `opencg.relationship_edge` SHALL carry a `type TEXT` column with a FK to `relationship_vocab.name`. Inserts with an unknown name MUST fail at the database level.
+
+The vocabulary table MUST be editable through an admin API: add a row, edit `description` / `inverse` / `directed`, mark a row deprecated. Marking a row deprecated MUST NOT delete it nor cascade to existing edges.
+
+The vocabulary SHALL remain shared across all tenants and readable by every tenant (`GET /graph/vocab`). Vocabulary writes (`POST /graph/vocab`, `PATCH /graph/vocab/{name}`, `POST /graph/vocab/{name}/deprecate`) MUST be allowed only for a deployment-tenant admin; any other tenant MUST receive `403` with `code = "vocab_deployment_only"` before OPA with an `access_audit_log` deny row.
 
 #### Scenario: Vocabulary FK rejects unknown names
 

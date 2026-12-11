@@ -25,7 +25,7 @@ A request naming an entity ID that belongs to another tenant MUST get the same s
 
 ### Requirement: Composite tenant keys on catalogue and graph rows
 
-The database SHALL reject a row that links two tenants. `entity`, `concept` and `relationship_edge` MUST have unique `(tenant, id)` keys, and every child reference (`entity.parent_entity_id`, edge concept links, `concept_source`, `relationship_evidence`, `entity_graph_state`) MUST be a foreign key that includes `tenant`.
+The database SHALL reject a row that links two tenants. `entity`, `concept` and `relationship_edge` MUST have unique `(tenant, id)` keys, and every child reference (`entity.parent_entity_id`, `concept.source_entity_id`, edge concept links, `concept_source`, `relationship_evidence`, `entity_graph_state`) MUST be a foreign key that includes `tenant`.
 
 #### Scenario: Cross-tenant concept source is rejected
 

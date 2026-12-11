@@ -2,7 +2,9 @@
 
 ### Requirement: Vector-search wrapper for admin queries
 
-The vector index module SHALL expose one RRF-fused cross-collection search function used by stage 3 and `POST /search/vector`, surfacing `collection` per hit and requiring `tenant`. Every Qdrant query MUST include a `must` payload condition `tenant == <caller's tenant>`, with all other caller filters pushed down beside it. A caller-supplied `tenant` filter MUST be rejected (`ValueError` in the wrapper; `422` with `code = "invalid_arguments"` on `POST /search/vector`, never `500`).
+The vector index module SHALL expose a single function used by both the retrieval pipeline's stage 3 and the admin `/search/vector` endpoint: given a required `tenant`, a query vector (and optional filters), return ordered hits across all source collections fused with Reciprocal Rank Fusion. Per-collection top-K MUST be the same `top_k` value the caller passes; fused result count MUST also be `top_k`.
+
+The wrapper MUST surface `collection` per hit, include a Qdrant `must` payload condition `tenant == <caller's tenant>` with all other caller filters pushed down beside it, and reject any caller-supplied `tenant` filter (`ValueError` in the wrapper; `422` with `code = "invalid_arguments"` on `POST /search/vector`, never `500`).
 
 #### Scenario: Cross-collection search
 

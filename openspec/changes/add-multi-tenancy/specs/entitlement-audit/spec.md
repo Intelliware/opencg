@@ -2,7 +2,7 @@
 
 ### Requirement: OPA-backed entitlement policy
 
-Retrieval and the graph entitlement helper SHALL submit every candidate to `opencg.entitlement` with the input `{ principal, request, candidates }`, where `principal` carries `id`, `roles`, `tenant` and `auth_method`, and each candidate carries `entity_id`, `classification`, `source`, `source_uri` and `tenant`, the tenant taken from the candidate's database row. The policy MUST return `{allow, reason}` per `entity_id`. Decisions MUST be requested once per request, never cached across requests.
+Retrieval, `/search/vector`, `GET /entities`, `GET /entities/{id}` and the graph entitlement helper SHALL submit every candidate to `opencg.entitlement` with the input `{ principal, request, candidates }`, where `principal` carries `id`, `roles`, `tenant` and `auth_method`, and each candidate carries `entity_id`, `classification`, `source`, `source_uri` and `tenant`, the tenant taken from the candidate's database row. The policy MUST return `{allow, reason}` per `entity_id`. Decisions MUST be requested once per request, never cached across requests.
 
 #### Scenario: Policy denies access
 
