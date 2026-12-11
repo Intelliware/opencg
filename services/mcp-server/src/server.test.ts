@@ -141,6 +141,52 @@ describe("toolResult (improve-retrieval-basics D7)", () => {
     expect(result._meta).toEqual({ "opencg/usage": usage, "opencg/final_context_hash": "h" });
   });
 
+  it("puts the pipeline's coverage in the text the model reads (add-answerability-check)", async () => {
+    const { toolResult } = await import("./server.js");
+    const usage = { total_tokens_in: 3, total_tokens_out: 0, total_latency_ms: 9, by_stage: [] };
+    const coverage = {
+      level: "partial",
+      terms: [
+        { term: "Kestrel", fragments: 0 },
+        { term: "fee", fragments: 2 },
+      ],
+      term_coverage: 0.5,
+      top_dense_score: 0.71,
+      note: 'No fragment mentions "Kestrel". If the answer depends on them, say you cannot find it rather than give a nearby value.',
+    };
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [{ entity_id: "e1", text: "t" }],
+      coverage,
+      usage,
+      final_context_hash: "h",
+    });
+    const text = JSON.parse(result.content[0]!.text);
+    expect(Object.keys(text).sort()).toEqual(["correlation_id", "coverage", "fragments"]);
+    expect(text.coverage).toEqual(coverage);
+    expect(result._meta).toEqual({ "opencg/usage": usage, "opencg/final_context_hash": "h" });
+  });
+
+  it("leaves coverage out of the text when the pipeline returns null", async () => {
+    const { toolResult } = await import("./server.js");
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [],
+      coverage: null,
+      usage: { total_tokens_in: 0, total_tokens_out: 0, total_latency_ms: 1, by_stage: [] },
+      final_context_hash: "h",
+    });
+    expect(result.content[0]!.text).toBe(
+      JSON.stringify({ correlation_id: "c1", fragments: [] }, null, 2),
+    );
+  });
+
+  it("lists retrieve_for_context without any mention of coverage", async () => {
+    const { TOOL_DEFINITIONS } = await import("./tools.js");
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    expect(JSON.stringify(tool).toLowerCase()).not.toContain("coverage");
+  });
+
   it("leaves other tools' results whole", async () => {
     const { toolResult } = await import("./server.js");
     const result = toolResult("opencg/traverse_graph", { nodes: [], edges: [] });

@@ -25,8 +25,11 @@
 
 ## 3. MCP server (D5)
 
-- [ ] 3.1 `server.ts` `toolResult`: add `coverage` to the text JSON when the pipeline returns a non-null one; leave it out otherwise. Tests for both, that `_meta` is unchanged, and that `retrieve_for_context`'s listed description and input schema don't mention coverage
-- [ ] 3.2 Check that the harness's A3 parser (`bench/src/opencg_bench/arms.py`, `parse_retrieval_result`), `tests/smoke` and `demo/scripts` tolerate the extra key. Record what each reads
+- [x] 3.1 `server.ts` `toolResult`: add `coverage` to the text JSON when the pipeline returns a non-null one; leave it out otherwise. Tests for both, that `_meta` is unchanged, and that `retrieve_for_context`'s listed description and input schema don't mention coverage
+- [x] 3.2 Check that the harness's A3 parser (`bench/src/opencg_bench/arms.py`, `parse_retrieval_result`), `tests/smoke` and `demo/scripts` tolerate the extra key. Record what each reads. All of them pick out named keys, so an extra `coverage` key changes nothing:
+  - the harness's `parse_retrieval_result` reads `correlation_id` and `fragments` with `dict.get`. Each tool call's record also keeps the raw `text`, so a run folder holds every `coverage` object for calibration (task 6.2) without a harness change;
+  - `tests/smoke/run.sh` reads `fragments` from `/retrieve`, and only `correlation_id` from the MCP result (`mcp_retrieve`);
+  - `demo/scripts/smoke.sh` and `demo/scripts/corpus.py` read `fragments` from `/retrieve`
 
 ## 4. Documentation
 
