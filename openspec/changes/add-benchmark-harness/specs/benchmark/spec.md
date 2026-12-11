@@ -111,7 +111,7 @@ Every arm SHALL use the same answering model, shared instruction, tool-call limi
 #### Scenario: Closed book may answer
 
 - **WHEN** a question is asked in A0
-- **THEN** the shared instruction permits an answer from the model's own knowledge, and the answer-submission tool, if offered, is described as only recording the answer and not as a source of documents or information
+- **THEN** the shared instruction permits an answer from the model's own knowledge, and when the answer-submission tool is offered, its description says it only records the answer and repeats that, given no documents or search tools, the model may answer from its own knowledge or abstain
 
 ### Requirement: Final answer channel
 
@@ -136,6 +136,16 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 
 - **WHEN** the model makes no valid answer-submission call in A0 or A1 and calls a tool that was not offered, even with a JSON answer object in its text
 - **THEN** the tool is not run, and the conversation is missing with reason `unparseable`, its ending evidence naming the tool
+
+#### Scenario: Text beside the answer is kept
+
+- **WHEN** a turn holds a valid answer-submission call and assistant text, in any arm
+- **THEN** the record keeps that text, clipped, beside the answer
+
+#### Scenario: An unoffered answer tool in a retrieval arm
+
+- **WHEN** a retrieval arm runs under the structured-output channel and the model calls the answer-submission tool
+- **THEN** the call is not taken as the answer; it gets an unknown-tool error result and counts toward the call limit
 
 #### Scenario: An answer-submission call beside another call
 
@@ -894,7 +904,7 @@ The pinned corpus release used for the benchmark SHALL include at least 100 unan
 
 ### Requirement: Comparing runs
 
-The report command SHALL compare a run with named baseline runs, filtering the baseline to the run's slice, only when corpus version, pack state, full question-set hash, split definition, models and settings, shared instruction, each arm's answer channel and scorer version match, and MUST refuse otherwise, naming the difference.
+The report command SHALL compare a run with named baseline runs, filtering the baseline to the run's slice, only when corpus version, pack state, full question-set hash, split definition, models and settings, shared instruction, the answer tool's definition, each arm's answer channel and scorer version match, and MUST refuse otherwise, naming the difference.
 
 #### Scenario: A run from before the answer tool
 
@@ -918,17 +928,17 @@ The report command SHALL compare a run with named baseline runs, filtering the b
 
 ### Requirement: Configuration hash
 
-The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest, the policy revision and the answer channel of each of the five base arms (A0, A1, A2, A2b, A3), whichever arms the run selects.
+The configuration hash SHALL cover the service source trees, the effective compose environment without secrets, the local embedding model's digest, the policy revision and the answer channel of each of the five base arms (A0, A1, A2, A2b, A3), including arms the run did not select.
 
 #### Scenario: Answer channel in the hash
 
-- **WHEN** two runs on the same stack differ only in A0's and A1's answer channel
+- **WHEN** two runs on the same stack differ only in their answer channels: one with the tool channel and one with structured output, or a run from before A0 and A1 ended with the answer-submission tool and one after
 - **THEN** their configuration hashes differ
 
 #### Scenario: A one-arm run records every base arm's channel
 
 - **WHEN** a run selects only A3, or only an A4-onward arm
-- **THEN** its manifest records the answer channel of all five base arms, so it is comparable with a five-arm baseline that used the same channels
+- **THEN** its manifest records the answer channel of all five base arms, and its configuration hash equals that of a five-arm run on the same stack with the same channel, so it is comparable with that baseline and may refresh it
 
 ### Requirement: Sanity checks
 
