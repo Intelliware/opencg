@@ -406,6 +406,47 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
+SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+items = payload["items"]
+assert items, f"audit search found no row for {sys.argv[1]}"
+row = items[0]
+assert all(i["correlation_id"] == sys.argv[1] for i in items), items
+assert row["query"] == "amber-context protocol", row
+assert row["final_entity_ids"] and row["legal_hold"] is False, row
+print(row["id"])
+' "smoke-$RUN_ID")" || fail "audit search did not return the current-run row with its query"
+# The smoke row stays held for good: the trigger refuses to clear a hold.
+hold_changed() {
+  acurl -fsS -X POST "$PIPELINE_URL/audit/$SEARCH_ID/legal-hold" \
+    | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["legal_hold"] is True, r; print(r["changed"])'
+}
+[ "$(hold_changed)" = True ] || fail "first legal hold on audit row $SEARCH_ID did not report changed"
+[ "$(hold_changed)" = False ] || fail "second legal hold on audit row $SEARCH_ID reported a change"
+[ "$(psql_value "SELECT legal_hold FROM opencg.audit_log WHERE id = $SEARCH_ID")" = t ] \
+  || fail "audit row $SEARCH_ID is not held in Postgres"
+HOLD_ROWS="$(psql_value "
+  SELECT count(*) FROM opencg.access_audit_log
+  WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+")"
+[ "${HOLD_ROWS:-0}" -eq 2 ] || fail "want 2 access_audit_log allow rows for the holds on $SEARCH_ID, got ${HOLD_ROWS:-0}"
+if OUT="$(psql_value "BEGIN; UPDATE opencg.audit_log SET legal_hold = FALSE WHERE id = $SEARCH_ID; ROLLBACK;" 2>&1)"; then
+  fail "audit_log let legal_hold be cleared on $SEARCH_ID"
+fi
+grep -q 'cannot clear legal_hold' <<<"$OUT" || fail "unexpected error clearing legal_hold: $OUT"
+if oidc; then
+  for route in "GET /audit/search" "POST /audit/$SEARCH_ID/legal-hold"; do
+    CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X "${route%% *}" "$PIPELINE_URL${route#* }")"
+    [ "$CODE" = 403 ] || fail "reader $route returned $CODE (want 403)"
+  done
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused; reader got 403 on both routes"
+else
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused"
+  skip_auth "reader 403 on audit search and legal hold"
+fi
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \

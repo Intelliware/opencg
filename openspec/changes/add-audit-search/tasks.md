@@ -32,8 +32,8 @@
 
 ## 4. Smoke checks
 
-- [ ] 4.1 `tests/smoke/run.sh`, after "Verify retrieval audit row": search by the current run's correlation ID as `opencg-smoke` and check the row, its query and `legal_hold = false`; place a legal hold on it and check `changed`, the column in Postgres and the `access_audit_log` allow row; place it again and check `changed = false`; check that `UPDATE … SET legal_hold = FALSE` fails. In `oidc` mode, check that `opencg-smoke-reader` gets `403` on both routes
-- [ ] 4.2 `bash -n tests/smoke/run.sh` and `shellcheck` if installed
+- [x] 4.1 `tests/smoke/run.sh`, after "Verify retrieval audit row": search by the current run's correlation ID as `opencg-smoke` and check the row, its query and `legal_hold = false`; place a legal hold on it and check `changed`, the column in Postgres and the `access_audit_log` allow row; place it again and check `changed = false`; check that `UPDATE … SET legal_hold = FALSE` fails. In `oidc` mode, check that `opencg-smoke-reader` gets `403` on both routes
+- [x] 4.2 `bash -n tests/smoke/run.sh` and `shellcheck` if installed (`bash -n` passes; `shellcheck` is not installed here; the embedded Python checks were run against sample payloads)
 
 ## 5. Documentation
 
