@@ -528,15 +528,15 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-contributor-guides
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** new: documentation
-- **Depends on:** none
+- **Depends on:** add-connector-framework, add-provider-adapters
 - **Source:** add-foundation 16.2–16.4, 16.6
 
-**Problem:** there is no architecture narrative and no guide for adding a connector or a model provider.
+**Problem:** the architecture page doesn't show the reference architecture, and there is no guide for adding a connector or a model provider.
 
-**Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
+**Scope:** the reference architecture diagram added to the existing `docs/ARCHITECTURE.md`, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`, each guide kept in step with its interface by a test.
 
 ## Later
 
