@@ -1,7 +1,7 @@
 ## 1. Roadmap and prerequisites
 
 - [x] 1.1 Set the `add-ontology-admin-ui` roadmap item to `proposed` with Owner `emphilip`, move Turtle upload from its Scope to `add-ontology-turtle-io`'s (adding `admin-ui` to that item's capabilities), in this pull request; `make check-roadmap` passes.
-- [ ] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes.
+- [x] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-10, including the `broader` ask (D6), which `add-domain-ontology` now seeds.
 - [ ] 1.3 Confirm `add-domain-ontology`'s API (its tasks section 8) and wire types are merged, with `add-graph-entitlement` before it (design D13). Check by calling each route in its D12 table on a local stack.
 - [ ] 1.4 Confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and `make storybook-a11y` exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec first (D13).
 - [ ] 1.5 Confirm `broader` is in the seeded relationship vocabulary (D6). If the owner declined that ask, add the `knowledge-graph` delta here and get it approved before phase 5; check with `GET /graph/vocab`.
