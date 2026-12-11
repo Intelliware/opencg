@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -12,8 +12,9 @@ from opentelemetry import propagate, trace
 from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace import Event, ReadableSpan, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.trace import Link, Status
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +23,81 @@ DEFAULT_ENDPOINT = "http://otel-collector:4318"
 
 
 CORRELATION_HEADER = "x-correlation-id"
+
+
+REDACTED_ATTRIBUTES: frozenset[str] = frozenset(
+    {
+        "url.query",
+        "url.full",
+        "url.path",
+        "http.url",
+        "http.target",
+        "exception.message",
+        "exception.stacktrace",
+    }
+)
+EXCEPTION_EVENT_ALLOWED_ATTRIBUTES: frozenset[str] = frozenset(
+    {
+        "exception.type",
+        "exception.escaped",
+    }
+)
+
+
+def _filter_attributes(attrs: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if attrs is None:
+        return None
+    return {k: v for k, v in attrs.items() if k not in REDACTED_ATTRIBUTES}
+
+
+def _sanitise_event(event: Event) -> Event:
+    if event.attributes is None:
+        attrs = None
+    elif event.name == "exception":
+        attrs = {
+            k: v for k, v in event.attributes.items() if k in EXCEPTION_EVENT_ALLOWED_ATTRIBUTES
+        }
+    else:
+        attrs = _filter_attributes(event.attributes)
+    return Event(name=event.name, attributes=attrs, timestamp=event.timestamp)
+
+
+def _sanitise_link(link: Link) -> Link:
+    return Link(context=link.context, attributes=_filter_attributes(link.attributes))
+
+
+def sanitise_span(span: ReadableSpan) -> ReadableSpan:
+    """Return a copy of `span` stripped of URL paths/queries and error-message text."""
+    return ReadableSpan(
+        name=span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=_filter_attributes(span.attributes),
+        events=tuple(_sanitise_event(event) for event in span.events),
+        links=tuple(_sanitise_link(link) for link in span.links),
+        kind=span.kind,
+        status=Status(span.status.status_code),
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
+class SanitisingSpanExporter(SpanExporter):
+    """Wrap a `SpanExporter` to drop raw URL paths, queries and error messages."""
+
+    def __init__(self, inner: SpanExporter) -> None:
+        self.inner = inner
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        return self.inner.export([sanitise_span(span) for span in spans])
+
+    def shutdown(self) -> None:
+        self.inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self.inner.force_flush(timeout_millis)
 
 
 class CorrelationIdSpanProcessor(SpanProcessor):
@@ -82,7 +158,9 @@ def setup_otel(
     provider.add_span_processor(CorrelationIdSpanProcessor())
     if not export_disabled(endpoint):
         try:
-            exporter = OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces")
+            exporter = SanitisingSpanExporter(
+                OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces")
+            )
             provider.add_span_processor(BatchSpanProcessor(exporter))
         except Exception as exc:
             log.warning("OTel exporter init failed: %s", exc)

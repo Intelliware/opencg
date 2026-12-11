@@ -257,3 +257,183 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def span_text(span) -> str:
+    """Serialise every user-visible text field of a ReadableSpan for leak assertions."""
+    parts = [span.name]
+    if span.attributes:
+        parts.extend(f"{k}={v}" for k, v in span.attributes.items())
+    for event in span.events:
+        parts.append(event.name)
+        if event.attributes:
+            parts.extend(f"{k}={v}" for k, v in event.attributes.items())
+    for link in span.links:
+        if link.attributes:
+            parts.extend(f"{k}={v}" for k, v in link.attributes.items())
+    if span.status and span.status.description:
+        parts.append(span.status.description)
+    return "\n".join(parts)
+
+
+def test_sanitising_exporter_strips_urls_errors_and_preserves_fields():
+    import inspect
+
+    from opencg_shared.otel import SanitisingSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.trace import Link, SpanKind, Status, StatusCode
+
+    marker = "LEAK_MARKER_UNIT_9481"
+    raw_exporter = InMemorySpanExporter()
+    sanitised_exporter = InMemorySpanExporter()
+    provider = TracerProvider(resource=Resource.create({"service.name": "unit-svc"}))
+    provider.add_span_processor(SimpleSpanProcessor(raw_exporter))
+    provider.add_span_processor(SimpleSpanProcessor(SanitisingSpanExporter(sanitised_exporter)))
+    tracer = provider.get_tracer("unit-tracer")
+
+    with tracer.start_as_current_span("parent") as parent_span:
+        link = Link(
+            parent_span.get_span_context(),
+            attributes={
+                "url.path": f"/entities/{marker}",
+                "http.target": f"/x?q={marker}",
+                "exception.stacktrace": f"trace {marker}",
+                "kept_link": "yes",
+            },
+        )
+        with tracer.start_as_current_span(
+            "GET /graph/concepts", kind=SpanKind.SERVER, links=[link]
+        ) as span:
+            span.set_attribute("http.route", "/graph/concepts")
+            span.set_attribute("http.response.status_code", 500)
+            span.set_attribute("correlation_id", "c-san")
+            span.set_attribute("error.type", "ValueError")
+            span.set_attribute("url.query", f"search={marker}")
+            span.set_attribute("url.full", f"http://pipeline:8000/graph/concepts?search={marker}")
+            span.set_attribute("url.path", f"/entities/{marker}")
+            span.set_attribute("http.url", f"http://pipeline:8000/entities/{marker}")
+            span.set_attribute("http.target", f"/entities/{marker}?q={marker}")
+            span.set_attribute("exception.message", f"attr {marker}")
+            span.set_attribute("exception.stacktrace", f"attr-tb {marker}")
+            span.record_exception(ValueError(f"boom {marker}"), attributes={"extra": marker})
+            span.add_event(
+                "custom",
+                attributes={
+                    "url.query": f"q={marker}",
+                    "exception.message": f"ev {marker}",
+                    "kept": "ok",
+                },
+            )
+            span.set_status(Status(StatusCode.ERROR, f"status failed: {marker}"))
+
+    raw = next(s for s in raw_exporter.get_finished_spans() if s.name == "GET /graph/concepts")
+    san = next(
+        s for s in sanitised_exporter.get_finished_spans() if s.name == "GET /graph/concepts"
+    )
+
+    assert marker in span_text(raw)
+    assert marker not in span_text(san)
+
+    assert dict(san.attributes) == {
+        "http.route": "/graph/concepts",
+        "http.response.status_code": 500,
+        "correlation_id": "c-san",
+        "error.type": "ValueError",
+    }
+    assert san.status.status_code == StatusCode.ERROR
+    assert san.status.description is None
+
+    exc_event = next(e for e in san.events if e.name == "exception")
+    assert set(exc_event.attributes.keys()) <= {"exception.type", "exception.escaped"}
+    assert exc_event.attributes["exception.type"] == "ValueError"
+
+    custom_event = next(e for e in san.events if e.name == "custom")
+    assert dict(custom_event.attributes) == {"kept": "ok"}
+
+    assert len(san.links) == 1
+    assert san.links[0].context == raw.links[0].context
+    assert dict(san.links[0].attributes) == {"kept_link": "yes"}
+
+    # Every other ReadableSpan field is copied unchanged.
+    assert san.name == raw.name
+    assert san.context == raw.context
+    assert san.parent == raw.parent
+    assert san.resource == raw.resource
+    assert san.kind == raw.kind
+    assert san.start_time == raw.start_time
+    assert san.end_time == raw.end_time
+    assert san.instrumentation_scope == raw.instrumentation_scope
+    assert [e.timestamp for e in san.events] == [e.timestamp for e in raw.events]
+    assert [e.name for e in san.events] == [e.name for e in raw.events]
+
+    # Guard against an OTel SDK upgrade adding a constructor field silently dropped by sanitise_span.
+    expected_params = {
+        "name",
+        "context",
+        "parent",
+        "resource",
+        "attributes",
+        "events",
+        "links",
+        "kind",
+        "status",
+        "start_time",
+        "end_time",
+        "instrumentation_scope",
+    }
+    actual_params = set(inspect.signature(ReadableSpan.__init__).parameters) - {
+        "self",
+        "instrumentation_info",
+    }
+    assert actual_params == expected_params
+
+
+def test_sanitising_exporter_delegates_shutdown_and_force_flush():
+    from opencg_shared.otel import SanitisingSpanExporter
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+    class _Inner(SpanExporter):
+        def __init__(self) -> None:
+            self.shutdown_called = False
+            self.flush_timeout: int | None = None
+
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self) -> None:
+            self.shutdown_called = True
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:
+            self.flush_timeout = timeout_millis
+            return True
+
+    inner = _Inner()
+    wrapper = SanitisingSpanExporter(inner)
+    assert wrapper.force_flush(1234) is True
+    assert inner.flush_timeout == 1234
+    wrapper.shutdown()
+    assert inner.shutdown_called is True
+
+
+def test_setup_otel_wraps_otlp_exporter_in_sanitiser(monkeypatch):
+    from opencg_shared import otel
+    from opencg_shared.otel import SanitisingSpanExporter, setup_otel
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    captured: list[TracerProvider] = []
+    monkeypatch.setattr(otel.trace, "set_tracer_provider", captured.append)
+
+    setup_otel("test-svc", config_endpoint="http://127.0.0.1:4318")
+    assert len(captured) == 1
+    provider = captured[0]
+    try:
+        processors = provider._active_span_processor._span_processors
+        batch = [p for p in processors if isinstance(p, BatchSpanProcessor)]
+        assert len(batch) == 1
+        assert isinstance(batch[0].span_exporter, SanitisingSpanExporter)
+        assert isinstance(batch[0].span_exporter.inner, OTLPSpanExporter)
+    finally:
+        provider.shutdown()

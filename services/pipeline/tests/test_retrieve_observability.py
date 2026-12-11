@@ -15,21 +15,28 @@ from opencg_pipeline import app as app_module
 from opencg_pipeline.providers import EmbeddingResult, OllamaChat, OllamaEmbeddings
 from opencg_shared import metrics, openCGConfig, pricing
 from opencg_shared.config import PriceEntry
-from opencg_shared.otel import CorrelationIdSpanProcessor
+from opencg_shared.otel import CorrelationIdSpanProcessor, SanitisingSpanExporter
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind, StatusCode
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACEPARENT = f"00-{TRACE_ID}-00f067aa0ba902b7-01"
 
-# One global SDK provider for the whole module: OTel allows setting it once.
+# One global SDK provider per process: OTel allows setting it once, so attach
+# our sanitised exporter to an existing SDK provider if another test module
+# already installed one in the same pytest session.
 _EXPORTER = InMemorySpanExporter()
-_PROVIDER = TracerProvider()
-_PROVIDER.add_span_processor(CorrelationIdSpanProcessor())  # as setup_otel does
-_PROVIDER.add_span_processor(SimpleSpanProcessor(_EXPORTER))
-trace.set_tracer_provider(_PROVIDER)
+_existing_provider = trace.get_tracer_provider()
+if isinstance(_existing_provider, TracerProvider):
+    _PROVIDER = _existing_provider
+else:
+    _PROVIDER = TracerProvider()
+    _PROVIDER.add_span_processor(CorrelationIdSpanProcessor())  # as setup_otel does
+    trace.set_tracer_provider(_PROVIDER)
+_PROVIDER.add_span_processor(SimpleSpanProcessor(SanitisingSpanExporter(_EXPORTER)))
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +81,14 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def get_entity_with_lineage(self, *, tenant: str, entity_id: str):
+        return None
+
+
+class _Graph:
+    async def list_concepts(self, **_kwargs):
+        return [], 0
+
 
 class _Vector:
     async def search(self, *, sources: Any, vector: list[float], limit: int, **_kwargs):
@@ -81,13 +96,14 @@ class _Vector:
 
 
 class _Audit:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, error_message: str = "db down") -> None:
         self.rows: list[dict[str, Any]] = []
         self.fail = fail
+        self.error_message = error_message
 
     async def write(self, row: dict[str, Any]) -> int:
         if self.fail:
-            raise RuntimeError("db down")
+            raise RuntimeError(self.error_message)
         self.rows.append(row)
         return len(self.rows)
 
@@ -98,6 +114,7 @@ def _client(*, embeddings=None, audit=None) -> tuple[TestClient, _Audit]:
     app.state.cfg = openCGConfig()
     app.state.tracer = _PROVIDER.get_tracer("opencg-pipeline")
     app.state.catalog = _Catalog()
+    app.state.graph = _Graph()
     app.state.vector = _Vector()
     app.state.embeddings = embeddings or _Embeddings()
     app.state.audit = a
@@ -153,6 +170,15 @@ def test_retrieve_without_traceparent_starts_new_trace():
     in_trace = [s for s in spans if s.context.trace_id == retrieve.context.trace_id]
     roots = [s for s in in_trace if s.parent is None]
     assert len(roots) == 1
+    assert roots[0].name == "POST /retrieve"
+    assert roots[0].kind == SpanKind.SERVER
+    by_id = {s.context.span_id: s for s in in_trace}
+    cur = retrieve
+    ancestors = []
+    while cur.parent is not None:
+        ancestors.append(cur.parent.span_id)
+        cur = by_id[cur.parent.span_id]
+    assert roots[0].context.span_id in ancestors
     assert format(retrieve.context.trace_id, "032x") != TRACE_ID
 
 
@@ -307,3 +333,84 @@ def test_no_hard_coded_provider_labels():
             for match in re.finditer(r'provider\s*=\s*"(ollama|ollama-cloud)"', text):
                 offenders.append(f"{path}:{match.group(0)}")
     assert offenders == []
+
+
+# --- trace attribute redaction -----------------------------------------------------
+
+
+def _span_text(span) -> str:
+    parts = [span.name]
+    if span.attributes:
+        parts.extend(f"{k}={v}" for k, v in span.attributes.items())
+    for event in span.events:
+        parts.append(event.name)
+        if event.attributes:
+            parts.extend(f"{k}={v}" for k, v in event.attributes.items())
+    for link in span.links:
+        if link.attributes:
+            parts.extend(f"{k}={v}" for k, v in link.attributes.items())
+    if span.status and span.status.description:
+        parts.append(span.status.description)
+    return "\n".join(parts)
+
+
+def test_graph_concepts_search_query_stays_out_of_spans():
+    marker = "LEAK_SEARCH_TEXT_7319"
+    client, _ = _client()
+    resp = client.get(f"/graph/concepts?search={marker}")
+    assert resp.status_code == 200
+    spans = _EXPORTER.get_finished_spans()
+    assert spans
+    assert all(marker not in _span_text(s) for s in spans)
+    req_span = next(s for s in spans if s.kind == SpanKind.SERVER)
+    assert req_span.attributes.get("http.route") == "/graph/concepts"
+
+
+def test_entity_path_id_stays_out_of_spans():
+    marker = "LEAK_ENTITY_ID_5824"
+    client, _ = _client()
+    resp = client.get(f"/entities/{marker}")
+    assert resp.status_code == 404
+    spans = _EXPORTER.get_finished_spans()
+    assert spans
+    assert all(marker not in _span_text(s) for s in spans)
+    req_span = next(s for s in spans if s.kind == SpanKind.SERVER)
+    assert req_span.attributes.get("http.route") == "/entities/{entity_id}"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_failed_model_call_sets_error_type_without_message_text():
+    marker = "LEAK_PROVIDER_ERR_4412"
+    respx.post("https://ollama.com/api/chat").mock(
+        side_effect=httpx.ReadTimeout(f"upstream secret {marker}")
+    )
+    chat = OllamaChat(base_url="https://ollama.com", model="gemma3:4b", provider="ollama-cloud")
+    try:
+        with pytest.raises(httpx.ReadTimeout):
+            await chat.chat(system=None, user="hi")
+    finally:
+        await chat.close()
+
+    spans = _EXPORTER.get_finished_spans()
+    model_span = next(s for s in spans if s.name == "model.chat")
+    assert model_span.status.status_code == StatusCode.ERROR
+    assert model_span.status.description is None
+    assert model_span.attributes.get("error.type") == "ReadTimeout"
+    assert model_span.events == ()
+    assert all(marker not in _span_text(s) for s in spans)
+
+
+def test_escaping_exception_in_retrieve_keeps_type_and_strips_message():
+    marker = "LEAK_STAGE_EXC_6109"
+    client, _ = _client(audit=_Audit(fail=True, error_message=f"db down: {marker}"))
+    assert client.post("/retrieve", json=_body()).status_code == 500
+    spans = _EXPORTER.get_finished_spans()
+    retrieve = next(s for s in spans if s.name == "pipeline.retrieve")
+    assert retrieve.status.status_code == StatusCode.ERROR
+    assert retrieve.status.description is None
+    exc_event = next(e for e in retrieve.events if e.name == "exception")
+    assert exc_event.attributes.get("exception.type") == "RuntimeError"
+    assert "exception.message" not in exc_event.attributes
+    assert "exception.stacktrace" not in exc_event.attributes
+    assert all(marker not in _span_text(s) for s in spans)
