@@ -41,7 +41,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # down/down-v always name `idp` so a Keycloak started earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -245,6 +245,9 @@ check-bench-workflows: ## Fail if any CI workflow runs the benchmark or seeds or
 check-dashboards: ## Lint the Grafana dashboards (and promtool-check prometheus.yml when Docker is up)
 	uv run --package opencg-shared python scripts/check-dashboards.py
 
+check-service-env: ## Fail if compose gives an openCG service a setting its code doesn't read, or misses one it does
+	uv run --package opencg-shared python scripts/check-service-env.py
+
 openspec-validate: ## Strictly validate every OpenSpec change and spec
 	$(OPENSPEC) validate --all --strict
 
@@ -254,7 +257,7 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test test-bench opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test test-bench opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
 	@$(KEYCLOAK_ENV) --keycloak
