@@ -7,20 +7,20 @@
 
 ## 1. Negative control and the adapter
 
-- [ ] 1.1 Add the advisory fixture and test (design D11):
+- [x] 1.1 Add the advisory fixture and test (design D11):
   - `services/ingestion/tests/advisory_fixture.py`, with no pytest import, builds a canary file outside a fixture repository and the `.F90` files with absolute and traversal includes, runs them through `walk_repo`, `_extract_code` and `write_code_graph` against a recording fake connection, and reports where the canary appears and which of the expected subroutines (`s()`, `t()`) were stored. It also holds the stand-in `cpp` (which logs every file it opens) and the logging wrapper for the real `cpp` (which records its arguments, its stdin and the contents of every regular file its arguments name). Run as a script, it uses the wrapper around the real `cpp`, prints the result and exits non-zero on a leak, on a wrapper record that shows `cpp` could open a file (a regular-file argument other than `/dev/null`, or an `#include` directive in what it was given), or on a missing subroutine;
   - `services/ingestion/tests/test_graphifyy_advisory.py` calls it under `tmp_path` with the stand-in `cpp` first on `PATH`, plus a real-GNU-`cpp` variant, behind a logging wrapper, that is skipped otherwise. It asserts:
     - the canary is absent from nodes, edges, chunk text, chunk metadata and SQL arguments;
     - the stand-in's open log doesn't contain the canary path; with the real `cpp`, the wrapper's record shows no regular-file argument except `/dev/null` and no `#include` directive in the input or argument files;
     - subroutines `s()` and `t()`, defined in the fixture files' own bodies, are stored
-- [ ] 1.2 Run the test against graphifyy 0.8.38, before the upgrade, and confirm it fails because the canary reaches a concept label. Record the output in the pull request. Don't commit the failing state
-- [ ] 1.3 Move `services/ingestion/pyproject.toml` to `graphifyy>=0.9.70,<0.10` and run `uv lock --upgrade-package graphifyy`. Check that the lock diff only touches graphifyy (design D1)
-- [ ] 1.4 Add `opencg_ingestion/graphifyy_adapter.py` (design D2, D3, D5, D8, D10):
+- [x] 1.2 Run the test against graphifyy 0.8.38, before the upgrade, and confirm it fails because the canary reaches a concept label. Record the output in the pull request. Don't commit the failing state (done: the stand-in opened the canary, and its token reached the graph, chunk metadata and four SQL arguments, including as a concept name)
+- [x] 1.3 Move `services/ingestion/pyproject.toml` to `graphifyy>=0.9.70,<0.10` and run `uv lock --upgrade-package graphifyy`. Check that the lock diff only touches graphifyy (design D1)
+- [x] 1.4 Add `opencg_ingestion/graphifyy_adapter.py` (design D2, D3, D5, D8, D10):
   - `extract_code_graph(path, *, repo_root=None)`, with a fresh `cache_root`, `root=path.parent`, `parallel=False`, stdout captured to a debug log, and the copy's root stripped (empty slugs dropped, longest prefix first; an exact match drops the node and its edges);
   - `has_extractor(path)`;
   - `extractor_version()`;
-  - the warning filter
-- [ ] 1.5 Unit tests for the adapter:
+  - the warning filter, inside `warnings.catch_warnings()` around the call
+- [x] 1.5 Unit tests for the adapter:
   - two extractions of the same body from two temporary directories in one process give identical node ids and edges;
   - extraction succeeds with a read-only working directory and leaves no `graphify-out` there. Neither the first call's cache directory nor the second's exists after a second extraction;
   - pinned expected IDs for the `evals/checks.py` sample (the established IDs);
@@ -31,20 +31,20 @@
 
 ## 2. Wire it in
 
-- [ ] 2.1 `chunking.py` (design D6, D9):
+- [x] 2.1 `chunking.py` (design D6, D9):
   - `chunk_code_by_symbols(..., graph=None)` uses the passed graph or calls `extract_code_graph`;
   - it drops nodes without a line number before the zero-symbol check, and falls back to the paragraph chunker when no located symbol remains or no chunk results (design D7);
   - `is_code_path` uses `has_extractor` and compares the text exclusions on the lower-cased suffix, with `.css`, `.scss` and `.sass` added;
   - `extractor_version()` replaces the local helper;
   - update `test_chunking.py::test_code_fallback_chunks_get_no_heading_path`, which monkeypatches `chunking.gex.extract`, to pass `graph={"nodes": []}`
-- [ ] 2.2 `pipeline_runner._extract_code`: one `extract_code_graph(use_path, repo_root=<materialisation root>)` call, passed to the chunker; the span's `extractor_version` from the adapter. Pass `repo_root=None` for a real on-disk file. `_materialised_code_path` keeps yielding a single `Path`, so its tests are unchanged
-- [ ] 2.3 `graph_writer.py` (design D7):
+- [x] 2.2 `pipeline_runner._extract_code`: one `extract_code_graph(use_path, repo_root=<materialisation root>)` call, passed to the chunker; the span's `extractor_version` from the adapter. Pass `repo_root=None` for a real on-disk file. `_materialised_code_path` keeps yielding a single `Path`, so its tests are unchanged
+- [x] 2.3 `graph_writer.py` (design D7):
   - skip stub nodes, those with neither `source_file` nor `source_location`;
   - check that an edge's source is stored before creating its target's concept, and skip an empty normalised target;
   - name an on-the-fly stub concept by the stub's label;
   - use `extractor_version()`.
   Give the existing writer tests' fixture nodes a `source_file` and `source_location`, as real output has
-- [ ] 2.4 Tests:
+- [x] 2.4 Tests:
   - `_extract_code` calls graphifyy's extractor once per file, and every chunk `symbol_id` is a node id in its graph;
   - the passed-graph path makes no extractor call;
   - a graph holding only the module node and a stub falls back to the paragraph chunker and returns chunks;
@@ -54,7 +54,7 @@
   - an edge from a node that isn't stored creates no concept and no edge;
   - concept, edge and evidence rows and chunk metadata carry `graphifyy/<installed version>`;
   - the smoke fixture `context_tools.py`, run through `_extract_code` and `write_code_graph`, gives at least two concepts, one mapped edge and one symbol chunk (the offline form of the smoke code-graph check)
-- [ ] 2.5 `make test-ingestion` and `make test-pipeline` pass, including `test_extract_code_symbol_ids_are_stable`; the advisory test passes with the stand-in `cpp`
+- [x] 2.5 `make test-ingestion` and `make test-pipeline` pass, including `test_extract_code_symbol_ids_are_stable`; the advisory test passes with the stand-in `cpp` (the GNU-`cpp` variant is skipped on macOS and runs on CI's Ubuntu runner)
 
 ## 3. Docs
 

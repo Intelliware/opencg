@@ -120,9 +120,9 @@ The chunker drops nodes without a line number, but only after its "no symbols, u
 0.9 prints `AST cache: 0/1 files served from cache ...` to stdout on every call. With D3 it also emits a `RuntimeWarning` ("stat index switched from cache root ...") on every call after the first. The adapter:
 
 - runs `extract` under `contextlib.redirect_stdout` into a buffer, which it logs at debug level;
-- registers one `warnings.filterwarnings("ignore", message="stat index switched", category=RuntimeWarning)` at import. The filter matches the start of the message, which is where graphifyy puts that text (`cache.py`, `_ensure_stat_index`); a test asserts that consecutive extractions raise no `RuntimeWarning`, so a reworded message shows up as a failure.
+- adds `warnings.filterwarnings("ignore", message="stat index switched", category=RuntimeWarning)` inside a `warnings.catch_warnings()` block around the call. A filter registered once at import would be discarded by anything that saves and restores the warning filters, pytest among them. The filter matches the start of the message, which is where graphifyy puts that text (`cache.py`, `_ensure_stat_index`); a test asserts that consecutive extractions raise no `RuntimeWarning`, so a reworded message shows up as a failure.
 
-graphifyy's stderr warnings, such as a missing optional language extra, are left alone. `redirect_stdout` swaps `sys.stdout` for the process. That is safe here because `extract` is synchronous and the ingestion service runs it on the event-loop thread (`BackgroundTasks` with an async task), so no other ingestion code writes to stdout during the call.
+graphifyy's stderr warnings, such as a missing optional language extra, are left alone. `redirect_stdout` swaps `sys.stdout` for the process, and `catch_warnings` swaps the warning filters. That is safe here because `extract` is synchronous and the ingestion service runs it on the event-loop thread (`BackgroundTasks` with an async task), so no other ingestion code writes to stdout during the call.
 
 ### D11. Prove the fix with a harmless fixture repository and a stand-in `cpp`
 
