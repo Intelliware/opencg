@@ -46,7 +46,7 @@ None.
 - **Compose and Make:** a `reranker` service under the `rerank` profile and its model volume in `infra/compose/docker-compose.yml`; `RERANK=1` adds the profile in the Makefile, and `make down` always names it. The default stack, CI's `stack` job and the observability overlay are unchanged.
 - **Data:** none. Decisions go into the existing `candidate_decisions` JSONB of the same audit row; no migration.
 - **Security:** only allowed candidates reach the reranker. The reranker has no host port and is never sent `top_n` (llama.cpp's unvalidated `top_n` is CVE-2026-52132; the pinned build is newer). Both switches are off by default.
-- **Docs:** `docs/OPERATIONS.md` (enabling the reranker, the settings, checking fallbacks), `docs/ARCHITECTURE.md` and the README's stage table, `.env.example`, `CHANGELOG.md`.
+- **Docs:** `docs/OPERATIONS.md` (enabling the reranker, the settings, checking fallbacks), `docs/ARCHITECTURE.md` and the README's stage table, `CHANGELOG.md`.
 - **Benchmark:** one harness fix: `compose_config()` in `bench/src/opencg_bench/manifest.py` passes the same `--env-file` arguments the demo stack is started with, so the configuration hash sees the switches (design D8). Rerank tokens reach the harness's retrieval tokens through the usage envelope. First-call recall@k reads fragment order, so it sees the rerank; candidate recall reads `candidate_ids`, which stay in retrieval order and keep measuring the first stage.
 - **Roadmap neighbours:**
   - `improve-retrieval-basics` must be kept first; its row is this change's reference.
