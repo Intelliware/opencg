@@ -200,6 +200,18 @@ class EntityListResponse(BaseModel):
     offset: int
 
 
+class EntitySourceCount(BaseModel):
+    source: str
+    count: int
+
+
+class EntitySourceCountsResponse(BaseModel):
+    """Visible entity counts per source, count desc then source; `total` is the sum."""
+
+    items: list[EntitySourceCount]
+    total: int
+
+
 # --- Admin: vector search --------------------------------------------------
 
 

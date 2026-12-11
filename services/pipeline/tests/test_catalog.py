@@ -95,16 +95,19 @@ async def test_list_entities_no_filters():
         ],
         fetchval_rows=[1],
     )
-    rows, total = await _store_with(conn).list_entities(tenant="default")
+    rows, total = await _store_with(conn).list_entities(
+        tenant="default", classifications={"public", "internal"}
+    )
 
     assert total == 1
     assert rows[0]["entity_id"] == "e1"
 
     list_sql = conn.calls[0][1]
     assert "tenant = $1" in list_sql
+    assert "classification = ANY($2::text[])" in list_sql
     assert "source = " not in list_sql
-    # Pagination params come after the tenant arg.
-    assert conn.calls[0][2] == ("default", 50, 0)
+    # Pagination params come after the tenant and entitled classifications.
+    assert conn.calls[0][2] == ("default", ["internal", "public"], 50, 0)
 
 
 @pytest.mark.asyncio
@@ -115,16 +118,81 @@ async def test_list_entities_all_filters_param_ordering():
         source="git",
         classification="internal",
         freshness_state="fresh",
+        classifications={"public", "internal"},
         limit=10,
         offset=20,
     )
 
     sql, args = conn.calls[0][1], conn.calls[0][2]
-    assert "source = $2" in sql
-    assert "classification = $3" in sql
-    assert "freshness_state = $4" in sql
-    assert "LIMIT $5 OFFSET $6" in sql
-    assert args == ("default", "git", "internal", "fresh", 10, 20)
+    assert "classification = ANY($2::text[])" in sql
+    assert "source = $3" in sql
+    assert "classification = $4" in sql
+    assert "freshness_state = $5" in sql
+    assert "LIMIT $6 OFFSET $7" in sql
+    assert args == ("default", ["internal", "public"], "git", "internal", "fresh", 10, 20)
+
+
+@pytest.mark.asyncio
+async def test_list_entities_count_uses_the_same_entitled_filter():
+    """`total` counts eligible rows only: the count query carries the same set."""
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[5600])
+    _, total = await _store_with(conn).list_entities(
+        tenant="default", classifications=["public", "internal"], limit=50, offset=100
+    )
+
+    assert total == 5600
+    kind, count_sql, count_args = conn.calls[1]
+    assert kind == "fetchval"
+    assert "count(*)" in count_sql
+    assert "classification = ANY($2::text[])" in count_sql
+    assert count_args == ("default", ["internal", "public"])
+
+
+@pytest.mark.asyncio
+async def test_list_entities_sorts_stably_with_an_entity_id_tie_breaker():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(tenant="default", classifications={"internal"})
+
+    assert "ORDER BY updated_at DESC, entity_id" in conn.calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_count_entities_by_source_groups_visible_rows():
+    conn = _Conn(fetch_rows=[[{"source": "git", "count": 5600}, {"source": "wiki", "count": 3}]])
+    rows = await _store_with(conn).count_entities_by_source(
+        tenant="default", classifications={"public", "internal"}
+    )
+
+    assert rows == [{"source": "git", "count": 5600}, {"source": "wiki", "count": 3}]
+    assert len(conn.calls) == 1
+    kind, sql, args = conn.calls[0]
+    assert kind == "fetch"
+    assert "classification = ANY($2::text[])" in sql
+    assert "GROUP BY source" in sql
+    assert "ORDER BY count DESC, source" in sql
+    # Same rows as an unfiltered list: tombstoned rows are counted too.
+    assert "tombstoned_at" not in sql
+    assert args == ("default", ["internal", "public"])
+
+
+@pytest.mark.asyncio
+async def test_live_entity_classifications_returns_catalogue_classification():
+    conn = _Conn(fetch_rows=[[{"entity_id": "a", "classification": "confidential:legal"}]])
+    live = await _store_with(conn).live_entity_classifications(
+        tenant="default", entity_ids=["a", "b"]
+    )
+
+    assert live == {"a": "confidential:legal"}
+    _, sql, args = conn.calls[0]
+    assert "tombstoned_at IS NULL" in sql
+    assert "entity_id = ANY($2::uuid[])" in sql
+    assert args == ("default", ["a", "b"])
+
+
+@pytest.mark.asyncio
+async def test_live_entity_classifications_empty_input_skips_the_database():
+    store = CatalogStore("postgresql://unused")
+    assert await store.live_entity_classifications(tenant="default", entity_ids=[]) == {}
 
 
 @pytest.mark.asyncio

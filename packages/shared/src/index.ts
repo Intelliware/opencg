@@ -157,6 +157,17 @@ export interface EntityListResponse {
   offset: number;
 }
 
+export interface EntitySourceCount {
+  source: string;
+  count: number;
+}
+
+/** Visible entity counts per source, count desc then source; `total` is the sum. */
+export interface EntitySourceCountsResponse {
+  items: readonly EntitySourceCount[];
+  total: number;
+}
+
 // --- Admin: vector search --------------------------------------------------
 
 export interface VectorSearchHit {

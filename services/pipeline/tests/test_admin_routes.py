@@ -7,7 +7,7 @@ parameter binding, error handling, and response shape.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -18,38 +18,69 @@ from opencg_pipeline import admin_routes
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_pipeline.storage.vector import VectorHit
 from opencg_shared import openCGConfig
+from opencg_shared.authz import PolicyUnavailable
 
 # ---------------------------------------------------------------------------
 # Fakes
 # ---------------------------------------------------------------------------
 
 
+def _row(
+    entity_id: str = "e1",
+    classification: str = "internal",
+    *,
+    updated_at: datetime = datetime(2026, 6, 11),
+    source: str = "git",
+) -> dict[str, Any]:
+    return {
+        "entity_id": entity_id,
+        "tenant": "default",
+        "source": source,
+        "source_uri": f"git://x/{entity_id}",
+        "title": entity_id,
+        "classification": classification,
+        "freshness_state": "fresh",
+        "updated_at": updated_at,
+        "tombstoned_at": None,
+    }
+
+
 @dataclass
 class FakeCatalog:
-    list_result: tuple[list[dict[str, Any]], int] = (
-        [
-            {
-                "entity_id": "e1",
-                "tenant": "default",
-                "source": "git",
-                "source_uri": "git://x/y",
-                "title": "y",
-                "classification": "internal",
-                "freshness_state": "fresh",
-                "updated_at": datetime(2026, 6, 11),
-                "tombstoned_at": None,
-            }
-        ],
-        1,
-    )
+    """Simulates the catalogue queries over an in-memory table, as Postgres would."""
+
+    rows: list[dict[str, Any]] = field(default_factory=lambda: [_row()])
     get_result: dict[str, Any] | None = None
     tombstone_result: dict[str, Any] | None = None
     last_list_kwargs: dict[str, Any] | None = None
     tombstoned: frozenset[str] = frozenset()
+    # Catalogue classification per entity id for vector hits (default internal).
+    classification_of: dict[str, str] = field(default_factory=dict)
+    list_calls: int = 0
+    source_calls: int = 0
+
+    def _eligible(self, classifications) -> list[dict[str, Any]]:
+        return [r for r in self.rows if r["classification"] in set(classifications)]
 
     async def list_entities(self, **kwargs):
         self.last_list_kwargs = kwargs
-        return self.list_result
+        self.list_calls += 1
+        rows = self._eligible(kwargs["classifications"])
+        for key in ("source", "classification", "freshness_state"):
+            if kwargs.get(key) is not None:
+                rows = [r for r in rows if r[key] == kwargs[key]]
+        # ORDER BY updated_at DESC, entity_id
+        rows = sorted(rows, key=lambda r: r["entity_id"])
+        rows = sorted(rows, key=lambda r: r["updated_at"], reverse=True)
+        offset, limit = kwargs.get("offset", 0), kwargs.get("limit", 50)
+        return rows[offset : offset + limit], len(rows)
+
+    async def count_entities_by_source(self, *, tenant: str, classifications):
+        self.source_calls += 1
+        counts: dict[str, int] = {}
+        for r in self._eligible(classifications):
+            counts[r["source"]] = counts.get(r["source"], 0) + 1
+        return [{"source": s, "count": c} for s, c in counts.items()]
 
     async def get_entity_with_lineage(self, *, tenant: str, entity_id: str):
         return self.get_result
@@ -60,21 +91,49 @@ class FakeCatalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return {eid for eid in entity_ids if eid not in self.tombstoned}
 
+    async def live_entity_classifications(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, str]:
+        return {
+            eid: self.classification_of.get(eid, "internal")
+            for eid in entity_ids
+            if eid not in self.tombstoned
+        }
+
 
 @dataclass
 class FakeEmbeddings:
+    calls: int = 0
+    model: str = "m"
+    provider: str = "ollama"
+
     async def embed(self, text: str) -> EmbeddingResult:
+        self.calls += 1
         return EmbeddingResult(vector=[0.1, 0.2], tokens_in=7, model="m", provider="ollama")
 
 
 @dataclass
 class FakeVector:
-    hits: list[VectorHit]
-    last_limit: int | None = None
+    """Applies the entitled-classification payload filter before the limit, like Qdrant."""
 
-    async def search_all(self, *, vector, limit, filters=None):
-        self.last_limit = limit
-        return self.hits[:limit]
+    hits: list[VectorHit]
+    limits: list[int] = field(default_factory=list)
+    last_classifications: frozenset[str] | None = None
+
+    @property
+    def last_limit(self) -> int | None:
+        return self.limits[-1] if self.limits else None
+
+    async def search_all(self, *, vector, limit, filters=None, classifications=None):
+        self.limits.append(limit)
+        self.last_classifications = None if classifications is None else frozenset(classifications)
+        hits = [
+            h
+            for h in self.hits
+            if classifications is None
+            or h.payload.get("classification", "internal") in classifications
+        ]
+        return hits[:limit]
 
 
 @dataclass
@@ -151,7 +210,7 @@ def test_list_entities_default_pagination():
 
 
 def test_list_entities_passes_filters_and_caps_limit():
-    catalog = FakeCatalog(list_result=([], 0))
+    catalog = FakeCatalog(rows=[])
     client = _mount(catalog=catalog)
 
     resp = client.get(
@@ -171,6 +230,7 @@ def test_list_entities_passes_filters_and_caps_limit():
         "source": "git",
         "classification": "internal",
         "freshness_state": "fresh",
+        "classifications": frozenset({"public", "internal", "confidential:legal"}),
         "limit": 200,
         "offset": 10,
     }
@@ -267,21 +327,160 @@ def test_get_entity_hides_content_the_caller_may_not_retrieve():
     assert opa.entitle_calls, "the entity must be checked with OPA"
 
 
-def test_list_entities_drops_rows_the_caller_may_not_retrieve():
-    catalog = FakeCatalog()
-    catalog.list_result = (catalog.list_result[0] + [_legal_row()], 2)
-    opa = FakeOpa(deny_classifications={"confidential:legal"})
-    body = _mount(catalog=catalog, opa=opa).get("/entities").json()
-    assert [i["entity_id"] for i in body["items"]] == ["e1"]
-    assert body["total"] == 1
+# --- entitled paging (fix-entitled-list-paging, design D3, D5) ---------------
+
+_READER = {"confidential:legal", "confidential:compliance"}  # hidden from a reader
 
 
-def test_entities_fail_closed_when_policy_unavailable():
-    client = _mount(
+def _catalogue(visible: int, hidden_newest: int) -> FakeCatalog:
+    """`hidden_newest` confidential rows newer than `visible` internal ones."""
+    rows = [
+        _row(f"h{i:04d}", "confidential:compliance", updated_at=datetime(2026, 12, 1))
+        for i in range(hidden_newest)
+    ]
+    rows += [
+        _row(f"v{i:04d}", "internal", updated_at=datetime(2026, 6, 1 + i % 28))
+        for i in range(visible)
+    ]
+    return FakeCatalog(rows=rows)
+
+
+def _reader_opa() -> FakeOpa:
+    return FakeOpa(
+        deny_classifications=_READER,
+        known_classifications={"public", "internal", *_READER},
+    )
+
+
+def test_list_entities_all_hidden_first_page_is_full():
+    opa = _reader_opa()
+    client = _mount(catalog=_catalogue(visible=80, hidden_newest=60), opa=opa)
+
+    body = client.get("/entities", params={"limit": 50}).json()
+
+    assert len(body["items"]) == 50
+    assert {i["classification"] for i in body["items"]} == {"internal"}
+    assert body["total"] == 80
+
+
+def test_list_entities_total_ignores_hidden_rows_on_other_pages():
+    client = _mount(catalog=_catalogue(visible=120, hidden_newest=40), opa=_reader_opa())
+
+    body = client.get("/entities", params={"limit": 50, "offset": 100}).json()
+
+    assert body["total"] == 120
+    assert len(body["items"]) == 20
+
+
+def test_list_entities_paging_returns_each_visible_row_once():
+    catalog = _catalogue(visible=0, hidden_newest=10)
+    # 120 visible rows sharing one timestamp: the entity_id tie-breaker keeps pages apart.
+    catalog.rows += [
+        _row(f"s{i:03d}", "public", updated_at=datetime(2026, 7, 1)) for i in range(120)
+    ]
+    client = _mount(catalog=catalog, opa=_reader_opa())
+
+    seen: list[str] = []
+    for offset in (0, 50, 100):
+        page = client.get("/entities", params={"limit": 50, "offset": offset}).json()
+        seen += [i["entity_id"] for i in page["items"]]
+    assert len(seen) == 120 and len(set(seen)) == 120
+
+
+def test_list_entities_hidden_classification_filter_looks_like_no_match():
+    client = _mount(catalog=_catalogue(visible=5, hidden_newest=5), opa=_reader_opa())
+
+    hidden = client.get("/entities", params={"classification": "confidential:compliance"})
+    absent = client.get("/entities", params={"classification": "confidential:none"})
+
+    assert hidden.status_code == absent.status_code == 200
+    assert hidden.json() == absent.json()
+    assert hidden.json()["items"] == [] and hidden.json()["total"] == 0
+
+
+def test_list_entities_makes_exactly_one_policy_call():
+    opa = _reader_opa()
+    client = _mount(catalog=_catalogue(visible=300, hidden_newest=300), opa=opa)
+
+    client.get("/entities", params={"limit": 200})
+
+    assert opa.entitlement_calls == 1
+    assert opa.entitle_calls == []  # no per-row decision
+    assert opa.classification_calls[0]["request"]["tool"] == "entity.list"
+
+
+def test_list_entities_empty_set_skips_the_query():
+    catalog = _catalogue(visible=5, hidden_newest=0)
+    client = _mount(catalog=catalog, opa=FakeOpa(known_classifications=set()))
+
+    body = client.get("/entities").json()
+
+    assert body == {"items": [], "total": 0, "limit": 50, "offset": 0}
+    assert catalog.list_calls == 0
+
+
+class _MalformedOpa(FakeOpa):
+    async def entitled_classifications(self, *, identity, auth_method, request):
+        self.classification_calls.append({"request": dict(request)})
+        # What the real client raises on `{"classifications": ["public", 3]}`.
+        raise PolicyUnavailable("OPA classification filter holds a non-string entry e-secret")
+
+
+_GENERIC_503 = {"code": "policy_unavailable", "message": "access policy unavailable"}
+
+
+def test_entity_reads_fail_closed_with_the_generic_body():
+    outage = _mount(
         catalog=FakeCatalog(get_result=_legal_row()), opa=FakeOpa(entitle_unavailable=True)
     )
-    assert client.get("/entities/secret").status_code == 503
-    assert client.get("/entities").status_code == 503
+    assert outage.get("/entities/secret").status_code == 503
+    for opa in (FakeOpa(entitle_unavailable=True), _MalformedOpa()):
+        client = _mount(catalog=FakeCatalog(get_result=_legal_row()), opa=opa)
+        for resp in (
+            client.get("/entities"),
+            client.get("/entities/sources"),
+            client.post("/search/vector", json={"query": "q", "top_k": 5}),
+        ):
+            assert resp.status_code == 503
+            assert resp.json()["detail"] == _GENERIC_503
+            assert "secret" not in resp.text
+
+
+def test_entity_sources_counts_and_sort_order():
+    catalog = _catalogue(visible=0, hidden_newest=50)
+    catalog.rows += [_row(f"w{i}", "internal", source="wiki") for i in range(3)]
+    catalog.rows += [_row(f"g{i}", "public", source="git") for i in range(7)]
+    catalog.rows += [_row(f"a{i}", "internal", source="adr") for i in range(3)]
+    opa = _reader_opa()
+    client = _mount(catalog=catalog, opa=opa)
+
+    body = client.get("/entities/sources").json()
+
+    assert body["items"] == [
+        {"source": "git", "count": 7},
+        {"source": "adr", "count": 3},
+        {"source": "wiki", "count": 3},
+    ]
+    assert body["total"] == 13
+    assert opa.entitlement_calls == 1
+    assert client.get("/entities").json()["total"] == body["total"]
+
+
+def test_entity_sources_is_not_read_as_an_entity_id():
+    catalog = FakeCatalog()
+    client = _mount(catalog=catalog)
+    assert client.get("/entities/sources").json() == {
+        "items": [{"source": "git", "count": 1}],
+        "total": 1,
+    }
+    assert catalog.source_calls == 1
+
+
+def test_entity_sources_empty_set_skips_the_query():
+    catalog = FakeCatalog()
+    client = _mount(catalog=catalog, opa=FakeOpa(known_classifications=set()))
+    assert client.get("/entities/sources").json() == {"items": [], "total": 0}
+    assert catalog.source_calls == 0
 
 
 def test_get_entity_404():
@@ -384,10 +583,130 @@ def test_vector_search_refills_top_k_from_the_overfetch():
     resp = client.post("/search/vector", json={"query": "hello", "top_k": 10})
 
     ids = [h["entity_id"] for h in resp.json()["hits"]]
-    assert vector.last_limit == 20
+    assert vector.limits == [20]  # one round is enough
     assert len(ids) == 10
     assert not tombstoned & set(ids)
     assert ids == sorted(ids)  # score order preserved
+    assert client.app.state.tracer.attributes["scan_rounds"] == 1
+
+
+# --- entitled vector search (fix-entitled-list-paging, design D4) ------------
+
+
+def _chit(eid: str, score: float, classification: str) -> VectorHit:
+    h = _vhit(eid, score)
+    h.payload["classification"] = classification
+    return h
+
+
+def test_vector_search_reader_gets_a_full_result():
+    # 13 of the 20 nearest points are confidential; a reader still gets 20.
+    hits = [_chit(f"c{i:02d}", 1 - i / 100, "confidential:compliance") for i in range(13)]
+    hits += [_chit(f"v{i:02d}", 0.8 - i / 100, "internal") for i in range(30)]
+    vector = FakeVector(hits=hits)
+    opa = _reader_opa()
+    client = _mount(vector=vector, opa=opa)
+
+    resp = client.post("/search/vector", json={"query": "wire transfer limits", "top_k": 20})
+
+    body = resp.json()
+    assert len(body["hits"]) == 20
+    assert {h["classification"] for h in body["hits"]} == {"internal"}
+    assert [h["score"] for h in body["hits"]] == sorted(
+        (h["score"] for h in body["hits"]), reverse=True
+    )
+    assert vector.last_classifications == frozenset({"public", "internal"})
+    assert opa.entitlement_calls == 1
+    attrs = client.app.state.tracer.attributes
+    assert attrs["entitled_classifications"] == 2
+    assert attrs["policy_revision"] == "rev-test"
+
+
+def test_vector_search_tombstones_trigger_a_refill():
+    hits = [_vhit(f"e{i:02d}", 1 - i / 100) for i in range(60)]
+    tombstoned = frozenset(f"e{i:02d}" for i in range(25))  # 25 of the first 40
+    vector = FakeVector(hits=hits)
+    client = _mount(vector=vector, catalog=FakeCatalog(tombstoned=tombstoned))
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 10})
+
+    ids = [h["entity_id"] for h in resp.json()["hits"]]
+    assert ids == [f"e{i:02d}" for i in range(25, 35)]
+    assert vector.limits == [20, 40]
+    attrs = client.app.state.tracer.attributes
+    assert attrs["scan_rounds"] == 2
+    assert attrs["tombstoned_filtered"] == 25
+
+
+def test_vector_search_refill_stops_at_the_scan_limit():
+    hits = [_vhit(f"e{i:04d}", 1 - i / 10000) for i in range(1500)]
+    vector = FakeVector(hits=hits)
+    # Everything is tombstoned: the route gives up after scanning 1,000 points.
+    client = _mount(
+        vector=vector, catalog=FakeCatalog(tombstoned=frozenset(h.entity_id for h in hits))
+    )
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 100})
+
+    assert resp.json()["hits"] == []
+    assert vector.limits == [200, 400, 800, 1000]
+
+
+def test_vector_search_refill_stops_when_the_index_is_exhausted():
+    hits = [_vhit(f"e{i:02d}", 1 - i / 100) for i in range(15)]
+    vector = FakeVector(hits=hits)
+    client = _mount(vector=vector, catalog=FakeCatalog(tombstoned=frozenset({"e00", "e01"})))
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 10})
+
+    assert len(resp.json()["hits"]) == 10
+    assert vector.limits == [20]
+
+
+def test_vector_search_drops_a_stale_payload():
+    # Qdrant says internal; the catalogue (source of truth) says confidential:legal.
+    hits = [_chit("stale", 0.9, "internal"), _chit("ok", 0.8, "internal")]
+    catalog = FakeCatalog(classification_of={"stale": "confidential:legal"})
+    client = _mount(vector=FakeVector(hits=hits), catalog=catalog, opa=_reader_opa())
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 5})
+
+    assert [h["entity_id"] for h in resp.json()["hits"]] == ["ok"]
+    assert client.app.state.tracer.attributes["entitlement_filtered"] == 1
+
+
+def test_vector_search_reports_the_catalogue_classification():
+    hits = [_chit("g1", 0.9, "public")]
+    catalog = FakeCatalog(classification_of={"g1": "internal"})
+    resp = _mount(vector=FakeVector(hits=hits), catalog=catalog).post(
+        "/search/vector", json={"query": "q", "top_k": 5}
+    )
+    assert resp.json()["hits"][0]["classification"] == "internal"
+
+
+def test_vector_search_with_no_entitled_classification_embeds_nothing():
+    embeddings = FakeEmbeddings()
+    vector = FakeVector(hits=[_vhit("g1", 0.9)])
+    client = _mount(vector=vector, embeddings=embeddings, opa=FakeOpa(known_classifications=set()))
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 5})
+
+    assert resp.status_code == 200
+    assert resp.json()["hits"] == []
+    assert resp.json()["tokens_in"] == 0
+    assert embeddings.calls == 0
+    assert vector.limits == []
+
+
+def test_vector_search_policy_outage_embeds_nothing():
+    embeddings = FakeEmbeddings()
+    client = _mount(embeddings=embeddings, opa=FakeOpa(entitle_unavailable=True))
+
+    resp = client.post("/search/vector", json={"query": "q", "top_k": 5})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == _GENERIC_503
+    assert embeddings.calls == 0
 
 
 def test_vector_search_rejects_top_k_cap_violation():

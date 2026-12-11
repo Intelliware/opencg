@@ -85,6 +85,14 @@ async def lifespan(app: FastAPI):
     await catalog.connect()
     await audit.connect()
     await graph.connect()
+    # Existing collections gain the `classification` payload index that the
+    # entitled vector search filters on (fix-entitled-list-paging, design D4).
+    # Best-effort: search still works without it, only slower, and ingest
+    # creates it on the next upsert.
+    try:
+        await vector.ensure_classification_indexes()
+    except Exception as exc:  # startup must not fail on Qdrant
+        log.warning("could not ensure the Qdrant classification index: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
