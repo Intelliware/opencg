@@ -165,15 +165,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-supersession-aware-retrieval
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
-- **Capabilities:** retrieval-pipeline, knowledge-graph
+- **Capabilities:** retrieval-pipeline, ingestion, mcp-server
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** when a document is replaced by a newer version, both compete in retrieval, so an agent can quote a superseded value (for example an old fee) next to the current one.
 
-**Scope:** honour `supersedes` edges and declared `superseded_by` metadata: leave superseded versions out by default (or rank them below their replacement when asked for history), and say which version answered. Measured on the benchmark's supersession questions.
+**Scope:** honour the `supersedes` and `superseded_by` links that documents declare in their front matter: leave superseded versions out by default (or rank them below their replacement when asked for history), and say which version answered. Extracted knowledge-graph `supersedes` edges are not used, because they join concepts, not document versions. Measured on the benchmark's supersession questions.
 
 ### add-public-benchmarks
 
