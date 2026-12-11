@@ -1,0 +1,322 @@
+# Design: connector framework
+
+## Context
+
+How ingestion works today (verified against the code at this change's base, `roadmap-next-band` at `5467333`):
+
+- **One hard-wired source.** `pipeline_runner.run(repo_url, cfg, ...)` calls `connectors.git.ingest_repo`, which clones the repository (`git clone --depth 1`) into a temporary directory and walks it with `walk_repo`, yielding `GitDocument`s. `run` materialises the whole list (`list(ingest_repo(...))`) on the event loop, then calls `ingest_documents`. Both the CLI (`opencg-ingest git <url>`, through `run_sync`) and `POST /run/git` (a FastAPI background task) use `run`.
+- **The ingest loop is git-specific in a few places.** `ingest_documents` ensures and upserts into the `git` Qdrant collection, writes `"source": "git"` into every payload, tags its span `connector = git`, and gives every entity the one `classification` argument. Which chunker a file gets is decided inline: `is_code_path(path)` sends it to `_extract_code` (graphifyy symbols plus the code graph), anything else to `chunk_text` (with headings for Markdown).
+- **Identity.** `walk_repo` gives each file `source_uri = git://<repo-name>/<path>`, where `<repo-name>` is the URL's last segment, and `entity_id = uuid5(tenant:source_uri)` (`_stable_id`). Chunk IDs derive from the parent ID. Retrieval searches every Qdrant collection under the configured prefix (`VectorIndex.search` with `sources=None`), so a new connector's collection is searched with no pipeline change.
+- **No configured sources, schedule, retry or saved position.** `ingestion.git.repos` exists in `IngestionGitCfg` and `opencg.yaml` but nothing reads it. Run history is an in-memory `RunStore` (100 entries). `GET /connectors` returns a fixed list: `git` supported, `confluence`, `custom-api` and `web` deferred with a reason.
+- **Tombstones.** `CatalogStore.tombstone(tenant, entity_id, on_conn)` soft-deletes one row and runs `on_conn(conn)` in the same transaction; the pipeline's `DELETE /entities/{id}` writes its `access_audit_log` row there. It does not cascade to chunks or touch Qdrant; every vector hit passes through `live_entity_ids`.
+- **Schema readiness.** `infra/postgres/init/*` runs only on a new volume. `storage/schema.py` `REQUIRED` lists later objects, and both services' `/readyz` name the script to apply (`make db-apply SQL=<file>`). `100_` is taken by `add-domain-ontology` (PR #27).
+- **The ingestion container** runs one uvicorn worker. CLI runs (`docker compose exec`) are separate processes that share Prometheus multiprocess files, so metrics there are counters and histograms only.
+
+The later connectors this framework must serve, from `ROADMAP.md`: SharePoint (Graph delta query, app-only auth, Office and PDF text, classification per site or library or from sensitivity labels), Confluence (incremental sync, storage format kept in metadata, classification per space), a custom HTTP API connector (YAML-configured, JSONPath extraction, field mapping) and a web indexer (allow-listed, robots.txt, canonical URLs, binaries skipped).
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One interface, with the Scope's five methods, that each of the four later connectors can implement without touching the ingest loop, the scheduler or the status surface.
+- Configured sources with their own classification, schedule, retry settings and secret references, checked at startup.
+- An incremental cursor that survives restarts, and never skips a change.
+- Deletions a source reports are tombstoned through the audited path.
+- Scheduled runs with retry and backoff, and a status per source on `GET /connectors` and in the admin UI.
+- Git on the framework with identical output: same source URIs, entity IDs, chunks, vectors and CLI summary.
+- A contract test every connector's tests call.
+
+**Non-goals:** any new connector; rate limiting; durable run history (`add-durable-ingestion-runs`); an HTTP route to run a configured source; the git removal sweep (`tombstone-deleted-git-files`); `docs/CONNECTORS.md` (`add-contributor-guides`); multi-replica scheduling; changing how retrieval or entitlement work.
+
+## Decisions
+
+### D1. The interface: a per-run object with five methods
+
+```python
+@dataclass(frozen=True)
+class ItemRef:
+    uri: str                         # the item's source_uri; stable across runs
+    revision: str | None = None
+    hint: Mapping[str, Any] = {}     # connector-private (a path, an API id)
+
+@dataclass(frozen=True)
+class ChangeSet:
+    changed: list[ItemRef]           # items to (re)ingest
+    deleted: list[str] = []          # source URIs removed since the cursor
+    cursor: str | None = None        # saved after a run that finishes every item
+    complete: bool = False           # `changed` lists every live item
+
+@dataclass(frozen=True)
+class ChunkPlan:
+    kind: Literal["code", "text"]
+    headings: bool = False           # Markdown heading paths (text only)
+
+@dataclass(frozen=True)
+class DocumentMetadata:
+    attributes: dict[str, Any]       # stored on the parent and every chunk
+    classification_key: str | None = None
+
+class Connector(ABC):
+    name: ClassVar[str]                          # "git"; also the Qdrant collection
+    options_model: ClassVar[type[BaseModel]]     # the source's `options`
+    secret_names: ClassVar[frozenset[str]] = frozenset()
+
+    def __init__(self, source: Source, *, tenant: str, secrets: Secrets) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *exc) -> None: self.close()
+    def close(self) -> None: ...                 # temp dirs, HTTP sessions
+
+    @property
+    @abstractmethod
+    def uri_prefix(self) -> str: ...             # every URI this source owns
+
+    @abstractmethod
+    def discover(self) -> Iterable[ItemRef]: ...
+    def list_changes(self, cursor: str | None) -> ChangeSet:
+        return ChangeSet(changed=list(self.discover()), complete=True)
+    @abstractmethod
+    def fetch(self, ref: ItemRef) -> Document | None: ...
+    def chunk(self, document: Document) -> ChunkPlan: ...      # default: D8
+    def metadata(self, document: Document) -> DocumentMetadata:
+        return DocumentMetadata(attributes=dict(document.metadata))
+```
+
+- **A connector is constructed per run** with its source, tenant and resolved secrets, and used as a context manager, so a run's clone directory or HTTP session lives exactly as long as the run.
+- **The methods are synchronous.** The framework calls them in a worker thread (`asyncio.to_thread`, D7), so a slow clone or API page never blocks the ingestion service's event loop. Every later connector's client (subprocess git, `httpx` sync, a crawler) fits a synchronous call; a connector that wants concurrency can use it inside one call.
+- **`list_changes` defaults to a complete listing**, so a connector without an incremental API needs only `discover` and `fetch`. `complete = True` tells the framework the listing is the whole source, which is what a removal sweep needs (D13).
+- **`fetch` returning `None`** skips an item deliberately (a binary, an unsupported type); raising is a failure (D7).
+- **`Document`** is today's `GitDocument` fields plus `classification: str | None`, set by the framework (D5). `GitDocument` stays as an alias so existing imports and the parallel tombstone branch keep working. `stable_entity_id(tenant, source_uri)` moves to `base.py`; `git._stable_id` stays as a name for it.
+
+*Alternatives:* an `async` interface, rejected because no planned connector needs it and the thread hop gives the event loop the same protection; a stream of events (`add-foundation`'s `IngestEvent`), rejected as more machinery than five methods for the same information; per-source objects that live across runs, rejected because nothing needs to survive between runs except the cursor, which is in Postgres (D4).
+
+### D2. Configured sources
+
+`ingestion.sources` in `opencg.yaml` (YAML only; the `OPENCG__` env overrides don't express lists of objects):
+
+```yaml
+ingestion:
+  scheduler:
+    enabled: true
+  sources:
+    - name: handbook                # unique; lowercase letters, digits, hyphens
+      connector: git
+      classification: internal      # default `internal`
+      classification_map: {}        # optional, D5
+      force_text: false             # send every file to the paragraph chunker
+      schedule: {every_minutes: 60} # omit for a manual-only source (CLI, D12)
+      retry: {max_attempts: 3, initial_backoff_seconds: 60, max_backoff_seconds: 3600}
+      secrets: {}                   # name -> {env: VAR} | {file: /path}, D3
+      options:
+        repo_url: https://github.com/<org>/<repo>
+```
+
+- **Two-stage checks.** `opencg_shared.config` checks the generic fields (name pattern, unique names, classification and every map value through `is_valid_classification`, `every_minutes >= 5`, retry bounds, secret reference shape). `options` stays a dict there, because the shared package can't import ingestion's connectors. At startup the ingestion service and the CLI resolve each source against the registry: an unknown connector, `options` that fail the connector's `options_model`, or a required secret missing from `secrets` stops startup with the source name and the field.
+- **Git options:** `repo_url`, required. A URL with a password (`https://user:<token>@host/...`) is rejected: credentials go in secrets. Two git sources whose URLs end in the same repository name are rejected, because they would share `git://<repo-name>/` URIs and overwrite each other. Configured URLs are operator input, like the CLI, so they don't go through the HTTP route's host and local-root guard.
+- **`ingestion.git.repos` is removed.** Nothing read it; `sources` replaces it. Pydantic ignores the key if an old `opencg.yaml` still has it.
+- **The fingerprint.** `settings_fingerprint` is a SHA-256 over the connector, options, classification, classification map, `force_text`, and the embedding settings that change what ingest writes (the embedding model, `embeddings.profile.name`, its `document_fingerprint` and `retrieval.basics.document_profile`). It never includes secrets, schedule or retry settings. D4 uses it.
+
+*Alternatives:* sources in a Postgres table edited through an API, rejected because it needs a write route, a policy action and UI, and the Scope asks for none; cron expressions, rejected because they need a new dependency and every planned connector is fine with an interval.
+
+### D3. Secrets: references only
+
+```yaml
+secrets:
+  client_secret: {env: OPENCG_SOURCE_SHAREPOINT_SECRET}
+  api_key: {file: /run/secrets/hr-api-key}
+```
+
+- A reference has exactly one of `env` or `file`; a plain string, or both keys, fails the config check, so a literal value can't sit in `opencg.yaml`.
+- `Secrets` resolves the references at the start of each run (so a rotated file is picked up without a restart). A missing variable or unreadable file fails the run with an error naming the secret and the variable or path, never a value. A file's trailing newline is stripped.
+- `Secrets.__repr__` and `__str__` show only the names. Values are never written to `connector_state`, run records, logs, metrics or spans, and never returned by `/connectors`.
+- Before an error is logged, stored in `connector_state.last_error` or put on a run record, the framework replaces every resolved secret value (of four characters or more) in its text with `***`.
+
+Git needs no secrets in this change; the fixture connector's tests exercise the path. *Alternative:* encrypted secrets in Postgres, rejected by the item's notes ("never from the database in plain text") and because a key-management story is a larger change.
+
+### D4. The cursor: `opencg.connector_state`
+
+```sql
+CREATE TABLE IF NOT EXISTS opencg.connector_state (
+  tenant                TEXT NOT NULL,
+  source_name           TEXT NOT NULL,
+  connector             TEXT NOT NULL,
+  cursor                TEXT,
+  settings_fingerprint  TEXT,
+  last_run_at           TIMESTAMPTZ,   -- when the last run finished
+  last_status           TEXT CHECK (last_status IN ('succeeded', 'failed')),
+  last_error            TEXT,
+  last_success_at       TIMESTAMPTZ,
+  consecutive_failures  INTEGER NOT NULL DEFAULT 0,
+  updated_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant, source_name)
+);
+```
+
+- **One row per configured source**, upserted at the end of each run of that source. It is mutable state, not an audit record, so it is updated in place; run history stays in `RunStore`, and its durability is `add-durable-ingestion-runs`.
+- **The cursor advances only when the run finished every item:** no `fetch` raised, the run was not truncated, and the deletion pass committed. Otherwise the old cursor is kept, so the next run sees the same changes again. Ingest is idempotent (upserts by stable ID, tombstones keep their first timestamp), so repeating a change is safe; skipping one is not.
+- **A settings change discards the cursor.** When the stored `settings_fingerprint` differs from the source's current one, the run starts with `cursor = None` (a full listing) and saves the new fingerprint. So a new classification or embedding profile reaches every document, not only those that change later.
+- **One-off runs keep no state.** `POST /run/git`, `opencg-ingest git <url>` and `pipeline_runner.run` run a transient source with no name; they never read or write `connector_state`, exactly as today.
+- **The cursor is opaque text** the connector chooses: a commit SHA for git, a delta link or timestamp later. A connector must not put a credential in it. Microsoft Graph's delta links carry a `$deltatoken` position, not a credential; that is noted for `add-sharepoint-connector`.
+
+`110_connector_state.sql` is re-runnable (`IF NOT EXISTS`) and repeats the grants for an existing volume, like `070_access_audit.sql`. `schema.REQUIRED` gains the table, so `/readyz` names the script until it is applied.
+
+*Alternatives:* keep the cursor in memory, rejected because a restart would force a full re-sync and, for a delta API, lose every deletion reported while it was down; Valkey, rejected because it is a cache in this stack.
+
+### D5. Classification per source
+
+- **Without a map,** every document of a source gets `source.classification`.
+- **With a `classification_map`,** the connector's `metadata(document).classification_key` (a SharePoint sensitivity label or library, a Confluence space key) is looked up in it. A key in the map gives that classification. A key that is missing or `None` skips the document: it is logged with its URI and counted as `skipped{reason="unmapped_classification"}`. It is never ingested under the source's default.
+- **The resolved value** is set on `Document.classification`, and `ingest_documents` writes it on the parent, every chunk and every Qdrant payload. One-off runs pass their request's classification as the transient source's classification, so `POST /run/git` keeps its behaviour.
+
+Skipping an unmapped key is the fail-safe default: a map means the operator expects labels to differ, and a document whose label nobody mapped could be the most sensitive one. *Alternative:* fall back to the source's classification, which the owner may prefer (Open questions).
+
+### D6. Deletions a connector reports
+
+After the documents are ingested, the framework tombstones each URI in `ChangeSet.deleted`:
+
+1. URIs also in `changed` are dropped from `deleted` (a delta can report a delete and a re-create; the item exists).
+2. A URI outside `connector.uri_prefix` fails the run before anything is tombstoned, so a faulty connector can't delete another source's content.
+3. For each URI: the parent ID is `stable_entity_id(tenant, uri)`. Its live chunks (`CatalogStore.live_child_ids`, new) are tombstoned first, then the parent, each through `CatalogStore.tombstone` with an `on_conn` that inserts one `access_audit_log` row through `security.insert_access_row` in the same transaction. A URI with no catalogue row is a no-op.
+4. The audit row: `correlation_id` = the run ID, `service = ingestion`, `action = entity.tombstone`, `resource` = the entity ID, `decision = allow`, `reason = source_deleted`, the run's actor as `principal`, `roles` and `auth_method`, and `NULL` policy columns, because no OPA decision was made per entity. The actor is the HTTP caller for `POST /run/git`, `opencg-ingest` with method `cli` for the CLI, and `opencg-scheduler` with method `scheduler` for scheduled runs. The same values as `tombstone-deleted-git-files` (its D4), except the reason.
+5. A failed tombstone or audit insert fails the run; tombstones already committed stay, and the cursor is not advanced, so the next run repeats the pass.
+
+The count goes to `IngestionSummary.tombstoned`, `IngestionRun.tombstoned`, the run span and `opencg_ingestion_tombstoned_total{connector}`. Qdrant points of tombstoned chunks are kept, as the admin tombstone keeps them; retrieval drops them through `live_entity_ids`. Graph content extracted from a deleted item keeps its state.
+
+*Alternatives:* ask OPA for `entity.tombstone` per entity, rejected for the same reason as in `tombstone-deleted-git-files` (the scheduler and the CLI have no principal to ask about, and the run's own authority already covers rewriting those rows); delete Qdrant points too, left to the sweep change, which builds the point deletion.
+
+### D7. One run of one source: `sync.run_source`
+
+```text
+resolve secrets
+load connector_state (named sources) and drop the cursor on a fingerprint change
+in a worker thread, with the connector open:
+  change_set = list_changes(cursor)
+  for each changed ref (deduplicated, in order):
+    refuse a ref outside uri_prefix           -> skipped{outside_prefix}
+    fetch; None                               -> skipped{unsupported}
+    fetch raises                              -> skipped{fetch_error}; cursor held
+    document.source_uri != ref.uri or source != connector.name -> fail the run
+    metadata -> attributes, classification key -> D5 (may skip)
+    chunk    -> plan
+ingest_documents(documents, connector=name, chunk_plan=plans, ...)
+tombstone change_set.deleted (D6)
+save connector_state (named sources); record metrics; return the summary
+```
+
+- **Bounded runs** (`--max-documents`, `--max-chunks`) apply as today and only to one-off runs; a truncated run holds the cursor.
+- **On any exception** the run is recorded as failed (`last_status`, `last_error` redacted, `consecutive_failures + 1`, cursor unchanged), counted in `opencg_ingestion_runs_total{status="failed"}`, and the exception propagates to the caller (the HTTP background task, the CLI or the scheduler).
+- **Per-item failures** follow the existing rule (log and continue), but hold the cursor. A source with an item that always fails re-processes its pending changes each run until the item is fixed; that costs work, not correctness.
+- **Items are fetched before ingest**, as `run` does today with `list(ingest_repo(...))`, so memory use is unchanged for git. Streaming would need the connector open across the async ingest loop; it can come when a connector's sources are too large to hold, without changing the interface.
+
+### D8. Chunking stays with the two existing chunkers
+
+`Connector.chunk(document)` returns a `ChunkPlan`, not chunks, so the baseline's rule holds: every document goes to exactly one of the symbol chunker or the paragraph chunker. The default plan is today's inline logic: `code` when `is_code_path(path)` and the source doesn't set `force_text`, else `text` with headings for Markdown extensions. `ingest_documents` executes the plan as it does now (`_extract_code` with the code graph for `code`; `chunk_text` for `text`), so chunk IDs, text extraction and code graph writes don't change. A connector overrides `chunk` only to choose differently, for example `text` with headings for a converted Confluence page.
+
+### D9. The scheduler
+
+- **Where:** an asyncio task the ingestion service starts in its lifespan when `ingestion.scheduler.enabled` (default `true`) and at least one source has a schedule; cancelled on shutdown. One worker: due sources run one after another, oldest due first, because ingestion shares one embedding model and one Postgres.
+- **When a source is due,** from its saved state (so a restart doesn't re-run everything):
+  - never run: now;
+  - `0 < consecutive_failures < max_attempts`: `last_run_at + backoff(consecutive_failures)`;
+  - otherwise: `last_run_at + every_minutes`.
+  
+  `backoff(n) = min(initial_backoff_seconds × 2^(n−1), max_backoff_seconds) × (0.5 + 0.5 × random())`. After `max_attempts` failures in a row the source waits a full interval, then tries again once per interval until it succeeds; a success resets the count.
+- **The loop** reloads every source's state from `connector_state` on each wake (so a run from the CLI moves the schedule too), runs what is due, then sleeps until the next due time, at most 60 seconds. A state-load error is logged and retried on the next wake; no exception leaves the loop except cancellation.
+- **Runs it starts** go into `RunStore` with `trigger = schedule` (or `retry` after a failure), `source = <name>` and `requested_by = opencg-scheduler`.
+- **Status,** derived from the state and the scheduler's in-memory running set: `running` while a run of the source is in progress; `manual` when it has no schedule or the scheduler is disabled; `scheduled` when the last run succeeded or none has happened; `retrying` while a retry is pending; `failed` after `max_attempts` failures in a row.
+
+The clock, sleep and random source are injected, so tests drive time directly. *Alternatives:* APScheduler or `arq` workers, rejected as a dependency and a process for one loop; runs in parallel, rejected until a connector shows the need.
+
+### D10. Status on `GET /connectors` and `GET /runs/recent`
+
+Each `/connectors` entry keeps `name`, `supported` and `reason`, and gains `sources`:
+
+```json
+{"name": "git", "supported": true, "sources": [
+  {"name": "handbook", "classification": "internal", "every_minutes": 60,
+   "status": "scheduled", "last_run_at": "...", "last_status": "succeeded",
+   "last_error": null, "next_run_at": "...", "error_count": 0}
+]}
+```
+
+Deferred connectors have `sources: []`. The list is built from the registry plus the deferred reasons. A source's options and secrets are never returned: a URL can be internal, and the name is enough to find it in `opencg.yaml`. If `connector_state` can't be read, the sources are still listed, with their state fields `null`, and a warning is logged; the endpoint does not fail.
+
+`IngestionRun` gains `source` (the source name, `null` for a one-off run) and `trigger` (`manual`, `schedule` or `retry`), plus `tombstoned` (D6). The TypeScript mirrors in `packages/shared` follow.
+
+### D11. Git on the framework
+
+`GitConnector` (in `connectors/git.py`, below the existing functions, which stay as they are):
+
+- `uri_prefix` is `git://<repo-name>/`, computed the same way `walk_repo` computes it.
+- `list_changes(cursor)`: when `cursor` is set, `git ls-remote -- <url> HEAD`; if the SHA equals the cursor, return an empty change set with the same cursor (`complete = False`). Otherwise clone into the connector's temporary directory and walk it with `walk_repo`, keeping the documents by URI, and return them all with `cursor` = the cloned SHA and `complete = True`.
+- `discover()` lists the walked documents' URIs; `fetch(ref)` returns the walked document. Reading happens in the walk, so git keeps its existing size, UTF-8 and per-file error handling.
+- `chunk` and `metadata` use the defaults, so plans, attributes and entity metadata are those of today.
+- `close()` removes the temporary directory.
+
+`pipeline_runner.run(repo_url, cfg, ...)` keeps its signature and becomes a call to `sync.run_source` with a transient git source (no name, no cursor, the request's classification), so the CLI, `POST /run/git`, smoke, the demo and the benchmark see the same output.
+
+### D12. CLI
+
+`opencg-ingest source <name> [--full]` runs one configured source once, with its cursor (`--full`: without it, as for a fingerprint change), and saves its state. Its summary line is the `git` command's plus `source=<name>`, `tombstoned=<n>` and `skipped=<n>`, or `unchanged` when the change set was empty. The `git` command's output doesn't change.
+
+### D13. Merging with `tombstone-deleted-git-files`
+
+That change (on its own branch, proposal reviewed, not merged) adds a sweep to `pipeline_runner.run` after a complete git run, `IngestionSummary.tombstoned`, `IngestionRun.tombstoned`, `opencg_ingestion_tombstoned_total{connector}`, `record_ingestion_run(tombstoned=...)` and a run actor. This change uses the same names with the same meaning, and doesn't touch `walk_repo` or `clone`. Whichever merges second:
+
+- moves the sweep into `sync.run_source`, run when the change set is `complete` and the run wasn't truncated, after the deletion pass, with the sweep's prefix taken from `connector.uri_prefix`;
+- adds the sweep's count to the same `tombstoned` total;
+- keeps one run-actor type and one audit-row builder.
+
+Until then, a complete listing from git tombstones nothing (as today), and only reported deletions are tombstoned.
+
+### D14. Contract tests every connector reuses
+
+`opencg_ingestion.connectors.testing` (a module in the package, so later connectors' tests import it):
+
+- `FixtureConnector`: an in-memory connector, configured with items, change sets per cursor, classification keys and failures. The framework's own tests use it.
+- `make_git_repo(path, files)`: builds a committed fixture repository, and `commit(path, files)` adds a commit.
+- `check_connector_contract(connector, *, tenant)`: asserts that `discover` returns unique URIs under `uri_prefix`; `list_changes(None)` is complete and covers `discover`; listing again with the returned cursor reports nothing new for an unchanged source; each fetched document's `source_uri` equals its ref, `entity_id` equals `stable_entity_id(tenant, uri)`, `source` equals the connector's name, `content_hash` is 64 hex characters and stable across two fetches; `chunk` returns a `ChunkPlan`; `metadata` attributes are JSON-serialisable.
+
+The git connector's tests call it against a fixture repository.
+
+### D15. Metrics
+
+In `opencg_shared.metrics`, counters only (the ingestion container is multiprocess):
+
+- `opencg_ingestion_retries_total{connector}`: retries the scheduler starts.
+- `opencg_ingestion_skipped_total{connector,reason}`: items skipped, `reason` one of `unsupported`, `fetch_error`, `unmapped_classification` or `outside_prefix`.
+- `opencg_ingestion_tombstoned_total{connector}`: as in `tombstone-deleted-git-files`.
+
+The existing `opencg_ingestion_runs_total`, `_documents_total`, `_chunks_total` and `_run_duration_seconds` keep their `connector` label, now the registry name. No model call is added, so token accounting is unchanged: embeddings and extraction still go through `ingest_documents`.
+
+### D16. Admin UI
+
+`ConnectorCard` lists the connector's sources under its existing content: name, a status badge, last run (time and status), next run, and the error count with the last error as a tooltip when it is non-zero. A connector without sources looks as it does today. `IngestionRunRow` shows the source name where the repository is empty. Stories cover a card with healthy, retrying and failed sources; the unit test covers the source rows.
+
+## Risks / Trade-offs
+
+- **Two ingestion replicas would both schedule.** Today there is one container and one worker. A future Helm chart must run the scheduler on one replica (`ingestion.scheduler.enabled: false` on the others). A Postgres advisory lock per run would make it safe anywhere; it is left until there is a second replica.
+- **A scheduled run and a manual run of the same repository can overlap.** Both upsert the same entities idempotently; the cursor is last-writer-wins, so at worst the next run repeats work.
+- **A long run holds the queue.** One worker means a slow source delays the others. Acceptable at today's sizes; per-connector concurrency can come later.
+- **An item that always fails holds the cursor** (D7), so its source repeats its pending changes each run. Visible as `skipped{reason="fetch_error"}` and in the logs.
+- **Unmapped classification keys are skipped** (D5). An operator who forgets a key sees missing documents, not leaked ones; the skip counter and the log name them.
+- **Reported deletions keep their Qdrant points** (D6). Each costs a slot in the dense leg's overfetch until a future change deletes points.
+- **`/readyz` goes red on an existing volume** until `110_connector_state.sql` is applied, on the pipeline as well as ingestion, because they share `schema.REQUIRED`. That is the established pattern, and the message names the command.
+
+## Migration Plan
+
+1. Apply `make db-apply SQL=110_connector_state.sql` on an existing volume (a new volume gets it from the init scripts).
+2. Deploy the new ingestion, pipeline and admin UI images. Without `ingestion.sources`, behaviour is unchanged.
+3. To schedule a source, add it to `opencg.yaml` and restart the ingestion service.
+
+Rollback: the previous images. The table is ignored by them and can stay.
+
+## Open Questions
+
+Decided by default; the owner may change them at review:
+
+1. **Unmapped classification keys skip the document** (D5) rather than fall back to the source's classification.
+2. **No HTTP route or admin UI button runs a configured source**; the CLI does (D12). A route needs an action, a proxy and UI work, which the Scope doesn't ask for.
+3. **Minimum interval of 5 minutes**, and retry defaults of 3 attempts, 60 seconds initial and one hour maximum backoff.
+4. **Scheduled runs write no `ingestion.run` access-audit row.** CLI runs don't either; the actor is recorded on any tombstone rows and on the run record.
+5. **No Grafana panels** for the new counters, to avoid colliding with `add-domain-ontology` (PR #27), which edits the ingestion dashboard. The metric catalogue in `docs/OPERATIONS.md` lists them.
+6. **Qdrant points of reported deletions are kept** (D6).

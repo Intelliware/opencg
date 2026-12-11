@@ -264,11 +264,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-connector-framework
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** none
 - **Source:** add-foundation 10.1, 10.7; split from add-confluence-connector
+- **Owner:** `emphilip`
 
 **Problem:** git is hard-wired as the only source, so every new connector would reinvent fetching, change detection, scheduling and status.
 
