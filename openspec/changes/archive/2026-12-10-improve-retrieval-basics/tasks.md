@@ -2,7 +2,7 @@
 
 - [x] 0.1 Set `improve-retrieval-basics` in `ROADMAP.md` to `proposed`, with Owner, and edit its Scope: one evaluation-set keep decision with per-fix development-slice rows, `filters` and usage tested rather than screened, and the document title (proposal, Deviations)
 - [x] 0.2 On approval, set it to `in-progress`
-- [ ] 0.3 Before implementing, rebase onto `main` once `add-identity-and-opa` is archived (#11), `add-demo-corpus` is merged, and `add-benchmark-harness` has published its baseline
+- [x] 0.3 Before implementing, rebase onto `main` once `add-identity-and-opa` is archived (#11), `add-demo-corpus` is merged, and `add-benchmark-harness` has published its baseline (Overtaken at archive: the change merged as #14 on top of all three; the unpublished baseline is now a precondition of 8.1–8.3 only.)
 
 ## 1. Configuration and switches
 
@@ -82,7 +82,7 @@
 
 | Task | Disposition |
 |---|---|
-| 0.3 Rebase before implementing | Overtaken: the change merged as #14 after `add-identity-and-opa` was archived, `add-demo-corpus` merged (#12, #13) and `add-benchmark-harness` merged (#16). Only the harness's published baseline is still missing; the measurement that needs it (8.1–8.3) is carried |
+| 0.3 Rebase before implementing | Ticked as overtaken: the change merged as #14 after `add-identity-and-opa` was archived, `add-demo-corpus` merged (#12, #13) and `add-benchmark-harness` merged (#16). Only the harness's published baseline is still missing; the measurement that needs it (8.1–8.3) is carried |
 | 1.2 Profile and switches in the configuration hash | Done on `main` (see the task) |
 | 8.1, 9.9 Re-seed and corpus check on the baseline's corpus version | Carried to roadmap `run-live-stack-checks` |
 | 8.2 Development-slice ablation | Carried to roadmap `run-live-stack-checks` (paid benchmark run, after the harness's baseline) |
