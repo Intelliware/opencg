@@ -2,15 +2,15 @@
 
 ### Requirement: Connector framework
 
-The ingestion service SHALL continue to expose connectors through both a CLI binary AND an HTTP surface as established by prior changes. Every connector SHALL implement one interface, `opencg_ingestion.connectors.base.Connector`, constructed per run with its source, tenant and resolved secrets and used as a context manager, with these methods:
+The ingestion service SHALL continue to expose connectors through both a CLI binary AND an HTTP surface as established by prior changes. Every connector SHALL implement one interface, `opencg_ingestion.connectors.base.Connector`, constructed per run with its source, the loaded configuration (which carries the tenant) and resolved secrets and used as a context manager, with these methods:
 
 - `discover()` MUST list every current item of the source as item references whose `uri` is the item's stable `source_uri`;
 - `list_changes(cursor)` MUST return a change set with the items changed since `cursor`, the source URIs deleted since it, the next cursor, and whether the listing is complete; with `cursor = None` it MUST return a complete listing. Its default implementation returns `discover()` as a complete listing;
-- `fetch(ref)` MUST return the item as a `Document` whose `source_uri` equals `ref.uri`, whose `source` equals the connector's name and whose `entity_id` equals `uuid5(tenant:source_uri)`, or `None` to skip the item;
+- `fetch(ref)` MUST return the item as a `Document` whose `source_uri` equals `ref.uri`, whose `source` equals the connector's name and whose `entity_id` equals `uuid5(6e3a4d1e-0000-0000-0000-000000000001, "<tenant>:<source_uri>")` (today's git namespace and key, so existing IDs don't change), or `None` to skip the item;
 - `chunk(document)` MUST return a chunk plan naming exactly one of the two chunkers below;
 - `metadata(document)` MUST return the catalogue metadata stored on the document and its chunks, and an optional classification key.
 
-Every connector MUST also declare the source URI prefix it owns. A registry SHALL map each connector name to its class, and the name SHALL be the `source` of every entity it creates, the Qdrant collection its chunks are written to, and the `connector` label of its metrics.
+Every connector MUST also declare, from its source's settings alone, the source URI prefix it owns: it MUST start with `<connector name>://` and end in `/`. The framework MUST refuse to run a connector whose prefix breaks this, and MUST fail a run when a fetched document breaks the `fetch` rules above. A registry SHALL map each connector name to its class, and the name SHALL be the `source` of every entity it creates, the Qdrant collection its chunks are written to, and the `connector` label of its metrics.
 
 File discovery for git delegates to `graphify.collect_files(target_path)`, and chunking is **type-aware**: code files use symbol-level chunking via `graphify.extract([path])`, non-code files use the existing paragraph chunker. The connector framework MUST NOT bypass either path. Every newly-ingested document MUST be dispatched by its chunk plan to exactly one of the two chunkers; the default plan dispatches by extension, or to the paragraph chunker when the source sets `force_text`.
 
@@ -38,6 +38,106 @@ File discovery for git delegates to `graphify.collect_files(target_path)`, and c
 - **THEN** the parent and both chunk entities have `source = "fixture"`
 - **AND** both chunk points are upserted into the `<prefix>fixture` Qdrant collection with payload `source = "fixture"`
 
+### Requirement: Git connector
+
+The git connector SHALL clone the repo, derive stable entity IDs from `(tenant, source_uri)`, compute content hashes, and emit `GitDocument`s (an alias of the framework's `Document`). The one exception is a configured git source whose stored cursor equals the repository's current `HEAD` SHA: that run MUST NOT clone, and MUST return an empty change set (see `Git connector on the framework`). One-off runs, and configured runs whose `HEAD` has moved, clone and walk as before.
+
+File discovery MUST use `graphify.collect_files(repo_path)` and honour `.graphifyignore`. Code files MUST use symbol-aware graphifyy chunking; non-code files MUST use the paragraph chunker. Per-file discovery or parse failures MUST log a structured warning and allow the ingest to continue.
+
+The git connector's per-chunk pipeline SHALL gain a final step that calls `extract_for_chunk` after the chunk's vector is upserted into Qdrant. The extraction step MUST run synchronously in the same chunk loop and MUST be wrapped in try/except so a single failure does not abort the ingest.
+
+The connector MUST NOT block on extraction longer than the configured `extraction.timeout_seconds` (default 30). Exceeding the timeout cancels the extractor call, logs the timeout, and proceeds to the next chunk.
+
+#### Scenario: Discovery uses graphifyy's language-aware filter
+
+- **WHEN** the git connector ingests a repo that contains `.kt` (Kotlin) and `.swift` files
+- **THEN** the Kotlin and Swift files appear in the document stream
+- **AND** the connector code contains no extension allow-list
+
+#### Scenario: `.graphifyignore` is respected
+
+- **WHEN** the cloned repo contains a `.graphifyignore` file listing `vendor/`
+- **THEN** files under `vendor/` are not yielded by the connector
+
+#### Scenario: Per-file parse failure does not abort the ingest
+
+- **WHEN** graphifyy's discovery or extraction raises on a single corrupted file
+- **THEN** the connector logs a structured warning naming the path
+- **AND** the surrounding files in the same repo are still ingested
+
+#### Scenario: Extraction runs after vector upsert
+
+- **WHEN** the git connector processes a chunk that produces an embedding successfully
+- **THEN** the embedding is upserted to Qdrant
+- **AND** `extract_for_chunk` is then called for the same chunk
+
+#### Scenario: Extraction timeout does not stop the ingest
+
+- **WHEN** the chat model hangs and the extractor times out on chunk N
+- **THEN** chunk N's catalog row and Qdrant point remain in place
+- **AND** the connector continues to chunk N+1
+- **AND** a structured warning is logged naming the chunk's `entity_id`
+
+#### Scenario: Unchanged configured source skips the clone
+
+- **WHEN** a configured git source's stored cursor equals the remote `HEAD` SHA
+- **THEN** the git connector does not clone and yields no documents
+
+### Requirement: Ingestion HTTP surface
+
+The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
+
+- `GET /healthz` - liveness, returns `{"status":"ok"}`.
+- `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
+- `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git` MUST have `supported = true`. `confluence`, `custom-api`, and `web` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
+- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
+- `GET /runs/recent` - returns the most recent 100 runs as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, error, classification, requested_by}]`, in-memory, including the runs the scheduler starts.
+
+Run history MAY be in-memory only. Durability across container restarts is deferred to a follow-up change.
+
+`classification` MUST default to `internal` and MUST match `public`, `internal` or `confidential:<domain>` where `<domain>` is lowercase letters, digits and hyphens; any other value MUST be rejected with `400`. Every parent and chunk entity created by the run MUST carry that classification in the catalogue and in the vector payload. The CLI MUST accept the same value through a `--classification` option.
+
+In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors` and `GET /runs/recent` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode).
+
+#### Scenario: Health endpoints
+
+- **WHEN** the ingestion service is up
+- **THEN** `GET /healthz` returns `200` with `{"status":"ok"}`
+- **AND** `GET /readyz` returns `200` only when the storage backends are reachable
+
+#### Scenario: Connectors enumeration
+
+- **WHEN** a client calls `GET /connectors`
+- **THEN** the response contains `git` with `supported = true` and a `sources` list
+- **AND** the response contains `confluence`, `custom-api`, and `web` with `supported = false`, a `reason` field and `sources = []`
+
+#### Scenario: Run lifecycle observable via /runs/recent
+
+- **WHEN** a `POST /run/git` triggers a background run that eventually succeeds
+- **THEN** `GET /runs/recent` shows the run progressing through `queued → running → succeeded`
+- **AND** the final entry carries the populated `parents` and `chunks` counts
+
+#### Scenario: Run failure surfaces error
+
+- **WHEN** a `POST /run/git` triggers a background run that fails (e.g. unreachable repo)
+- **THEN** the `/runs/recent` entry for that run reaches `status = failed`
+- **AND** the entry carries a non-empty `error` string
+
+#### Scenario: Classified run
+
+- **WHEN** a client with `ingestion.run` permission posts `{"repo_url": "<fixture>", "classification": "confidential:legal"}`
+- **THEN** every entity created by the run has `classification = "confidential:legal"` in the catalogue and in its Qdrant payload
+
+#### Scenario: Invalid classification is rejected
+
+- **WHEN** a client posts `{"repo_url": "<fixture>", "classification": "Top Secret"}`
+- **THEN** the response is `400` and no run is queued
+
+#### Scenario: Direct call without permission is refused
+
+- **WHEN** in `oidc` mode a reader-only principal calls `POST /run/git` on port 8100 directly
+- **THEN** the response is `403`, no run is queued, and an `access_audit_log` row records the denial
+
 ## ADDED Requirements
 
 ### Requirement: Configured sources
@@ -62,7 +162,7 @@ The ingestion service SHALL read configured sources from `ingestion.sources` in 
 
 ### Requirement: Source settings are checked at startup
 
-The config loader MUST reject a source whose `classification` or a `classification_map` value is not `public`, `internal` or `confidential:<domain>`, whose `schedule.every_minutes` is below 5, or whose `retry` is out of range. The ingestion service and the CLI MUST refuse to start, naming the source and field, when its connector is unknown, its `options` fail the connector's options model, or a secret the connector needs is not referenced.
+The config loader MUST reject a source with a `classification` or map value that is not `public`, `internal` or `confidential:<domain>`, `every_minutes` below 5, or retry settings outside `1 <= max_attempts <= 10` and `1 <= initial_backoff_seconds <= max_backoff_seconds <= 86400`. The ingestion service, and the CLI's `source` command, MUST refuse to start, naming the source and field, on an unknown connector, invalid `options` or an unreferenced required secret.
 
 #### Scenario: Unknown connector stops startup
 
@@ -83,6 +183,16 @@ The config loader MUST reject a source whose `classification` or a `classificati
 
 - **WHEN** a source has `schedule.every_minutes: 1`
 - **THEN** the configuration fails to load, naming the source and `every_minutes`
+
+#### Scenario: Retry settings out of range
+
+- **WHEN** a source has `retry: {max_attempts: 0}`, or `initial_backoff_seconds: 600` with `max_backoff_seconds: 60`
+- **THEN** the configuration fails to load, naming the source and the retry field
+
+#### Scenario: One-off git runs ignore the sources
+
+- **WHEN** `ingestion.sources` names an unknown connector and the operator runs `opencg-ingest git <url>`
+- **THEN** the one-off run proceeds as before
 
 ### Requirement: Source secrets are references
 
@@ -105,7 +215,7 @@ A source's `secrets` SHALL map each secret name to a reference with exactly one 
 
 ### Requirement: Secret values never leave the run
 
-A missing secret variable or unreadable secret file MUST fail the run with an error naming the secret and the variable or path, never a value. Secret values MUST NOT be written to Postgres, run records, logs, metrics or spans, nor returned by any endpoint. Before a run error is logged or stored, every resolved secret value of four characters or more in its text MUST be replaced with `***`.
+A missing secret variable or unreadable secret file MUST fail the run with an error naming the secret and the variable or path, never a value. Secret values MUST NOT be written to Postgres, run records, logs, metrics or spans, nor returned by any endpoint. Before a run error is logged, stored or raised to the caller, every resolved secret value of four characters or more in its text MUST be replaced with `***`, and the raised error MUST NOT chain the original.
 
 #### Scenario: Missing secret fails the run without a value
 
@@ -116,6 +226,7 @@ A missing secret variable or unreadable secret file MUST fail the run with an er
 
 - **WHEN** a connector raises an error whose message contains a resolved secret value
 - **THEN** the stored `last_error`, the run record's `error` and the logged message contain `***` in its place and not the value
+- **AND** the exception the caller receives has the redacted message and no `__cause__` or `__context__`
 
 ### Requirement: Source state is saved in Postgres
 
@@ -138,7 +249,7 @@ The ingestion service SHALL keep one row per tenant and configured source in `op
 
 ### Requirement: Incremental sync cursor
 
-Each run of a configured source SHALL pass its stored cursor to `list_changes`. It MUST save the cursor the change set returns only when every changed item was fetched without an error, the run was not truncated and the deletion pass committed; otherwise it MUST keep the previous cursor.
+Each run of a configured source SHALL pass its stored cursor to `list_changes`. It MUST save the cursor the change set returns only when every changed item was fetched without an error, every chunk was embedded without an error, the run was not truncated and the deletion pass committed; otherwise it MUST keep the previous cursor.
 
 #### Scenario: Cursor advances after a clean run
 
@@ -152,6 +263,12 @@ Each run of a configured source SHALL pass its stored cursor to `list_changes`. 
 - **THEN** the other items are ingested
 - **AND** the stored cursor stays `c1`
 
+#### Scenario: An embedding failure holds the cursor
+
+- **WHEN** a run starts from cursor `c1` and the embedding call fails for one chunk
+- **THEN** the run succeeds with `embed_errors = 1`
+- **AND** the stored cursor stays `c1`
+
 #### Scenario: A failed run holds the cursor
 
 - **WHEN** a run starts from cursor `c1` and raises before it finishes
@@ -159,13 +276,19 @@ Each run of a configured source SHALL pass its stored cursor to `list_changes`. 
 
 ### Requirement: Settings changes force a full run
 
-The settings fingerprint MUST cover the connector, options, classification, classification map, `force_text`, the embedding model, the embedding profile's name and document fingerprint, and `retrieval.basics.document_profile`. It MUST NOT cover secrets, schedule or retry settings. When the stored fingerprint differs from the current one, the run MUST start with no cursor and save the new fingerprint.
+The settings fingerprint MUST cover the connector, options, classification settings, `force_text`, the embedding model and profile, and `retrieval.basics.document_profile`, and MUST NOT cover secrets, schedule or retry. When the stored fingerprint differs from the current one, the run MUST start with no cursor. The fingerprint MUST be saved only together with an advanced cursor, so a run that holds the cursor also keeps the old fingerprint.
 
 #### Scenario: A classification change forces a full run
 
 - **WHEN** a source's classification changes from `internal` to `confidential:legal` and its stored cursor is `c1`
 - **THEN** the next run calls `list_changes(None)`
 - **AND** every document it ingests has `classification = "confidential:legal"`
+
+#### Scenario: A failed full run keeps the old fingerprint
+
+- **WHEN** a run after a classification change fails part-way
+- **THEN** the stored cursor and fingerprint are the old ones
+- **AND** the next run again calls `list_changes(None)`
 
 #### Scenario: A schedule change keeps the cursor
 
@@ -174,12 +297,17 @@ The settings fingerprint MUST cover the connector, options, classification, clas
 
 ### Requirement: Classification per source
 
-Every document a configured source ingests SHALL carry the source's `classification`, unless the source has a `classification_map`. With a map, a document whose connector-supplied classification key is in the map MUST carry the mapped classification. The resolved classification MUST be written on the parent entity, every chunk entity and every vector payload.
+Every document a configured source ingests SHALL carry the source's `classification`, unless the source has a non-empty `classification_map` (an empty map counts as none). With a map, a document whose connector-supplied classification key is in the map MUST carry the mapped classification. The resolved classification MUST be written on the parent entity, every chunk entity and every vector payload.
 
 #### Scenario: Source classification applies
 
 - **WHEN** a source with `classification: confidential:hr` and no map ingests a document
 - **THEN** the document, its chunks and their vector payloads have `classification = "confidential:hr"`
+
+#### Scenario: Empty map counts as none
+
+- **WHEN** a source has `classification: internal` and `classification_map: {}`
+- **THEN** every document it ingests has `classification = "internal"`
 
 #### Scenario: Mapped key
 
@@ -188,7 +316,7 @@ Every document a configured source ingests SHALL carry the source's `classificat
 
 ### Requirement: Unmapped classification keys are skipped
 
-When a source has a `classification_map`, a document whose classification key is missing from the map or `None` MUST NOT be ingested under any classification. It MUST be logged with its source URI and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`.
+When a source has a non-empty `classification_map`, a document whose classification key is missing from the map or `None` MUST NOT be ingested under any classification. It MUST be logged with its source URI and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`.
 
 #### Scenario: Unmapped key is skipped
 
@@ -198,7 +326,7 @@ When a source has a `classification_map`, a document whose classification key is
 
 ### Requirement: Reported deletions are tombstoned
 
-After a run ingests its changed items, the ingestion service SHALL tombstone every source URI in the change set's `deleted` list that is not also among its changed items: first the document's live chunks, then the document, each through `CatalogStore.tombstone`. A URI with no catalogue row MUST be a no-op. The count MUST be reported as `tombstoned` in the run summary and run record, and counted in `opencg_ingestion_tombstoned_total{connector}`.
+After a run ingests its changed items, the ingestion service SHALL tombstone every source URI in the change set's `deleted` list that is not also among its changed items: first the document's live chunks, then the document if live, each through `CatalogStore.tombstone`. A URI with no live catalogue row MUST be a no-op. The count MUST be reported as `tombstoned` in the run summary and run record, and counted in `opencg_ingestion_tombstoned_total{connector}`.
 
 #### Scenario: Deleted document and its chunks are tombstoned
 
@@ -215,6 +343,11 @@ After a run ingests its changed items, the ingestion service SHALL tombstone eve
 
 - **WHEN** a connector reports a deleted URI that has no catalogue row
 - **THEN** nothing is tombstoned and the run succeeds
+
+#### Scenario: Repeated deletion
+
+- **WHEN** a URI whose document and chunks are already tombstoned is reported deleted again
+- **THEN** no audit row is written and the run's `tombstoned` is 0
 
 ### Requirement: Deletion tombstones are audited and confined
 
@@ -262,7 +395,7 @@ When `ingestion.scheduler.enabled` is true (the default), the ingestion service 
 
 ### Requirement: Retry with backoff
 
-After a failed run with `n` consecutive failures and `n` below `max_attempts`, the source MUST be due after `min(initial_backoff_seconds × 2^(n−1), max_backoff_seconds) × j`, where `j` is a random factor between 0.5 and 1, with `trigger = "retry"`. After `max_attempts` consecutive failures it MUST be due `every_minutes` after the last failure. A success MUST reset the count.
+After a failed run with `n` consecutive failures and `n` below `max_attempts`, the source MUST be due after `min(initial_backoff_seconds × 2^(n−1), max_backoff_seconds) × j`, with `trigger = "retry"`, where `j` is between 0.5 and 1, derived from a hash of the tenant, source name, last run time and `n`. After `max_attempts` consecutive failures it MUST be due `every_minutes` after the last failure. A success MUST reset the count.
 
 #### Scenario: A failure is retried with backoff
 
@@ -274,6 +407,11 @@ After a failed run with `n` consecutive failures and `n` below `max_attempts`, t
 
 - **WHEN** the same source fails a second time
 - **THEN** the next retry is due between 60 and 120 seconds later, and never later than `max_backoff_seconds`
+
+#### Scenario: The retry time is stable
+
+- **WHEN** the scheduler and `GET /connectors` compute a failed source's next run several times before it is due
+- **THEN** they get the same time each time
 
 #### Scenario: Retries exhausted
 
@@ -333,6 +471,20 @@ Every `GET /runs/recent` entry SHALL carry `source` (the configured source's nam
 - **WHEN** a client posts `POST /run/git`
 - **THEN** its run has `source = null` and `trigger = "manual"`
 
+### Requirement: Source runs are audited
+
+Each scheduled run, and each `opencg-ingest source` run, MUST write one `ingestion.run` allow row to `opencg.access_audit_log` before it starts: `service = ingestion`, `resource` = the source name, `correlation_id` = the run ID, the run's actor (`opencg-scheduler` with auth method `scheduler`, or `opencg-ingest` with `cli`), `reason` = `scheduled` or `cli`, and `NULL` policy columns. A failed audit insert MUST stop the run before it starts.
+
+#### Scenario: Scheduled run is audited
+
+- **WHEN** the scheduler starts a run of `handbook`
+- **THEN** one `access_audit_log` row records `action = ingestion.run`, `decision = allow`, `principal = opencg-scheduler` and `resource = handbook`
+
+#### Scenario: Audit failure stops a scheduled run
+
+- **WHEN** the `ingestion.run` audit insert fails
+- **THEN** the run does not start, and the scheduler records it as failed
+
 ### Requirement: Git connector on the framework
 
 The git connector SHALL implement the interface as `GitConnector`, registered as `git`, with prefix `git://<repo-name>/`. With a cursor, `list_changes` MUST compare it to the remote `HEAD` SHA (`git ls-remote`) and, when they match, return an empty, incomplete change set with the same cursor without cloning. Otherwise it MUST clone and walk the repository with the existing `clone` and `walk_repo`, returning every walked document as a complete change set whose cursor is the cloned SHA.
@@ -341,6 +493,7 @@ The git connector SHALL implement the interface as `GitConnector`, registered as
 
 - **WHEN** a configured git source's stored cursor equals the repository's current `HEAD` SHA
 - **THEN** the run does not clone, ingests nothing, keeps the cursor and succeeds
+- **AND** it opens no embedding or vector-store client
 
 #### Scenario: New commit is ingested
 
@@ -359,7 +512,12 @@ The git connector SHALL implement the interface as `GitConnector`, registered as
 #### Scenario: One-off output is identical
 
 - **WHEN** `opencg-ingest git <fixture repo>` runs before and after this change against the same repository
-- **THEN** the parent and chunk entity IDs, source URIs and classifications are identical, and the summary line has the same form
+- **THEN** the parent and chunk entity IDs, source URIs, titles, classifications and vector payloads are identical, and the summary line has the same form
+
+#### Scenario: Content titles follow the profile switch
+
+- **WHEN** `retrieval.basics.document_profile` is false and a one-off git run ingests a Markdown file with a front-matter title
+- **THEN** the document is titled by its path, as before this change
 
 #### Scenario: Health stays responsive during a clone
 
@@ -368,7 +526,7 @@ The git connector SHALL implement the interface as `GitConnector`, registered as
 
 ### Requirement: Git source URLs are checked
 
-A configured git source whose `repo_url` contains a password MUST fail the configuration check, and so MUST two git sources whose URLs end in the same repository name, because they would share source URIs.
+A configured git source whose `repo_url` contains a password MUST fail the startup check. So MUST any two configured sources whose URI prefixes are equal or one starts with the other, such as two git sources whose URLs end in the same repository name, because they would share source URIs.
 
 #### Scenario: Password in a source URL is rejected
 
@@ -411,11 +569,16 @@ The shared metrics module SHALL define the counters `opencg_ingestion_retries_to
 
 ### Requirement: Reusable connector contract tests
 
-The ingestion package SHALL provide `opencg_ingestion.connectors.testing` with an in-memory `FixtureConnector`, a fixture git repository builder and `check_connector_contract(connector, tenant=...)`. The check MUST fail on duplicate URIs or URIs outside the prefix from `discover`, an incomplete `list_changes(None)`, changes reported for an unchanged cursor, or a fetched document with the wrong `source_uri`, `entity_id`, `source` or `content_hash`. Every connector's tests MUST call it.
+The ingestion package SHALL provide `opencg_ingestion.connectors.testing` with an in-memory `FixtureConnector`, a fixture git repository builder and `check_connector_contract(connector, tenant=...)`. It MUST fail on duplicate or out-of-prefix URIs from `discover`, an incomplete `list_changes(None)`, changes reported again for a non-null cursor it returned, or a fetched document with the wrong `source_uri`, `entity_id`, `source` or `content_hash`. Every connector's tests MUST call it.
 
 #### Scenario: A correct connector passes
 
 - **WHEN** `check_connector_contract` runs on a correctly configured `FixtureConnector`
+- **THEN** the check passes
+
+#### Scenario: A connector without an incremental API passes
+
+- **WHEN** a connector implements only `discover` and `fetch`, so `list_changes` returns full listings with no cursor
 - **THEN** the check passes
 
 #### Scenario: A broken connector fails the contract

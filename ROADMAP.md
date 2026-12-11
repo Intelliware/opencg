@@ -273,7 +273,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** git is hard-wired as the only source, so every new connector would reinvent fetching, change detection, scheduling and status.
 
-**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification, connector status for `/connectors` and the admin UI, and the git connector moved onto it. Fixture-based tests every connector reuses.
+**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification (including a map from a source's own labels), connector status for `/connectors` and the admin UI, and the git connector moved onto it. What the later connectors all need from it: secrets read from the environment or files, an incremental sync cursor saved across restarts, audited tombstones for deletions a source reports, and a CLI command to run one configured source. Fixture-based tests every connector reuses.
 
 ### tombstone-deleted-git-files
 
