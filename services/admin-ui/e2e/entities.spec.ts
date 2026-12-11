@@ -120,7 +120,9 @@ test("a user rates a document's understanding; the score updates without a reloa
   const card = page.getByTestId("understanding-card");
   await expect(card.getByText(/^Written by .+ on \d{1,2} \w{3} \d{4}/)).toBeVisible();
   const group = card.getByRole("group", { name: "How well does this capture the document?" });
-  await group.getByLabel("2, mostly wrong").check({ force: true });
+  // The radios are visually hidden; a user clicks the star, which is their label.
+  await group.locator("label").filter({ hasText: "2, mostly wrong" }).click();
+  await expect(group.getByLabel("2, mostly wrong")).toBeChecked();
   await card.getByLabel("Comment (optional)").fill(comment);
   await card.getByRole("button", { name: "Save", exact: true }).click();
 
@@ -145,7 +147,9 @@ test("the Quality sort lists rated documents highest first", async ({ page, run 
   for (const [i, id] of docs.entries()) {
     await page.goto(`/entities/${id}`);
     const card = page.getByTestId("understanding-card");
-    await card.getByLabel(i === 0 ? "5, exact" : "1, wrong").check({ force: true });
+    const label = i === 0 ? "5, exact" : "1, wrong";
+    await card.locator("label").filter({ hasText: label }).click();
+    await expect(card.getByLabel(label)).toBeChecked();
     await card.getByRole("button", { name: "Save", exact: true }).click();
     await expect(card.getByTestId("my-rating")).toBeVisible();
   }
