@@ -558,7 +558,7 @@ curl -H "Authorization: Bearer <token>" \
 curl -H "Authorization: Bearer <token>" "http://localhost:8000/audit/search?entity_id=<entity-id>"
 ```
 
-Search returns the same audit fields that `GET /audit/{id}` already shows anyone with `audit.read`, and no document text: audit rows store a request's query and entity IDs, never what the documents say. Neither search nor the older audit routes yet hide a query or an entity ID from someone whose roles don't cover the documents that request returned. That filtering is planned for every audit read at once.
+Search returns the fields of `GET /audit/recent` plus `legal_hold`, all of which `GET /audit/{id}` already shows anyone with `audit.read`, and no document text: audit rows store a request's query and entity IDs, never what the documents say. Neither search nor the older audit routes yet hide a query or an entity ID from someone whose roles don't cover the documents that request returned. That filtering is planned for every audit read at once.
 
 The entity filter uses a GIN index on `audit_log.candidate_ids`. On an existing volume, create it once; search works without it, only more slowly:
 

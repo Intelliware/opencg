@@ -32,9 +32,9 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 - `since` (inclusive) and `until` (exclusive) are ISO 8601 times with an offset, such as `2026-12-01T00:00:00Z`;
 - `limit` is 1 to 200 (default 50), and `before` takes the previous page's `next_cursor`.
 
-The response is `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item has the fields of `GET /audit/recent` plus `legal_hold`. A bad value, such as a time without an offset or `since` not before `until`, returns `422`.
+The response is `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item has the fields of `GET /audit/recent` plus `legal_hold`. A bad value, such as a time without an offset, a Unix timestamp or `since` not before `until`, returns `422`.
 
-`POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`, and an `{id}` that isn't a whole number from 1 to 2⁶³−1 returns `422`.
+`POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`, and an `{id}` that isn't a whole number from 1 to 2⁶³−1, written without a sign or leading zeros, returns `422`.
 
 Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 

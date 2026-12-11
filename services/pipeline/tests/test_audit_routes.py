@@ -137,6 +137,8 @@ def test_cursor_is_decoded_before_the_store():
         {"entity_id": "abc"},
         {"since": "2026-12-01T00:00:00"},
         {"until": "2026-12-01T00:00:00"},
+        {"since": "1700000000"},  # pydantic alone reads a Unix timestamp as UTC
+        {"until": "1700000000"},
         {"since": "2026-12-02T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
         {"since": "2026-12-01T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
         {"principal": ""},
@@ -231,7 +233,10 @@ def test_reader_is_denied_a_hold_and_the_denial_is_audited():
     assert client.app.state.audit_pool.actions() == [("local-dev", "audit.legal_hold", "deny")]
 
 
-@pytest.mark.parametrize("audit_id", ["0", "-1", str(2**63), "abc"])
+# Non-canonical spellings would reach OPA and the access audit row as written.
+@pytest.mark.parametrize(
+    "audit_id", ["0", "-1", str(2**63), "abc", "007", "+7", "1_0", "%207", "7.0"]
+)
 def test_hold_rejects_ids_outside_bigserial(audit_id):
     client, audit = _client()
     assert client.post(f"/audit/{audit_id}/legal-hold").status_code == 422

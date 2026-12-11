@@ -12,16 +12,32 @@ written in the same transaction.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, BeforeValidator
 
 from opencg_pipeline import security
 from opencg_pipeline.storage.audit import MAX_AUDIT_ID, decode_cursor
 
 router = APIRouter()
+
+# ISO 8601 date and time only: pydantic alone also takes Unix timestamps as UTC.
+_ISO_DATETIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T.+")
+# Only the canonical spelling of an ID, so OPA, the access audit row and the store
+# all see the same value (int() would also take "007", "+7" and "1_0").
+_AUDIT_ID = r"^[1-9][0-9]{0,18}$"
+
+
+def _iso_datetime(value: object) -> object:
+    if isinstance(value, str) and not _ISO_DATETIME.fullmatch(value):
+        raise ValueError("expected an ISO 8601 date and time with an offset")
+    return value
+
+
+IsoTime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime)]
 
 
 def _invalid(message: str) -> HTTPException:
@@ -35,8 +51,8 @@ async def search_audit(
     principal: str | None = Query(default=None, min_length=1),
     tool: str | None = Query(default=None, min_length=1),
     entity_id: Annotated[uuid.UUID | None, Query()] = None,
-    since: Annotated[AwareDatetime | None, Query()] = None,
-    until: Annotated[AwareDatetime | None, Query()] = None,
+    since: Annotated[IsoTime | None, Query()] = None,
+    until: Annotated[IsoTime | None, Query()] = None,
     before: str | None = Query(default=None, min_length=1),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict:
@@ -61,9 +77,11 @@ async def search_audit(
 
 
 @router.post("/audit/{audit_id}/legal-hold")
-async def place_legal_hold(request: Request, audit_id: int = Path(ge=1, le=MAX_AUDIT_ID)) -> dict:
+async def place_legal_hold(request: Request, audit_id: str = Path(pattern=_AUDIT_ID)) -> dict:
+    if int(audit_id) > MAX_AUDIT_ID:
+        raise _invalid("audit_id is outside 1 to 2^63-1")
     result = await request.app.state.audit.place_legal_hold(
-        audit_id,
+        int(audit_id),
         tenant=security.auth_of(request).identity.tenant,
         on_conn=security.insert_pending_access_row,
     )

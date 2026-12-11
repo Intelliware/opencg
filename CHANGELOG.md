@@ -22,7 +22,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 ### Added
 
 - **Audit search and legal hold** (`add-audit-search`):
-  - `GET /audit/search` finds retrieval audit rows by correlation ID, user, tool, entity (returned, denied or dropped) and time range, newest first, with a keyset cursor. It needs the new `audit.search` action, which the default policy gives only to `admin`, and returns the same audit fields as `GET /audit/{id}`;
+  - `GET /audit/search` finds retrieval audit rows by correlation ID, user, tool, entity (returned, denied or dropped) and time range, newest first, with a keyset cursor. It needs the new `audit.search` action, which the default policy gives only to `admin`, and returns the fields of `GET /audit/recent` plus `legal_hold`;
   - `POST /audit/{id}/legal-hold` sets an audit row's `legal_hold`, which can never be cleared, under the new state-changing `audit.legal_hold` action (`admin` only). Each hold writes an `access_audit_log` row in the same transaction;
   - a GIN index on `audit_log.candidate_ids` serves the entity filter. An existing stack applies `make db-apply SQL=115_audit_search.sql`, rebuilds the pipeline image and restarts `opa` to load the new actions. See `docs/OPERATIONS.md` "Searching the audit log".
 

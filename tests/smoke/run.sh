@@ -437,6 +437,13 @@ if OUT="$(psql_value "BEGIN; UPDATE opencg.audit_log SET legal_hold = FALSE WHER
 fi
 grep -q 'cannot clear legal_hold' <<<"$OUT" || fail "unexpected error clearing legal_hold: $OUT"
 if oidc; then
+  HOLD_BY_SMOKE="$(psql_value "
+    SELECT count(*) FROM opencg.access_audit_log
+    WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+      AND principal = '$SMOKE_PRINCIPAL'
+  ")"
+  [ "${HOLD_BY_SMOKE:-0}" -eq 2 ] \
+    || fail "want 2 legal hold allow rows for $SEARCH_ID by $SMOKE_PRINCIPAL, got ${HOLD_BY_SMOKE:-0}"
   for route in "GET /audit/search" "POST /audit/$SEARCH_ID/legal-hold"; do
     CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X "${route%% *}" "$PIPELINE_URL${route#* }")"
     [ "$CODE" = 403 ] || fail "reader $route returned $CODE (want 403)"
