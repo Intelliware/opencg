@@ -6,8 +6,8 @@
 
 ## 1. Preflight `kubernetes` target (`scripts/`)
 
-- [ ] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`); the three rule differences in design D7; one line per violation, never a value.
-- [ ] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, and the `local` target unchanged.
+- [ ] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`) and `--service` (per-service required secrets); the three rule differences in design D7; one line per violation, never a value.
+- [ ] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, `--service` required secrets per service, and the `local` target unchanged.
 
 ## 2. Chart skeleton and sync
 
@@ -18,12 +18,12 @@
 
 ## 3. Workloads
 
-- [ ] 3.1 OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose.
-- [ ] 3.2 Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes, `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
+- [ ] 3.1 OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose; probes on `/health`.
+- [ ] 3.2 Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes (pipeline readiness `/readyz`, ingestion readiness `/healthz`; design D10), `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
 - [ ] 3.3 MCP server and admin UI Deployments and Services; public URLs, admin UI OIDC client and Valkey Secret refs.
 - [ ] 3.4 ServiceAccounts, pod and container security contexts (design D10), PodDisruptionBudgets when `replicas > 1`.
-- [ ] 3.5 NetworkPolicies (design D10) and the optional Ingress with required TLS (design D5).
-- [ ] 3.6 Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
+- [ ] 3.5 NetworkPolicies (design D10; the MCP policy always admits the release's `helm test` Pod) and the optional Ingress with required TLS (design D5).
+- [ ] 3.6 Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` on pipeline, ingestion and MCP server only, unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
 
 ## 4. Schema Job and registration test
 
@@ -34,9 +34,9 @@
 ## 5. Offline checks and CI
 
 - [ ] 5.1 `deploy/helm/opencg/ci/minimal-values.yaml` and `ci/full-values.yaml` (Ingress, OTLP, scrape annotations, replicas 2), with placeholder hosts and Secret names only.
-- [ ] 5.2 `scripts/render-chart-env.py`: rendered manifests to one env file per workload, `secretKeyRef` as `<secret:NAME/KEY>` (design D7).
-- [ ] 5.3 `scripts/check-chart.py`: no `Secret`, forced env, env names vs compose, hardening fields, Service types, preflight per workload, bad fixtures fail with their expected message (design D11).
-- [ ] 5.4 `scripts/tests/chart-fixtures/bad-*.yaml`: one per forbidden case in the spec (plain-text secret, forced setting, API keys file, `http` issuer, Ingress without TLS, missing registry, missing issuer, unknown key, `dev-only-` value, ingestion replicas 2); `scripts/tests/test_check_chart.py` on canned manifests.
+- [ ] 5.2 `scripts/render-chart-env.py`: rendered manifests to one env file per app service (pipeline, ingestion, MCP server, admin UI), `secretKeyRef` as `<secret:NAME/KEY>` (design D7).
+- [ ] 5.3 `scripts/check-chart.py`: no `Secret`, forced env, env names vs compose for the four app services, schema Job gets only `OPENCG__POSTGRES__URL`, OPA gets no `OPENCG__*`, managed-name list complete, hardening fields (including `readOnlyRootFilesystem`), Service types, preflight per app service with `--service`, bad fixtures fail with their expected message (design D11).
+- [ ] 5.4 `scripts/tests/chart-fixtures/bad-*.yaml`: one per forbidden case in the spec (plain-text secret, forced setting, API keys file, `http` issuer, Ingress without TLS, missing registry, missing issuer, unknown key, `dev-only-` value, ingestion replicas 2, a managed setting such as `OPENCG__QDRANT__URL` or `OPENCG__OPA__URL` in `settings`); `scripts/tests/test_check_chart.py` on canned manifests.
 - [ ] 5.5 `Makefile`: `check-chart` (in `ci-static`), `chart-sync`, `chart-package` (into `dist/`); `.PHONY` and `help`; `.gitignore` `dist/`.
 - [ ] 5.6 `.github/workflows/ci.yml`: `make check-chart` in `static`; `make chart-package` and artifact upload on `main`.
 

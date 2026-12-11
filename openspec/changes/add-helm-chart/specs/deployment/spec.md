@@ -39,12 +39,17 @@ Every openCG container the chart renders MUST have `OPENCG__ENVIRONMENT=producti
 
 ### Requirement: Chart settings are checked at render time
 
-The values schema MUST reject unknown keys. A `settings` entry MUST fail rendering, naming the key, if it does not start with `OPENCG__`, is not read by its target service, looks like a secret (`PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`, or the Postgres or Valkey URL), or has a value starting `dev-only-`.
+The values schema MUST reject unknown keys. A `settings` entry MUST fail rendering, naming the key, if it does not start with `OPENCG__`, is not read by its target service, is set by a first-class value (issuer, public URLs, internal service URLs, OIDC client ID, embedding endpoint), looks like a secret (`PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`, or the Postgres, Qdrant or Valkey URL), or has a value starting `dev-only-`.
 
 #### Scenario: Plain-text secret refused
 
 - **WHEN** a values file sets `settings.ingestion.OPENCG__PROVIDERS__CHAT__API_KEY` to any value
 - **THEN** rendering fails, names the setting and says to use `extraction.apiKeySecret`, and does not print the value
+
+#### Scenario: Managed setting cannot be overridden
+
+- **WHEN** a values file sets `settings.pipeline.OPENCG__QDRANT__URL` or `settings.mcpServer.OPENCG__AUTH__OIDC__ISSUER`
+- **THEN** rendering fails, names the setting and the value that manages it, and does not print the value
 
 #### Scenario: Unknown key refused
 
@@ -81,30 +86,40 @@ The chart MUST NOT render a Kubernetes `Secret` object, and its values schema MU
 
 ### Requirement: Internal services are not exposed
 
-The pipeline, ingestion and OPA Services MUST be `ClusterIP` and never in the Ingress. With `networkPolicy.enabled` (the default), each MUST accept traffic only from the release's own pods that call it.
+The pipeline, ingestion and OPA Services MUST be `ClusterIP` and never in the Ingress. With `networkPolicy.enabled` (the default), each MUST accept traffic only from the release's own pods that call it. The MCP server's policy MUST always admit the release's `helm test` Pod, even when `networkPolicy.ingressFrom` is set.
 
 #### Scenario: OPA reachable only from pipeline and ingestion
 
 - **WHEN** the chart is rendered with default network policy settings
 - **THEN** the OPA NetworkPolicy admits ingress only from pods labelled as this release's pipeline or ingestion
 
+#### Scenario: Narrowed MCP policy still admits the test
+
+- **WHEN** the chart is rendered with `networkPolicy.ingressFrom` set to one namespace selector
+- **THEN** the MCP server NetworkPolicy admits that selector and the release's `helm test` Pod, and nothing else
+
 ### Requirement: Observability is optional and off by default
 
-By default, every openCG container MUST get `OTEL_EXPORTER_OTLP_ENDPOINT=none` and no pod SHALL carry Prometheus scrape annotations. `telemetry.otlpEndpoint` and `metrics.scrapeAnnotations` SHALL turn each on.
+By default, the pipeline, ingestion and MCP server containers MUST get `OTEL_EXPORTER_OTLP_ENDPOINT=none`, the admin UI container MUST NOT get it, and no pod SHALL carry Prometheus scrape annotations. `telemetry.otlpEndpoint` and `metrics.scrapeAnnotations` SHALL turn each on.
 
 #### Scenario: Defaults export nothing
 
 - **WHEN** the chart is rendered with `ci/minimal-values.yaml`
-- **THEN** every openCG container has `OTEL_EXPORTER_OTLP_ENDPOINT=none` and no pod has a `prometheus.io/scrape` annotation
+- **THEN** the pipeline, ingestion and MCP server containers have `OTEL_EXPORTER_OTLP_ENDPOINT=none`, the admin UI container does not have it, and no pod has a `prometheus.io/scrape` annotation
 
 ### Requirement: Hardened pods
 
-Every pod the chart renders MUST run as non-root with `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, no automounted service account token, resource requests and limits, and liveness and readiness probes for long-running containers.
+Every pod the chart renders MUST run as non-root with `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, `readOnlyRootFilesystem: true` with `emptyDir` volumes for writable paths, no automounted service account token, resource requests and limits, and liveness and readiness probes for long-running containers. OPA's probes MUST use `/health`, and ingestion's readiness MUST NOT use `/readyz`.
 
 #### Scenario: Hardening present in every pod
 
 - **WHEN** `make check-chart` inspects the rendered output
 - **THEN** it fails, naming the workload, if any pod lacks one of these fields
+
+#### Scenario: OPA probed on its allowed path
+
+- **WHEN** the chart is rendered with `ci/minimal-values.yaml`
+- **THEN** the OPA container's liveness and readiness probes use `GET /health`
 
 ### Requirement: Ingestion runs as one replica
 
@@ -145,7 +160,7 @@ The chart SHALL include a `helm test` Pod that fails if the issuer's discovery d
 
 ### Requirement: Preflight kubernetes target
 
-`scripts/check-production-env.py` SHALL take `--target local|kubernetes` (default `local`, unchanged). The `kubernetes` target MUST allow a non-loopback bind address, require `https` for the issuer and every `*__PUBLIC_URL`, and accept a `<secret:NAME/KEY>` marker as a set secret; all other rules stay the same.
+`scripts/check-production-env.py` SHALL take `--target local|kubernetes` (default `local`, unchanged) and `--service <name>`, which limits required secrets to that service's own. The `kubernetes` target MUST allow a non-loopback bind address, require `https` for the issuer and every `*__PUBLIC_URL`, and accept a `<secret:NAME/KEY>` marker as a set secret; all other rules stay the same.
 
 #### Scenario: Kubernetes bind address allowed
 
@@ -157,9 +172,14 @@ The chart SHALL include a `helm test` Pod that fails if the issuer's discovery d
 - **WHEN** an env file with `OPENCG__MCP__PUBLIC_URL=http://mcp.example.com` is checked with `--target kubernetes`
 - **THEN** the check names `OPENCG__MCP__PUBLIC_URL` and exits non-zero
 
+#### Scenario: Per-service required secrets
+
+- **WHEN** an MCP server env file with no Postgres, Qdrant or Valkey URL is checked with `--target kubernetes --service mcp-server`
+- **THEN** the check reports no missing-secret violation, while the same file checked with `--service pipeline` names `OPENCG__POSTGRES__URL`
+
 ### Requirement: Offline chart checks in CI
 
-`make check-chart` SHALL run without a cluster, using pinned Helm and kubeconform images: `helm lint --strict`, `helm template` of each example values file validated by kubeconform in strict mode against two Kubernetes versions, the preflight's `kubernetes` target on each workload, and each bad fixture failing with its expected message. It MUST run in `make ci-static` and CI's `static` job.
+`make check-chart` SHALL run without a cluster, using pinned Helm and kubeconform images: `helm lint --strict`, `helm template` of each example values file validated by kubeconform in strict mode against two Kubernetes versions, the preflight's `kubernetes` target on each of the pipeline, ingestion, MCP server and admin UI with its `--service`, and each bad fixture failing with its expected message. It MUST run in `make ci-static` and CI's `static` job.
 
 #### Scenario: Bad fixture that renders fails the check
 
@@ -168,7 +188,7 @@ The chart SHALL include a `helm test` Pod that fails if the issuer's discovery d
 
 ### Requirement: Chart env follows compose
 
-`make check-chart` MUST fail, naming the service and setting, if a chart container gets an env name that the same service's compose `environment:` list does not contain, or if the chart's synced OPA policies, OPA data or env allow-list differ from their sources.
+`make check-chart` MUST fail, naming the service and setting, if a pipeline, ingestion, MCP server or admin UI container gets an env name that service's compose `environment:` list lacks, if the schema Job gets any env name but `OPENCG__POSTGRES__URL`, if OPA gets any `OPENCG__*` name, or if the chart's synced OPA policies, OPA data or env allow-list differ from their sources.
 
 #### Scenario: Stale OPA policy copy
 
