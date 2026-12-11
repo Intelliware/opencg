@@ -255,7 +255,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redesign-admin-data-pages
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** admin-ui, retrieval-pipeline, catalog-store
 - **Depends on:** redesign-admin-ui

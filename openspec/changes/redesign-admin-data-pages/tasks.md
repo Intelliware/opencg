@@ -1,7 +1,7 @@
 ## 1. Roadmap and prerequisites
 
 - [x] 1.1 Set the `redesign-admin-data-pages` item in `ROADMAP.md` to `proposed` with Owner `emphilip`. Extend its Problem, Scope, Capabilities (`retrieval-pipeline`, `catalog-store`) and Source with the 2026-12-10 usability audit's findings: the unreadable audit record, query log paging and search, and entity title search. Verify with `make check-roadmap` and `openspec validate redesign-admin-data-pages --strict`
-- [ ] 1.2 On the owner's approval, set the item to `in-progress` and record the owner's answers to the design's Open Questions in design.md. Verify with `make check-roadmap`
+- [x] 1.2 On the owner's approval, set the item to `in-progress` and record the owner's answers to the design's Open Questions in design.md. Verify with `make check-roadmap` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Confirm that `redesign-admin-ui` (PR #19) has merged, and rebase this branch onto `main`. Re-check the line references in design.md's Context against the merged code
 - [ ] 1.4 Record the state of `surface-admin-write-errors`, `fix-entitled-list-paging`, `add-entity-descriptions`, `add-graph-entitlement` (PR #25) and `add-document-links` in design D1: merged, in review or dropped. Phases 6, 7 and 8 wait for the first four. If one is dropped, update this proposal before starting the phase that needs it
 - [ ] 1.5 Check with `redesign-admin-overview` whether it has added `ReadResult` and an `ErrorState` variant. Reuse them if so, and otherwise add them here in phase 3 (design D3)
