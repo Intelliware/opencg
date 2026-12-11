@@ -8,11 +8,11 @@
 - [ ] 2.1 Add `references` (inverse `referenced_by`) to `relationship_vocab` and create its AGE edge label (D6, D12).
 - [ ] 2.2 Widen the checks: `graph_provenance.activity` with `import`, `concept_link.origin` with `import`, `concept_kind.origin` and `kind_label.origin` with `ossie` (D7, D8, D10).
 - [ ] 2.3 One transaction, re-runnable (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, drop-and-add for the checks).
-- [ ] 2.4 `storage/schema.py`: `REQUIRED_VOCAB` with `references` mapped to the script; `missing_schema` reports it; tests for both services' `/readyz` message (D12).
+- [ ] 2.4 `storage/schema.py`: `REQUIRED_CHECKS` with `graph_provenance_activity_check` needing `'import'`, mapped to the script; `missing_schema` reports it only when `graph_provenance` exists; tests for the message (D12).
 
 ## 3. Shared types, policy and metrics
 
-- [ ] 3.1 `OssieImportResult` in `packages/shared` and `packages/shared-py`; `ossie` in `KindOrigin`, `import` in the link origin and in `LineageActivity` (D11).
+- [ ] 3.1 `OssieImportResult` in `packages/shared` and `packages/shared-py`; `ossie` in `KindOrigin`, `import` in the link origin and in `LineageActivity`; `import` in `graph/lineage.py` `ACTIVITIES` (D10, D11).
 - [ ] 3.2 Counter `opencg_ossie_imports_total{outcome}` in `metrics.py` (D13).
 - [ ] 3.3 `graph.import` (admin) in `infra/opa/data/opencg.json`; policy tests that admin is allowed and reader denied; `make opa-revision && make opa-test` (D11).
 - [ ] 3.4 `security.py`: the route's `ROUTE_ACTIONS` entry and `graph.import` in `STATE_CHANGING`.
@@ -27,24 +27,24 @@
 
 ## 5. The writer (`storage/ossie.py`)
 
-- [ ] 5.1 One transaction with an advisory lock on the URI: the unchanged test, the entity upsert, the `409` conflict check (D3, D4, D9).
+- [ ] 5.1 One transaction with an advisory lock on the URI: the unchanged test, the pending access-audit row, the entity upsert, the `409` conflict check (D3, D4, D9, D10).
 - [ ] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
 - [ ] 5.3 Ossie kinds on first use; kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin (D7).
 - [ ] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
-- [ ] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence (D3, D8).
-- [ ] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; `entity_graph_state` with writer `ossie` (D9, D10).
+- [ ] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence, keeping a manual link's origin, promoting a candidate and skipping a tombstoned one (D3, D8).
+- [ ] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
 - [ ] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
-- [ ] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names join `GENERIC_KIND_NAMES`; the contribution query skips entities last written by the Ossie importer (D7).
+- [ ] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names go in a `RESERVED_KIND_NAMES` set that `is_generic` checks, leaving the induction prompt unchanged; the contribution query skips entities last written by the Ossie importer (D7).
 - [ ] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
 
 ## 7. The route (`graph/ossie_routes.py`)
 
 - [ ] 7.1 `POST /graph/import/ossie`: body model, `413`, `422`, `400 invalid_classification`, the one entitlement call over both candidates, the deny row and `403`, `409`, the result; registered in `app.py` (D4, D11).
 - [ ] 7.2 Counter, stage histogram and span (D13).
-- [ ] 7.3 Route tests with the fake stores: success, unchanged, unentitled level and unentitled existing model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
+- [ ] 7.3 Route tests with the fake stores: success, unchanged, unentitled level, unentitled existing model and unentitled tombstoned model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
 - [ ] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
 
 ## 8. Docs
@@ -58,7 +58,7 @@
 
 - [ ] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
 - [ ] 9.2 Live stack: `make db-apply SQL=110_ossie_import.sql` twice, then `/readyz` is `200`.
-- [ ] 9.3 Live stack: import a fixture model as `internal` with an admin key, re-import it (`unchanged`), read an imported concept and its lineage as an admin and as `demo-reader`, then import it as `confidential:legal` and confirm `demo-reader` sees none of it.
+- [ ] 9.3 Live stack: import a fixture model as `internal` as the smoke admin, re-import it (`unchanged`), and read an imported concept and its lineage as the admin and as the reader-only service account `opencg-smoke-reader`. Then try `confidential:legal` as the smoke admin (`403 not_entitled`: it lacks `legal`). Then create a dev key holding both roles (`make api-key NAME=ossie-legal ROLES=admin,legal`, added to the API keys file), import a second fixture as `confidential:legal` with it, and confirm `opencg-smoke-reader` sees none of it.
 - [ ] 9.4 Live stack: `make smoke` and `make e2e` pass.
 
 ## 10. Archive

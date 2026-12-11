@@ -73,7 +73,7 @@ The import's `classification` MUST be supplied; there SHALL be no default. A mis
 
 ### Requirement: Ossie importers must be entitled to the model
 
-Before writing, the route SHALL ask `opencg.entitlement` in one call whether the caller may read the model as it would be stored and, when the model exists, as it is stored now. Unless both are allowed, it MUST write nothing but an `access_audit_log` deny row (action `graph.import`, reason `classification_not_entitled`), and SHALL answer `403 {"code": "forbidden", "reason": "not_entitled"}` in both cases alike.
+Before writing, the route SHALL ask `opencg.entitlement` in one call, under distinct candidate ids, whether the caller may read the model as it would be stored and, when the model exists (tombstoned or not), as it is stored now. Unless both are allowed, it MUST write nothing but an `access_audit_log` deny row (action `graph.import`, reason `classification_not_entitled`, with the decision's policy package and revision) and SHALL answer `403` with reason `not_entitled`, alike in both cases.
 
 #### Scenario: An importer can't write a level they can't read
 
@@ -85,14 +85,19 @@ Before writing, the route SHALL ask `opencg.entitlement` in one call whether the
 - **WHEN** a model is stored as `confidential:legal` and an admin without the `legal` role re-imports it as `public`
 - **THEN** the response is the same `403` body as for an unentitled level, and the stored model is unchanged
 
+#### Scenario: A tombstoned model can't be republished at a lower level
+
+- **WHEN** a `confidential:legal` model was tombstoned and an admin without the `legal` role re-imports it as `public`
+- **THEN** the response is the same `403` body, and the entity stays tombstoned and unchanged
+
 #### Scenario: The stored level changes during the import
 
-- **WHEN** the stored model's classification changes between the entitlement check and the write
+- **WHEN** the stored model's classification changes between the entitlement check and the write, or a model that didn't exist at the check exists at the write
 - **THEN** the response is `409 import_conflict` and nothing is written
 
 ### Requirement: The Ossie model is a catalogue entity
 
-The import SHALL store each model as one catalogue entity with source `ossie`, URI `ossie://<model name>`, the document text as body, its SHA-256 as content hash, the request's classification, and the request's revision or else `sha256:<first 12 hex characters>`. The entity SHALL have no chunks or vectors.
+The import SHALL store each model as one catalogue entity with source `ossie`, URI `ossie://` followed by the percent-encoded model name, the document text as body, its SHA-256 as content hash, the request's classification, and the request's revision or else `sha256:<first 12 hex characters>`. The entity SHALL have no chunks or vectors.
 
 #### Scenario: The model is recorded with its revision
 
@@ -101,7 +106,7 @@ The import SHALL store each model as one catalogue entity with source `ossie`, U
 
 #### Scenario: The model stays out of retrieval
 
-- **WHEN** a model is imported and a caller entitled to it calls `/retrieve`
+- **WHEN** a model is imported and a caller entitled to it calls `/retrieve` with the default `retrieval.basics.lexical_chunks_only: true`
 - **THEN** no fragment comes from the model's entity
 
 ### Requirement: Ossie elements become concepts
@@ -139,7 +144,7 @@ The import SHALL write a `defined_in` edge from each field and dataset-scoped me
 
 ### Requirement: Ossie imports cite the model
 
-Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row the import writes SHALL cite the model's entity, bound to its content hash and classification. Each imported concept SHALL get a confirmed `defined_in` concept link to the model's entity with `origin = import` and one evidence row.
+Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row the import writes SHALL cite the model's entity, bound to its content hash and classification. Each imported concept SHALL get a confirmed `defined_in` concept link to the model's entity with `origin = import` and one evidence row; an existing `manual` link SHALL keep its origin and gain the evidence row.
 
 #### Scenario: Each concept links to the model
 
@@ -186,21 +191,21 @@ The import's response MUST NOT say which elements were skipped, reused or merged
 
 ### Requirement: Unchanged Ossie re-import writes nothing
 
-Re-importing a document with the same content hash, classification and revision, at the same mapping version, SHALL write nothing (no entity, graph, audit or lineage row) and SHALL answer `status: "unchanged"`. Concurrent imports of one model SHALL be serialised.
+Re-importing a document with the same content hash, classification and revision, at the same mapping version, SHALL write no entity, graph, `graph_audit_log` or lineage row and SHALL answer `status: "unchanged"`; the request's `access_audit_log` allow row SHALL still be written. Concurrent imports of one model SHALL be serialised.
 
 #### Scenario: The same document twice
 
 - **WHEN** a document is imported, then imported again unchanged
-- **THEN** the second response has `status: "unchanged"`, and it added no entity, concept, edge, link, evidence, audit or lineage row
+- **THEN** the second response has `status: "unchanged"`, and it added no entity, concept, edge, link, evidence, `graph_audit_log` or lineage row, and one `access_audit_log` allow row
 
 ### Requirement: Changed Ossie re-import replaces the contribution
 
-Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per concept, edge and link the model contributed before and no longer does. Those elements' states SHALL be left alone, and the response SHALL report their counts.
+Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per concept, edge and link the model contributed before and no longer does. Those elements' states SHALL be left alone, a removed concept's Ossie kind assigned by this model SHALL be cleared, and the response SHALL report their counts.
 
 #### Scenario: A new revision replaces the old one
 
 - **WHEN** a model is re-imported with field `orders.discount` removed and field `orders.tax` added
-- **THEN** `orders.tax` has a current source, `orders.discount` has no current source from the model and keeps its state, the response reports one removed concept, and an audit row names it
+- **THEN** `orders.tax` has a current source, `orders.discount` has no current source from the model, keeps its state and loses its `Semantic field` kind, the response reports one removed concept, and an audit row names it
 
 #### Scenario: A new classification re-records everything
 
@@ -209,7 +214,7 @@ Importing a changed document SHALL replace the model's whole contribution in one
 
 ### Requirement: Ossie import audit
 
-Every concept, edge, kind and link the import creates, promotes or re-records SHALL get one `graph_audit_log` row in the import's transaction, with the principal as actor and identifiers, not document text, in `after`. The request's `access_audit_log` allow row SHALL be written in the same transaction, and a failed import SHALL leave none of its rows.
+Every concept, edge, kind and link the import creates, promotes or re-records SHALL get one `graph_audit_log` row in the import's transaction, with the principal as actor and identifiers, not document text, in `after`. The writer SHALL insert the request's `access_audit_log` allow row in the same transaction, also when no graph audit row follows, and a failed import SHALL leave none of its rows.
 
 #### Scenario: Everything lands or nothing does
 
@@ -218,7 +223,7 @@ Every concept, edge, kind and link the import creates, promotes or re-records SH
 
 ### Requirement: Ossie import lineage
 
-Every concept, edge and link the import writes SHALL get one lineage row with activity `import`, agent `importer:ossie/<mapping version>`, the model's entity as its snapshotted input, and the element path and Ossie version in `detail`. A concept's row SHALL carry the kind it assigned under `refs` and SHALL be the concept's `kind_provenance_id`.
+Every concept, edge and link the import writes SHALL get one lineage row with activity `import`, agent `importer:ossie/<mapping version>`, the model's entity as its snapshotted input, and the element path and Ossie version in `detail`. When the import assigns a concept an Ossie kind, the concept's row SHALL carry that kind under `refs` and SHALL become its `kind_provenance_id`; otherwise the concept's `kind_provenance_id` MUST NOT change.
 
 #### Scenario: Lineage reaches the model and its revision
 
@@ -255,11 +260,11 @@ Kinds with `origin = ossie` MUST NOT enter extraction, induction or classificati
 
 ### Requirement: Ossie import schema readiness
 
-`110_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while `references` is missing.
+`110_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin, in one transaction. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while the lineage activity check doesn't allow `import`.
 
 #### Scenario: An existing volume without the script
 
-- **WHEN** the `references` relationship type is missing
+- **WHEN** `graph_provenance_activity_check` doesn't allow `import`, even if an admin created a `references` type by hand
 - **THEN** `/readyz` returns `503` naming `110_ossie_import.sql` and `make db-apply SQL=110_ossie_import.sql`
 
 #### Scenario: The script runs twice

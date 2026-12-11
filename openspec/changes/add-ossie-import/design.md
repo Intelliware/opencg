@@ -65,17 +65,17 @@ The importer upserts one `opencg.entity` row per model, keyed by `(tenant, 'ossi
 - `metadata` holds `{"ossie_version", "model", "imported_by"}`;
 - `parent_entity_id` is null, and there are no chunks.
 
-Every row the import writes cites this entity: `concept_source` rows and `relationship_evidence` rows bound to its hash and classification, `concept_link_evidence` rows, and lineage inputs that snapshot it. `add-graph-entitlement` and `add-domain-ontology` then decide visibility with no new rule. A caller entitled to the model's classification sees its terms; anyone else sees nothing of them, and a concept that also has an extracted source shows only what that caller may read.
+Every graph row the import writes cites this entity: `concept_source` rows and `relationship_evidence` rows bound to its hash and classification, `concept_link_evidence` rows, and lineage inputs that snapshot it. `add-graph-entitlement` and `add-domain-ontology` then decide visibility with no new rule. A caller entitled to the model's classification sees its terms; anyone else sees nothing of them, and a concept that also has an extracted source shows only what that caller may read.
 
-The entity stays out of retrieval: the dense leg returns only chunks in Qdrant, and the keyword leg leaves out whole-document rows by default (`retrieval.basics.chunks_only`). It is listed by `GET /entities` under the same entitlement as any document.
+The entity stays out of retrieval: the dense leg returns only chunks in Qdrant, and the keyword leg leaves out whole-document rows by default (`retrieval.basics.lexical_chunks_only`). With that ablation switch off, the keyword leg can return whole documents, this one included, under the same entitlement as any document; that is the switch's existing behaviour, and this change doesn't alter retrieval. The entity is listed by `GET /entities` under the same entitlement too.
 
 *Alternatives:* storing the import in its own table, with no catalogue entity, would need its own entitlement rule in every graph read, which is the thing `add-graph-entitlement` exists to avoid. Treating imported concepts as owner-made (no sources) would show them to everyone with `graph.read`, whatever the model's classification.
 
 ### D4. The classification is required, and the importer must be entitled to it
 
-The request's `classification` has no default. A missing value is `422`, and a value that `is_valid_classification` rejects is `400 invalid_classification`, as on `POST /run/git`. Before writing, the route asks `opencg.entitlement` (one call, tool `graph.import`) about two candidates: the model as it would be stored (`classification`, source `ossie`, its URI), and the model's current entity, if one exists. Both must be allowed. Otherwise the route writes an `access_audit_log` deny row (action `graph.import`, reason `classification_not_entitled`, resource the URI) and answers `403 {"code": "forbidden", "reason": "not_entitled"}`. The two cases share one body, so the response doesn't say whether a model of that name already exists.
+The request's `classification` has no default. A missing value is `422`, and a value that `is_valid_classification` rejects is `400 invalid_classification`, as on `POST /run/git`. Before writing, the route asks `opencg.entitlement` (one call, tool `graph.import`) about two candidates with distinct ids, because the policy keys its decisions by candidate id: the model as it would be stored, under the synthetic id `ossie-import:requested` (`classification`, source `ossie`, its URI), and the model's current entity, if one exists, under its entity id. "Exists" includes a tombstoned entity: a re-import clears the tombstone (D9), so it must not let someone without access to the deleted model's classification publish it again at a lower one. Both must be allowed. Otherwise the route writes an `access_audit_log` deny row (action `graph.import`, reason `classification_not_entitled`, resource the URI, and the decision's `policy_package` and `policy_revision`, as `add-graph-entitlement`'s deny rows do) and answers `403 {"code": "forbidden", "reason": "not_entitled"}`. The two cases share one body, so the response doesn't say whether a model of that name already exists.
 
-This stops an importer from writing terms they couldn't then see, and from lowering the classification of a model someone else imported at a level they can't read. Inside the transaction the writer re-reads the entity under a lock; if its classification changed since the check, it answers `409 import_conflict` and writes nothing.
+This stops an importer from writing terms they couldn't then see, and from lowering the classification of a model someone else imported at a level they can't read. Inside the transaction the writer takes an advisory lock on the URI and re-reads the entity, tombstoned or not. If the stored classification is not the one the check saw, including a model that didn't exist at the check and does now, it answers `409 import_conflict` and writes nothing.
 
 *Alternatives:* defaulting to the most restrictive level has no clear meaning here: `confidential:<domain>` levels are not ordered against each other, and a default domain would hide the import from its own importer. Taking the classification from the document (an `ai_context` or vendor extension) trusts the document's author with access control.
 
@@ -114,7 +114,7 @@ Their name and definition labels are fixed text with no lineage inputs, so they 
 The Ossie kinds describe a semantic model's structure, which only the importer assigns, so they are handled like the code kinds (`add-domain-ontology` I8):
 
 - `KindCatalogue._domain()` leaves out `origin = ossie`, so they never enter an extraction prompt, an induction prompt or name and similarity matching;
-- the four names join `GENERIC_KIND_NAMES`, so induction and annotate-mode extraction can't create a kind with the same name and so reach one by the unique-name fallback;
+- the four names are reserved (a `RESERVED_KIND_NAMES` set that `is_generic` checks), so induction and annotate-mode extraction can't create a kind with the same name and so reach one by the unique-name fallback. They are kept out of `GENERIC_KIND_NAMES`, whose list is printed into the induction prompt, so the prompt doesn't change;
 - the induction and classification contribution query skips entities whose last graph write was the Ossie importer, so the model's text never reaches a chat model.
 
 The name-match pass is unchanged: an imported dataset `orders` may be proposed as `implemented_by` a code symbol `Orders`, which is what that pass is for.
@@ -123,7 +123,9 @@ The name-match pass is unchanged: an imported dataset `orders` may be proposed a
 
 ### D8. Each concept links to its definition
 
-Each imported concept gets a `defined_in` concept link (the seeded link type "the target holds the concept's authoritative definition") to the model's entity, with `origin = import`, `state = confirmed` and one `concept_link_evidence` row citing the entity, bound to its revision. `GraphView.link_visible` already shows a non-manual link only with an entitled, current evidence row, so no entitlement change is needed. A tombstoned link is left alone.
+Each imported concept gets a `defined_in` concept link (the seeded link type "the target holds the concept's authoritative definition") to the model's entity, with `origin = import`, `state = confirmed` and one `concept_link_evidence` row citing the entity, bound to its revision. `GraphView.link_visible` already shows a non-manual link only with an entitled, current evidence row, so no entitlement change is needed.
+
+A link is unique per concept, type and target, so the writer may meet an existing one. A `tombstoned` link is left alone, with no evidence or lineage. A `candidate` link is promoted to `confirmed`, with an audit row. A `manual` link keeps `origin = manual`, so its visibility rule doesn't change, and gets the evidence row like any other. The `defined_in` link type deprecated by an owner means no links are written.
 
 ### D9. Idempotent re-import
 
@@ -134,7 +136,7 @@ Otherwise, in one transaction:
 1. upsert the entity (clearing a tombstone, as a re-ingest does);
 2. note the concepts, edges and links the entity contributed before, then delete its `concept_source`, `relationship_evidence` and `concept_link_evidence` rows;
 3. write the new contribution (D5 to D8);
-4. for each concept, edge and link that was contributed before and is not now, write a `graph_audit_log` row (same state on both sides, reason `ossie import: removed from model`). Its state is left alone: with no current source from the model it disappears for callers who could see it only through the model, and an owner decides whether to tombstone it;
+4. for each concept, edge and link that was contributed before and is not now, write a `graph_audit_log` row (same state on both sides, reason `ossie import: removed from model`). Its state is left alone: with no current source from the model it disappears for callers who could see it only through the model, and an owner decides whether to tombstone it. A removed concept whose kind assignment came from this model (an Ossie kind, with a `kind_provenance_id` row citing this entity) has the assignment cleared, so a concept that still has an extracted source doesn't keep a stale `Semantic field` kind;
 5. record `entity_graph_state` with writer `ossie` and the mapping version.
 
 A transaction-scoped advisory lock on the URI serialises two imports of the same model. Lineage is append-only, so each import that writes adds rows and history survives.
@@ -145,9 +147,9 @@ The mapping version (`ossie-import/v1`) is part of the unchanged test, so a late
 
 ### D10. Audit and lineage
 
-Every concept, edge, kind and link the import creates, promotes or re-records gets one `graph_audit_log` row in the transaction, with the principal as actor and reason `ossie import`. The row's `after` holds identifiers only: the entity id, the revision and the element path. The request's pending `access_audit_log` allow row is written in the same transaction by the first audit row, as for every graph write.
+Every concept, edge, kind and link the import creates, promotes or re-records gets one `graph_audit_log` row in the transaction, with the principal as actor and reason `ossie import`. The row's `after` holds identifiers only: the entity id, the revision and the element path. The writer inserts the request's pending `access_audit_log` allow row itself, first thing in the transaction, so it lands with the import even when every element is skipped and no graph audit row follows. An unchanged import writes no graph, entity or lineage row; the guard still writes its allow row after the handler, as `entitlement-audit` requires for every allowed state-changing action.
 
-Every written concept, edge and link also gets one `import` lineage row (a new activity), with agent `importer:ossie/<mapping version>`, the model's entity as its input, and `detail` holding the element path and Ossie version. A concept's row also holds the kind it assigned under `refs`, as the code writer's does. All rows from one import share one `activity_id`.
+Every written concept, edge and link also gets one `import` lineage row (a new activity, added to the database check and to `graph/lineage.py`'s allowed activities), with agent `importer:ossie-import/v1`, the model's entity as its input, and `detail` holding the element path and Ossie version. When the import assigns an Ossie kind (D7), the concept's row holds that kind under `refs`, as the code writer's does, and becomes the concept's `kind_provenance_id`. When the concept keeps another kind, or no Ossie kind is available, the row holds no kind and `kind_provenance_id` is left as it was. All rows from one import share one `activity_id`.
 
 ### D11. The route
 
@@ -176,11 +178,11 @@ The counts describe the document, not what the graph did with each element. A "r
 - adds `references` (inverse `referenced_by`) to `relationship_vocab` and creates its AGE edge label;
 - widens the checks: `graph_provenance.activity` gains `import`; `concept_link.origin` gains `import`; `concept_kind.origin` and `kind_label.origin` gain `ossie`.
 
-The script adds no table or column, so `storage/schema.py` gains a second, small check: `REQUIRED_VOCAB` maps relationship types to the script that seeds them, and `missing_schema` reports `opencg.relationship_vocab[references]` under `110_ossie_import.sql`. Pipeline and ingestion `/readyz` then name the script, as they do for every other one. The `references` row is a sound marker because the script is one transaction: if the row exists, the check changes do too.
+The script adds no table or column, so `storage/schema.py` gains a second, small check: `REQUIRED_CHECKS` maps a check constraint and a value its definition must contain to the script that widens it. `missing_schema` reads `pg_get_constraintdef` for `graph_provenance_activity_check` and reports `opencg.graph_provenance_activity_check[import]` under `110_ossie_import.sql` when `'import'` is missing, and only when `graph_provenance` exists, so an older volume gets the earlier script's message first. Pipeline and ingestion `/readyz` then name the script, as they do for every other one. The widened check is a sound marker because the script is one transaction: if it is there, the other checks and the `references` type are too. The `references` row alone isn't, because an admin can create a type of that name through `POST /graph/vocab` before the script runs.
 
 ### D13. Observability, and how the change is judged
 
-- Counter `opencg_ossie_imports_total{outcome}`, `outcome` one of `imported`, `unchanged`, `rejected` (`400`, `403`, `413`, `422`) or `error`; and the existing stage histogram under stage `ossie_import`.
+- Counter `opencg_ossie_imports_total{outcome}`, `outcome` one of `imported`, `unchanged`, `rejected` (`400`, `403`, `409`, `413`, `422`) or `error`; and the existing stage histogram under stage `ossie_import`.
 - Span `pipeline.ossie_import` with the Ossie version, element counts, skips and status.
 - No model call, so no token accounting.
 
@@ -192,7 +194,7 @@ This change isn't a benchmark row: it doesn't change retrieval, and the benchmar
 - **Exact names meet fewer extracted concepts than people expect.** `order_line_item` and "Order line item" stay separate concepts. Owners merge them, and the open question below asks whether a matching pass is wanted.
 - **Promoting a candidate the importer can't see.** A confidential candidate with the same name becomes confirmed. Confirmation never widens visibility, and the audit row records who did it.
 - **Removed elements linger as confirmed concepts.** A term dropped from the model loses the model's source but keeps its state. It is invisible to callers who saw it only through the model, and the audit log names it for an owner.
-- **A wide model writes many audit and lineage rows.** About two rows per element per changed import, so a 500-element model writes about 1,000 rows each time it changes. Unchanged re-imports write none.
+- **A wide model writes many audit and lineage rows.** Each concept writes a source row, a link, its evidence, and an audit and a lineage row (with its input) for both the concept and the link; each edge writes evidence, an audit row and a lineage row with its input. A 500-element model writes roughly 6,000 rows each time it changes. Unchanged re-imports write none.
 - **Rollback.** The script only adds a vocabulary row and widens checks. Reverting the code leaves them unused; imported rows stay as confirmed concepts that an owner can tombstone, or that disappear for readers once the model's entity is tombstoned and its classification is no longer entitled.
 
 ## Migration Plan

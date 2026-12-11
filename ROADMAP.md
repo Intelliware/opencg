@@ -326,7 +326,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 - **Status:** proposed
 - **Size:** M
-- **Capabilities:** knowledge-graph
+- **Capabilities:** knowledge-graph, retrieval-pipeline, entitlement-audit
 - **Depends on:** add-domain-ontology
 - **Source:** auto-ontology evaluation (2026-11-27)
 - **Owner:** `emphilip`
@@ -358,7 +358,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** an organisation that already has an ontology, or wants to curate one in standard tools such as Protégé, can't load it into openCG or get openCG's ontology back out.
 
-**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy, OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. It should reuse `add-ossie-import`'s import writer: the imported document as a catalogue entity, with `import` lineage and audit rows.
+**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy, OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. It should follow `add-ossie-import`'s pattern: the imported document as a catalogue entity that every imported row cites, with `import` lineage and audit rows.
 
 ### add-ontology-admin-ui
 

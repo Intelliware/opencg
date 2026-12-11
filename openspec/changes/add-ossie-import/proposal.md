@@ -10,10 +10,10 @@ This item is in Next, not Now. The Now band's benchmark programme doesn't measur
 
 - **Import route.** `POST /graph/import/ossie` takes one Ossie semantic-model document (YAML or JSON text) and a required classification. It parses the document without YAML aliases or custom tags, checks its structure and references, and writes the result in one transaction. A new OPA action, `graph.import` (admin only), guards it, with a `ROUTE_ACTIONS` entry.
 - **Supported versions.** Ossie core `0.1.1` (the released version, with the `semantic_model` array) and `0.3.0.dev0` as of `apache/ossie@b8040d4` (the flat document). Any other version is rejected with `422`.
-- **The document becomes a catalogue entity.** Each model is stored as one entity with source `ossie`, URI `ossie://<model name>`, the document text as its body, the caller's classification, a SHA-256 content hash and a revision. Every concept, edge, kind assignment and link the import writes cites that entity, so `add-graph-entitlement`'s rules decide who sees them. Nobody sees an imported term unless they may read the model's classification. The entity has no chunks or vectors, so retrieval doesn't return it.
+- **The document becomes a catalogue entity.** Each model is stored as one entity with source `ossie`, URI `ossie://<model name>` (percent-encoded), the document text as its body, the caller's classification, a SHA-256 content hash and a revision. Every concept, edge, kind assignment and link the import writes cites that entity, so `add-graph-entitlement`'s rules decide who sees them. Nobody sees an imported term unless they may read the model's classification. The entity has no chunks or vectors, so retrieval doesn't return it.
 - **Mapping onto the domain ontology** (`add-domain-ontology`):
   - each dataset, field and metric becomes a **confirmed concept**, named by its Ossie reference name (`orders`, `orders.order_date`, `orders.total_amount`, `revenue_per_customer`), with its description and its display name and synonyms as aliases;
-  - each concept gets one of three **built-in kinds**, `Dataset`, `Field` or `Metric`, under a parent `Semantic model` kind, created on first import;
+  - each concept gets one of three **built-in kinds**, `Semantic dataset`, `Semantic field` or `Semantic metric`, under a parent `Semantic model` kind, created on first import and kept out of extraction and induction;
   - fields and dataset-scoped metrics get a **`defined_in` edge** to their dataset, each Ossie relationship becomes a **`references` edge** (a new relationship type) from the many side to the one side, and each metric gets a **`uses` edge** to every field its expression names;
   - each concept gets a confirmed **`defined_in` link** to the model's entity;
   - every write gets an **`import` lineage row** citing the entity, and a **graph audit row**.
@@ -33,12 +33,14 @@ None. The import extends the knowledge graph.
 ### Modified Capabilities
 
 - `knowledge-graph`: Ossie semantic-model import, its mapping, its classification rule, idempotent re-import, the `references` relationship type, the Ossie kinds and the import's schema readiness.
+- `retrieval-pipeline`: `graph.import` joins the list of route actions.
+- `entitlement-audit`: `graph.import` joins the state-changing actions whose allow rows are recorded.
 
 ## Impact
 
-- **Roadmap:** the item's `Depends on` changes from `none` to `add-domain-ontology`, because the import maps onto that change's kinds, links and lineage. `add-ontology-turtle-io` said it would provide a mapping this item reuses; this item now ships first, so that item's Scope is reworded to reuse this item's writer instead.
+- **Roadmap:** the item's `Depends on` changes from `none` to `add-domain-ontology`, because the import maps onto that change's kinds, links and lineage. `add-ontology-turtle-io` said it would provide a mapping this item reuses; this item now ships first and imports a different format, so that item's Scope is reworded to follow this item's pattern (the document as a catalogue entity, `import` lineage and audit) instead.
 - **Database:** new `infra/postgres/init/110_ossie_import.sql` (re-runnable). Existing stacks apply it with `make db-apply SQL=110_ossie_import.sql`.
-- **Pipeline:** new `graph/ossie.py` (parse, validate and map), `storage/ossie.py` (the transactional writer) and `graph/ossie_routes.py`; `app.py`, `security.py` (route action, state-changing set), `storage/schema.py` (readiness), and `graph/kinds.py` (keep the Ossie kinds and the Ossie entity out of the text extraction paths, as code kinds are).
+- **Pipeline:** new `graph/ossie.py` (parse, validate and map), `storage/ossie.py` (the transactional writer) and `graph/ossie_routes.py`; `app.py`, `security.py` (route action, state-changing set), `storage/schema.py` (readiness), `graph/lineage.py` (the `import` activity), and `graph/kinds.py` (keep the Ossie kinds and the Ossie entity out of the text extraction paths, as code kinds are).
 - **Policy:** `graph.import` in `infra/opa/data/opencg.json`, a policy test, and a new revision.
 - **Shared:** an `OssieImportResult` wire type in `packages/shared` and `packages/shared-py`; the `ossie` kind origin, `import` link origin and `import` lineage activity; a counter `opencg_ossie_imports_total{outcome}` in `metrics.py`.
 - **Cost:** none. The import makes no model calls, so there is nothing to token-account.
