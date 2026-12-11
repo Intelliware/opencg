@@ -182,24 +182,51 @@ export interface VectorSearchResponse {
 
 // --- Admin: ingestion ------------------------------------------------------
 
+export type SourceRunStatus = "scheduled" | "running" | "retrying" | "failed" | "manual";
+
+/** One configured source of a connector. Never carries its options or secrets. */
+export interface SourceStatus {
+  name: string;
+  classification: string;
+  every_minutes?: number | null;
+  status: SourceRunStatus;
+  last_run_at?: string | null;
+  last_status?: "succeeded" | "failed" | null;
+  last_error?: string | null;
+  next_run_at?: string | null;
+  /** Consecutive failures; null when the saved state can't be read. */
+  error_count?: number | null;
+  /** Chunks whose embedding failed in the last run. */
+  embed_errors?: number | null;
+}
+
 export interface ConnectorStatus {
   name: string;
   supported: boolean;
   reason?: string;
+  sources?: SourceStatus[];
 }
 
 export type IngestionRunStatus = "queued" | "running" | "succeeded" | "failed";
+export type IngestionRunTrigger = "manual" | "schedule" | "retry";
 
 export interface IngestionRun {
   run_id: string;
   connector: string;
-  repo?: string;
+  repo?: string | null;
   started_at: string;
   finished_at?: string | null;
   status: IngestionRunStatus;
   parents?: number;
   chunks?: number;
   error?: string | null;
+  classification?: string;
+  requested_by?: string | null;
+  /** The configured source's name; null for a one-off run. */
+  source?: string | null;
+  trigger?: IngestionRunTrigger;
+  tombstoned?: number | null;
+  embed_errors?: number | null;
 }
 
 // --- Knowledge graph -------------------------------------------------------

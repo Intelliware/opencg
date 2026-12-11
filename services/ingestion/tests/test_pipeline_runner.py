@@ -6,7 +6,7 @@ from typing import ClassVar
 import pytest
 from opencg_ingestion import pipeline_runner
 from opencg_ingestion.chunking import Chunk
-from opencg_ingestion.connectors.git import GitDocument
+from opencg_ingestion.connectors.git import GitDocument, _stable_id
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_shared import openCGConfig
 from opencg_shared.config import EmbeddingProfileCfg
@@ -262,8 +262,9 @@ def _text_only(monkeypatch):
 
 
 def _doc(index: int) -> GitDocument:
+    # A stable ID, as the connector framework checks it on every fetched document.
     return GitDocument(
-        entity_id=f"obs-parent-{index}",
+        entity_id=_stable_id("default", f"git://repo/{index}.md"),
         title=f"{index}.md",
         body=f"document {index}",
         source="git",
