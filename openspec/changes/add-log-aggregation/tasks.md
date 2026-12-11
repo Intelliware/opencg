@@ -35,12 +35,12 @@
 
 ## 5. Overlay, collector, Loki and Grafana (D4, D6, D10)
 
-- [ ] 5.1 `infra/loki/loki.yaml` (single binary, filesystem, TSDB `v13`, `limits_config.retention_period: 72h` with compactor `retention_enabled` and `delete_request_store: filesystem`, reporting off)
-- [ ] 5.2 `infra/otel/otel-collector.loki.yaml` (`otlphttp/loki` and only the `service.pipelines.logs` key, so the traces pipeline of the Tempo file is not replaced); the overlay's collector `command` and healthcheck load all three configs
-- [ ] 5.3 Overlay: `loki` service at `grafana/loki:3.7.11`, loopback `${OPENCG__LOKI__HOST_PORT:-3100}`, `loki-data` volume, Grafana depends on it; `OPENCG__TELEMETRY__EXPORT_LOGS: "true"` on the pipeline, ingestion, MCP server and admin UI
-- [ ] 5.4 Grafana datasources: `opencg-loki` with the `trace_id` derived field (label matcher) to Tempo; Tempo `tracesToLogsV2`; `customQuery: true`, `filterByTraceID: false`, `filterBySpanID: false`; Grafana variables escaped as `$${...}`. Prometheus job `loki`
-- [ ] 5.5 `scripts/check-dashboards.py` accepts `opencg-loki`; its test
-- [ ] 5.6 Offline validation: `otelcol-contrib validate` on the three merged collector configs and `loki -verify-config` on `loki.yaml`, each with a one-off `docker run --rm` of the pinned image (no compose); `make check-dashboards` (promtool on `prometheus.yml`)
+- [x] 5.1 `infra/loki/loki.yaml` (single binary, filesystem, TSDB `v13`, `limits_config.retention_period: 72h` with compactor `retention_enabled` and `delete_request_store: filesystem`, reporting off)
+- [x] 5.2 `infra/otel/otel-collector.loki.yaml` (`otlphttp/loki` and only the `service.pipelines.logs` key, so the traces pipeline of the Tempo file is not replaced); the overlay's collector `command` and healthcheck load all three configs
+- [x] 5.3 Overlay: `loki` service at `grafana/loki:3.7.11`, loopback `${OPENCG__LOKI__HOST_PORT:-3100}`, `loki-data` volume, Grafana depends on it; `OPENCG__TELEMETRY__EXPORT_LOGS: "true"` on the pipeline, ingestion, MCP server and admin UI
+- [x] 5.4 Grafana datasources: `opencg-loki` with the `trace_id` derived field (label matcher) to Tempo; Tempo `tracesToLogsV2`; `customQuery: true`, `filterByTraceID: false`, `filterBySpanID: false`; Grafana variables escaped as `$${...}`. Prometheus job `loki`
+- [x] 5.5 `scripts/check-dashboards.py` accepts `opencg-loki`; its test
+- [x] 5.6 Offline validation: `otelcol-contrib validate` on the three merged collector configs and `loki -verify-config` on `loki.yaml`, each with a one-off `docker run --rm` of the pinned image (no compose); `make check-dashboards` (promtool on `prometheus.yml`)
 
 ## 6. Smoke and CI (D9)
 
