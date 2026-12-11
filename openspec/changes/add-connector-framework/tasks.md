@@ -37,8 +37,8 @@
 
 ## 6. Admin UI
 
-- [ ] 6.1 `ConnectorCard` source rows; stories for healthy, retrying and failed sources; unit tests
-- [ ] 6.2 `IngestionRunRow` shows the source name when there is no repository; unit test
+- [x] 6.1 `ConnectorCard` source rows; stories for healthy, retrying and failed sources; unit tests
+- [x] 6.2 `IngestionRunRow` shows the source name when there is no repository; unit test
 
 ## 7. Documentation
 
