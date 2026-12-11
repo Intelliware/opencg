@@ -44,5 +44,5 @@
 
 ## 9. Ship
 
-- [ ] 9.1 `make ci-static`, the pipeline, shared and admin UI test suites, `make smoke` and `make e2e` pass on the branch; open the pull request.
+- [x] 9.1 `make ci-static`, the pipeline, shared and admin UI test suites, `make smoke` and `make e2e` pass on the branch; open the pull request. Rerun 2026-12-11: `make ci-static` passed (it runs the unit suites), and smoke and e2e passed (6.1, 6.2); the pull request is #33.
 - [ ] 9.2 In the archive pull request, run `openspec archive fix-entitled-list-paging` and delete the roadmap item.
