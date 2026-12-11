@@ -10,7 +10,7 @@ The ingestion service SHALL continue to expose connectors through both a CLI bin
 - `chunk(document)` MUST return a chunk plan naming exactly one of the two chunkers below;
 - `metadata(document)` MUST return the catalogue metadata stored on the document and its chunks, and an optional classification key.
 
-Every connector MUST also declare, from its source's settings alone, the source URI prefix it owns: it MUST start with `<connector name>://` and end in `/`. The framework MUST refuse to run a connector whose prefix breaks this, and MUST fail a run when a fetched document breaks the `fetch` rules above. A registry SHALL map each connector name to its class, and the name SHALL be the `source` of every entity it creates, the Qdrant collection its chunks are written to, and the `connector` label of its metrics.
+Every connector MUST also declare, from its source's settings alone, the source URI prefix it owns: it MUST be `<connector name>://`, then at least one character other than `/`, ending in `/`. The framework MUST refuse to run a connector whose prefix breaks this, and MUST fail a run when a fetched document breaks the `fetch` rules above. A registry SHALL map each connector name to its class, and the name SHALL be the `source` of every entity it creates, the Qdrant collection its chunks are written to, and the `connector` label of its metrics.
 
 File discovery for git delegates to `graphify.collect_files(target_path)`, and chunking is **type-aware**: code files use symbol-level chunking via `graphify.extract([path])`, non-code files use the existing paragraph chunker. The connector framework MUST NOT bypass either path. Every newly-ingested document MUST be dispatched by its chunk plan to exactly one of the two chunkers; the default plan dispatches by extension, or to the paragraph chunker when the source sets `force_text`.
 
@@ -31,6 +31,16 @@ File discovery for git delegates to `graphify.collect_files(target_path)`, and c
 - **WHEN** a configured source sets `force_text: true` and its connector yields a `.py` document
 - **THEN** the document is chunked by the paragraph chunker
 - **AND** no code graph is written for it
+
+#### Scenario: Invalid prefix is refused
+
+- **WHEN** a connector registered as `fixture` declares the prefix `fixture:///` or `other://docs/`
+- **THEN** its run fails before `list_changes` is called
+
+#### Scenario: Document breaking the fetch rules fails the run
+
+- **WHEN** a connector's `fetch` returns a document whose `entity_id` is not the stable ID of its `source_uri`
+- **THEN** the run fails and its cursor is not advanced
 
 #### Scenario: A registered connector writes under its own name
 
@@ -167,7 +177,7 @@ The config loader MUST reject a source with a `classification` or map value that
 #### Scenario: Unknown connector stops startup
 
 - **WHEN** a source names `connector: gopher`
-- **THEN** the ingestion service and the CLI fail to start with an error naming the source and `connector`
+- **THEN** the ingestion service and `opencg-ingest source` fail to start with an error naming the source and `connector`
 
 #### Scenario: Invalid options stop startup
 
@@ -215,7 +225,7 @@ A source's `secrets` SHALL map each secret name to a reference with exactly one 
 
 ### Requirement: Secret values never leave the run
 
-A missing secret variable or unreadable secret file MUST fail the run with an error naming the secret and the variable or path, never a value. Secret values MUST NOT be written to Postgres, run records, logs, metrics or spans, nor returned by any endpoint. Before a run error is logged, stored or raised to the caller, every resolved secret value of four characters or more in its text MUST be replaced with `***`, and the raised error MUST NOT chain the original.
+A missing secret MUST fail the run with an error naming the secret and its variable or path, never a value. Secret values MUST NOT reach Postgres, run records, logs, metrics, spans or any endpoint. Before an error is logged, stored or raised, every resolved value of four or more characters in it MUST become `***`. When the run resolved a secret, the raised error MUST NOT chain the original; the run span MUST NOT record the raw exception.
 
 #### Scenario: Missing secret fails the run without a value
 
@@ -249,7 +259,7 @@ The ingestion service SHALL keep one row per tenant and configured source in `op
 
 ### Requirement: Incremental sync cursor
 
-Each run of a configured source SHALL pass its stored cursor to `list_changes`. It MUST save the cursor the change set returns only when every changed item was fetched without an error, every chunk was embedded without an error, the run was not truncated and the deletion pass committed; otherwise it MUST keep the previous cursor.
+Each run of a configured source SHALL pass its stored cursor to `list_changes`. It MUST save the cursor the change set returns only when every changed item was inside the prefix and fetched without an error, every chunk was embedded without an error, the run was not truncated and the deletion pass committed; otherwise it MUST keep the previous cursor.
 
 #### Scenario: Cursor advances after a clean run
 
@@ -262,6 +272,11 @@ Each run of a configured source SHALL pass its stored cursor to `list_changes`. 
 - **WHEN** a run starts from cursor `c1` and fetching one changed item raises
 - **THEN** the other items are ingested
 - **AND** the stored cursor stays `c1`
+
+#### Scenario: An item outside the prefix holds the cursor
+
+- **WHEN** a run starts from cursor `c1` and its change set lists an item outside the connector's prefix
+- **THEN** the item is not fetched and the stored cursor stays `c1`
 
 #### Scenario: An embedding failure holds the cursor
 
@@ -351,7 +366,7 @@ After a run ingests its changed items, the ingestion service SHALL tombstone eve
 
 ### Requirement: Deletion tombstones are audited and confined
 
-Each tombstone from a reported deletion MUST insert one `opencg.access_audit_log` row in its transaction: `service = ingestion`, `action = entity.tombstone`, `resource` = the entity ID, `decision = allow`, `reason = source_deleted`, `correlation_id` = the run ID, and the run's actor as principal, roles and auth method. A failed tombstone or audit insert MUST fail the run. A deleted URI outside the connector's prefix MUST fail the run before anything is tombstoned.
+Each tombstone from a reported deletion MUST insert one `opencg.access_audit_log` row in its transaction: `service = ingestion`, the configured `tenant`, `action = entity.tombstone`, `resource` = the entity ID, `decision = allow`, `reason = source_deleted`, `correlation_id` = the run ID, and the run's actor as principal, roles and auth method. A failed tombstone or audit insert MUST fail the run. A deleted URI outside the connector's prefix MUST fail the run before anything is tombstoned.
 
 #### Scenario: One audit row per tombstone
 
@@ -459,7 +474,7 @@ A source's `status` MUST be `running` while a run of it is in progress, `manual`
 
 ### Requirement: Run records name their source
 
-Every `GET /runs/recent` entry SHALL carry `source` (the configured source's name, or `null` for a one-off run), `trigger` (`manual` for `POST /run/git`, `schedule` for a scheduled run, `retry` for a retry) and `tombstoned` (the entities the run tombstoned, or `null`). Runs the scheduler starts MUST be added to the run history with `requested_by = "opencg-scheduler"`.
+Every `GET /runs/recent` entry SHALL carry `source` (the configured source's name, or `null` for a one-off run; a configured source's run has `repo = null`), `trigger` (`manual` for `POST /run/git`, `schedule` for a scheduled run, `retry` for a retry) and `tombstoned` (the entities the run tombstoned, or `null`). Runs the scheduler starts MUST be added to the run history with `requested_by = "opencg-scheduler"`.
 
 #### Scenario: Scheduled run is listed
 
@@ -473,7 +488,7 @@ Every `GET /runs/recent` entry SHALL carry `source` (the configured source's nam
 
 ### Requirement: Source runs are audited
 
-Each scheduled run, and each `opencg-ingest source` run, MUST write one `ingestion.run` allow row to `opencg.access_audit_log` before it starts: `service = ingestion`, `resource` = the source name, `correlation_id` = the run ID, the run's actor (`opencg-scheduler` with auth method `scheduler`, or `opencg-ingest` with `cli`), `reason` = `scheduled` or `cli`, and `NULL` policy columns. A failed audit insert MUST stop the run before it starts.
+Each scheduled run, and each `opencg-ingest source` run, MUST write one `ingestion.run` allow row to `opencg.access_audit_log` before it starts: `service = ingestion`, the configured `tenant`, `resource` = the source name, `correlation_id` = the run ID, the run's actor (`opencg-scheduler` with auth method `scheduler`, or `opencg-ingest` with `cli`), `reason` = `scheduled` or `cli`, and `NULL` policy columns. A failed audit insert MUST stop the run before it starts.
 
 #### Scenario: Scheduled run is audited
 
@@ -526,12 +541,17 @@ The git connector SHALL implement the interface as `GitConnector`, registered as
 
 ### Requirement: Git source URLs are checked
 
-A configured git source whose `repo_url` contains a password MUST fail the startup check. So MUST any two configured sources whose URI prefixes are equal or one starts with the other, such as two git sources whose URLs end in the same repository name, because they would share source URIs.
+A configured git source whose `repo_url` contains a password MUST fail the startup check. So MUST any two configured sources whose URI prefixes are equal or one starts with the other, such as two git sources whose URLs end in the same repository name, because they would share source URIs. Every run of a configured git source MUST pass its `repo_url` through `validate_repo_url` with `ingestion.git.allowed_hosts` and `local_roots` before cloning.
 
 #### Scenario: Password in a source URL is rejected
 
 - **WHEN** a git source has `repo_url: https://user:<token>@host/repo.git`
 - **THEN** startup fails, naming the source and `repo_url`
+
+#### Scenario: A scheduled clone is guarded like an HTTP one
+
+- **WHEN** a configured git source's `repo_url` resolves to a private address and its host is not in `ingestion.git.allowed_hosts`
+- **THEN** the run fails before cloning, with the URL guard's reason
 
 #### Scenario: Colliding repository names are rejected
 
