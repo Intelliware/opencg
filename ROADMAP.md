@@ -469,15 +469,27 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-helm-chart
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** L
-- **Capabilities:** new: deployment
+- **Capabilities:** deployment
 - **Depends on:** add-local-prod-profile
 - **Source:** auto-ontology evaluation (2026-11-27)
 
 **Problem:** openCG runs only under Docker Compose.
 
-**Scope:** a Helm chart for Kubernetes with external Postgres, Qdrant, Valkey and OIDC, published from CI.
+**Scope:** a Helm chart for Kubernetes with external Postgres, Qdrant, Valkey, embeddings and OIDC, fail-safe production settings, secrets only by reference, and offline lint, template and kubeconform checks in CI, packaged as a CI artifact. Publishing to a registry is `publish-helm-chart`.
+
+### publish-helm-chart
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** deployment
+- **Depends on:** add-helm-chart
+- **Source:** add-helm-chart design D1
+
+**Problem:** the chart installs only from the repository, and no openCG image is published, so every operator builds and hosts their own images.
+
+**Scope:** on a release tag, build and push the five openCG images and the chart to a registry the owner chooses, with provenance and signatures, one version for chart and images, and the chart's default image registry set to it.
 
 ### add-alerting
 
