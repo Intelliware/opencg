@@ -62,6 +62,18 @@ fi
 if [ "${SMOKE_OBS:-0}" = "1" ]; then
   COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
 fi
+if [ -n "${SMOKE_COMPOSE_EXTRA:-}" ]; then
+  # Space-separated compose override files, applied after every other overlay
+  # (used by tests/smoke/obs-negative.sh).
+  read -r -a _smoke_extras <<<"$SMOKE_COMPOSE_EXTRA"
+  for _smoke_extra in "${_smoke_extras[@]}"; do
+    case "$_smoke_extra" in
+      /*) COMPOSE+=(-f "$_smoke_extra") ;;
+      *)  COMPOSE+=(-f "$ROOT/$_smoke_extra") ;;
+    esac
+  done
+  unset _smoke_extra _smoke_extras
+fi
 COMPOSE+=(--env-file "$ROOT/.env" --profile dev)
 # The bundled Keycloak's secrets: compose reads them only to fill in variables.
 # Added only when the file exists (compose exits on a missing --env-file);

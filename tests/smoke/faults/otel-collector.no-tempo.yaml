@@ -1,0 +1,16 @@
+# Negative-check collector overlay config: drops the otlp/tempo exporter so
+# Tempo never receives traces, while keeping the collector's own Prometheus
+# metrics endpoint on :8888 so the Prometheus targets check still passes.
+
+service:
+  pipelines:
+    traces:
+      exporters: [debug]
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888

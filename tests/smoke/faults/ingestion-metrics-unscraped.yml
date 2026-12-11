@@ -1,0 +1,6 @@
+# Negative-check compose override: mount the broken Prometheus config so the
+# ingestion target goes down.
+services:
+  prometheus:
+    volumes:
+      - ./prometheus.ingestion-unscraped.yml:/etc/prometheus/prometheus.yml:ro

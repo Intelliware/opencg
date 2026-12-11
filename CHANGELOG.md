@@ -21,6 +21,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Observability negative checks** (`add-observability-negative-checks`): `make smoke-obs-negative` (`tests/smoke/obs-negative.sh` and `tests/smoke/faults/`) injects targeted observability faults (`tempo-exporter-removed` and `ingestion-metrics-unscraped`) via `SMOKE_COMPOSE_EXTRA` in `tests/smoke/lib.sh`, verifies `make smoke-obs` goes red for the targeted reason and then green on the clean config, and restores `otel-collector` and `prometheus` on every exit. Runs nightly and on manual dispatch in CI (`observability-negative`).
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;

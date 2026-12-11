@@ -534,6 +534,14 @@ The three backends add about 700 MB of resident memory, measured on 2026-11-12 a
 - **Grafana shows "No data"**: the time range may predate the first scrape, or a family has not been written yet (for example `opencg_provider_errors_total` stays empty until a provider call fails).
 - **Grafana port clash**: move it with `OPENCG__GRAFANA__HOST_PORT` in `.env`.
 
+### Proving the checks can fail
+
+`make smoke-obs-negative` (`tests/smoke/obs-negative.sh`) proves the observability smoke checks catch broken configs. For each row in `tests/smoke/faults/cases.tsv` (`tempo-exporter-removed` and `ingestion-metrics-unscraped`), it passes a compose override via `SMOKE_COMPOSE_EXTRA` to `make smoke-obs` and requires the smoke to fail with that check's error message after the preceding check passes. It then runs a clean `make smoke-obs` and requires it to pass.
+
+The runner recreates `otel-collector` and `prometheus` with broken configs while it runs, so avoid running it against a shared stack. An `EXIT`/`INT`/`TERM` trap restores both containers to the clean overlay config on any stop or interrupt. Full logs for each case are written under `tests/smoke/.obs-negative/`.
+
+To add a fault case, add a compose override under `tests/smoke/faults/` and a tab-separated row to `tests/smoke/faults/cases.tsv` naming the override, the expected failure pattern and the preceding pass line from `tests/smoke/run.sh`.
+
 ## Audit log
 
 Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). The pipeline exposes two read endpoints:
