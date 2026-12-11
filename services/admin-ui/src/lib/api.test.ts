@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_COOKIE, createSession } from "@/lib/auth/session";
 import { MemoryStore, setSessionStoreForTests } from "@/lib/auth/store";
+import { captureLogLinesForTests } from "@/lib/log";
 
 const cookieJar = new Map<string, string>();
 const requestHeaders = new Headers();
@@ -88,7 +89,12 @@ describe("pipeline calls in oidc mode", () => {
     const res = await graphRoute.POST(req, { params: Promise.resolve({ path: ["edges", "e1", "promote"] }) });
     expect(res.status).toBe(200);
     const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.headers).toEqual({ "content-type": "application/json", authorization: "Bearer alice-token" });
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      authorization: "Bearer alice-token",
+      "x-correlation-id": expect.any(String),
+      traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/),
+    });
   });
 
   it("send the user to sign in again on a pipeline 401 from a page read", async () => {
@@ -131,5 +137,49 @@ describe("pipeline calls in oidc mode", () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("pipeline-call log line", () => {
+  let lines: string[];
+  let restore: () => void;
+  beforeEach(() => {
+    lines = [];
+    restore = captureLogLinesForTests(lines);
+  });
+  afterEach(() => restore());
+
+  const callLines = () =>
+    lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.message === "pipeline call");
+
+  it("sends a correlation ID and a sampled traceparent, and logs both without the path", async () => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0, limit: 50, offset: 0 }));
+    await listEntities({ source: "secret-plan" });
+    const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    expect(headers["x-correlation-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    const match = /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/.exec(headers.traceparent ?? "");
+    expect(match).not.toBeNull();
+    const [line] = callLines();
+    expect(line).toMatchObject({
+      level: "info",
+      action: "view entities",
+      method: "GET",
+      status: 200,
+      correlation_id: headers["x-correlation-id"],
+      trace_id: match![1],
+      span_id: match![2],
+    });
+    expect(typeof line!.duration_ms).toBe("number");
+    expect(lines.join("\n")).not.toContain("secret-plan");
+    expect(lines.join("\n")).not.toContain("/entities");
+  });
+
+  it("logs a failed fetch at error and re-throws", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    await expect(tombstoneEntity("git:repo:secret-plan.md")).rejects.toThrow("fetch failed");
+    const [line] = callLines();
+    expect(line).toMatchObject({ level: "error", action: "tombstone this entity", method: "DELETE", error_type: "TypeError" });
+    expect(line).not.toHaveProperty("status");
+    expect(lines.join("\n")).not.toContain("secret-plan");
   });
 });

@@ -28,10 +28,10 @@
 
 ## 4. Admin UI (D3, D4, D5, D8)
 
-- [ ] 4.1 Dependencies `@opentelemetry/api` `1.9.1`, `@opentelemetry/resources` `2.12.0`, and `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` `0.223.0` (the MCP server's versions); lockfile updated
-- [ ] 4.2 `src/lib/log.ts`; `instrumentation-node.ts` installs the `LoggerProvider` when export is on and logs "admin UI started"; the existing `console.*` calls move to the logger
-- [ ] 4.3 `pipelineFetch`: mint `x-correlation-id` and a sampled `traceparent`, log the "pipeline call" line (`status` when a response arrives; `error` on a failed fetch), never the path. `getReadyz` is unchanged
-- [ ] 4.4 Tests: headers sent and valid; line carries both IDs, action, status and duration and no path; failed fetch logs `error` and re-throws; logger redaction and line shape
+- [x] 4.1 Dependencies `@opentelemetry/api` `1.9.1`, `@opentelemetry/resources` `2.12.0`, and `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` `0.223.0` (the MCP server's versions); lockfile updated
+- [x] 4.2 `src/lib/log.ts`; `instrumentation-node.ts` installs the `LoggerProvider` when export is on and logs "admin UI started"; the existing `console.*` calls move to the logger
+- [x] 4.3 `pipelineFetch`: mint `x-correlation-id` and a sampled `traceparent`, log the "pipeline call" line (`status` when a response arrives; `error` on a failed fetch), never the path. `getReadyz` is unchanged
+- [x] 4.4 Tests: headers sent and valid; line carries both IDs, action, status and duration and no path; failed fetch logs `error` and re-throws; logger redaction and line shape
 
 ## 5. Overlay, collector, Loki and Grafana (D4, D6, D10)
 
