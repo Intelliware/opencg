@@ -4,8 +4,8 @@
 
 ## 2. Safe HTTP
 
-- [ ] 2.1 `safe_http.py` (D3): `FetchPolicy`, `check_url`, `check_address` (embedded IPv4 forms, metadata addresses, always-refused and allow-listable categories), `resolve_checked` (every address must pass), `PinnedBackend`, `safe_client` (`trust_env=False`, pinned pool), `safe_get` (redirects re-checked, downgrade refused, sensitive headers dropped across origins, unfollowed redirect with `max_redirects = 0`, deadline, size caps, content type, status), the error classes and `SafeResponse`
-- [ ] 2.2 `test_safe_http.py`: every scenario of `Safe HTTP address checks`, `Safe HTTP connections and redirects` and `Safe HTTP limits`, plus a test that requests go through `PinnedBackend` and that `0.0.0.0/8` is always refused
+- [x] 2.1 `safe_http.py` (D3): `FetchPolicy`, `check_url`, `check_address` (embedded IPv4 forms, metadata addresses, always-refused and allow-listable categories), `PinnedBackend` (every address must pass; each checked address tried in turn), `safe_client` (`trust_env=False`, pinned pool), `safe_get` (redirects re-checked, downgrade refused, sensitive headers dropped across origins, unfollowed redirect with `max_redirects = 0`, deadline, size caps, content type, status), the error classes and `SafeResponse`
+- [x] 2.2 `test_safe_http.py`: every scenario of `Safe HTTP address checks`, `Safe HTTP connections and redirects` and `Safe HTTP limits`, plus a test that requests go through `PinnedBackend` and that `0.0.0.0/8` is always refused
 
 ## 3. Page parsing
 
