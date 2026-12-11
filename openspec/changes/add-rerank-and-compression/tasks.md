@@ -15,8 +15,8 @@
 
 ## 3. Rerank stage (D2, D3, D5, D6)
 
-- [ ] 3.1 `stages/rerank.py`: `run(...)` returning the kept candidates, `rerank_cut` decisions with scores, the score map and usage; no call under two candidates; stable ordering; fallback to fused order with `beyond_top_k` on any reranker error
-- [ ] 3.2 Unit tests with a fake `Reranker`: ordering, ties, the cut and its decisions, one call, the text cut to `max_chars` and the query to 1,000 characters for scoring only, the under-two skip, and each fallback cause
+- [x] 3.1 `stages/rerank.py`: `run(...)` returning the kept candidates, `rerank_cut` decisions with scores, the score map and usage; no call under two candidates; stable ordering; fallback to fused order with `beyond_top_k` on any reranker error
+- [x] 3.2 Unit tests with a fake `Reranker`: ordering, ties, the cut and its decisions, one call, the text cut to `max_chars` and the query to 1,000 characters for scoring only, the under-two skip, and each fallback cause
 
 ## 4. Compression stage (D7)
 

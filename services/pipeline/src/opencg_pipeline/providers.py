@@ -23,7 +23,7 @@ class RerankResponseError(ValueError):
     """The rerank endpoint answered without exactly one finite score per document."""
 
 
-def _error_code(exc: BaseException) -> str | None:
+def provider_error_code(exc: BaseException) -> str | None:
     """Provider error label: the HTTP status, `timeout`, `transport`, `invalid_response`,
     or None (not a provider error)."""
     if isinstance(exc, RerankResponseError):
@@ -61,7 +61,7 @@ def _finish_model_span(
 
 
 def _fail_model_span(span, provider: str, exc: BaseException) -> None:
-    code = _error_code(exc)
+    code = provider_error_code(exc)
     if code is not None:
         record_provider_error(provider, code)
         span.set_attribute("error_code", code)
