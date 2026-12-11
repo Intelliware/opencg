@@ -202,11 +202,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-structured-data-routing
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** mcp-server, retrieval-pipeline
+- **Capabilities:** mcp-server, retrieval-pipeline, entitlement-audit
 - **Depends on:** add-answerability-check
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
 
