@@ -9,10 +9,10 @@ The assemble stage also has two blunt edges. Identical text from two entities (f
 ## What Changes
 
 - **A rerank stage** (span `pipeline.rerank`) between entitlement and assembly, behind `retrieval.rerank.enabled` (default off):
-  - access control keeps up to a rerank pool of `max(top_k, retrieval.rerank.candidates)` allowed candidates (default 30, capped at 200), instead of `top_k`;
+  - access control keeps up to a rerank pool of `max(top_k, retrieval.rerank.candidates)` allowed candidates (default 20, capped at 200), instead of `top_k`;
   - the reranker scores every allowed candidate in the pool against the query, in one call;
   - the stage keeps the `top_k` best by rerank score and records the rest in the audit row as `drop` / `rerank_cut`;
-  - if the reranker fails or times out, the stage falls back to fused order cut to `top_k`, exactly as with rerank off. The fallback is counted and recorded on the span.
+  - if the reranker fails or times out, the stage falls back to the pool's fused order cut to `top_k`, and the request still succeeds. The fallback is counted, recorded on the span, and visible in the audit row.
 - **A reranker provider seam:** a `Reranker` protocol with one adapter for the widely used rerank API (`POST /v1/rerank`, the Jina and Cohere request shape), configured as `providers.rerank` like `embeddings` and `chat`. This is the minimal seam `add-provider-adapters` later folds into its registry.
 - **A local cross-encoder** for the stage: `bge-reranker-v2-m3` (Apache-2.0) served by the llama.cpp server, as an optional `reranker` compose service under its own `rerank` profile (`make up-d RERANK=1`, `make demo-up RERANK=1`). Ollama has no rerank endpoint, so it can't serve this. The service has no host port; the image and the model file are pinned.
 - **A compression stage** (span `pipeline.compress`) before assembly, behind `retrieval.compression.enabled` (default off). It fits the budget by dropping whole fragments first:
@@ -30,7 +30,7 @@ None.
 
 ### Modified Capabilities
 
-- `retrieval-pipeline`: new requirements for the rerank stage, its fallback, its token accounting, and the compression stage. They add to "Entitlement enforcement at assembly" rather than modifying it, because `improve-retrieval-basics` modifies that requirement and is not yet archived.
+- `retrieval-pipeline`: "Entitlement enforcement at assembly" uses the rerank pool in place of `top_k` when rerank is on. `improve-retrieval-basics` also modifies that requirement and isn't archived yet; this change depends on it and archives after it, so its block is that change's text plus the pool. New requirements for the switches, the rerank stage, its fallback and token accounting, and the compression stage.
 - `model-providers`: "Provider-agnostic adapter interface" now has one protocol, `Reranker`; embeddings and chat stay concrete clients until `add-provider-adapters`. New requirements for the rerank API adapter and the `providers.rerank` config block.
 
 ## Impact

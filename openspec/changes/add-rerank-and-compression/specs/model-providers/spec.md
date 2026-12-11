@@ -26,6 +26,11 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 - **WHEN** the client reranks the query "fee" against two documents
 - **THEN** it sends one `POST /v1/rerank` whose JSON body has `model`, `query` and `documents`, and no `top_n`
 
+#### Scenario: Key set adds the Authorization header
+
+- **WHEN** the client is configured with `api_key = "<API_KEY>"`
+- **THEN** the request carries `Authorization: Bearer <API_KEY>`
+
 #### Scenario: No key, no Authorization header
 
 - **WHEN** the client is configured with `api_key = null`
@@ -33,12 +38,18 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 
 ### Requirement: Rerank API adapter response
 
-`RerankApiClient` SHALL accept a response only when its `results` name every document index exactly once, each with a numeric `relevance_score`, and MUST return the scores in input order. Any other response MUST raise an error and increment `opencg_provider_errors_total{provider,error_code="invalid_response"}`. HTTP errors, timeouts and transport errors MUST count as they do for the other clients.
+`RerankApiClient` SHALL accept a response only when it is a JSON object whose `results` name every document index exactly once, as an integer, each with a finite numeric `relevance_score` (booleans are not numbers), and MUST return the scores in input order. Any other response MUST raise an error and increment `opencg_provider_errors_total{provider,error_code="invalid_response"}`. HTTP errors, timeouts and transport errors MUST count as they do for the other clients.
 
 #### Scenario: Scores mapped back by index
 
 - **WHEN** the response's `results` are `[{"index": 1, "relevance_score": 2.1}, {"index": 0, "relevance_score": 0.3}]`
 - **THEN** the returned scores are `[0.3, 2.1]`
+
+#### Scenario: Non-JSON or non-finite responses rejected
+
+- **WHEN** an HTTP 200 response's body is not JSON, or a `relevance_score` is `NaN` or `true`
+- **THEN** the client raises
+- **AND** `opencg_provider_errors_total{error_code="invalid_response"}` increases by one
 
 #### Scenario: Duplicate index rejected
 
@@ -48,7 +59,7 @@ The pipeline SHALL provide `RerankApiClient`, a `Reranker` for the rerank API se
 
 ### Requirement: Rerank API adapter usage
 
-`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, else an estimate of a quarter of the characters sent, and MUST emit a `model.rerank` span with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` on every call.
+`RerankApiClient` SHALL report input tokens from the response's `usage.prompt_tokens`, else `usage.total_tokens`, else an estimate of a quarter of the characters sent, and MUST emit a `model.rerank` span on every call: with `provider`, `model`, `tokens_in`, `tokens_out`, `latency_ms` and `cost_usd` after a successful call, and with `error_code` and an error status after a failed one.
 
 #### Scenario: Tokens from the response
 
