@@ -48,11 +48,11 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/OPERATIONS.md`: what a complete re-ingest does with removed files and stale chunks, when it skips the sweep, the distinct-repository-name rule, how to find the audit rows (`service = 'ingestion' AND reason = 'source_removed'`), how to restore a file, and the new counter in the Metric catalogue table
-- [ ] 5.2 `docs/ARCHITECTURE.md`: both Qdrant notes, in the Qdrant section and in Business rules (swept chunks' points are deleted; admin tombstones keep theirs); the README Quickstart's example summary line gains `tombstoned=0`
-- [ ] 5.3 `docs/API.md`: `/runs/recent` carries `tombstoned`
-- [ ] 5.4 `CHANGELOG.md`: an Unreleased entry, including the first-run-after-upgrade behaviour
-- [ ] 5.5 `make check-docs`
+- [x] 5.1 `docs/OPERATIONS.md`: what a complete re-ingest does with removed files and stale chunks, when it skips the sweep, the distinct-repository-name rule, how to find the audit rows (`service = 'ingestion' AND reason = 'source_removed'`), how to restore a file, and the new counter in the Metric catalogue table
+- [x] 5.2 `docs/ARCHITECTURE.md`: both Qdrant notes, in the Qdrant section and in Business rules (swept chunks' points are deleted; admin tombstones keep theirs); the README Quickstart's example summary line gains `tombstoned=0`
+- [x] 5.3 `docs/API.md`: `/runs/recent` carries `tombstoned`
+- [x] 5.4 `CHANGELOG.md`: an Unreleased entry, including the first-run-after-upgrade behaviour
+- [x] 5.5 `make check-docs`
 
 ## 6. Verify
 

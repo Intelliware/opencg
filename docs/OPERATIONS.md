@@ -255,6 +255,33 @@ URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checke
 
 Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
 
+### What re-ingest does with removed files
+
+A complete re-ingest also removes what the repository no longer holds. Every file in openCG is stored under `git://<repo-name>/<path>`, where `<repo-name>` is the last segment of the repository URL. After a run has processed every file, it tombstones each live entity under that prefix that it did not write:
+
+- a file deleted or renamed upstream, and every chunk under it;
+- a chunk that a changed file no longer produces, such as a removed section or function;
+- a file the run now skips: larger than 1 MB, no longer valid UTF-8, or newly listed in `.graphifyignore`.
+
+It then deletes the vector points of every tombstoned chunk under the prefix. The summary line ends with `tombstoned=<n>`, the number of entities tombstoned, and `GET /runs/recent` shows the same count as `tombstoned`.
+
+The sweep never runs when it can't trust the tree:
+
+- A run that fails, or whose file listing fails, tombstones nothing.
+- A run stopped early by `--max-documents` or `--max-chunks` skips the sweep and reports `tombstoned=skipped`.
+- A file that is found but can't be read keeps its rows, in case the error is temporary.
+- A row another run wrote after this run started is kept.
+
+Give each repository a distinct last path segment. Two URLs ending in the same name, such as `https://<host>/a/docs` and `https://<host>/b/docs`, share one prefix, so ingesting one tombstones the other's files that it lacks. Re-ingesting the other restores them.
+
+Each tombstone is recorded in `opencg.access_audit_log` with the run ID as `correlation_id`, `service = 'ingestion'` and `reason = 'source_removed'`. The principal is the person who started the run over HTTP, or `opencg-ingest` with `auth_method = 'cli'` for the CLI. To list a run's tombstones:
+
+```bash
+tests/smoke/fixture.sh sql "SELECT created_at, principal, resource FROM opencg.access_audit_log WHERE service = 'ingestion' AND reason = 'source_removed' ORDER BY id DESC LIMIT 50"
+```
+
+To restore a file, put it back in the repository and ingest again: the upsert clears the tombstone and re-creates its vector points.
+
 Re-run text graph extraction without re-embedding:
 
 ```bash
@@ -359,7 +386,7 @@ curl http://localhost:8000/entities/<entity_id>
 curl -X DELETE http://localhost:8000/entities/<entity_id>
 ```
 
-Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. Qdrant points are not deleted: every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
+Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. It does not cascade to the entity's chunks. Qdrant points are not deleted (re-ingest deletes them only for content removed from the source; see [What re-ingest does with removed files](#what-re-ingest-does-with-removed-files)): every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
 
 ## Changing the embedding profile
 
@@ -493,6 +520,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_audit_writes_total` | `log` (`retrieval`, `graph`), `outcome` | pipeline |
 | `opencg_ingestion_runs_total` | `connector`, `status` | ingestion |
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
+| `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |

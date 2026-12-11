@@ -66,7 +66,7 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
 
-   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none tombstoned=0`.
 
 4. Ask the pipeline a question directly:
 

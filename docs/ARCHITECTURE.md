@@ -171,7 +171,7 @@ Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on
 
 There is one collection per source, named `<collection_prefix><source>` (default `default__git`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
 
-The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time, not written to Qdrant.
+The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time. A tombstone from the admin API leaves its point in place; a re-ingest deletes the points of chunks whose content left the source.
 
 ### Valkey
 
@@ -181,7 +181,8 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
 - **Audit on every retrieval.** Each retrieval writes one audit row recording every candidate's decision and the policy revision.
-- **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search, while its Qdrant point stays. Re-ingesting the source clears the tombstone. Tombstoning does not cascade to chunks.
+- **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search. Re-ingesting the source clears the tombstone. An admin tombstone does not cascade to chunks and keeps the Qdrant point.
+- **Removed source content is tombstoned.** After a complete git run (every file processed, no limit reached), each live entity under the repository's `git://<repo-name>/` prefix that the run did not write is tombstoned, chunks first, with one access audit row each, and its chunks' vector points are deleted. Failed or truncated runs, unreadable files and rows written after the run started are never tombstoned.
 - **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.
 - **Graph states.** Code relationships from graphifyy are written `confirmed`. Relationships extracted from text stay `candidate` until an operator promotes them. Those below `OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE` (0.6) or with an unknown type are dropped.
 - **Extraction is best-effort.** Extractor failures are logged and counted, and never fail an ingest.
