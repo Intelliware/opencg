@@ -45,7 +45,8 @@ Code extraction MUST NOT call any chat model. Code extraction MUST be best-effor
 #### Scenario: Chunks and graph share one extraction
 
 - **WHEN** ingestion processes a code file
-- **THEN** every chunk's `symbol_id` is the `id` of a node in the graph passed to `graph_writer` for that file
+- **THEN** every chunk that carries a `symbol_id` names the `id` of a node in the graph passed to `graph_writer` for that file
+- **AND** chunks from the paragraph fallback carry no `symbol_id`
 
 #### Scenario: Extraction leaves nothing behind
 
@@ -58,7 +59,7 @@ Code extraction MUST NOT call any chat model. Code extraction MUST be best-effor
 
 - **WHEN** ingestion processes a `.py` file that contains only configuration constants (no `def`, no `class`)
 - **THEN** the paragraph chunker handles embedding
-- **AND** no concept or edge rows are written for that file
+- **AND** no symbol concept is written for that file; only the file's own module concept, and edges from it to the modules it imports, may be written
 
 #### Scenario: Extraction failure does not abort the ingest
 
@@ -154,7 +155,7 @@ The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_i
 - **WHEN** a repo is re-ingested without changes, with the same graphifyy release as the previous ingest
 - **THEN** existing symbol chunks have unchanged `entity_id` values
 - **AND** the catalog rows upsert in place (no duplicate rows)
-- **AND** no symbol chunk's `symbol_id` contains a transient temp-file stem
+- **AND** no symbol chunk written by that release has a `symbol_id` containing a transient temp-file stem
 - **AND** the existing graph concepts and edges are unchanged
 
 #### Scenario: First re-ingest after the graphifyy upgrade

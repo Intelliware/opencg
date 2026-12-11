@@ -8,10 +8,10 @@
 ## 1. Negative control and the adapter
 
 - [ ] 1.1 Add the advisory fixture and test (design D11):
-  - `services/ingestion/tests/advisory_fixture.py`, with no pytest import, builds a canary file outside a fixture repository and the `.F90` files with absolute and traversal includes, runs them through `walk_repo`, `_extract_code` and `write_code_graph` against a recording fake connection, and reports where the canary appears and which of the expected subroutines (`s()`, `t()`) were stored. Run as a script, it prints the result and exits non-zero on a leak or a missing subroutine;
+  - `services/ingestion/tests/advisory_fixture.py`, with no pytest import, builds a canary file outside a fixture repository and the `.F90` files with absolute and traversal includes, runs them through `walk_repo`, `_extract_code` and `write_code_graph` against a recording fake connection, and reports where the canary appears and which of the expected subroutines (`s()`, `t()`) were stored. It also holds the stand-in `cpp` (which logs every file it opens) and the logging wrapper for the real `cpp` (which records its arguments, its stdin and the contents of every regular file its arguments name). Run as a script, it uses the wrapper around the real `cpp`, prints the result and exits non-zero on a leak, on a wrapper record that shows `cpp` could open a file (a regular-file argument other than `/dev/null`, or an `#include` directive in what it was given), or on a missing subroutine;
   - `services/ingestion/tests/test_graphifyy_advisory.py` calls it under `tmp_path` with the stand-in `cpp` first on `PATH`, plus a real-GNU-`cpp` variant, behind a logging wrapper, that is skipped otherwise. It asserts:
     - the canary is absent from nodes, edges, chunk text, chunk metadata and SQL arguments;
-    - the stand-in's open log, or the wrapper's record of arguments and input, doesn't contain the canary path;
+    - the stand-in's open log doesn't contain the canary path; with the real `cpp`, the wrapper's record shows no regular-file argument except `/dev/null` and no `#include` directive in the input or argument files;
     - subroutines `s()` and `t()`, defined in the fixture files' own bodies, are stored
 - [ ] 1.2 Run the test against graphifyy 0.8.38, before the upgrade, and confirm it fails because the canary reaches a concept label. Record the output in the pull request. Don't commit the failing state
 - [ ] 1.3 Move `services/ingestion/pyproject.toml` to `graphifyy>=0.9.70,<0.10` and run `uv lock --upgrade-package graphifyy`. Check that the lock diff only touches graphifyy (design D1)
@@ -72,12 +72,12 @@
 - [ ] 4.2 `make test-ingestion test-pipeline test-shared test-scripts`
 - [ ] 4.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
 - [ ] 4.4 `openspec validate upgrade-graphifyy --strict`
-- [ ] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp` behind the logging wrapper. Expect no leak, no canary path in the wrapper's record, and both subroutines. Remove the image afterwards
+- [ ] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp` behind the logging wrapper. Expect no leak, a wrapper record that shows `cpp` could open no file, and both subroutines. Remove the image afterwards
 
 ## 5. Live stack (owner)
 
 - [ ] 5.1 Rebuild and restart ingestion with graphifyy 0.9.129: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion`, then `make up-d` (`make up-d` alone reuses the old image)
-- [ ] 5.2 `make smoke`: the "code graph populated" check passes and the code-graph edges carry `graphifyy/0.9.129`
+- [ ] 5.2 `make smoke`: the "code graph populated" check passes. Its `LIKE 'graphifyy/%'` also matches the old `graphifyy/0.0.0`, so also run `SELECT DISTINCT extractor_version FROM opencg.relationship_edge WHERE updated_at > now() - interval '1 hour' AND extractor_version LIKE 'graphifyy/%'` (`docker compose -f infra/compose/docker-compose.yml --env-file .env exec -T postgres psql -U opencg -d opencg -Atc "<query>"`) and expect only `graphifyy/0.9.129`
 - [ ] 5.3 `make e2e`
 - [ ] 5.4 Ingest the same repository twice (`make ingest-git REPO=<repo-url>` twice). Check that the second run adds no code-chunk rows: `SELECT count(*) FROM opencg.entity WHERE metadata ? 'symbol_id'` is unchanged
 
