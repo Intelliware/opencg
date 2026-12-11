@@ -1,6 +1,6 @@
 ## Context
 
-`infra/postgres/init/030_audit.sql` creates `opencg.audit_log` as `PARTITION BY RANGE (created_at)` with primary key `(id, created_at)` and a single `DEFAULT` partition. Its comment says "a future enrichment job pre-creates next-week partitions"; none exists. The row trigger `audit_log_no_update` forbids `DELETE` and every `UPDATE` except setting `legal_hold`. In Postgres 16 a row trigger defined on a partitioned table is cloned onto every partition, including ones created later, and so are indexes defined on the parent.
+`infra/postgres/init/030_audit.sql` creates `opencg.audit_log` as `PARTITION BY RANGE (created_at)` with primary key `(id, created_at)` and a single `DEFAULT` partition. Its comment says "a future enrichment job pre-creates next-week partitions"; none exists. The row trigger `audit_log_no_update` forbids `DELETE`, clearing `legal_hold`, and any change to another column (an `UPDATE` that changes nothing is allowed). In Postgres 16 a row trigger defined on a partitioned table is cloned onto every partition, including ones created later, and so are indexes defined on the parent.
 
 `AuditCfg.retention_days` (default 90) is loaded from `opencg.yaml` but read by nothing. The pipeline is the only writer of `audit_log` (`storage/audit.py`) and already opens a Postgres pool in its lifespan.
 
@@ -36,7 +36,7 @@ On a running deployment the default partition already holds rows for the current
 
 ### D4. The pipeline schedules the function under an advisory lock
 
-A background `asyncio` task, started in `app.py`'s lifespan after the audit pool connects and cancelled on shutdown, runs at startup and then every `audit.partitions.check_interval_hours` (default 24, minimum 1). Each run takes `pg_try_advisory_lock` on a fixed key so only one replica does the work; a replica that doesn't get the lock skips that run. With the default four weeks ahead and a daily check, a pipeline down for up to four weeks still finds partitions waiting.
+A background `asyncio` task, started in `app.py`'s lifespan after the audit pool connects and cancelled on shutdown, runs at startup and then every `audit.partitions.check_interval_hours` (default 24, minimum 1). Each run checks out one connection, opens a transaction on it, and takes `pg_try_advisory_xact_lock` on a fixed key in that transaction; only when it returns true does it call `ensure_audit_partitions` on the same connection and transaction. The lock is released when the transaction ends, so no pooled connection keeps it after release and no other checkout can run the function without it. A session-level `pg_try_advisory_lock` is rejected: it is reentrant and outlives the checkout, and the audit pool has up to four connections. A replica that doesn't get the lock skips that run. With the default four weeks ahead and a daily check, a pipeline down for up to four weeks still finds partitions waiting.
 
 Errors never escape the task: a missing function (`undefined_function`, the script not applied) counts `reason="missing_function"` and logs once per process with the `make db-apply` command; a lock timeout counts `reason="lock_timeout"`; anything else counts `reason="error"`. Retrieval and `/readyz` are unaffected, because a missing weekly partition only means rows land in the default partition, as they do today.
 
@@ -44,7 +44,7 @@ Errors never escape the task: a missing function (`undefined_function`, the scri
 
 ### D5. A read-only partition report, not an automatic drop
 
-`opencg.audit_partitions()` returns, per partition of `audit_log` (the default included): `partition`, `range_from`, `range_to` (NULL for the default), `has_legal_hold` (`EXISTS (... WHERE legal_hold)`), and `past_retention` (`range_to <= now() - retention_days`, with `retention_days` passed as an argument, default 90; always false for the default partition). It is a `STABLE` SQL function with no side effects.
+`opencg.audit_partitions()` returns, per partition of `audit_log` (the default included): `partition`, `range_from`, `range_to` (NULL for the default), `has_legal_hold` (`EXISTS (... WHERE legal_hold)`), and `past_retention`, with `retention_days` passed as an argument (default 90): `false` for the default partition, `false` for every partition when `retention_days` is 0 (0 means nothing is past retention), and otherwise `range_to <= now() - make_interval(days => retention_days)`. The explicit cases keep the value from being NULL for the default partition and from marking every finished week when the argument is 0. It is a `STABLE` SQL function with no side effects.
 
 ### D6. Retention is a documented operator procedure
 
@@ -52,12 +52,13 @@ Errors never escape the task: a missing function (`undefined_function`, the scri
 
 1. Run `SELECT * FROM opencg.audit_partitions(<retention_days>);`.
 2. For each row with `past_retention` true and `has_legal_hold` false: `ALTER TABLE opencg.audit_log DETACH PARTITION opencg.<partition> CONCURRENTLY;`.
+   `DETACH PARTITION ... CONCURRENTLY` cannot run inside a transaction block, so run each detach as its own statement (not in `BEGIN`/`COMMIT` or a multi-statement script run as one transaction), and move on only after it returns.
 3. Archive the detached table if your records policy requires it (for example `pg_dump -t opencg.<partition>`).
-4. `DROP TABLE opencg.<partition>;`.
+4. Only after the detach has returned: `DROP TABLE opencg.<partition>;`.
 
 A partition with any row under legal hold is never detached or dropped, and the default partition is never dropped. `DROP TABLE` doesn't fire row triggers, which is exactly why partitioning makes retention possible, and also why the step is left to a human with a records policy rather than automated.
 
-`audit.retention_days` keeps its name and default; the `opencg.yaml` comment changes from "0 disables pruning" to say openCG never drops audit data and the value only drives the report.
+`audit.retention_days` keeps its name and default, and no code reads it. The database cannot see `opencg.yaml`, so the operator passes the configured value as the report's argument in step 1; the function's SQL default of 90 is not read from config and is not the configured value. The `opencg.yaml` comment changes from "0 disables pruning" to: "Retention in days for the audit partition report. openCG never drops audit data; pass this value to `opencg.audit_partitions(<retention_days>)` when you follow the retention procedure in docs/OPERATIONS.md. 0 marks nothing as past retention."
 
 *Alternatives:* an automatic drop job (rejected as the default: deleting audit evidence is a records-management decision an open-source default shouldn't make; listed under Open questions); an event trigger blocking `DROP` of a partition with held rows (rejected for now: an event trigger needs superuser to create and cannot see a table's rows before the drop without fragile `ddl_command_start` parsing).
 
@@ -82,4 +83,3 @@ A partition with any row under legal hold is never detached or dropped, and the 
 
 1. **Automatic retention.** Should a later change add an opt-in drop job (off by default) that follows D6 and refuses partitions with held rows? Conservative default here: no automation, documented procedure only.
 2. **Partitioning the other audit logs.** `graph_audit_log` and `access_audit_log` are plain tables. Converting them needs a table rewrite and is left out; raise it as a roadmap item if their volume warrants it.
-3. **`retention_days = 0`.** The old comment said 0 disables pruning. This change treats 0 as "nothing is past retention" in the report. Confirm that reading.

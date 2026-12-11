@@ -29,7 +29,7 @@ The database SHALL provide `opencg.ensure_audit_partitions(weeks_ahead int)`, wh
 
 ### Requirement: New partitions keep the append-only guarantee
 
-Every partition of `opencg.audit_log` SHALL enforce the same immutability as the parent: `DELETE` MUST fail, and `UPDATE` MUST fail unless its only change sets `legal_hold` from false to true.
+Every partition of `opencg.audit_log` SHALL enforce the same immutability as the parent: `DELETE` MUST fail, an `UPDATE` that clears `legal_hold` MUST fail, and an `UPDATE` that changes any column other than `legal_hold` MUST fail.
 
 #### Scenario: Delete on a weekly partition is refused
 
@@ -44,7 +44,7 @@ Every partition of `opencg.audit_log` SHALL enforce the same immutability as the
 
 ### Requirement: Scheduled partition maintenance
 
-The pipeline SHALL call `ensure_audit_partitions(audit.partitions.weeks_ahead)` (default 4) at startup and then every `audit.partitions.check_interval_hours` (default 24). Each run MUST hold a Postgres advisory lock so that only one replica runs it at a time. It SHALL add the number of created partitions to `opencg_audit_partitions_created_total`.
+The pipeline SHALL call `ensure_audit_partitions(audit.partitions.weeks_ahead)` (default 4) at startup and then every `audit.partitions.check_interval_hours` (default 24). Each run MUST take a transaction-scoped Postgres advisory lock and call the function on the same connection and transaction, so only one replica runs it at a time and the lock ends with the run. It SHALL add the number of created partitions to `opencg_audit_partitions_created_total`.
 
 #### Scenario: Only one replica runs maintenance
 
