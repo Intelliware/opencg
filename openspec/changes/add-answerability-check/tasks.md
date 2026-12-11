@@ -1,7 +1,7 @@
 ## 0. Roadmap
 
 - [x] 0.1 Set `add-answerability-check` in `ROADMAP.md` to `proposed`, and add `improve-retrieval-basics` to its `Depends on`. Edit its Scope to move graph matches to `add-graph-enriched-retrieval`, and add that sentence and `Depends on: add-answerability-check` to `add-graph-enriched-retrieval` (proposal, Deviations; design D7)
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress`
 
 ## 1. Configuration and wire types
 

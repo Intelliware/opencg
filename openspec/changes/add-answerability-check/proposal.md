@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-answerability-check` (Now band, benchmark programme). It depends on `add-benchmark-harness` and, as this proposal adds to the roadmap item, on `improve-retrieval-basics`: it builds on that change's English text search and its `_meta` split of the MCP result, and modifies a requirement that change adds. Retrieval always returns its best fragments, even when nothing in the catalogue covers the question. An agent then answers from weak context instead of saying it can't. The benchmark's unanswerable set is built to expose this: about 100 questions sit near real topics and name a term the corpus never states (a fictional project, a fee that doesn't exist), so dense search finds plausible neighbours and the model quotes a nearby figure.
