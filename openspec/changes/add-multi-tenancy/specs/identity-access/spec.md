@@ -1,0 +1,69 @@
+## MODIFIED Requirements
+
+### Requirement: Principal and tenant claim mapping
+
+A validated token SHALL be mapped to the existing `IdentityContext` shape. `principal` MUST come from the claim named by `OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM` (default `preferred_username`), falling back to `sub` when that claim is absent. `tenant` MUST come from `OPENCG__AUTH__OIDC__TENANT_CLAIM` when set, and otherwise from the configured `tenant`. When the tenant claim is configured, a token without it (or with an empty or non-string value) MUST be rejected with `401 token_invalid`, never mapped to the configured tenant.
+
+#### Scenario: Missing principal claim falls back to sub
+
+- **WHEN** the token has no `preferred_username` claim and `sub = "8f2c…"`
+- **THEN** the identity's principal is `"8f2c…"`
+
+#### Scenario: Missing configured tenant claim is rejected
+
+- **WHEN** `OPENCG__AUTH__OIDC__TENANT_CLAIM=org` and a valid token has no `org` claim
+- **THEN** the response is `401` with `code = "token_invalid"`
+
+#### Scenario: Tenant comes from configuration by default
+
+- **WHEN** `OPENCG__AUTH__OIDC__TENANT_CLAIM` is empty and the configured tenant is `default`
+- **THEN** the identity's tenant is `default`
+
+#### Scenario: Tenant comes from the claim when configured
+
+- **WHEN** `OPENCG__AUTH__OIDC__TENANT_CLAIM=tenant`, `tenancy.tenants` is `[default, acme]` and a valid token has `tenant = "acme"`
+- **THEN** the identity's tenant is `acme`
+
+## ADDED Requirements
+
+### Requirement: Configured tenant list
+
+The pipeline and ingestion services SHALL read `tenancy.tenants` (env `OPENCG__TENANCY__TENANTS`, comma-separated), defaulting to the configured `tenant` alone. Each service MUST refuse to start when a listed name does not match `^[a-z0-9][a-z0-9_-]{0,62}$` or when the configured `tenant` is not in the list.
+
+#### Scenario: Default list is the deployment tenant
+
+- **WHEN** `OPENCG__TENANCY__TENANTS` is unset and `OPENCG__TENANT=default`
+- **THEN** the tenant list is `[default]`
+
+#### Scenario: Invalid tenant name refuses start-up
+
+- **WHEN** `OPENCG__TENANCY__TENANTS=default,Acme Corp`
+- **THEN** the pipeline exits at start-up with an error naming `Acme Corp`
+
+#### Scenario: Deployment tenant missing from the list refuses start-up
+
+- **WHEN** `OPENCG__TENANT=default` and `OPENCG__TENANCY__TENANTS=acme`
+- **THEN** the pipeline exits at start-up with an error naming `default`
+
+### Requirement: Unknown tenants are refused
+
+An authenticated identity whose tenant is not in the tenant list MUST be refused with `403` and body `{"code": "tenant_unknown"}` before any route handler runs. The body MUST NOT list the configured tenants. The refusal MUST write an `access_audit_log` deny row with `action = "authenticate"` and the claimed tenant truncated to 64 characters.
+
+#### Scenario: Token with an unlisted tenant
+
+- **WHEN** `tenancy.tenants` is `[default, acme]` and a valid token has `tenant = "globex"`
+- **THEN** `POST /retrieve` returns `403` with `code = "tenant_unknown"`, no catalogue or vector query runs, and an access audit deny row with tenant `globex` is written
+
+### Requirement: One tenant per request
+
+Every pipeline and ingestion route SHALL take the tenant for its data access and audit rows only from the caller's resolved identity. Route modules MUST NOT read the configured `tenant`; it applies only to the stub identity, API keys, the legacy token and the CLI default.
+
+#### Scenario: Route modules never read the configured tenant
+
+- **WHEN** the unit test suite parses `admin_routes.py`, `graph/routes.py`, `graph/entitlement.py`, `app.py` and the ingestion `server.py`
+- **THEN** none of them reads `tenant` from the configuration object
+
+#### Scenario: API key callers use the deployment tenant
+
+- **WHEN** a dev-environment API key authenticates and `OPENCG__TENANT=default`
+- **THEN** the identity's tenant is `default`

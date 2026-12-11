@@ -579,15 +579,40 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-multi-tenancy
 
-- **Status:** ready
+- **Status:** proposed
+- **Owner:** `emphilip`
 - **Size:** L
-- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit
+- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, smoke-testing
 - **Depends on:** add-graph-entitlement
 - **Source:** README "Not in v0"
 
 **Problem:** a tenant comes from the token, but data is not fully isolated per tenant across every store and route.
 
-**Scope:** tenant isolation in Postgres, Qdrant and the graph on every route, tenant administration, and tests proving that no data crosses tenants.
+**Scope:** tenant isolation in Postgres, Qdrant, the graph and ingestion on every route, a configured tenant list, database and policy backstops, and tests proving that no data crosses tenants. Tenant administration and row-level security moved to `add-tenant-administration` and `add-tenant-row-security` (design D9).
+
+### add-tenant-administration
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** identity-access, catalog-store, vector-index, knowledge-graph, admin-ui
+- **Depends on:** add-multi-tenancy
+- **Source:** split from add-multi-tenancy (design D9)
+
+**Problem:** tenants are a static configured list; there is no way to add, disable or delete one at runtime, and the relationship vocabulary and configuration are shared by every tenant.
+
+**Scope:** a tenant table with create, disable and delete (including Qdrant point and graph clean-up), per-tenant configuration and vocabulary, tenant-scoped OPA data, an admin UI tenant view, and a decision on collections per tenant.
+
+### add-tenant-row-security
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** catalog-store, knowledge-graph, entitlement-audit
+- **Depends on:** add-multi-tenancy
+- **Source:** split from add-multi-tenancy (design D9)
+
+**Problem:** the tenant boundary in Postgres rests on application scoping and composite foreign keys; the database does not itself refuse a read of another tenant's rows.
+
+**Scope:** row-level security with `FORCE ROW LEVEL SECURITY` on every tenant table, a non-owner application role, the tenant set per transaction, and tests proving that a query without the tenant setting returns nothing.
 
 ### add-contributor-guides
 
