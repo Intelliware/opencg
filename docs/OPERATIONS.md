@@ -134,7 +134,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.edit`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -146,7 +146,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph and tombstone rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `graph.write`, `vocab.write`, `ingestion.run`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone and description-edit rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -360,6 +360,21 @@ curl -X DELETE http://localhost:8000/entities/<entity_id>
 ```
 
 Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. Qdrant points are not deleted: every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
+
+### Entity descriptions
+
+Each entity has a one-line description that says what it is about, shown under its title on `/entities` and at the top of its page. Ingestion takes it from the document's own text, with no model call: the front-matter `summary`, else the first prose paragraph, else a code file's docstring or leading comment. It also stores the front-matter `owner` and document type. The fields are listed in [`API.md`](./API.md#catalogue-and-ingestion).
+
+An admin can rewrite a description on the entity page, or reset it to the document's own text. An edited description is kept when the source is re-ingested. Every edit is recorded in `opencg.entity_edit_log`, which is append-only.
+
+**Upgrading an existing stack.** A volume created before descriptions existed has no `description` column, and both services' `/readyz` return `503` naming `096_entity_description.sql`. To add it and fill the existing rows without re-ingesting:
+
+1. Apply the script: `make db-apply SQL=096_entity_description.sql`. `/readyz` returns `200` again.
+2. See what the backfill would change, writing nothing: `make backfill-descriptions DRY_RUN=1`. It prints the rows read, the rows it would change, and the count by source (`front_matter`, `first_paragraph`, `docstring`, `comment`, `edited`, `null`).
+3. Run it: `make backfill-descriptions`.
+4. Run it again. Success is `changed=0`: the backfill changes only rows whose values differ.
+
+The backfill recomputes the description, owner and front matter from each row's stored text, tombstoned rows included. It keeps an admin's edited description and leaves every other column alone, including `updated_at` and `content_hash`. Rerun it after any upgrade that changes how descriptions are derived; a re-ingest does the same for the sources it touches.
 
 ## Changing the embedding profile
 

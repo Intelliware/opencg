@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add the `add-entity-descriptions` item to the Now band of `ROADMAP.md` with Status `proposed` and Owner `emphilip`; extend `add-document-links`' Scope with the "Related documents" sentence; `make check-roadmap` passes
 - [x] 1.2 Owner approves the proposal; set the item to `in-progress` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
-- [ ] 1.3 Check `openspec list` and the open pull requests for `redesign-admin-data-pages` (PR #36) and `improve-retrieval-basics`; rebase on whichever has landed and re-check the file overlaps named in design.md
+- [ ] 1.3 Check `openspec list` and the open pull requests for `redesign-admin-data-pages` (PR #36) and `improve-retrieval-basics`; rebase on whichever has landed and re-check the file overlaps named in design.md (2026-12-11: neither had landed on this branch's base; re-check before merge)
 
 ## 2. Schema
 
@@ -66,10 +66,10 @@
 
 ## 9. Documentation
 
-- [ ] 9.1 `docs/API.md`: the `description`, `owner` and `doc_type` fields on the entity routes, `description` on lineage entries, and `PATCH /entities/{id}` with the `entity.edit` action
-- [ ] 9.2 `docs/ARCHITECTURE.md`: the `description` column and the `owner` meaning in the `opencg.entity` table; add `096_entity_description` to the init script list; `metadata.front_matter` and `description_source` in the metadata notes
-- [ ] 9.3 `docs/OPERATIONS.md`: applying `096_entity_description.sql` to an existing volume, running and re-running the backfill, and rerunning it after an upgrade that changes the rule
-- [ ] 9.4 `make check-docs` passes
+- [x] 9.1 `docs/API.md`: the `description`, `owner` and `doc_type` fields on the entity routes, `description` on lineage entries, and `PATCH /entities/{id}` with the `entity.edit` action
+- [x] 9.2 `docs/ARCHITECTURE.md`: the `description` column and the `owner` meaning in the `opencg.entity` table; add `096_entity_description` to the init script list; `metadata.front_matter` and `description_source` in the metadata notes
+- [x] 9.3 `docs/OPERATIONS.md`: applying `096_entity_description.sql` to an existing volume, running and re-running the backfill, and rerunning it after an upgrade that changes the rule
+- [x] 9.4 `make check-docs` passes
 
 ## 10. Ship
 
