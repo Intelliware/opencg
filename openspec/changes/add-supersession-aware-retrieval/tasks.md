@@ -13,7 +13,7 @@
 
 ## 2. Ingestion (D2)
 
-- [ ] 2.1 `connectors/git.py`: read the front matter for the title and the version keys (`doc_id`, `supersedes`, `superseded_by`, `version`, `effective`), with the D2 limits. Tests: each key, a scalar `superseded_by`, lists, stripped whitespace, YAML nulls, invalid shapes and lengths, a list with one bad item, an empty list, invalid YAML, no front matter, non-Markdown files, the switches don't matter, and chunks inheriting the keys through the runner
+- [x] 2.1 `connectors/git.py`: read the front matter for the title and the version keys (`doc_id`, `supersedes`, `superseded_by`, `version`, `effective`), with the D2 limits. Tests: each key, a scalar `superseded_by`, lists, stripped whitespace, YAML nulls, invalid shapes and lengths, a list with one bad item, an empty list, invalid YAML, no front matter, non-Markdown files, the switches don't matter, and chunks inheriting the keys through the runner
 
 ## 3. Lookup query and index (D3, D8)
 
