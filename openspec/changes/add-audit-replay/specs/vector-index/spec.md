@@ -2,14 +2,19 @@
 
 ### Requirement: Retrieval snapshot inputs
 
-The vector-search wrapper SHALL report, with its hits, the sorted names of the collections it queried, so the retrieval pipeline can record `vector_collection` and compute `vector_snapshot_id` from those names, the embedding profile fingerprint and the ordered candidate IDs and fused scores.
+Both `VectorIndex.search` and `VectorIndex.search_all` SHALL report, with their hits, the sorted names of the collections they actually queried, so the pipeline can record `vector_collection` and compute `vector_snapshot_id` from those names, the embedding profile fingerprint and the ordered candidate IDs and fused scores. A payload filter such as `{source: "git"}` MUST NOT narrow that list, since it filters points, not collections.
 
-#### Scenario: Collections are reported
+#### Scenario: search reports every collection it queried
 
-- **WHEN** the pipeline calls the wrapper with no filter and two source collections exist
-- **THEN** the wrapper reports both collection names in sorted order alongside the hits
+- **WHEN** the dense leg calls `search` with `sources=None` and the collections `opencg_git` and `opencg_web` exist
+- **THEN** the wrapper reports `["opencg_git", "opencg_web"]` alongside the hits
 
-#### Scenario: Filtered search reports only the collections queried
+#### Scenario: A payload filter does not narrow the reported collections
 
-- **WHEN** the pipeline calls the wrapper with a filter `{source: "git"}` and the filter selects collections by name
-- **THEN** only the `git` collection is reported
+- **WHEN** the dense leg calls `search` with `sources=None` and the filter `{source: "git"}` while `opencg_git` and `opencg_web` exist
+- **THEN** both collections are reported, because both were queried with the filter as a payload condition
+
+#### Scenario: search_all reports the prefix-matched collections
+
+- **WHEN** `search_all` runs with prefix `opencg_` while `opencg_git`, `opencg_web` and `other` exist
+- **THEN** the wrapper reports `["opencg_git", "opencg_web"]`

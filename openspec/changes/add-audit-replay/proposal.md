@@ -13,7 +13,7 @@ The item sits in Next, outside the Now band's benchmark programme. It changes wh
   - per candidate in `candidate_decisions`: its fused `score`, and for each `include` its `text_sha256`;
   - in `intent_plan.request`: `top_k`, `token_budget` and `filters`; in `retriever_versions`: the retrieval settings, the embedding profile fingerprint and the policy revision.
   No column is added to `audit_log`; its immutability trigger is untouched.
-- **A content-addressed fragment store, `opencg.context_text`.** The text of every fragment a retrieval returns is kept once per tenant under its SHA-256, inserted with the audit row in one transaction (`ON CONFLICT DO NOTHING`). It is append-only by trigger. Audit rows still hold no document text.
+- **A content-addressed fragment store, `opencg.context_text`.** The text, title and source URI of every fragment a retrieval returns are kept once per tenant under the text's SHA-256, inserted with the audit row in one transaction (one batched `INSERT … ON CONFLICT DO NOTHING`). Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. Audit rows still hold no document text.
 - **`POST /audit/{audit_id}/replay`**, in the `audit_routes.py` router that `add-audit-search` adds, with two modes:
   - `reconstruct` (default): rebuilds the context window from the stored text, recomputes the hash and answers `verified`, `diverged` or `unverifiable` (rows written before this change). No model call, no Qdrant.
   - `rerun`: runs the recorded query again now, as the recorded identity, and reports the divergence: candidates added and removed, decisions that changed and why, text that changed, rank moves, and settings, policy revision and index fingerprint that differ.
@@ -24,7 +24,7 @@ The item sits in Next, outside the Now band's benchmark programme. It changes wh
   - Fragment text is returned to the replayer only where the replayer may read that entity now; otherwise the item carries its ID, hash and decision, and `text_withheld: true`. Verification still runs on the full text server-side.
 - **Every replay is audited.** A new append-only table, `opencg.audit_replay_log`, records the actor, the audit row, the mode, the identity replayed as, the outcome and a divergence summary. It is written in the same transaction as the `access_audit_log` allow row (`audit.replay` joins the state-changing actions). A denied replay writes the usual deny row. A rerun writes no new `audit_log` retrieval row, so the original user's history isn't polluted (design.md D6).
 - **Metrics:** `opencg_audit_replays_total{mode,outcome}`; the rerun's embedding call is counted under the new stage `audit_replay` on `opencg_tokens_total`.
-- **One re-runnable init script,** `infra/postgres/init/120_audit_replay.sql`, for both tables and their triggers and grants. Readiness requires it, because `/retrieve` writes `context_text`.
+- **One re-runnable init script,** `infra/postgres/init/118_audit_replay.sql`, for both tables and their triggers and grants. Readiness of both the pipeline and the ingestion service requires it (they share one schema list), because `/retrieve` writes `context_text`.
 
 ## Capabilities
 
@@ -35,7 +35,7 @@ None.
 ### Modified Capabilities
 
 - `entitlement-audit`: adds requirements for the replay record on each retrieval, the fragment text store, the replay route and its two modes, divergence reporting, replay authorisation and identity, text withholding, and the replay log. Modifies "What the access audit log records" (adds `audit.replay`) and "Policy decisions in the retrieval audit record" (scores and text hashes).
-- `retrieval-pipeline`: modifies "API action authorization" (adds `audit.replay`, building on `add-audit-search`'s list) and "Readiness requires the current schema" (adds `120_audit_replay.sql`); adds the `audit_replay` token-accounting stage.
+- `retrieval-pipeline`: modifies "API action authorization" (adds `audit.replay`, building on `add-audit-search`'s list) and "Readiness requires the current schema" (adds `118_audit_replay.sql`); adds the `audit_replay` token-accounting stage.
 - `vector-index`: adds a requirement that the wrapper reports the collections it searched and the embedding profile fingerprint, so the snapshot fingerprint can be computed.
 
 ## Impact
@@ -46,7 +46,7 @@ None.
 - **Pipeline:** `app.py` (`_retrieve` records the new fields, and its body moves into a reusable `retrieve_core` the rerun calls without writing an audit row); `storage/audit.py` (write `context_text` in the audit transaction; `replay_inputs`, `write_replay`); a new `replay.py` (reconstruct, rerun, diff); `audit_routes.py` (the route); `security.py` (`ROUTE_ACTIONS`, `STATE_CHANGING`); `storage/vector.py` and `stages/hybrid_retrieval.py` (collections and profile in telemetry); `storage/schema.py` (readiness).
 - **Policy:** `audit.replay` and `audit.replay_as` (`["admin"]`) in `infra/opa/data/opencg.json` and the demo data; an `audit.replay_as` rule in `admin.rego` with the reasons `cross_tenant` and `role_escalation`; tests; a new revision.
 - **Shared:** the metric family in `metrics.py`; the replay wire types in `opencg_shared/types.py` and `packages/shared`.
-- **Database:** `120_audit_replay.sql`; existing volumes apply it with `make db-apply SQL=120_audit_replay.sql`. Storage grows by one copy of each distinct returned fragment per tenant.
+- **Database:** `118_audit_replay.sql`; existing volumes apply it with `make db-apply SQL=118_audit_replay.sql`. Storage grows by one copy of each distinct returned fragment per tenant.
 - **API:** additive. One new route; `GET /audit/{id}` returns the newly filled fields.
 - **Docs:** `docs/API.md`, `docs/OPERATIONS.md` (replaying a decision, the two actions, storage growth), `docs/ARCHITECTURE.md` (the init script and tables), `CHANGELOG.md`.
 - **Admin UI:** none, for the same reason as `add-audit-search`: the `/queries` pages are being rebuilt by PRs #19 and #36.

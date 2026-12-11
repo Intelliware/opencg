@@ -27,12 +27,12 @@ Each entry of `candidate_decisions` SHALL carry the candidate's fused `score`, a
 
 ### Requirement: Fragment text store
 
-The text of every returned fragment SHALL be stored once per tenant in `opencg.context_text`, keyed by `(tenant, text_sha256)`, in the same transaction as the `audit_log` row. A text already stored MUST NOT be written again. The table MUST refuse `UPDATE` and `DELETE` by trigger.
+The text, title and source URI of every returned fragment SHALL be stored once per tenant in `opencg.context_text`, keyed by `(tenant, text_sha256)`, with one batched insert in the same transaction as the `audit_log` row. A text already stored MUST NOT be written again. The table MUST refuse `UPDATE` and `DELETE` by row trigger and `TRUNCATE` by statement trigger.
 
 #### Scenario: Text is stored with the audit row
 
 - **WHEN** a retrieval returns a fragment whose text is not yet stored
-- **THEN** after the response a `context_text` row holds that text under its hash and the request's tenant
+- **THEN** after the response a `context_text` row holds that text, the fragment's title and source URI under its hash and the request's tenant
 
 #### Scenario: Store and audit row fail together
 
@@ -41,8 +41,8 @@ The text of every returned fragment SHALL be stored once per tenant in `opencg.c
 
 #### Scenario: Stored text cannot change
 
-- **WHEN** any code path runs `UPDATE` or `DELETE` on `opencg.context_text`
-- **THEN** the database raises an error and the row is unchanged
+- **WHEN** any code path runs `UPDATE`, `DELETE` or `TRUNCATE` on `opencg.context_text`
+- **THEN** the database raises an error and the rows are unchanged
 
 ### Requirement: Replay route
 
@@ -51,7 +51,7 @@ The pipeline SHALL expose `POST /audit/{audit_id}/replay` with body `{"mode": "r
 #### Scenario: Foreign row is not found
 
 - **WHEN** an admin in tenant `acme` replays a row of tenant `default`
-- **THEN** the response is `404` and no `audit_replay_log` row is written
+- **THEN** the response is `404`, no `audit_replay_log` row is written and the pending `audit.replay` allow row is dropped, so no `access_audit_log` row is written
 
 #### Scenario: Unknown mode is rejected
 
@@ -60,7 +60,7 @@ The pipeline SHALL expose `POST /audit/{audit_id}/replay` with body `{"mode": "r
 
 ### Requirement: Reconstruct mode
 
-`reconstruct` SHALL rebuild the returned fragments in order from the row's `final_entity_ids`, recorded scores and `context_text`, recompute the context hash, and answer `verified` when it equals `final_context_hash`, `diverged` when it differs or a text is missing, and `unverifiable` when the row lacks scores or text hashes. It MUST NOT call a model or Qdrant.
+`reconstruct` SHALL rebuild the returned fragments in order from the row's `final_entity_ids`, recorded scores and `context_text`, recompute the context hash, and answer `verified` when it equals `final_context_hash`, `diverged` when it differs or an included text is missing, and `unverifiable` only when the row predates the snapshot (no `rs1:` snapshot ID, or decisions without `score`). A row that included nothing is checked against `hash_context([])`. It MUST NOT call a model or Qdrant.
 
 #### Scenario: Unchanged record verifies
 
@@ -72,9 +72,14 @@ The pipeline SHALL expose `POST /audit/{audit_id}/replay` with body `{"mode": "r
 - **WHEN** an admin reconstructs a row written before this change
 - **THEN** the outcome is `unverifiable` and no fragment text is returned
 
+#### Scenario: A retrieval that returned nothing verifies
+
+- **WHEN** an admin reconstructs a row written after this change whose candidates were all denied or dropped
+- **THEN** the outcome is `verified`, because the recomputed empty-list hash equals `final_context_hash`, and no fragments are returned
+
 ### Requirement: Rerun mode
 
-`rerun` SHALL run the recorded query, tool, `top_k`, `token_budget` and `filters` through the same retrieval code as `/retrieve`, with entitlement decided by OPA for the recorded principal, tenant, roles and auth method. It MUST write no `audit_log` row and MUST count its embedding tokens under stage `audit_replay`.
+`rerun` SHALL run the recorded query, tool, `top_k`, `token_budget` and `filters` (current defaults, reported as `unknown`, for any not recorded) through the same retrieval code as `/retrieve`, with entitlement decided by OPA for the recorded principal, tenant, roles and auth method. It MUST write no `audit_log` row and MUST count its embedding tokens under stage `audit_replay`.
 
 #### Scenario: Rerun uses the recorded identity
 
@@ -85,6 +90,12 @@ The pipeline SHALL expose `POST /audit/{audit_id}/replay` with body `{"mode": "r
 
 - **WHEN** an admin reruns any row
 - **THEN** the number of `audit_log` rows is unchanged
+
+#### Scenario: A row without recorded settings reruns with current defaults
+
+- **WHEN** an admin reruns a row written before this change, which has no `intent_plan.request`
+- **THEN** the recorded query and tool run with the current defaults for `top_k`, `token_budget` and `filters`
+- **AND** the report lists those settings as `unknown` and no `audit_log` row is written
 
 ### Requirement: Divergence report
 
@@ -115,9 +126,14 @@ A `rerun` SHALL answer `same` or `diverged` with the recorded and current `vecto
 - **THEN** the response is `403` with reason `role_escalation` and no retrieval runs
 - **AND** an `access_audit_log` row records `action = "audit.replay_as"` and `decision = "deny"`
 
+#### Scenario: Replay into another tenant is refused
+
+- **WHEN** an admin in tenant `acme` reruns a row whose recorded tenant is `default`
+- **THEN** the response is `403` with reason `cross_tenant` and no retrieval runs
+
 ### Requirement: Replay text follows the replayer's entitlement
 
-In both modes, a fragment's text, title and source URI SHALL be returned only when the entitlement policy allows the replayer that entity now. Any other fragment MUST carry only its entity ID, `text_sha256`, decision and `text_withheld: true`. Outcomes and diffs MUST be computed on the full text either way.
+In both modes, a fragment's text, title and source URI, as stored in `context_text`, SHALL be returned only when the entitlement policy allows the replayer that entity now. Any other fragment MUST carry only its entity ID, `text_sha256`, decision and `text_withheld: true`. Outcomes and diffs MUST be computed on the full text either way.
 
 #### Scenario: Confidential text is withheld from an admin without access
 
@@ -127,7 +143,7 @@ In both modes, a fragment's text, title and source URI SHALL be returned only wh
 
 ### Requirement: Replay log
 
-Every allowed replay SHALL write one row to the append-only `opencg.audit_replay_log` with the actor, actor roles, audit row ID, mode, the identity replayed as, the outcome, a divergence summary and the policy revision, in the same transaction as its `access_audit_log` allow row. If either insert fails, the response MUST be `500` with no replay result.
+Every allowed replay SHALL write one row to `opencg.audit_replay_log`, which refuses `UPDATE`, `DELETE` and `TRUNCATE` by trigger, with the actor, actor roles, audit row ID, mode, the identity replayed as, the outcome, a divergence summary and the policy revision, in the same transaction as its `access_audit_log` allow row. If either insert fails, the response MUST be `500` with no replay result.
 
 #### Scenario: A rerun is recorded
 
@@ -139,11 +155,16 @@ Every allowed replay SHALL write one row to the append-only `opencg.audit_replay
 - **WHEN** the `audit_replay_log` insert fails
 - **THEN** the response is `500` and contains no fragments
 
+#### Scenario: The replay log cannot be emptied
+
+- **WHEN** any code path runs `TRUNCATE opencg.audit_replay_log`
+- **THEN** the database raises an error and the rows remain
+
 ## MODIFIED Requirements
 
 ### Requirement: What the access audit log records
 
-A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request. Allowed read actions and authentication failures MUST NOT be written to this table.
+A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed read actions and authentication failures MUST NOT be written to this table.
 
 #### Scenario: Denied tombstone is recorded
 

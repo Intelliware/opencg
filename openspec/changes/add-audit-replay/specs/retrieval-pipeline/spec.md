@@ -2,7 +2,7 @@
 
 ### Requirement: Replay token accounting
 
-The embedding call of an audit replay in `rerun` mode SHALL be counted under `stage="audit_replay"` on `opencg_tokens_total` and `opencg_cost_usd_total`, with an OTel span `pipeline.audit_replay`, and MUST NOT be counted under `hybrid_retrieval`. Each replay SHALL increment `opencg_audit_replays_total{mode,outcome}`.
+The embedding call of an audit replay in `rerun` mode SHALL be counted on `opencg_tokens_total{stage="audit_replay"}` and on the existing `opencg_cost_usd_total` (or `opencg_cost_unpriced_tokens_total` when unpriced), which keep their labels and gain no `stage`, with an OTel span `pipeline.audit_replay`, and MUST NOT be counted under `hybrid_retrieval`. Each replay SHALL increment `opencg_audit_replays_total{mode,outcome}`.
 
 #### Scenario: A rerun is counted as a replay
 
@@ -35,14 +35,14 @@ Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map t
 
 ### Requirement: Readiness requires the current schema
 
-The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`, and for the pipeline `120_audit_replay.sql`), naming the missing objects and the script to apply.
+The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`, `118_audit_replay.sql`), naming the missing objects and the script to apply. Both services share one list, so both wait on `118_audit_replay.sql`.
 
 #### Scenario: Unapplied init script makes the service unready
 
 - **WHEN** an existing volume has `opencg.access_audit_log` but no `opencg.audit_log.auth_method` column
 - **THEN** the pipeline's `/readyz` responds `503` naming `opencg.audit_log.auth_method` and `070_access_audit.sql`
 
-#### Scenario: Missing replay tables make the pipeline unready
+#### Scenario: Missing replay tables make both services unready
 
 - **WHEN** an existing volume lacks `opencg.context_text`
-- **THEN** the pipeline's `/readyz` responds `503` naming `opencg.context_text` and `120_audit_replay.sql`
+- **THEN** the pipeline's and the ingestion service's `/readyz` respond `503` naming `opencg.context_text` and `118_audit_replay.sql`
