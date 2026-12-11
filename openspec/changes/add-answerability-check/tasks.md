@@ -38,7 +38,7 @@
 
 ## 5. Offline checks
 
-- [ ] 5.1 `make lint typecheck test-pipeline test-shared test-mcp test-bench check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, and `openspec validate add-answerability-check --strict`
+- [x] 5.1 `make lint typecheck test-pipeline test-shared test-mcp test-bench check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, and `openspec validate add-answerability-check --strict`. All pass (2026-12-10), with `test-ui`, `test-scripts`, `opa-test` and `openspec-validate` too: pipeline 186, shared 112, MCP 95, bench 780, UI 277, scripts 410, OPA 39/39. `make secrets-scan` can't read a worktree's history from its container, so the same gitleaks image scanned the branch's changed files and diff in no-git mode: no leaks
 
 ## 6. Live stack and benchmark (owner)
 
