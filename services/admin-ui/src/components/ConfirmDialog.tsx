@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -43,13 +43,15 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const reasonId = useId();
   const [reasonText, setReasonText] = useState("");
+  const [wasOpen, setWasOpen] = useState(open);
 
-  // Each opening starts with an empty reason.
-  useEffect(() => {
+  // Each opening starts with an empty reason (state adjusted during render).
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) setReasonText("");
-  }, [open]);
+  }
 
-  function confirm() {
+  function submit() {
     if (busy) return;
     onConfirm(reason ? reasonText.trim() || reason.defaultValue : undefined);
   }
@@ -80,7 +82,7 @@ export function ConfirmDialog({
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  confirm();
+                  submit();
                 }
               }}
             />
@@ -90,7 +92,7 @@ export function ConfirmDialog({
           <Button ref={cancelRef} variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button variant="destructive" disabled={busy} onClick={confirm}>
+          <Button variant="destructive" disabled={busy} onClick={submit}>
             {confirmLabel}
           </Button>
         </DialogFooter>
