@@ -101,5 +101,5 @@
 
 ## 13. Ship
 
-- [x] 13.1 Secret grep on the staged diff; commit and push; open the pull request against `main`. Pushed to #20, stacked on #25 (`add-graph-entitlement`) until that merges.
+- [x] 13.1 Secret grep on the staged diff; commit and push; open the pull request against `main`. The proposal merged in #20; the implementation is #27, targeting `add-graph-entitlement` (#25) until that merges.
 - [ ] 13.2 On merge, `openspec archive add-domain-ontology` and delete its `ROADMAP.md` item in the same pull request.
