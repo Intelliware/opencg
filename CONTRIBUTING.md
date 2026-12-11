@@ -71,6 +71,7 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
 | Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
+| Compose settings | `make check-service-env` | no | Each openCG service in the compose files gets exactly the settings its code reads, and every `.env.example` line reaches something |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
 

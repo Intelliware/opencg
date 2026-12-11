@@ -86,7 +86,7 @@ docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .e
   --profile dev --profile idp up -d
 ```
 
-A plain compose command skips the checks that `make` runs first. In `dev` or `test`, a Keycloak line still left in `.env` then keeps reaching every openCG service, which only logs a warning. Outside `dev` and `test` the services refuse to start; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
+A plain compose command skips the checks that `make` runs first. A Keycloak line still left in `.env` doesn't reach any openCG service even then, because no service's settings list names it, but `make` refuses it, so delete or move it; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 
 It also skips the Keycloak database step. If your stack has already run without the bundled Keycloak, its Postgres has neither the database password nor the `keycloak` role, so run `make db-apply SQL=015_keycloak_db.sh` once before your first two-file command. It gives Postgres the password and creates the role and database; Keycloak then starts against them.
 
@@ -127,7 +127,7 @@ For tools that cannot do OAuth, named API keys work **only when `OPENCG__ENVIRON
 make api-key NAME=my-script ROLES=reader        # prints the key once, and its file entry
 ```
 
-Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS_FILE` at it. Only the key's SHA-256 is stored. Clients send `Authorization: Bearer ock_…`; requests are audited with `auth_method = "api_key"` and go through the same policy as any other principal. Outside `dev`, a configured key file, or `OPENCG__MCP__HTTP_TOKEN` (now a legacy dev-only key), stops every service from starting, and an `ock_` bearer gets `401 api_key_disabled`.
+Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS_FILE` at it. Only the key's SHA-256 is stored. Clients send `Authorization: Bearer ock_…`; requests are audited with `auth_method = "api_key"` and go through the same policy as any other principal. Outside `dev`, a configured key file, or `OPENCG__MCP__HTTP_TOKEN` (now a legacy dev-only key), stops the pipeline, ingestion and MCP server from starting, and an `ock_` bearer gets `401 api_key_disabled`.
 
 ### Policy (OPA)
 
@@ -162,7 +162,7 @@ Rollback: `OPENCG__AUTH__MODE=none` on a loopback-only stack. The new tables and
 
 ### Moving Keycloak secrets to .env.keycloak
 
-Read this if `make`, smoke or an openCG service stops with a message naming Keycloak variables "still assigned in .env" or "reached this service". Older checkouts kept the bundled Keycloak's nine secrets in `.env`, and compose loads `.env` into every openCG service, so each container held passwords it never uses. They now live in `.env.keycloak`, which no openCG service receives. The names and values don't change; only the file does.
+Read this if `make`, smoke or an openCG service stops with a message naming Keycloak variables "still assigned in .env" or "reached this service". Older checkouts kept the bundled Keycloak's nine secrets in `.env`, and older compose files loaded `.env` into every openCG service, so each container held passwords it never uses. They now live in `.env.keycloak`, which no openCG service receives. The names and values don't change; only the file does.
 
 The nine names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOAK__DB_PASSWORD`, `OPENCG__KEYCLOAK__ADMIN_PASSWORD`, `OPENCG__SMOKE__CLIENT_SECRET`, `OPENCG__SMOKE_READER__CLIENT_SECRET`, `OPENCG__SMOKE_LEGAL__CLIENT_SECRET`, `OPENCG__IDP__ALICE_PASSWORD`, `OPENCG__IDP__BOB_PASSWORD`, `OPENCG__IDP__CAROL_PASSWORD` and `OPENCG__DEMO__PASSWORD`. `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` stays in `.env`.
 
@@ -181,7 +181,20 @@ Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak
 
 ## Configuration
 
-A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit; the compose stack mounts `.env` into every service.
+A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit it.
+
+Compose gives each openCG service only the settings its code reads. Each service in `infra/compose/docker-compose.yml` has an `environment:` list, and no service loads `.env` as a whole. So a secret reaches only the services that use it: the chat model's key reaches only ingestion, and the admin UI's client secret only the admin UI and Keycloak. A setting you leave out of `.env` reaches no container, and the service uses `opencg.yaml` or its built-in default. `make check-service-env` checks the lists against the code, and `make smoke` checks the running containers against the lists.
+
+A variable exported in your shell wins over the same line in `.env`. If a setting seems to have no effect, check that the service reads it (the `.env.example` section says which services do), and that your shell doesn't export the same name: `env | grep -c '^<NAME>='` should print `0`.
+
+To give a service a setting it doesn't receive yet:
+
+1. Read it in the service's code, as a quoted name (`"OTEL_EXPORTER_OTLP_HEADERS"`) or `env.<NAME>`. In Python, read `opencg.yaml` settings through a variable named `cfg`. This holds for a setting only a library reads, too: name it in a list the code passes on.
+2. Add `<NAME>:` to the service's `environment:` list in `infra/compose/docker-compose.yml`.
+3. Run `make check-service-env`. Success is `✓ each openCG service is given exactly the settings its code reads`.
+4. Run `make up-d` to recreate the service.
+
+To use another `opencg.yaml`, mount it over `/app/opencg.yaml` in the pipeline and ingestion containers; `OPENCG_CONFIG` belongs to their images and isn't passed from `.env`.
 
 The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reaches none of the openCG services (see [Using the bundled Keycloak](#using-the-bundled-keycloak)). You need it only when you run the bundled Keycloak. Passing both files needs Docker Compose v2.17 or later: older versions silently use only the last `--env-file`, so `make` stops with a message instead.
 
@@ -568,7 +581,7 @@ The admin UI's `/queries` page consumes these.
 ### Keycloak env file
 
 - **`keycloak-env: … still assigned in .env`**: `.env` holds Keycloak secrets that now belong in `.env.keycloak`. Delete them, or move them if you use the bundled Keycloak; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
-- **A service stops with `… reached this service, which never uses them`**: the same lines reached a service through a compose command or orchestration that skipped `make`. Fix `.env` as above, then recreate the services.
+- **A service stops with `… reached this service, which never uses them`**: your own orchestration passed those lines to the service; the compose file never does. Remove them from what your orchestration passes, then recreate the services.
 - **`keycloak-env: .env.keycloak not found, and the bundled Keycloak needs it`**: outside `dev` and `test` the stack never copies the example. Copy `.env.keycloak.example` to `.env.keycloak` and set real values.
 - **`keycloak-env: OPENCG__KEYCLOAK__DB_PASSWORD is empty`**: set it in `.env.keycloak`. A shell variable with that name wins over the file even when it is empty, so also check `env | grep -c OPENCG__KEYCLOAK__DB_PASSWORD` prints `0`, and `unset` it if not.
 - **`keycloak-env: Docker Compose … is too old`**: upgrade to Docker Compose v2.17 or later.
@@ -593,4 +606,6 @@ The admin UI's `/queries` page consumes these.
 - **`pipeline /readyz` returns 503** — typically Postgres or Qdrant is still starting; `make ps` shows healthcheck state. If the detail names a missing table or column, the volume predates an init script: run the `make db-apply SQL=…` it prints.
 - **Observability overlay problems** — see [Observability troubleshooting](#observability-troubleshooting).
 - **Embedding errors after a model swap** — Qdrant collections retain the old vector dimension. Run `make down-v` and re-ingest.
+- **A setting in `.env` has no effect**: only the services that read a setting receive it, and a shell variable with the same name wins. See [Configuration](#configuration).
+- **Smoke fails with `… holds variables neither its compose environment nor its image sets` or `… lacks variables its compose environment gives it`**: the container was created from an older configuration, or something outside compose changed it. Run `make up-d` to recreate it, then `make smoke` again.
 - **`Authorization: Bearer …` showing up in local Ollama logs** — fine. Local Ollama ignores the header. If you don't want it, leave `OPENCG__OLLAMA__API_KEY` unset.

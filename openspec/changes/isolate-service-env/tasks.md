@@ -30,11 +30,11 @@
 
 ## 5. Docs and agent guides
 
-- [ ] 5.1 `docs/OPERATIONS.md`, Configuration: how settings reach each service, where that is decided, the shell winning over `.env`, the steps to add a setting, and a troubleshooting row for a setting with no effect; fix the sentences in the Keycloak sections that say `.env` reaches every openCG service (`:89`, `:165`, the `… reached this service` troubleshooting row)
-- [ ] 5.2 `AGENTS.md` and its three mirrors: a "Compose environment" convention after "Compose ports"; the Secrets bullet's reason; `check-service-env.py` in Where stuff lives. Run `make check-agent-guides`
-- [ ] 5.3 `CONTRIBUTING.md`: `make check-service-env` next to the other checks
-- [ ] 5.4 `CHANGELOG.md`: an Unreleased entry with the behaviour changes (design Risks) and the migration
-- [ ] 5.5 `make check-docs`
+- [x] 5.1 `docs/OPERATIONS.md`, Configuration: how settings reach each service, where that is decided, the shell winning over `.env`, the steps to add a setting, and a troubleshooting row for a setting with no effect; fix the sentences in the Keycloak sections that say `.env` reaches every openCG service (`:89`, `:165`, the `… reached this service` troubleshooting row)
+- [x] 5.2 `AGENTS.md` and its three mirrors: a "Compose environment" convention after "Compose ports"; the Secrets bullet's reason; `check-service-env.py` in Where stuff lives. Run `make check-agent-guides`
+- [x] 5.3 `CONTRIBUTING.md`: `make check-service-env` next to the other checks
+- [x] 5.4 `CHANGELOG.md`: an Unreleased entry with the behaviour changes (design Risks) and the migration
+- [x] 5.5 `make check-docs`
 
 ## 6. Verify offline
 
