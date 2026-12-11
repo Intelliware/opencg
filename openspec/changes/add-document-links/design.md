@@ -60,7 +60,7 @@ Declared links are **confirmed**. The author made them, so there is no candidate
 
 The parser runs on Markdown files (`.md`, `.markdown`) only. It reads two kinds of declaration.
 
-**Front-matter keys.** `graph.document_links.front_matter_keys` maps a key to a link type; the default is `{refers_to: refers_to, related: related_to}`. The value is a string or a list of strings. Each item is stripped; an item that is not a string, is empty, longer than 200 characters, or a YAML null spelling (`null`, `Null`, `NULL`, `~`, which `BaseLoader` reads as strings) is skipped. The first 100 valid items per key are kept. Each names a target by its front-matter `id`.
+**Front-matter keys.** `graph.document_links.front_matter_keys` maps a key to a link type; the default is `{refers_to: refers_to, related: related_to}`. The value is a string or a list of strings. Each item is stripped; an item that is not a string, is empty, longer than 200 characters, holds a control character, or is a YAML null spelling (`null`, `Null`, `NULL`, `~`, which `BaseLoader` reads as strings) is skipped. The first 100 valid items per key are kept. Each names a target by its front-matter `id`.
 
 `policies` also names documents in the corpus, but it is not a default: an operator can add `policies: refers_to` in `opencg.yaml` (open question 2).
 
@@ -70,7 +70,7 @@ The parser runs on Markdown files (`.md`, `.markdown`) only. It reads two kinds 
 - after removing `#fragment` and `?query` and percent-decoding, resolves outside the repository root;
 - is empty.
 
-The rest resolve against the declaring file's directory to `git://<repo>/<path>`, the target document's `source_uri`. The first 500 per document are kept. Any target file counts, not only Markdown, since every ingested file has a document row.
+An unbracketed target followed by a title (`[t](a.md "Title")`, `'Title'` or `(Title)`) keeps only the target. A target that holds a control character after percent-decoding (PostgreSQL rejects NUL in text) or whose resolved URI is over 2,000 characters is skipped. The rest resolve against the declaring file's directory to `git://<repo>/<path>`, the target document's `source_uri`. The first 500 per document are kept. Any target file counts, not only Markdown, since every ingested file has a document row.
 
 A declaration naming the declaring document itself (its own `id` or its own `source_uri`) is skipped. Two declarations with the same type and target are one link, keeping the first `declared_in`.
 
@@ -90,61 +90,73 @@ CREATE TABLE IF NOT EXISTS opencg.document_link (
   target_ref       TEXT NOT NULL,
   declared_in      TEXT NOT NULL,
   source_revision  TEXT,
+  source_content_hash TEXT NOT NULL,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (source_entity_id, link_type, target_kind, target_ref)
 );
 CREATE INDEX IF NOT EXISTS document_link_target_ix
   ON opencg.document_link (tenant, target_kind, target_ref);
 CREATE INDEX IF NOT EXISTS entity_doc_id_ix
-  ON opencg.entity ((metadata->>'doc_id')) WHERE parent_entity_id IS NULL;
+  ON opencg.entity (tenant, (metadata->>'doc_id'))
+  WHERE parent_entity_id IS NULL AND tombstoned_at IS NULL
+    AND (metadata->>'doc_id') IS NOT NULL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON opencg.document_link TO CURRENT_USER;
 ```
 
-`link_id` is `uuid5(tenant, source_entity_id, link_type, target_kind, target_ref)`, so the same declaration always has the same ID. A link stores the **reference**, not the target's entity ID (D5). `source_revision` is the declaring document's `source_revision` when the link was first declared. `ON DELETE CASCADE` only matters when a document row is purged; tombstoning keeps the rows and reads ignore them (D5).
+The script runs in one transaction (`BEGIN; … COMMIT;`).
 
-The same script widens `graph_audit_log.target_kind` to `concept, edge, vocab, kind, link, document_link`. It includes #27's `kind` and `link` so that applying the two scripts in either order leaves both writers working; whichever change merges second checks that its script keeps the union.
+`link_id` is `uuid5(tenant, source_entity_id, link_type, target_kind, target_ref)`, so the same declaration always has the same ID. A link stores the **reference**, not the target's entity ID (D5). `source_revision` is the declaring document's `source_revision` when the link was first declared. `source_content_hash` is the content hash of the document text the link was parsed from (D4).
+
+`ON DELETE CASCADE` only matters when a document row is purged. No route purges documents today; a purge removes the document and its link rows together, and is audited, if ever, by whatever purges the document. Withdrawal audit rows (D4) cover ingest-time reconciliation only. Tombstoning keeps the rows and reads ignore them (D5).
+
+The same script widens `graph_audit_log.target_kind` to `concept, edge, vocab, kind, link, document_link`, dropping and re-adding the check as `graph_audit_log_target_kind_check` (the name PostgreSQL gave `050_`'s inline check, which #27's script also uses). The baseline `entitlement-audit` spec fixes the allowed values, so this change modifies that requirement, and `GraphAuditRow.target_kind` widens in both shared packages. It includes #27's `kind` and `link`, so applying the scripts in numeric order (`100_` then `105_`, as a new volume does) leaves both writers working, and re-applying `105_` restores the union. #27's script as it stands on its branch lists only `concept, edge, vocab, kind, link`; applied *after* `105_` on a stack that already has `document_link` audit rows, its `ADD CONSTRAINT` would fail. So whichever of the two changes merges second must make its own script keep the union of both (tasks 1.2), and `docs/OPERATIONS.md` tells operators to apply scripts in numeric order.
 
 `storage/schema.py REQUIRED` gains `("opencg", "document_link", None): "105_document_links.sql"`, so `/readyz` names the script on a stack that hasn't applied it. The script is idempotent: `IF NOT EXISTS`, and the constraint is dropped and re-added.
 
 ### D4. Import at ingest: replace the declared set, audited, best effort
 
-For every Markdown document, after its document row is upserted and before its chunks, `pipeline_runner.py` calls `write_document_links(catalog, tenant, document_entity_id, source_revision, links)` in a new `opencg_ingestion/document_links.py`. In one transaction it:
+For every Markdown document, after its document row is upserted and before its chunks, `pipeline_runner.py` calls `write_document_links(catalog, tenant, document_entity_id, content_hash, source_revision, links, correlation_id)` in a new `opencg_ingestion/document_links.py`. In one transaction it:
 
-1. locks the document row (`SELECT … FOR UPDATE`), so two runs over the same repository can't interleave;
-2. loads the document's existing links;
-3. inserts the declared links that aren't stored (`ON CONFLICT DO NOTHING`);
-4. deletes the stored links that are no longer declared;
-5. writes one `graph_audit_log` row per insertion and deletion.
+1. locks the document row (`SELECT content_hash … FOR UPDATE`), so two runs over the same document serialise;
+2. checks that the row's `content_hash` is still the hash of the text the links were parsed from. If it isn't, a newer run has already upserted the document, so this run writes nothing and counts `outcome="stale"`; the newer run imports its own links;
+3. loads the document's existing links;
+4. inserts the declared links that aren't stored (`ON CONFLICT DO NOTHING`);
+5. deletes the stored links that are no longer declared;
+6. sets `source_content_hash` on links still declared whose binding differs (the text changed but kept the declaration);
+7. writes one `graph_audit_log` row per insertion and deletion.
 
-Unchanged links are left alone, so re-ingesting unchanged content writes nothing, and `source_revision` keeps the revision that first declared the link. A Markdown document that now declares nothing has all its links deleted. Non-Markdown documents are never touched.
+Re-ingesting unchanged content therefore writes nothing, and `source_revision` keeps the revision that first declared the link. Rebinding a kept link (step 6) is not a state change and writes no audit row. A Markdown document that now declares nothing has all its links deleted. Non-Markdown documents are never touched.
 
-Audit rows: `actor = "ingestion"`, `target_kind = "document_link"`, `target_id = link_id`; an addition is `from_state NULL → to_state "confirmed"`, `reason = "declared"`, `after` = the link's fields and the run's correlation ID; a withdrawal is `"confirmed" → "withdrawn"`, `reason = "no longer declared"`, `before` = the link's fields. `graph_audit_log` is append-only and readable only by database users; no route returns it.
+Audit rows: `actor = "ingestion"`, `target_kind = "document_link"`, `target_id = link_id`; an addition is `from_state NULL → to_state "confirmed"`, `reason = "declared"`, `after` = the link's fields; a withdrawal is `"confirmed" → "withdrawn"`, `reason = "no longer declared"`, `before` = the link's fields. Both carry the run's correlation ID in their JSON. The transaction's audit writes count under `opencg_audit_writes_total{log="graph"}` (`record_audit_write`), as the admin graph writes do. `graph_audit_log` is append-only and readable only by database users; no route returns it.
 
 The import needs no model call, so it runs whether or not text extraction is on, gated only by `graph.document_links.enabled` (default on). It is best effort, like extraction: any failure rolls back that document's transaction, logs a structured warning naming the document's `source_uri`, increments `opencg_document_link_writes_total{outcome="error"}` and lets the ingest continue. A success increments `{outcome="ok"}`, and `opencg_document_links_changed_total{change="added"|"removed"}` counts the rows. Both are counters, as ingestion's multiprocess mode requires.
 
-Link rows aren't bound to the document's content hash or classification, unlike `concept_source`. They hold no text derived from content beyond the reference itself, and visibility is decided from both documents' current rows on every read (D6), so a reclassification takes effect immediately without invalidation.
+**A link is current only while its `source_content_hash` equals its declaring document's present `content_hash`**, and reads ignore links that aren't (D5). The catalogue upsert commits before the link transaction, so without this binding a failed, skipped or disabled import after a content change would leave the old revision's declarations attached to the new text: a confidential revision's links would then show on a document reclassified as public with new content. With it, the old links vanish the moment the new text lands, and the new ones appear when the import succeeds.
 
-*Alternative:* writing links after the chunk loop. Putting them before means a chunk or extraction failure later in the document can't skip them.
+Links aren't bound to classification, unlike `concept_source`. A reclassification with unchanged text keeps the declarations, which are in the text every newly entitled reader can read, and visibility is decided from both documents' current rows on every read (D6), so it takes effect immediately.
+
+*Alternatives:* writing links after the chunk loop: putting them before means a chunk or extraction failure later in the document can't skip them. Invalidating links by deleting them in the catalogue upsert, as `add-graph-entitlement` does for contributions: it would put link code in `CatalogStore`, and the binding alone already hides stale rows.
 
 ### D5. Targets resolve when read, against live documents
 
 A link stores a reference; reads resolve it, for any set of documents, in one query per direction:
 
-- A `doc_id` reference matches live document rows (`parent_entity_id IS NULL`, `tombstoned_at IS NULL`) in the tenant whose `metadata->>'doc_id'` equals it.
-- A `uri` reference matches the live document row whose `source_uri` equals it.
-- When a reference matches more than one document, only the matches in the declaring document's repository count (`split_part(source_uri, '/', 3)`, the rule #43 uses). If exactly one remains, it is the target; otherwise the link is unresolved.
-- A link whose declaring document is tombstoned, or whose target is unresolved or resolves to the declaring document, is not returned.
+- Only current links count (D4), from live declaring documents (`parent_entity_id IS NULL`, `tombstoned_at IS NULL`).
+- A `doc_id` reference resolves when **exactly one** live document row in the tenant has `metadata->>'doc_id'` equal to it, whatever its source or repository. Two or more holders leave the link unresolved.
+- A `uri` reference resolves to the live document row with the declaring document's `source` and that `source_uri`, which `entity_source_uri_uq` makes unique.
+- A link whose target is unresolved or is the declaring document is not returned.
 
-The result is caller-independent: who is asking never changes where a link points. So a duplicate `id` can break a link but never redirect it to a document someone planted with the same `id`.
+The result is caller-independent: who is asking never changes where a link points. A front-matter `id` is a tenant-wide name, as the corpus uses it (its links cross repositories, and no two documents share an `id`). So a second document claiming an `id` breaks every link to it rather than moving any of them: there is no preference rule for a newcomer to win. A link moves only when its one holder is tombstoned and another document then takes the `id`, which is a deliberate re-assignment.
 
 Because nothing is resolved at write time, ingestion order doesn't matter: a link appears as soon as its target is ingested and disappears when either end is tombstoned, with no upkeep.
 
 Outgoing links of a set are the rows declared by its documents. Incoming links are the rows whose `target_ref` is one of the set's `doc_id`s or `source_uri`s, kept only when they resolve, under the same rule, to a document in the set.
 
-*Alternatives:* resolving at write time into a target entity ID fails when the target is ingested later, which is the normal case in the corpus (divisions are separate repositories), and goes stale on tombstoning. Resolving an ambiguous reference to whichever match the caller can see would never reveal a hidden duplicate, but it would let anyone who can add a document with a copied `id` redirect links for readers; see Risks.
+*Alternatives:* resolving at write time into a target entity ID fails when the target is ingested later, which is the normal case in the corpus (divisions are separate repositories), and goes stale on tombstoning. Preferring a match in the declaring document's repository (the first draft, and #43's scope rule) lets a later same-repository duplicate take over a cross-repository link, and depends on the repository name in the URI, which the git connector derives from the URL's last path segment, so two origins can share it. Resolving an ambiguous reference to whichever match the caller can see would never reveal a hidden duplicate, but it would let anyone who can add a document with a copied `id` redirect links for readers; see Risks.
 
 ### D6. A link is visible only when the caller may read both documents
 
-A resolved link is visible when both its declaring and its target document are in the request's entitlement decision's allowed set. A pure function, `graph/document_links.py visible_links(links, allowed)`, applies this. The rows it takes carry both endpoints' `entity_id`, `classification`, `source` and `source_uri`, the shape `entitle_entities` takes.
+A resolved link is visible when both its declaring and its target document are in the request's entitlement decision's allowed set. A pure function, `graph/document_links.py visible_links(links, entitled)`, applies this. The rows it takes carry both endpoints' `entity_id`, `classification`, `source` and `source_uri`, the shape `entitle_entities` takes.
 
 Hidden and unresolved links are simply absent: no count, flag, placeholder or partial row. A visible link shows the other document's `entity_id`, `source_uri`, `title` and `doc_id`, the link type, its direction and `declared_in`; never a classification.
 
@@ -152,42 +164,48 @@ A caller entitled to the declaring document can already read its raw front matte
 
 ### D7. `GET /graph/lookup` resolves names and document references
 
-`GET /graph/lookup?q=<text>&limit=<1–50, default 10>`, action `graph.read`, in a new `graph/lookup_routes.py`. `q` must be 1 to 500 characters after stripping; otherwise `400` before any lookup.
+`GET /graph/lookup?q=<text>&limit=<1–50, default 10>`, action `graph.read`, in a new `graph/lookup_routes.py`. `q` must be 1 to 500 characters after stripping and hold no control characters; otherwise `400` before any lookup.
 
-**Concepts.** Up to `graph.list_scan_limit` concepts whose stored, owner-set or source name matches `q` (the store's existing `list_concepts` search), projected for the caller. Only those whose projected name or aliases contain `q` are kept, as `GET /graph/concepts` does (add-graph-entitlement I3). Exact matches on the normalised name or an alias come first, then the store's order; the first `limit` are returned as `ConceptListItem`s, with the `concept_id` that `traverse_graph` takes.
+**Concepts.** A lookup-specific query reads up to `graph.list_scan_limit` concepts (not tombstoned) whose stored name, owner-set name, owner-set aliases, or any source's name or aliases contain `q`, case-insensitively, in the same order as `GET /graph/concepts`. `q` is whitespace-normalised and its `ILIKE` wildcards (`%`, `_`, `\`) are escaped, so it matches literally. They are projected for the caller (add-graph-entitlement D4), and only those whose *projected* name or aliases contain `q` are kept, so a term that matches only text the caller can't see gives the same result as no match. Exact matches on the normalised projected name or an alias come first, then the scan order; the first `limit` are returned as `ConceptListItem`s, with the `concept_id` that `traverse_graph` takes. The existing `list_concepts` search, which ignores aliases, is left unchanged for `GET /graph/concepts`.
 
-**Documents.** `q` is also tried as a document reference, against live documents only:
+**Documents.** `q` is tried as every kind of document reference at once, and the matches are combined:
 
-- a UUID: the document with that entity ID, or the document a chunk with that ID belongs to (retrieval returns chunk IDs);
-- a string containing `://`: the document whose `source_uri` equals `q` with any `#fragment` removed (retrieval's fragment URIs carry `#chunk=N`);
-- anything else: documents whose `doc_id` equals `q`.
+- if `q` is a UUID: the live document with that entity ID, or the live document of a live chunk with that ID (retrieval returns chunk IDs). A chunk counts only when its `content_hash` and `classification` equal its document's (a chunk the latest ingest no longer emitted keeps its old values), and both the chunk and the document must be entitled, so a hidden or stale chunk ID behaves like a missing one;
+- if `q` contains `://`: the live document whose `source_uri` equals `q` with any `#fragment` removed (retrieval's fragment URIs carry `#chunk=N`);
+- always: live documents whose `doc_id` equals `q`, so any accepted `doc_id` is reachable, even one shaped like a UUID or a URI.
 
-Each visible matching document is returned with:
+Up to 50 matching documents are read, ordered by `source_uri`, and the first `limit` visible ones are returned, each with:
 
 - `entity_id`, `source_uri`, `title` and `doc_id`;
-- `concepts`: up to 25 visible concepts that the document's chunks currently contribute to (a `concept_source` row bound to the chunk's current revision, from an entitled chunk), as `{concept_id, name}`;
-- `links`: its visible links in both directions (D5, D6), up to 50 per direction, as `{direction, type, declared_in, document: {entity_id, source_uri, title, doc_id}}`.
+- `concepts`: up to 25 visible concepts the document contributes to. The query scans up to 200 `concept_source` rows, ordered by `last_seen_at` descending then `concept_id`, of concepts that aren't tombstoned, whose entity is either the document itself (the code writer records a code file's symbols on the file's own row) or a live chunk of it whose `content_hash` and `classification` equal the document's, and whose source row is bound to that entity's revision. A concept is listed when it is visible and its contributing entity is entitled. Each is `{concept_id, name}`, the projected name;
+- `links`: up to 50 visible links per direction (D5, D6), as `{direction, type, declared_in, document: {entity_id, source_uri, title, doc_id}}`. The query reads a window of up to 200 resolved link rows per direction and document, ordered by type and the other document's `source_uri`, then filters.
 
-One request makes **one** entitlement decision. The route collects the candidate concepts, the matched documents, their chunks and every resolved link endpoint, then calls `entitle_graph(tool="graph.lookup", concept_ids=…, entity_ids=…)`. This change adds the `entity_ids` keyword argument and `GraphView.entity_entitled(entity_id)` to `graph/entitlement.py`, with the same names and meaning as #27, so whichever merges second keeps one implementation. `graph.lookup` joins `GRAPH_TOOLS`; the shipped policy doesn't read `request.tool`, so OPA is unchanged.
+**Bounded windows.** As with graph lists (add-graph-entitlement D7), every list is read in a bounded, deterministic window before entitlement and capped after it, and the response never says whether a window was cut short. Hidden rows therefore can't be counted, but a caller can miss visible rows that lie beyond a window full of hidden ones. At the windows above, a lookup sends at most about `scan limit sources + limit × (1 + 200 + 400)` entities to OPA, and the corpus's busiest document has well under 200 incoming links.
 
-A hidden document or concept is absent, so a query that matches only hidden material gets the same `200` with empty lists as one that matches nothing. Lists are capped after entitlement, from a bounded window read before it (the scan limit for concepts, 500 link rows per direction), so a cap never counts hidden rows. An OPA failure is the generic `503`.
+**Tracing.** The route runs in a `pipeline.graph_lookup` span (as `traverse` does with `pipeline.graph_traverse`) carrying the correlation ID and the match counts, and records `opencg_stage_latency_seconds{stage="graph_lookup"}`.
+
+**One snapshot, one decision.** The document, chunk, link and concept-source queries run in one read-only `REPEATABLE READ` transaction, and the entity rows they return are both the OPA inputs and the source of every document field in the response. So a re-ingest between two reads can't authorise a new public row and return an old confidential title. Concept fields are projected from the rows `load_entitlement_inputs` returns, which are also that decision's inputs.
+
+The route then calls `entitle_graph(tool="graph.lookup", concept_ids=…, entity_rows=…)` once. This change adds two things to `graph/entitlement.py`: an `entity_rows` keyword argument, whose rows join the one decision as given, and `GraphView.entity_entitled(entity_id)`. The method has #27's name and meaning. The argument differs from #27's `entity_ids`, which reloads entity rows, because this route must decide on the rows it shows. `graph.lookup` joins `GRAPH_TOOLS`; the shipped policy doesn't read `request.tool`, so OPA is unchanged. `add-graph-entitlement`'s "Graph entitlement decisions" requirement lists the graph tool names; until it is archived this change states `graph.lookup` in its own requirement, and if it is archived first, this change's archive adds `graph.lookup` to that requirement (tasks 8.1).
+
+A hidden document or concept is absent, so a query that matches only hidden material gets the same `200` with empty lists as one that matches nothing. An OPA failure is the generic `503`.
 
 The route returns `ConceptListItem` for concepts, so a later projection change (#27's kinds) reaches it without edits here.
 
-*Alternatives:* a separate route per question (`/graph/documents/{id}/links`, `/graph/concepts?name=`) is more REST-like but costs an agent several tool calls for one hop; the MCP tool would wrap them anyway. Title search for documents overlaps `retrieve_for_context`, which already finds documents by content; the lookup takes the references retrieval returns.
+*Alternatives:* a separate route per question (`/graph/documents/{id}/links`, `/graph/concepts?name=`) is more REST-like but costs an agent several tool calls for one hop; the MCP tool would wrap them anyway. Title search for documents overlaps `retrieve_for_context`, which already finds documents by content; the lookup takes the references retrieval returns. Widening `list_concepts` to aliases would change `GET /graph/concepts`, which is outside this item.
 
 ### D8. MCP tool `opencg/lookup_graph`
 
-`opencg/lookup_graph {query: string, limit?: integer 1–50}` forwards to `GET /graph/lookup` with the caller's own token, as `traverse_graph` does, and returns the pipeline's JSON. Bad arguments are `invalid_arguments` before any pipeline call. The description tells the agent what to pass: a concept name, or a document's `entity_id`, `source_uri` or front-matter `id` from `retrieve_for_context`; and what it gets back: concept IDs for `traverse_graph`, and the document's concepts and declared links.
+`opencg/lookup_graph {query: string, limit?: integer 1–50}` forwards to `GET /graph/lookup` with the caller's own token, as `traverse_graph` does, and returns the pipeline's JSON. The tool checks the pipeline's own rules first (a `query` of 1 to 500 characters after trimming with no control characters, an integer `limit` from 1 to 50), so bad arguments are `invalid_arguments` before any pipeline call rather than a pipeline `400` reported as an error. The description tells the agent what to pass: a concept name, or a document's `entity_id`, `source_uri` or front-matter `id` from `retrieve_for_context`; and what it gets back: concept IDs for `traverse_graph`, and the document's concepts and declared links.
 
-`OPENCG__MCP__GRAPH_LOOKUP` (default `true`) controls it. When `false`, `tools/list` doesn't list it and a call gets `unknown_tool`, so the benchmark can compare the tool on and off. With it on, the surface is six tools on both transports.
+`OPENCG__MCP__GRAPH_LOOKUP` (default `true`, D12) controls it. `config.ts` accepts only unset or empty, `true` or `false` (any case) and refuses to start on any other value, so a typo can't silently leave the tool on during a benchmark run. The compose file passes it to `mcp-server`, and `.env.example` documents it. The tool list becomes a function of the config, used by `server.ts` for `tools/list` and by `callTool` for dispatch, so both transports list and dispatch the same set. When `false`, the tool isn't listed and a call is handled exactly like any other unknown tool name (`UnknownToolError`, counted as `rejected`, with the error code the server already gives unknown tools). With it on, the surface is six tools on both transports.
 
 ### D9. A seam for `add-graph-enriched-retrieval`
 
 That item adds one hop of confirmed graph context to retrieval, inside retrieval's single OPA call. This change gives it two pieces and nothing more:
 
-- `storage/document_links.py load_document_links(pool, tenant, document_ids, direction, limit)`: resolved links for any set of documents (D5), each row with both endpoints' entity fields.
-- `graph/document_links.py visible_links(links, allowed)`: D6 as a pure function.
+- `storage/document_links.py load_document_links(conn, tenant, document_ids, direction, per_document)`: current, resolved links for any set of documents (D5), each row with both endpoints' entity fields. `per_document` caps each document's window separately (`ROW_NUMBER() OVER (PARTITION BY` the document `ORDER BY` link type, the other document's `source_uri`, `link_id)`), so one highly linked document can't starve the rest of a batch.
+- `graph/document_links.py visible_links(links, entitled)`: D6 as a pure function, where `entitled` is a predicate on entity IDs (`GraphView.entity_entitled`, or `allowed.__contains__` for an `Entitlement`).
 
 Retrieval can add the link endpoints to its own candidates for its one `entitle_entities` call and apply `visible_links` to the result. It never reads `document_link` directly, and this change makes no retrieval edit.
 
@@ -195,7 +213,9 @@ Retrieval can add the link endpoints to its own candidates for its one `entitle_
 
 `supersedes` and `superseded_by` are not link keys: the config loader rejects them, along with `id` and `title`, in `front_matter_keys`. #43 resolves supersession from metadata and decided (its open question 1) that graph edges aren't its source of truth.
 
-Both changes need the front-matter `id`. This change stores it as `metadata.doc_id` with #43's rules: a string of 1 to 200 characters after stripping, YAML null spellings absent. It uses the same shared `_front_matter_fields` helper name and body in `connectors/git.py`, so whichever change merges second keeps one parser and one `doc_id` and drops the duplicate. Chunks inherit `doc_id` through the existing metadata copy.
+Both changes need the front-matter `id`. This change stores it as `metadata.doc_id` with #43's rules (a string of 1 to 200 characters after stripping, YAML null spellings absent) plus one more: a value holding a control character is left out. PostgreSQL rejects `\u0000` in JSONB, so without that rule a document whose `id` contains NUL would fail its catalogue upsert. Link references (D2) get the same rule. #43's parser should adopt it; the pull request says so.
+
+This change uses the same `_front_matter_fields` helper name and body as #43 in `connectors/git.py`, so whichever change merges second keeps one parser and one `doc_id` and drops the duplicate. Chunks inherit `doc_id` through the existing metadata copy.
 
 ### D11. Configuration
 
@@ -209,7 +229,7 @@ graph:
       related: related_to
 ```
 
-A `front_matter_keys` value must be `refers_to` or `related_to` (`links_to` is reserved for Markdown links), and a key must not be `id`, `title`, `supersedes` or `superseded_by`; the loader fails with a message naming the key otherwise. Turning `enabled` off stops new imports; stored links stay readable until their documents are re-ingested with it on.
+A `front_matter_keys` value must be `refers_to` or `related_to` (`links_to` is reserved for Markdown links), and a key must not be `id`, `title`, `supersedes` or `superseded_by`; the loader fails with a message naming the key otherwise. Turning `enabled` off stops new imports; stored links stay readable until their document's text changes (D4).
 
 ### D12. How this change is judged
 
@@ -219,21 +239,27 @@ The link import and the lookup route change no retrieval result, so they are jud
 - `make smoke` and `make e2e` in `oidc` mode, including a smoke check where an internal fixture document `refers_to` a confidential one: `demo-reader`'s lookup of the internal document shows no link and its lookup of the confidential `id` returns nothing, while a persona with the domain role sees the link;
 - on the corpus seeded with this change, a `demo-reader` lookup of every internal document that refers to a confidential one shows none of those links.
 
-The MCP tool changes what the benchmark's openCG arm can call, so it is measured as row `A4-document-links` against the current reference row, with target `entitled_calculation_accuracy` recorded before the run (`make bench-target`): following `refers_to` from a methodology to its parameter schedule is what calculation questions need. If the row isn't kept, `OPENCG__MCP__GRAPH_LOOKUP` defaults to `false` in this change before it is archived, and the result is reported. The owner starts that run; it is paid.
+The MCP tool changes what the benchmark's openCG arm can call, so it is measured as row `A4-document-links`, with target `entitled_calculation_accuracy` recorded before the run (`make bench-target`): following `refers_to` from a methodology to its parameter schedule is what calculation questions need. The owner starts that run; it is paid. Before it:
+
+- `bench/scorecards/LEDGER.md` must name a current reference row on the same corpus version, and the candidate stack must be seeded with this change and list `opencg/lookup_graph` (the run reads `tools/list` at start);
+- the harness's leak scoring must see what the lookup shows. Today it term-matches a non-retrieval tool result as plain text and takes classifications only from retrieval fragments, so a lookup that named a confidential document's `source_uri` or title would pass the zero-leak gate. This change teaches `bench/src/opencg_bench/leaks.py` to read a `lookup_graph` result: every document and link endpoint it names becomes a context item with that document's corpus ID and the classification its corpus repository implies (`opencg-corpus-<division>-<class>`), with a test where only metadata leaks.
+
+The default follows the result. It stays `true` only if the ledger records the row as kept. If it records "not kept" or no decision, this change sets `OPENCG__MCP__GRAPH_LOOKUP` to default `false` in the config, this design and the spec before it is archived, and the pull request reports the result.
 
 ### D13. Performance
 
 Ingestion adds one transaction per Markdown document: a lock, one select and, only when the set changed, a few inserts or deletes. On the corpus's first seed that is about 8,200 link rows (1,499 `refers_to` and 6,744 `related` references) and as many audit rows across 1,549 documents.
 
-A lookup makes at most three link and document queries per direction, all indexed (`document_link_target_ix`, the unique key, `entity_doc_id_ix`, `entity_source_uri_uq`), plus the existing concept search, and one OPA call. The `pipeline.graph_entitle` span carries the entity count, and the route records `opencg_stage_latency_seconds{stage="graph_lookup"}`.
+A lookup makes a handful of indexed queries in one transaction (`document_link_target_ix`, the unique key, `entity_doc_id_ix`, `entity_source_uri_uq`, `concept_source_entity_ix`), the concept candidate query and one OPA call, with the windows in D7. The `pipeline.graph_entitle` span carries the entity count, and the route records `opencg_stage_latency_seconds{stage="graph_lookup"}`.
 
 ## Risks / Trade-offs
 
-- **[A duplicate `id` across repositories breaks a link, and the break is observable]** → If a visible document and a hidden one share an `id` outside the declaring repository, the link resolves to neither (D5). A reader who sees the visible holder of that `id` and no link could infer that another document claims it. This needs an authoring error (front-matter IDs are meant to be unique; the corpus has none), and the alternative, resolving among the documents the caller can see, would let anyone who can publish a document with a copied `id` redirect links. The design takes the observable break over the redirect (open question 1).
+- **[A duplicate `id` breaks a link, and the break is observable]** → If a visible document and a hidden one share an `id`, links to it resolve to neither (D5). A reader who sees the visible holder of that `id` and no link from a document that declares it could infer that another document claims it. This needs an authoring error (front-matter IDs are meant to be unique; the corpus has none), and the alternative, resolving among the documents the caller can see, would let anyone who can publish a document with a copied `id` redirect links. The design takes the observable break over the redirect (open question 1).
+- **[A lost race skips an import]** → A run that finds a newer `content_hash` under the lock writes nothing (D4); the newer run imports. If the newer run's import then fails, the document has no current links until its next ingest, which fails safe.
 - **[Links appear only after re-ingest]** → Existing content has no `doc_id` and no link rows until its source is re-ingested. That fails safe: today's behaviour. `docs/OPERATIONS.md` says to re-ingest after applying the migration.
 - **[Audit volume]** → One audit row per added or withdrawn link: about 8,200 on the corpus's first seed, then only changes. `graph_audit_log` is indexed by target and tenant; partitioning follows `add-audit-partitions`.
-- **[Migration order with #27]** → Both scripts redefine the `graph_audit_log.target_kind` check. Each includes the other's values from the start, so either order works; the merge that lands second confirms it (tasks 1.2).
-- **[Conflicts with #27 and #43 in shared files]** → New code lives in new modules (`document_links.py` in ingestion and pipeline, `lookup_routes.py`, `storage/document_links.py`). The shared edits are small and deliberately shaped like theirs: `entitle_graph`'s `entity_ids` and `GraphView.entity_entitled` (#27), `_front_matter_fields` and `doc_id` (#43).
+- **[Migration order with #27]** → Both scripts redefine the `graph_audit_log.target_kind` check. This one keeps #27's values; #27's doesn't yet keep `document_link`, so the change that merges second fixes its script to keep the union and tests applying both in numeric order and re-applying either (tasks 1.2).
+- **[Conflicts with #27 and #43 in shared files]** → New code lives in new modules (`document_links.py` in ingestion and pipeline, `lookup_routes.py`, `storage/document_links.py`). The shared edits are small and deliberately shaped like theirs: `GraphView.entity_entitled` (#27), `_front_matter_fields` and `doc_id` (#43). `entitle_graph` gains `entity_rows` next to #27's `entity_ids`; merging keeps both.
 - **[Agents may over-use the lookup]** → Each call is one OPA decision and a few indexed queries. The benchmark row (D12) measures tokens and latency per correct answer, and the switch turns the tool off.
 
 ## Migration Plan
@@ -247,6 +273,7 @@ A lookup makes at most three link and document queries per direction, all indexe
 
 Each was decided by the conservative default; the owner can change any of them at merge.
 
-1. **Ambiguous references** (Risks, first item). **Default:** an `id` held by several live documents outside the declaring repository resolves to none of them, for every caller. The alternative resolves among the documents the caller can see.
+1. **Ambiguous references** (Risks, first item). **Default:** an `id` held by several live documents resolves to none of them, for every caller. The alternative resolves among the documents the caller can see, which hides a duplicate's existence but lets a copied `id` redirect links.
 2. **`policies` as a default key.** The corpus's `policies` field names governing policies by `id` (2,913 references). **Default:** not imported; the defaults are the roadmap's `refers_to` and `related`. An operator can add `policies: refers_to`.
-3. **Benchmark target.** **Default:** `entitled_calculation_accuracy` for `A4-document-links`. Multi-hop accuracy would fit as well, but the harness's keep rule offers no multi-hop target.
+3. **Approval.** The repository's rule is explicit owner approval before implementation. **Default:** the owner's instruction of 2026-12-08 to execute the whole roadmap stands in for it: blind review gates the build, and the owner's merge of this pull request is the final approval.
+4. **Benchmark target.** **Default:** `entitled_calculation_accuracy` for `A4-document-links`. Multi-hop accuracy would fit as well, but the harness's keep rule offers no multi-hop target.

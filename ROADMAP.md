@@ -132,7 +132,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 - **Status:** proposed
 - **Size:** M
-- **Capabilities:** knowledge-graph, ingestion, mcp-server
+- **Capabilities:** knowledge-graph, ingestion, mcp-server, entitlement-audit
 - **Depends on:** add-graph-entitlement
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`

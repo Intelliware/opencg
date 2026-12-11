@@ -2,27 +2,32 @@
 
 ### Requirement: Graph lookup tool
 
-The MCP server SHALL offer `opencg/lookup_graph` with `query` (required, non-empty) and `limit` (optional, 1 to 50), described as taking a concept name or a document's `entity_id`, `source_uri` or front-matter `id`, and returning concept IDs for `traverse_graph` and the document's concepts and links. A call MUST forward to `GET /graph/lookup` with the caller's own credentials and return the pipeline's JSON unfiltered; invalid arguments MUST get `invalid_arguments` with no pipeline call.
+The MCP server SHALL offer `opencg/lookup_graph` with `query` (1 to 500 characters after trimming, no control characters) and optional `limit` (integer, 1 to 50), described as taking a concept name or a document reference and returning concept IDs for `traverse_graph` and the document's concepts and links. A call MUST forward to `GET /graph/lookup` with the caller's own credentials and return the pipeline's JSON unfiltered; invalid arguments MUST get `invalid_arguments` with no pipeline call.
 
 #### Scenario: Lookup forwards the caller
 
 - **WHEN** an authenticated client calls `opencg/lookup_graph` with `{query: "heloc-methodology", limit: 5}`
 - **THEN** the server calls `GET /graph/lookup?q=heloc-methodology&limit=5` with the caller's bearer token and returns the response body
 
-#### Scenario: Empty query is rejected
+#### Scenario: Invalid arguments are rejected
 
-- **WHEN** a client calls `opencg/lookup_graph` with `{query: "  "}`
+- **WHEN** a client calls `opencg/lookup_graph` with `{query: "  "}`, with a 501-character `query`, or with `limit: 0`
 - **THEN** the server returns `invalid_arguments` and makes no pipeline request
 
 ### Requirement: Graph lookup tool switch
 
-`OPENCG__MCP__GRAPH_LOOKUP` SHALL control the graph lookup tool, on when unset or `true`. With it `false`, the tool MUST NOT be listed and a call to it MUST get `unknown_tool`.
+`OPENCG__MCP__GRAPH_LOOKUP` SHALL control the graph lookup tool: on when unset, empty or `true`, off when `false` (any case); any other value MUST stop the server from starting. One config-derived tool list MUST drive both `tools/list` and dispatch. With the switch `false`, the tool MUST NOT be listed and a call to it MUST be handled exactly as a call to any unknown tool name.
+
+#### Scenario: Invalid switch value
+
+- **WHEN** the server starts with `OPENCG__MCP__GRAPH_LOOKUP=flase`
+- **THEN** it exits with a configuration error naming the variable
 
 #### Scenario: Tool switched off
 
 - **WHEN** the server runs with `OPENCG__MCP__GRAPH_LOOKUP=false`
 - **THEN** `tools/list` returns the five tools without `opencg/lookup_graph`
-- **AND** a call to `opencg/lookup_graph` returns `unknown_tool`
+- **AND** a call to `opencg/lookup_graph` gets the same error as a call to `opencg/no_such_tool`
 
 ## MODIFIED Requirements
 
@@ -69,10 +74,15 @@ The MCP server SHALL expose the MCP protocol over the Streamable HTTP transport 
 - **WHEN** an MCP client connects to `POST /mcp` and performs an `initialize` then `tools/list`
 - **THEN** the server responds over the Streamable HTTP transport and returns the same `opencg/<tool>` tools advertised over stdio
 
+#### Scenario: Both transports follow the lookup switch
+
+- **WHEN** the server runs with the graph lookup tool enabled, and again with it disabled
+- **THEN** each time, stdio and `/mcp` list the same tools: six when enabled, five when disabled
+
 #### Scenario: stdio transport still works
 
 - **WHEN** a client spawns the server as a subprocess and speaks MCP over stdio
-- **THEN** the server behaves exactly as before this change (same tools and results)
+- **THEN** it gets the configured tools with the same results as over `/mcp`
 
 #### Scenario: Health endpoints remain available
 
