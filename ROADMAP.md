@@ -264,7 +264,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-connector-framework
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** ingestion, admin-ui
 - **Depends on:** none

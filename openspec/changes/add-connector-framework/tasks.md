@@ -1,7 +1,7 @@
 ## 0. Roadmap and approval
 
 - [x] 0.1 Set `add-connector-framework` in `ROADMAP.md` to `proposed`
-- [ ] 0.2 On approval, set it to `in-progress` and record the approval in `proposal.md`
+- [x] 0.2 On approval, set it to `in-progress` and record the approval in `proposal.md`
 
 ## 1. Interface, registry and contract tests
 

@@ -1,5 +1,7 @@
 # Add a connector framework
 
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-connector-framework` (Next band; from `add-foundation` tasks 10.1 and 10.7, split from `add-confluence-connector`). Git is hard-wired as the only source. `pipeline_runner.run` clones a repository and feeds `GitDocument`s straight into the ingest loop; there is no notion of a configured source, no schedule, no retry, no saved position, and `GET /connectors` is a fixed list. Every new connector would reinvent fetching, change detection, scheduling and status.
