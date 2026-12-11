@@ -39,8 +39,8 @@
 
 ## 6. Documentation
 
-- [ ] 6.1 `docs/OPERATIONS.md`: configuring the structured-data server (hint and forward), the IdP audience mapper, granting `route.structured`, the trust boundary, the counter, and rollback. `docs/MCP.md`: `routing` in `retrieve_for_context`'s result. `docs/API.md`: `/retrieve`'s `routing`. `docs/ARCHITECTURE.md`: the routing stage. Run `make check-docs`
-- [ ] 6.2 `CHANGELOG.md` entry under Unreleased, Added
+- [x] 6.1 `docs/OPERATIONS.md`: configuring the structured-data server (hint and forward), the IdP audience mapper, granting `route.structured`, the trust boundary, the counter, and rollback. `docs/MCP.md`: `routing` in `retrieve_for_context`'s result. `docs/API.md`: `/retrieve`'s `routing`. `docs/ARCHITECTURE.md`: the routing stage. Run `make check-docs`
+- [x] 6.2 `CHANGELOG.md` entry under Unreleased, Added
 
 ## 7. Offline checks
 

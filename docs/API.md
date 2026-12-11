@@ -25,6 +25,8 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
 
+It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
+
 ### Catalogue and ingestion
 
 | Method and path | Purpose |

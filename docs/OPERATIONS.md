@@ -204,6 +204,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
 | `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
 | `OPENCG__RETRIEVAL__COVERAGE__ENABLED` (and `__MIN_TERM_COVERAGE`, `__MIN_DENSE_SCORE`, `__MAX_TERMS`) | `false` (`0.5`, `0.5`, `32`) | Adds a coverage signal to every retrieval. See "Answerability coverage". |
+| `OPENCG__ROUTING__STRUCTURED__ENABLED` (and `__MODE`, `__NAME`, `__TOOL`, `__URL`, `__AUDIENCE` and others) | `false` | Points data questions at a structured-data MCP server, or asks it for the caller. See "Structured-data routing". |
 | `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
 
 ## Extraction model
@@ -399,6 +400,82 @@ Two thresholds set the `weak` level. `MIN_TERM_COVERAGE` (default `0.5`) is the 
 
 Each retrieval adds a `pipeline.coverage` span and a `coverage` entry to the usage envelope. If the coverage query fails, the retrieval still succeeds without `coverage`, and the counter records `level="unavailable"`. To turn coverage off, remove the line from `.env` and run `make up-d` again.
 
+## Structured-data routing
+
+openCG answers from documents and code. A question about figures held in a database, such as "How many accounts were opened last quarter, by branch?", needs a text-to-SQL server instead, such as NVIDIA's auto-ontology. Structured-data routing connects openCG to one such server over MCP. Read this section if you run one and want AI tools to reach it from openCG.
+
+Routing acts only when two things are true. Coverage (see "Answerability coverage") says the returned fragments answer the question weakly or not at all, and the question asks for a figure: it contains a word such as "how many", "total" or "average", or one of the terms you list for your data. Nothing is sent anywhere, and nothing changes in any response, until you configure a server. It makes no model call.
+
+It has two modes:
+
+| Mode | What the AI tool gets | What leaves openCG |
+|---|---|---|
+| `hint` | A `routing` object naming the server and its tool, with a note that it may answer | Nothing |
+| `forward` | The server's own answer in `routing.result`, asked as the caller | The question and the caller's access token, sent to the server |
+
+[`MCP.md`](./MCP.md#routing-when-a-database-may-answer) shows what the model reads.
+
+### Who may use it
+
+Before any hint or forward, openCG asks OPA whether the caller may use the action `route.structured`. By default only `admin` holds it. To let other roles use it, add them to `route.structured` in `infra/opa/data/opencg.json`, then run `make opa-revision && make opa-test`. A caller without it sees no `routing` at all, the same as when routing doesn't apply.
+
+A hint never depends on documents the caller may not read. It comes from your settings and from coverage, which looks only at the fragments the caller received.
+
+### Turn on hint mode
+
+1. Turn on coverage: add `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true` to `.env`. Routing refuses to start without it.
+2. Add the server's details to `.env`:
+
+   ```bash
+   OPENCG__ROUTING__STRUCTURED__ENABLED=true
+   OPENCG__ROUTING__STRUCTURED__NAME=auto-ontology
+   OPENCG__ROUTING__STRUCTURED__TOOL=<tool-name>
+   OPENCG__ROUTING__STRUCTURED__DESCRIPTION=Deposits and lending data, queried with SQL
+   OPENCG__ROUTING__STRUCTURED__TERMS=deposit,branch,loan
+   ```
+
+   Put the server's tool that takes a question in `<tool-name>`. Write terms in the singular: `deposit` also matches "deposits".
+3. Recreate the pipeline so it reads `.env`:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev up -d --no-deps --force-recreate pipeline
+   ```
+
+4. As an admin, ask a question about figures that your documents don't cover. Success is a `routing` object with `"status": "suggested"` next to `fragments`, and a growing `opencg_structured_routing_total` on the pipeline's `/metrics`.
+
+### Turn on forward mode
+
+In forward mode openCG asks the server itself, as the caller, and passes its answer back. It sends the caller's own OIDC access token, never an API key and never a credential of its own, so the server applies its access control to that person. The server must accept tokens from openCG's issuer.
+
+openCG forwards a token only if it names the server in its `aud` (audience) claim. A token issued only for openCG is never sent. In the bundled Keycloak, add an "Audience" mapper for the server's audience to the client your AI tools use.
+
+1. Set up hint mode as above, with `OPENCG__AUTH__MODE=oidc`. Forward mode refuses to start in `none` mode.
+2. Add to `.env`:
+
+   ```bash
+   OPENCG__ROUTING__STRUCTURED__MODE=forward
+   OPENCG__ROUTING__STRUCTURED__URL=https://<server-host>/mcp
+   OPENCG__ROUTING__STRUCTURED__AUDIENCE=<server-audience>
+   ```
+
+   The URL is the server's Streamable HTTP endpoint, and it must use `https` unless `OPENCG__ENVIRONMENT` is `dev` or `test`. The audience must differ from `OPENCG__AUTH__OIDC__AUDIENCE`.
+3. Recreate the pipeline as above.
+4. Ask the same question with a token that names the server's audience. Success is `"status": "forwarded"` with the server's answer in `result`. An `access_audit_log` row with `action = "route.structured"` and `decision = "allow"` records the forward, and the retrieval's audit row has `intent_plan.routing`.
+
+openCG writes the access row before it sends anything; if it can't, it sends nothing. If the server fails or times out, the retrieval still returns its fragments, with `"status": "failed"`. The server holds a token that openCG also accepts, so run it inside the same trust boundary as openCG.
+
+### Other settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `__ARGUMENT` | `question` | The tool's argument that takes the question. |
+| `__LEVELS` | `none,weak` | Coverage levels that may trigger routing. `partial` is also allowed. |
+| `__CUES` | a list of words such as `how many`, `total`, `average`, `top` | Words that mark a question as asking for a figure. Setting it replaces the whole list. |
+| `__TIMEOUT_SECONDS` | `20` | The longest a forward may take. |
+| `__MAX_RESULT_CHARS` | `8000` | Longer answers are cut, with `truncated: true`. |
+
+Each name starts with `OPENCG__ROUTING__STRUCTURED`. To turn routing off, remove `OPENCG__ROUTING__STRUCTURED__ENABLED` from `.env` and recreate the pipeline. Before a benchmark run, do that and check that a data question returns no `routing`, because the benchmark doesn't record these settings reliably.
+
 ## Swapping the embedding model
 
 The vector dimension is per-collection in Qdrant. If you change `embedding_model`, you must also change `qdrant.vector_size` in `opencg.yaml` to match the new model's output dim — and either recreate the Qdrant collections or stand up a fresh tenant.
@@ -512,6 +589,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
+| `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 
