@@ -32,7 +32,7 @@ None. Communities extend the existing knowledge graph.
 
 - `knowledge-graph`: the deferred "Concept clustering for review" requirement is replaced by community detection, stable community IDs, run records, entitlement-projected community reads, labels, optional summaries, their token accounting and best-effort behaviour, and `/readyz` coverage of the new schema.
 - `ingestion`: the scheduled community job and the `detect-communities` subcommand.
-- `admin-ui`: community colouring, a legend, community details in the map's detail panel, and the "Show community" view. "Interactive graph exploration view" is modified to allow the map to read community fields.
+- `admin-ui`: community colouring, a legend, community details in the map's detail panel, and the "Show community" view. "Interactive graph exploration view" is modified to allow the map to read community fields, and "Map detail panel content and navigation" is modified to allow `community_id`, `community` and the Community section.
 
 ## Impact
 

@@ -49,6 +49,39 @@ The `/graph` page SHALL provide a force-directed graph exploration view ("Map" t
 - **WHEN** the traversal returns nodes with a `community_id`
 - **THEN** each such node is filled with that community's colour, and nodes with a null `community_id` keep the neutral fill
 
+### Requirement: Map detail panel content and navigation
+
+The Map detail panel SHALL present the selected concept with a readable, information-rich layout sourced from the existing `GET /graph/concepts/{id}` (`ConceptDetail`) payload, and MUST NOT require a new pipeline route or wire-type change other than the `community_id` and `community` fields on `ConceptDetail` and the `GET /graph/concepts/{id}/community` route that the Community section and "Show community" use. The panel MUST show the concept name, state, and description, a metadata block (aliases, a link to the source entity when `source_entity_id` is present, and neighbour degree), a Community section, and a footer with `extractor_version` and creation date when present. Confirmed and candidate neighbours MUST be presented under a segmented Confirmed/Candidate switch with per-group counts.
+
+Each neighbour MUST be rendered by its **peer concept name** (from `Neighbour.peer`), never a raw concept UUID, alongside its relationship type, confidence, and evidence link(s) to the supporting entities. Selecting a neighbour SHALL re-focus the graph on that peer concept, so the operator can walk the graph from the panel.
+
+Concept-level review actions (promote, demote, merge, tombstone) SHALL be available from an actions menu in the panel header. The panel MUST NOT render per-neighbour promote/demote/edit/delete controls; that candidate-edge review workflow remains on the Candidate review tab and is unchanged.
+
+#### Scenario: Neighbours show names, not UUIDs
+
+- **WHEN** the detail panel renders a concept that has confirmed or candidate neighbours
+- **THEN** each neighbour row displays the peer concept's name, its relationship type, its confidence, and evidence link(s), and no raw concept UUID is shown
+
+#### Scenario: Selecting a neighbour navigates the graph
+
+- **WHEN** an operator selects a neighbour in the detail panel
+- **THEN** the peer concept becomes the new focus, the traversal is refetched and re-centered around it, and the detail panel updates to that peer
+
+#### Scenario: Confirmed and candidate neighbours are segmented
+
+- **WHEN** a concept has both confirmed and candidate neighbours
+- **THEN** the panel shows a Confirmed/Candidate switch with each group's count, and the selected group's neighbours are listed
+
+#### Scenario: Concept actions are available without per-neighbour controls
+
+- **WHEN** an operator opens the detail panel's actions menu
+- **THEN** promote, demote, merge, and tombstone actions for the selected concept are available, AND no neighbour row exposes promote/demote/edit/delete controls
+
+#### Scenario: The panel shows the concept's community
+
+- **WHEN** the selected concept's `ConceptDetail` carries a non-null `community`
+- **THEN** the panel's Community section shows its label and visible size, read from that payload
+
 ## ADDED Requirements
 
 ### Requirement: Map community colours and legend
@@ -63,7 +96,7 @@ The Map SHALL fill each node with one of eight token-based community colours cho
 #### Scenario: Colours work in both themes
 
 - **WHEN** the Map renders community colours in light and dark themes
-- **THEN** every node fill meets the contrast checks the admin UI's quality gates apply
+- **THEN** a vitest asserts that each of the eight community token pairs (fill and label/border colour) has a WCAG contrast ratio of at least 3:1 in both themes
 
 ### Requirement: Community in the map detail panel
 

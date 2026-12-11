@@ -16,7 +16,7 @@ The system SHALL group concepts into communities using seeded Louvain over an un
 
 ### Requirement: Deterministic, bounded communities
 
-The same input graph and parameters SHALL give the same partition. A community larger than `graph.communities.max_members` MUST be partitioned again until every community fits, and communities smaller than `min_size` SHALL NOT be stored.
+The same input graph and parameters SHALL give the same partition. A community larger than `graph.communities.max_members` MUST be partitioned again while that shrinks it; a piece still above the cap that repartitioning doesn't shrink SHALL be cut into consecutive chunks of `max_members` by sorted concept ID. Communities smaller than `min_size` SHALL NOT be stored.
 
 #### Scenario: Two runs on the same graph agree
 
@@ -27,6 +27,11 @@ The same input graph and parameters SHALL give the same partition. A community l
 
 - **WHEN** Louvain returns a community with more members than `max_members`
 - **THEN** no stored community has more than `max_members` members
+
+#### Scenario: A clique above the cap is cut by concept ID
+
+- **WHEN** the graph holds a clique of `max_members + 5` concepts, which Louvain keeps whole on repartition
+- **THEN** the job terminates and stores a community of the first `max_members` concepts by sorted ID, and the remaining 5 are stored as one more community or dropped below `min_size`
 
 ### Requirement: Stable community IDs
 
@@ -86,7 +91,7 @@ Every community read SHALL include the touched communities' members and intra-co
 
 ### Requirement: Community view IDs
 
-A view community's ID SHALL be `uuid5` of a fixed namespace over the stored community ID and the sorted visible member IDs. No route MUST return a stored community ID, so a caller can't tell that two view communities came from one stored community.
+A view community's ID SHALL be `uuid5` of a fixed namespace over the stored community ID and the sorted visible member IDs. Routes MUST NOT return a stored community ID, so a caller can't tell that two view communities came from one stored community.
 
 #### Scenario: Pieces of one stored community are unlinkable
 
@@ -104,7 +109,7 @@ A view community's label SHALL be the projected names of up to three members wit
 
 ### Requirement: Community list route
 
-`GET /graph/communities` (action `graph.read`) SHALL return the caller's view communities from a window of the current run, largest first, with `id`, `label`, `size`, `member_ids`, `summary`, `has_more` and `run.finished_at`. It MUST NOT return any total or graph-wide count.
+`GET /graph/communities` (action `graph.read`) SHALL scan the current run's stored communities in `community_id` order up to `graph.list_scan_limit` members, sort the window's view communities by visible size, and page them, with `id`, `label`, `size`, `member_ids`, `summary`, `has_more` and `run.finished_at`. `has_more` SHALL count only visible view communities left in the window. Stored size MUST NOT affect order, presence or `has_more`, and no total is returned.
 
 #### Scenario: The list carries no totals
 
@@ -115,6 +120,11 @@ A view community's label SHALL be the projected names of up to three members wit
 
 - **WHEN** no successful run exists
 - **THEN** the route returns `200` with an empty `items` list and `run: null`
+
+#### Scenario: Hidden members don't shape the list
+
+- **WHEN** stored communities P and Q each show the reader 3 visible members, P has 40 hidden members and Q none, and both are in the scan window
+- **THEN** the order of P and Q, their presence and `has_more` are the same as if P had no hidden members
 
 ### Requirement: Concept community route and fields
 
@@ -130,6 +140,20 @@ A view community's label SHALL be the projected names of up to three members wit
 - **WHEN** a caller traverses from a concept whose community they see
 - **THEN** each returned node carries the `community_id` of its view community, or null
 
+#### Scenario: Traversal bounds the extra members it loads
+
+- **WHEN** a traversal's returned nodes touch communities holding more than `graph.communities.traverse_member_cap` members outside the traversal
+- **THEN** the decision includes at most that many extra members, and nodes whose communities weren't loaded carry `community_id: null` with no flag
+
+### Requirement: Disabled communities are not read
+
+With `graph.communities.enabled` false, every community read SHALL behave as if no run exists, even when runs are stored: the list returns empty `items` and `run: null`, and `community_id` and `community` are null.
+
+#### Scenario: A stored run is ignored when disabled
+
+- **WHEN** a successful run is stored and `OPENCG__GRAPH__COMMUNITIES__ENABLED=false`
+- **THEN** `GET /graph/communities` returns empty `items` with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null`, and traverse nodes carry `community_id: null`
+
 ### Requirement: Community reads fail closed
 
 A community read whose entitlement decision fails SHALL return `503` with the generic `policy_unavailable` body and no community data.
@@ -141,7 +165,7 @@ A community read whose entitlement decision fails SHALL return `503` with the ge
 
 ### Requirement: Optional community summaries
 
-When `graph.communities.summaries.enabled` is true, a successful run SHALL summarise up to `max_per_run` communities with the extraction chat model, reuse a summary whose community ID and input fingerprint are unchanged, and record every entity whose text went into the prompt with its content hash and classification.
+When `graph.communities.summaries.enabled` is true, a successful run SHALL summarise up to `max_per_run` communities with the extraction chat model, reuse a summary whose community ID and input fingerprint are unchanged, and record with its content hash and classification every entity whose text went into the prompt and every current evidence entity of every edge line in the prompt.
 
 #### Scenario: Summaries are off by default
 
@@ -166,6 +190,11 @@ A summary SHALL be returned only when the caller's view of its stored community 
 
 - **WHEN** a recorded source entity's content hash changes after the summary was written
 - **THEN** no caller sees that summary until a run writes a new one
+
+#### Scenario: Visible names over hidden edge evidence
+
+- **WHEN** a reader is entitled to every member's name source, but an edge line in the summary's prompt has only `confidential:*` evidence entities
+- **THEN** the reader's response has `summary: null`
 
 ### Requirement: Summary token accounting
 

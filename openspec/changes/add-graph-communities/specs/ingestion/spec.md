@@ -2,7 +2,7 @@
 
 ### Requirement: Scheduled community detection
 
-The ingestion service SHALL run community detection every `graph.communities.every_minutes` minutes, first one interval after start-up, in a worker thread. A value of 0 or `enabled: false` MUST NOT start the schedule. Each run SHALL increment `opencg_community_runs_total{tenant,outcome}`.
+The ingestion service SHALL run community detection every `graph.communities.every_minutes` minutes, first one interval after start-up, on the event loop with one dedicated database connection, running only the Louvain computation in a worker thread. A value of 0 or `enabled: false` MUST NOT start the schedule. Each run SHALL increment `opencg_community_runs_total{tenant,outcome}`.
 
 #### Scenario: The schedule runs the job
 
@@ -18,6 +18,15 @@ The ingestion service SHALL run community detection every `graph.communities.eve
 
 - **WHEN** a scheduled run is in progress
 - **THEN** `GET /healthz` on the ingestion service still answers within its usual time
+
+### Requirement: Community job connection discipline
+
+The job SHALL take its advisory lock, do every read and write, and release the lock on one dedicated connection on the event loop, unlocking in a `finally` before the connection returns to the pool. The worker thread MUST NOT use the connection pool.
+
+#### Scenario: A failed run releases its lock
+
+- **WHEN** a run fails after taking the advisory lock
+- **THEN** the lock is released on the same connection, and the next trigger takes it
 
 ### Requirement: detect-communities CLI subcommand
 

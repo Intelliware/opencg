@@ -7,7 +7,7 @@ See proposal.md for why. The state this design builds on:
 - **Edge vocabulary.** `relationship_edge` joins concept to concept. `add-domain-ontology` (#27) adds `implemented_by` to that vocabulary, plus `concept_link` rows from a concept to a catalogue entity. `add-document-links` (#57) adds `document_link` rows between documents.
 - **Libraries.** `networkx` 3.6.1 is already in `uv.lock` through `graphifyy`. It provides `louvain_communities(seed=…)` and `modularity`. Its Leiden entry point needs a separate backend.
 - **Scheduling.** The ingestion service has no scheduler today; `add-connector-framework` (#46) proposes one for sources.
-- **Schema delivery.** Init scripts run only on a new volume; `storage/schema.py REQUIRED` makes `/readyz` name a missing script. Numbers up to 130 are taken by open pull requests, so this change uses `140_`.
+- **Schema delivery.** Init scripts run only on a new volume; `storage/schema.py REQUIRED` makes `/readyz` name a missing script. Open branches use `110_connector_state`, `115_audit_search`, `120_ossie_import`, `125_ingestion_runs` and `130_audit_partitions`, so this change uses `140_`.
 
 ## Goals / Non-Goals
 
@@ -32,7 +32,7 @@ See proposal.md for why. The state this design builds on:
 
 The job reads concepts in state `confirmed` and edges in state `confirmed` whose ends are both such concepts and which have at least one current evidence row. The graph is undirected and unweighted: parallel edges of different types between the same pair count once. Concepts with no such edge get no community.
 
-Only `relationship_edge` rows count. `concept_link` joins a concept to a document and `document_link` joins two documents; neither is a concept-to-concept relation, and mixing node kinds would group documents with the concepts they mention.
+Only `relationship_edge` rows count. `concept_link` joins a concept to a catalogue entity or an external IRI (`add-domain-ontology` D9) and `document_link` joins two documents; neither is a concept-to-concept relation, and mixing node kinds would group documents with the concepts they mention.
 
 Weighting by evidence count was rejected: it would let the volume of confidential evidence shape communities more than it already does, and the extractor's confidence is nearly always 1.0.
 
@@ -40,7 +40,7 @@ Weighting by evidence count was rejected: it would let the volume of confidentia
 
 ### D2. Algorithm: seeded Louvain, with oversized communities split
 
-`networkx.community.louvain_communities(G, resolution=r, seed=s)` with `graph.communities.resolution` (default 1.0) and `seed` (default 42). Nodes are added in sorted concept-ID order so the result depends only on the graph. A community larger than `max_members` (default 500) is partitioned again on its own subgraph, repeatedly, until every piece fits. Communities smaller than `min_size` (default 3) are not stored.
+`networkx.community.louvain_communities(G, resolution=r, seed=s)` with `graph.communities.resolution` (default 1.0) and `seed` (default 42). Nodes are added in sorted concept-ID order so the result depends only on the graph. A community larger than `max_members` (default 500) is partitioned again on its own subgraph, repeatedly, while that shrinks it. Louvain can keep a dense piece (a clique) whole, so a piece that repartitioning doesn't shrink and that is still above the cap is cut deterministically: its members sorted by concept ID, in consecutive chunks of `max_members`. This always terminates. A chunk may be internally disconnected; reads split it into connected pieces anyway (D5). Communities smaller than `min_size` (default 3) are not stored.
 
 The size cap bounds every read: a community read never loads more than `max_members` concepts and their edges.
 
@@ -55,7 +55,7 @@ A new `opencg_ingestion.communities` package holds the job. Two triggers:
 
 The job takes `pg_try_advisory_lock` on a key derived from the tenant; if another run holds it, the trigger logs and returns. A run computes a fingerprint of its input (the sorted concept IDs and edge pairs from D1). If it equals the last successful run's fingerprint and `--force` isn't given, the run is recorded as `skipped`. Each run writes `opencg_community_runs_total{tenant,outcome}` (`succeeded`, `skipped`, `failed`) and observes `opencg_stage_latency_seconds{stage="graph_communities"}`.
 
-Detection is CPU-bound, so it runs in a worker thread and doesn't block the service's event loop. A failed run records its error and leaves the current assignments in place.
+The job runs on the event loop with one dedicated asyncpg connection acquired from the service's `CatalogStore` pool (or, for the CLI, one direct connection). That connection takes the session-level advisory lock, does every read and write, and releases the lock with `pg_advisory_unlock` in a `finally` before it goes back to the pool, so no lock is stranded on a pooled connection. Only the CPU-bound step, building the `networkx` graph and calling Louvain and the split, runs in a worker thread (`asyncio.to_thread`) over plain Python data; the thread never touches the pool, which is bound to the event loop. A failed run records its error and leaves the current assignments in place.
 
 *Alternatives:* running in the pipeline puts batch work in the request path. Waiting for #46's scheduler couples this change to a larger one; Open question 2.
 
@@ -132,7 +132,7 @@ Membership also reflects the current graph: a member since tombstoned or demoted
 
 **Routes** (both `graph.read`, both with `ROUTE_ACTIONS` entries):
 
-- `GET /graph/communities?limit=&offset=` scans the current run's communities, largest first, up to `graph.list_scan_limit` member concepts in total, and makes one decision over them. It returns `{items: [{id, label, size, member_ids, summary}], has_more, run: {finished_at}}`. `size` counts visible members of that view community. `total` is left out: like #25's D7, any count beyond the visible page could reveal hidden matches.
+- `GET /graph/communities?limit=&offset=` scans the current run's stored communities in `community_id` order (a random UUID, unrelated to size or membership), from the first, until `graph.list_scan_limit` member concepts in total, and makes one decision over them. It builds the view communities of that window and sorts them by visible size, largest first, ties by view ID; the page is those from `offset` to `offset + limit`, and `has_more` is true when visible view communities remain in the window after the page, as in #25's D7. Stored size never decides order, presence or `has_more`, so hidden members can't show through them. It returns `{items: [{id, label, size, member_ids, summary}], has_more, run: {finished_at}}`. `size` counts visible members of that view community. `total` is left out: like #25's D7, any count beyond the visible page could reveal hidden matches.
 - `GET /graph/concepts/{id}/community` returns the view community containing the concept, with `nodes` and `edges` projected as `GET /graph/traverse` projects them, plus `id`, `label` and `summary`. A hidden or missing concept gives #25's `404 concept_not_found`; a visible concept with no view community gives `200` with `community: null`.
 - `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` gain `community_id` (the view ID, or null). Concept detail also gains `community: {id, label, size} | null`.
 
@@ -143,7 +143,7 @@ Membership also reflects the current graph: a member since tombstoned or demoted
 With `graph.communities.summaries.enabled` (default false), the job summarises up to `max_per_run` (default 50) communities per successful run, largest first:
 
 - **Prompt.** For each member, up to `max_members_in_prompt` (default 30, highest degree first): its owner-set name and description if any, else the name and description from its most recently seen current source; and the community's edges as `<name> <type> <name>` lines. The prompt asks for at most 80 words, using only the given facts.
-- **Sources.** Every entity whose contribution text or evidence went into the prompt is recorded with its `content_hash` and `classification` at that moment.
+- **Sources.** Every entity whose contribution text went into the prompt, and every current evidence entity of every edge whose line is in the prompt, is recorded with its `content_hash` and `classification` at that moment. An edge line carries only names and a type, but it still states a relationship that exists only because of its evidence, so a caller who sees every member's name but not an edge's evidence must not get a summary of that edge.
 - **Reuse.** A summary is kept, with no model call, when the community ID is unchanged and its input fingerprint (the sorted contribution and edge rows the prompt would use) matches.
 
 ```sql
@@ -181,15 +181,15 @@ Requiring the whole community, as well as every source, matters: a summary of a 
 
 On the Map tab:
 
-- Each node is filled with one of eight community colours, chosen by hashing its `community_id`; nodes with no community keep today's neutral fill. Candidate styling (amber, dashed) stays on top. The colours come from the design tokens and pass contrast in both themes.
+- Each node is filled with one of eight community colours, chosen by hashing its `community_id`; nodes with no community keep today's neutral fill. Candidate styling (amber, dashed) stays on top. The colours come from eight token pairs (fill and its label/border colour) in both themes; a vitest asserts each pair's WCAG contrast ratio in light and dark, since the admin UI has no automated contrast gate at this commit.
 - A `CommunityLegend` beside the canvas lists the communities in view with their label and visible size; choosing one highlights its nodes.
 - The detail panel gains a "Community" section: the label, the visible size, the summary when present, and a "Show community" button. That button loads `GET /graph/concepts/{id}/community` and renders its nodes and edges on the map, with `?community=<concept id>` in the URL so the view can be shared.
 
-The client reads the new routes through the existing graph proxy.
+The client reads the new routes through the existing graph proxy. The baseline requirement "Map detail panel content and navigation" says the panel needs no new route or wire-type change; this change modifies it to allow `community_id`, `community` and the Community section.
 
 ### D9. Configuration
 
-A `graph.communities` block in `opencg.yaml`, under the `graph` block #25 introduces (`OPENCG__GRAPH__COMMUNITIES__*`): `enabled` (true), `every_minutes` (360), `resolution` (1.0), `seed` (42), `min_size` (3), `max_members` (500), and `summaries.enabled` (false), `summaries.max_per_run` (50), `summaries.max_members_in_prompt` (30). With `enabled` false, the schedule doesn't start, the CLI refuses with a clear message, and reads return no communities.
+A `graph.communities` block in `opencg.yaml`, under the `graph` block #25 introduces (`OPENCG__GRAPH__COMMUNITIES__*`): `enabled` (true), `every_minutes` (360), `resolution` (1.0), `seed` (42), `min_size` (3), `max_members` (500), and `traverse_member_cap` (2000), `summaries.enabled` (false), `summaries.max_per_run` (50), `summaries.max_members_in_prompt` (30). With `enabled` false, the schedule doesn't start, the CLI refuses with a clear message, and reads return no communities even when a run is stored: `GET /graph/communities` returns an empty `items` list with `run: null`, `GET /graph/concepts/{id}/community` returns `community: null` for a visible concept, and `community_id` and `community` are null on traverse nodes and concept detail.
 
 ### D10. Wire types
 
@@ -197,7 +197,7 @@ A `graph.communities` block in `opencg.yaml`, under the `graph` block #25 introd
 
 ### D11. Performance
 
-A community read adds one indexed query for members and one for intra-community edges, and widens #25's single OPA call by at most `max_members` concepts and their evidence entities. Traversal touches the communities of up to its node limit; members already in the traversal are entitled once. `opencg_stage_latency_seconds{stage="graph_traverse"}` measures the change.
+A community read adds one indexed query for members and one for intra-community edges, and widens #25's single OPA call by the members of the distinct stored communities it touches, each at most `max_members`, plus their evidence entities. A concept read touches one community, so at most `max_members`. Traversal touches the communities of up to `limit` returned nodes, so in the worst case `limit × max_members` (50 × 500); members already in the traversal are entitled once. To bound that, traversal loads at most `graph.communities.traverse_member_cap` (default 2,000) extra members, taking communities in order of how many returned nodes they hold, ties by `community_id`; nodes whose communities don't fit get `community_id: null`, with no flag. The list route is bounded by `graph.list_scan_limit`. `opencg_stage_latency_seconds{stage="graph_traverse"}` measures the change.
 
 On the demo corpus, detection should take seconds: Louvain on a few thousand nodes is well under a second, and most of the run is the two reads and the writes.
 
