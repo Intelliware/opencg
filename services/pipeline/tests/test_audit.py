@@ -186,6 +186,10 @@ def _b64(raw: bytes) -> str:
         _b64(b"2026-12-01T00:00:00+00:00|0"),
         _b64(b"2026-12-01T00:00:00+00:00|9223372036854775808"),  # beyond BIGINT
         _b64(b"\xff\xfe|7"),
+        _b64(b"2026-12-01T00:00:00+00:00| +4_2 "),  # int() would accept this
+        _b64(b"2026-12-01T00:00:00+00:00|42") + "!!!!",  # b64decode would skip the junk
+        _b64(b"2026-12-01T00:00:00+00:00|42") + "==",
+        _b64(b"2026-12-01T00:00:00+00:00|42").replace("-", "+") + "/",  # standard alphabet
     ],
 )
 def test_malformed_cursor_is_a_value_error(cursor):

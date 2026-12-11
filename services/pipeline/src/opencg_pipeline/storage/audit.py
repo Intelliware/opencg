@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -13,6 +14,8 @@ from opencg_shared.metrics import record_audit_write
 
 # audit_log.id is a BIGSERIAL.
 MAX_AUDIT_ID = 2**63 - 1
+_CURSOR_CHARS = re.compile(r"[A-Za-z0-9_-]+")
+_ID_DIGITS = re.compile(r"[0-9]+")
 
 # GET /audit/recent's columns, plus legal_hold.
 _SEARCH_COLUMNS = """
@@ -44,14 +47,20 @@ def encode_cursor(created_at: datetime, audit_id: int) -> str:
 
 def decode_cursor(cursor: str) -> tuple[datetime, int]:
     """`(created_at, id)` from `encode_cursor`; ValueError when malformed."""
+    # urlsafe_b64decode skips characters outside the alphabet, and int() takes
+    # signs, spaces and underscores, so check both shapes strictly first.
+    if not _CURSOR_CHARS.fullmatch(cursor):
+        raise ValueError("malformed cursor")
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
         stamp, sep, ident = raw.rpartition("|")
         created_at = datetime.fromisoformat(stamp)
-        audit_id = int(ident)
     except ValueError as exc:  # binascii.Error and UnicodeDecodeError included
         raise ValueError("malformed cursor") from exc
-    if not sep or created_at.tzinfo is None or not 1 <= audit_id <= MAX_AUDIT_ID:
+    if not sep or created_at.tzinfo is None or not _ID_DIGITS.fullmatch(ident):
+        raise ValueError("malformed cursor")
+    audit_id = int(ident)
+    if not 1 <= audit_id <= MAX_AUDIT_ID:
         raise ValueError("malformed cursor")
     return created_at, audit_id
 

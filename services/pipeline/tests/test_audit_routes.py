@@ -236,6 +236,7 @@ def test_hold_rejects_ids_outside_bigserial(audit_id):
     client, audit = _client()
     assert client.post(f"/audit/{audit_id}/legal-hold").status_code == 422
     assert audit.hold_calls == []
+    assert client.app.state.audit_pool.rows == []
 
 
 # --- production app ---------------------------------------------------------------------

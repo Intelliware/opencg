@@ -34,7 +34,9 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 The response is `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item has the fields of `GET /audit/recent` plus `legal_hold`. A bad value, such as a time without an offset or `since` not before `until`, returns `422`.
 
-`POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`.
+`POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`, and an `{id}` that isn't a whole number from 1 to 2⁶³−1 returns `422`.
+
+Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 
 ### Catalogue and ingestion
 
