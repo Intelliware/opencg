@@ -270,6 +270,7 @@ fixture_ingest() {
   local max_documents max_chunks
   if [ "$mode" = "stub" ]; then
     args+=(
+      -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama
       -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434
       -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama
       -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat

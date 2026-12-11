@@ -1,0 +1,88 @@
+"""The provider registry: builds each model client from its resolved endpoint.
+
+An endpoint's `adapter` (or the capability's default) picks the client class;
+its `provider:model` pair is what metrics, prices and spans are keyed on.
+Config loading has already refused an adapter that can't serve the capability
+(`opencg_shared.config.ADAPTER_CAPABILITIES`), and a test keeps that table and
+`CLIENTS` in step. Adding an adapter is one client module, one row here and
+one entry there.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+from opencg_shared import openCGConfig
+from opencg_shared.config import ProviderEndpoint
+
+from opencg_pipeline.openai_compatible import OpenAICompatibleChat, OpenAICompatibleEmbeddings
+from opencg_pipeline.providers import (
+    ChatProvider,
+    EmbeddingProvider,
+    OllamaChat,
+    OllamaEmbeddings,
+    RerankApiClient,
+    Reranker,
+)
+
+log = logging.getLogger(__name__)
+
+CLIENTS: dict[tuple[str, str], type] = {
+    ("ollama", "embeddings"): OllamaEmbeddings,
+    ("ollama", "chat"): OllamaChat,
+    ("openai-compatible", "embeddings"): OpenAICompatibleEmbeddings,
+    ("openai-compatible", "chat"): OpenAICompatibleChat,
+    ("rerank-api", "rerank"): RerankApiClient,
+}
+
+# The timeouts each call site used before the registry, in seconds.
+_TIMEOUTS = {"embeddings": 30.0, "chat": 60.0}
+
+_lock = threading.Lock()
+_logged: set[tuple[str, str, str, str]] = set()
+
+
+def reset() -> None:
+    """Forget which clients were logged (tests)."""
+    with _lock:
+        _logged.clear()
+
+
+def _build(capability: str, endpoint: ProviderEndpoint, timeout: float):
+    adapter = endpoint.adapter
+    assert adapter is not None  # resolved by openCGConfig.endpoint_for
+    client_class = CLIENTS[(adapter, capability)]
+    key = (capability, adapter, endpoint.provider, endpoint.model)
+    with _lock:
+        first = key not in _logged
+        _logged.add(key)
+    if first:
+        log.info("%s: %s:%s (adapter %s)", capability, endpoint.provider, endpoint.model, adapter)
+    return client_class(
+        base_url=endpoint.base_url,
+        model=endpoint.model,
+        api_key=endpoint.api_key,
+        provider=endpoint.provider,
+        timeout=timeout,
+    )
+
+
+def build_embeddings(cfg: openCGConfig) -> EmbeddingProvider:
+    return _build("embeddings", cfg.embeddings_endpoint(), _TIMEOUTS["embeddings"])
+
+
+def build_chat(cfg: openCGConfig) -> ChatProvider | None:
+    """The chat client, or None when `providers.chat` is unset."""
+    endpoint = cfg.endpoint_for("chat")
+    if endpoint is None:
+        return None
+    return _build("chat", endpoint, _TIMEOUTS["chat"])
+
+
+def build_reranker(cfg: openCGConfig) -> Reranker | None:
+    """The reranker, or None unless rerank is enabled and `providers.rerank` is set."""
+    endpoint = cfg.endpoint_for("rerank")
+    if not cfg.retrieval.rerank.enabled or endpoint is None:
+        return None
+    return _build("rerank", endpoint, cfg.retrieval.rerank.timeout_seconds)

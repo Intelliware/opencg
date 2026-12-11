@@ -19,7 +19,8 @@ from string import Formatter
 
 import httpx
 from opencg_pipeline.graph.extract import extract_for_chunk
-from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
+from opencg_pipeline.providers import ChatProvider, ProviderResponseError
+from opencg_pipeline.registry import build_chat, build_embeddings
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens, setup_otel, stage_span
@@ -102,24 +103,13 @@ async def ingest_documents(
         vector_size=cfg.qdrant.vector_size,
         distance=cfg.qdrant.distance,
     )
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
+    embeddings = build_embeddings(cfg)
     # Chat client for LLM-based text extraction. The text extractor is the
     # only caller; for code files we use graphifyy and skip chat entirely.
-    chat_cfg = cfg.providers.chat
-    chat: OllamaChat | None = None
+    chat: ChatProvider | None = None
     vocabulary: list[str] = []
-    if cfg.providers.extraction.enabled and chat_cfg is not None:
-        chat = OllamaChat(
-            base_url=chat_cfg.base_url,
-            model=chat_cfg.model,
-            api_key=chat_cfg.api_key,
-            provider=chat_cfg.provider,
-        )
+    if cfg.providers.extraction.enabled:
+        chat = build_chat(cfg)
     await catalog.connect()
     if chat is not None:
         try:
@@ -211,7 +201,7 @@ async def ingest_documents(
                             text=ch.text,
                         )
                     )
-                except httpx.HTTPError as exc:
+                except (httpx.HTTPError, ProviderResponseError) as exc:
                     log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
                     continue
                 record_stage_tokens(
