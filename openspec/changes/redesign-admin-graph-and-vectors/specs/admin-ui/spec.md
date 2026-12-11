@@ -47,19 +47,112 @@ The Map SHALL list every concept on the map as a button with its name, state and
 - **WHEN** the map shows 12 concepts and 15 relationships around "Catalogue"
 - **THEN** the canvas's accessible name states those counts and the focused concept
 
-### Requirement: Readable candidate relationships
+### Requirement: Candidate relationships read as sentences
 
-Each candidate row SHALL show both concept names, the relationship type, confidence and evidence titles, and MUST NOT show a raw concept ID. Below 768 px rows MUST stack so every action is visible without horizontal scrolling. The tab MUST explain what a candidate relationship is and what Promote and Demote do.
+Each candidate SHALL read as "<from name> <relationship phrase> <to name>", with the type's vocabulary description as a one-line explanation, and both concepts' descriptions clamped to two lines beneath. No UUID MUST be visible by default. Below 768 px rows MUST stack with every action visible. The tab MUST explain what a candidate is and what Promote and Reject do.
 
-#### Scenario: Names instead of IDs
+#### Scenario: A candidate as a sentence
 
-- **WHEN** the Candidates tab renders an edge between "Payments API" and "Ledger"
-- **THEN** the row shows both names and no UUID
+- **WHEN** the Candidates tab renders a `depends_on` edge from "Transaction Monitoring Threshold Tuning" to "AML/ATF Policy"
+- **THEN** the row reads "Transaction Monitoring Threshold Tuning depends on AML/ATF Policy", with `depends_on`'s description and both concepts' descriptions beneath
+
+#### Scenario: No UUIDs by default
+
+- **WHEN** the Candidates tab renders a page of candidates
+- **THEN** no text in the tab panel matches a UUID
 
 #### Scenario: Phone width
 
 - **WHEN** the Candidates tab renders at 390 px wide
-- **THEN** no row is wider than its container and Promote, Demote and the "More actions" menu are visible on every row
+- **THEN** no row is wider than its container and Promote, Reject and the "More actions" menu are visible on every row
+
+### Requirement: Candidate evidence shown inline
+
+Each candidate SHALL show its evidence inline: the source document's title linked to its entity page, the section heading when the chunk has one, and the extracted passage (`span`) quoted, clamped to three lines with a control to expand. With no passage, it MUST show the title and heading alone. More than one source MUST collapse behind "+N more sources".
+
+#### Scenario: Evidence with a passage
+
+- **WHEN** a candidate's evidence chunk is in "AML Programme Manual", under "Monitoring › Thresholds", with a stored span
+- **THEN** the row shows the title as a link, "Monitoring › Thresholds" and the quoted span
+
+#### Scenario: Evidence without a passage
+
+- **WHEN** a candidate's evidence has no stored span
+- **THEN** the row shows the source title and heading, and no empty quotation
+
+### Requirement: Candidate review grouped by document
+
+The Candidates tab SHALL group candidates under their source document by default, each heading showing the document title and its candidate count. It MUST offer filters by relationship type, source document and extractor, each listing counts, and sorts by document, confidence, newest and type. Filters and sort MUST live in the URL.
+
+#### Scenario: Group heading with count
+
+- **WHEN** 14 visible candidates come from "AML Programme Manual"
+- **THEN** their group heading reads "AML Programme Manual" with "14 candidates"
+
+#### Scenario: Filter by type
+
+- **WHEN** a reviewer picks `depends_on` in the type filter
+- **THEN** the URL gains `type=depends_on`, the list shows only `depends_on` candidates, and the filter shows the count beside each type
+
+### Requirement: Confidence shown only when it varies
+
+When every visible candidate has the same confidence, the Candidates tab SHALL hide confidence and state once that every candidate has that value. Otherwise each row MUST show confidence as a labelled bar with its value as text.
+
+#### Scenario: Identical confidence
+
+- **WHEN** every visible candidate has confidence 1.00
+- **THEN** no row shows a confidence, and one line says every candidate here has confidence 1.00
+
+#### Scenario: Varying confidence
+
+- **WHEN** visible candidates have confidences 0.62 and 0.91
+- **THEN** each row shows a bar with its value as text, labelled "Confidence"
+
+### Requirement: Bulk candidate review
+
+A reviewer SHALL select candidates by checkbox, by Shift-click or Shift+X for a range, and by "Select all" per group, and then Promote or Reject the selection. Bulk Reject MUST ask for one confirmation. Writes MUST go through the shared write helper, at most four at a time, and end in one summary toast that names failures.
+
+#### Scenario: Bulk promote with a failure
+
+- **WHEN** a reviewer selects 13 candidates and presses "Promote selected", and one write fails
+- **THEN** one toast reads "12 promoted, 1 failed", the failed row stays selected with its error, and the 12 leave the list
+
+#### Scenario: Bulk reject confirms once
+
+- **WHEN** a reviewer presses "Reject selected" with 8 candidates selected
+- **THEN** one confirmation dialog names 8 candidates, and nothing is sent until it is confirmed
+
+### Requirement: Candidate review actions
+
+Each candidate row SHALL show Promote as the primary action and Reject as a secondary one, and put Edit type, Open in map and Copy IDs in a "More actions" menu. Reject MUST tombstone the edge with the reason "rejected in candidate review" after confirmation. Candidate rows MUST NOT offer Demote, which leaves a candidate unchanged.
+
+#### Scenario: Reject one candidate
+
+- **WHEN** a reviewer presses Reject on a row and confirms
+- **THEN** the UI sends `DELETE /graph/edges/{id}` with reason "rejected in candidate review", and the row leaves the list
+
+### Requirement: Keyboard candidate review
+
+On the Candidates tab, J and K SHALL move between rows, P promote the current row, R reject it, and X toggle its selection. They MUST be single-key shortcuts in the shortcut registry, listed in the shortcuts dialog and on `/help`, inactive in fields and when single-key shortcuts are off. The current row MUST hold focus.
+
+#### Scenario: Review by keyboard
+
+- **WHEN** a reviewer on the Candidates tab presses J twice, then P
+- **THEN** focus moves to the second row and that candidate is promoted
+
+#### Scenario: Shortcuts are discoverable
+
+- **WHEN** a user opens the shortcuts dialog
+- **THEN** it lists J, K, P, R and X under "Candidate review"
+
+### Requirement: Finished candidate review
+
+When no candidates match, the Candidates tab SHALL say "Nothing to review", with a link to the map, and, when filters are set, a control that clears them.
+
+#### Scenario: Queue emptied
+
+- **WHEN** a reviewer resolves the last visible candidate
+- **THEN** the tab shows "Nothing to review" and a link to the map
 
 ### Requirement: Evidence links name their source
 
@@ -181,7 +274,7 @@ The admin UI SHALL expose vector search at `/vectors`. An operator MUST be able 
 
 ### Requirement: Graph relationship management
 
-The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candidates and Vocabulary tabs. Concepts lists concepts filtered by `state` (default `confirmed,candidate`) and name search. Candidates lists `candidate` edges by `confidence DESC` with promote, demote, edit type and delete. Concept detail offers promote, demote, merge and tombstone. Vocabulary lets admins add a type, edit its description or deprecate it.
+The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candidates and Vocabulary tabs. Concepts lists concepts filtered by `state` (default `confirmed,candidate`) and name search. Candidates lists `candidate` edges, grouped by source document, with promote, reject and edit type. Concept detail offers promote, demote, merge and tombstone. Vocabulary lets admins add a type, edit its description or deprecate it.
 
 #### Scenario: Concept browser default filter
 
@@ -190,8 +283,8 @@ The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candi
 
 #### Scenario: Candidate review queue lists by confidence
 
-- **WHEN** an operator opens the Candidates tab
-- **THEN** the page calls `GET /graph/edges?state=candidate&limit=50&offset=0`
+- **WHEN** an operator opens the Candidates tab and chooses the confidence sort
+- **THEN** the page calls `GET /graph/edges?state=candidate&sort=confidence&limit=50&offset=0`
 - **AND** rows render ordered by `confidence DESC`
 
 #### Scenario: Promote a candidate edge from the review queue
@@ -209,7 +302,7 @@ The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candi
 #### Scenario: Storybook covers the new components
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** at least one story exists for each of `ConceptRow`, `ConceptDetail`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker` and `EditTypeDialog`
+- **THEN** at least one story exists for each of `ConceptRow`, `ConceptDetail`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker`, `EditTypeDialog`, `CandidateGroup`, `CandidateFilters`, `BulkActionBar`, `ConfidenceBar` and `EvidenceQuote`
 
 ### Requirement: Interactive graph exploration view
 
