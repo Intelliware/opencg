@@ -234,8 +234,8 @@ class SecretRef(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    env: str | None = None
-    file: str | None = None
+    env: str | None = Field(default=None, min_length=1)
+    file: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _exactly_one(self) -> SecretRef:
@@ -276,7 +276,7 @@ class IngestionSourceCfg(BaseModel):
     def _no_literal_secrets(cls, data: Any) -> Any:
         if isinstance(data, dict) and isinstance(data.get("secrets"), dict):
             for key, ref in data["secrets"].items():
-                if not isinstance(ref, dict):
+                if not isinstance(ref, dict | SecretRef):
                     raise ValueError(
                         f"source {data.get('name')!r}: secrets.{key} must be "
                         "{env: VAR} or {file: PATH}, not a literal value"

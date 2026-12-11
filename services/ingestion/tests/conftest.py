@@ -48,6 +48,7 @@ class World:
     embed_failures: int = 0
     fail_audit: bool = False
     fail_state_save: bool = False
+    fail_state_load: bool = False
     catalog_connects: int = 0
     vector_opens: int = 0
 
@@ -131,6 +132,8 @@ def make_state_store(world: World):
             return None
 
         async def load(self, tenant: str, name: str):
+            if world.fail_state_load:
+                raise RuntimeError("state load failed")
             return world.states.get((tenant, name))
 
         async def load_all(self, tenant: str):

@@ -246,3 +246,14 @@ def test_repo_config_has_no_sources():
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.ingestion.sources == []
     assert repo_cfg.ingestion.scheduler.enabled is True
+
+
+def test_secret_refs_can_be_built_in_code_and_blank_ones_fail():
+    from opencg_shared.config import IngestionSourceCfg, SecretRef
+
+    source = IngestionSourceCfg(
+        name="f", connector="fixture", secrets={"api_key": SecretRef(env="OPENCG_SOURCE_TEST_KEY")}
+    )
+    assert source.secrets["api_key"].env == "OPENCG_SOURCE_TEST_KEY"
+    with pytest.raises(ValidationError):
+        IngestionSourceCfg(name="f", connector="fixture", secrets={"api_key": {"env": ""}})

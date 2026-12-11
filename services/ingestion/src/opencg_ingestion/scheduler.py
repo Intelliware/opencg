@@ -135,6 +135,7 @@ class Scheduler:
         self._sleep = sleep
         self.running: set[str] = set()
         self._states: dict[str, SourceState] = {}
+        self._loaded = False
         self._last_started: dict[str, datetime] = {}
 
     def _due_at(self, source: IngestionSourceCfg, now: datetime) -> datetime:
@@ -152,8 +153,12 @@ class Scheduler:
         """Run every due source once; return the seconds to sleep before the next tick."""
         try:
             self._states = await self._load_states()
+            self._loaded = True
         except Exception as exc:
             log.warning("scheduler could not load source state: %s", exc)
+            if not self._loaded:
+                # Without any saved state every source would look never-run.
+                return MAX_SLEEP_SECONDS
         now = self._clock()
         due = sorted(
             ((self._due_at(source, now), source) for source in self.sources),

@@ -217,3 +217,13 @@ async def test_unscheduled_sources_are_never_started():
     h = Harness(_source(schedule=None))
     wait = await h.scheduler.tick()
     assert h.started == [] and wait == MAX_SLEEP_SECONDS
+
+
+async def test_a_state_load_error_before_any_load_starts_nothing():
+    h = Harness(_source())
+    h.load_error = RuntimeError("postgres down")
+    wait = await h.scheduler.tick()
+    assert h.started == [] and wait == MAX_SLEEP_SECONDS
+    h.load_error = None
+    await h.scheduler.tick()
+    assert len(h.started) == 1

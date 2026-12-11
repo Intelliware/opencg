@@ -41,7 +41,7 @@ def test_valid_source_resolves():
         ),
         (
             _git("x", "https://example.com/.git"),
-            "source 'x': options: gives the URI prefix 'git:///'",
+            "source 'x': options.repo_url: gives an empty repository name",
         ),
     ],
 )
@@ -138,3 +138,13 @@ def test_fingerprint_follows_settings_but_not_schedule_or_secrets():
 def test_classification_resolution(mapping, key, expected):
     source = IngestionSourceCfg.model_validate(_git(classification_map=mapping))
     assert sources.resolve_classification(source, key) == expected
+
+
+def test_redactions_cover_the_git_host_in_both_url_forms():
+    https = IngestionSourceCfg.model_validate(_git(url="https://git.internal.example/a/handbook"))
+    scp = IngestionSourceCfg.model_validate(_git(url="git@git.internal.example:a/handbook.git"))
+    for source in (https, scp):
+        out = sources.redact(
+            "host 'git.internal.example' is private", sources.redactions(None, GitConnector, source)
+        )
+        assert "git.internal.example" not in out

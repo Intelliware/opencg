@@ -254,8 +254,10 @@ async def run_source(
             if not transient:
                 catalog = CatalogStore(cfg.postgres.url)
                 await catalog.connect()
-                store = SourceStateStore(catalog._require_pool())
-                state = await store.load(cfg.tenant, source.name)
+                # Assigned only once loaded: a failed load must not overwrite saved state.
+                loading = SourceStateStore(catalog._require_pool())
+                state = await loading.load(cfg.tenant, source.name)
+                store = loading
                 await write_access_row(
                     catalog._require_pool(),
                     _access_row(
@@ -300,6 +302,7 @@ async def run_source(
                 )
                 span.set_attribute("documents", 0)
                 span.set_attribute("chunks", 0)
+                span.set_attribute("embed_errors", 0)
 
             tombstoned = None
             if collected.deleted:

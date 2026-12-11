@@ -318,3 +318,44 @@ def test_git_titles_follow_the_profile_switch(tmp_path, profile_on):
         (ref,) = connector.discover()
         title = connector.fetch(ref).title
     assert title == ("The Guide" if profile_on else "guide.md")
+
+
+def test_contract_rejects_out_of_prefix_discovery_and_incomplete_listings():
+    from opencg_ingestion.connectors.base import ChangeSet, ItemRef
+
+    class Outside(fixture_connector(FixturePlan(items={"a.md": FixtureItem("a", "a.md")}))):
+        def discover(self):
+            return [ItemRef(uri="fixture://elsewhere/a.md")]
+
+    with pytest.raises(ContractError, match="outside"):
+        check_connector_contract(
+            Outside(_source(), cfg=openCGConfig(), secrets=Secrets()), tenant="default"
+        )
+
+    class Incomplete(fixture_connector(FixturePlan(items={"a.md": FixtureItem("a", "a.md")}))):
+        def list_changes(self, cursor):
+            return ChangeSet(changed=self.discover(), complete=False)
+
+    with pytest.raises(ContractError, match="complete listing"):
+        check_connector_contract(
+            Incomplete(_source(), cfg=openCGConfig(), secrets=Secrets()), tenant="default"
+        )
+
+
+def test_a_configured_guard_error_drops_the_resolved_address(tmp_path, monkeypatch):
+    from opencg_ingestion.connectors import git as git_module
+    from opencg_ingestion.repo_url import RepoUrlError
+
+    def reject(url, **kwargs):
+        raise RepoUrlError(
+            "repository host 'git.internal.example' resolves to a non-public address "
+            "(10.1.2.3); allow-list it with OPENCG__INGESTION__GIT__ALLOWED_HOSTS if intended"
+        )
+
+    monkeypatch.setattr(git_module, "validate_repo_url", reject)
+    source = _git_source(tmp_path / "repo")
+    with GitConnector(source, cfg=openCGConfig(), secrets=Secrets()) as connector:
+        with pytest.raises(RepoUrlError) as info:
+            connector.list_changes(None)
+    assert "10.1.2.3" not in str(info.value)
+    assert "allow-list it" in str(info.value)

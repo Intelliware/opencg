@@ -486,3 +486,37 @@ async def test_run_metrics_carry_the_connector_name(world, quiet_cfg, fixture_pl
     before = _sample("opencg_ingestion_runs_total", ok)
     await _run(_source(), quiet_cfg)
     assert _sample("opencg_ingestion_runs_total", ok) == before + 1
+
+
+async def test_a_failed_state_load_leaves_the_saved_state_alone(world, quiet_cfg, fixture_plan):
+    _seed_state(world, _source(), quiet_cfg, cursor="c1", consecutive_failures=0)
+    saved = _state(world, quiet_cfg)
+    world.fail_state_load = True
+    with pytest.raises(sync.SourceRunError, match="state load failed"):
+        await _run(_source(), quiet_cfg)
+    assert _state(world, quiet_cfg) == saved
+    assert fixture_plan.calls == []
+
+
+async def test_a_guard_rejection_does_not_expose_the_git_host(world, quiet_cfg, monkeypatch):
+    from opencg_ingestion.connectors import git as git_module
+    from opencg_ingestion.repo_url import RepoUrlError
+
+    def reject(url, **kwargs):
+        raise RepoUrlError(
+            "repository host 'git.internal.example' resolves to a non-public address"
+        )
+
+    monkeypatch.setattr(git_module, "validate_repo_url", reject)
+    source = IngestionSourceCfg.model_validate(
+        {
+            "name": "handbook",
+            "connector": "git",
+            "options": {"repo_url": "https://git.internal.example/team/handbook.git"},
+        }
+    )
+    with pytest.raises(sync.SourceRunError) as info:
+        await _run(source, quiet_cfg)
+    assert "git.internal.example" not in str(info.value)
+    assert "<options.repo_url host>" in str(info.value)
+    assert "git.internal.example" not in _state(world, quiet_cfg, "handbook").last_error

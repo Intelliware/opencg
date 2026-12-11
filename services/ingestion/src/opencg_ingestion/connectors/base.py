@@ -20,7 +20,7 @@ import hashlib
 import re
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Self
@@ -207,11 +207,3 @@ class Connector(ABC):
 
     def metadata(self, document: Document) -> DocumentMetadata:
         return DocumentMetadata(attributes=dict(document.metadata))
-
-
-def iter_unique(refs: Iterable[ItemRef]) -> Iterator[ItemRef]:
-    seen: set[str] = set()
-    for ref in refs:
-        if ref.uri not in seen:
-            seen.add(ref.uri)
-            yield ref

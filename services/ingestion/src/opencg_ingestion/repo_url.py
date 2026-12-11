@@ -28,7 +28,7 @@ from urllib.parse import unquote, urlsplit
 ALLOWED_SCHEMES = frozenset({"https", "ssh", "git"})
 
 # scp-like syntax: [user@]host:path (no scheme, no leading slash before host).
-_SCP_LIKE = re.compile(r"^(?:(?P<user>[\w.+-]+)@)?(?P<host>[A-Za-z0-9.-]+):(?!//)(?P<path>.+)$")
+SCP_LIKE = re.compile(r"^(?:(?P<user>[\w.+-]+)@)?(?P<host>[A-Za-z0-9.-]+):(?!//)(?P<path>.+)$")
 
 Resolver = Callable[..., list]
 
@@ -73,7 +73,7 @@ def validate_repo_url(
             raise RepoUrlError("embedded password in repository URL is not allowed")
         host = (parts.hostname or "").lower()
     else:
-        match = _SCP_LIKE.match(url)
+        match = SCP_LIKE.match(url)
         if not match:
             raise RepoUrlError(
                 f"unsupported scheme or form; use one of {sorted(ALLOWED_SCHEMES)} "

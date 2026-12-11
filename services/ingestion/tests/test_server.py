@@ -266,6 +266,7 @@ def test_connectors_list_configured_sources_with_status(make_client):
         last_run_at=finished,
         last_status="succeeded",
         last_success_at=finished,
+        last_embed_errors=2,
     )
     _with_sources(client, HANDBOOK, states={"handbook": state})
     body = client.get("/connectors").json()
@@ -277,6 +278,7 @@ def test_connectors_list_configured_sources_with_status(make_client):
         "succeeded",
         0,
     )
+    assert source["embed_errors"] == 2
     next_run = datetime.fromisoformat(source["next_run_at"])
     assert abs((next_run - (finished + timedelta(minutes=60))).total_seconds()) < 1
     for name in ("confluence", "custom-api", "web"):
@@ -323,7 +325,14 @@ def test_unreadable_state_still_lists_sources(make_client):
     assert resp.status_code == 200
     (source,) = resp.json()[0]["sources"]
     assert source["name"] == "handbook"
-    for field in ("last_run_at", "last_status", "last_error", "next_run_at", "error_count"):
+    for field in (
+        "last_run_at",
+        "last_status",
+        "last_error",
+        "next_run_at",
+        "error_count",
+        "embed_errors",
+    ):
         assert source[field] is None
 
 
@@ -346,14 +355,14 @@ async def test_a_scheduled_run_is_listed_without_its_url(make_client, monkeypatc
 
     async def run_source(source, cfg_, **kwargs):
         seen.update(kwargs)
-        return IngestionSummary(parents=2, chunks=5, tombstoned=1)
+        return IngestionSummary(parents=2, chunks=5, tombstoned=1, embed_errors=2)
 
     monkeypatch.setattr(srv, "run_source", run_source)
     await srv.run_configured(cfg.ingestion.sources[0], "schedule")
     run = (await client.app.state.runs.list_recent())[0]
     assert (run.source, run.trigger, run.repo) == ("handbook", "schedule", None)
     assert (run.requested_by, run.connector, run.status) == ("opencg-scheduler", "git", "succeeded")
-    assert (run.parents, run.chunks, run.tombstoned) == (2, 5, 1)
+    assert (run.parents, run.chunks, run.tombstoned, run.embed_errors) == (2, 5, 1, 2)
     assert seen["actor"].principal == "opencg-scheduler"
 
 
