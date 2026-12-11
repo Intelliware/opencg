@@ -26,7 +26,7 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Offline: `make lint typecheck test-ingestion test-pipeline test-shared check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-custom-api-connector --strict`
+- [x] 5.1 Offline: `make lint typecheck test-ingestion test-pipeline test-shared check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-custom-api-connector --strict`
 - [ ] 5.2 Live stack (owner): rebuild the ingestion image, then `make smoke` and `make e2e`, and check that `GET /ingestion/connectors` lists `custom-api` as supported
 - [ ] 5.3 Live stack (owner): add a `custom-api` source pointing at a small JSON endpoint you control, set its secret, rebuild and restart ingestion, run `opencg-ingest source <name>` twice (the second prints `unchanged`), and search for one of its records
 

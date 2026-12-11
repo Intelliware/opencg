@@ -22,7 +22,7 @@ from opencg_ingestion.sources import SourceError, resolve_sources
 from opencg_shared import metrics, openCGConfig
 from opencg_shared.config import IngestionSourceCfg
 
-TOKEN = "tok-3f9a1c77e2"  # a made-up test value, not a credential
+TOKEN = "not-a-real-token"  # a made-up test value
 TOKEN_ENV = "OPENCG_SOURCE_TEST_POLICY_TOKEN"
 PREFIX = "custom-api://policies/"
 URL = "https://api.example.com/v1/policies"
