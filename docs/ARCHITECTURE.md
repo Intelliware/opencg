@@ -111,7 +111,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `015_keycloak_db`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `015_keycloak_db`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `115_audit_search`, `118_audit_replay`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -139,6 +139,10 @@ Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on
 - **Columns:** `correlation_id`, `tenant`, `principal`, `roles text[]`, `tool`, `query`, `intent_plan`, `retriever_versions`, `model_versions` (`jsonb`), `vector_collection`, `vector_snapshot_id`, `candidate_ids uuid[]`, `candidate_decisions jsonb`, `final_entity_ids uuid[]`, `final_context_hash`, `tokens_in`, `tokens_out`, `latency_ms`, `outcome` (`ok` or `error`), `error_code`, `legal_hold boolean`, `auth_method`, and the cost columns.
 - **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set. `POST /audit/{id}/legal-hold` is the only code that sets it.
 - **Indexes:** `correlation_id`; `(principal, created_at desc)`; `(tenant, created_at desc)`; GIN on `candidate_ids` (`115_audit_search`, for the audit search entity filter).
+
+**`opencg.context_text`** stores returned fragment bodies once per tenant and text hash. The pipeline inserts them in the same transaction as the original retrieval audit row. That row stores each entity's original title, source, URI and classification in an internal column used only for replay.
+
+**`opencg.audit_replay_log`** records each completed replay with its audit row ID, actor, mode and outcome. The replay entry and the access audit entry share a transaction. Both replay tables reject updates, deletes and truncation. See [Replaying a retrieval](./OPERATIONS.md#replaying-a-retrieval).
 
 **`opencg.access_audit_log`** records every denied request and every allowed state-changing action. See [`OPERATIONS.md`](./OPERATIONS.md#access-audit-log).
 

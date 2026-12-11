@@ -206,3 +206,48 @@ def test_guard_runs_before_the_response():
     (dep,) = server.app.router.dependencies
     assert dep.dependency is server.guard
     assert dep.scope == "function"
+
+
+def test_readyz_reports_missing_replay_schema(make_client):
+    class _Conn:
+        async def execute(self, _sql):
+            pass
+
+        async def fetch(self, _sql, tables):
+            present = [
+                ("audit_log", "estimated_cost_usd"),
+                ("audit_log", "usage_by_provider"),
+                ("audit_log", "auth_method"),
+                ("access_audit_log", "id"),
+                ("entity", "search_tsv"),
+                ("audit_replay_log", "id"),
+            ]
+            return [
+                {"table_schema": "opencg", "table_name": t, "column_name": c}
+                for (t, c) in present
+                if t in tables
+            ]
+
+    class _Acquire:
+        async def __aenter__(self):
+            return _Conn()
+
+        async def __aexit__(self, *exc):
+            return None
+
+    class _Pool:
+        def acquire(self):
+            return _Acquire()
+
+    class _Catalog:
+        def _require_pool(self):
+            return _Pool()
+
+    client = make_client()
+    srv.app.state.catalog = _Catalog()
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.context_text" in detail
+    assert "opencg.audit_log.fragment_provenance" in detail
+    assert "118_audit_replay.sql" in detail

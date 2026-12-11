@@ -18,6 +18,9 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "access_audit_log", None): "070_access_audit.sql",
     ("opencg", "audit_log", "auth_method"): "070_access_audit.sql",
     ("opencg", "entity", "search_tsv"): "080_retrieval_fts.sql",
+    ("opencg", "audit_log", "fragment_provenance"): "118_audit_replay.sql",
+    ("opencg", "context_text", None): "118_audit_replay.sql",
+    ("opencg", "audit_replay_log", None): "118_audit_replay.sql",
 }
 
 _PRESENT_SQL = """

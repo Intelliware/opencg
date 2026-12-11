@@ -96,9 +96,11 @@ class _Embeddings:
 class _Audit:
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
+        self.context_fragments: list[Any] = []
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
         self.rows.append(row)
+        self.context_fragments.append(context_fragments)
         return len(self.rows)
 
 
@@ -221,7 +223,9 @@ def test_denied_candidates_are_backfilled_with_one_policy_call():
     assert len(opa.entitle_calls) == 1
     decisions = {d["entity_id"]: d for d in audit.rows[-1]["candidate_decisions"]}
     assert decisions["s1"]["decision"] == "deny"
-    assert decisions["c"] == {"entity_id": "c", "decision": "drop", "reason": "beyond_top_k"}
+    assert decisions["c"]["decision"] == "drop"
+    assert decisions["c"]["reason"] == "beyond_top_k"
+    assert isinstance(decisions["c"]["score"], float)
     assert audit.rows[-1]["candidate_ids"] == ["s1", "s2", "a", "b", "c"]
 
 

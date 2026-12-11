@@ -462,6 +462,63 @@ else
   skip_auth "reader 403 on audit search and legal hold"
 fi
 
+say "Replay the current-run retrieval and verify both audit logs"
+REPLAY_URL="$PIPELINE_URL/audit/$SEARCH_ID/replay"
+for mode in reconstruct rerun; do
+  case "$mode" in
+    reconstruct) expected=verified ;;
+    rerun) expected=same ;;
+  esac
+  replay_cid="smoke-$RUN_ID-$mode"
+  REPLAY_ID="$(acurl -fsS -X POST "$REPLAY_URL" \
+    -H 'content-type: application/json' -H "x-correlation-id: $replay_cid" \
+    -d "{\"mode\":\"$mode\"}" | python3 -c '
+import json, sys
+
+row = json.load(sys.stdin)
+assert row["audit_id"] == int(sys.argv[1]), row["audit_id"]
+assert row["mode"] == sys.argv[2], row["mode"]
+assert row["outcome"] == sys.argv[3], row["outcome"]
+assert any(
+    (fragment.get("source_uri") or "").startswith(sys.argv[4]) and fragment.get("text")
+    for fragment in row["fragments"]
+), "replay did not return the current fixture text and source"
+assert isinstance(row["replay_id"], int) and row["replay_id"] > 0
+print(row["replay_id"])
+' "$SEARCH_ID" "$mode" "$expected" "$SOURCE_PREFIX")" || fail "$mode replay did not return $expected"
+  REPLAY_ROWS="$(psql_value "
+    SELECT count(*) FROM opencg.audit_replay_log r
+    JOIN opencg.access_audit_log a USING (correlation_id, tenant)
+    WHERE r.id = $REPLAY_ID AND r.audit_id = $SEARCH_ID
+      AND r.mode = '$mode' AND r.outcome = '$expected'
+      AND a.action = 'audit.replay' AND a.resource = '$SEARCH_ID' AND a.decision = 'allow'
+  ")"
+  [ "$REPLAY_ROWS" = 1 ] || fail "$mode replay $REPLAY_ID did not write both audit rows"
+done
+if oidc; then
+  CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X POST "$REPLAY_URL")"
+  [ "$CODE" = 403 ] || fail "reader audit replay returned $CODE (want 403)"
+else
+  skip_auth "reader 403 on audit replay"
+fi
+acurl -fsS "$PIPELINE_URL/audit/$SEARCH_ID" | python3 -c '
+import json, sys
+
+row = json.load(sys.stdin)
+assert row["id"] == int(sys.argv[1]), "audit detail returned the wrong row"
+assert "fragment_provenance" not in row, "audit detail exposed private provenance"
+' "$SEARCH_ID" || fail "audit detail exposed private provenance or returned the wrong row"
+pass "historical context verified; rerun matched; both modes audited"
+
+say "Replay tables reject TRUNCATE"
+for table in context_text audit_replay_log; do
+  if OUT="$(psql_value "BEGIN; TRUNCATE opencg.$table; ROLLBACK;" 2>&1)"; then
+    fail "$table accepted TRUNCATE"
+  fi
+  grep -q "$table: TRUNCATE forbidden" <<<"$OUT" || fail "unexpected TRUNCATE error: $OUT"
+done
+pass "replay tables are protected from TRUNCATE"
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \

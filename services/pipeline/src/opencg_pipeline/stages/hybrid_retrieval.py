@@ -149,13 +149,17 @@ async def run(
 
     # Dense leg: embed query, search Qdrant. Lexical leg: Postgres FTS+trgm.
     # Both run in parallel.
-    async def dense_leg() -> tuple[list[VectorHit], int, int, str, str, float | None]:
+    async def dense_leg() -> tuple[list[VectorHit], int, list[str], int, str, str, float | None]:
         emb = await embeddings.embed(f"{opts.query_prefix}{query}")
         hits = await vector.search(
             sources=None, vector=emb.vector, limit=overfetch_limit(n), filters=vector_filters
         )
+        if hasattr(hits, "collections"):
+            collections = sorted(set(hits.collections))
+        else:
+            collections = sorted({h.collection for h in hits if h.collection})
         kept, dropped = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=n)
-        return kept, dropped, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
+        return kept, dropped, collections, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
 
     async def lexical_leg() -> list[CatalogHit]:
         return await catalog.lexical_search(
@@ -168,7 +172,15 @@ async def run(
         )
 
     (
-        (dense_hits, tombstoned_filtered, embed_tokens_in, embed_model, embed_provider, embed_cost),
+        (
+            dense_hits,
+            tombstoned_filtered,
+            collections,
+            embed_tokens_in,
+            embed_model,
+            embed_provider,
+            embed_cost,
+        ),
         lexical_hits,
     ) = await asyncio.gather(dense_leg(), lexical_leg())
 
@@ -222,5 +234,8 @@ async def run(
         "embed_model": embed_model,
         "embed_provider": embed_provider,
         "embed_cost_usd": embed_cost,
+        "collections": collections,
+        "profile_name": opts.profile_name,
+        "profile_fingerprint": opts.profile_fingerprint,
     }
     return candidates, telemetry

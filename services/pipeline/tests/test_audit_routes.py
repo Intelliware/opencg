@@ -13,6 +13,7 @@ from opencg_pipeline import audit_routes
 from opencg_pipeline.storage.audit import encode_cursor
 from opencg_shared import IdentityContext, openCGConfig
 from opencg_shared.auth import AuthenticatedIdentity
+from opencg_shared.authz import PolicyUnavailable
 from opencg_shared.testing import FakeAuditPool
 
 ENTITY = "11111111-1111-4111-8111-111111111111"
@@ -271,3 +272,370 @@ def test_search_is_not_captured_by_the_audit_id_route():
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"items": [], "next_cursor": "next-page"}
     assert app.state.opa.decide_calls[-1]["action"] == "audit.search"
+
+
+# --- replay route (add-audit-replay) ----------------------------------------------------
+
+
+class _ReplayAudit(_Audit):
+    def __init__(
+        self,
+        replay_row: dict[str, Any] | None = None,
+        texts: dict[str, str] | None = None,
+        *,
+        fail_replay_write: bool = False,
+    ) -> None:
+        super().__init__()
+        self.replay_row = replay_row
+        self.texts = texts or {}
+        self.fail_replay_write = fail_replay_write
+        self.replay_writes: list[dict[str, Any]] = []
+        self.audit_log_writes: list[dict[str, Any]] = []
+
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
+        self.audit_log_writes.append(row)
+        return len(self.audit_log_writes)
+
+    async def replay_inputs(self, audit_id: int, *, tenant: str):
+        if self.replay_row is None:
+            return None
+        return self.replay_row, self.texts
+
+    async def write_replay(self, row: dict[str, Any], *, on_conn=None) -> int:
+        if self.fail_replay_write:
+            raise RuntimeError("replay log insert failed")
+        if on_conn is not None:
+            conn = FakeAuditPool().acquire().conn
+            conn.rows = self.tx_rows
+            if self.fail_access_insert:
+
+                async def failing(*_args: Any) -> None:
+                    raise RuntimeError("access insert failed")
+
+                conn.execute = failing  # type: ignore[method-assign]
+            await on_conn(conn)
+        self.replay_writes.append(row)
+        return len(self.replay_writes)
+
+
+class _RoleAuth:
+    def __init__(self, principal: str, roles: tuple[str, ...], tenant: str = "default") -> None:
+        self._identity = IdentityContext(principal=principal, roles=roles, tenant=tenant)
+
+    async def authenticate(self, header: str | None) -> AuthenticatedIdentity:
+        return AuthenticatedIdentity(identity=self._identity, auth_method="oidc", bearer=header)
+
+
+def _replay_fixture_row(
+    *,
+    tenant: str = "default",
+    principal: str = "bob",
+    roles: list[str] | None = None,
+):
+    from opencg_pipeline.util import hash_context, sha256_text
+
+    text = "alpha policy document"
+    sha = sha256_text(text)
+    score = 2.0 / 61
+    row = {
+        "id": 42,
+        "created_at": datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+        "correlation_id": "c-42",
+        "tenant": tenant,
+        "principal": principal,
+        "roles": ["reader"] if roles is None else roles,
+        "tool": "retrieve_for_context",
+        "query": "alpha policy",
+        "intent_plan": {
+            "mvp": "hybrid_only",
+            "request": {"top_k": 5, "token_budget": 1000, "filters": {}},
+        },
+        "retriever_versions": {"pipeline": "0.1.0", "policy_revision": "rev-test"},
+        "vector_collection": "opencg_git",
+        "vector_snapshot_id": "rs1:1111",
+        "candidate_ids": [ENTITY],
+        "candidate_decisions": [
+            {
+                "entity_id": ENTITY,
+                "decision": "include",
+                "tokens": 4,
+                "score": score,
+                "text_sha256": sha,
+            }
+        ],
+        "final_entity_ids": [ENTITY],
+        "fragment_provenance": {
+            ENTITY: {
+                "title": "Original Alpha Doc",
+                "source": "git",
+                "source_uri": "git://repo/old-alpha.md",
+                "classification": "internal",
+            }
+        },
+        "final_context_hash": hash_context([{"entity_id": ENTITY, "score": score, "text": text}]),
+        "outcome": "ok",
+        "auth_method": "oidc",
+    }
+    return row, {sha: text}
+
+
+def _replay_client(
+    *,
+    replay_row: dict[str, Any] | None = None,
+    texts: dict[str, str] | None = None,
+    opa: FakeOpa | None = None,
+    auth=None,
+    fail_replay_write: bool = False,
+    classification: str = "internal",
+):
+    from opencg_pipeline.providers import EmbeddingResult
+    from opencg_pipeline.storage.catalog import CatalogHit
+    from opencg_pipeline.storage.vector import VectorHit, VectorSearchHits
+    from opentelemetry import trace
+
+    app = guarded_app(opa=opa or FakeOpa(), auth=auth)
+    app.include_router(audit_routes.router)
+    app.state.cfg = openCGConfig()
+    app.state.tracer = trace.get_tracer("test-replay-routes")
+    audit = _ReplayAudit(replay_row, texts, fail_replay_write=fail_replay_write)
+    app.state.audit = audit
+
+    class _Catalog:
+        async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
+            return {ENTITY} & set(entity_ids)
+
+        async def live_entities_for_entitlement(self, *, tenant: str, entity_ids: list[str]):
+            if ENTITY in entity_ids:
+                return {
+                    ENTITY: {
+                        "entity_id": ENTITY,
+                        "classification": classification,
+                        "source": "git",
+                        "source_uri": "git://repo/alpha.md",
+                    }
+                }
+            return {}
+
+        async def lexical_search(self, **_kwargs):
+            return [
+                CatalogHit(
+                    entity_id=ENTITY,
+                    score=0.9,
+                    source="git",
+                    source_uri="git://repo/alpha.md",
+                    title="Alpha Doc",
+                    text="alpha policy document",
+                    classification=classification,
+                )
+            ]
+
+    class _Vector:
+        def __init__(self) -> None:
+            self.called = False
+
+        async def search(self, **_kwargs):
+            self.called = True
+            return VectorSearchHits(
+                [
+                    VectorHit(
+                        entity_id=ENTITY,
+                        score=0.9,
+                        payload={
+                            "source": "git",
+                            "source_uri": "git://repo/alpha.md",
+                            "title": "Alpha Doc",
+                            "text": "alpha policy document",
+                            "classification": classification,
+                        },
+                        collection="opencg_git",
+                    )
+                ],
+                collections=["opencg_git"],
+            )
+
+    class _Embeddings:
+        def __init__(self) -> None:
+            self.called = False
+
+        async def embed(self, _text: str):
+            self.called = True
+            return EmbeddingResult(
+                vector=[0.1, 0.2],
+                model="nomic-embed-text",
+                provider="ollama",
+                tokens_in=8,
+                cost_usd=0.0,
+            )
+
+    app.state.catalog = _Catalog()
+    app.state.vector = _Vector()
+    app.state.embeddings = _Embeddings()
+    return TestClient(app, raise_server_exceptions=False), audit
+
+
+def test_replay_reconstruct_succeeds_and_records_replay_and_access_rows():
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(replay_row=row, texts=texts)
+    resp = client.post("/audit/42/replay")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["mode"] == "reconstruct"
+    assert body["outcome"] == "verified"
+    assert body["fragments"][0]["text"] == "alpha policy document"
+    assert body["fragments"][0]["text_withheld"] is False
+    assert body["fragments"][0]["title"] == "Original Alpha Doc"
+    assert body["fragments"][0]["source_uri"] == "git://repo/old-alpha.md"
+    # No model or Qdrant calls in reconstruct mode.
+    assert client.app.state.vector.called is False
+    assert client.app.state.embeddings.called is False
+    # Replay log and access allow row written in the store's transaction.
+    assert len(audit.replay_writes) == 1
+    assert audit.replay_writes[0]["audit_id"] == 42
+    assert audit.replay_writes[0]["mode"] == "reconstruct"
+    assert audit.replay_writes[0]["outcome"] == "verified"
+    assert audit.replay_writes[0]["correlation_id"] == audit.tx_rows[0][0]
+    assert [(r[2], r[6], r[7], r[8]) for r in audit.tx_rows] == [
+        ("local-dev", "audit.replay", "42", "allow")
+    ]
+    assert client.app.state.audit_pool.rows == []
+
+
+@pytest.mark.parametrize("recorded_classification", [None, "confidential:legal"])
+def test_replay_withholds_historical_fragment_without_recorded_access(recorded_classification):
+    row, texts = _replay_fixture_row()
+    if recorded_classification is None:
+        row["fragment_provenance"] = None
+    else:
+        row["fragment_provenance"][ENTITY]["classification"] = recorded_classification
+    opa = FakeOpa(deny_classifications={"confidential:legal"})
+    client, _ = _replay_client(replay_row=row, texts=texts, opa=opa, classification="public")
+
+    response = client.post("/audit/42/replay")
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["outcome"] == "verified"
+    assert result["fragments"] == [
+        {
+            "entity_id": ENTITY,
+            "text_sha256": next(iter(texts)),
+            "decision": "include",
+            "text_withheld": True,
+        }
+    ]
+    classifications = [call["candidates"][0]["classification"] for call in opa.entitle_calls]
+    expected = (
+        ["public"] if recorded_classification is None else ["public", recorded_classification]
+    )
+    assert classifications == expected
+
+
+def test_replay_fails_closed_when_historical_policy_is_unavailable():
+    class _UnavailableOnHistoricalCheck(FakeOpa):
+        async def entitle(self, **kwargs):
+            if self.entitle_calls:
+                raise PolicyUnavailable("historical policy unavailable")
+            return await super().entitle(**kwargs)
+
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(replay_row=row, texts=texts, opa=_UnavailableOnHistoricalCheck())
+
+    response = client.post("/audit/42/replay")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "policy_unavailable"
+    assert "fragments" not in response.json()
+    assert audit.replay_writes == []
+    assert audit.tx_rows == []
+
+
+def test_replay_rerun_succeeds_and_writes_no_audit_log_row():
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(
+        replay_row=row,
+        texts=texts,
+        auth=_RoleAuth("alice", ("admin", "reader")),
+    )
+    resp = client.post("/audit/42/replay", json={"mode": "rerun"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["mode"] == "rerun"
+    assert body["outcome"] == "same"
+    assert audit.audit_log_writes == []
+    assert audit.replay_writes[0]["actor"] == "alice"
+    assert audit.replay_writes[0]["as_principal"] == "bob"
+    assert audit.replay_writes[0]["as_roles"] == ["reader"]
+
+
+def test_replay_reader_is_denied_and_audited():
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(
+        replay_row=row,
+        texts=texts,
+        opa=FakeOpa(deny_actions={"audit.replay"}),
+    )
+    resp = client.post("/audit/42/replay", json={"mode": "reconstruct"})
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "forbidden"
+    assert audit.replay_writes == []
+    assert client.app.state.audit_pool.actions() == [("local-dev", "audit.replay", "deny")]
+
+
+def test_replay_rerun_refuses_role_escalation_and_audits_deny():
+    row, texts = _replay_fixture_row(roles=["reader", "legal"])
+    client, audit = _replay_client(
+        replay_row=row,
+        texts=texts,
+        auth=_RoleAuth("alice", ("admin", "reader")),
+    )
+    resp = client.post("/audit/42/replay", json={"mode": "rerun"})
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "forbidden", "reason": "role_escalation"}
+    # No retrieval ran, no replay log written, and audit.replay_as deny recorded (no allow row).
+    assert client.app.state.vector.called is False
+    assert client.app.state.embeddings.called is False
+    assert audit.replay_writes == []
+    assert audit.tx_rows == []
+    assert client.app.state.audit_pool.actions() == [("alice", "audit.replay_as", "deny")]
+
+
+def test_replay_rerun_refuses_cross_tenant_and_audits_deny():
+    row, texts = _replay_fixture_row(tenant="default", roles=["reader"])
+    client, audit = _replay_client(
+        replay_row=row,
+        texts=texts,
+        auth=_RoleAuth("alice", ("admin", "reader"), tenant="acme"),
+    )
+    resp = client.post("/audit/42/replay", json={"mode": "rerun"})
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "forbidden", "reason": "cross_tenant"}
+    assert client.app.state.vector.called is False
+    assert audit.replay_writes == []
+    assert client.app.state.audit_pool.actions() == [("alice", "audit.replay_as", "deny")]
+
+
+def test_replay_missing_or_foreign_row_is_404_and_drops_pending_allow_row():
+    client, audit = _replay_client(replay_row=None)
+    resp = client.post("/audit/42/replay", json={"mode": "reconstruct"})
+    assert resp.status_code == 404
+    assert audit.replay_writes == []
+    assert audit.tx_rows == []
+    assert client.app.state.audit_pool.rows == []
+
+
+def test_replay_unknown_mode_is_422():
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(replay_row=row, texts=texts)
+    resp = client.post("/audit/42/replay", json={"mode": "rewind"})
+    assert resp.status_code == 422
+    assert audit.replay_writes == []
+
+
+def test_replay_failed_log_write_is_500_with_no_fragments():
+    row, texts = _replay_fixture_row()
+    client, audit = _replay_client(replay_row=row, texts=texts, fail_replay_write=True)
+    resp = client.post("/audit/42/replay", json={"mode": "reconstruct"})
+    assert resp.status_code == 500
+    assert "alpha policy document" not in resp.text
+    assert audit.tx_rows == []
+    assert client.app.state.audit_pool.rows == []

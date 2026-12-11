@@ -27,12 +27,12 @@ Each entry of `candidate_decisions` SHALL carry the candidate's fused `score`, a
 
 ### Requirement: Fragment text store
 
-The text, title and source URI of every returned fragment SHALL be stored once per tenant in `opencg.context_text`, keyed by `(tenant, text_sha256)`, with one batched insert in the same transaction as the `audit_log` row. A text already stored MUST NOT be written again. The table MUST refuse `UPDATE` and `DELETE` by row trigger and `TRUNCATE` by statement trigger.
+The body of every returned fragment SHALL be stored once per tenant in `opencg.context_text`, keyed by `(tenant, text_sha256)`, with one batched insert in the same transaction as the `audit_log` row. A text already stored MUST NOT be written again. The table MUST refuse `UPDATE` and `DELETE` by row trigger and `TRUNCATE` by statement trigger.
 
 #### Scenario: Text is stored with the audit row
 
 - **WHEN** a retrieval returns a fragment whose text is not yet stored
-- **THEN** after the response a `context_text` row holds that text, the fragment's title and source URI under its hash and the request's tenant
+- **THEN** after the response a `context_text` row holds that text under its hash and the request's tenant
 
 #### Scenario: Store and audit row fail together
 
@@ -133,7 +133,7 @@ A `rerun` SHALL answer `same` or `diverged` with the recorded and current `vecto
 
 ### Requirement: Replay text follows the replayer's entitlement
 
-In both modes, a fragment's text, title and source URI, as stored in `context_text`, SHALL be returned only when the entitlement policy allows the replayer that entity now. Any other fragment MUST carry only its entity ID, `text_sha256`, decision and `text_withheld: true`. Outcomes and diffs MUST be computed on the full text either way.
+In both modes, disclosure of a fragment's text, title and source URI SHALL require entitlement to the live entity. Reconstruction SHALL also enforce entitlement to the recorded provenance. Any other fragment MUST carry only its entity ID, `text_sha256`, decision and `text_withheld: true`. Outcomes and diffs MUST be computed on the full text either way.
 
 #### Scenario: Confidential text is withheld from an admin without access
 

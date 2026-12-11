@@ -357,3 +357,66 @@ class GraphAuditRow(BaseModel):
     reason: str | None = None
     before: dict[str, object] | None = None
     after: dict[str, object] | None = None
+
+
+# --- Audit replay ----------------------------------------------------------
+
+ReplayMode = Literal["reconstruct", "rerun"]
+ReplayOutcome = Literal["verified", "same", "diverged", "unverifiable"]
+
+
+class AuditReplayRequest(BaseModel):
+    mode: ReplayMode = "reconstruct"
+
+
+class ReplayedFragment(BaseModel):
+    entity_id: str
+    text_sha256: str | None = None
+    decision: str
+    score: float | None = None
+    text: str | None = None
+    title: str | None = None
+    source_uri: str | None = None
+    text_withheld: bool = False
+
+
+class RankMove(BaseModel):
+    entity_id: str
+    before: int
+    after: int
+
+
+class DecisionChange(BaseModel):
+    entity_id: str
+    before_decision: str | None = None
+    before_reason: str | None = None
+    after_decision: str | None = None
+    after_reason: str | None = None
+
+
+class TextChange(BaseModel):
+    entity_id: str
+    before_sha256: str
+    after_sha256: str
+
+
+class ReplayDiff(BaseModel):
+    fingerprint: dict[str, str | None]
+    added: list[str] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+    moved: list[RankMove] = Field(default_factory=list)
+    decision_changes: list[DecisionChange] = Field(default_factory=list)
+    text_changes: list[TextChange] = Field(default_factory=list)
+    settings: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    policy_revisions: dict[str, str | None] = Field(default_factory=dict)
+
+
+class AuditReplayResponse(BaseModel):
+    replay_id: int
+    audit_id: int
+    mode: ReplayMode
+    outcome: ReplayOutcome
+    recorded_context_hash: str
+    recomputed_context_hash: str | None = None
+    fragments: list[ReplayedFragment] = Field(default_factory=list)
+    diff: ReplayDiff | None = None

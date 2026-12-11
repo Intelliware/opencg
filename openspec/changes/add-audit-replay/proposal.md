@@ -12,8 +12,8 @@ The item sits in Next, outside the Now band's benchmark programme. It changes wh
   - `vector_collection`: the Qdrant collections searched; `vector_snapshot_id`: a retrieval snapshot fingerprint (`rs1:<sha256>`) over the ordered candidates, their scores, the collections and the embedding profile (design.md D2);
   - per candidate in `candidate_decisions`: its fused `score`, and for each `include` its `text_sha256`;
   - in `intent_plan.request`: `top_k`, `token_budget` and `filters`; in `retriever_versions`: the retrieval settings, the embedding profile fingerprint and the policy revision.
-  No column is added to `audit_log`; its immutability trigger is untouched.
-- **A content-addressed fragment store, `opencg.context_text`.** The text, title and source URI of every fragment a retrieval returns are kept once per tenant under the text's SHA-256, inserted with the audit row in one transaction (one batched `INSERT … ON CONFLICT DO NOTHING`). Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. Audit rows still hold no document text.
+  The `audit_log` immutability trigger also protects the internal provenance column.
+- **A content-addressed fragment store, `opencg.context_text`.** Fragment bodies are kept once per tenant under the text's SHA-256, inserted with the audit row in one transaction (one batched `INSERT … ON CONFLICT DO NOTHING`). Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. The companion `bind-audit-replay-provenance` change stores per-retrieval provenance in an internal column. Audit rows still hold no document text.
 - **`POST /audit/{audit_id}/replay`**, in the `audit_routes.py` router that `add-audit-search` adds, with two modes:
   - `reconstruct` (default): rebuilds the context window from the stored text, recomputes the hash and answers `verified`, `diverged` or `unverifiable` (rows written before this change). No model call, no Qdrant.
   - `rerun`: runs the recorded query again now, as the recorded identity, and reports the divergence: candidates added and removed, decisions that changed and why, text that changed, rank moves, and settings, policy revision and index fingerprint that differ.
