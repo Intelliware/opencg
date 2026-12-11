@@ -82,22 +82,35 @@ The ingestion service MUST create a run's record before it starts the run. If th
 #### Scenario: Postgres unavailable at submission
 
 - **WHEN** inserting the run record fails and a client posts `POST /run/git`
-- **THEN** the response is `503`, no ingest starts, and `opencg_ingestion_run_record_errors_total{op="add"}` increases by one
+- **THEN** the ingestion service answers `503`, no ingest starts, and `opencg_ingestion_run_record_errors_total{op="add"}` increases by one
+- **AND** the pipeline's `POST /ingestion/git/run` answers `503`, not `502`
 
 #### Scenario: Update failure doesn't fail the ingest
 
 - **WHEN** the run record's update to `succeeded` fails after the catalogue writes committed
 - **THEN** the ingested entities stay in the catalogue and `opencg_ingestion_run_record_errors_total{op="update"}` increases by one
 
+#### Scenario: Restart after a failed final update
+
+- **WHEN** a source run's update to `succeeded` failed and the ingestion service then restarts
+- **THEN** the run's row is `interrupted` with an `error` saying no terminal status was recorded
+- **AND** its entities remain in the catalogue and the source's `connector_state` still records the run as succeeded
+
 ### Requirement: Interrupted runs are marked at startup
 
-On startup, before it accepts requests or starts the scheduler, the ingestion service SHALL set every `queued` or `running` run of its tenant to the terminal status `interrupted`, with a `finished_at` and an `error` saying the service stopped before the run finished. It SHALL count them in `opencg_ingestion_runs_total{status="interrupted"}` and MUST NOT change `opencg.connector_state`.
+On startup, before it accepts requests or starts the scheduler, the ingestion service SHALL attempt to set every `queued` or `running` run of its tenant to `interrupted`, with a `finished_at` and an `error` saying no terminal status was recorded. It SHALL count them per connector in `opencg_ingestion_runs_total{connector,status="interrupted"}` and MUST NOT change `opencg.connector_state`. A failed attempt MUST NOT stop startup.
 
 #### Scenario: Run cut short by a restart
 
 - **WHEN** the ingestion service stops while a run is `running` and then starts again
 - **THEN** `GET /runs/recent` shows that run with `status = interrupted`, a `finished_at` and a non-empty `error`
 - **AND** the source's `connector_state` row is unchanged
+
+#### Scenario: Recovery fails at startup
+
+- **WHEN** the recovery update fails at startup
+- **THEN** the failure is logged, `opencg_ingestion_run_record_errors_total{op="recover"}` increases by one and the service still starts
+- **AND** the `queued` and `running` rows are unchanged until a later startup's recovery succeeds
 
 #### Scenario: Finished runs are left alone
 

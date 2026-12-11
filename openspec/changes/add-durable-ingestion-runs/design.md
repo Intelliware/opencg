@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS ingestion_run_active
 GRANT SELECT, INSERT, UPDATE, DELETE ON opencg.ingestion_run TO CURRENT_USER;
 ```
 
-- **It is operational state, not an audit log.** A run row moves through statuses and is updated in place, and old rows are deleted (D5). The append-only rule applies to `audit_log` and `graph_audit_log`, which keep recording who started what (#46 audits source runs; `POST /run/git` is audited by the access log). No trigger guards this table.
+- **It is operational state, not an audit log.** A run row moves through statuses and is updated in place, and old rows are deleted (D5). The append-only rule applies to `audit_log` and `graph_audit_log`, which keep their own records: the pipeline audits `POST /ingestion/git/run` as `ingestion.run` in `access_audit_log`, and #46's `sync.py` writes `access_audit_log` rows only for the tombstones a source run makes, not for the run itself. No trigger guards this table.
 - **`error` is stored as `RunStore` receives it,** already redacted by #46 D3, and cut to 2,000 characters so one huge traceback can't bloat the table.
 - **No `run_id` is reused:** they are `uuid4`, as today.
 - The pipeline's schema check (`services/pipeline/src/opencg_pipeline/storage/schema.py`) gets `("opencg", "ingestion_run", None): "125_ingestion_runs.sql"`, so a volume missing the table is reported with the file to apply.
@@ -82,23 +82,25 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON opencg.ingestion_run TO CURRENT_USER;
 `RunStore(pool, tenant, *, retention_days)` replaces the deque. `add`, `update` and `list_recent` keep their signatures and return `IngestionRun`, so `server.py`, the scheduler and #46's `run_configured` don't change beyond construction. `list_page` is added for D6. `__len__` and `__iter__` go (only tests used them).
 
 - `add` is one `INSERT ... RETURNING`. `update` is one `UPDATE ... SET col = COALESCE($n, col) ... RETURNING`, setting `finished_at = now()` when `finished` is true and always bumping `updated_at`. Every statement filters on `tenant`.
-- **Creating the record is required; updating it is best-effort.** If `add` fails, `POST /run/git` returns `503` with "run history is unavailable" and starts nothing, and the scheduler skips that tick (logged, and retried on the next one), so no run ever happens without a record. If a later `update` fails, the error is logged with the run ID, `opencg_ingestion_run_record_errors_total{op="update"}` is incremented and the ingest carries on: the catalogue write is the work, the record describes it. The row then stays `running` until the next startup marks it `interrupted` (D4).
-- **Tests use the fake `_Pool` / `_Conn` pattern** from `services/pipeline/tests/test_catalog.py`, recording SQL and arguments. An in-memory fake with the same interface stays in `tests/conftest.py` for the server and scheduler tests that only care about behaviour.
+- **Creating the record is required; updating it is best-effort.** If `add` fails, `opencg_ingestion_run_record_errors_total{op="add"}` is incremented on both paths, `POST /run/git` returns `503` with "run history is unavailable" and starts nothing, and the scheduler skips that tick (logged, and retried on the next one), so no run ever happens without a record. If a later `update` fails, the error is logged with the run ID, `opencg_ingestion_run_record_errors_total{op="update"}` is incremented and the ingest carries on: the catalogue write is the work, the record describes it. The row then stays `running` until the next startup marks it `interrupted` (D4). That includes a failed update to `succeeded`: by then the catalogue writes have committed and #46's `run_source` has already saved `connector_state` as succeeded, so D4's `error` says only that no terminal status was recorded, not that the run stopped early.
+- **The pipeline forwards the `503`.** Its `_proxy` in `admin_routes.py` turns every upstream `5xx` into `502`; `POST /ingestion/git/run` passes an upstream `503` through unchanged (with its body), so a client can tell "history unavailable, retry later" from "ingestion unreachable".
+- **Tests use the fake `_Pool` / `_Conn` pattern** from `services/pipeline/tests/test_catalog.py`, recording SQL and arguments. `test_server.py` builds the real deque `RunStore(cap=10)` today, and the scheduler tests stub `run_one`, so there is no fake to move: a new in-memory double, `MemoryRunStore` in `services/ingestion/tests/conftest.py`, implements the Postgres `RunStore` interface (including `list_page`, `recover_interrupted` and `prune`, and injectable failures per method), and the server tests use it.
 
 *Alternative:* keep the deque as a write-through cache in front of Postgres. Rejected: two sources of truth for 100 rows that an indexed query returns in milliseconds.
 
 ### D4. Interrupted runs
 
-On startup, before the scheduler starts and before the app accepts requests, the lifespan runs:
+On startup, the lifespan attempts this recovery before the scheduler starts and before the app accepts requests:
 
 ```sql
 UPDATE opencg.ingestion_run
    SET status = 'interrupted', finished_at = now(), updated_at = now(),
-       error = 'the ingestion service stopped before the run finished'
+       error = 'no terminal status was recorded before the ingestion service stopped; the run may have finished'
  WHERE tenant = $1 AND status IN ('queued', 'running')
+RETURNING connector
 ```
 
-and logs the count. A failure here is logged and counted (`op="recover"`) and doesn't stop startup. `interrupted` is a new terminal value of `IngestionRunStatus` (Python and TypeScript). It is distinct from `failed` because the source didn't fail: nothing about the source or its settings needs fixing, and the next scheduled run does the work again (#46 never advanced the cursor for a run that didn't finish). It is counted in `opencg_ingestion_runs_total{status="interrupted"}` and doesn't touch `connector_state` (its `consecutive_failures` and retry state stay as the last finished run left them).
+and logs the count. It increments `opencg_ingestion_runs_total{connector, status="interrupted"}` once per returned row, so each connector's series gets its own count. A failed recovery is logged, counted (`op="recover"`) and doesn't stop startup; the rows stay `queued` or `running` until a later startup's recovery succeeds. The `error` doesn't claim the run stopped early, because a row is also left `running` when only its final update failed (D3). `interrupted` is a new terminal value of `IngestionRunStatus` (Python and TypeScript). It is distinct from `failed` because the source didn't fail: nothing about the source or its settings needs fixing, and the next scheduled run does the work again (#46 never advanced the cursor for a run that didn't finish). It doesn't touch `connector_state` (its `consecutive_failures` and retry state stay as the last finished run left them).
 
 *Risk:* this assumes one ingestion process per tenant, the same assumption #46 makes for its scheduler. A second replica starting would mark the first one's live runs `interrupted`. Recorded under Risks; the fix (an `instance_id` column and marking only rows of instances whose lease expired) is left until there is a second replica.
 
@@ -142,7 +144,7 @@ One new counter in `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_in
 
 - **A second ingestion replica** would mark the first's live runs `interrupted` at its startup (D4). Mitigation: the same single-replica constraint #46 documents for its scheduler; `docs/OPERATIONS.md` says so. Future fix: an instance lease.
 - **A Postgres outage blocks new runs** (D3) where today they'd run without a record. Ingest needs Postgres for the catalogue anyway, so such a run would fail a moment later; refusing up front is clearer.
-- **A row stuck `running` after a failed update** until the next restart. Visible and counted; acceptable for best-effort bookkeeping.
+- **A row stuck `running` after a failed update** until the next restart, which then shows `interrupted` for a run that may have succeeded (its entities and `connector_state` say so). Visible and counted, and the `error` says no terminal status was recorded; acceptable for best-effort bookkeeping.
 - **Merge order with #46.** If this lands first by mistake, its archive would fail against the baseline requirement text. Mitigation: `Depends on` in the roadmap and task 0.1 checks #46 is merged or is the base.
 - **UI overlap with #36.** Small, data-compatible edits (D7).
 

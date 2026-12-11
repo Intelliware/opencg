@@ -17,23 +17,23 @@
 
 - [ ] 2.1 Rewrite `services/ingestion/src/opencg_ingestion/runs.py` as `RunStore(pool, tenant, *, retention_days)` with `add`, `update`, `list_recent`, `list_page(limit, before, source, status)`, `recover_interrupted()` and `prune()` (design D3–D6). Cursor encode/decode helpers; `error` cut to 2,000 characters.
 - [ ] 2.2 `services/ingestion/tests/test_runs.py`: fake `_Pool` / `_Conn` asserting SQL and arguments for every method, tenant filter on every statement, `COALESCE` update, `finished_at` on finish, prune never touching active statuses, cursor round-trip and malformed cursor.
-- [ ] 2.3 Move the in-memory fake used by server and scheduler tests into `services/ingestion/tests/conftest.py` with the same interface.
+- [ ] 2.3 Add a new in-memory double, `MemoryRunStore`, to `services/ingestion/tests/conftest.py` implementing the Postgres `RunStore` interface (`add`, `update`, `list_recent`, `list_page`, `recover_interrupted`, `prune`) with injectable per-method failures; point `test_server.py` at it instead of the deque `RunStore(cap=10)`. The scheduler tests stub `run_one` and stay as they are.
 - [ ] 2.4 `make test-ingestion` passes.
 
 ## 3. Service wiring and routes
 
-- [ ] 3.1 `services/ingestion/src/opencg_ingestion/server.py` lifespan: build `RunStore` on the catalogue pool and `cfg.tenant`; run `recover_interrupted()` then `prune()` before the scheduler starts; log and count (`recover`, `prune`) failures without stopping startup; increment `opencg_ingestion_runs_total{status="interrupted"}` by the recovered count per connector.
-- [ ] 3.2 `POST /run/git`: return `503` when `add` fails; in the background task, wrap `update` calls so a failure logs the run ID and counts `op="update"`; call `prune()` after the finishing update.
+- [ ] 3.1 `services/ingestion/src/opencg_ingestion/server.py` lifespan: build `RunStore` on the catalogue pool and `cfg.tenant`; attempt `recover_interrupted()` then `prune()` before the scheduler starts; log and count (`recover`, `prune`) failures without stopping startup, leaving rows unchanged; `recover_interrupted()` uses `UPDATE ... RETURNING connector` and increments `opencg_ingestion_runs_total{connector, status="interrupted"}` once per returned row; the `error` says no terminal status was recorded.
+- [ ] 3.2 `POST /run/git`: return `503` and count `op="add"` when `add` fails; in the background task, wrap `update` calls so a failure logs the run ID and counts `op="update"`; call `prune()` after the finishing update.
 - [ ] 3.3 #46's `run_configured` and scheduler: skip the tick (log, count `op="add"`) when `add` fails; same best-effort `update`.
 - [ ] 3.4 Add `GET /runs` (query validation → `400`, `ingestion.read` in `oidc` mode); `GET /runs/recent` reads `list_recent()` (100).
-- [ ] 3.5 `services/ingestion/tests/test_server.py`: history survives a new app instance on the same fake pool; interrupted recovery at startup leaves `connector_state` untouched; `503` on add failure with nothing started; update failure keeps the ingest; `/runs` paging (120 → 50/50/20), filters, bad cursor/status/limit; `ingestion.read` on `/runs` in `oidc` mode.
+- [ ] 3.5 `services/ingestion/tests/test_server.py`: history survives a new app instance on the same fake pool; interrupted recovery at startup leaves `connector_state` untouched; `503` on add failure with nothing started and `op="add"` counted; update failure keeps the ingest; a failed update to `succeeded` then a new app instance gives `interrupted` with the no-terminal-status error and `connector_state` unchanged; failed recovery is counted `op="recover"`, startup continues and rows stay `running`; recovery counts `interrupted` per connector; `/runs` paging (120 → 50/50/20), filters, bad cursor/status/limit; `ingestion.read` on `/runs` in `oidc` mode.
 - [ ] 3.6 `make test-ingestion` and `make lint typecheck` pass.
 
 ## 4. Pipeline proxy
 
-- [ ] 4.1 `services/pipeline/src/opencg_pipeline/admin_routes.py`: `GET /ingestion/runs` proxying to `/runs` with the query string.
+- [ ] 4.1 `services/pipeline/src/opencg_pipeline/admin_routes.py`: `GET /ingestion/runs` proxying to `/runs` with the query string; `POST /ingestion/git/run` forwards an upstream `503` (and its body) instead of `_proxy`'s `502`.
 - [ ] 4.2 `services/pipeline/src/opencg_pipeline/security.py`: `("GET", "/ingestion/runs"): "ingestion.read"` in `ROUTE_ACTIONS`; the route-coverage unit test passes. No OPA policy change (the action exists); run `make opa-test`.
-- [ ] 4.3 `services/pipeline/tests/`: proxy passes `limit`, `before`, `source`, `status` through; `403` and audit row without `ingestion.read`.
+- [ ] 4.3 `services/pipeline/tests/test_admin_routes.py`: an upstream `503` on `POST /ingestion/git/run` reaches the client as `503`, other `5xx` still `502`; proxy passes `limit`, `before`, `source`, `status` through; `403` and audit row without `ingestion.read`.
 - [ ] 4.4 `make test-pipeline` passes.
 
 ## 5. Admin UI
@@ -49,7 +49,8 @@
 
 - [ ] 6.1 `docs/API.md`: `GET /runs` and `GET /ingestion/runs`; `/runs/recent` no longer "in-memory".
 - [ ] 6.2 `docs/OPERATIONS.md`: `make db-apply SQL=125_ingestion_runs.sql` on existing volumes, `ingestion.runs.retention_days`, the `interrupted` status and what to do about it, the single-replica constraint.
-- [ ] 6.3 `make check-docs` and `make check-agent-guides` pass.
+- [ ] 6.3 `CHANGELOG.md` `[Unreleased]`: run history is durable in Postgres (`opencg.ingestion_run`, `GET /runs`, `GET /ingestion/runs`), the new `interrupted` status, `ingestion.runs.retention_days`, and existing volumes need `make db-apply SQL=125_ingestion_runs.sql`.
+- [ ] 6.4 `make check-docs` and `make check-agent-guides` pass.
 
 ## 7. Live-stack verification
 
