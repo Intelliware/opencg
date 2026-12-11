@@ -2,7 +2,7 @@
 
 ### Requirement: Upsert reports the previous content hash
 
-`CatalogStore.upsert_entity` SHALL return the row's `content_hash` as it was before the statement, or null when the row is new, read in the same statement. Callers MUST be able to tell a new, changed and unchanged document apart without a second query.
+`CatalogStore.insert_entity`, an upsert, SHALL return the row's `content_hash` as it was before the statement, or null when the row is new, read in the same statement. Callers MUST be able to tell a new, changed and unchanged document apart without a second query.
 
 #### Scenario: Three cases
 

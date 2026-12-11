@@ -2,7 +2,7 @@
 
 ### Requirement: Enrichment worker service
 
-The system SHALL run an `enrichment-worker` compose service that starts `opencg-ingest worker` from the ingestion image. The worker MUST serve `GET /healthz` (200 when Postgres and Valkey are reachable, 503 otherwise) and `GET /metrics` on its internal port. When `enrichment.enabled` is false the worker MUST stay up and healthy but run no job.
+The system SHALL run an `enrichment-worker` compose service that starts `opencg-ingest worker` from the ingestion image. The worker MUST serve `GET /healthz` (200 when Postgres and Valkey are reachable, 503 otherwise) and `GET /metrics` on port 8190, published to the host on `127.0.0.1` only. When `enrichment.enabled` is false the worker MUST stay up and healthy but run no job.
 
 #### Scenario: Worker reports health
 
@@ -16,9 +16,14 @@ The system SHALL run an `enrichment-worker` compose service that starts `opencg-
 - **THEN** `GET /healthz` returns 503
 - **AND** the worker process keeps running and resumes consuming when Valkey returns
 
+#### Scenario: Port is loopback only
+
+- **WHEN** the stack is up
+- **THEN** the worker's host port is bound to `127.0.0.1` and not to other interfaces
+
 ### Requirement: Stream consumers with at-least-once delivery
 
-The worker runtime SHALL let code register stream consumers as `(stream, group, handler)`. It MUST read through a Valkey consumer group, ack an entry only after its handler returns, and reclaim entries left pending longer than `enrichment.stream.visibility_timeout_seconds`.
+The worker runtime SHALL let code register stream consumers as `(stream, group, handler, on_dead_letter)`. It MUST read through a Valkey consumer group, ack an entry only after its handler returns, and reclaim entries left pending longer than `enrichment.stream.visibility_timeout_seconds`.
 
 #### Scenario: Handler succeeds
 
@@ -34,14 +39,15 @@ The worker runtime SHALL let code register stream consumers as `(stream, group, 
 
 ### Requirement: Retry limit for stream entries
 
-An entry whose handler raises SHALL be left pending for redelivery. After `enrichment.stream.max_attempts` deliveries without success, the runtime MUST ack it, record `status = 'failed'` with the truncated error in `opencg.enrichment_job_state`, and increment `opencg_enrichment_errors_total{job,reason}`.
+An entry whose handler raises SHALL be left pending for redelivery. After `enrichment.stream.max_attempts` deliveries without success, the runtime MUST ack it and call the consumer's `on_dead_letter` with the entry, the last error and the attempt count. The runtime MUST NOT write job state itself; the callback records the failure.
 
 #### Scenario: Poison entry stops retrying
 
 - **WHEN** a handler raises on every delivery of one entry and `max_attempts` is 3
 - **THEN** the handler runs exactly three times for that entry
 - **AND** the entry is acked after the third failure
-- **AND** the job-state row for that document and job has `status = 'failed'` and `attempts = 3`
+- **AND** `on_dead_letter` is called once with `attempts = 3`
+- **AND** for the ingest-events consumer, the job-state row for that document has `status = 'failed'` and `attempts = 3`
 
 ### Requirement: Interval schedules run once across workers
 
@@ -95,7 +101,7 @@ A `freshness_sweep` schedule, every `enrichment.freshness.interval_minutes` (def
 
 ### Requirement: Change-driven relationship inference
 
-When `enrichment.inference.enabled` is true, the worker SHALL consume `opencg:enrichment:ingest-events` and run the `relationship_inference` job for the entity of each `document_created` or `document_updated` event. When it is false, the consumer MUST ack these events without a model call.
+The worker SHALL always register a consumer on `opencg:enrichment:ingest-events`, whatever `enrichment.inference.enabled` says. When inference is enabled, it MUST run the `relationship_inference` job for the entity of each `document_created` or `document_updated` event. When it is disabled, the consumer MUST ack these events without a model call or job-state write.
 
 #### Scenario: Changed document is inferred
 
@@ -126,7 +132,7 @@ When inference is enabled, a `relationship_inference_recent` schedule SHALL run 
 
 ### Requirement: Inference is best-effort
 
-A timeout, provider error or unparseable reply in `relationship_inference` SHALL write no graph rows, record `status = 'failed'` with the error in job state, increment `opencg_enrichment_errors_total{job="relationship_inference",reason}` and log the entity ID. It MUST NOT stop the worker, the schedule's other documents or any ingest.
+On a timeout, provider error or unparseable reply, `relationship_inference` SHALL write no graph rows and raise. The stream retries it, then its dead-letter callback records the failure; the scheduled loop catches it per document and records it. Both MUST use one helper that writes `status = 'failed'`, increments `opencg_enrichment_errors_total{job,reason}` once per failed document and logs the entity ID. Nothing MUST stop the worker or an ingest.
 
 #### Scenario: Model unreachable during a scheduled run
 
@@ -134,6 +140,12 @@ A timeout, provider error or unparseable reply in `relationship_inference` SHALL
 - **THEN** the other nine are processed
 - **AND** the failed document has a `failed` job-state row and no new edges
 - **AND** the schedule's row records status `ok` with one error counted
+
+#### Scenario: Stream failure is counted once
+
+- **WHEN** the chat endpoint times out on all three deliveries of one `document_updated` event
+- **THEN** no graph rows are written
+- **AND** `opencg_enrichment_errors_total{job="relationship_inference"}` increases by exactly one
 
 ### Requirement: Inference token accounting
 
