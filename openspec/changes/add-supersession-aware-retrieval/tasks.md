@@ -29,7 +29,7 @@
 
 ## 5. MCP server (D7)
 
-- [ ] 5.1 `tools.ts`: declare `include_superseded`, validate it, forward it only when set. Tests: forwarded, absent, rejected, and `version` objects passed through to the text content
+- [x] 5.1 `tools.ts`: declare `include_superseded`, validate it, forward it only when set. Tests: forwarded, absent, rejected, and `version` objects passed through to the text content
 
 ## 6. Smoke, docs and changelog
 
