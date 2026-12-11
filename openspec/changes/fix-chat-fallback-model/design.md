@@ -37,4 +37,4 @@ When `providers.chat` is absent, it stays `None`. The extractor and understandin
 
 ## Open Questions
 
-1. Should the admin UI overview show `/readyz` warnings? Default: not in this change; the redesign (#19) can pick it up.
+1. Should the admin UI overview show `/readyz` warnings? Default: not in this change; the redesign (#19) can pick it up. **Answered 2026-12-11 (approval): the default, not in this change.**

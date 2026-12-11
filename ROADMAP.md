@@ -262,7 +262,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### fix-chat-fallback-model
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** model-providers
 - **Depends on:** none

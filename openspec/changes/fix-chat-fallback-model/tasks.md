@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Add `fix-chat-fallback-model` to the Now band of `ROADMAP.md`, Status `proposed`, Owner `emphilip`; `make check-roadmap` passes
-- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answer to the open question
+- [x] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answer to the open question. Approved 2026-12-11; open question (admin UI shows `/readyz` warnings) answered with the default: not in this change
 
 ## 2. Config
 
