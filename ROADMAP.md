@@ -288,7 +288,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### entitle-entity-tombstone
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** S
 - **Capabilities:** entitlement-audit, catalog-store
 - **Depends on:** none

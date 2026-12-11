@@ -1,0 +1,34 @@
+## 1. Catalogue (`services/pipeline/src/opencg_pipeline/storage/catalog.py`)
+
+- [ ] 1.1 Add `get_entity_access_fields(tenant, entity_id)`: `entity_id`, `classification`, `source`, `source_uri`, tombstoned rows included, `None` when missing (design D2)
+- [ ] 1.2 Add `expected_classification: str | None = None` to `tombstone`; when set, the `UPDATE` adds `AND classification = $3` (design D5)
+- [ ] 1.3 Catalogue tests with the fake `_Pool` / `_Conn` pattern: the lookup's SQL has no `tombstoned_at` filter and selects no title or body; `tombstone` binds the expected classification only when given
+
+## 2. Route (`services/pipeline/src/opencg_pipeline/admin_routes.py`)
+
+- [ ] 2.1 Move `_allowed_ids`'s body into `_entitlement(...) -> EntitlementResult`; keep `_allowed_ids` as a wrapper so the read routes are unchanged (design D1)
+- [ ] 2.2 In `tombstone_entity`: look up access fields (`404` if `None`), call `_entitlement` with `tool="entity.tombstone"`, on deny write the deny row with `security.write_access_row` (entitlement reason, package, revision; request correlation ID) and raise the same `404` as missing (design D3, D4)
+- [ ] 2.3 On allow, call `tombstone(..., expected_classification=<judged classification>, on_conn=security.insert_pending_access_row)`; `None` answers `404`
+- [ ] 2.4 Update the module docstring and `_allowed_ids`'s docstring to list the tombstone route
+
+## 3. Unit tests (`services/pipeline/tests/test_admin_routes.py`)
+
+- [ ] 3.1 Extend `FakeCatalog` with the access-fields lookup and record `tombstone` calls and their `expected_classification`
+- [ ] 3.2 Allowed: `200`, `tombstone` called with the judged classification, OPA candidate has `tool = "entity.tombstone"`
+- [ ] 3.3 Denied: `404` with the same body as missing, `tombstone` never called, one deny row with `policy_package = "opencg.entitlement"` and the reason, no allow row
+- [ ] 3.4 Missing: `404`, no OPA call, no audit row
+- [ ] 3.5 Policy down: `503 policy_unavailable`, `tombstone` never called
+- [ ] 3.6 Reclassification race: lookup says `internal`, `tombstone` returns `None`, response `404`, no allow row
+- [ ] 3.7 Deny-row write failure answers `500`
+- [ ] 3.8 `uv run pytest services/pipeline -q` passes; `make lint` passes
+
+## 4. Smoke and docs
+
+- [ ] 4.1 In the oidc block of `tests/smoke/run.sh`: set a current-run chunk's classification to `confidential:legal` with `psql`, call `DELETE /entities/<id>` as `opencg-smoke` (admin, no `legal`), assert `404`, the entity still live, and a deny row with `policy_package = 'opencg.entitlement'`
+- [ ] 4.2 `docs/API.md`: the `DELETE /entities/{id}` row says it answers `404` when the entity is missing or the caller may not see it; `make check-docs` passes
+
+## 5. Live stack and archive
+
+- [ ] 5.1 `make smoke` and `make e2e` pass against the live stack (oidc mode)
+- [ ] 5.2 `openspec validate entitle-entity-tombstone --strict` passes
+- [ ] 5.3 `openspec archive entitle-entity-tombstone`, delete the item from `ROADMAP.md` in the same PR, and run `make check-roadmap`
