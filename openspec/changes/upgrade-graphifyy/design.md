@@ -9,7 +9,7 @@ Ingestion uses graphifyy in four places:
 - `pipeline_runner._extract_code` copies each code file's body to `<tmp>/opencg-code-XXXX/<repo-relative path>` (`_materialised_code_path`), then calls `graphify.extract([path])` and `chunk_code_by_symbols(path, body)`, which calls `graphify.extract([path])` again;
 - `graph_writer.write_code_graph` stores the first call's `{nodes, edges}`.
 
-`symbol_id` (graphifyy's node ID) keys each code chunk: `uuid5(_SYMBOL_NS, f"{parent_entity_id}:{symbol_id}")`. Concepts are keyed on the normalised label, not the ID. Re-ingest upserts by ID and never deletes a document's earlier chunks.
+`symbol_id` (graphifyy's node ID) keys each code chunk twice: in its `entity_id`, `uuid5(_SYMBOL_NS, f"{parent_entity_id}:{symbol_id}")`, and in its `source_uri`, `<file uri>#symbol=<symbol_id>`. `CatalogStore.insert_entity` upserts on `(tenant, source, source_uri)`. A changed `symbol_id` therefore writes a new row, and re-ingest never deletes a document's earlier chunks. Concepts are keyed on the normalised label, not the ID.
 
 The probes behind this design ran graphifyy 0.8.38 (the lock), 0.9.70 (the first fixed release) and 0.9.129 (the latest, published 2026-12-09) over every code file in this repository (370 files), each copied into a fresh temporary directory the way `_materialised_code_path` does.
 
@@ -78,7 +78,7 @@ The adapter passes `root=path.parent`. 0.9 then builds IDs from the file name an
 
 A few edge targets are built by 0.9 from the absolute path of a file it couldn't find in the copy. One example is `import { x } from "./server.js"` in a TypeScript test, whose sibling we didn't materialise: `var_folders_..._opencg_code_zubc3hov_services_mcp_server_src_server_js`. The writer turns such a target into a concept, which would leak the temporary path and change on every ingest. In this repository it affects 3 edges in 1 file.
 
-The runner passes `repo_root=<materialisation root>`. The adapter computes `graphify.ids.make_id(str(repo_root))` and the same for `repo_root.resolve()`, because macOS puts `/var` behind `/private/var`, and tries the longer one first. For every node `id` and every edge `source` and `target`:
+The runner passes `repo_root=<materialisation root>`. The adapter computes `graphify.ids.make_id(str(repo_root))` and the same for `repo_root.resolve()`, because macOS puts `/var` behind `/private/var`. It drops an empty slug and tries the longer one first. For every node `id` and every edge `source` and `target`:
 
 - a value that starts with the prefix and `_` loses both, so the example becomes `services_mcp_server_src_server_js`: repository-relative and stable;
 - a value equal to the prefix (an import of the repository root itself, such as `import "."` in a top-level TypeScript file) names nothing inside the repository. Its node is dropped, and so is every edge touching it.
@@ -103,7 +103,7 @@ The writer skips stub nodes in its node loop. An edge with a mapped relation int
 - it no longer gains roughly 370 edge-less concepts per repository like this one (`Any`, `fixture`, `parametrize`);
 - it also stops storing 0.8's edge-less base-class stubs.
 
-The chunker already ignores nodes without a line number.
+The chunker drops nodes without a line number, but only after its "no symbols, use the paragraph chunker" check. With 0.9's stubs, a file that defines nothing but references a name (a typed constant, an `__init__.py` re-export) would pass that check, have no located symbols left, and return no chunks at all. The chunker therefore drops unlocated nodes first. It falls back to the paragraph chunker when no located symbol remains, or when the symbol pass yields no chunk.
 
 - *Alternative: keep storing every node.* It fills `/graph` and the concept lists with generic names that have no edges, which would also mislead later graph-enriched retrieval. Rejected.
 
@@ -120,7 +120,7 @@ The chunker already ignores nodes without a line number.
 0.9 prints `AST cache: 0/1 files served from cache ...` to stdout on every call. With D3 it also emits a `RuntimeWarning` ("stat index switched from cache root ...") on every call after the first. The adapter:
 
 - runs `extract` under `contextlib.redirect_stdout` into a buffer, which it logs at debug level;
-- registers one `warnings.filterwarnings("ignore", message="stat index switched", category=RuntimeWarning)` at import.
+- registers one `warnings.filterwarnings("ignore", message="stat index switched", category=RuntimeWarning)` at import. The filter matches the start of the message, which is where graphifyy puts that text (`cache.py`, `_ensure_stat_index`); a test asserts that consecutive extractions raise no `RuntimeWarning`, so a reworded message shows up as a failure.
 
 graphifyy's stderr warnings, such as a missing optional language extra, are left alone. `redirect_stdout` swaps `sys.stdout` for the process. That is safe here because `extract` is synchronous and the ingestion service runs it on the event-loop thread (`BackgroundTasks` with an async task), so no other ingestion code writes to stdout during the call.
 
@@ -136,7 +136,7 @@ It walks the repository with `walk_repo`, then runs each document through `_extr
 Two checks keep the test honest:
 
 - **The fixture still extracts.** Each `.F90` file defines its own subroutine (`s` and `t`) outside the include. The test asserts those labels are stored, so a fix that broke Fortran extraction couldn't pass by producing nothing.
-- **Nothing opens the canary.** The stand-in `cpp` appends every path it opens to a log under `tmp_path`, and the test asserts the canary path is not in it. Absence from stored rows alone would also pass a `cpp` that read the file and discarded it.
+- **Nothing opens the canary.** The stand-in `cpp` appends every path it opens to a log under `tmp_path`, and the test asserts the canary path is not in it. Absence from stored rows alone would also pass a `cpp` that read the file and discarded it. The real-`cpp` variant can't log opens without `strace`, so it puts a logging wrapper named `cpp` first on `PATH`. The wrapper records its arguments and its standard input, then passes both to the real GNU `cpp`. `cpp` opens only the files named by its arguments and by the `#include` lines in its input. If neither names the canary path, the canary can't be opened. The container check (task 4.5) uses the same wrapper.
 
 Apple's `cpp` exits with an error on `.F90` input, so on macOS 0.8 falls back to raw bytes and wouldn't leak. To make the test catch a regression on every platform, it puts a stand-in `cpp` first on `PATH`: a short Python script, written by the test, that inlines quoted includes the way GNU `cpp` does. It reads from a file argument (0.8's call) or stdin (0.9's call). A second variant runs with the real `cpp` and is skipped unless `cpp --version` reports GNU. That is true on CI's Ubuntu runner and in the ingestion image.
 

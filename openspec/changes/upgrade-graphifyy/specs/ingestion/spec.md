@@ -30,7 +30,7 @@ The ingestion service SHALL provide `chunk_code_by_symbols(path, source_text, *,
 Edge handling:
 - Symbols smaller than the configured `min_symbol_chars` (default 50) MUST be merged with adjacent symbols in the same scope, up to `target_chars` (default 2000).
 - Symbols larger than the configured `max_symbol_chars` (default 8000) MUST be split by the paragraph chunker, with each sub-chunk carrying the parent symbol's id.
-- Files that produce zero symbols (e.g., a config-heavy YAML script that ended up in the code path by extension) MUST fall back to the paragraph chunker for the whole file.
+- Files that produce zero symbols (e.g., a config-heavy YAML script that ended up in the code path by extension) MUST fall back to the paragraph chunker for the whole file. A symbol here is a node with a line number: stub nodes and other nodes without one don't count, and a file whose symbol pass yields no chunk also falls back.
 
 `is_code_path` MUST return false for every extension the git connector ingests as text: Markdown, reStructuredText, plain text, YAML, TOML, JSON, INI, HTML and stylesheets (`.css`, `.scss`, `.sass`). It MUST compare these case-insensitively, as the git connector does. This holds even when graphifyy's extractor table lists the extension.
 
@@ -56,6 +56,12 @@ Edge handling:
 - **WHEN** the symbol chunker is invoked on a Python file that contains only top-level statements (no defs, no classes)
 - **THEN** the paragraph chunker is invoked on the whole file body
 - **AND** no symbol metadata is attached to the resulting chunks
+
+#### Scenario: File with only stub nodes falls back
+
+- **WHEN** the symbol chunker is given a graph for `consts.py` whose only nodes are the module node at `L1` and a stub node `{"label": "Path", "source_file": "", "source_location": ""}`
+- **THEN** the paragraph chunker is invoked on the whole file body
+- **AND** at least one chunk is returned
 
 #### Scenario: A passed graph is not extracted again
 

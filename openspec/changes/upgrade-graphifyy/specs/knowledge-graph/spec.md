@@ -101,7 +101,7 @@ Every persisted row MUST record `extractor_version` as `graphifyy/{version}` so 
 
 When graphifyy emits an edge with a mapped relation whose source is a stored node and whose target isn't, the `graph_writer` SHALL create a concept row for that target on the fly so the edge has a valid `to_concept_id`. That includes an external module (`imports os`) and a stub node. A stub node is one that graphifyy emits with neither a `source_file` nor a `source_location`, for a name the file references but doesn't define. The on-the-fly concept MUST land at `state = "confirmed"`, `confidence = 1.0`, and dedupe on the normalised target name. Its `name` MUST be the stub node's `label` when the target is a stub node, and the target string otherwise.
 
-The writer MUST NOT store a stub node as a concept unless such an edge points at it. It MUST store every other node, including a file node that has a `source_file` but no `source_location`. It MUST NOT create a concept for the target of an edge whose source isn't stored, or whose target normalises to an empty name.
+The writer MUST NOT store a stub node as a concept unless such an edge points at it. It MUST store every other AST code node with a non-empty normalised label, including a file node that has a `source_file` but no `source_location`. It MUST NOT create a concept for the target of an edge whose source isn't stored, or whose target normalises to an empty name.
 
 #### Scenario: imports os creates the os concept
 
@@ -151,11 +151,18 @@ The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_i
 
 #### Scenario: Idempotent re-ingest of unchanged code
 
-- **WHEN** a repo is re-ingested without changes
+- **WHEN** a repo is re-ingested without changes, with the same graphifyy release as the previous ingest
 - **THEN** existing symbol chunks have unchanged `entity_id` values
 - **AND** the catalog rows upsert in place (no duplicate rows)
 - **AND** no symbol chunk's `symbol_id` contains a transient temp-file stem
 - **AND** the existing graph concepts and edges are unchanged
+
+#### Scenario: First re-ingest after the graphifyy upgrade
+
+- **WHEN** a repo first ingested with graphifyy 0.8 is re-ingested unchanged with graphifyy 0.9
+- **THEN** every symbol chunk whose `symbol_id` 0.8 also produced keeps its `entity_id` and upserts in place
+- **AND** chunks whose `symbol_id` 0.9 no longer produces (such as 0.8's shell-script ids that held the temporary path) are left in place, not deleted
+- **AND** no `symbol_id` written by 0.9 contains a transient temp-file stem
 
 #### Scenario: IDs don't depend on the checkout location
 
@@ -165,8 +172,8 @@ The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_i
 #### Scenario: Symbol IDs are the established ones
 
 - **WHEN** ingestion extracts a file at `evals/checks.py` whose body defines class `Greeter` with methods `__init__` and `greet`, and functions `parse_registry` and `title_of`
-- **THEN** the ids of the nodes that have a `source_location` are exactly `checks`, `checks_greeter`, `checks_greeter_init`, `checks_greeter_greet`, `checks_parse_registry` and `checks_title_of`, the ids graphifyy 0.8.38 produced for the same file
-- **AND** any stub nodes are additional and are not stored as concepts
+- **THEN** the ids of the AST code nodes that have a `source_location` are exactly `checks`, `checks_greeter`, `checks_greeter_init`, `checks_greeter_greet`, `checks_parse_registry` and `checks_title_of`, the ids graphifyy 0.8.38 produced for the same file
+- **AND** any stub nodes are additional, and those without a mapped inbound edge are not stored as concepts
 
 ### Requirement: Code-graph names derive from the real source path
 

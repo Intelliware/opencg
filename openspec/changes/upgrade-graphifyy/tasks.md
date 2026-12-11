@@ -8,15 +8,15 @@
 ## 1. Negative control and the adapter
 
 - [ ] 1.1 Add the advisory fixture and test (design D11):
-  - `services/ingestion/tests/advisory_fixture.py`, with no pytest import, builds a canary file outside a fixture repository and the `.F90` files with absolute and traversal includes, runs them through `walk_repo`, `_extract_code` and `write_code_graph` against a recording fake connection, and reports where the canary appears and how many Fortran symbols each file produced. Run as a script, it prints the result and exits non-zero on a leak;
-  - `services/ingestion/tests/test_graphifyy_advisory.py` calls it under `tmp_path` with the stand-in `cpp` first on `PATH`, plus a real-GNU-`cpp` variant that is skipped otherwise. It asserts:
+  - `services/ingestion/tests/advisory_fixture.py`, with no pytest import, builds a canary file outside a fixture repository and the `.F90` files with absolute and traversal includes, runs them through `walk_repo`, `_extract_code` and `write_code_graph` against a recording fake connection, and reports where the canary appears and which of the expected subroutines (`s()`, `t()`) were stored. Run as a script, it prints the result and exits non-zero on a leak or a missing subroutine;
+  - `services/ingestion/tests/test_graphifyy_advisory.py` calls it under `tmp_path` with the stand-in `cpp` first on `PATH`, plus a real-GNU-`cpp` variant, behind a logging wrapper, that is skipped otherwise. It asserts:
     - the canary is absent from nodes, edges, chunk text, chunk metadata and SQL arguments;
-    - the stand-in's open log doesn't contain the canary path;
+    - the stand-in's open log, or the wrapper's record of arguments and input, doesn't contain the canary path;
     - subroutines `s()` and `t()`, defined in the fixture files' own bodies, are stored
 - [ ] 1.2 Run the test against graphifyy 0.8.38, before the upgrade, and confirm it fails because the canary reaches a concept label. Record the output in the pull request. Don't commit the failing state
 - [ ] 1.3 Move `services/ingestion/pyproject.toml` to `graphifyy>=0.9.70,<0.10` and run `uv lock --upgrade-package graphifyy`. Check that the lock diff only touches graphifyy (design D1)
 - [ ] 1.4 Add `opencg_ingestion/graphifyy_adapter.py` (design D2, D3, D5, D8, D10):
-  - `extract_code_graph(path, *, repo_root=None)`, with a fresh `cache_root`, `root=path.parent`, `parallel=False`, stdout captured to a debug log, and the copy's root stripped (longest prefix first; an exact match drops the node and its edges);
+  - `extract_code_graph(path, *, repo_root=None)`, with a fresh `cache_root`, `root=path.parent`, `parallel=False`, stdout captured to a debug log, and the copy's root stripped (empty slugs dropped, longest prefix first; an exact match drops the node and its edges);
   - `has_extractor(path)`;
   - `extractor_version()`;
   - the warning filter
@@ -27,12 +27,13 @@
   - a TypeScript file importing `./server.js` yields the repository-relative target and no materialisation directory name;
   - an endpoint equal to the copy's root slug is dropped with its edges;
   - `extractor_version()` equals `graphifyy/` plus the installed version from package metadata, and gives `graphifyy/unknown` when the metadata is missing;
-  - nothing is printed to stdout
+  - nothing is printed to stdout, and consecutive extractions raise no `RuntimeWarning`
 
 ## 2. Wire it in
 
 - [ ] 2.1 `chunking.py` (design D6, D9):
   - `chunk_code_by_symbols(..., graph=None)` uses the passed graph or calls `extract_code_graph`;
+  - it drops nodes without a line number before the zero-symbol check, and falls back to the paragraph chunker when no located symbol remains or no chunk results (design D7);
   - `is_code_path` uses `has_extractor` and compares the text exclusions on the lower-cased suffix, with `.css`, `.scss` and `.sass` added;
   - `extractor_version()` replaces the local helper;
   - update `test_chunking.py::test_code_fallback_chunks_get_no_heading_path`, which monkeypatches `chunking.gex.extract`, to pass `graph={"nodes": []}`
@@ -46,6 +47,7 @@
 - [ ] 2.4 Tests:
   - `_extract_code` calls graphifyy's extractor once per file, and every chunk `symbol_id` is a node id in its graph;
   - the passed-graph path makes no extractor call;
+  - a graph holding only the module node and a stub falls back to the paragraph chunker and returns chunks;
   - `.css` and `.CSS` route to the paragraph chunker, and `.F90` still routes to the symbol chunker;
   - an unreferenced stub isn't stored, and a stub behind `imports_from` becomes a concept named by its label;
   - a file node with `source_file` and `source_location: None` is stored with its `contains` edge;
@@ -61,7 +63,7 @@
   - Fixed: `extractor_version` and the temporary-path shell-script IDs;
   - Changed: more languages discovered, stub concepts, the one-time chunk effects on re-ingest
 - [ ] 3.2 `SECURITY.md`: remove the graphifyy row from the advisory table
-- [ ] 3.3 `docs/OPERATIONS.md`: list stylesheets with the paragraph-chunked types, and say how to rebuild the ingestion image after a dependency upgrade. README and `connectors/git.py`: drop the fixed language count
+- [ ] 3.3 `docs/OPERATIONS.md`: list stylesheets with the paragraph-chunked types, say how to rebuild the ingestion image after a dependency upgrade, and update the "Moderate and low dependency advisories" line to match what remains in `SECURITY.md`. README and `connectors/git.py`: drop the fixed language count
 - [ ] 3.4 `make check-docs` passes
 
 ## 4. Offline checks
@@ -70,7 +72,7 @@
 - [ ] 4.2 `make test-ingestion test-pipeline test-shared test-scripts`
 - [ ] 4.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
 - [ ] 4.4 `openspec validate upgrade-graphifyy --strict`
-- [ ] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp`. Expect no leak and Fortran symbols for both files. Remove the image afterwards
+- [ ] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp` behind the logging wrapper. Expect no leak, no canary path in the wrapper's record, and both subroutines. Remove the image afterwards
 
 ## 5. Live stack (owner)
 
