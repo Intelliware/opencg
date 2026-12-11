@@ -305,3 +305,15 @@ export interface GraphAuditRow {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
 }
+
+export {
+  type BuildLogLineOptions,
+  buildLogLine,
+  envFlag,
+  type LogFields,
+  type LogLevel,
+  type LogLine,
+  REDACTED,
+  redactLogFields,
+  redactLogText,
+} from "./logging.js";

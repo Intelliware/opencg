@@ -20,11 +20,11 @@
 
 ## 3. TypeScript shared helpers and MCP server (D1, D4, D5, D7, D8)
 
-- [ ] 3.1 `packages/shared/src/logging.ts`: `buildLogLine` (with `traceId`, `spanId` and `correlationId` options that `fields` can't overwrite), `redactLogText`, `redactLogFields`, the level type; exported from the package index
-- [ ] 3.2 MCP server dependencies `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` at `0.223.0` (peers of the pinned api `1.9.1` and SDK `2.12.0`); `pnpm-lock.yaml` updated
-- [ ] 3.3 `src/logger.ts` (stderr line with the active span's IDs, plus an OTel logs record); `telemetry.ts` installs and flushes the `LoggerProvider` when `OPENCG__TELEMETRY__EXPORT_LOGS` is true and the endpoint is enabled
-- [ ] 3.4 Tool-call line in `instrumentedCallTool` (inside the span); `index.ts` start-up lines through the logger
-- [ ] 3.5 Tests: every fixture case; line shape and reserved fields; nothing on stdout; tool-call line for `ok`, `rejected` and `error` with trace and correlation IDs and no arguments; export on and off (in-memory log exporter), disabled endpoint
+- [x] 3.1 `packages/shared/src/logging.ts`: `buildLogLine` (with `traceId`, `spanId` and `correlationId` options that `fields` can't overwrite), `redactLogText`, `redactLogFields`, the level type; exported from the package index
+- [x] 3.2 MCP server dependencies `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` at `0.223.0` (peers of the pinned api `1.9.1` and SDK `2.12.0`); `pnpm-lock.yaml` updated
+- [x] 3.3 `src/logger.ts` (stderr line with the active span's IDs, plus an OTel logs record); `telemetry.ts` installs and flushes the `LoggerProvider` when `OPENCG__TELEMETRY__EXPORT_LOGS` is true and the endpoint is enabled
+- [x] 3.4 Tool-call line in `instrumentedCallTool` (inside the span); `index.ts` start-up lines through the logger
+- [x] 3.5 Tests: every fixture case; line shape and reserved fields; nothing on stdout; tool-call line for `ok`, `rejected` and `error` with trace and correlation IDs and no arguments; export on and off (in-memory log exporter), disabled endpoint
 
 ## 4. Admin UI (D3, D4, D5, D8)
 
