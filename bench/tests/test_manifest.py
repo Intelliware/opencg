@@ -20,13 +20,20 @@ def test_redact_compose_hides_secret_values() -> None:
 
 
 def test_configuration_hash_changes_with_each_input() -> None:
-    base = dict(trees={"services": "a"}, compose_redacted="c", embedding_digest="d", opa_rev="o")
+    base = dict(
+        trees={"services": "a"},
+        compose_redacted="c",
+        embedding_digest="d",
+        opa_rev="o",
+        answer_channels={"A0": "submit_answer", "A3": "submit_answer"},
+    )
     h = manifest.configuration_hash(**base)
     for key, value in [
         ("trees", {"services": "b"}),
         ("compose_redacted", "x"),
         ("embedding_digest", "y"),
         ("opa_rev", "z"),
+        ("answer_channels", {"A0": "structured output", "A3": "submit_answer"}),
     ]:
         assert manifest.configuration_hash(**{**base, key: value}) != h
 

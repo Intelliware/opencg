@@ -771,6 +771,8 @@ COMPARABLE_KEYS = (
     "question_set_hash",
     "split_hash",
     "instruction_sha256",
+    "answer_tool_sha256",
+    "answer_channels",
     "scorer_version",
     "model_settings",
 )
@@ -965,7 +967,7 @@ def stale_reasons(
         # a re-run is the reference row's own stack again; another stack is an A4 row
         problems.append(
             f"configuration hash differs: run {man.get('configuration_hash')!r}, reference "
-            f"{ref_man.get('configuration_hash')!r} (a re-run must use the same stack)"
+            f"{ref_man.get('configuration_hash')!r} (a re-run must use the same stack and answer channels)"
         )
     if problems:
         raise ReportError(
