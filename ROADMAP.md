@@ -336,11 +336,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-log-aggregation
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** observability
 - **Depends on:** none
 - **Source:** add-observability-stack task 9.4a; add-foundation 13.1
+- **Owner:** `emphilip`
 
 **Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
 
