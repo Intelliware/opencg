@@ -162,12 +162,12 @@ The text extractor SHALL NOT be offered the `references` relationship type, and 
 
 #### Scenario: Extraction never sees references
 
-- **WHEN** a chunk is extracted after `110_ossie_import.sql` is applied
+- **WHEN** a chunk is extracted after `120_ossie_import.sql` is applied
 - **THEN** the relationship types given to the extractor are those it had before, without `references`
 
 #### Scenario: A conflicting references type stops the script
 
-- **WHEN** an admin created a `references` type with another inverse before `110_ossie_import.sql` runs
+- **WHEN** an admin created a `references` type with another inverse before `120_ossie_import.sql` runs
 - **THEN** the script fails with an error naming the type, and `/readyz` keeps naming the script
 
 ### Requirement: Owner edits never block an import
@@ -326,14 +326,14 @@ Kinds with `origin = ossie` MUST NOT enter extraction, induction or classificati
 - **THEN** the concept gets no kind from it
 ### Requirement: Ossie import schema readiness
 
-`110_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin, in one transaction. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while the lineage activity check doesn't allow `import`.
+`120_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin, in one transaction. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while the lineage activity check doesn't allow `import`.
 
 #### Scenario: An existing volume without the script
 
 - **WHEN** `graph_provenance_activity_check` doesn't allow `import`, even if an admin created a `references` type by hand
-- **THEN** `/readyz` returns `503` naming `110_ossie_import.sql` and `make db-apply SQL=110_ossie_import.sql`
+- **THEN** `/readyz` returns `503` naming `120_ossie_import.sql` and `make db-apply SQL=120_ossie_import.sql`
 
 #### Scenario: The script runs twice
 
-- **WHEN** `make db-apply SQL=110_ossie_import.sql` runs twice
+- **WHEN** `make db-apply SQL=120_ossie_import.sql` runs twice
 - **THEN** the second run succeeds and changes nothing

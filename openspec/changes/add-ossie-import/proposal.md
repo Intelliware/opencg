@@ -22,7 +22,7 @@ This item is in Next, not Now. The Now band's benchmark programme doesn't measur
 - **Existing concepts are reused, never resurrected.** An imported term whose name matches an existing concept joins it as a new source, and a candidate is promoted to confirmed. A tombstoned concept or edge is left alone, and so is a concept's kind set by anyone other than the importer.
 - **Re-importing is idempotent.** The same document with the same classification and revision writes nothing and answers `unchanged`. A changed document replaces the model's whole contribution, appends lineage and reports what was removed.
 - **Fail-safe classification.** The classification has no default. The caller must be entitled to it, and to the model's current entity if one exists; otherwise the import is refused with `403` and an access-audit deny row.
-- **Schema.** A new init script, `110_ossie_import.sql`, adds the `references` relationship type and its graph label, and allows the `import` lineage activity, the `import` link origin and the `ossie` kind origin. `/readyz` names the script until it is applied.
+- **Schema.** A new init script, `120_ossie_import.sql`, adds the `references` relationship type and its graph label, and allows the `import` lineage activity, the `import` link origin and the `ossie` kind origin. `/readyz` names the script until it is applied.
 
 Out of scope: export, Ossie's separate ontology and mapping documents, an admin UI upload page, a CLI, and a dry-run preview. Those can follow.
 
@@ -41,7 +41,7 @@ None. The import extends the knowledge graph.
 ## Impact
 
 - **Roadmap:** the item's `Depends on` changes from `none` to `add-domain-ontology`, because the import maps onto that change's kinds, links and lineage. `add-ontology-turtle-io` said it would provide a mapping this item reuses; this item now ships first and imports a different format, so that item's Scope is reworded to follow this item's pattern (the document as a catalogue entity, `import` lineage and audit) instead.
-- **Database:** new `infra/postgres/init/110_ossie_import.sql` (re-runnable). Existing stacks apply it with `make db-apply SQL=110_ossie_import.sql`.
+- **Database:** new `infra/postgres/init/120_ossie_import.sql` (re-runnable). Existing stacks apply it with `make db-apply SQL=120_ossie_import.sql`.
 - **Ingestion:** `text_graph_writer.load_vocabulary` leaves out `references`, so the text extractor's prompt and allowlist don't change.
 - **Pipeline:** declares `pyyaml` (already locked through `opencg-shared`); new `graph/ossie.py` (parse, validate and map), `storage/ossie.py` (the transactional writer) and `graph/ossie_routes.py`; `app.py`, `security.py` (route action, state-changing set), `storage/schema.py` (readiness), `graph/lineage.py` (the `import` activity), and `graph/kinds.py` (keep the Ossie kinds and the Ossie entity out of the text extraction paths, as code kinds are).
 - **Policy:** `graph.import` in `infra/opa/data/opencg.json`, a policy test, and a new revision.

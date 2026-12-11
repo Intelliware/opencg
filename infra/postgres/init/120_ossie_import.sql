@@ -15,7 +15,7 @@
 --
 -- RE-RUNNABLE. Init scripts only run when the Postgres volume is created, so on
 -- an existing volume apply this file with
---   make db-apply SQL=110_ossie_import.sql
+--   make db-apply SQL=120_ossie_import.sql
 -- `/readyz` names this script while `graph_provenance_activity_check` doesn't
 -- allow `import` (design D12).
 
@@ -37,7 +37,7 @@ BEGIN
       AND (inverse IS DISTINCT FROM 'referenced_by' OR directed IS DISTINCT FROM TRUE)
   ) THEN
     RAISE EXCEPTION 'relationship type "references" already exists with another inverse '
-      'or direction; rename or remove it, then apply 110_ossie_import.sql again';
+      'or direction; rename or remove it, then apply 120_ossie_import.sql again';
   END IF;
 END
 $$;

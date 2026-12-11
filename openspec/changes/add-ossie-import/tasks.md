@@ -3,7 +3,7 @@
 - [x] 1.1 Build on `add-domain-ontology` (#27), itself on `add-graph-entitlement` (#25); this change can't merge before both.
 - [x] 1.2 Set the roadmap item to `in-progress` once the proposal is approved.
 
-## 2. Schema (`infra/postgres/init/110_ossie_import.sql`)
+## 2. Schema (`infra/postgres/init/120_ossie_import.sql`)
 
 - [x] 2.1 Add `references` (inverse `referenced_by`) to `relationship_vocab` and create its AGE edge label (D6, D12).
 - [x] 2.2 Widen the checks: `graph_provenance.activity` with `import`, `concept_link.origin` with `import`, `concept_kind.origin` and `kind_label.origin` with `ossie` (D7, D8, D10).
@@ -37,7 +37,7 @@
 - [x] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; clear the Ossie kind of a removed concept when this model assigned it; `entity_graph_state` with writer `ossie` (D9, D10).
 - [x] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
 - [x] 5.8 Code review round 1: one import lock per tenant; collision-safe ids when an owner's edit holds an element's deterministic id; a kind is the importer's to replace only when an `import` lineage row assigned it, and a removed concept's import kind is cleared even when the kind was tombstoned; tests for each.
-- [x] 5.9 Code review round 2: lock the concepts the import may touch in id order before deleting sources; lock removed rows; replace only this model's own import kind (by lineage, so a kind merge is respected) and clear a removed concept's kind only when this model's import set it; refuse a conflicting `references` type in `110_ossie_import.sql`; tests, and a rollback test with the pending access-audit row.
+- [x] 5.9 Code review round 2: lock the concepts the import may touch in id order before deleting sources; lock removed rows; replace only this model's own import kind (by lineage, so a kind merge is respected) and clear a removed concept's kind only when this model's import set it; refuse a conflicting `references` type in `120_ossie_import.sql`; tests, and a rollback test with the pending access-audit row.
 
 ## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
 
@@ -59,13 +59,13 @@
 
 - [x] 8.1 `docs/API.md`: the route, its body, responses and errors.
 - [x] 8.2 `docs/ARCHITECTURE.md`: the Ossie mapping and why imported terms follow the model's classification.
-- [x] 8.3 `docs/OPERATIONS.md`: applying `110_ossie_import.sql`, importing a model with `curl`, re-importing, and granting `graph.import`.
+- [x] 8.3 `docs/OPERATIONS.md`: applying `120_ossie_import.sql`, importing a model with `curl`, re-importing, and granting `graph.import`.
 - [x] 8.4 README status list (with the date) and the CHANGELOG entry; `make check-docs`.
 
 ## 9. Checks
 
 - [x] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
-- [ ] 9.2 Live stack: `make db-apply SQL=110_ossie_import.sql` twice, then `/readyz` is `200`.
+- [ ] 9.2 Live stack: `make db-apply SQL=120_ossie_import.sql` twice, then `/readyz` is `200`.
 - [ ] 9.3 Live stack: import a fixture model as `internal` as the smoke admin, re-import it (`unchanged`), and read an imported concept and its lineage as the admin and as the reader-only service account `opencg-smoke-reader`. Then try `confidential:legal` as the smoke admin (`403 not_entitled`: it lacks `legal`). Then create a dev key holding both roles (`make api-key NAME=ossie-legal ROLES=admin,legal`), add its entry to the file `OPENCG__AUTH__API_KEYS_FILE` names (set it if it isn't) and restart `pipeline`, since the file is read at start-up; import a second fixture as `confidential:legal` with it, and confirm `opencg-smoke-reader` sees none of it.
 - [ ] 9.4 Live stack: `make smoke` and `make e2e` pass.
 

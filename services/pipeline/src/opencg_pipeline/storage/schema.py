@@ -38,7 +38,7 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
 # must allow) -> the script that widens it. Checked only when the
 # table exists, so an older volume names the earlier script first.
 REQUIRED_CHECKS: dict[tuple[str, str, str], str] = {
-    ("graph_provenance", "graph_provenance_activity_check", "import"): "110_ossie_import.sql",
+    ("graph_provenance", "graph_provenance_activity_check", "import"): "120_ossie_import.sql",
 }
 
 _PRESENT_SQL = """

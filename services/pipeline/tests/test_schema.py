@@ -143,13 +143,13 @@ async def test_an_unwidened_lineage_check_names_the_ossie_script():
         )
     }
     missing = await schema.missing_schema(_Conn(FULL, narrow))
-    assert missing == {"110_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
-    assert "make db-apply SQL=110_ossie_import.sql" in schema.describe(missing)
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
+    assert "make db-apply SQL=120_ossie_import.sql" in schema.describe(missing)
 
 
 async def test_a_missing_lineage_check_names_the_ossie_script():
     missing = await schema.missing_schema(_Conn(FULL, {}))
-    assert missing == {"110_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
 
 
 async def test_the_ossie_check_waits_for_the_ontology_script():
@@ -167,4 +167,4 @@ async def test_a_same_named_check_on_another_table_does_not_count():
         )
     }
     missing = await schema.missing_schema(_Conn(FULL, elsewhere))
-    assert missing == {"110_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}

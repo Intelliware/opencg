@@ -181,12 +181,12 @@ The counts describe the document, not what the graph did with each element. A "r
 
 ### D12. Schema readiness
 
-`110_ossie_import.sql`, re-runnable in one transaction:
+`120_ossie_import.sql`, re-runnable in one transaction:
 
 - adds `references` (inverse `referenced_by`) to `relationship_vocab` and creates its AGE edge label. If an admin created a `references` type with another inverse or direction first, the script raises an error naming it, so the import never writes edges with the wrong meaning and `/readyz` keeps naming the script;
 - widens the checks: `graph_provenance.activity` gains `import`; `concept_link.origin` gains `import`; `concept_kind.origin` and `kind_label.origin` gain `ossie`.
 
-The script adds no table or column, so `storage/schema.py` gains a second, small check: `REQUIRED_CHECKS` maps a check constraint and a value its definition must contain to the script that widens it. `missing_schema` reads `pg_get_constraintdef` for the check constraint `graph_provenance_activity_check` on table `graph_provenance` and reports `opencg.graph_provenance_activity_check[import]` under `110_ossie_import.sql` when `'import'` is missing, and only when `graph_provenance` exists, so an older volume gets the earlier script's message first. Pipeline and ingestion `/readyz` then name the script, as they do for every other one. The widened check is a sound marker because the script is one transaction: if it is there, the other checks and the `references` type are too. The `references` row alone isn't, because an admin can create a type of that name through `POST /graph/vocab` before the script runs.
+The script adds no table or column, so `storage/schema.py` gains a second, small check: `REQUIRED_CHECKS` maps a check constraint and a value its definition must contain to the script that widens it. `missing_schema` reads `pg_get_constraintdef` for the check constraint `graph_provenance_activity_check` on table `graph_provenance` and reports `opencg.graph_provenance_activity_check[import]` under `120_ossie_import.sql` when `'import'` is missing, and only when `graph_provenance` exists, so an older volume gets the earlier script's message first. Pipeline and ingestion `/readyz` then name the script, as they do for every other one. The widened check is a sound marker because the script is one transaction: if it is there, the other checks and the `references` type are too. The `references` row alone isn't, because an admin can create a type of that name through `POST /graph/vocab` before the script runs.
 
 ### D13. Observability, and how the change is judged
 
@@ -209,8 +209,8 @@ This change isn't a benchmark row: it doesn't change retrieval, and the benchmar
 
 ## Migration Plan
 
-1. New stacks get `110_ossie_import.sql` from the init directory, after `100_ontology.sql`.
-2. Existing stacks run `make db-apply SQL=110_ossie_import.sql`; until then `/readyz` names it.
+1. New stacks get `120_ossie_import.sql` from the init directory, after `100_ontology.sql`.
+2. Existing stacks run `make db-apply SQL=120_ossie_import.sql`; until then `/readyz` names it.
 3. Grant `graph.import` to any role other than `admin` in the OPA data file, then run `make opa-revision`.
 
 ## Open Questions
