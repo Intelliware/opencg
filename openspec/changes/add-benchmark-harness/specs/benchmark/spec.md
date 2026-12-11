@@ -127,10 +127,24 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 - **WHEN** gemma4:31b answers an A0 or A1 question by calling the answer-submission tool with arguments that match the schema
 - **THEN** the conversation's final answer is those arguments, and it is not missing
 
+#### Scenario: A JSON answer in the text without retrieval
+
+- **WHEN** the model's one A0 or A1 turn makes no tool call and its text holds a JSON object matching the answer schema, fenced or not
+- **THEN** that object is the final answer, and the conversation is not missing
+
 #### Scenario: Plain-text reply without retrieval
 
 - **WHEN** gemma4:31b replies to an A0 or A1 question in plain text, with no answer-submission call and no JSON answer object
 - **THEN** the conversation is missing with reason `unparseable`, and its record keeps the stop reason and the reply's text
+
+#### Scenario: Opus gets the same offer
+
+- **WHEN** the harness builds an Opus 5.5 request for A0 or A1 under the default tool channel
+- **THEN** it offers the answer-submission tool alone with its strict schema, and carries no structured-output format and no fallback configuration
+
+### Requirement: Reading the answer turn
+
+A valid answer-submission call SHALL be the answer; in A0 and A1 no other call in that turn MUST run. A call to a tool that was not offered, the answer-submission tool under structured output included, MUST NOT be taken as the answer in any arm, and in A0 and A1 MUST NOT run and MUST end the conversation as missing even when the text holds a JSON answer. Assistant text beside a valid answer-submission call SHALL be kept, clipped, in the record.
 
 #### Scenario: A tool that was not offered
 
@@ -144,18 +158,18 @@ The final answer SHALL hold an answer text, an abstention flag and cited documen
 
 #### Scenario: An unoffered answer tool in a retrieval arm
 
-- **WHEN** a retrieval arm runs under the structured-output channel and the model calls the answer-submission tool
+- **WHEN** a retrieval arm runs under the structured-output channel and the model calls the answer-submission tool before its final turn
 - **THEN** the call is not taken as the answer; it gets an unknown-tool error result and counts toward the call limit
+
+#### Scenario: An unoffered answer tool in the final turn
+
+- **WHEN** a retrieval arm runs under the structured-output channel and the model calls the answer-submission tool in its final turn
+- **THEN** the call is not run or taken as the answer, the conversation is missing with reason `call_limit`, and its ending evidence keeps the call's arguments
 
 #### Scenario: An answer-submission call beside another call
 
 - **WHEN** the model's one A0 or A1 turn holds a valid answer-submission call and a call to another tool
 - **THEN** the answer-submission call is the answer, and the other call is not run
-
-#### Scenario: Opus gets the same offer
-
-- **WHEN** the harness builds an Opus 5.5 request for A0 or A1 under the default tool channel
-- **THEN** it offers the answer-submission tool alone with its strict schema, and carries no structured-output format and no fallback configuration
 
 #### Scenario: Structured output offers no tool
 
@@ -178,7 +192,7 @@ The answer channel SHALL be set once per run, for every arm, to the tool channel
 
 ### Requirement: Call limit
 
-At most six tool calls other than the answer-submission tool SHALL run; calls beyond six in one turn MUST get a limit error without running. After the sixth result the model SHALL get one final turn with no retrieval tool. An answer not obtained or not parseable is missing, with its reason.
+At most six tool calls other than an offered answer-submission tool SHALL run; calls beyond six in one turn MUST get a limit error without running. After the sixth result the model SHALL get one final turn with no retrieval tool. An answer not obtained or not parseable is missing, with its reason.
 
 #### Scenario: Parallel calls cross the limit
 
