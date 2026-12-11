@@ -29,8 +29,8 @@
 
 ## 6. Verification
 
-- [ ] 6.1 Offline: `make lint typecheck test-ingestion test-shared check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-web-indexer --strict`
-- [ ] 6.2 Live stack (owner): rebuild the ingestion image, then `make smoke` and `make e2e`
+- [x] 6.1 Offline: `make lint typecheck test-ingestion test-shared check-agent-guides check-docs check-dashboards check-roadmap`, `openspec validate add-web-indexer --strict`
+- [ ] 6.2 Live stack (owner): `docker compose -f infra/compose/docker-compose.yml up -d --build ingestion`, then `make smoke` and `make e2e`
 - [ ] 6.3 Live stack (owner): add a `web` source for a small public site you may crawl to `opencg.yaml`, rebuild and restart ingestion, run `opencg-ingest source <name>`, check that `/connectors` shows `web` supported with the source, that a second run prints `unchanged`, and that retrieval returns a crawled page
 
 ## 7. Archive
