@@ -2,7 +2,7 @@
 
 `add-foundation` sketched background enrichment as four workers on arq and Valkey: change-driven, freshness, relationship inference (nightly recent, weekly global) and usage feedback. None was built. Since then:
 
-- ingestion re-upserts every document on every run, setting `freshness_state = 'fresh'` and `last_verified_at = now()` (`CatalogStore.upsert_entity`), and re-embeds and re-extracts each chunk inline;
+- ingestion re-upserts every document on every run, setting `freshness_state = 'fresh'` and `last_verified_at = now()` (`CatalogStore.insert_entity`, an `INSERT … ON CONFLICT DO UPDATE`), and re-embeds and re-extracts each chunk inline;
 - the text extractor (`opencg_pipeline.graph.extract.extract_for_chunk`, written by `text_graph_writer.write_text_graph`) is best-effort and token-accounted, and `reextract.py` can re-run it over stored chunks from the CLI;
 - `IngestEvent` exists as a wire type in `opencg_shared.types` and `packages/shared` but nothing publishes it;
 - Valkey runs in the default stack and only the admin UI uses it (sessions);
@@ -28,11 +28,20 @@ The roadmap Scope has four parts. This change builds three of them in full (runt
 
 *Alternatives:* a new `services/enrichment` package (a fourth Python service, its own Dockerfile and CI wiring, for code that imports ingestion modules anyway); running the worker inside the ingestion HTTP process (ingestion runs Prometheus multiprocess mode and uvicorn workers, so a long-lived consumer would run once per process and ingest load would starve it). Rejected for size and isolation.
 
-The worker is a single process with its own Prometheus registry (no multiprocess mode), serving `/healthz` and `/metrics` on port 8190 inside the network, mapped to `${OPENCG__ENRICHMENT__HOST_PORT:-8190}`.
+The worker is a single process with its own Prometheus registry (no multiprocess mode), serving `/healthz` and `/metrics` on port 8190 inside the network. Neither is authenticated, so the host mapping binds loopback only, as OPA and Prometheus do: `127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190`. The service is in the `dev` profile, gets `OPENCG__POSTGRES__URL`, `OPENCG__VALKEY__URL` and the chat-provider settings, and depends on healthy `postgres`, `valkey` and `otel-collector`.
 
 ### D3. Valkey Streams with consumer groups, not arq
 
-Ingestion `XADD`s events to `opencg:enrichment:ingest-events` (approximate `MAXLEN` 100,000). The worker reads with `XREADGROUP` in group `enrichment`, acks after the handler finishes, and reclaims entries idle longer than `visibility_timeout_seconds` (default 300) with `XAUTOCLAIM`. An entry delivered `max_attempts` times (default 3) without success is acked and recorded as `failed` in `opencg.enrichment_job_state`; Postgres is the dead-letter record, not another stream.
+Ingestion `XADD`s events to `opencg:enrichment:ingest-events` (approximate `MAXLEN` 100,000). The worker reads with `XREADGROUP` in group `enrichment`, acks after the handler finishes, and reclaims entries idle longer than `visibility_timeout_seconds` (default 300) with `XAUTOCLAIM`. An entry delivered `max_attempts` times (default 3) without success is acked and passed to the consumer's dead-letter callback; Postgres is the dead-letter record, not another stream.
+
+**Who records a failure.** The runtime is generic: it knows a stream entry, not a document, so it cannot write `opencg.enrichment_job_state` itself. `Runtime.consume(stream, group, handler, on_dead_letter)` takes a callback that receives the entry's fields, the last error and the attempt count, and each consumer records its own failure. The runtime only counts `opencg_enrichment_jobs_total{job,outcome}` per delivery (`ok`, `skipped`, `retry`, `dead_letter`).
+
+Failures are recorded and counted in one place, `state.record_failure(job, tenant, entity_id, content_hash, job_version, attempts, error, reason)`: it writes `status = 'failed'` with the truncated error and increments `opencg_enrichment_errors_total{job,reason}` once. Two paths call it:
+
+- the ingest-events consumer's dead-letter callback, after the runtime gives up on an entry;
+- the scheduled inference loop, which catches each document's error, records it with `attempts = 1` and continues.
+
+The job function itself (`relationship_inference`) never catches model errors: it raises, so the stream can retry and the loop can catch. A per-attempt error is logged by the runtime but not counted as an error until it is final.
 
 *Alternative:* arq, as `add-foundation` named. It brings its own job serialisation, a cron layer and a second retry model, and it is in maintenance mode. Streams give at-least-once delivery, ordering and inspection (`XPENDING`) with only `redis-py`. Handlers are idempotent (D6), so at-least-once is enough.
 
@@ -46,7 +55,7 @@ Cron expressions are not supported; intervals are enough for "hourly" and "night
 
 ### D5. Publish only real changes, from one place
 
-`CatalogStore.upsert_entity` returns the row's previous `content_hash` (null for a new row), read in the same statement through a CTE. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
+`CatalogStore.insert_entity` (already an upsert) changes its return type from `None` to the row's previous `content_hash` (null for a new row), read in the same statement through a CTE. It keeps its name; its two callers are both in `pipeline_runner.py` (the parent document and each chunk), and the chunk call ignores the value. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
 
 - previous hash null → `document_created`;
 - previous hash differs → `document_updated`;
@@ -72,7 +81,11 @@ For a document, the job collects the live (non-tombstoned) concepts linked to it
 
 and asks for JSON relations whose two ends are both in the list and come from different chunks. The reply is parsed and filtered like the extractor's: unknown concepts, unknown relation types, self-loops, same-chunk pairs and anything under `min_confidence` (the extractor's setting, default 0.6) are dropped.
 
-**It creates no concepts.** A new edge is written as `candidate` with evidence rows for the chunks of both ends, `extractor_version = relationship-inference/v1/<model>`, its AGE reflection, and a graph audit row with actor `enrichment-worker`. An edge that already exists in any state gains evidence only; a `confirmed` edge is not downgraded and a `tombstoned` one is not revived.
+**It creates no concepts.** A new writer, `text_graph_writer.write_inferred_edges`, inserts each edge with `ON CONFLICT (tenant, from_concept_id, type, to_concept_id) DO NOTHING RETURNING edge_id`. Only when a row comes back (a new edge) does it write the AGE reflection (`reflect_edge`) and a graph audit row with actor `enrichment-worker`, through the audit insert in `opencg_pipeline.storage.graph`. It then adds evidence rows for the chunks of both ends, with `extractor_version = relationship-inference/v1/<model>`, to new and existing edges alike. An existing edge in any state keeps its state, confidence and `extractor_version`: a `confirmed` edge is not downgraded and a `tombstoned` one is not revived.
+
+It does not reuse `write_text_graph`'s edge upsert, which writes no audit row and overwrites `extractor_version` and confidence on conflict.
+
+**Re-extraction must ignore inferred evidence.** `reextract._list_chunks` decides whether a chunk needs re-extraction from its newest `relationship_evidence` row, and `version_is_current_or_newer` only understands `text-extractor/v<N>`. An inferred evidence row would become a chunk's newest row and make `reextract` treat it as never extracted. The lateral read gains `AND evidence.extractor_version LIKE 'text-extractor/%'`.
 
 *Alternatives:* re-run the per-chunk extractor on a schedule (already possible with `reextract.py`, and it can't see across chunks); let inference create concepts (doubles the review load with concepts nobody has seen in text). Rejected.
 
@@ -80,7 +93,7 @@ The scheduled run selects live parent documents with `updated_at` in the last `r
 
 ### D8. The seam for usage feedback
 
-The runtime takes registrations: `runtime.consume(stream, group, handler)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` will add a `usage-signals` stream consumer and a usage-score schedule there, using the same locking, bookkeeping and metrics, with no runtime change. This change registers nothing for it and adds no table or route for it.
+The runtime takes registrations: `runtime.consume(stream, group, handler, on_dead_letter)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` will add a `usage-signals` stream consumer, with its own dead-letter callback for its own failure state, and a usage-score schedule there, using the same locking and metrics, with no runtime change. This change registers nothing for it and adds no table or route for it.
 
 ### D9. Configuration
 
@@ -103,7 +116,7 @@ enrichment:
     timeout_seconds: 60
 ```
 
-Events are published whenever Valkey is reachable, regardless of `inference.enabled`, so turning inference on later finds the stream already flowing (and the schedule covers the backlog within `recent_hours`).
+Events are published whenever Valkey is reachable, regardless of `inference.enabled`. The worker therefore always registers the ingest-events consumer; with inference off it acks each event without a model call or job-state write, so the stream doesn't fill up to `MAXLEN`. Turning inference on later finds the stream flowing, and the schedule covers the backlog within `recent_hours`.
 
 ## Risks / Trade-offs
 

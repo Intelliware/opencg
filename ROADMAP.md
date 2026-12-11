@@ -387,7 +387,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** proposed
 - **Size:** L
 - **Owner:** `emphilip`
-- **Capabilities:** new: background-enrichment, catalog-store, knowledge-graph
+- **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
 
