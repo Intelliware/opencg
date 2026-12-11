@@ -1,10 +1,10 @@
 ## 1. Schema, types and configuration
 
-- [ ] 1.1 `infra/postgres/init/160_usage_feedback.sql`: `opencg.usage_feedback` with its indexes and the append-only trigger, `opencg.usage_score`, and grants (design D3). Idempotent.
+- [ ] 1.1 `infra/postgres/init/160_usage_feedback.sql`: `opencg.usage_feedback` with its indexes and the append-only trigger, `opencg.usage_score`, `REVOKE UPDATE, DELETE` on `usage_feedback` and `GRANT DELETE` on `usage_score` (design D3). Idempotent.
 - [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: name both tables in the schema check; unit test.
 - [ ] 1.3 `packages/shared-py/src/opencg_shared/types.py`: `FeedbackRequest`, `FeedbackResponse`; mirror in `packages/shared/src/`.
 - [ ] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `UsageCfg` (`feedback.max_age_hours`, `score.interval_minutes`, `score.window_days`, `score.min_raters`) and `retrieval.usage_boost` (`enabled: false`, `weight: 0.2`); `opencg.yaml`; config tests.
-- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_feedback_total{rating,outcome}`, `opencg_retrieval_usage_boosted_total{outcome}`.
+- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_feedback_total{rating,outcome}` (`ok`, `not_found`, `not_in_retrieval`, `invalid`, `error`) and `opencg_retrieval_usage_boosted_total{outcome}` (`boosted`, `unscored`, `error`), as the "Feedback and usage boost metrics" requirement names them.
 
 ## 2. Pipeline: `POST /feedback`
 
@@ -20,13 +20,13 @@
 
 ## 4. Worker: the usage score
 
-- [ ] 4.1 `services/ingestion/src/opencg_ingestion/enrichment/usage_score.py`: the per-tenant recompute in one transaction (design D4).
+- [ ] 4.1 `services/ingestion/src/opencg_ingestion/enrichment/usage_score.py`: for every tenant with `usage_feedback` or `usage_score` rows, delete then insert in one transaction (design D4); raise on error so the runtime records the failed run.
 - [ ] 4.2 Register `runtime.every("usage-score", …)` in `enrichment/worker.py`.
-- [ ] 4.3 Unit tests with a fake pool: latest rating per principal, the rater floor, the formula (0.6875 for three `useful`), content-hash change, tombstoned entities, rollback on error.
+- [ ] 4.3 Unit tests with a fake pool: latest rating per principal, the rater floor, the formula (0.6875 for three `useful`), content-hash change, out-of-window ratings, a tenant whose ratings all aged out loses its rows, tombstoned entities, rollback on error.
 
 ## 5. Pipeline: the usage boost
 
-- [ ] 5.1 `services/pipeline/src/opencg_pipeline/stages/usage_boost.py` and its call in `app.py` after entitlement (and after rerank if present) and before `assemble` (design D7); span attributes and counter.
+- [ ] 5.1 `services/pipeline/src/opencg_pipeline/stages/usage_boost.py` and its call in `app.py` after entitlement and rerank (if present), before compress (if present) and `assemble` (design D7); span attributes and counter.
 - [ ] 5.2 Tests: off by default gives identical order; the reorder scenario (0.925 vs about 1.021); a denied candidate's score is never queried; a query error leaves the order unchanged.
 
 ## 6. Docs
@@ -42,5 +42,5 @@
 
 - [ ] 8.1 `make db-apply SQL=160_usage_feedback.sql`; extend `tests/smoke/run.sh`: retrieve, rate as the same principal (`200`), rate as another persona (`404`), rate a dropped candidate (`422`), `UPDATE` on `usage_feedback` refused.
 - [ ] 8.2 `make smoke && make e2e` green, with the boost off.
-- [ ] 8.3 Run the `usage-boost` row on a reset demo stack and record it in the ledger; flip the default only in a follow-up pull request if it is kept.
+- [ ] 8.3 Note in the pull request the follow-ups: run the `usage-boost` row and record its ledger entry once `add-benchmark-harness` merges (flipping the default only if kept), and update the `usage-signals` sentence in `add-background-enrichment` D8.
 - [ ] 8.4 `openspec archive add-usage-feedback` and delete the `ROADMAP.md` item in the same pull request.

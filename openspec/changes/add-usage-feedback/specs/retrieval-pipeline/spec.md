@@ -35,7 +35,7 @@ No pipeline route or MCP tool SHALL return stored ratings, notes or usage scores
 
 ### Requirement: Optional usage boost on entitled candidates
 
-When `retrieval.usage_boost.enabled` is true, retrieval SHALL multiply each entitled candidate's score by `1 + weight × (2 × score − 1)` using its `usage_score` row, then stably re-sort, after entitlement and any rerank and before assembly. It MUST NOT read scores for candidates entitlement denied. The default MUST be `false`.
+When `retrieval.usage_boost.enabled` is true, retrieval SHALL multiply each entitled candidate's score by `1 + weight × (2 × usage − 1)`, where `usage` is its `usage_score` row's score, then stably re-sort, after entitlement and any rerank and before compression and assembly. It MUST NOT read scores for candidates entitlement denied. The default MUST be `false`.
 
 #### Scenario: Off by default
 
@@ -54,12 +54,21 @@ When `retrieval.usage_boost.enabled` is true, retrieval SHALL multiply each enti
 
 ### Requirement: Usage boost failures and telemetry
 
-The boost stage MUST make no model call. It SHALL record `usage_boosted` on the retrieval span and count boosted candidates in `opencg_retrieval_usage_boosted_total`. A score read error MUST be logged and counted, and the retrieval MUST continue with the unboosted order.
+The boost stage MUST make no model call. It SHALL record `usage_boosted` on the retrieval span. A score read error MUST be logged and counted, and the retrieval MUST continue with the unboosted order.
 
 #### Scenario: Score table unavailable
 
 - **WHEN** the boost is on and the `usage_score` query fails
 - **THEN** the retrieval returns `200` with the unboosted order and the error is counted
+
+### Requirement: Feedback and usage boost metrics
+
+The shared metrics module SHALL define `opencg_feedback_total{rating,outcome}`, incremented once per submission with `outcome` in `ok`, `not_found`, `not_in_retrieval`, `invalid`, `error`, and `opencg_retrieval_usage_boosted_total{outcome}`, incremented per candidate with `boosted` or `unscored` and once per failed score read with `error`.
+
+#### Scenario: Errors land on their own series
+
+- **WHEN** a feedback insert fails and, in another request, the boost's score read fails
+- **THEN** `opencg_feedback_total{outcome="error"}` and `opencg_retrieval_usage_boosted_total{outcome="error"}` each increment once
 
 ## MODIFIED Requirements
 
