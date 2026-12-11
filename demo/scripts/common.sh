@@ -8,17 +8,22 @@ DEMO="$ROOT/demo"
 PACKS=(wealth payments retail)
 CLASSES=(public internal confidential)
 
-# cfg KEY DEFAULT: the shell value, else the last KEY= line in .env, else DEFAULT.
-# Like the Makefile's env_value, surrounding quotes are stripped from .env values.
+# The Keycloak env-file preflight and its Compose-compatible parser (kenv_get).
+KEYCLOAK_ENV_SCRIPT="$ROOT/scripts/keycloak-env.sh"
+# shellcheck source=scripts/keycloak-env.sh
+source "$KEYCLOAK_ENV_SCRIPT"
+
+# cfg KEY DEFAULT: the shell value, else KEY in .env.keycloak (the bundled
+# Keycloak's secrets, e.g. OPENCG__DEMO__PASSWORD), else KEY in .env, else
+# DEFAULT. Both files are read the way Compose reads them (kenv_get: `export`,
+# spaces around `=`, quotes, CRLF and inline ` #` comments; the last one wins).
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
-  if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
-    value="$(sed -n "s/^[[:space:]]*${key}=//p" "$ROOT/.env" | tail -n 1)"
-    value="${value%$'\r'}"
-    case "$value" in
-      \"*\") value="${value#\"}"; value="${value%\"}" ;;
-      \'*\') value="${value#\'}"; value="${value%\'}" ;;
-    esac
+  if [ -z "$value" ]; then
+    value="$(kenv_get_after "$ROOT/.env" "$ROOT/.env.keycloak" "$key" || true)"
+  fi
+  if [ -z "$value" ]; then
+    value="$(kenv_get "$ROOT/.env" "$key" || true)"
   fi
   printf '%s' "${value:-$default}"
 }
@@ -39,7 +44,13 @@ fi
 if [ -n "$(docker ps -q --filter label=com.docker.compose.service=grafana 2>/dev/null)" ]; then
   COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
 fi
-COMPOSE+=(--env-file "$ROOT/.env" --profile dev --profile idp)
+COMPOSE+=(--env-file "$ROOT/.env")
+# The bundled Keycloak's secrets, only when the file exists (compose exits on a
+# missing --env-file); demo_preflight adds it after creating it.
+if [ -f "$ROOT/.env.keycloak" ]; then
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
+fi
+COMPOSE+=(--profile dev --profile idp)
 
 # The demo overlay mounts this file into pipeline and mcp-server, and demo/.corpus
 # into ingestion; both must exist.
@@ -58,10 +69,32 @@ PIPELINE_URL="http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)"
 die() { echo "✗ $*" >&2; exit 1; }
 say() { echo "• $*"; }
 
+# require_dev: the environment the demo stack runs as. Compose gives every service
+# ${OPENCG__ENVIRONMENT:-production}, so a shell value wins over .env even when
+# empty, and empty means production (as in `make demo-up`); cfg would fall through.
 require_dev() {
   local env
-  env="$(cfg OPENCG__ENVIRONMENT production)"
+  if [ -n "${OPENCG__ENVIRONMENT+set}" ]; then
+    env="${OPENCG__ENVIRONMENT:-production}"
+  else
+    env="$(cfg OPENCG__ENVIRONMENT production)"
+  fi
   [ "$env" = "dev" ] || die "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$env')"
+}
+
+# demo_preflight: for scripts that start the demo stack (demo/scripts/smoke.sh),
+# after require_dev and before compose `up`. Refuses Keycloak secrets left in
+# .env, creates .env.keycloak from the example (dev) and Keycloak's database; see
+# scripts/keycloak-env.sh. All its output is on stderr. Never run it from a script
+# that only uses a running stack: client-token.sh's stdout is a token.
+demo_preflight() {
+  OPENCG_ROOT="$ROOT" "$KEYCLOAK_ENV_SCRIPT" --keycloak || exit 1
+  local arg
+  [ -f "$ROOT/.env.keycloak" ] || return 0
+  for arg in "${COMPOSE[@]}"; do
+    [ "$arg" != "$ROOT/.env.keycloak" ] || return 0
+  done
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
 }
 
 # select_packs ARG: set SELECTED from wealth|payments|retail|all. Runs in the

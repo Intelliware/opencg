@@ -116,6 +116,6 @@ The README is for someone deciding whether to use openCG and trying it for the f
 
 - Branch from `main`, and keep each pull request to one OpenSpec change or one small fix.
 - Write commit messages in the imperative ("Add …", "Fix …"), with a body explaining why. Reference the change and task numbers where they apply, such as `prepare-open-source-release 4.12`.
-- Never commit `.env` or any real credential. CI runs gitleaks over the whole history (`make secrets-scan` locally).
+- Never commit `.env`, `.env.keycloak` or any real credential. CI runs gitleaks over the whole history (`make secrets-scan` locally).
 - Fill in the pull request template. CI must be green: `static` and `dependency-review` on every PR, plus `stack` (smoke and e2e) on PRs into `main`. Merging into `main` needs one approving review with all review threads resolved.
 - When a change ships, archive it in the same pull request or the next one.

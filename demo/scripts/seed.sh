@@ -108,7 +108,7 @@ sync_roles() {
 ensure_personas() {
   local password username first last roles id
   password="$(cfg OPENCG__DEMO__PASSWORD "")"
-  [ -n "$password" ] || die "OPENCG__DEMO__PASSWORD is not set (see .env.example)"
+  [ -n "$password" ] || die "OPENCG__DEMO__PASSWORD is not set (see .env.keycloak.example; it belongs in .env.keycloak)"
   while IFS=$'\t' read -r username first last roles; do
     id="$(user_id "$username")"
     if [ -z "$id" ]; then
@@ -338,4 +338,4 @@ if [ -n "${CORPUS_LABEL:-}" ]; then
   [ "$CORPUS_PINNED" = 1 ] || say "corpus came from CORPUS_DIR: not a pinned release"
 fi
 
-echo "✓ demo seeded: ${SELECTED[*]}${CORPUS_LABEL:+ + corpus $CORPUS_LABEL}. Sign in as demo-advisor, demo-payments-ops, demo-branch, demo-compliance or demo-reader (password: OPENCG__DEMO__PASSWORD in .env). See docs/DEMO.md."
+echo "✓ demo seeded: ${SELECTED[*]}${CORPUS_LABEL:+ + corpus $CORPUS_LABEL}. Sign in as demo-advisor, demo-payments-ops, demo-branch, demo-compliance or demo-reader (password: OPENCG__DEMO__PASSWORD in .env.keycloak). See docs/DEMO.md."

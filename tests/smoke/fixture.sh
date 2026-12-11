@@ -29,6 +29,9 @@ shift
 
 case "$command" in
   up)
+    # The only branch that runs the Keycloak preflight (stderr only); the others
+    # use a running stack, and `sql` prints rows the e2e suite parses.
+    smoke_preflight
     "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}"
     exit 0
     ;;
@@ -36,11 +39,16 @@ case "$command" in
     "${COMPOSE[@]}" rm -sf smoke-chat >/dev/null 2>&1 || true
     # Back to what .env says: drop the forced test mode, recreate the services
     # whose settings the overlays changed, and stop the bundled Keycloak unless
-    # .env itself runs oidc.
+    # .env itself runs oidc. .env.keycloak only when it exists: compose exits on
+    # a missing --env-file, and a none-mode e2e run has none.
+    env_files=(--env-file "$ROOT/.env")
+    if [ -f "$ROOT/.env.keycloak" ]; then
+      env_files+=(--env-file "$ROOT/.env.keycloak")
+    fi
     env -u OPENCG__AUTH__MODE docker compose -f "$ROOT/infra/compose/docker-compose.yml" \
-      --env-file "$ROOT/.env" --profile dev up -d --wait pipeline ingestion mcp-server admin-ui
+      "${env_files[@]}" --profile dev up -d --wait pipeline ingestion mcp-server admin-ui
     if [ "$(OPENCG__AUTH__MODE='' cfg OPENCG__AUTH__MODE none)" != "oidc" ]; then
-      docker compose -f "$ROOT/infra/compose/docker-compose.yml" --env-file "$ROOT/.env" \
+      docker compose -f "$ROOT/infra/compose/docker-compose.yml" "${env_files[@]}" \
         --profile dev --profile idp rm -sf keycloak >/dev/null 2>&1 || true
     fi
     exit 0

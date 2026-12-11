@@ -9,8 +9,9 @@
 # openCG tables.
 #
 # Runs as the Postgres superuser: at first start of an empty volume (the image's
-# docker-entrypoint-initdb.d), or on an existing volume with
-#   make db-apply SQL=015_keycloak_db.sh
+# docker-entrypoint-initdb.d), and from scripts/keycloak-env.sh whenever the
+# tooling starts the bundled Keycloak (also `make db-apply SQL=015_keycloak_db.sh`),
+# which first gives Postgres the password from .env.keycloak.
 # Re-runnable: creates what is missing and resets the role's password to
 # OPENCG__KEYCLOAK__DB_PASSWORD. Skipped (with a notice) when that variable is
 # unset, which is the case in `none` auth mode with the default .env.
@@ -18,15 +19,17 @@ set -euo pipefail
 
 if [ -z "${OPENCG__KEYCLOAK__DB_PASSWORD:-}" ]; then
 	echo "015_keycloak_db: OPENCG__KEYCLOAK__DB_PASSWORD is unset; not creating the keycloak database." \
-		"Set it and run 'make db-apply SQL=015_keycloak_db.sh' before using the bundled Keycloak."
+		"Set it in .env.keycloak; the tooling creates the database when it starts the bundled Keycloak."
 	exit 0
 fi
 
 psql=(psql -v ON_ERROR_STOP=1 --no-psqlrc --username "$POSTGRES_USER" --dbname "${POSTGRES_DB:-postgres}")
 
-# Password passed as a psql variable (:'kc_password' quotes it as a literal),
-# so it is never interpolated into the SQL text by the shell.
-"${psql[@]}" -v kc_password="$OPENCG__KEYCLOAK__DB_PASSWORD" <<'SQL'
+# psql reads the password from this process's environment with \getenv (psql
+# 15+), so it is never on a command line, and :'kc_password' quotes it as a
+# literal, so it is never interpolated into the SQL text by the shell.
+"${psql[@]}" <<'SQL'
+\getenv kc_password OPENCG__KEYCLOAK__DB_PASSWORD
 SELECT format('CREATE ROLE keycloak LOGIN PASSWORD %L', :'kc_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'keycloak') \gexec
 SELECT format('ALTER ROLE keycloak LOGIN PASSWORD %L', :'kc_password') \gexec
