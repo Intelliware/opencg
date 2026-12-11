@@ -1,0 +1,47 @@
+## Why
+
+Roadmap item `add-chat-model-selection` (Next band), added in this pull request at the owner's request (2026-12-11). The Ask page proposed in `add-answer-sandbox` (PR #29) chats with exactly one model: the deployment's `providers.chat`, `gemma4:31b` on Ollama Cloud by default. A tenant often has several chat models available: a cheap local model, a larger Cloud model, and later an OpenAI-compatible endpoint (`add-provider-adapters`, PR #45). Users can't pick between them, so nobody can see how a different model answers from the same context, and an operator can't offer a cheaper default with a stronger model on request.
+
+This item is outside the Now band's benchmark programme and changes no retrieval behaviour. It does help that programme: the benchmark compares models on fixed questions, and the sandbox with a model picker lets a person replay one of those questions on each model and see why the answers differ.
+
+## What Changes
+
+- **A chat model catalogue in configuration.** A new optional `providers.chat_models` map, keyed by a short model ID. Each entry has a label, the usual endpoint fields (`provider`, `base_url`, `model`, `api_key`), an optional `tenants` list, and an optional `default: true`. Keys come only from configuration or `OPENCG__PROVIDERS__CHAT_MODELS__<ID>__API_KEY`. With no catalogue, there is one implicit entry, `default`, built from `providers.chat`, so a deployment that sets nothing behaves exactly as #29 describes.
+- **Models per tenant.** An entry with a `tenants` list is offered only to callers whose identity carries one of those tenants. An entry without one is offered to every tenant. The check runs in the pipeline on every request, not in the browser.
+- **A list route.** `GET /sandbox/models` returns the models the caller's tenant may use: ID, label, provider label, model name, whether it is the default, whether it can call tools, whether it returns reasoning text, and whether it has a price. It never returns a base URL or key. It is guarded by the existing `sandbox.chat` action.
+- **A model per question.** `POST /sandbox/chat` takes an optional `model` ID. A missing ID uses the tenant's default. An unknown ID, one the caller's tenant may not use, or one that can't call tools is refused with 422 `sandbox_model_unavailable` before any model call. The `start` trace event, the token metrics, the spans and the cost all carry the chosen model and provider.
+- **Capabilities per model.** At start-up the pipeline reads each catalogue model's capabilities (`/api/show` for Ollama-family endpoints, as #29 does for its one model). A model without `tools` is listed but marked unavailable, with the reason. A failed read is logged and the model is marked unavailable, while the rest still start.
+- **A model picker on the Ask page.** A select control beside the question box lists the tenant's models with their labels; the default is preselected, and unavailable models are shown disabled with the reason. Each answer shows which model wrote it. The choice lasts for the browser tab only. With one model the picker is replaced by its label.
+- **Unchanged:** ingest-time text extraction, re-extraction and the benchmark keep using `providers.chat`. Rate limits stay per principal across all models.
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `model-providers`: the chat model catalogue, its tenant scoping and its per-model capability read.
+- `answer-sandbox`: the model list route, the `model` field on the chat route and its refusal, and the chosen model in the trace and accounting.
+- `admin-ui`: the model picker on the Ask page and the model shown on each answer.
+
+These add requirements to the capabilities `add-answer-sandbox` introduces, so this change archives after it.
+
+## Impact
+
+- **Shared config:** `opencg_shared/config.py` gains `ChatModelEntry` and `ProvidersCfg.chat_models`, with start-up validation (at most one default per tenant, IDs of lowercase letters, digits and underscores, so each can be set from the environment, no duplicate IDs). `opencg.yaml` gets a commented example; `.env.example` gets a commented key line.
+- **Pipeline:** a `sandbox/models.py` catalogue (build clients, read capabilities, filter by tenant); `GET /sandbox/models` with a `ROUTE_ACTIONS` entry mapping it to `sandbox.chat`; the chat route resolves the `model` field; the loop takes its chat client from the catalogue.
+- **Shared wire types:** `SandboxModel` and the request's `model` field in `opencg_shared/types.py` and `packages/shared`.
+- **Policy:** none. `sandbox.chat` already guards both routes; no new OPA action, data or revision.
+- **Admin UI:** a `ModelPicker` component with stories, a proxy route handler for `GET /sandbox/models`, and changes to the Ask page and answer header. Unit, story-accessibility and e2e coverage.
+- **Metrics:** none new. `opencg_tokens_total` already carries `model` and `provider`; the sandbox panel gains a by-model breakdown.
+- **Tests:** config validation, tenant filtering, capability-read failure, the 422 refusal, a two-model smoke check with the chat stub serving two model names, and an e2e spec choosing a non-default model.
+- **Docs:** `docs/OPERATIONS.md` (configuring chat models and tenants, and the cost of offering larger models), `docs/API.md` (the new route and field), `docs/ADMIN_UI.md` (the picker), `CHANGELOG.md`.
+- **Security:** endpoints and keys stay server-side. Choosing a hosted model sends the question and the retrieved fragments (all the classifications the caller may read) to that provider; the docs say so, and the catalogue's `tenants` list is how an operator keeps a hosted model away from a tenant.
+- **Dependencies:** none added.
+- **Depends on:** `add-answer-sandbox` (PR #29), which this branch is stacked on. Works with the Ollama adapter alone. When `add-provider-adapters` (PR #45) lands, a catalogue entry can also set `adapter`; that is design D6 and #45's open question 2.
+- **Neighbouring items:**
+  - `add-multi-tenancy` (Next) owns tenant administration. This change only reads the tenant from the caller's identity, as every route already does; it adds no tenant management.
+  - `add-comparison-demo` (Now) compares benchmark arms; it could later reuse the picker but this change adds nothing to it.
+  - `add-intent-classifier` and extraction keep their own single chat model.

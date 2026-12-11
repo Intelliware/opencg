@@ -275,6 +275,19 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** an "Ask" page in the admin UI where a signed-in user chats with the configured chat model, which calls the MCP server's implemented tools in the pipeline as that user. A streamed trace shows the model's turns and tool calls, its reasoning text when the provider returns one, the exact context window with token counts, the answer with each citation tied to a fragment, and the fragments' sources with links to their entities and audit records. Rate limits, a `sandbox.chat` action and token accounting; no stored transcripts and no impersonation.
 
+### add-chat-model-selection
+
+- **Status:** proposed
+- **Size:** M
+- **Capabilities:** answer-sandbox, admin-ui, model-providers
+- **Depends on:** add-answer-sandbox
+- **Source:** owner request (2026-12-11)
+- **Owner:** `emphilip`
+
+**Problem:** the Ask page chats with one model, the deployment's `providers.chat`. A tenant that has several chat models available can't offer users a choice, so nobody can compare how a cheaper, larger or local model answers from the same context.
+
+**Scope:** a catalogue of named chat models in configuration, each optionally limited to some tenants; a route that lists the models the caller's tenant may use, without endpoints or keys; a model picker on the Ask page; the chosen model validated server-side before any call and recorded in the trace, tokens and cost. Ingest-time extraction and the benchmark keep `providers.chat`.
+
 ### add-connector-framework
 
 - **Status:** ready
