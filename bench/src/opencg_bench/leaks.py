@@ -26,7 +26,7 @@ import sys
 from dataclasses import dataclass, field
 
 from opencg_bench.citations import fragment_doc
-from opencg_bench.dataset import CORPUS_PREFIX, Question
+from opencg_bench.dataset import CORPUS_PREFIX, PACK_PREFIX, Question, classification_of
 from opencg_bench.normalise import (
     Number,
     canon_unit,
@@ -202,6 +202,40 @@ def _result_fragments(text: str) -> list[dict] | None:
     return [f for f in frags if isinstance(f, dict)] if isinstance(frags, list) else None
 
 
+def _lookup_documents(text: str) -> list[dict] | None:
+    """Every document an `opencg/lookup_graph` result names: the matched documents and
+    their link endpoints (add-document-links, design D12); None for any other output."""
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"concepts", "documents"}:
+        return None
+    docs = data.get("documents")
+    if not isinstance(docs, list):
+        return None
+    out: list[dict] = []
+    for d in docs:
+        if not isinstance(d, dict):
+            continue
+        out.append(d)
+        for link in d.get("links") or []:
+            if isinstance(link, dict) and isinstance(link.get("document"), dict):
+                out.append(link["document"])
+    return out
+
+
+def repository_classification(source_uri: str) -> str:
+    """The classification a corpus or pack repository implies: `<prefix><division>-<class>/`."""
+    for prefix in (CORPUS_PREFIX, PACK_PREFIX):
+        if source_uri.startswith(prefix):
+            repo = source_uri[len(prefix) :].split("/", 1)[0]
+            division, _, cls = repo.rpartition("-")
+            if division and cls in ("public", "internal", "confidential"):
+                return classification_of(division, cls)
+    return ""
+
+
 def tool_context(tool_calls: list[dict]) -> list[ContextItem]:
     """One context item per retrieved fragment, so leak terms are matched only in corpus
     fragments; the result's other fields (a correlation ID, usage) are openCG's own
@@ -212,6 +246,23 @@ def tool_context(tool_calls: list[dict]) -> list[ContextItem]:
         if c.get("skipped"):
             continue
         text = str(c.get("text", ""))
+        docs = _lookup_documents(text)
+        if docs is not None:
+            # A graph lookup names documents without their text: each named document
+            # counts by the classification its repository implies, and the result as a
+            # whole (concept names, titles) is still term-matched (design D7).
+            out.append(ContextItem(text=text, classifications=[], doc_ids=[]))
+            for d in docs:
+                uri = str(d.get("source_uri", ""))
+                out.append(
+                    ContextItem(
+                        text="",
+                        classifications=[repository_classification(uri)],
+                        doc_ids=[fragment_doc(uri)],
+                        corpus=uri.startswith(CORPUS_PREFIX),
+                    )
+                )
+            continue
         frags = _result_fragments(text)
         if frags is not None:
             for f in frags:

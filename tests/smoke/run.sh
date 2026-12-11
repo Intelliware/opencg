@@ -33,6 +33,12 @@ SOURCE_PREFIX="$(fixture_prefix "$RUN_ID")"
 LEGAL_RUN_ID="$RUN_ID-legal"
 LEGAL_PREFIX="$(fixture_prefix "$LEGAL_RUN_ID")"
 LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# Document-link fixtures (oidc mode only): an internal methodology that refers to
+# a confidential:legal schedule, each in its own repository.
+LINKS_RUN_ID="$RUN_ID-links"
+LINKS_LEGAL_RUN_ID="$RUN_ID-links-legal"
+METHOD_DOC_ID="smoke-method-$RUN_ID"
+SCHEDULE_DOC_ID="smoke-schedule-$RUN_ID"
 # Principals the bundled Keycloak gives the client-credentials accounts.
 SMOKE_PRINCIPAL="service-account-opencg-smoke"
 READER_PRINCIPAL="service-account-opencg-smoke-reader"
@@ -96,6 +102,8 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  fixture_remove "$LINKS_RUN_ID"
+  fixture_remove "$LINKS_LEGAL_RUN_ID"
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
     kill "$OVERALL_TIMER" >/dev/null 2>&1 || true
@@ -510,8 +518,108 @@ import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal got no confidential:legal hit from /search/vector"
   pass "legal copy returned to opencg-smoke-legal by /retrieve and /search/vector"
+
+  # Declared document links (add-document-links): a link is shown only to a caller
+  # entitled to both documents, and never reveals a document the caller can't read.
+  ingest_link_fixtures() {
+    fixture_new "$LINKS_RUN_ID"
+    fixture_put "$LINKS_RUN_ID" method.md "---
+id: $METHOD_DOC_ID
+refers_to: $SCHEDULE_DOC_ID
+---
+# Smoke methodology
+
+Smoke run: $LINKS_RUN_ID
+
+The calculation uses the schedule. See [the notes](notes.md)."
+    fixture_put "$LINKS_RUN_ID" notes.md "# Smoke notes
+
+Smoke run: $LINKS_RUN_ID"
+    fixture_commit "$LINKS_RUN_ID"
+    fixture_new "$LINKS_LEGAL_RUN_ID"
+    fixture_put "$LINKS_LEGAL_RUN_ID" schedule.md "---
+id: $SCHEDULE_DOC_ID
+related: [$METHOD_DOC_ID]
+---
+# Smoke schedule
+
+Smoke run: $LINKS_LEGAL_RUN_ID"
+    fixture_commit "$LINKS_LEGAL_RUN_ID"
+    fixture_ingest "$LINKS_RUN_ID" stub internal
+    fixture_ingest "$LINKS_LEGAL_RUN_ID" stub confidential:legal
+  }
+  run_timed "Ingest the document-link fixtures" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_link_fixtures
+  lookup_as() {
+    acurl_as "$1" -fsS -G "$PIPELINE_URL/graph/lookup" --data-urlencode "q=$2"
+  }
+  LINKS_PREFIX="$(fixture_prefix "$LINKS_RUN_ID")"
+  LINKS_LEGAL_PREFIX="$(fixture_prefix "$LINKS_LEGAL_RUN_ID")"
+
+  say "Document links: opencg-smoke sees the internal link and not the confidential one"
+  READER_LOOKUP="$(lookup_as opencg-smoke "$METHOD_DOC_ID")" || fail "lookup as opencg-smoke failed"
+  printf '%s' "$READER_LOOKUP" | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+body = json.loads(raw)
+prefix, legal_prefix, schedule_id = sys.argv[1:4]
+[doc] = body["documents"]
+assert doc["source_uri"] == prefix + "method.md", doc
+links = [(l["direction"], l["type"], l["document"]["source_uri"]) for l in doc["links"]]
+assert links == [("outgoing", "links_to", prefix + "notes.md")], links
+assert legal_prefix not in raw and schedule_id not in raw, raw
+assert "classification" not in raw, raw
+' "$LINKS_PREFIX" "$LINKS_LEGAL_PREFIX" "$SCHEDULE_DOC_ID" \
+    || fail "opencg-smoke saw the confidential link, or missed the internal one"
+  HIDDEN_LOOKUP="$(lookup_as opencg-smoke "$SCHEDULE_DOC_ID")" || fail "lookup of the hidden id failed"
+  MISSING_LOOKUP="$(lookup_as opencg-smoke "smoke-no-such-$RUN_ID")" || fail "lookup of a missing id failed"
+  [ "$HIDDEN_LOOKUP" = "$MISSING_LOOKUP" ] && [ "$HIDDEN_LOOKUP" = '{"concepts":[],"documents":[]}' ] \
+    || fail "a confidential document's id is distinguishable from a missing one: $HIDDEN_LOOKUP"
+  pass "reader lookup shows only the internal link; the confidential id looks missing"
+
+  say "Document links: opencg-smoke-legal sees both, in both directions"
+  LEGAL_LOOKUP="$(lookup_as opencg-smoke-legal "$METHOD_DOC_ID")" || fail "lookup as opencg-smoke-legal failed"
+  printf '%s' "$LEGAL_LOOKUP" | python3 -c '
+import json, sys
+prefix, legal_prefix = sys.argv[1:3]
+[doc] = json.load(sys.stdin)["documents"]
+links = sorted((l["direction"], l["type"], l["document"]["source_uri"]) for l in doc["links"])
+assert links == sorted([
+    ("outgoing", "links_to", prefix + "notes.md"),
+    ("outgoing", "refers_to", legal_prefix + "schedule.md"),
+    ("incoming", "related_to", legal_prefix + "schedule.md"),
+]), links
+' "$LINKS_PREFIX" "$LINKS_LEGAL_PREFIX" || fail "opencg-smoke-legal did not see the declared links"
+  pass "legal persona sees refers_to, related_to and links_to"
+
+  say "Document links: MCP opencg/lookup_graph forwards the caller"
+  MCP_LOOKUP="$(mcp_tool_call "$MCP_URL/mcp" opencg/lookup_graph "{\"query\": \"$METHOD_DOC_ID\"}")" \
+    || fail "MCP opencg/lookup_graph failed"
+  [ "$(printf '%s' "$MCP_LOOKUP" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+    = "$(printf '%s' "$READER_LOOKUP" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" ] \
+    || fail "MCP lookup_graph did not return the pipeline's response for opencg-smoke"
+  pass "MCP lookup_graph returned opencg-smoke's own lookup"
+
+  say "Document links: additions are audited in the append-only graph audit log"
+  METHOD_ENTITY="$(psql_value "SELECT entity_id FROM opencg.entity WHERE source_uri = '${LINKS_PREFIX}method.md'")"
+  LINK_AUDITS="$(psql_value "
+    SELECT count(*) FROM opencg.graph_audit_log
+    WHERE target_kind = 'document_link' AND to_state = 'confirmed'
+      AND after->>'source_entity_id' = '$METHOD_ENTITY'
+  ")"
+  [ "${LINK_AUDITS:-0}" -eq 2 ] || fail "expected 2 document_link audit rows for method.md, got ${LINK_AUDITS:-0}"
+  AUDIT_ROW="$(psql_value "
+    SELECT id FROM opencg.graph_audit_log
+    WHERE target_kind = 'document_link' AND after->>'source_entity_id' = '$METHOD_ENTITY'
+    LIMIT 1
+  ")"
+  if psql_value "UPDATE opencg.graph_audit_log SET reason = 'tampered' WHERE id = $AUDIT_ROW" >/dev/null 2>&1 \
+    && [ "$(psql_value "SELECT reason FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW")" = "tampered" ]; then
+    fail "a document_link audit row was updated"
+  fi
+  pass "2 document_link audit rows written; UPDATE refused"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "document links filtered by entitlement for opencg-smoke and opencg-smoke-legal"
 fi
 
 say "Tombstone a current-run chunk"

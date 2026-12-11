@@ -36,9 +36,9 @@
 
 ## 6. Smoke and docs
 
-- [ ] 6.1 Smoke fixture: an internal Markdown document whose front matter `refers_to` a confidential fixture document, and a relative Markdown link between two internal ones; smoke checks that a reader sees the internal link and not the confidential one, a domain persona sees both, and a lookup of the confidential `id` as the reader returns empty lists (D12)
-- [ ] 6.2 Smoke check that `graph_audit_log` holds `document_link` rows after the fixture ingest and that the table rejects `UPDATE` and `DELETE` on them (D4)
-- [ ] 6.3 Benchmark leak scoring: `bench/src/opencg_bench/leaks.py` reads `lookup_graph` results, turning each named document and link endpoint into a context item with its document ID and repository-implied classification (corpus and pack URIs), keeping the whole result as a term-matched corpus item; `SCORER_VERSION` to `2.7` with its note; tests for a corpus endpoint, a pack endpoint and a result that leaks only a confidential document's URI and title (D12)
+- [x] 6.1 Smoke fixture: an internal Markdown document whose front matter `refers_to` a confidential fixture document, and a relative Markdown link between two internal ones; smoke checks that a reader sees the internal link and not the confidential one, a domain persona sees both, and a lookup of the confidential `id` as the reader returns empty lists (D12)
+- [x] 6.2 Smoke check that `graph_audit_log` holds `document_link` rows after the fixture ingest and that the table rejects `UPDATE` and `DELETE` on them (D4)
+- [x] 6.3 Benchmark leak scoring: `bench/src/opencg_bench/leaks.py` reads `lookup_graph` results, turning each named document and link endpoint into a context item with its document ID and repository-implied classification (corpus and pack URIs), keeping the whole result as a term-matched corpus item; `SCORER_VERSION` to `2.7` with its note; tests for a corpus endpoint, a pack endpoint and a result that leaks only a confidential document's URI and title (D12)
 - [ ] 6.4 `docs/API.md` (`GET /graph/lookup`), `docs/MCP.md` (`lookup_graph`), `docs/ARCHITECTURE.md` (document links), `docs/OPERATIONS.md` (the migration and numeric script order, both services' `/readyz`, re-ingest, the switches, the metrics), `README.md` (the MCP tool list), `CHANGELOG.md`; `make check-docs`
 
 ## 7. Checks and live verification
