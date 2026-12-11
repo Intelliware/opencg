@@ -1,0 +1,182 @@
+{
+  "$comment": "Generated from services/mcp-server/src/tools.ts by `pnpm --filter @opencg/mcp-server gen:tools`. Do not edit.",
+  "implemented": [
+    "retrieve_for_context",
+    "traverse_graph"
+  ],
+  "tools": [
+    {
+      "name": "retrieve_for_context",
+      "mcp_name": "opencg/retrieve_for_context",
+      "description": "Retrieve context fragments from the knowledge catalogue for a natural language query. Returns ordered fragments fitting a token budget, and a correlation_id that links back to the immutable audit record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Natural language query."
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 20
+          },
+          "token_budget": {
+            "type": "integer",
+            "minimum": 100,
+            "default": 4000
+          },
+          "filters": {
+            "type": "object",
+            "description": "Narrow the search. Each key takes one value or a list; access control still applies.",
+            "properties": {
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
+              },
+              "classification": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search",
+      "mcp_name": "opencg/search",
+      "description": "Lightweight search returning entity IDs + scores. (Not implemented in thin MVP.)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "top_k": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_entity",
+      "mcp_name": "opencg/get_entity",
+      "description": "Fetch a single entity by ID. (Not implemented in thin MVP.)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "traverse_graph",
+      "mcp_name": "opencg/traverse_graph",
+      "description": "Traverse confirmed named relationships from a starting concept. Candidate edges are excluded unless include_candidates is true.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concept_id": {
+            "type": "string"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4,
+            "default": 2
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          },
+          "include_candidates": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "concept_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "submit_feedback",
+      "mcp_name": "opencg/submit_feedback",
+      "description": "Submit usage feedback for a prior retrieval. (Not implemented in thin MVP.)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "useful",
+              "partially_useful",
+              "not_useful"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "correlation_id",
+          "rating"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
