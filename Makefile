@@ -155,7 +155,7 @@ e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST
 
 # Demo (add-showcase-seed-packs; docs/DEMO.md): the stack in oidc mode with the
 # bundled Keycloak and the demo overlay, which mounts demo/packs into ingestion.
-# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo.
+# OBS=1 adds the observability overlay (Prometheus, Tempo, Loki, Grafana) to the demo.
 DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \
 	$(if $(OBS),-f infra/compose/docker-compose.observability.yml) \

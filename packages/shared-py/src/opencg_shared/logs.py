@@ -222,9 +222,13 @@ class ContextFilter(logging.Filter):
         record.args = None
         fields = getattr(record, "fields", None)
         record.fields = redact_fields(fields) if isinstance(fields, Mapping) else {}
-        if record.exc_info:
+        if record.exc_info and record.exc_info[0] is not None:
             record.exc_text = redact_text(_format_exception(record))
             record.exc_info = None
+        elif record.exc_info:
+            record.exc_info = None
+            if record.exc_text == "NoneType: None":
+                record.exc_text = None
         elif record.exc_text:
             record.exc_text = redact_text(record.exc_text)
         if record.stack_info:
@@ -291,7 +295,7 @@ class OtlpLogHandler(logging.Handler):
     so this one builds the record from what `ContextFilter` left.
     """
 
-    def __init__(self, logger_provider: Any, level: int = logging.INFO) -> None:
+    def __init__(self, logger_provider: Any, level: int = logging.NOTSET) -> None:
         super().__init__(level=level)
         self.logger_provider = logger_provider
         self.addFilter(ContextFilter())

@@ -536,3 +536,14 @@ def test_export_switch_rejects_other_values(value):
 
     with pytest.raises(ValidationError):
         TelemetryCfg(export_logs=value)
+
+
+def test_exc_info_true_outside_except_emits_no_exception_field(stream):
+    logging.getLogger("uvicorn.error").info("no active exception", exc_info=True)
+    line = json.loads(stream.getvalue().strip())
+    assert "exception" not in line
+
+
+def test_otlp_handler_defaults_to_notset_so_root_level_governs():
+    handler = OtlpLogHandler(object())
+    assert handler.level == logging.NOTSET
