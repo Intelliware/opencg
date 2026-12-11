@@ -1,7 +1,7 @@
 ## 0. Roadmap
 
 - [x] 0.1 Set `add-structured-data-routing` in `ROADMAP.md` to `proposed`, with `Owner`
-- [ ] 0.2 On approval, set it to `in-progress`
+- [x] 0.2 On approval, set it to `in-progress`
 
 ## 1. Configuration, wire types, metrics and audiences (D2, D6, D10)
 

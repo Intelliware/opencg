@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-structured-data-routing` (Now band), which depends on `add-answerability-check`. openCG covers documents and code. A question about figures held in a database (such as "how many accounts opened in Q3, by branch?") needs a text-to-SQL layer such as NVIDIA's auto-ontology. Today an agent has to work out for itself that openCG's fragments don't answer the question and that another MCP server might. When the agent gets this wrong, it quotes a nearby figure from a policy document.
