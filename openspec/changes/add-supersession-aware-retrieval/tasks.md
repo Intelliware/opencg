@@ -17,9 +17,9 @@
 
 ## 3. Lookup query and index (D3, D8)
 
-- [ ] 3.1 `infra/postgres/init/095_supersession_index.sql`: the partial GIN index, `IF NOT EXISTS`
-- [ ] 3.2 `CatalogStore.supersession_links`: the documents statement and the links statement, as D8. Fake-connection tests (the `_Pool`/`_Conn` pattern) for the SQL shape and arguments, no query for no candidates, and the links statement skipped when no document has a `doc_id` or `superseded_by`
-- [ ] 3.3 Run both statements and the index script (twice) against a scratch Postgres 16 with Apache AGE, outside the shared stack, covering every D3 rule and the plan's use of the index. Record the result here
+- [x] 3.1 `infra/postgres/init/095_supersession_index.sql`: the partial GIN index, `IF NOT EXISTS`
+- [x] 3.2 `CatalogStore.supersession_links`: the documents statement and the links statement, as D8. Fake-connection tests (the `_Pool`/`_Conn` pattern) for the SQL shape and arguments, no query for no candidates, and the links statement skipped when no document has a `doc_id` or `superseded_by`
+- [x] 3.3 Run both statements and the index script (twice) against a scratch Postgres 16 with Apache AGE, outside the shared stack, covering every D3 rule and the plan's use of the index. Record the result here. **Done 2026-12-10** on an embedded Postgres 16.2 (`pgserver`, a throwaway data directory; `opencg.entity` from `020_catalog.sql`), through `CatalogStore.supersession_links` itself: the index script applied twice without error; links found for `superseded_by` on the old version, `supersedes` on the new one, and a chain (`v1` to `v2`, `v2` to `v3`); none for a missing or tombstoned replacement, another repository, another classification, another tenant, mutual claims, a scalar (non-list) `superseded_by`, URIs without an authority, or schemeless paths that share a third part; a chunk resolves to its document. With sequential scans off, both branches of the links statement use `entity_document_metadata_ix`
 
 ## 4. Supersession stage (D3–D6, D9)
 
