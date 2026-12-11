@@ -1,6 +1,9 @@
-"""Model clients: concrete Ollama embeddings and chat clients, and the `Reranker`
-protocol with its rerank-API adapter (add-rerank-and-compression, design D4).
-The rest of the provider abstraction comes with `add-provider-adapters`."""
+"""Model provider protocols (`EmbeddingProvider`, `ChatProvider`, `Reranker`), the
+Ollama embeddings and chat clients, and the rerank-API client.
+
+Call sites depend only on the protocols and get their clients from
+`opencg_pipeline.registry`; the OpenAI-compatible clients live in
+`opencg_pipeline.openai_compatible`."""
 
 from __future__ import annotations
 
@@ -19,14 +22,18 @@ from opentelemetry.trace import Status, StatusCode
 _tracer = trace.get_tracer("opencg.providers")
 
 
-class RerankResponseError(ValueError):
+class ProviderResponseError(ValueError):
+    """The provider answered 200 with a body the client can't use."""
+
+
+class RerankResponseError(ProviderResponseError):
     """The rerank endpoint answered without exactly one finite score per document."""
 
 
 def provider_error_code(exc: BaseException) -> str | None:
     """Provider error label: the HTTP status, `timeout`, `transport`, `invalid_response`,
     or None (not a provider error)."""
-    if isinstance(exc, RerankResponseError):
+    if isinstance(exc, ProviderResponseError):
         return "invalid_response"
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
@@ -76,6 +83,20 @@ class EmbeddingResult:
     model: str
     provider: str = "ollama"
     cost_usd: float | None = None
+
+
+class EmbeddingProvider(Protocol):
+    """Embeds one text. Hybrid retrieval, vector search and ingest depend only on this."""
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
+    async def embed(self, text: str) -> EmbeddingResult: ...
+
+    async def close(self) -> None: ...
 
 
 class _PathNotFound(Exception):
@@ -208,6 +229,26 @@ class ChatResult:
     cost_usd: float | None = None
 
 
+class ChatProvider(Protocol):
+    """One system and one user message in, the reply text with usage out.
+
+    `response_schema` asks the provider for a JSON reply; the caller parses it.
+    Text extraction and re-extraction depend only on this.
+    """
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
+    async def chat(
+        self, *, system: str | None, user: str, response_schema: dict | None = None
+    ) -> ChatResult: ...
+
+    async def close(self) -> None: ...
+
+
 class OllamaChat:
     """Chat completion via Ollama's `/api/chat`.
 
@@ -328,8 +369,7 @@ class RerankResult:
 class Reranker(Protocol):
     """A cross-encoder: scores each document against the query.
 
-    The rerank stage depends only on this protocol, so `add-provider-adapters`
-    can put any adapter behind it.
+    The rerank stage depends only on this protocol.
     """
 
     @property

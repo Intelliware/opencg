@@ -5,8 +5,8 @@
 
 ## 1. Protocols and shared error (D1)
 
-- [ ] 1.1 `providers.py`: `EmbeddingProvider` and `ChatProvider` protocols beside `Reranker`; `ProviderResponseError(ValueError)` with `RerankResponseError` as a subclass; `provider_error_code()` maps any `ProviderResponseError` to `invalid_response`. Update the module docstring
-- [ ] 1.2 Tests: `OllamaEmbeddings`, `OllamaChat` and `RerankApiClient` expose every member of their protocols with matching signatures (checked with `inspect.signature`); `provider_error_code` for both error classes. The existing rerank tests pass unchanged
+- [x] 1.1 `providers.py`: `EmbeddingProvider` and `ChatProvider` protocols beside `Reranker`; `ProviderResponseError(ValueError)` with `RerankResponseError` as a subclass; `provider_error_code()` maps any `ProviderResponseError` to `invalid_response`. Update the module docstring
+- [ ] 1.2 Tests (in `services/pipeline/tests/test_registry.py`, with phase 4): `OllamaEmbeddings`, `OllamaChat` and `RerankApiClient` expose every member of their protocols with matching signatures (checked with `inspect.signature`); `provider_error_code` for both error classes. The existing rerank tests pass unchanged
 
 ## 2. Configuration (D2, D4)
 
