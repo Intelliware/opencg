@@ -26,7 +26,7 @@
 
 ## 4. Messages
 
-- [ ] 4.1 Reword the reason in `scripts/keycloak-env.sh`'s header comment and leftover refusal and in the Keycloak-only message of `packages/shared-py/src/opencg_shared/auth.py`, `services/mcp-server/src/config.ts` and `services/admin-ui/src/lib/auth/config.ts` (design D5); rules, names and links unchanged. Update any test asserting the old wording
+- [x] 4.1 Reword the reason in `scripts/keycloak-env.sh`'s header comment and leftover refusal and in the Keycloak-only message of `packages/shared-py/src/opencg_shared/auth.py`, `services/mcp-server/src/config.ts` and `services/admin-ui/src/lib/auth/config.ts` (design D5); rules, names and links unchanged. Update any test asserting the old wording
 
 ## 5. Docs and agent guides
 
