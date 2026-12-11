@@ -10,8 +10,8 @@
 
 ## 2. Rerank provider seam (D4)
 
-- [ ] 2.1 `providers.py`: the `Reranker` protocol, `RerankResult`, `RerankResponseError` and `RerankApiClient` (`POST /v1/rerank`, no `top_n`, bearer only with a key, every index exactly once, tokens from `usage` or an estimate, `model.rerank` span, `invalid_response` provider error)
-- [ ] 2.2 respx tests: request body and path, no `top_n`, index mapping, `prompt_tokens` / `total_tokens` / estimate, bearer present and absent, each invalid response (missing, duplicate, out-of-range and non-integer index, non-numeric, boolean and non-finite score, no `results`, a non-JSON or non-object body), HTTP 500 and timeout counted, and the span's attributes on success and on failure
+- [x] 2.1 `providers.py`: the `Reranker` protocol, `RerankResult`, `RerankResponseError` and `RerankApiClient` (`POST /v1/rerank`, no `top_n`, bearer only with a key, every index exactly once, tokens from `usage` or an estimate, `model.rerank` span, `invalid_response` provider error)
+- [x] 2.2 respx tests: request body and path, no `top_n`, index mapping, `prompt_tokens` / `total_tokens` / estimate, bearer present and absent, each invalid response (missing, duplicate, out-of-range and non-integer index, non-numeric, boolean and non-finite score, no `results`, a non-JSON or non-object body), HTTP 500 and timeout counted, and the span's attributes on success and on failure
 
 ## 3. Rerank stage (D2, D3, D5, D6)
 

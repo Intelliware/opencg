@@ -118,7 +118,7 @@ class RetrievalBasicsCfg(BaseModel):
 
 
 class RetrievalRerankCfg(BaseModel):
-    """The rerank stage (add-rerank-and-compression, design D2–D5). Off until kept."""
+    """The rerank stage (add-rerank-and-compression, design D2-D5). Off until kept."""
 
     enabled: bool = False
     # The rerank pool is max(top_k, candidates), capped at 200.
