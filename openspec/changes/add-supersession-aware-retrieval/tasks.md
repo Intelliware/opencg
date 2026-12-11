@@ -33,9 +33,9 @@
 
 ## 6. Smoke, docs and changelog
 
-- [ ] 6.1 `tests/smoke/run.sh`: ingest a run-unique two-version fixture; default mode returns no superseded fragment and a `current` `version`; `include_superseded` returns the old version after the new one, marked `superseded`; the audit row records the `superseded` drop
-- [ ] 6.2 `docs/MCP.md` (the argument and the `version` object), `docs/API.md` (`/retrieve`), `docs/ARCHITECTURE.md` (the stage, the index script, the metadata keys, the business rule), `docs/OPERATIONS.md` (the switch, the index, re-ingest, the counter). `make check-docs`
-- [ ] 6.3 `CHANGELOG.md` entry
+- [x] 6.1 `tests/smoke/run.sh`: ingest a run-unique two-version fixture; default mode returns no superseded fragment and a `current` `version`; `include_superseded` returns the old version after the new one, marked `superseded`; the audit row records the `superseded` drop. Written and syntax-checked (`bash -n`); it runs with `make smoke` (task 8.2)
+- [x] 6.2 `docs/MCP.md` (the argument and the `version` object), `docs/API.md` (`/retrieve`), `docs/ARCHITECTURE.md` (the stage, the index script, the metadata keys, the business rule), `docs/OPERATIONS.md` (the switch, the index, re-ingest, the counter). `make check-docs`
+- [x] 6.3 `CHANGELOG.md` entry
 
 ## 7. Offline checks
 

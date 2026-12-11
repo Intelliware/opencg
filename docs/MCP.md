@@ -40,6 +40,25 @@ Any other key is rejected with `invalid_arguments`. A filter can't widen access:
 { "query": "What is the NSF fee?", "filters": { "classification": "public" } }
 ```
 
+#### Superseded document versions
+
+When a document replaces an older version, the tool leaves the older version out, so the model sees only the value in force now. A document says which versions it replaces in its front matter; see [Document versions](./OPERATIONS.md#document-versions) for how to declare them.
+
+A fragment from a versioned document carries a `version` object, so the model can say which version answered. `status` is `current` or `superseded`, and the other fields are the document's own declarations. Fragments from other documents have no `version` key.
+
+```json
+"version": {
+  "document_id": "fee-schedule",
+  "version": "1.5",
+  "effective": "2026-09-01",
+  "status": "current",
+  "supersedes": ["fee-schedule-v1"],
+  "superseded_by": []
+}
+```
+
+To see earlier versions, for a question about what changed, pass `"include_superseded": true`. Superseded fragments then come back too, marked `superseded` and ranked after every current fragment.
+
 ## Local connection with Docker (stdio)
 
 The portable option runs the **already-built compose image** on openCG's Docker network, so you don't need a local Node install, a build or absolute paths. It works in `none` auth mode, the `.env.example` default.

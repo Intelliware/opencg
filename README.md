@@ -127,6 +127,7 @@ Every request from an AI tool runs the same stages. Each one answers a single qu
 |---|---|---|
 | Identity | Who is asking? | Reads the caller's access token, or uses the local stub identity |
 | Hybrid retrieval | What is relevant? | Searches by meaning (Qdrant) and by keyword (Postgres full-text), then fuses the two rankings |
+| Supersession | Which version is current? | Leaves out document versions that a newer one replaces, unless the caller asks for history |
 | Entitle | What may they see? | Asks OPA about each candidate's classification against the caller's roles, and drops what is denied |
 | Assemble | What fits? | Keeps the best allowed fragments that fit the token budget |
 | Audit | What happened? | Writes one append-only row with every decision, the policy revision, tokens and cost |

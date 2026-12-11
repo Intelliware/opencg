@@ -10,6 +10,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 |---|---|---|
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
+| Supersession | Which version is current? | Candidates from a document that a newer live version replaces are moved after the current ones, then left out after entitlement, unless the request asks for history. Documents declare their versions in front matter |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
@@ -111,7 +112,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `090_grants`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `095_supersession_index`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -127,12 +128,12 @@ Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `openc
 | `content_hash` | `text` not null | |
 | `classification` | `text`, default `internal` | Checked by OPA at retrieval |
 | `owner` | `text` | |
-| `metadata` | `jsonb`, default `{}` | For example `chunk_index`, `symbol_id` |
+| `metadata` | `jsonb`, default `{}` | For example `chunk_index`, `symbol_id`; for Markdown with front matter, the declared `doc_id`, `version`, `effective`, `supersedes` and `superseded_by` |
 | `freshness_state` | `text`, default `fresh` | `fresh`, `stale` or `unknown` |
 | `created_at` · `updated_at` · `ingested_at` · `last_verified_at` | `timestamptz` | |
 | `tombstoned_at` | `timestamptz` | Soft delete; cleared by re-ingest |
 
-Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
+Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, full-text GIN on `title || body` (the lexical retrieval leg), and a GIN index on document rows' `metadata` (`entity_document_metadata_ix`, for the supersession lookup).
 
 **`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
 
@@ -180,6 +181,7 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 ## Business rules
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
+- **Superseded versions.** Document S supersedes document D when D's front matter names S in `superseded_by`, or S's names D in `supersedes`, by front-matter `id`. Both must be live documents in the same tenant, repository and classification, and the two must not claim each other. A superseded version is left out of retrieval, recorded in the audit row as `drop` with reason `superseded`, unless the request sets `include_superseded`. A reference to a document that isn't live is ignored.
 - **Audit on every retrieval.** Each retrieval writes one audit row recording every candidate's decision and the policy revision.
 - **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search, while its Qdrant point stays. Re-ingesting the source clears the tombstone. Tombstoning does not cascade to chunks.
 - **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.

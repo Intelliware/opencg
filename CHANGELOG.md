@@ -21,6 +21,12 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Superseded document versions** (`add-supersession-aware-retrieval`):
+  - ingestion records the `id`, `version`, `effective`, `supersedes` and `superseded_by` a Markdown file declares in its front matter;
+  - retrieval leaves out a document that a live document of the same repository and classification supersedes, and records it in the audit row as `drop` with reason `superseded`; current versions fill `top_k` in its place, and entitlement still decides every candidate in one OPA call;
+  - `include_superseded: true` on `/retrieve` and `retrieve_for_context` returns superseded versions too, ranked after every current one;
+  - a fragment from a versioned document carries a `version` object saying which version it is, and whether it is current;
+  - `retrieval.supersession.enabled` (default on) turns it off; `opencg_retrieval_superseded_total{tenant,action}` counts it. Apply `095_supersession_index.sql` to an existing volume and re-ingest sources that declare versions.
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;
