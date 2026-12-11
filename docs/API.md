@@ -51,13 +51,17 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | Method and path | Purpose |
 |---|---|
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
-| `GET /connectors` | Available connectors (`git` supported; Confluence, custom API and web deferred) |
-| `POST /run/git` | Start a git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart) |
+| `GET /connectors` | Available connectors (`git` supported; Confluence, custom API and web deferred), each with its configured sources |
+| `POST /run/git` | Start a one-off git ingest `{repo_url, classification?}` in the background |
+| `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
-The CLI inside the container (`python -m opencg_ingestion.cli git <url>` or `re-extract`) offers the same ingest plus re-extraction, without the URL restrictions. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
+Each `/connectors` entry has `name`, `supported`, `reason` (for deferred connectors) and `sources`. A source entry gives its `name`, `classification`, `every_minutes`, `status` (`scheduled`, `running`, `retrying`, `failed` or `manual`), `last_run_at`, `last_status`, `last_error`, `next_run_at`, `error_count` (failures in a row) and `embed_errors` (chunks whose embedding failed in the last run). It never includes the source's options or secrets. If the saved state can't be read, the state fields are `null`.
+
+Each `/runs/recent` entry also has `source` (the configured source, or `null` for a one-off run), `trigger` (`manual`, `schedule` or `retry`), `tombstoned` and `embed_errors`. Scheduled runs have no `repo` and are requested by `opencg-scheduler`.
+
+The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `source <name>` or `re-extract`) offers the same ingest, a run of one configured source, and re-extraction, without the URL restrictions for one-off runs. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
 
 ## MCP server (`http://localhost:8181`, or stdio)
 

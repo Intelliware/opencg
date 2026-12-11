@@ -42,10 +42,10 @@
 
 ## 7. Documentation
 
-- [ ] 7.1 `docs/OPERATIONS.md`: configuring sources; running `source <name> --full` after a chunker or extraction change; (and that `opencg.yaml` is baked into the image: rebuild, or mount it and set `OPENCG_CONFIG`), schedules, retry, secrets, classification maps, the `source` CLI command, `make db-apply SQL=110_connector_state.sql`, the new metrics in the metric catalogue
-- [ ] 7.2 `docs/API.md`: the new `/connectors` and `/runs/recent` fields
-- [ ] 7.3 `docs/ARCHITECTURE.md`: the connector flow and `opencg.connector_state`
-- [ ] 7.4 `CHANGELOG.md` entry; `make check-docs`
+- [x] 7.1 `docs/OPERATIONS.md`: configuring sources; running `source <name> --full` after a chunker or extraction change; (and that `opencg.yaml` is baked into the image: rebuild, or mount it and set `OPENCG_CONFIG`), schedules, retry, secrets, classification maps, the `source` CLI command, `make db-apply SQL=110_connector_state.sql`, the new metrics in the metric catalogue
+- [x] 7.2 `docs/API.md`: the new `/connectors` and `/runs/recent` fields
+- [x] 7.3 `docs/ARCHITECTURE.md`: the connector flow and `opencg.connector_state`
+- [x] 7.4 `CHANGELOG.md` entry; `make check-docs`
 
 ## 8. Verification
 
