@@ -699,3 +699,8 @@ def test_module_has_no_connector_knowledge():
 
     source = inspect.getsource(safe_http)
     assert "opencg_ingestion.connectors" not in source
+
+
+@pytest.mark.parametrize("address", ["64:ff9b:1::8.8.8.8", "::8.8.8.8", "::ffff:0:8.8.8.8"])
+def test_non_global_embedded_ipv4_prefixes_are_refused(address):
+    assert check_address(address, private_ok=False) is not None
