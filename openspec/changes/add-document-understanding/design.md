@@ -48,7 +48,7 @@ A system prompt, versioned as `understanding-v1` in `understand.py`, asks for on
 
 The user message carries the title, the `doc_type`, `owner`, `version` and `effective` front-matter fields when present, and the body without its front matter, cut to `ingestion.understanding.max_input_tokens` (default 6,000, counted as characters ÷ 4, the estimate the providers module already uses). When the body is cut, `understanding_meta.input_truncated` is `true`. The call uses `response_schema` like the extractor, with `temperature` 0.
 
-**Rationale:** the four points are what a reader needs to place a document and what the owner described ("how they relate to each other"). Six thousand tokens is expected to cover most corpus documents whole, and the start of the rest, where purpose and scope are stated. Task 1.3 measures the share from stored body sizes before implementation, and the budget is set from it.
+**Rationale:** the four points are what a reader needs to place a document and what the owner described ("how they relate to each other"). Six thousand tokens is expected to cover most corpus documents whole, and the start of the rest, where purpose and scope are stated. Task 1.3 measures the share from stored body sizes before implementation, and the budget is set from it. Measured 2026-12-11 on the dev stack: 1,612 live parent documents, median 3,715 characters, 95th percentile 6,758, longest 8,513 (about 2,130 tokens), so 6,000 covers every one whole and stays the default.
 
 ### D3. The 100-word limit
 
