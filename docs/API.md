@@ -16,7 +16,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 | Method and path | Purpose |
 |---|---|
-| `GET /healthz` · `GET /readyz` | Liveness; readiness of Postgres and Qdrant, plus the active embedding model and vector size |
+| `GET /healthz` · `GET /readyz` | Liveness; readiness of Postgres and Qdrant, plus the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`) and the vector size. It never reports a base URL or key |
 | `GET /metrics` | Prometheus metrics, including `opencg_tokens_total{stage,model,provider,tenant,direction}` |
 | `POST /retrieve` | Run the retrieval pipeline (body below); returns fragments, a per-stage `usage` envelope and the context hash; writes one audit row |
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |

@@ -28,8 +28,8 @@
 
 ## 5. Docs
 
-- [ ] 5.1 `docs/OPERATIONS.md`: a "Choosing model providers" section (the protocols in plain words, the adapters table, how to point embeddings or chat at an OpenAI-compatible server, what leaves the deployment, pricing an unpriced model, the JSON-mode requirement; the ingestion `/readyz` probe makes an embedding call, possibly paid, while compose healthchecks use `/healthz`); the `__ADAPTER` settings in the configuration table; the "Swapping the embedding model" section covers the D4 rule. `docs/ARCHITECTURE.md`: the model rows say any OpenAI-compatible server can serve embeddings and chat. `docs/API.md`: the pipeline `GET /readyz` row names `embedding_provider` and `embedding_adapter`, and says the body has no base URL or key
-- [ ] 5.2 `CHANGELOG.md` entry under Added. `make check-docs` passes. `.env.example` stays unchanged
+- [x] 5.1 `docs/OPERATIONS.md`: a "Choosing model providers" section (the protocols in plain words, the adapters table, how to point embeddings or chat at an OpenAI-compatible server, what leaves the deployment, pricing an unpriced model, the JSON-mode requirement; the ingestion `/readyz` probe makes an embedding call, possibly paid, while compose healthchecks use `/healthz`); the `__ADAPTER` settings in the configuration table; the "Swapping the embedding model" section covers the D4 rule. `docs/ARCHITECTURE.md`: the model rows say any OpenAI-compatible server can serve embeddings and chat. `docs/API.md`: the pipeline `GET /readyz` row names `embedding_provider` and `embedding_adapter`, and says the body has no base URL or key
+- [x] 5.2 `CHANGELOG.md` entry under Added. `make check-docs` passes. `.env.example` stays unchanged
 
 ## 6. Verify offline
 

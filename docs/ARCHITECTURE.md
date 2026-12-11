@@ -90,8 +90,8 @@ Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPE
 | Catalogue, audit, graph | PostgreSQL 16 + Apache AGE |
 | Cache, admin UI sessions | Valkey |
 | Identity, policy | Any OIDC provider (bundled Keycloak `26.8.1` for local use); OPA `1.21.4` for entitlement and action decisions |
-| Embeddings | Ollama (`nomic-embed-text`, compose-internal) |
-| Chat, extraction | Ollama Cloud (`gemma4:31b` default) |
+| Embeddings | Ollama (`nomic-embed-text`, compose-internal), or any OpenAI-compatible server |
+| Chat, extraction | Ollama Cloud (`gemma4:31b` default), or any OpenAI-compatible server |
 | Admin UI | Next.js 16 (App Router, React 19) + Storybook |
 | Observability | OpenTelemetry → Collector → Tempo, Prometheus, Grafana (opt-in: `make up-obs`); `/metrics` on every service |
 | Tests | pytest, vitest, Playwright (admin UI end-to-end), a deterministic smoke script |
