@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 from opencg_shared import pricing
@@ -14,6 +17,7 @@ from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 
 _tracer = trace.get_tracer("opencg.providers")
+log = logging.getLogger(__name__)
 
 
 def _error_code(exc: BaseException) -> str | None:
@@ -198,6 +202,78 @@ class ChatResult:
     cost_usd: float | None = None
 
 
+@dataclass
+class ToolCall:
+    """One tool call the model asked for.
+
+    `arguments` is None when the provider's arguments were not a JSON object;
+    `raw_arguments` then holds the text and `error` says why (spec: malformed
+    arguments are returned, not raised).
+    """
+
+    id: str
+    name: str
+    arguments: dict[str, Any] | None
+    raw_arguments: str | None = None
+    error: str | None = None
+
+
+@dataclass
+class ChatTurn:
+    """One multi-turn `/api/chat` reply (add-answer-sandbox, model-providers spec)."""
+
+    text: str
+    tool_calls: list[ToolCall]
+    reasoning: str | None
+    stop_reason: str | None
+    tokens_in: int
+    tokens_out: int
+    latency_ms: int
+    model: str
+    provider: str = "ollama"
+    cost_usd: float | None = None
+    # The assistant message as the provider returned it, to send back next turn.
+    message: dict[str, Any] = field(default_factory=dict)
+
+
+def _parse_tool_call(index: int, raw: Any) -> ToolCall:
+    fn = (raw or {}).get("function") or {}
+    name = str(fn.get("name") or "")
+    call_id = str((raw or {}).get("id") or f"call-{index + 1}")
+    args = fn.get("arguments")
+    if isinstance(args, dict):
+        return ToolCall(id=call_id, name=name, arguments=args)
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args) if args.strip() else {}
+        except ValueError:
+            return ToolCall(
+                id=call_id,
+                name=name,
+                arguments=None,
+                raw_arguments=args,
+                error="arguments are not valid JSON",
+            )
+        if isinstance(parsed, dict):
+            return ToolCall(id=call_id, name=name, arguments=parsed)
+        return ToolCall(
+            id=call_id,
+            name=name,
+            arguments=None,
+            raw_arguments=args,
+            error="arguments are not a JSON object",
+        )
+    if args is None:
+        return ToolCall(id=call_id, name=name, arguments={})
+    return ToolCall(
+        id=call_id,
+        name=name,
+        arguments=None,
+        raw_arguments=json.dumps(args),
+        error="arguments are not a JSON object",
+    )
+
+
 class OllamaChat:
     """Chat completion via Ollama's `/api/chat`.
 
@@ -296,6 +372,84 @@ class OllamaChat:
             provider=self._provider,
             cost_usd=cost,
         )
+
+    async def turn(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        think: bool = False,
+    ) -> ChatTurn:
+        """One multi-turn call with optional tools (Ollama `/api/chat` shapes).
+
+        Returns the text, parsed tool calls, the provider's reasoning text
+        (`message.thinking`) when present, the stop reason, tokens and latency.
+        Sends `think: true` only when asked; timeouts and HTTP errors raise.
+        """
+        body: dict[str, Any] = {"model": self._model, "messages": messages, "stream": False}
+        if tools:
+            body["tools"] = tools
+        if think:
+            body["think"] = True
+        span = _start_model_span("chat", self._provider, self._model)
+        t0 = time.perf_counter()
+        try:
+            with trace.use_span(span, end_on_exit=False):
+                resp = await self._client.post(f"{self._base}/api/chat", json=body)
+                resp.raise_for_status()
+                data = resp.json()
+            message = data.get("message") or {}
+            text = (message.get("content") or "").strip()
+            reasoning = (message.get("thinking") or "").strip() or None
+            calls = [_parse_tool_call(i, c) for i, c in enumerate(message.get("tool_calls") or [])]
+            sent_chars = sum(len(str(m.get("content") or "")) for m in messages)
+            tokens_in = int(data.get("prompt_eval_count") or max(1, sent_chars // 4))
+            tokens_out = int(
+                data.get("eval_count") or max(1, (len(text) + len(reasoning or "")) // 4)
+            )
+            cost = _finish_model_span(
+                span,
+                provider=self._provider,
+                model=self._model,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                t0=t0,
+            )
+        except BaseException as exc:
+            _fail_model_span(span, self._provider, exc)
+            raise
+        finally:
+            span.end()
+        return ChatTurn(
+            text=text,
+            tool_calls=calls,
+            reasoning=reasoning,
+            stop_reason=data.get("done_reason"),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            model=self._model,
+            provider=self._provider,
+            cost_usd=cost,
+            message=message,
+        )
+
+    async def capabilities(self) -> set[str]:
+        """The model's capabilities from `/api/show`; empty (and a warning) on any failure."""
+        try:
+            resp = await self._client.post(
+                f"{self._base}/api/show", json={"model": self._model}, timeout=10.0
+            )
+            resp.raise_for_status()
+            caps = resp.json().get("capabilities") or []
+            return {str(c) for c in caps}
+        except Exception as exc:
+            log.warning(
+                "could not read capabilities of chat model %s: %s; assuming no thinking",
+                self._model,
+                type(exc).__name__,
+            )
+            return set()
 
     async def close(self) -> None:
         await self._client.aclose()

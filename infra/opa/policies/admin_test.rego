@@ -3,7 +3,7 @@ package opencg.admin_test
 import data.opencg.admin
 import data.opencg.common
 
-read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
+read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read", "sandbox.chat"]
 
 write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run"]
 
@@ -95,4 +95,18 @@ test_legal_only_principal_is_known_but_cannot_act if {
 test_no_input_denied_as_unknown_action if {
 	d := admin.decision with input as {}
 	d == {"allow": false, "reason": "unknown_action", "package": "opencg.admin", "revision": common.revision}
+}
+
+test_reader_may_use_the_sandbox if {
+	decide(["reader"], "sandbox.chat").allow == true
+}
+
+test_sandbox_narrowed_in_data_denies_readers if {
+	d := admin.decision with input as {
+		"principal": {"id": "tester", "roles": ["reader"], "tenant": "default", "auth_method": "oidc"},
+		"action": "sandbox.chat",
+	}
+		with data.actions as {"sandbox.chat": ["admin"]}
+	d.allow == false
+	d.reason == "insufficient_role"
 }

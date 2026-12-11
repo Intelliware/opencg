@@ -16,6 +16,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_sandbox_turns_total{outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -142,6 +143,18 @@ PROFILE_MISMATCH = Counter(
     labelnames=("tenant",),
     registry=REGISTRY,
 )
+
+
+SANDBOX_TURNS = Counter(
+    "opencg_sandbox_turns_total",
+    "Answer sandbox questions by outcome (answered, abstained, error, rate_limited).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
+def record_sandbox_turn(outcome: str) -> None:
+    SANDBOX_TURNS.labels(outcome=outcome).inc()
 
 
 def record_profile_mismatch(tenant: str, count: int) -> None:

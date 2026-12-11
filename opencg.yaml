@@ -253,3 +253,13 @@ telemetry:
 ingestion:
   git:
     repos: []  # populated at runtime via the ingestion CLI or admin UI
+
+# Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
+# providers.chat; without a configured chat provider it answers 503.
+# Limits are per principal; the action `sandbox.chat` is granted in OPA data.
+sandbox:
+  enabled: true
+  turns_per_hour: 30
+  max_tool_calls: 4
+  max_history_turns: 6
+  max_question_chars: 2000
