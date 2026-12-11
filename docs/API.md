@@ -27,9 +27,10 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 | Method and path | Purpose |
 |---|---|
-| `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; entities the caller may not see are not listed |
+| `GET /entities?source=&classification=&freshness_state=&sort=&quality_max=&limit=&offset=` | Paginated entity list, newest first (or by quality with `sort=quality`); entities the caller may not see are not listed |
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
 | `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
+| `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
@@ -43,6 +44,21 @@ Every entity in the list and the detail carries three short fields, each `null` 
 In the detail, each lineage entry (the parent and every chunk) also has its `description`, and `metadata` holds `description_source` (where the text came from, or `edited`), `description_derived` (the document's own text) and, on documents with front matter, `front_matter` (the declared type, version, dates and links). These fields follow the entity's access control: an entity you may not see is not listed, its detail is a `404`, and so its description is never returned.
 
 `PATCH /entities/{id}` takes `{"description": "<text>"}` or `{"description": null}`. Text is trimmed and must be 1 to 300 characters on one line; any other value or key returns `422` with `code: invalid_arguments`. `null` resets the description to the document's own text. OPA authorises it as the `entity.edit` action, which only `admin` has. An entity you may not see is a `404`, and a tombstoned one is a `409` with `code: tombstoned`. The response is the updated list item, and every edit is recorded in `opencg.entity_edit_log`.
+
+#### Understandings and quality scores
+
+A document's **understanding** is a model's reading of the whole document in at most 100 words: what it is, what it covers, who it is for and what it relies on. Ingestion writes it with the configured chat model; chunks never get one. People rate it, and the ratings give the document a **quality score**: the mean of each person's latest score on the current understanding, from 1.00 to 5.00. Nothing in retrieval or MCP reads either field.
+
+The detail of a document adds:
+
+- `understanding`: the text, or `null` before one is written.
+- `understanding_meta`: `model`, `prompt_version`, `generated_at`, `input_truncated` (only the first part of a long document was read), `clipped` (the reply was cut to 100 words) and `last_error` (why the last attempt failed: `timeout`, `provider` or `parse`).
+- `quality_score` and `quality_rating_count`: `null` and `0` until the first rating.
+- `my_rating`: your own latest rating of the current text, `{score, comment, created_at}`, or `null`. Other people's ratings and comments are never returned.
+
+List items carry `quality_score` and `quality_rating_count`. `sort=quality` lists the highest score first and unrated entities last; `quality_max=<1-5>` keeps entities scored at or below it. These fields follow the entity's access control, like its body.
+
+`POST /entities/{id}/understanding/rating` takes `{"score": <1-5>}` with an optional `"comment"` of at most 500 characters. Any other key or value returns `422` with `code: invalid_arguments`. OPA authorises it as the `entity.rate` action, which `reader` and `admin` have, and the document must be one you may see, or the response is a `404`. A chunk is a `409` with `code: not_a_document`, a document without an understanding `no_understanding`, and a tombstoned one `tombstoned`. Rating again replaces your earlier score in the mean, and every rating is kept in `opencg.understanding_rating`. The response is `{quality_score, quality_rating_count, my_rating}`.
 
 ### Knowledge graph
 
@@ -68,7 +84,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
-The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `re-extract` or `backfill-descriptions`) offers the same ingest plus re-extraction and the description backfill, without the URL restrictions. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
+The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `re-extract`, `backfill-descriptions` or `backfill-understanding`) offers the same ingest plus re-extraction and the description and understanding backfills, without the URL restrictions. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
 
 ## MCP server (`http://localhost:8181`, or stdio)
 
