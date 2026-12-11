@@ -90,6 +90,7 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Everything except Next's static assets and files served from public/.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|opencg-logo.png).*)"],
+  // Everything except Next's static assets and files served from public/. The
+  // brand mark is exempt so the sidebar's logo loads on the sign-in page too.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|opencg-logo.png|brand/).*)"],
 };

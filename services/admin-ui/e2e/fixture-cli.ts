@@ -16,6 +16,9 @@ export function fixture(...args: string[]): string {
   return output;
 }
 
+/** Single-quoted SQL literal for values the suite generated itself. */
+export const lit = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
 /** Rows of a Postgres query, each split on "|" (psql -tA). */
 export function sql(query: string): string[][] {
   return fixture("sql", query)
