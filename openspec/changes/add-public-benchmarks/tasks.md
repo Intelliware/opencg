@@ -35,7 +35,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 5. Scorecards
 
-- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations of any evidence article, first-evidence and all-evidence recall, tokens and cost per correct answer from the run folder's prices, missing, clusters and design effect, flips, Manski bounds), with the 5% rule withholding paired differences; planned conversations and queries with no record scored as missing (`not_run`) from the manifest's plan; FiQA means with bootstrap intervals and A3 − A2 paired, pack fragments never relevant, the 200-fragment depth stated; the set's licence and attribution in the header; `BASELINE` with the comparability check (per task, `limit` included, model digests stripped); byte-identical re-scoring; no ledger write (D5, D8, D9)
+- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate and its oracle-routing label, confidential fragments shown per arm, citations of any evidence article, first-evidence and all-evidence recall, tokens and cost per correct answer from the run folder's prices, missing, clusters and design effect, flips, Manski bounds), with the 5% rule withholding paired differences; planned conversations and queries with no record scored as missing (`not_run`) from the manifest's plan; FiQA means with bootstrap intervals and A3 − A2 paired, pack fragments never relevant, the 200-fragment depth stated; the set's licence and attribution in the header; `BASELINE` with the comparability check (per task, `limit` included, model digests stripped); offline verification (copied inputs' hashes, tree hash, public scorer version); byte-identical re-scoring; no ledger write (D5, D8, D9)
 
 ## 6. Docs
 
@@ -57,7 +57,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 - [ ] 8.5 FiQA, after 8.1 allows running it: on a fresh stack, `BENCH_ACCEPT_LICENCE=fiqa make demo-seed PUBLIC_SET=fiqa` (record the seed time in `docs/BENCHMARK.md`), then `make bench-public SET=fiqa` and `make bench-public-report RUN=<run-id>`
 - [ ] 8.6 Re-seed the owner's Juniper Bay stack afterwards: `make down-v && make demo-up && make demo-seed CORPUS=juniper-bay@<version>`
 - [ ] 8.7 Commit the MultiHop-RAG scorecard (and FiQA's, if 8.1 allows) under `bench/scorecards/public/`; run folders stay local (design, Open questions 2)
-- [ ] 8.8 `make smoke` and `make e2e` on the live stack (this change touches no service, so they guard only the seed script's default path)
+- [ ] 8.8 `make demo-smoke`, `make smoke` and `make e2e` on the live stack (this change touches no service; `demo-smoke` exercises the seed script's default path)
 
 ## 9. Ship
 

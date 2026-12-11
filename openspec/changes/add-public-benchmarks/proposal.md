@@ -25,7 +25,7 @@ None.
 
 ### Modified Capabilities
 
-- `benchmark` (in flight in `add-benchmark-harness`): public-set preparation, seeding, preflight, runs, scoring and scorecards, added as new requirements. The new "Public-set runs" requirement names the harness requirements a public run follows and the ones that apply to Juniper Bay runs only. Those can't be `MODIFIED` while `benchmark` exists only in the harness's change, so a task before this change's archive re-scopes each of them to Juniper Bay runs, once the harness is archived (design D12). This delta can be archived only after `add-benchmark-harness` is archived.
+- `benchmark` (in flight in `add-benchmark-harness`): public-set preparation, seeding, preflight, runs, scoring and scorecards, added as new requirements. Five new requirements name the harness requirements a public run follows ("Public answering runs follow the harness's agent rules", "Public runs follow the harness's run mechanics") and those that apply to Juniper Bay runs only ("Juniper Bay preflight and pre-registration only", "Juniper Bay question and scoring rules only", "Juniper Bay statistics and reporting only"). Those can't be `MODIFIED` while `benchmark` exists only in the harness's change, so a task before this change's archive re-scopes each of them to Juniper Bay runs, once the harness is archived (design D12). This delta can be archived only after `add-benchmark-harness` is archived.
 
 No service capability changes: openCG is reached only through its MCP tools, Qdrant, the local Ollama and read-only Postgres queries, as the harness already does.
 

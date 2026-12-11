@@ -52,6 +52,15 @@ Each public dataset SHALL be pinned in `demo/public-sets.json` by version, with 
 - **WHEN** two passages share an ID
 - **THEN** `prepare` exits non-zero and publishes no tree
 
+### Requirement: Files the connector would skip
+
+`prepare` MUST refuse, naming it, a converted file over 1,000,000 bytes, the git connector's cap, before publishing the tree.
+
+#### Scenario: Oversized article
+
+- **WHEN** a converted MultiHop-RAG article is over 1,000,000 bytes
+- **THEN** `prepare` exits non-zero, names the file and publishes no tree
+
 ### Requirement: Edited prepared trees are rebuilt
 
 A prepared tree whose files changed since its hash was recorded MUST be rebuilt from a fresh download, verified again against its pins.
@@ -128,7 +137,7 @@ A public answering run SHALL follow these harness requirements as written: One a
 
 ### Requirement: Public runs follow the harness's run mechanics
 
-Every public run SHALL follow the harness requirements Identity tokens; Resuming and transient retries; Never in pull-request CI; Isolated from service builds. An answering run SHALL also follow Tokens, cost and latency per correct answer and Missing outputs withhold the decision, and SHALL reduce citations to document IDs by the rule in Citation normalisation; its citation rate is defined by "MultiHop-RAG citations and recall", not by that requirement.
+Every public run SHALL follow the harness requirements Identity tokens; Resuming and transient retries; Never in pull-request CI; Isolated from service builds. An answering run SHALL also follow Tokens, cost and latency per correct answer, and SHALL reduce citations to document IDs by the rule in Citation normalisation; its citation rate is defined by "MultiHop-RAG citations and recall", not by that requirement.
 
 #### Scenario: Resume
 
@@ -155,7 +164,7 @@ These harness requirements SHALL apply only to Juniper Bay runs, and this change
 
 ### Requirement: Juniper Bay statistics and reporting only
 
-These harness requirements SHALL apply only to Juniper Bay runs, and this change's requirements SHALL take their place for public runs: Statistical method; Question kinds and expected values; Question coverage; Comparing runs; Sanity checks.
+These harness requirements SHALL apply only to Juniper Bay runs, and this change's requirements SHALL take their place for public runs: Statistical method; Missing outputs withhold the decision; Question kinds and expected values; Question coverage; Comparing runs; Sanity checks.
 
 #### Scenario: Two runs on a public set
 
@@ -263,7 +272,12 @@ A MultiHop-RAG run SHALL ask every question as `opencg-demo-reader`, with arms A
 
 ### Requirement: MultiHop-RAG long context
 
-A1 SHALL use the harness's long-context rule with each article's category as its division: an answerable question's divisions are its evidence articles' categories, and a null question's are every category.
+A1 SHALL use the harness's long-context rule with each article's category as its division, no showcase pack, and the public set's documents only: an answerable question's divisions are its evidence articles' categories, and a null question's are every category. The scorecard SHALL label A1 as oracle routing (evidence categories for answerable questions, every category for null ones).
+
+#### Scenario: Oracle label
+
+- **WHEN** a MultiHop-RAG scorecard is written
+- **THEN** A1's row says its categories are oracle routing
 
 #### Scenario: A null question in A1
 
@@ -347,12 +361,17 @@ The public scoring rules SHALL carry their own version, recorded in every public
 
 ### Requirement: MultiHop-RAG sample
 
-A MultiHop-RAG run SHALL use, by default, 100 questions of each type (inference, comparison, temporal, null), chosen per type by ranking SHA-256 of the committed sample seed and the question ID. `SAMPLE=<n>` SHALL take `n` per type and `SAMPLE=all` every question. The manifest SHALL record the seed, the size and a hash of the sampled IDs; a run with a non-default sample, a `LIMIT`, fewer than three runs or a model outside the plan's models is unpublishable.
+A MultiHop-RAG run SHALL use, by default, 100 questions of each type (inference, comparison, temporal, null), chosen per type by ranking SHA-256 of the committed sample seed and the question ID. `SAMPLE=<n>` SHALL take `n` per type and `SAMPLE=all` every question. The manifest SHALL record the seed, the size and a hash of the sampled IDs; a run with a sample other than the default or `all`, a `LIMIT`, fewer than three runs or a model outside the plan's models is unpublishable.
 
 #### Scenario: Stable sample
 
 - **WHEN** two runs use the same seed and size
 - **THEN** they ask the same questions
+
+#### Scenario: Every question
+
+- **WHEN** an operator runs `SAMPLE=all` with three runs on the plan's models
+- **THEN** all 2,556 questions are asked and the run can be publishable
 
 #### Scenario: Smaller sample
 
@@ -388,6 +407,20 @@ A FiQA run SHALL call no answering model, and so SHALL need no chat key, set up 
 - **WHEN** two chunks of one relevant passage are the first and third fragments
 - **THEN** that passage counts once, at rank 1
 
+### Requirement: FiQA publishability
+
+A FiQA run SHALL be publishable with at least one run over all 648 test queries when its preflight waived nothing, and MUST be unpublishable with `LIMIT` or a waived preflight.
+
+#### Scenario: One run
+
+- **WHEN** a FiQA run with one run over every test query passes its preflight
+- **THEN** its manifest marks it publishable
+
+#### Scenario: Limited
+
+- **WHEN** a FiQA run uses `LIMIT=50`
+- **THEN** its manifest marks it unpublishable
+
 ### Requirement: FiQA retrieval metrics
 
 A FiQA scorecard SHALL score nDCG@10, recall@10 and recall@100 against the test judgements as BEIR defines them, and report each arm's mean with a 95% bootstrap interval and A3 − A2 with a paired bootstrap interval.
@@ -408,7 +441,7 @@ A FiQA query whose retrieval failed for a passing reason SHALL be missing and re
 
 ### Requirement: Public results are descriptive
 
-Public scorecards SHALL report rates and paired differences with 95% bootstrap intervals (clustered by the first evidence article for MultiHop-RAG), McNemar flips for MultiHop-RAG's answer outcomes and, when anything is missing, Manski bounds. A public result MUST NOT confirm a hypothesis, decide a keep, become a reference row or be written to `bench/scorecards/LEDGER.md`, and this change MUST NOT change the pre-registered Juniper Bay hypotheses, their Holm family or the keep rule.
+Public scorecards SHALL report rates and paired differences with 95% bootstrap intervals (clustered by the first evidence article for MultiHop-RAG) and McNemar flips for MultiHop-RAG's answer outcomes, subject to "The missing rule on public scorecards". A public result MUST NOT confirm a hypothesis, decide a keep, become a reference row or be written to `bench/scorecards/LEDGER.md`, and this change MUST NOT change the pre-registered Juniper Bay hypotheses, their Holm family or the keep rule.
 
 #### Scenario: No ledger entry
 
@@ -430,9 +463,18 @@ Public scorecards SHALL report rates and paired differences with 95% bootstrap i
 - **WHEN** a MultiHop-RAG scorecard is built
 - **THEN** each set's rate shows its number of clusters and estimated design effect
 
+### Requirement: Confidential fragments are reported
+
+A public scorecard SHALL report, per arm, how many confidential fragments were shown to `opencg-demo-reader`, waived runs included.
+
+#### Scenario: Waived stack with packs
+
+- **WHEN** a waived MultiHop-RAG run's A2 returned two confidential pack fragments
+- **THEN** A2's row reports two confidential fragments shown
+
 ### Requirement: The missing rule on public scorecards
 
-The harness's 5% missing rule SHALL withhold, on a public scorecard, a rate and every paired difference involving an arm with more than 5% of that set's conversations (or, for FiQA, queries) missing, showing the missing shares instead, with Manski bounds for MultiHop-RAG. A planned conversation or query with no record SHALL count as missing (`not_run`).
+On a public scorecard, at or under 5% of a set's conversations (or, for FiQA, queries) missing, a rate and paired difference SHALL be shown, with Manski bounds beside a MultiHop-RAG difference when anything is missing. Above 5% for an arm, its rate and every paired difference involving it SHALL be withheld, showing the missing shares instead, with Manski bounds for MultiHop-RAG only. A planned conversation or query with no record SHALL count as missing (`not_run`).
 
 #### Scenario: Stopped run
 
@@ -462,6 +504,25 @@ The harness's 5% missing rule SHALL withhold, on a public scorecard, a rate and 
 
 - **WHEN** the same run folder is scored twice, with `bench/prices.yaml` edited in between
 - **THEN** both scorecards are byte for byte the same, priced from the run folder's copy
+
+### Requirement: Public offline verification
+
+Before scoring, `bench-public-report` SHALL check the run folder against its manifest: each copied input's SHA-256, the prepared tree's hash against the run's, and the run's public scorer version against the checkout's. A mismatch in the inputs or the tree MUST stop the report; a different scorer version MUST mark the scorecard unpublishable and say why.
+
+#### Scenario: Edited copy
+
+- **WHEN** the run folder's copy of `prices.yaml` no longer matches the manifest's hash
+- **THEN** the report exits non-zero and names the file
+
+#### Scenario: Different tree
+
+- **WHEN** the prepared tree's hash differs from the one the run recorded
+- **THEN** the report exits non-zero and says the set isn't the one the run used
+
+#### Scenario: Newer scorer
+
+- **WHEN** the run recorded public scorer `public-1` and the checkout's is `public-2`
+- **THEN** the scorecard is written, marked unpublishable, and names both versions
 
 ### Requirement: Public baseline comparisons
 
