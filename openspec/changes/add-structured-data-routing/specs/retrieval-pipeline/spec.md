@@ -118,8 +118,8 @@ When routing triggers, the pipeline SHALL ask the `opencg.admin` policy for acti
 #### Scenario: Caller without the action
 
 - **WHEN** routing triggers for a caller whose roles do not hold `route.structured`
-- **THEN** `routing` is `null`, exactly as when routing does not trigger
-- **AND** no external request is made
+- **THEN** the response's `routing` is `null`, as when routing does not trigger, and no external request is made
+- **AND** the usage entry, the span and the counter still record the deny
 
 #### Scenario: Policy unavailable
 
@@ -144,7 +144,7 @@ With an allow in `hint` mode, `routing` SHALL be an object with `server` (the co
 
 ### Requirement: Forwarding with the caller's identity
 
-With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with the question only for a caller whose verified OIDC token's `aud` includes `routing.structured.audience`. Each request MUST carry the caller's own `Authorization` value and the correlation ID, and MUST NOT follow redirects. The pipeline MUST NOT send an API key, the stub identity or a credential of its own; without a qualifying token it SHALL return the hint and send nothing.
+With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with the question only for a caller whose verified OIDC token has an `aud` entry equal to `routing.structured.audience`. Each request MUST carry the caller's own `Authorization` value and the correlation ID, and MUST NOT follow redirects. The pipeline MUST NOT send an API key, the stub identity or a credential of its own; without a qualifying token it SHALL return the hint and send nothing.
 
 #### Scenario: Forward as the caller
 
@@ -154,7 +154,7 @@ With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with th
 
 #### Scenario: Token without the server's audience
 
-- **WHEN** routing triggers in `forward` mode for an OIDC caller whose token's `aud` is only `opencg`
+- **WHEN** routing triggers in `forward` mode for an OIDC caller whose token's only `aud` entry is `opencg`, or an entry that merely contains the configured audience as a substring
 - **THEN** no request reaches the fake MCP server
 - **AND** `routing.status` is `suggested`
 
@@ -177,7 +177,13 @@ With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with th
 
 ### Requirement: Forwarded result
 
-After a successful forward, `routing.status` SHALL be `forwarded`, `routing.result` SHALL be the text content of the tool's result cut to `max_result_chars`, and `routing.truncated` SHALL be true only when it was cut. The result MUST NOT be added to `fragments`, counted against the token budget, or included in `final_context_hash`.
+After a successful forward, `routing.status` SHALL be `forwarded`, `routing.result` SHALL be the tool result's text cut to `max_result_chars`, and `routing.truncated` SHALL be true only when it was cut. `routing.note` SHALL tell the model to answer from `result` and that the coverage note concerns the fragments only. The result MUST NOT be added to `fragments`, counted against the token budget, or included in `final_context_hash`.
+
+#### Scenario: Forwarded answer and coverage note together
+
+- **WHEN** a forward succeeds and coverage is `none`, with its note to say the answer can't be found
+- **THEN** the response has both `coverage` and `routing`
+- **AND** `routing.note` says to answer from `"result"` and that the coverage note is about the document fragments only
 
 #### Scenario: Result kept apart from the fragments
 

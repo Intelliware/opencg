@@ -119,7 +119,9 @@ It never uses fragment text, denied candidates, catalogue-wide counts or anythin
 The note is fixed text with the configured strings filled in:
 
 - `suggested`: `The returned fragments don't answer this well, and it reads as a question about figures held in a database. The structured-data server "<name>" may answer it with its tool "<tool>"[: <description>].`
-- `forwarded`: `openCG asked the structured-data server "<name>" this question as you; its answer is in "result". It comes from that server, not from a document fragment: cite it as "<name>".`
+- `forwarded`: `openCG asked the structured-data server "<name>" this question as you; its answer is in "result". Answer from "result" and cite it as "<name>": the coverage note is about the document fragments only, not this answer.`
+
+On a forward, coverage is `none` or `weak` by construction, so the same text also holds coverage's note telling the model to say it can't find the answer. The forwarded note says which instruction applies to what: coverage judges the fragments, and the forwarded answer stands on its own. Coverage's note is left unchanged, so `add-answerability-check`'s wording stays the same in every arm.
 - `failed`: `openCG could not get an answer from the structured-data server "<name>". It may answer the question directly with its tool "<tool>"[: <description>].`
 
 ### D6. Forwarding propagates the caller's own token, and nothing else
@@ -161,10 +163,10 @@ The headers:
 
 The responses:
 - **Status:** `initialize` and `tools/call` must answer 200, and `notifications/initialized` 200 or 202. Any other status, including a 3xx redirect, which `httpx` returns as is because redirects are off, raises `http_<status>`.
-- **Body:** `application/json` or `text/event-stream`. For a stream, the client parses each event's `data:` as JSON and stops at the first JSON-RPC response whose `id` matches the request. The SSE `id:` line is a resumability marker, not the JSON-RPC ID, so it is ignored. Server requests and notifications on the stream are skipped. Any other content type is `protocol`.
+- **Body:** for `initialize` and `tools/call`, `application/json` or `text/event-stream`. The answer to `notifications/initialized` is not read, so an empty 202 with no `Content-Type` is fine. For a stream, the client parses each event's `data:` as JSON and stops at the first JSON-RPC response whose `id` matches the request. The SSE `id:` line is a resumability marker, not the JSON-RPC ID, so it is ignored. Server requests and notifications on the stream are skipped. Any other content type is `protocol`.
 - **Result:** the `text` items of the result's `content`, joined with blank lines. A result with no text item (empty, or only images or resources) is `protocol`, because the agent would get nothing to read.
 - **Size:** a response body over 1 MiB is `protocol`. The body is read in chunks and the read stops at the cap, so a misbehaving server can't exhaust memory. `max_result_chars` then cuts the text.
-- **Time:** steps 1 to 3 together run under one `asyncio.timeout(timeout_seconds)`, so three slow requests can't add up past the cap. Expiry is `timeout`.
+- **Time:** steps 1 to 3 together run under one `asyncio.timeout(timeout_seconds)`, so three slow requests can't add up past the cap. The `httpx` client's own per-request timeout is set to `timeout_seconds` too, not its 5-second default, which would cut a slow text-to-SQL answer short. Both `TimeoutError` and `httpx.TimeoutException` are `timeout`.
 
 `isError: true` raises `tool_error`, a JSON-RPC `error` `rpc_error`, an `httpx` connection error `transport`, and a missing or malformed response `protocol`. Each raises `StructuredCallError(reason)`.
 
@@ -213,7 +215,9 @@ The benchmark's configuration hash (`bench/src/opencg_bench/manifest.py`) covers
 - the embedding model digest;
 - the OPA revision.
 
-So the hash moves when this change merges, as it does for any code change: the code trees change, `opencg.yaml` gains the switched-off block, and the new `route.structured` action changes the OPA revision. What stays the same while the switch is off is the arms' tool list and every tool result's text, so later rows remain comparable with earlier ones. The demo's settings go in `.env`, never in the committed `opencg.yaml`. A run with them still in `.env` names a different stack, as it should, so unset them before any benchmark run (tasks 8.2 and 8.3 say so).
+So the hash moves when this change merges, as it does for any code change: the code trees change, `opencg.yaml` gains the switched-off block, and the new `route.structured` action changes the OPA revision. What stays the same while the switch is off is the arms' tool list and every tool result's text, so later rows remain comparable with earlier ones.
+
+The demo's settings go in `.env`, never in the committed `opencg.yaml`. Compose passes `.env` to the services through `env_file`, and whether those values appear in the rendered configuration depends on how `docker compose config` resolves `env_file`. So the hash can't be relied on to tell a run with routing left on from one without, as `add-answerability-check` D8 also notes for `.env` toggles. Before any benchmark run, the operator unsets the settings, recreates the pipeline (`make up-d` doesn't recreate a container whose `env_file` alone changed), and checks that a cued question returns `routing: null` (tasks 8.2 and 8.3).
 
 ### D13. Overlap with in-flight work
 
