@@ -58,6 +58,6 @@
 
 ## 9. Verify and ship
 
-- [ ] 9.1 Offline: `make lint typecheck test-pipeline test-shared test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows` and `openspec validate add-rerank-and-compression --strict`
+- [x] 9.1 Offline: `make lint typecheck test-pipeline test-shared test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows` and `openspec validate add-rerank-and-compression --strict`. All green on 2026-12-10, with `test-ingestion` and `test-scripts` too: pipeline 268, shared 106, ingestion 141, bench 781, scripts 410, OPA 39/39, gitleaks no leaks
 - [ ] 9.2 Commit, push, open the pull request
 - [ ] 9.3 After the keep decision, and after `improve-retrieval-basics` is archived: check this change's MODIFIED "Entitlement enforcement at assembly" still contains that change's archived text (update it if not). If kept, turn compression on by default first: the "Rerank and compression switches" requirement and its scenario, `opencg.yaml`, the config default and its test (design D8; rerank's default is open question 1). Re-validate, run `openspec archive add-rerank-and-compression`, and delete the roadmap item in the same pull request
