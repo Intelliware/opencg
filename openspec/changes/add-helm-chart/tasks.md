@@ -6,8 +6,8 @@
 
 ## 1. Preflight `kubernetes` target (`scripts/`)
 
-- [ ] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`) and `--service` (per-service required secrets); the three rule differences in design D7; one line per violation, never a value.
-- [ ] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, `--service` required secrets per service, and the `local` target unchanged.
+- [ ] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`) and `--service` (per-service required secrets that replace the app-file list from `add-local-prod-profile`; no Keycloak file; Keycloak-only refusal unchanged); the three rule differences in design D7; one line per violation, never a value.
+- [ ] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, `--service` required secrets per service, a Keycloak-only variable refused under `--service admin-ui` with no Keycloak file, and the `local` target unchanged.
 
 ## 2. Chart skeleton and sync
 
@@ -35,7 +35,7 @@
 
 - [ ] 5.1 `deploy/helm/opencg/ci/minimal-values.yaml` and `ci/full-values.yaml` (Ingress, OTLP, scrape annotations, replicas 2), with placeholder hosts and Secret names only.
 - [ ] 5.2 `scripts/render-chart-env.py`: rendered manifests to one env file per app service (pipeline, ingestion, MCP server, admin UI), `secretKeyRef` as `<secret:NAME/KEY>` (design D7).
-- [ ] 5.3 `scripts/check-chart.py`: no `Secret`, forced env, env names vs compose for the four app services, schema Job gets only `OPENCG__POSTGRES__URL`, OPA gets no `OPENCG__*`, managed-name list complete, hardening fields (including `readOnlyRootFilesystem`), Service types, preflight per app service with `--service`, bad fixtures fail with their expected message (design D11).
+- [ ] 5.3 `scripts/check-chart.py`: no `Secret`, forced env (environment and auth mode in all four app containers; `OPENCG__AUTH__API_KEYS_FILE` and `OPENCG__MCP__HTTP_TOKEN` absent from every container, admin UI included), env names vs compose for the four app services, schema Job gets only `OPENCG__POSTGRES__URL`, OPA gets no `OPENCG__*`, managed-name list complete, hardening fields (including `readOnlyRootFilesystem`), Service types, preflight per app service with `--service`, bad fixtures fail with their expected message (design D11).
 - [ ] 5.4 `scripts/tests/chart-fixtures/bad-*.yaml`: one per forbidden case in the spec (plain-text secret, forced setting, API keys file, `http` issuer, Ingress without TLS, missing registry, missing issuer, unknown key, `dev-only-` value, ingestion replicas 2, a managed setting such as `OPENCG__QDRANT__URL` or `OPENCG__OPA__URL` in `settings`); `scripts/tests/test_check_chart.py` on canned manifests.
 - [ ] 5.5 `Makefile`: `check-chart` (in `ci-static`), `chart-sync`, `chart-package` (into `dist/`); `.PHONY` and `help`; `.gitignore` `dist/`.
 - [ ] 5.6 `.github/workflows/ci.yml`: `make check-chart` in `static`; `make chart-package` and artifact upload on `main`.

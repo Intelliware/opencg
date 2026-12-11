@@ -25,7 +25,7 @@ The chart MUST fail to render, naming the missing value, unless values give the 
 
 ### Requirement: Chart forces production and OIDC
 
-Every openCG container the chart renders MUST have `OPENCG__ENVIRONMENT=production` and `OPENCG__AUTH__MODE=oidc` as literal values, and MUST NOT have `OPENCG__AUTH__API_KEYS_FILE`, `OPENCG__MCP__HTTP_TOKEN`, a removed stopgap setting, an `OPENCG__IDENTITY__*` setting or a `KC_*` or `KEYCLOAK_*` setting. No value SHALL change this.
+Every openCG container the chart renders MUST have `OPENCG__ENVIRONMENT=production` and `OPENCG__AUTH__MODE=oidc` as literal values, and MUST NOT have `OPENCG__AUTH__API_KEYS_FILE`, `OPENCG__MCP__HTTP_TOKEN`, a removed stopgap setting, an `OPENCG__IDENTITY__*` setting or a `KC_*` or `KEYCLOAK_*` setting; the chart omits these names rather than setting them empty. No value SHALL change this.
 
 #### Scenario: Values cannot select another environment
 
@@ -160,7 +160,7 @@ The chart SHALL include a `helm test` Pod that fails if the issuer's discovery d
 
 ### Requirement: Preflight kubernetes target
 
-`scripts/check-production-env.py` SHALL take `--target local|kubernetes` (default `local`, unchanged) and `--service <name>`, which limits required secrets to that service's own. The `kubernetes` target MUST allow a non-loopback bind address, require `https` for the issuer and every `*__PUBLIC_URL`, and accept a `<secret:NAME/KEY>` marker as a set secret; all other rules stay the same.
+`scripts/check-production-env.py` SHALL take `--target local|kubernetes` (default `local`, unchanged) and `--service <name>`, which replaces the app file's required secrets with that service's own; no Keycloak file is passed. The `kubernetes` target MUST allow a non-loopback bind address, require `https` for the issuer and every `*__PUBLIC_URL`, and accept a `<secret:NAME/KEY>` marker as a set secret. All other rules, including the Keycloak-only refusal, stay the same.
 
 #### Scenario: Kubernetes bind address allowed
 
@@ -176,6 +176,11 @@ The chart SHALL include a `helm test` Pod that fails if the issuer's discovery d
 
 - **WHEN** an MCP server env file with no Postgres, Qdrant or Valkey URL is checked with `--target kubernetes --service mcp-server`
 - **THEN** the check reports no missing-secret violation, while the same file checked with `--service pipeline` names `OPENCG__POSTGRES__URL`
+
+#### Scenario: Keycloak-only variable refused per service
+
+- **WHEN** an admin UI env file that sets `OPENCG__KEYCLOAK__ADMIN_PASSWORD` is checked with `--target kubernetes --service admin-ui`
+- **THEN** the check names the setting without printing its value and exits non-zero, and reports no missing Keycloak secret
 
 ### Requirement: Offline chart checks in CI
 
