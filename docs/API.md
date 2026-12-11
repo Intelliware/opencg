@@ -27,11 +27,19 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 | Method and path | Purpose |
 |---|---|
-| `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; entities the caller may not see are not listed |
+| `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; lists and counts only the entities you may see |
+| `GET /entities/sources` | Your visible entity counts per source, largest first: `{items: [{source, count}], total}` |
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
+
+The entity list, the source counts and vector search show only what you may see, and say nothing about the rest:
+
+- Each `GET /entities` page is full while visible entities remain, and `total` counts visible entities only. A `classification` filter you may not see returns no items and `total: 0`, just like a classification no entity has.
+- `GET /entities/sources` counts the same entities as an unfiltered `GET /entities`, tombstoned ones included, so its `total` equals the list's `total`.
+- `POST /search/vector` returns `top_k` hits whenever that many visible, live entities match, after scanning at most 1,000 points.
+- If the access policy can't be reached, these routes return `503` with the body `{"code": "policy_unavailable", "message": "access policy unavailable"}`.
 
 ### Knowledge graph
 
