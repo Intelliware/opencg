@@ -40,6 +40,35 @@ Any other key is rejected with `invalid_arguments`. A filter can't widen access:
 { "query": "What is the NSF fee?", "filters": { "classification": "public" } }
 ```
 
+### Coverage: when the catalogue may not answer
+
+Retrieval always returns its best fragments, even when none of them answers the question. When an operator turns on coverage (see [`OPERATIONS.md`](./OPERATIONS.md#answerability-coverage)), the result also carries a `coverage` object for the model to read. It says which words of the question appear in the returned fragments, so the model can say it can't find an answer instead of quoting a nearby figure.
+
+Coverage looks only at the fragments you received, after access control and the token budget. It never reveals anything about documents you may not read, and it makes no model call. With coverage off, the result has no `coverage` key.
+
+```json
+{
+  "correlation_id": "4d1c…",
+  "fragments": ["…"],
+  "coverage": {
+    "level": "partial",
+    "terms": [
+      { "term": "Kestrel", "fragments": 0 },
+      { "term": "fee", "fragments": 3 }
+    ],
+    "term_coverage": 0.5,
+    "top_dense_score": 0.71,
+    "note": "No fragment mentions \"Kestrel\". If the answer depends on them, say you cannot find it rather than give a nearby value."
+  }
+}
+```
+
+- `terms`: each content word of the question, as you typed it, with how many returned fragments contain it. Common words such as "what" or "the" are left out, and "fees" matches "fee".
+- `term_coverage`: the share of those words found in at least one fragment.
+- `top_dense_score`: how close the best fragment is in meaning, from 0 to 1, when one came from semantic search.
+- `level`: `strong` (every word found), `partial` (some word missing), `weak` (most words missing, or no close match) or `none` (no fragments).
+- `note`: one or two sentences of advice for the model, absent when the level is `strong`.
+
 ## Local connection with Docker (stdio)
 
 The portable option runs the **already-built compose image** on openCG's Docker network, so you don't need a local Node install, a build or absolute paths. It works in `none` auth mode, the `.env.example` default.

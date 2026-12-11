@@ -12,6 +12,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
+| Coverage | Do they answer it? | Off by default. Which words of the question the returned fragments contain, and how close the best one is, with advice for the model. No model call |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
 Intent classification, reranking and token-budget compression are planned stages; see [`ROADMAP.md`](../ROADMAP.md).

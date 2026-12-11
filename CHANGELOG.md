@@ -21,6 +21,13 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Answerability coverage, off by default** (`add-answerability-check`). With `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true`, `/retrieve` and the text of `retrieve_for_context`'s result carry `coverage`:
+  - which words of the question the returned fragments contain;
+  - the best dense similarity;
+  - a level (`strong`, `partial`, `weak`, `none`);
+  - a note that tells the model to say it can't find the answer rather than give a nearby value.
+
+  It makes no model call, looks only at the fragments the caller receives, and adds a `pipeline.coverage` span and `opencg_retrieval_coverage_total{tenant,level}`. `/retrieve` always has the `coverage` key, `null` when off; the MCP text has no `coverage` key when off. The benchmark decides whether it stays.
 - **Retrieval fixes** (`improve-retrieval-basics`):
   - keyword search uses English stemming over a stored, title-weighted column, matches a chunk on any of the query's terms, ranks chunks with more of them first, and no longer returns whole files beside their own chunks;
   - chunks are embedded with nomic's document prefix, the document title (from front matter or the first heading) and their Markdown heading path, and queries with the query prefix;

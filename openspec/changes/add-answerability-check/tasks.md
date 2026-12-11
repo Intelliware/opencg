@@ -33,8 +33,8 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 `docs/MCP.md` ("What `retrieve_for_context` returns": coverage, its levels and the note), `docs/API.md` (`/retrieve`'s `coverage`), `docs/OPERATIONS.md` (the `OPENCG__RETRIEVAL__COVERAGE__*` settings, the counter, rollback), `docs/ARCHITECTURE.md` (the stage table). Run `make check-docs`
-- [ ] 4.2 `CHANGELOG.md` entry under Unreleased, Added
+- [x] 4.1 `docs/MCP.md` ("What `retrieve_for_context` returns": coverage, its levels and the note), `docs/API.md` (`/retrieve`'s `coverage`), `docs/OPERATIONS.md` (the `OPENCG__RETRIEVAL__COVERAGE__*` settings, the counter, rollback), `docs/ARCHITECTURE.md` (the stage table). Run `make check-docs`
+- [x] 4.2 `CHANGELOG.md` entry under Unreleased, Added
 
 ## 5. Offline checks
 
