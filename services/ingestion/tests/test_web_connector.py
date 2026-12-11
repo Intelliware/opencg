@@ -873,3 +873,61 @@ def test_allow_private_hosts_normalises_ipv6_literals_and_rejects_bad_ones():
     for bad in ("[::1]:8080", "[not-an-ip]", "[127.0.0.1]", "[::1"):
         with pytest.raises(ValidationError):
             WebOptions(start_urls=["https://docs.example.com/"], allow_private_hosts=[bad])
+
+
+def test_encoded_dot_segments_cannot_escape_allowed_prefix(site):
+    site.page(
+        START,
+        '<a href="/handbook/%2e%2e/admin">a</a>'
+        '<a href="/handbook/..%2fadmin">b</a>'
+        '<a href="/handbook/..%5cadmin">c</a>'
+        "<p>Handbook index</p>",
+    )
+    site.page(f"{HOST}/admin", "<p>Secret admin</p>")
+    with _connector() as connector:
+        changes = connector.list_changes(None)
+    assert _uris(changes) == [f"web://handbook/{START}"]
+    assert all("admin" not in u for u, _, _ in site.requests)
+
+
+def test_robots_txt_redirect_outside_scope_marks_origin_unavailable(site):
+    site.redirect(f"{HOST}/robots.txt", f"{HOST}/admin/secret", status=302)
+    site.page(f"{HOST}/admin/secret", "User-agent: *\nAllow: /\n")
+    site.page(START, "<p>Handbook</p>")
+    with _connector() as connector, pytest.raises(WebCrawlError, match="robots.txt"):
+        connector.list_changes(None)
+    assert f"{HOST}/admin/secret" not in [u for u, _, _ in site.requests]
+
+
+def test_robots_txt_redirect_to_another_host_marks_origin_unavailable(site):
+    other = "https://evil.example.com"
+    site.redirect(f"{HOST}/robots.txt", f"{other}/robots.txt", status=302)
+    site.robots("User-agent: *\nAllow: /\n", host=other)
+    site.page(START, "<p>Handbook</p>")
+    with _connector() as connector, pytest.raises(WebCrawlError, match="robots.txt"):
+        connector.list_changes(None)
+    assert f"{other}/robots.txt" not in [u for u, _, _ in site.requests]
+
+
+def test_robots_txt_redirect_within_allowed_prefix_is_followed(site):
+    site.redirect(f"{HOST}/robots.txt", f"{START}robots.txt", status=302)
+    site.routes[f"{START}robots.txt"] = Route(
+        200,
+        b"User-agent: *\nDisallow: /handbook/private/\n",
+        {"Content-Type": "text/plain"},
+    )
+    site.page(START, _html("private/a", "public"))
+    site.page(f"{START}private/a", "<p>Private</p>")
+    site.page(f"{START}public", "<p>Public</p>")
+    with _connector() as connector:
+        changes = connector.list_changes(None)
+    assert _uris(changes) == [f"web://handbook/{START}", f"web://handbook/{START}public"]
+
+
+def test_canonical_after_page_budget_does_not_fetch_other_origin_robots_txt(site):
+    other = "https://kb.example.com"
+    site.page(START, _html(head=f'<link rel="canonical" href="{other}/kb/a">', body="index"))
+    with _connector(max_pages=1, allowed_prefixes=[START, f"{other}/kb/"]) as connector:
+        changes = connector.list_changes(None)
+    assert f"{other}/robots.txt" not in [u for u, _, _ in site.requests]
+    assert changes.complete is False

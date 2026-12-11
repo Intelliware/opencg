@@ -69,6 +69,7 @@ from opencg_ingestion.web_html import (
 USER_AGENT = f"{ROBOTS_TOKEN}/1.0 (+https://github.com/Intelliware/opencg)"
 MAX_URL_CHARS = 2000
 ROBOTS_MAX_BYTES = 512 * 1024
+ROBOTS_MAX_REDIRECTS = 3
 PAGE_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 CURSOR_PREFIX = "web1:"
 _MAX_CURSOR_BYTES = 20_000_000
@@ -260,7 +261,7 @@ class _Crawler:
             allow_private_hosts=private,
             timeout_seconds=self.o.timeout_seconds,
             max_bytes=ROBOTS_MAX_BYTES,
-            max_redirects=3,
+            max_redirects=0,
         )
         self.started = connector._clock()
         self.deadline = self.started + self.o.max_run_minutes * 60
@@ -327,13 +328,34 @@ class _Crawler:
         """The origin's rules, read once per crawl just before its first page.
 
         robots.txt isn't paced: the delay (and `Crawl-delay`, which only it can
-        tell) applies between page requests.
+        tell) applies between page requests. Redirects are followed manually
+        only to this origin's `/robots.txt` or an allowed prefix.
         """
         origin = self._origin(url)
         if origin in self.robots:
             return self.robots[origin]
         try:
-            response = self._get(f"{origin}/robots.txt", self.robots_policy)
+            target = f"{origin}/robots.txt"
+            seen = {target}
+            response: SafeResponse | None = None
+            for _ in range(ROBOTS_MAX_REDIRECTS + 1):
+                response = self._get(target, self.robots_policy)
+                if response.location is None:
+                    break
+                next_url = normalise_url(response.location, target)
+                if next_url is None:
+                    raise FetchError("robots.txt redirected to an unusable URL")
+                if target.startswith("https:") and next_url.startswith("http:"):
+                    raise FetchError("robots.txt redirected from https to http")
+                if not (next_url == f"{origin}/robots.txt" or self.in_scope(next_url)):
+                    raise FetchError("robots.txt redirected outside the allowed scope")
+                if next_url in seen:
+                    raise FetchError("robots.txt redirect loop")
+                seen.add(next_url)
+                target = next_url
+            else:
+                raise FetchError("robots.txt had too many redirects")
+            assert response is not None
             robots = _Robots(Protego.parse(response.content.decode("utf-8", errors="replace")))
         except HttpStatusError as exc:
             if 400 <= exc.status_code < 500:
@@ -411,6 +433,7 @@ class _Crawler:
         nofollow = "nofollow" in directives
 
         canonical = page.canonical
+        has_budget = r.requests < self.o.max_pages and self.c._clock() < self.deadline
         if (
             not canonical_target
             and canonical is not None
@@ -418,15 +441,18 @@ class _Crawler:
             and self._crawlable(canonical)
             and self.result.outcomes.get(canonical) != "alias"
         ):
-            target_robots = self.robots_for(canonical)
-            if target_robots.parser is None:
-                self._fail(url, target_robots.error or "robots.txt unavailable")
-                return
-            if target_robots.allows(canonical):
-                r.outcomes[url] = "alias"
-                self.enqueue(canonical, depth, canonical=True, follow=follow)
-                self._follow(page.links, depth, follow and not nofollow)
-                return
+            if canonical in r.outcomes or has_budget:
+                target_robots = self.robots_for(canonical)
+                if target_robots.parser is None:
+                    self._fail(url, target_robots.error or "robots.txt unavailable")
+                    return
+                if target_robots.allows(canonical):
+                    r.outcomes[url] = "alias"
+                    self.enqueue(canonical, depth, canonical=True, follow=follow)
+                    self._follow(page.links, depth, follow and not nofollow)
+                    return
+            else:
+                r.truncated = True
 
         if "noindex" in directives:
             r.outcomes[url] = "noindex"

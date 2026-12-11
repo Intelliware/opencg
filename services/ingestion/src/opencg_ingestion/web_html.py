@@ -75,6 +75,8 @@ _COLON_DIRECTIVES = frozenset(
 _SPACES = re.compile("[ \t\r\f\v\u00a0]+")
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.I)
 _HEADER_CHARSET = re.compile(r"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.I)
+_ENCODED_DOT = re.compile(r"%2[eE]")
+_PATH_SEP = re.compile(r"[/\\]|%2[fF]|%5[cC]")
 
 
 class Unsupported(ValueError):
@@ -140,7 +142,12 @@ def normalise_url(url: str, base: str | None = None) -> str | None:
         (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
     ):
         netloc += f":{port}"
-    path = quote(_remove_dot_segments(parts.path), safe="/%:@!$&'()*+,;=-._~") or "/"
+    raw_path = _ENCODED_DOT.sub(".", parts.path)
+    lower_path = raw_path.lower()
+    if "\\" in raw_path or "%2f" in lower_path or "%5c" in lower_path:
+        if any(seg in (".", "..") for seg in _PATH_SEP.split(raw_path)):
+            raw_path = _PATH_SEP.sub("/", raw_path)
+    path = quote(_remove_dot_segments(raw_path), safe="/%:@!$&'()*+,;=-._~") or "/"
     query = quote(parts.query, safe="/%:@!$&'()*+,;=-._~?")
     return urlunsplit((scheme, netloc, path, query, ""))
 

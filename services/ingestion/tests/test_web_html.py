@@ -246,3 +246,23 @@ def test_self_closing_xhtml_tags_do_not_corrupt_state():
     )
     assert parsed.text == "Hello world"
     assert not parsed.text.startswith("#")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("https://docs.example.com/handbook/%2e%2e/admin", "https://docs.example.com/admin"),
+        ("https://docs.example.com/handbook/%2E%2E/admin", "https://docs.example.com/admin"),
+        ("https://docs.example.com/handbook/..%2fadmin", "https://docs.example.com/admin"),
+        ("https://docs.example.com/handbook/%2e%2e%2fadmin", "https://docs.example.com/admin"),
+        ("https://docs.example.com/handbook/..%5cadmin", "https://docs.example.com/admin"),
+        ("https://docs.example.com/handbook/..\\admin", "https://docs.example.com/admin"),
+        (
+            "https://docs.example.com/handbook/sub%2f..%2f..%2fadmin",
+            "https://docs.example.com/admin",
+        ),
+        ("https://docs.example.com/handbook/%2e/leave", "https://docs.example.com/handbook/leave"),
+    ],
+)
+def test_encoded_dot_segments_collapse_before_scope_checks(raw, expected):
+    assert normalise_url(raw) == expected
