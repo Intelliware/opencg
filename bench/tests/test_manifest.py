@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from opencg_bench import manifest
+
+
+def test_redact_compose_hides_secret_values() -> None:
+    text = (
+        "services:\n  pipeline:\n    environment:\n"
+        "      OPENCG__OLLAMA__API_KEY: sk-live-123\n"
+        "      OPENCG__POSTGRES__PASSWORD: hunter2\n"
+        "      OPENCG__MCP__HOST_PORT: '8181'\n"
+        "      - KC_BOOTSTRAP_ADMIN_PASSWORD=pw\n"
+    )
+    out = manifest.redact_compose(text)
+    assert "sk-live-123" not in out and "hunter2" not in out and "=pw" not in out
+    assert "OPENCG__MCP__HOST_PORT: '8181'" in out
+
+
+def test_configuration_hash_changes_with_each_input() -> None:
+    base = dict(trees={"services": "a"}, compose_redacted="c", embedding_digest="d", opa_rev="o")
+    h = manifest.configuration_hash(**base)
+    for key, value in [
+        ("trees", {"services": "b"}),
+        ("compose_redacted", "x"),
+        ("embedding_digest", "y"),
+        ("opa_rev", "z"),
+    ]:
+        assert manifest.configuration_hash(**{**base, key: value}) != h
+
+
+def _repo(tmp_path: Path) -> Path:
+    run = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+    (tmp_path / "services").mkdir()
+    (tmp_path / "services" / "a.py").write_text("x = 1\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+    return tmp_path
+
+
+def test_dirty_paths_detects_changes_under_clean_paths(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    assert manifest.dirty_paths(repo) == []
+    (repo / "services" / "a.py").write_text("x = 2\n")
+    (repo / "notes.txt").write_text("outside the clean paths\n")
+    assert manifest.dirty_paths(repo) == ["services/a.py"]

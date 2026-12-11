@@ -37,13 +37,12 @@ These are known, deliberate stopgaps. Reports that only restate them are welcome
 
 ## Dependency advisories
 
-CI fails a pull request that introduces a high or critical advisory (`dependency-review`), and Dependabot raises updates weekly. As of 2026-11-10 these moderate and low advisories remain, each needing a major-version upgrade. Most are in development tooling that never ships in an image; the table says which ship:
+CI fails a pull request that introduces a high or critical advisory (`dependency-review`), and Dependabot raises updates weekly. Fixes for transitive npm packages are pinned with `pnpm.overrides` in the root `package.json`. As of 2026-12-10 these advisories remain; the table says which ship in an image:
 
 | Package | Severity | Advisory | Why it remains |
 |---|---|---|---|
-| `esbuild` (Storybook, `tsx`) | moderate, low | [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99), [GHSA-g7r4-m6w7-qqqr](https://github.com/advisories/GHSA-g7r4-m6w7-qqqr) | Development only; affects esbuild's dev server. |
-| `uuid` (Storybook addon-actions) | moderate | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) | Development only; the fix is in v11. |
-| `glob` (Storybook docgen) | moderate | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) | Development only; the fix is in v14. |
-| `minimatch` (Storybook docgen, ESLint) | moderate | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | Development only; the fix is in v11. |
-| `@hono/node-server` (MCP server, via the MCP SDK) | moderate | [GHSA-rmxm-3fg6-px4f](https://github.com/advisories/GHSA-rmxm-3fg6-px4f) | Ships in the MCP server image, but neither the SDK nor openCG calls the vulnerable `serveStatic`; the fix is in v2. |
 | `graphifyy` (ingestion) | moderate | [GHSA-pcc4-rvhr-2pr8](https://github.com/advisories/GHSA-pcc4-rvhr-2pr8) (its Fortran extractor's `#include` handling) | Ships in the ingestion image and can be reached by ingesting a repository with Fortran sources. The `<0.9` pin is the archived `adopt-graphifyy` contract, so the upgrade needs its own OpenSpec change. |
+| `ws` 8.18.1, bundled inside `vite` 6.4.6 (Storybook's dev server) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach a copy compiled into Vite's own files, and no Vite 6 release has the fix. Storybook 8.6 accepts Vite 6 at most, so this clears with a Storybook upgrade that allows a newer Vite. |
+| `ws` 8.21.0, bundled inside `playwright-core` 1.65 (admin UI end-to-end tests) | high | [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) | Development only. The `ws` override can't reach Playwright's bundled copy, and 1.65.2, the latest release, still bundles 8.21.0. This clears with the first Playwright release that bundles `ws` 8.23.0 or later. |
+
+`pnpm audit` and Dependabot read only `pnpm-lock.yaml`, so they don't report the bundled `ws` copies. Check the version a parent bundles when you upgrade it.

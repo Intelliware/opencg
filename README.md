@@ -58,11 +58,15 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make up-d
    ```
 
+   When the command returns, run `make ps` and wait until every service shows `(healthy)`.
+
 3. Ingest a public repository:
 
    ```bash
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
+
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
 
 4. Ask the pipeline a question directly:
 
@@ -237,6 +241,7 @@ Not built yet: connectors beyond git, intent classification, reranking, backgrou
 | Every HTTP endpoint | [`docs/API.md`](./docs/API.md) |
 | Running the stack: ports, sign-in, policy, ingestion, observability, troubleshooting | [`docs/OPERATIONS.md`](./docs/OPERATIONS.md) |
 | The banking demo and its scripts | [`docs/DEMO.md`](./docs/DEMO.md) |
+| The benchmark: arms, scoring, running it and reading the scorecard | [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) |
 | The knowledge-graph extraction prompt | [`docs/EXTRACTOR_PROMPT.md`](./docs/EXTRACTOR_PROMPT.md) |
 | How to write openCG's documentation | [`docs/STYLE.md`](./docs/STYLE.md) |
 | Setting up to contribute, tests and pull requests | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |

@@ -17,13 +17,28 @@ The stack must be running (`make up-d`) for any of this to work. If it is down, 
 
 | Tool | Status | What it does |
 |---|---|---|
-| `opencg/retrieve_for_context` | Live | Returns the catalogue fragments that best answer a question, within a token budget, with per-stage usage and a `correlation_id` that links to the audit record |
+| `opencg/retrieve_for_context` | Live | Returns the catalogue fragments that best answer a question, within a token budget, with a `correlation_id` that links to the audit record |
 | `opencg/traverse_graph` | Live | Walks named relationships out from a concept in the knowledge graph (confirmed edges by default) |
 | `opencg/search` | Planned | Lightweight search returning entity IDs and scores |
 | `opencg/get_entity` | Planned | Fetches one entity by ID |
 | `opencg/submit_feedback` | Planned | Rates a past retrieval as useful or not |
 
 Planned tools are advertised but return `not_implemented_in_mvp`.
+
+### What `retrieve_for_context` returns
+
+The model reads only the fragments and the `correlation_id`. Token usage, latency and cost per stage go in the result's `_meta` field, under `opencg/usage`, with the context hash under `opencg/final_context_hash`. MCP clients don't pass `_meta` to the model, so telemetry costs no tokens. The same figures are in the audit record and the metrics.
+
+The optional `filters` argument narrows the search. It takes two keys, each one value or a list:
+
+- `source`: the connector, for example `git`;
+- `classification`: for example `public` or `["public", "internal"]`.
+
+Any other key is rejected with `invalid_arguments`. A filter can't widen access: the caller still sees only what their roles allow.
+
+```json
+{ "query": "What is the NSF fee?", "filters": { "classification": "public" } }
+```
 
 ## Local connection with Docker (stdio)
 

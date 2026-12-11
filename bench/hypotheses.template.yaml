@@ -1,0 +1,85 @@
+# Pre-registration TEMPLATE (add-benchmark-harness, design D11 and D16).
+#
+# This is not the pre-registration. Task 8.2 writes bench/hypotheses.yaml from it,
+# after the statistician's review (task 8.1), and lands it on main in its own pull
+# request before any scored run. Fields marked STATISTICIAN are left unset here on
+# purpose; the harness refuses to evaluate a hypothesis whose field is unset.
+
+version: 1
+
+# The split (D11). The seed is fixed in task 0.4 and must equal bench/config.yaml's
+# split_seed. evaluation_ids is generated from the seed and the pinned corpus.
+seed: null
+dev_fraction: 0.30
+evaluation_ids: []
+
+# Minimum questions per kind (owner decision, option 1(a)).
+kind_minimums:
+  unanswerable: 100
+  calculation: 100
+  supersession: 40
+  synonym: 40
+  multi_hop: 30
+
+alpha: 0.05
+
+# The confirmatory family, on the pre-registered plan's one model (gemma4:31b; decided by
+# the owner, 2026-12-07): H1's two tests and H6's one, Holm-Bonferroni with m fixed at 3.
+# Comparisons are listed once and run on each plan model. A test withheld by the
+# missing-output rule enters with p = 1.
+confirmatory:
+  holm_m: 3
+  H1:
+    metric: entitled_accuracy
+    comparisons: [[A3, A2], [A3, A2b]]
+    target_points: 15
+  H6:
+    metric: reader_withheld
+    comparisons: [[A3, A2]]
+    # delta_R = 25 points (statistical review R1, an AI review; final only with the human
+    # statistician's sign-off, task 8.1). Revisit with the owner before pre-registration if A3's development-slice
+    # withheld rate is below 60% (task 7.2).
+    target_points: 25
+    # Every reader-set evaluation question, no subsampling: set in task 8.2 to their
+    # count, which must be at least reader_evaluation_min (below it, re-plan H6).
+    reader_evaluation_n: null
+    reader_evaluation_min: 220
+
+# Reported as met or not, with intervals; not in the Holm family.
+descriptive:
+  H2:
+    metric: entitled_calculation_accuracy
+    comparisons: [[A3, A2], [A3, A2b]]
+    target_points: 25
+  H3:
+    metric: leaks
+    arm: A3
+    target: 0
+  H4:
+    metric: unanswerable_abstention
+    arm: A3
+    threshold: 0.90
+  H5:
+    metric: tokens_per_correct_ratio
+    arms: [A3, A1]
+    threshold: 0.25
+
+# The keep rule for A4-onward rows (D12, D16 S5). Margins are planning values at
+# sigma_d = 0.30, three guard tests (one model) and an 80% joint pass rate under no change.
+keep_rule:
+  # The gain test at 0.01 (statistical review R2): one model, a dozen sequential keep
+  # decisions; the guards at 0.05, which the margins assume.
+  gain_alpha: 0.01
+  guard_alpha: 0.05
+  joint_pass_under_no_change: 0.80
+  sigma_d: 0.30  # STATISTICIAN: confirm; re-estimated after the baseline, never lowered
+  margins_points:
+    entitled_accuracy: 5
+    reader_withheld: 6
+    unanswerable_abstention: 12
+    entitled_calculation_accuracy: 12
+  credit_mixed: false  # owner decision; reviewed after calibration (task 7.3)
+  reference_max_age_days: 30
+
+missing_rule:
+  max_missing_share: 0.05

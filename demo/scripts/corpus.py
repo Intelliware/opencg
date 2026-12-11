@@ -21,6 +21,8 @@ in memory.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -39,6 +41,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from corpus_tree import TREE, tree_sha256
 from leakterms import find_leaks, leak_terms
 
 DEMO = Path(__file__).resolve().parent.parent
@@ -96,6 +99,12 @@ def _verified(tree: Path, digest: str) -> bool:
     return marker.is_file() and marker.read_text().strip() == digest
 
 
+def _tree_intact(root: Path) -> bool:
+    """The unpacked files still hash to what was recorded when they were unpacked."""
+    recorded = root / TREE
+    return recorded.is_file() and recorded.read_text().strip() == tree_sha256(root)
+
+
 def _publish(tree: Path, dest: Path, digest: str) -> None:
     """Move a verified tree (its marker already written) to `dest` in one rename.
 
@@ -116,13 +125,41 @@ def _publish(tree: Path, dest: Path, digest: str) -> None:
             raise
 
 
+@contextlib.contextmanager
+def _cache_locked():
+    """Hold an exclusive lock on the cache folder: a seed and a corpus check that both
+    find a copy to repair would otherwise each move it aside, and the later one could
+    delete the fresh copy the earlier one had just published and was using."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fd = os.open(CACHE, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
 def _fetch(name: str, version: str, pinned: dict) -> Path:
     """Download, verify and unpack a pinned release; return the unpacked root."""
+    with _cache_locked():
+        return _fetch_locked(name, version, pinned)
+
+
+def _fetch_locked(name: str, version: str, pinned: dict) -> Path:
     label = f"{name}-{version}"
     unpacked = CACHE / label
     if _verified(unpacked, pinned["sha256"]):
-        say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
-        return unpacked
+        if _tree_intact(unpacked):
+            say(f"corpus {name}@{version}: verified copy in demo/.corpus/{label}")
+            return unpacked
+        # The archive was verified but a file changed since: drop the copy and re-fetch.
+        say(f"corpus {name}@{version}: unpacked files changed since verification; re-fetching")
+        aside = Path(tempfile.mkdtemp(prefix=f".{label}.stale.", dir=CACHE))
+        try:
+            unpacked.rename(aside / "old")
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(aside, ignore_errors=True)
     CACHE.mkdir(exist_ok=True)
     # Everything before the final rename happens in this attempt's own folder.
     work = Path(tempfile.mkdtemp(prefix=f".{label}.", dir=CACHE))
@@ -149,6 +186,8 @@ def _fetch(name: str, version: str, pinned: dict) -> Path:
         tops = [p for p in staging.iterdir() if p.is_dir()]
         if len(tops) != 1:
             die(f"{archive.name}: expected one top-level folder, found {len(tops)}")
+        # So a later edit to an extracted file is caught (the copy is re-fetched).
+        (tops[0] / TREE).write_text(tree_sha256(tops[0]) + "\n")
         (tops[0] / MARKER).write_text(pinned["sha256"] + "\n")
         _publish(tops[0], unpacked, pinned["sha256"])
     finally:
@@ -394,6 +433,20 @@ def fragment_leaks(qid: str, frags: list[dict], terms: list, reader: str) -> lis
     return out
 
 
+def hit_rate_lines(hits: dict[str, list[int]]) -> list[str]:
+    """Hit rate per division and overall. Denominators count only questions that have
+    an answering document (the only ones in `hits`); an empty one shows n/a."""
+
+    def rate(f: int, a: int) -> str:
+        return f"{100 * f / a:5.1f}%" if a else "  n/a"
+
+    lines = [f"  {d:<16} {f:>3}/{a:<3} {rate(f, a)}" for d, (f, a) in sorted(hits.items())]
+    found = sum(h[0] for h in hits.values())
+    asked = sum(h[1] for h in hits.values())
+    lines.append(f"  {'overall':<16} {found:>3}/{asked:<3} {rate(found, asked)}")
+    return lines
+
+
 def cmd_smoke(root: Path, url: str) -> int:
     questions: list[dict] = []
     for path in sorted((root / "questions").glob("*.yaml")):
@@ -422,6 +475,10 @@ def cmd_smoke(root: Path, url: str) -> int:
         except urllib.error.URLError as exc:
             die(f"{qid}: retrieve as {reader} failed: {exc}")
         leaks += fragment_leaks(qid, frags, terms, reader)
+        if not q.get("answer_doc"):
+            # An unanswerable question has no answering document: it is leak-checked
+            # above and left out of the hit rate (add-benchmark-harness D13).
+            continue
         persona = clients.get(domain, reader) if domain not in ("public", "internal") else reader
         if persona != reader:
             try:
@@ -434,12 +491,9 @@ def cmd_smoke(root: Path, url: str) -> int:
         if n % 50 == 0:
             say(f"{n}/{len(questions)} questions")
 
-    found = sum(h[0] for h in hits.values())
     print(f"\nAnswering document in the top {TOP_K} (information only, not pass or fail):")
-    for domain in sorted(hits):
-        f, a = hits[domain]
-        print(f"  {domain:<16} {f:>3}/{a:<3} {100 * f / a:5.1f}%")
-    print(f"  {'overall':<16} {found:>3}/{len(questions):<3} {100 * found / len(questions):5.1f}%")
+    for line in hit_rate_lines(hits):
+        print(line)
     if leaks:
         print(f"\n✗ {len(leaks)} leak(s) to {reader}:", file=sys.stderr)
         for line in leaks:
