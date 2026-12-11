@@ -1,6 +1,6 @@
 ## Context
 
-openCG has one deployment setting, `tenant` (`OPENCG__TENANT`, default `default`), and an `IdentityContext.tenant` on every caller. With `OPENCG__AUTH__OIDC__TENANT_CLAIM` set, the caller's tenant comes from the token (`opencg_shared/auth.py` `identity_from_claims`); API keys, the legacy token and the stub identity always get `cfg.tenant`. Every catalogue, graph and audit table already has a `tenant` column (except the vocabulary and three child tables), and every Qdrant point already carries a `tenant` payload set at ingest.
+openCG has one deployment setting, `tenant` (`OPENCG__TENANT`, default `default`), and an `IdentityContext.tenant` on every caller. With `OPENCG__AUTH__OIDC__TENANT_CLAIM` set, the caller's tenant comes from the token (`opencg_shared/auth.py` `identity_from_claims`); API keys, the legacy token and the stub identity always get `cfg.tenant`. Every catalogue, graph and audit table already has a `tenant` column (except the vocabulary, `relationship_evidence` and `entity_graph_state`; `concept_source` has one, but its foreign keys omit it), and every Qdrant point already carries a `tenant` payload set at ingest.
 
 The proposal's table lists which paths use which tenant. In short: retrieval and the audit reads use the caller's tenant; the admin catalogue routes, all graph routes and all ingestion use `cfg.tenant`; Qdrant search, OPA and the database's foreign keys have no tenant check at all.
 
@@ -27,7 +27,9 @@ Two open neighbours already set the convention this change follows. `add-chat-mo
 
 A new helper `security.tenant_of(request) -> str` (pipeline and ingestion) returns `security.auth_of(request).identity.tenant`. Every route handler, and every helper a route calls, takes its tenant from it and passes it down explicitly; stores already take `tenant=` as a keyword argument, so the change is at the call sites.
 
-`cfg.tenant` keeps three meanings only: the stub identity's tenant (`none` mode), the tenant for API keys and the legacy token, and the CLI's default `--tenant`. A unit test parses each route module (`admin_routes.py`, `graph/routes.py`, `graph/entitlement.py`, `app.py`, ingestion `server.py`) with `ast` and fails on any `.tenant` attribute read from `cfg` or `app.state.cfg`.
+`cfg.tenant` keeps these meanings only: the stub identity's tenant (`none` mode), the tenant for API keys and the legacy token, the CLI's default `--tenant`, the deployment tenant for vocabulary writes (D5), and start-up and `/readyz` (D10). A unit test parses the route modules (`admin_routes.py`, `graph/routes.py`, `app.py`, ingestion `server.py`) with `ast` and fails on any `.tenant` read from `cfg` or `app.state.cfg` inside a route handler (a function registered with a route decorator), except `/readyz`; in `graph/entitlement.py` it fails on any such read. Lifespan functions and `security.py` are out of its scope.
+
+**`none` mode and `POST /retrieve`.** In `none` mode `/retrieve` accepts an identity in the request body (`security.body_identity_or`, the only route that does). `tenant_of(request, body_identity=…)` validates that body tenant against the tenant list and answers `403 tenant_unknown` (with the D2 deny row) if it is not listed, so the body cannot name an arbitrary tenant or widen the metric labels. In every other mode the body identity is ignored, as today. The isolation suite covers both modes.
 
 *Alternatives:* a request-scoped context variable read inside the stores (hides the tenant from call sites and makes the fake-pool tests weaker); a FastAPI dependency per route (equivalent, but the codebase reads auth through `security.auth_of` already).
 
@@ -35,7 +37,7 @@ A new helper `security.tenant_of(request) -> str` (pipeline and ingestion) retur
 
 New config `tenancy.tenants: list[str]`, env `OPENCG__TENANCY__TENANTS` (comma-separated). Default: `[tenant]`. At start-up every pipeline and ingestion process refuses to start if a name fails `^[a-z0-9][a-z0-9_-]{0,62}$` or if `tenant` is not in the list.
 
-`identity_from_claims` raises a new `AuthError("tenant_unknown")` when the mapped tenant is not on the list, answered as `403` with `{"code": "tenant_unknown"}` and an `access_audit_log` deny row (`action = "authenticate"`, `tenant` = the claimed value, truncated to 64 characters). The body does not echo the list.
+The check runs in `security.make_guard` (shared by the pipeline and ingestion), right after `authenticate` succeeds and before the route-action lookup and OPA. It is not an `AuthError`: the token is valid and the identity is fully resolved, so this is an authorisation deny, not an authentication failure. The guard writes an `access_audit_log` deny row from that identity (`principal`, `roles`, `auth_method`, `tenant` = the claimed value truncated to 64 characters, `action = "authenticate"`, `reason = "tenant_unknown"`), increments the auth-failure counter with code `tenant_unknown`, and answers `403 {"code": "tenant_unknown"}`. The body does not echo the list. The baseline rule "authentication failures are not written" still holds for bad tokens; the access-audit requirement is modified to name this deny.
 
 This fails closed: today a deployment with the tenant claim set accepts any value. After upgrading, such a deployment must list its tenants. The upgrade notes in `docs/OPERATIONS.md` say so, and `/readyz` shows the list's length (not its names).
 
@@ -45,25 +47,27 @@ The list also bounds the `tenant` label on `opencg_tokens_total` and the other m
 
 ### D3. Catalogue routes and missing-equals-other-tenant
 
-`/entities`, `/entities/{id}` (and its chunks), `DELETE /entities/{id}` and `/search/vector` pass the caller's tenant. The stores already filter `WHERE tenant = $1`, so another tenant's entity ID returns `None` and the route answers the same `404 {"detail": "not found"}` as a missing ID. A tombstone attempt on another tenant's entity writes the access audit row with the caller's tenant and `decision = deny`, `reason = not_found`, as for a missing ID.
+`/entities`, `/entities/{id}` (and its chunks), `DELETE /entities/{id}` and `/search/vector` pass the caller's tenant. The stores already filter `WHERE tenant = $1`, so another tenant's entity ID returns `None` and the route answers exactly what a missing ID gets today: `404 {"detail": "entity not found"}`. A tombstone of another tenant's entity behaves like a tombstone of a missing ID today: the guard's pending allow row is dropped when the handler raises, so no `access_audit_log` row is written and nothing changes. Keeping one rule for both is what makes another tenant's ID indistinguishable from a missing one; the allowed tombstone of an own-tenant entity is still recorded as today.
 
 ### D4. Qdrant: one payload filter on every search, backed by an index
 
-`VectorIndex.search` and `search_all` gain a required keyword `tenant: str` and always add `FieldCondition(key="tenant", match=MatchValue(value=tenant))` to the query filter, merged with any caller filters under `must`. A caller filter on `tenant` is rejected with `ValueError` so it cannot widen or replace the scope.
+`VectorIndex.search` and `search_all` gain a required keyword `tenant: str` and always add `FieldCondition(key="tenant", match=MatchValue(value=tenant))` to the query filter, merged with any caller filters under `must`. A caller filter on `tenant` raises `ValueError` so it cannot widen or replace the scope. `POST /search/vector` passes the request's `filters` through, so it validates them first and answers `422 {"code": "invalid_arguments"}` (the shape `/retrieve` already uses) instead of letting the `ValueError` become a `500`.
 
 `ensure_collection` creates a `keyword` payload index on `tenant` with `is_tenant=True` (Qdrant's tenant-aware index); at start-up the pipeline adds the index to existing prefixed collections, ignoring "already exists". Points already carry `tenant` from `pipeline_runner.py`, so no re-ingest is needed. A point without a `tenant` payload can no longer be found; `docs/OPERATIONS.md` gives a count query for operators.
 
-The catalogue's `live_entity_ids(tenant=…)` check after the dense leg stays as the second layer. Hits it drops for any reason other than tombstoning are counted in a new `wrong_tenant` telemetry field (expected always zero); a non-zero value logs an error.
+The catalogue check after the dense leg stays as the second layer, but it can no longer tell tenants apart while it filters by tenant. `live_entity_ids` becomes `entity_states(entity_ids=…)`, returning `{entity_id: (tenant, tombstoned_at)}` for the IDs Qdrant returned (IDs only, no content). `drop_tombstoned` then splits drops into `tombstoned_filtered` (caller's tenant, tombstoned or missing) and `wrong_tenant` (any other tenant), and the kept hits carry the row's tenant into their `Candidate` for D7. `wrong_tenant` is a span attribute on `/retrieve` and `/search/vector` and increments a new counter `opencg_wrong_tenant_hits_total{stage}` (expected always zero; a non-zero value logs an error). It is not added to `RetrievalResponse`.
 
 *Alternatives:* a collection per tenant (strong isolation, but multiplies collections by sources, needs per-tenant start-up and migration of existing points; revisit in `add-tenant-administration` if a customer requires it); relying on the catalogue check only (today's state, which also costs recall).
 
 ### D5. Graph: caller's tenant everywhere, vocabulary deployment-wide
 
-Every `/graph` route, `graph/entitlement.py`, the extraction span and `graph_audit_log` rows use the caller's tenant. Concept, edge and traverse lookups are already `WHERE tenant = $1`, so another tenant's concept or edge gets #25's missing-item response.
+Every `/graph` route, `graph/entitlement.py` and `graph_audit_log` rows use the caller's tenant. `graph/extract.py`'s `extract_for_chunk` loses its `tenant="default"` default, so every caller (the ingestion paths in D8) must name the tenant. Concept, edge and traverse lookups are already `WHERE tenant = $1`, so another tenant's concept or edge gets #25's missing-item response.
 
-`opencg.relationship_vocab` has no tenant column; its types are the shared schema of relationship names (as #20's ontology kinds are). Making it per tenant means re-keying a table other tables reference and seeding every new tenant, which belongs with tenant administration. In this slice, `GET /graph/vocab` stays readable by every tenant, and `POST /graph/vocab`, `PATCH /graph/vocab/{name}` and `POST /graph/vocab/{name}/deprecate` return `403 {"code": "vocab_deployment_only"}` unless the caller's tenant is `cfg.tenant`, before OPA's `vocab.write` decision is asked. A vocabulary entry's description is therefore written only by the deployment tenant's admins.
+`opencg.relationship_vocab` has no tenant column; its types are the shared schema of relationship names (as #20's ontology kinds are). Making it per tenant means re-keying a table other tables reference and seeding every new tenant, which belongs with tenant administration. In this slice, `GET /graph/vocab` stays readable by every tenant, and `POST /graph/vocab`, `PATCH /graph/vocab/{name}` and `POST /graph/vocab/{name}/deprecate` return `403 {"code": "vocab_deployment_only"}` unless the caller's tenant is `cfg.tenant`. The check lives in `security.make_guard`, which runs before any handler: for action `vocab.write` and a caller outside the deployment tenant, the guard writes an `access_audit_log` deny row (`reason = "vocab_deployment_only"`) and answers `403` before calling OPA, so OPA's decision is never asked. A vocabulary entry's description is therefore written only by the deployment tenant's admins.
 
 The AGE reflection keeps one graph with a `tenant` property on every vertex and edge. All reads go through the relational tables, except the traverse helper in `storage/graph.py`, whose Cypher gains a `tenant` predicate on every matched vertex and edge.
+
+Some graph statements key on a child ID alone today and gain a tenant predicate: `storage/graph.py` `load_entitlement_inputs` (its evidence query filters only by `edge_id` and joins `entity` by ID; it adds `ev.tenant = $n AND e.tenant = $n` and selects `e.tenant` for each source and evidence row), `merge_concepts` (the evidence re-point and edge delete), `storage/catalog.py` `delete_graph_contributions`, and `services/ingestion/src/opencg_ingestion/graph_sources.py` `clear_contribution`, `insert_evidence` and `record_graph_state`.
 
 ### D6. Database backstop: composite tenant keys
 
@@ -73,21 +77,23 @@ The AGE reflection keeps one graph with a `tenant` property on every vertex and 
 2. A `tenant` column on `relationship_evidence` and `entity_graph_state`, backfilled from their edge and entity, then `NOT NULL`.
 3. Composite foreign keys, added `NOT VALID` then `VALIDATE`d: `entity (tenant, parent_entity_id)`, `relationship_edge (tenant, from_concept_id)` and `(tenant, to_concept_id)`, `concept_source (tenant, concept_id)` and `(tenant, entity_id)`, `relationship_evidence (tenant, edge_id)` and `(tenant, entity_id)`, `entity_graph_state (tenant, entity_id)`.
 
-The existing single-column foreign keys stay. Writers in `text_graph_writer.py`, `graph_writer.py` and `storage/graph.py` pass the tenant into the new columns. With one tenant today, validation cannot fail; if it does (hand-edited data), the script stops and names the constraint, and `docs/OPERATIONS.md` has the query to find the offending rows.
+The existing single-column foreign keys stay. Writers in `text_graph_writer.py`, `graph_writer.py`, `graph_sources.py` and `storage/graph.py` pass the tenant into the new columns. With one tenant today, validation cannot fail; if it does (hand-edited data), the script stops and names the constraint, and `docs/OPERATIONS.md` has the query to find the offending rows.
 
 The audit tables are append-only and carry their own `tenant` already; they get no foreign keys, since audit rows must outlive the rows they mention.
 
+Foreign keys constrain writes, not reads. Every read (`/entities`, `/audit/*`, concept lists, `/runs/recent`) stays scoped by one application `WHERE tenant = $1` until `add-tenant-row-security`; for those paths the second layer is the two-tenant suite (D11) and the AST test (D1), not the database. The composite keys and OPA (D7) are backstops for writes and for entitlement candidates.
+
 ### D7. Policy backstop: `tenant_mismatch`
 
-Each entitlement candidate sent to `opencg.entitlement` gains `tenant`, filled from the catalogue row (retrieval's `stages/entitle.py`, `graph/entitlement.py`). In `entitlement.rego`, a new first reason `tenant_mismatch` applies when `candidate.tenant` is missing, empty, or not equal to `input.principal.tenant`; it is checked before `unknown_classification`. The result counts as a deny everywhere a deny already counts. `make opa-revision` bumps the revision.
+Each entitlement candidate sent to `opencg.entitlement` gains `tenant`, taken from the row the database returned, never from the caller. That needs plumbing at every hop: `Candidate` (`stages/hybrid_retrieval.py`) and `CatalogHit` (`storage/catalog.py`) gain `tenant`, and the lexical leg selects `e.tenant`; the dense leg gets it from `entity_states` (D4); `GraphStore.load_entitlement_inputs` selects `e.tenant` (D5); and `policy.entitle_entities` forwards `tenant` alongside `entity_id`, `classification`, `source` and `source_uri` instead of stripping it. In `entitlement.rego`, a new reason `tenant_mismatch` applies when `candidate.tenant` is missing, empty, or not equal to `input.principal.tenant`. It is checked first, before `no_role` and `unknown_classification`, which modifies the baseline's default rules: a candidate from another tenant is denied as `tenant_mismatch` whatever its classification. The result counts as a deny everywhere a deny already counts. `make opa-revision` bumps the revision.
 
-`opencg.admin` (route actions) has no resource and gets no tenant rule; the routes' data scoping covers it.
+`opencg.admin` (route actions) has no resource and gets no tenant rule. So `tenant_mismatch` covers only entitlement candidates (retrieval, `/search/vector`, `/entities`' entitlement filter, graph reads); admin routes rely on the application scoping described in D6.
 
 ### D8. Ingestion writes into one named tenant
 
 `pipeline_runner.run(…, tenant=…)`, `pipeline_runner.ingest_documents(…, tenant=…)` and the `reextract` entry point take the tenant as a required argument and use it for every catalogue row, Qdrant payload, vocabulary load and graph write; `cfg.tenant` is no longer read inside them. `POST /run/git` passes `tenant_of(request)`. The CLI's `git` and `re-extract` commands gain `--tenant` (default `cfg.tenant`), refused unless on the tenant list.
 
-`RunStore` records each run's tenant, and `/runs/recent` returns only the caller's tenant's runs. The pipeline's ingestion proxy already forwards the caller's token, so the ingestion service sees the same tenant.
+`RunStore` stores `(tenant, IngestionRun)` pairs and filters by tenant; the `IngestionRun` wire type and its TypeScript mirror stay unchanged, since a caller only ever sees its own tenant's runs. `/runs/recent` returns only the caller's tenant's runs. The pipeline's ingestion proxy already forwards the caller's token, so the ingestion service sees the same tenant.
 
 ### D9. Split: what this slice leaves to new roadmap items
 
@@ -100,7 +106,8 @@ Both are added to `ROADMAP.md` in this pull request.
 
 ### D10. Small surfaces
 
-- `/readyz` keeps its `tenant` field (the deployment tenant) so existing probes don't break, and adds `tenant_count`.
+- `/readyz` keeps its `tenant` field (the deployment tenant) so existing probes don't break, and adds `tenant_count`. The pipeline and ingestion lifespans keep reading `cfg.tenant` for the auth settings and the tenant-list check; the AST test (D1) exempts them.
+- Adding `OPENCG__AUTH__OIDC__TENANT_CLAIM` and `OPENCG__TENANCY__TENANTS` to the shared `&opencg-oidc-env` anchor in `docker-compose.oidc.yml` also sets them on the MCP server. The MCP server ignores both (it forwards the token); the anchor stays shared so the services cannot drift.
 - The admin UI maps the tenant claim (`OPENCG__AUTH__OIDC__TENANT_CLAIM`, else the deployment tenant) in `lib/auth/claims.ts` and shows the signed-in caller's tenant in the sidebar and on the vectors page.
 - The MCP server needs no change: in `oidc` mode it forwards the token, and the pipeline applies D2. Its `none`-mode stub uses `cfg.tenant`, as the pipeline's does.
 - Valkey holds only admin UI sessions under random IDs; a session holds one user's token, so it carries that user's tenant and nothing else. No change.
@@ -111,7 +118,7 @@ Both are added to `ROADMAP.md` in this pull request.
 - **Route-level two-tenant suite** (`services/pipeline/tests/test_tenant_isolation.py`, and ingestion's equivalent): two identities (`default`, `acme`) against in-memory stores seeded with the same source URIs and concept names in both tenants. For each route in `ROUTE_ACTIONS`, an `acme` caller probing `default` IDs gets the missing response, lists contain only `acme` rows and counts only `acme` rows, writes change nothing in `default`, and audit rows carry `acme`. A test fails if a new route is added to `ROUTE_ACTIONS` without a case.
 - **Database:** an integration test of `170_tenant_keys.sql` showing that inserting a cross-tenant `concept_source`, evidence or edge row raises a foreign-key error.
 - **OPA:** `entitlement_test.rego` cases for matching, mismatched and missing candidate tenants.
-- **Live:** smoke ingests the fixture into `default` and a one-file fixture into `acme`, then checks retrieval, entity detail by ID, vector search, graph concept detail, traversal and audit reads in both directions, plus `tenant_unknown` for a token with an unlisted tenant. An e2e spec signs in as `dave` (`acme` admin) and checks that the entities, vectors and graph pages show none of the `default` fixture.
+- **Live:** smoke ingests the fixture into `default` and a one-file fixture into `acme`, then checks (with `opencg_wrong_tenant_hits_total` read from the pipeline's `/metrics` before and after, delta `0`) retrieval, entity detail by ID, vector search, graph concept detail, traversal and audit reads in both directions, plus `tenant_unknown` for a token with an unlisted tenant. An e2e spec signs in as `dave` (`acme` admin) and checks that the entities, vectors and graph pages show none of the `default` fixture.
 
 ## Risks / Trade-offs
 

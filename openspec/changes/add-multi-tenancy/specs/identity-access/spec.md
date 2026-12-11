@@ -2,7 +2,7 @@
 
 ### Requirement: Principal and tenant claim mapping
 
-A validated token SHALL be mapped to the existing `IdentityContext` shape. `principal` MUST come from the claim named by `OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM` (default `preferred_username`), falling back to `sub` when that claim is absent. `tenant` MUST come from `OPENCG__AUTH__OIDC__TENANT_CLAIM` when set, and otherwise from the configured `tenant`. When the tenant claim is configured, a token without it (or with an empty or non-string value) MUST be rejected with `401 token_invalid`, never mapped to the configured tenant.
+A validated token SHALL be mapped to the existing `IdentityContext` shape. `principal` MUST come from `OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM` (default `preferred_username`), else `sub`. `tenant` MUST come from `OPENCG__AUTH__OIDC__TENANT_CLAIM` when set, and otherwise from the configured `tenant`. When the tenant claim is configured, a token without it (or with an empty or non-string value) MUST be rejected with `401 token_invalid`, never mapped to the configured tenant.
 
 #### Scenario: Missing principal claim falls back to sub
 
@@ -47,21 +47,26 @@ The pipeline and ingestion services SHALL read `tenancy.tenants` (env `OPENCG__T
 
 ### Requirement: Unknown tenants are refused
 
-An authenticated identity whose tenant is not in the tenant list MUST be refused with `403` and body `{"code": "tenant_unknown"}` before any route handler runs. The body MUST NOT list the configured tenants. The refusal MUST write an `access_audit_log` deny row with `action = "authenticate"` and the claimed tenant truncated to 64 characters.
+An identity whose tenant is not in the tenant list (from a valid token, or from the `/retrieve` request body in `none` mode) MUST be refused with `403` and body `{"code": "tenant_unknown"}` before any data access or OPA call. The body MUST NOT list the configured tenants. The refusal MUST write an `access_audit_log` deny row with the identity's principal, roles and auth method, `action = "authenticate"` and the claimed tenant truncated to 64 characters.
 
 #### Scenario: Token with an unlisted tenant
 
 - **WHEN** `tenancy.tenants` is `[default, acme]` and a valid token has `tenant = "globex"`
 - **THEN** `POST /retrieve` returns `403` with `code = "tenant_unknown"`, no catalogue or vector query runs, and an access audit deny row with tenant `globex` is written
 
+#### Scenario: Open-mode body names an unlisted tenant
+
+- **WHEN** the auth mode is `none` and a `POST /retrieve` body carries an identity with tenant `globex`
+- **THEN** the response is `403` with `code = "tenant_unknown"` and no catalogue or vector query runs
+
 ### Requirement: One tenant per request
 
-Every pipeline and ingestion route SHALL take the tenant for its data access and audit rows only from the caller's resolved identity. Route modules MUST NOT read the configured `tenant`; it applies only to the stub identity, API keys, the legacy token and the CLI default.
+Every pipeline and ingestion route SHALL take the tenant for its data access and audit rows only from the caller's resolved identity. Route handlers MUST NOT read the configured `tenant` for data access; it applies only to the stub identity, API keys, the legacy token, the CLI default, the vocabulary-write check, start-up and `/readyz`.
 
 #### Scenario: Route modules never read the configured tenant
 
-- **WHEN** the unit test suite parses `admin_routes.py`, `graph/routes.py`, `graph/entitlement.py`, `app.py` and the ingestion `server.py`
-- **THEN** none of them reads `tenant` from the configuration object
+- **WHEN** the unit test suite parses the route handlers in `admin_routes.py`, `graph/routes.py`, `app.py` and the ingestion `server.py`, and all of `graph/entitlement.py`
+- **THEN** none of them reads `tenant` from the configuration object, except the `/readyz` handler
 
 #### Scenario: API key callers use the deployment tenant
 

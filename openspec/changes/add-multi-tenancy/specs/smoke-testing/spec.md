@@ -7,7 +7,7 @@ In the `oidc` test overlay the smoke suite SHALL ingest a second fixture into te
 #### Scenario: Retrieval does not cross tenants
 
 - **WHEN** the `acme` smoke client retrieves a query that matches only the `default` fixture
-- **THEN** the response holds no `default` entity ID and `wrong_tenant` is `0`
+- **THEN** the response holds no `default` entity ID and `opencg_wrong_tenant_hits_total` on the pipeline's `/metrics` has not increased
 
 #### Scenario: Unlisted tenant is refused
 

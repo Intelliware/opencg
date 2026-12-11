@@ -21,12 +21,12 @@ Every `/graph` route SHALL read and change only concepts, edges, sources and evi
 
 ### Requirement: Vocabulary writes are deployment-only
 
-The relationship vocabulary SHALL stay shared by all tenants. `POST /graph/vocab`, `PATCH /graph/vocab/{name}` and `POST /graph/vocab/{name}/deprecate` MUST return `403` with `code = "vocab_deployment_only"` unless the caller's tenant is the configured deployment tenant. `GET /graph/vocab` stays readable by every tenant.
+The relationship vocabulary SHALL stay shared by all tenants. `POST /graph/vocab`, `PATCH /graph/vocab/{name}` and `POST /graph/vocab/{name}/deprecate` MUST return `403` with `code = "vocab_deployment_only"` unless the caller's tenant is the configured deployment tenant, decided before OPA is asked and recorded as an `access_audit_log` deny row. `GET /graph/vocab` stays readable by every tenant.
 
 #### Scenario: Second tenant cannot change the vocabulary
 
 - **WHEN** an `acme` admin calls `POST /graph/vocab`
-- **THEN** the response is `403` with `code = "vocab_deployment_only"` and the vocabulary is unchanged
+- **THEN** the response is `403` with `code = "vocab_deployment_only"`, the vocabulary is unchanged, no OPA decision is requested, and an access audit deny row with reason `vocab_deployment_only` is written
 
 #### Scenario: Deployment tenant can change the vocabulary
 

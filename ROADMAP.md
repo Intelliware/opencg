@@ -582,7 +582,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** proposed
 - **Owner:** `emphilip`
 - **Size:** L
-- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, smoke-testing
+- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, smoke-testing, admin-ui
 - **Depends on:** add-graph-entitlement
 - **Source:** README "Not in v0"
 

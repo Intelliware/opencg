@@ -2,7 +2,7 @@
 
 ### Requirement: Tenant filter on every vector search
 
-Every Qdrant search (the retrieval dense leg and `POST /search/vector`) SHALL include a `must` payload condition `tenant == <caller's tenant>`. A caller-supplied filter on `tenant` MUST be rejected rather than merged.
+Every Qdrant search (the retrieval dense leg and `POST /search/vector`) SHALL include a `must` payload condition `tenant == <caller's tenant>`. A caller-supplied filter on `tenant` MUST be rejected rather than merged; `POST /search/vector` MUST answer it with `422` and `code = "invalid_arguments"`, never `500`.
 
 #### Scenario: Dense leg only sees the caller's tenant
 
@@ -11,8 +11,8 @@ Every Qdrant search (the retrieval dense leg and `POST /search/vector`) SHALL in
 
 #### Scenario: Caller filter on tenant is rejected
 
-- **WHEN** a search is called with filters `{"tenant": "default"}` for an `acme` caller
-- **THEN** the search raises an error and no Qdrant query is sent
+- **WHEN** an `acme` caller calls `POST /search/vector` with filters `{"tenant": "default"}`
+- **THEN** the response is `422` with `code = "invalid_arguments"` and no Qdrant query is sent
 
 ### Requirement: Tenant payload index
 
@@ -25,9 +25,9 @@ Every collection the pipeline or ingestion creates SHALL have a `keyword` payloa
 
 ### Requirement: Cross-tenant vector hits are counted
 
-After the dense leg, the catalogue check SHALL count hits whose entity is not in the caller's tenant separately from tombstoned hits, as `wrong_tenant` in retrieval telemetry, and log an error when it is non-zero.
+After the dense leg, the catalogue check SHALL look up each hit's tenant and tombstone state, and count hits whose entity is in another tenant separately from tombstoned or missing ones: as a `wrong_tenant` span attribute and in the counter `opencg_wrong_tenant_hits_total{stage}`. It MUST drop those hits and log an error when the count is non-zero.
 
 #### Scenario: No wrong-tenant hits in normal operation
 
 - **WHEN** a retrieval runs against a two-tenant index
-- **THEN** its telemetry reports `wrong_tenant = 0`
+- **THEN** its span reports `wrong_tenant = 0` and `opencg_wrong_tenant_hits_total` does not increase
