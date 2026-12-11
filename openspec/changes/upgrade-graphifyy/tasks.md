@@ -68,11 +68,11 @@
 
 ## 4. Offline checks
 
-- [ ] 4.1 `make lint typecheck`
-- [ ] 4.2 `make test-ingestion test-pipeline test-shared test-scripts`
-- [ ] 4.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
-- [ ] 4.4 `openspec validate upgrade-graphifyy --strict`
-- [ ] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp` behind the logging wrapper. Expect no leak, a wrapper record that shows `cpp` could open no file, and both subroutines. Remove the image afterwards
+- [x] 4.1 `make lint typecheck`
+- [x] 4.2 `make test-ingestion test-pipeline test-shared test-scripts`
+- [x] 4.3 `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`
+- [x] 4.4 `openspec validate upgrade-graphifyy --strict`
+- [x] 4.5 Build the ingestion image alone, under a tag Compose doesn't use (`docker build -f services/ingestion/Dockerfile -t opencg-ugg-check:local .`). In a throwaway container with no network, as the image's runtime user with `/app` as the working directory, run `uv run --package opencg-ingestion python services/ingestion/tests/advisory_fixture.py` with the image's real GNU `cpp` behind the logging wrapper. Expect no leak, a wrapper record that shows `cpp` could open no file, and both subroutines. Remove the image afterwards (done: GNU cpp 14.2.0, exit 0, no `graphify-out` in `/app`; the same script in an image built from the base branch, on 0.8.38, exits 1 with the canary stored)
 
 ## 5. Live stack (owner)
 
