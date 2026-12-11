@@ -191,14 +191,80 @@ The Concepts and Candidates tabs SHALL page 50 rows at a time through a `page` U
 - **WHEN** a page's response has `has_more = false`
 - **THEN** Next is disabled
 
-### Requirement: Concept detail keeps the graph tabs
+### Requirement: Shared concept panel
 
-A concept opened from the Concepts list SHALL render at `/graph?tab=concepts&concept_id=<id>` inside the Concepts tab panel, with the tab bar shown, a link back to the list that keeps its `search` and `page`, and an "Open in map" link. `/graph?concept_id=<id>` MUST render the same view.
+The admin UI SHALL show concept detail in one shared `ConceptPanel`, a right-side slide-over: header with name, state and close; description, aliases, kind when the API gives one, source documents, relationships as sentences with evidence, extractor and date; and a sticky footer of actions. It MUST trap focus, close on Esc, return focus to the opener, and be full width below 768 px.
 
-#### Scenario: Open and return
+#### Scenario: Open and close by keyboard
 
-- **WHEN** an operator on `/graph?tab=concepts&search=ledger&page=2` opens "Ledger" and then follows "Back to concepts"
-- **THEN** the detail shows with the tab bar and Concepts selected, and the link returns to `/graph?tab=concepts&search=ledger&page=2`
+- **WHEN** a keyboard user activates the concept name "Ledger" and then presses Esc
+- **THEN** the panel opens with focus inside it showing Ledger's detail, and after Esc it closes and focus returns to the "Ledger" name
+
+#### Scenario: Full width on a phone
+
+- **WHEN** the panel opens at 390 px wide
+- **THEN** it covers the full width over a dimmed background, and the page doesn't scroll sideways
+
+### Requirement: Concept panel opens from every concept name
+
+On the graph pages, activating a concept name SHALL open `ConceptPanel` for it: map nodes and the map's concept list, Concepts tab rows, both names in a candidate sentence, and relationship names inside the panel, which swap the panel to that concept with a Back control keeping up to 10 previous concepts.
+
+#### Scenario: From a candidate sentence
+
+- **WHEN** a reviewer clicks "AML/ATF Policy" in a candidate sentence
+- **THEN** the panel opens for AML/ATF Policy, and the candidate list keeps its scroll position, selection and filters
+
+#### Scenario: Walk and go back inside the panel
+
+- **WHEN** the panel shows Ledger, and the user clicks "General ledger" in its relationships and then the panel's Back control
+- **THEN** the panel shows General ledger, then Ledger again, without closing
+
+### Requirement: Concept panel URL state
+
+An open panel SHALL be in the current page's URL as `concept=<id>`, set without a navigation or a server re-render, so a link opens the page with the panel open and browser Back closes it. Swapping concepts inside the panel MUST replace the parameter. `/graph?concept_id=<id>`, with or without `tab=concepts`, MUST open the Concepts list with the panel open.
+
+#### Scenario: Back closes the panel
+
+- **WHEN** a user on `/graph?tab=candidates&type=uses` opens a concept and presses the browser's Back
+- **THEN** the URL returns to `/graph?tab=candidates&type=uses`, the panel closes, and the list isn't reloaded
+
+#### Scenario: Shared link
+
+- **WHEN** a user opens `/graph?tab=concepts&concept=<Ledger's id>`
+- **THEN** the Concepts list renders with the panel open on Ledger
+
+#### Scenario: Old detail URL
+
+- **WHEN** a user opens `/graph?concept_id=<Ledger's id>`
+- **THEN** the Concepts tab renders with the panel open on Ledger, and the URL shows `tab=concepts&concept=<Ledger's id>`
+
+### Requirement: Concept panel unavailable and error states
+
+While loading, the panel SHALL show a skeleton. A missing or hidden concept MUST show "Concept not available" without any name, as for an ID that doesn't exist. A `503 policy_unavailable` or other failure MUST show an error state with Retry, and no concept data.
+
+#### Scenario: Hidden concept
+
+- **WHEN** `bob` opens a link with `concept=<legal concept id>`
+- **THEN** the panel says "Concept not available" and shows no name, description or relationships
+
+#### Scenario: Policy outage
+
+- **WHEN** the concept read returns `503 policy_unavailable`
+- **THEN** the panel says the access policy is unavailable and offers Retry
+
+### Requirement: Concept panel actions
+
+The panel footer SHALL offer Promote, Demote, Edit and Tombstone for the concept, with Merge into… and Open in map, and Open full page only when the ontology concept page exists. Writes MUST use the shared write helper, Tombstone MUST confirm first, and Edit MUST edit name, description and aliases inside the panel.
+
+#### Scenario: Tombstone from the panel
+
+- **WHEN** an admin presses Tombstone in the panel and confirms
+- **THEN** the UI sends `DELETE /graph/concepts/{id}`, the panel closes on success, and the page refreshes
+
+#### Scenario: Open in map
+
+- **WHEN** a user presses "Open in map" in the panel on the Concepts tab
+- **THEN** the browser opens `/graph?tab=map&focus=<id>&concept=<id>`
 
 ### Requirement: Vector searches are in the URL
 
@@ -274,7 +340,7 @@ The admin UI SHALL expose vector search at `/vectors`. An operator MUST be able 
 
 ### Requirement: Graph relationship management
 
-The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candidates and Vocabulary tabs. Concepts lists concepts filtered by `state` (default `confirmed,candidate`) and name search. Candidates lists `candidate` edges, grouped by source document, with promote, reject and edit type. Concept detail offers promote, demote, merge and tombstone. Vocabulary lets admins add a type, edit its description or deprecate it.
+The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candidates and Vocabulary tabs. Concepts lists concepts filtered by `state` (default `confirmed,candidate`) and name search. Candidates lists `candidate` edges, grouped by source document, with promote, reject and edit type. The concept panel offers promote, demote, edit, merge and tombstone. Vocabulary lets admins add a type, edit its description or deprecate it.
 
 #### Scenario: Concept browser default filter
 
@@ -302,7 +368,7 @@ The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candi
 #### Scenario: Storybook covers the new components
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** at least one story exists for each of `ConceptRow`, `ConceptDetail`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker`, `EditTypeDialog`, `CandidateGroup`, `CandidateFilters`, `BulkActionBar`, `ConfidenceBar` and `EvidenceQuote`
+- **THEN** at least one story exists for each of `ConceptRow`, `ConceptDetail`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker`, `EditTypeDialog`, `CandidateGroup`, `CandidateFilters`, `BulkActionBar`, `ConfidenceBar`, `EvidenceQuote` and `ConceptPanel`
 
 ### Requirement: Interactive graph exploration view
 
@@ -350,12 +416,12 @@ The Map tab SHALL be the default `/graph` view and render concepts as nodes and 
 
 ### Requirement: Map detail panel content and navigation
 
-The Map detail panel SHALL show the selected concept's name, state, description, aliases, a source entity link when present, neighbour degree, and `extractor_version` and creation date when present. Neighbours MUST be split by a Confirmed/Candidate switch with counts, each shown by peer name with type, confidence and named evidence links; selecting one MUST refocus the map. Concept actions MUST be in a header menu, with no per-neighbour edit controls.
+The Map SHALL show the selected concept's detail in `ConceptPanel`, including source documents and neighbour degree. Neighbours MUST be split by a Confirmed/Candidate switch with counts, each a sentence naming the peer with confidence and evidence; selecting a peer MUST swap the panel and refocus the map behind it. Concept actions MUST be in the panel footer, with no per-neighbour edit controls.
 
 #### Scenario: Neighbours show names, not UUIDs
 
 - **WHEN** the detail panel renders a concept with neighbours
-- **THEN** each neighbour row shows the peer's name, relationship type, confidence and evidence links labelled by source title, and no raw concept UUID
+- **THEN** each neighbour reads as a sentence with the peer's name, shows its confidence and evidence labelled by source title, and shows no raw concept UUID
 
 #### Scenario: Selecting a neighbour navigates the graph
 
@@ -369,8 +435,8 @@ The Map detail panel SHALL show the selected concept's name, state, description,
 
 #### Scenario: Concept actions are available without per-neighbour controls
 
-- **WHEN** an operator opens the detail panel's actions menu
-- **THEN** promote, demote, merge and tombstone are available for the concept, and no neighbour row has promote, demote, edit or delete controls
+- **WHEN** an operator looks at the panel's footer
+- **THEN** promote, demote, edit, merge and tombstone are available for the concept, and no neighbour row has promote, demote, edit or delete controls
 
 ### Requirement: Graph page tab order
 

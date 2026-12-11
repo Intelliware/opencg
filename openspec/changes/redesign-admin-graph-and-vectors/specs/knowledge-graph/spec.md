@@ -41,3 +41,12 @@ Edge list items and concept-detail neighbours SHALL carry `evidence`, one item p
 
 - **WHEN** a caller lists `state=candidate&sort=document`
 - **THEN** edges are ordered by their first evidence document's title, then chunk position, then confidence
+
+### Requirement: Concept detail lists its sources
+
+`GET /graph/concepts/{id}` SHALL carry `sources`, one `{entity_id, title, document_id, document_title}` per entity among the concept's current sources that is entitled to the caller, most recent first. It MUST come from the same projection as the rest of the response and MUST NOT count or hint at withheld sources.
+
+#### Scenario: Sources for a reader
+
+- **WHEN** a concept has sources in a public chunk of "AML Programme Manual" and in a `confidential:legal` chunk, and a reader without the `legal` role reads it
+- **THEN** `sources` lists only the public chunk, with `document_title = "AML Programme Manual"`
