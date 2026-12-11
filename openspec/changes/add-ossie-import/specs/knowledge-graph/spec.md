@@ -1,0 +1,268 @@
+## ADDED Requirements
+
+### Requirement: Ossie import route
+
+The pipeline SHALL expose `POST /graph/import/ossie`, mapped to a new OPA action `graph.import` that SHALL be granted to the `admin` role only and SHALL be state-changing. The body SHALL hold `document` (YAML or JSON text), a required `classification` and an optional `source_revision` of at most 200 characters. The import SHALL make no model call.
+
+#### Scenario: A valid document imports
+
+- **WHEN** an admin posts a valid `0.3.0.dev0` document with `classification: "internal"`
+- **THEN** the response is `200` with `status: "imported"`, the entity id, `source_uri` `ossie://<model name>`, the content hash, the revision and the document's dataset, field, metric and relationship counts
+
+#### Scenario: A reader can't import
+
+- **WHEN** a caller holding only the `reader` role posts a document
+- **THEN** OPA denies `graph.import`, the response is `403 forbidden`, and an `access_audit_log` deny row is written
+
+### Requirement: Supported Ossie versions
+
+The importer SHALL accept Ossie core version `0.1.1`, whose `semantic_model` array MUST hold exactly one model, and version `0.3.0.dev0` as of `apache/ossie@b8040d4`, a flat document. It SHALL reject every other version with `422 unsupported_version` naming the two it accepts, and SHALL ignore properties it doesn't map.
+
+#### Scenario: The released version imports
+
+- **WHEN** an admin posts a `0.1.1` document whose `semantic_model` array holds one model
+- **THEN** it imports with the same mapping as a `0.3.0.dev0` document with the same content
+
+#### Scenario: Several models in one document are refused
+
+- **WHEN** a `0.1.1` document's `semantic_model` array holds two models
+- **THEN** the response is `422 invalid_ossie_document` saying to split the document, and nothing is written
+
+#### Scenario: An unsupported version is refused
+
+- **WHEN** the document declares `version: 0.2.0.dev0`
+- **THEN** the response is `422 unsupported_version` naming `0.1.1` and `0.3.0.dev0`, and nothing is written
+
+### Requirement: Ossie document validation
+
+The importer MUST parse with a safe loader that refuses YAML aliases. It MUST reject a document over 2 MiB with `413 document_too_large`, and a document with more than 10,000 elements or a structural error with `422 invalid_ossie_document` listing each error with its path. It MUST write nothing for an invalid document.
+
+#### Scenario: Structural errors are reported with their paths
+
+- **WHEN** a dataset has no `source`, and a relationship's `to` names no declared dataset
+- **THEN** the response is `422 invalid_ossie_document` with one error per problem, each with its path, and nothing is written
+
+#### Scenario: YAML aliases are refused
+
+- **WHEN** the document uses a YAML anchor and alias
+- **THEN** the response is `422 invalid_ossie_document` and nothing is written
+
+#### Scenario: Oversized documents are refused
+
+- **WHEN** the document is larger than 2 MiB
+- **THEN** the response is `413 document_too_large` and nothing is written
+
+#### Scenario: A name clash inside a document is refused
+
+- **WHEN** a model declares dataset `revenue` and model-scoped metric `revenue`
+- **THEN** the response is `422` naming both elements, and nothing is written
+
+### Requirement: Ossie import classification is required
+
+The import's `classification` MUST be supplied; there SHALL be no default. A missing value SHALL be `422`, and a value that is not `public`, `internal` or `confidential:<domain>` SHALL be `400 invalid_classification`.
+
+#### Scenario: A missing classification is refused
+
+- **WHEN** the body has no `classification`
+- **THEN** the response is `422` and nothing is written
+
+#### Scenario: An invalid classification is refused
+
+- **WHEN** the body has `classification: "secret"`
+- **THEN** the response is `400 invalid_classification` and nothing is written
+
+### Requirement: Ossie importers must be entitled to the model
+
+Before writing, the route SHALL ask `opencg.entitlement` in one call whether the caller may read the model as it would be stored and, when the model exists, as it is stored now. Unless both are allowed, it MUST write nothing but an `access_audit_log` deny row (action `graph.import`, reason `classification_not_entitled`), and SHALL answer `403 {"code": "forbidden", "reason": "not_entitled"}` in both cases alike.
+
+#### Scenario: An importer can't write a level they can't read
+
+- **WHEN** an admin without the `legal` role imports with `classification: "confidential:legal"`
+- **THEN** the response is `403` with reason `not_entitled`, a deny row is written, and nothing else is
+
+#### Scenario: An importer can't lower another importer's level
+
+- **WHEN** a model is stored as `confidential:legal` and an admin without the `legal` role re-imports it as `public`
+- **THEN** the response is the same `403` body as for an unentitled level, and the stored model is unchanged
+
+#### Scenario: The stored level changes during the import
+
+- **WHEN** the stored model's classification changes between the entitlement check and the write
+- **THEN** the response is `409 import_conflict` and nothing is written
+
+### Requirement: The Ossie model is a catalogue entity
+
+The import SHALL store each model as one catalogue entity with source `ossie`, URI `ossie://<model name>`, the document text as body, its SHA-256 as content hash, the request's classification, and the request's revision or else `sha256:<first 12 hex characters>`. The entity SHALL have no chunks or vectors.
+
+#### Scenario: The model is recorded with its revision
+
+- **WHEN** a model imports with `source_revision: "abc123"`
+- **THEN** one entity with source `ossie` holds the document text, its SHA-256 and revision `abc123`
+
+#### Scenario: The model stays out of retrieval
+
+- **WHEN** a model is imported and a caller entitled to it calls `/retrieve`
+- **THEN** no fragment comes from the model's entity
+
+### Requirement: Ossie elements become concepts
+
+The import SHALL map each dataset to a concept named by its name, of kind `Semantic dataset`; each field to `<dataset>.<field>`, of kind `Semantic field`; each dataset-scoped metric to `<dataset>.<metric>` and each model-scoped metric to its name, of kind `Semantic metric`. A concept's description SHALL be the element's `description`, and its aliases its `display_name`, when different, and its `ai_context.synonyms`.
+
+#### Scenario: Datasets, fields and metrics become concepts
+
+- **WHEN** a model declares dataset `orders` with field `order_date` (display name "Order date", synonym "purchase date") and dataset-scoped metric `total_amount`
+- **THEN** concepts `orders`, `orders.order_date` and `orders.total_amount` exist with their kinds, and `orders.order_date` has aliases "Order date" and "purchase date"
+
+### Requirement: Ossie structure becomes edges
+
+The import SHALL write a `defined_in` edge from each field and dataset-scoped metric to its dataset. Each relationship SHALL become a `references` edge from the many side to the one side: `from` to `to` for `ManyToOne`, `OneToOne` or no cardinality, `to` to `from` for `OneToMany`. Each metric SHALL get a `uses` edge to every declared field its primary expression names, and nothing else in the expression SHALL create an edge.
+
+#### Scenario: Fields belong to their dataset
+
+- **WHEN** dataset `orders` declares field `order_date` and metric `total_amount`
+- **THEN** both concepts have a `defined_in` edge to `orders`
+
+#### Scenario: Relationship direction follows cardinality
+
+- **WHEN** relationship `orders_to_customers` runs from `orders` to `customers` with no cardinality, and `customers_to_orders` from `customers` to `orders` with `cardinality: OneToMany`
+- **THEN** both produce the one `references` edge from `orders` to `customers`, with two evidence rows whose spans name the two relationships
+
+#### Scenario: Metrics use the fields they name
+
+- **WHEN** model-scoped metric `revenue_per_customer` has `sql: SUM(orders.amount) / COUNT(DISTINCT customers.id)`
+- **THEN** it has `uses` edges to `orders.amount` and `customers.id`, and `SUM`, `COUNT` and `DISTINCT` create nothing
+
+#### Scenario: Unresolved references create nothing
+
+- **WHEN** a dataset-scoped metric's expression names `source.quantity` and an undeclared identifier
+- **THEN** no `uses` edge is written for either
+
+### Requirement: Ossie imports cite the model
+
+Every `concept_source`, `relationship_evidence` and `concept_link_evidence` row the import writes SHALL cite the model's entity, bound to its content hash and classification. Each imported concept SHALL get a confirmed `defined_in` concept link to the model's entity with `origin = import` and one evidence row.
+
+#### Scenario: Each concept links to the model
+
+- **WHEN** a model imports
+- **THEN** each imported concept has a confirmed `defined_in` link to the model's entity, with one evidence row citing it
+
+#### Scenario: Imported terms follow the model's entitlement
+
+- **WHEN** a model is imported as `confidential:legal` and a caller without the `legal` role lists concepts, reads one, or reads its links or lineage
+- **THEN** no imported concept, edge, kind assignment, link or lineage row from the model is returned, and nothing says any was withheld
+
+#### Scenario: An imported term joins an extracted concept
+
+- **WHEN** an extracted concept `customers` exists from a public document, and a model imported as `internal` declares dataset `customers`
+- **THEN** there is one concept `customers` with both sources; a caller entitled only to `public` sees the extracted text and edges, and a caller entitled to `internal` also sees the model's description, aliases, kind and edges
+
+### Requirement: Ossie imports never undo an owner's decision
+
+Imported concepts and edges SHALL be `confirmed`, and a matching `candidate` SHALL be promoted with a `graph_audit_log` row. The import MUST NOT change a `tombstoned` concept, edge or link or write any row for it, and MUST skip edges that touch a skipped concept or have a deprecated type. It MUST set a kind only on a concept with no kind or an Ossie kind.
+
+#### Scenario: A candidate is promoted
+
+- **WHEN** a candidate concept `customers` exists and a model declares dataset `customers`
+- **THEN** the concept is `confirmed` and a `graph_audit_log` row records `candidate` to `confirmed`
+
+#### Scenario: A tombstoned concept stays tombstoned
+
+- **WHEN** an owner tombstoned concept `orders.legacy_flag` and a model declares that field
+- **THEN** the concept stays `tombstoned` and gets no source, link or lineage row from the model
+
+#### Scenario: An owner's kind is kept
+
+- **WHEN** concept `customers` has the confirmed kind `Party` and a model declares dataset `customers`
+- **THEN** the concept keeps the kind `Party`
+
+### Requirement: Ossie import responses describe only the document
+
+The import's response MUST NOT say which elements were skipped, reused or merged into an existing concept. Its element counts SHALL be those the document declares, and its removed counts SHALL describe only the model's own earlier contribution.
+
+#### Scenario: A hidden match changes nothing in the response
+
+- **WHEN** the same document is imported into a graph that holds a tombstoned concept with one of its names, and into one that doesn't
+- **THEN** both responses have the same counts
+
+### Requirement: Unchanged Ossie re-import writes nothing
+
+Re-importing a document with the same content hash, classification and revision, at the same mapping version, SHALL write nothing (no entity, graph, audit or lineage row) and SHALL answer `status: "unchanged"`. Concurrent imports of one model SHALL be serialised.
+
+#### Scenario: The same document twice
+
+- **WHEN** a document is imported, then imported again unchanged
+- **THEN** the second response has `status: "unchanged"`, and it added no entity, concept, edge, link, evidence, audit or lineage row
+
+### Requirement: Changed Ossie re-import replaces the contribution
+
+Importing a changed document SHALL replace the model's whole contribution in one transaction: delete the entity's source, evidence and link-evidence rows, write the new contribution, and write one `graph_audit_log` row per concept, edge and link the model contributed before and no longer does. Those elements' states SHALL be left alone, and the response SHALL report their counts.
+
+#### Scenario: A new revision replaces the old one
+
+- **WHEN** a model is re-imported with field `orders.discount` removed and field `orders.tax` added
+- **THEN** `orders.tax` has a current source, `orders.discount` has no current source from the model and keeps its state, the response reports one removed concept, and an audit row names it
+
+#### Scenario: A new classification re-records everything
+
+- **WHEN** an unchanged document is re-imported with another classification the importer may read
+- **THEN** every row is re-bound to the new classification and lineage gains rows citing it
+
+### Requirement: Ossie import audit
+
+Every concept, edge, kind and link the import creates, promotes or re-records SHALL get one `graph_audit_log` row in the import's transaction, with the principal as actor and identifiers, not document text, in `after`. The request's `access_audit_log` allow row SHALL be written in the same transaction, and a failed import SHALL leave none of its rows.
+
+#### Scenario: Everything lands or nothing does
+
+- **WHEN** a write fails halfway through an import
+- **THEN** no entity, concept, edge, link, evidence, audit, lineage or access-audit row from it remains
+
+### Requirement: Ossie import lineage
+
+Every concept, edge and link the import writes SHALL get one lineage row with activity `import`, agent `importer:ossie/<mapping version>`, the model's entity as its snapshotted input, and the element path and Ossie version in `detail`. A concept's row SHALL carry the kind it assigned under `refs` and SHALL be the concept's `kind_provenance_id`.
+
+#### Scenario: Lineage reaches the model and its revision
+
+- **WHEN** an entitled caller reads `GET /graph/lineage/concept/{id}` for an imported concept
+- **THEN** an `import` row cites the model's entity with source `ossie`, its URI, its revision and its content hash
+
+### Requirement: Built-in Ossie kinds
+
+The importer SHALL create, on first use in a tenant, four confirmed kinds with `origin = ossie`: `Semantic model`, and its children `Semantic dataset`, `Semantic field` and `Semantic metric`, whose labels have no lineage inputs. When a live kind of another origin holds one of these names, the importer SHALL assign no kind from it.
+
+#### Scenario: The kinds appear on first import
+
+- **WHEN** a tenant's first model is imported
+- **THEN** the four kinds exist, confirmed, and every caller with `graph.read` can see them
+
+#### Scenario: A clashing kind is not used
+
+- **WHEN** an induced kind named "Semantic dataset" exists before the first import
+- **THEN** imported datasets get no kind from it
+
+### Requirement: Ossie kinds stay out of the text paths
+
+Kinds with `origin = ossie` MUST NOT enter extraction, induction or classification prompts, or kind name and similarity matching, and their names MUST be rejected as induced or extracted kind names. Induction and classification MUST NOT read contributions from an entity whose last graph write was the Ossie importer.
+
+#### Scenario: Extraction never offers an Ossie kind
+
+- **WHEN** a tenant has the Ossie kinds and a chunk is extracted
+- **THEN** none of them is in the prompt's kind subset, and a concept the model labels "Semantic metric" gets no kind from it
+
+#### Scenario: Classification never reads the model
+
+- **WHEN** `classify-concepts` runs with no source filter after a model was imported
+- **THEN** no text from the model's entity is sent to the chat model
+
+### Requirement: Ossie import schema readiness
+
+`110_ossie_import.sql` SHALL add the `references` relationship type (inverse `referenced_by`) and its AGE edge label, and allow the `import` lineage activity, the `import` link origin and the `ossie` kind and label origin. It SHALL be re-runnable. Pipeline and ingestion `/readyz` SHALL return `503` naming the script while `references` is missing.
+
+#### Scenario: An existing volume without the script
+
+- **WHEN** the `references` relationship type is missing
+- **THEN** `/readyz` returns `503` naming `110_ossie_import.sql` and `make db-apply SQL=110_ossie_import.sql`
+
+#### Scenario: The script runs twice
+
+- **WHEN** `make db-apply SQL=110_ossie_import.sql` runs twice
+- **THEN** the second run succeeds and changes nothing

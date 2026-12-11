@@ -1,0 +1,66 @@
+## 1. Prerequisites and approval
+
+- [ ] 1.1 Build on `add-domain-ontology` (#27), itself on `add-graph-entitlement` (#25); this change can't merge before both.
+- [ ] 1.2 Set the roadmap item to `in-progress` once the proposal is approved.
+
+## 2. Schema (`infra/postgres/init/110_ossie_import.sql`)
+
+- [ ] 2.1 Add `references` (inverse `referenced_by`) to `relationship_vocab` and create its AGE edge label (D6, D12).
+- [ ] 2.2 Widen the checks: `graph_provenance.activity` with `import`, `concept_link.origin` with `import`, `concept_kind.origin` and `kind_label.origin` with `ossie` (D7, D8, D10).
+- [ ] 2.3 One transaction, re-runnable (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, drop-and-add for the checks).
+- [ ] 2.4 `storage/schema.py`: `REQUIRED_VOCAB` with `references` mapped to the script; `missing_schema` reports it; tests for both services' `/readyz` message (D12).
+
+## 3. Shared types, policy and metrics
+
+- [ ] 3.1 `OssieImportResult` in `packages/shared` and `packages/shared-py`; `ossie` in `KindOrigin`, `import` in the link origin and in `LineageActivity` (D11).
+- [ ] 3.2 Counter `opencg_ossie_imports_total{outcome}` in `metrics.py` (D13).
+- [ ] 3.3 `graph.import` (admin) in `infra/opa/data/opencg.json`; policy tests that admin is allowed and reader denied; `make opa-revision && make opa-test` (D11).
+- [ ] 3.4 `security.py`: the route's `ROUTE_ACTIONS` entry and `graph.import` in `STATE_CHANGING`.
+
+## 4. Parse, validate and map (`graph/ossie.py`)
+
+- [ ] 4.1 Safe YAML loading with aliases refused; size and element limits (D11).
+- [ ] 4.2 Version handling: `0.1.1` with exactly one model, `0.3.0.dev0` flat, anything else `unsupported_version` (D1).
+- [ ] 4.3 Structural validation with paths: names and sources are strings, datasets non-empty and unique, relationships name declared datasets with column lists of equal length, metrics have an expression, cardinality is known, no two elements map to one concept name (D2, D6).
+- [ ] 4.4 The mapping to planned concepts, edges and links: names, descriptions, aliases from display names and synonyms, kinds, `defined_in`, `references` by cardinality, `uses` by resolved references in the primary expression (D2, D6).
+- [ ] 4.5 Unit tests on hand-written fixture documents for both versions: the mapping, the direction rule, expression references, every validation error, aliases refused, the limits.
+
+## 5. The writer (`storage/ossie.py`)
+
+- [ ] 5.1 One transaction with an advisory lock on the URI: the unchanged test, the entity upsert, the `409` conflict check (D3, D4, D9).
+- [ ] 5.2 Clear the entity's contribution, noting what it contributed before (D9).
+- [ ] 5.3 Ossie kinds on first use; kind assignment only to unkinded or Ossie-kinded concepts; no kind from a clashing kind of another origin (D7).
+- [ ] 5.4 Concepts and edges by the state rules: insert confirmed, promote candidates, skip tombstoned, skip deprecated types and edges touching skipped concepts; AGE reflection (D5, D6).
+- [ ] 5.5 Sources and evidence bound to the entity's revision; `defined_in` links with evidence (D3, D8).
+- [ ] 5.6 Audit rows (created, promoted, re-recorded, removed) and `import` lineage rows; `entity_graph_state` with writer `ossie` (D9, D10).
+- [ ] 5.7 Fake `_Pool`/`_Conn` tests: first import, unchanged re-import writes nothing, changed re-import removes and reports, candidate promotion, tombstoned skip, kept owner kind, kind clash, link and evidence binding, lineage and audit rows, the conflict, rollback on failure.
+
+## 6. Keep the Ossie kinds out of the text paths (`graph/kinds.py`)
+
+- [ ] 6.1 `KindCatalogue._domain()` leaves out `origin = ossie`; the four names join `GENERIC_KIND_NAMES`; the contribution query skips entities last written by the Ossie importer (D7).
+- [ ] 6.2 Tests: the prompt subset and matching ignore Ossie kinds; an extracted kind named "Semantic metric" is rejected; the contribution query skips the Ossie writer.
+
+## 7. The route (`graph/ossie_routes.py`)
+
+- [ ] 7.1 `POST /graph/import/ossie`: body model, `413`, `422`, `400 invalid_classification`, the one entitlement call over both candidates, the deny row and `403`, `409`, the result; registered in `app.py` (D4, D11).
+- [ ] 7.2 Counter, stage histogram and span (D13).
+- [ ] 7.3 Route tests with the fake stores: success, unchanged, unentitled level and unentitled existing model (same body, deny rows), missing classification, invalid classification, oversized document, policy unavailable (`503`); the route-coverage test passes.
+- [ ] 7.4 An entitlement test: a model imported as `confidential:legal` is invisible to a reader through the concept, list, link and lineage routes, and a joined concept shows each caller only its entitled sources.
+
+## 8. Docs
+
+- [ ] 8.1 `docs/API.md`: the route, its body, responses and errors.
+- [ ] 8.2 `docs/ARCHITECTURE.md`: the Ossie mapping and why imported terms follow the model's classification.
+- [ ] 8.3 `docs/OPERATIONS.md`: applying `110_ossie_import.sql`, importing a model with `curl`, re-importing, and granting `graph.import`.
+- [ ] 8.4 README status list (with the date) and the CHANGELOG entry; `make check-docs`.
+
+## 9. Checks
+
+- [ ] 9.1 Offline: `make lint typecheck test-pipeline test-ingestion test-shared opa-test check-agent-guides check-docs check-dashboards check-roadmap` and `openspec validate add-ossie-import --strict`.
+- [ ] 9.2 Live stack: `make db-apply SQL=110_ossie_import.sql` twice, then `/readyz` is `200`.
+- [ ] 9.3 Live stack: import a fixture model as `internal` with an admin key, re-import it (`unchanged`), read an imported concept and its lineage as an admin and as `demo-reader`, then import it as `confidential:legal` and confirm `demo-reader` sees none of it.
+- [ ] 9.4 Live stack: `make smoke` and `make e2e` pass.
+
+## 10. Archive
+
+- [ ] 10.1 After #25 and #27 are archived, `openspec archive add-ossie-import` and delete the item from `ROADMAP.md` in the same pull request.
