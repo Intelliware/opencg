@@ -277,6 +277,15 @@ def test_routing_env_overrides_and_lists(tmp_path, monkeypatch):
     assert s.timeout_seconds == 5.0
 
 
+@pytest.mark.parametrize("value", ["inf", "Infinity", "nan"])
+def test_routing_timeout_from_the_environment_must_be_finite(tmp_path, monkeypatch, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("routing:\n  structured:\n    timeout_seconds: 5\n")
+    monkeypatch.setenv("OPENCG__ROUTING__STRUCTURED__TIMEOUT_SECONDS", value)
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)
+
+
 def test_routing_strings_are_stripped():
     s = _routing(
         mode="forward", name=" auto-ontology ", url=" https://x/mcp ", audience="ao\n"
@@ -326,6 +335,27 @@ def test_routing_hint_mode_needs_no_url():
             {"routing": {"structured": {"mode": "forward", "url": "https://x/mcp"}}},
             "routing.structured.audience",
         ),
+        # User information would replace the caller's token with Basic auth.
+        (
+            {
+                "routing": {
+                    "structured": {
+                        "mode": "forward",
+                        "url": "https://svc:<PASSWORD>@x/mcp",
+                        "audience": "a",
+                    }
+                }
+            },
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https://svc@x/mcp", "audience": "a"}
+                }
+            },
+            "routing.structured.url",
+        ),
     ],
 )
 def test_routing_refused_when_unsafe(data, named):
@@ -347,7 +377,15 @@ def test_routing_refused_when_unsafe(data, named):
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [("timeout_seconds", 0), ("timeout_seconds", -1), ("max_result_chars", 0)]
+    ("key", "value"),
+    [
+        ("timeout_seconds", 0),
+        ("timeout_seconds", -1),
+        ("timeout_seconds", float("inf")),
+        ("timeout_seconds", "inf"),  # as an environment override spells it
+        ("timeout_seconds", "nan"),
+        ("max_result_chars", 0),
+    ],
 )
 def test_routing_bounds_hold_even_when_off(key, value):
     from opencg_shared.config import openCGConfig

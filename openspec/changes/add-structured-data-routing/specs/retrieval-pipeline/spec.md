@@ -22,7 +22,7 @@ The pipeline SHALL support one external structured-data MCP server, configured u
 
 ### Requirement: Routing configuration is validated
 
-Loading the configuration SHALL fail, naming the setting, if `timeout_seconds` is not above 0 or `max_result_chars` is below 1. When `routing.structured.enabled` is true, it SHALL also fail if `retrieval.coverage.enabled` is false, `name`, `tool` or `argument` is empty, or `levels` is empty or names anything other than `none`, `weak` or `partial`; and in `forward` mode if `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host.
+Loading the configuration SHALL fail, naming the setting, if `timeout_seconds` is not a finite number above 0 or `max_result_chars` is below 1. When `routing.structured.enabled` is true, it SHALL also fail if `retrieval.coverage.enabled` is false, `name`, `tool` or `argument` is empty, or `levels` is empty or names anything other than `none`, `weak` or `partial`; and in `forward` mode if `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host and no user information.
 
 #### Scenario: Routing without coverage
 
@@ -38,6 +38,11 @@ Loading the configuration SHALL fail, naming the setting, if `timeout_seconds` i
 
 - **WHEN** routing is enabled in `forward` mode with `url` `https:///mcp`
 - **THEN** loading the configuration fails with a message naming `routing.structured.url`
+
+#### Scenario: URL with user information
+
+- **WHEN** routing is enabled in `forward` mode with `url` `https://svc:<PASSWORD>@warehouse.example/mcp`
+- **THEN** loading the configuration fails with a message naming `routing.structured.url`, because the HTTP client would send that user information as Basic authentication in place of the caller's token
 
 ### Requirement: Unsafe forward mode refused at startup
 
@@ -173,6 +178,11 @@ With an allow in `forward` mode, the pipeline SHALL call `tool` at `url` with th
 - **WHEN** the fake MCP server issues a session ID on `initialize`
 - **THEN** `notifications/initialized`, `tools/call` and the closing `DELETE` each carry that `Mcp-Session-Id` and the negotiated `MCP-Protocol-Version`
 - **AND** each `POST` carries `Accept: application/json, text/event-stream`
+
+#### Scenario: Environment proxy is not used
+
+- **WHEN** routing forwards a question and the pipeline's environment sets `HTTPS_PROXY`
+- **THEN** the request goes directly to `url`, and no proxy receives the question or the caller's token
 
 #### Scenario: Redirect is not followed
 

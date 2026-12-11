@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import json
+import time
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 import pytest
 from fake_mcp import NEGOTIATED, SESSION, FakeMcp
+from opencg_pipeline import structured_client
 from opencg_pipeline.structured_client import PROTOCOL_VERSION, StructuredCallError, call_tool
 
 pytestmark = pytest.mark.asyncio
@@ -222,3 +227,216 @@ async def test_invalid_url_is_transport_not_a_crash():
             client_version="0.0.0",
         )
     assert err.value.reason == "transport"
+
+
+# --- round-2 hardening ------------------------------------------------------------------------
+
+ANSWER = {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "42"}]}}
+
+
+def _handler(
+    tools_call: Callable[[], httpx.Response], *, init: dict | None = None, log: list | None = None
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A server whose initialize answers `init` (a good one by default)."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        message = json.loads(request.content) if request.content else {}
+        if log is not None:
+            log.append(message.get("method", request.method))
+        if request.method == "DELETE":
+            return httpx.Response(200)
+        if message.get("method") == "initialize":
+            reply = init or {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "result": {"protocolVersion": NEGOTIATED, "capabilities": {}},
+            }
+            return httpx.Response(200, json=reply, headers={"mcp-session-id": SESSION})
+        if message.get("method") == "notifications/initialized":
+            return httpx.Response(202)
+        return tools_call()
+
+    return handle
+
+
+async def _mock_call(handler, *, correlation_id: str = "cid-1", timeout: float = 1.0) -> str:
+    return await call_tool(
+        url=URL,
+        tool="ask",
+        arguments={"question": "q"},
+        authorization=BEARER,
+        correlation_id=correlation_id,
+        timeout=timeout,
+        client_version="0.0.0",
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def _good() -> httpx.Response:
+    return httpx.Response(200, json=ANSWER)
+
+
+@pytest.mark.parametrize(
+    "init",
+    [
+        {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},  # no version
+        {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "1999-01-01"}},  # unknown
+        {"id": 1, "result": {"protocolVersion": NEGOTIATED}},  # not a JSON-RPC 2.0 envelope
+    ],
+)
+async def test_a_failed_handshake_sends_no_question(init):
+    log: list = []
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(_good, init=init, log=log))
+    assert err.value.reason == "protocol"
+    assert "tools/call" not in log and "notifications/initialized" not in log
+
+
+async def test_an_answer_without_the_jsonrpc_member_is_protocol():
+    reply = {k: v for k, v in ANSWER.items() if k != "jsonrpc"}
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(lambda: httpx.Response(200, json=reply)))
+    assert err.value.reason == "protocol"
+
+
+async def test_compressed_answers_are_refused_before_reading():
+    seen: list[str] = []
+    bomb = gzip.compress(b" " * (8 << 20))  # 8 MiB of JSON whitespace, a few KiB on the wire
+
+    def tools_call() -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=bomb,
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+
+    handle = _handler(tools_call)
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("accept-encoding", ""))
+        return handle(request)
+
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(record)
+    assert err.value.reason == "protocol"
+    assert seen and all(value == "identity" for value in seen[:-1])  # every POST
+
+
+async def test_an_unpaired_surrogate_is_protocol_not_a_crash():
+    raw = b'{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"\\ud800"}]}}'
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(
+            _handler(
+                lambda: httpx.Response(
+                    200, content=raw, headers={"content-type": "application/json"}
+                )
+            )
+        )
+    assert err.value.reason == "protocol"
+
+
+@pytest.mark.parametrize("cid", ["cid-é", "cid\r\nx-injected: 1"])
+async def test_an_unsendable_correlation_id_sends_nothing(cid):
+    log: list = []
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(_good, log=log), correlation_id=cid)
+    assert err.value.reason == "protocol"
+    assert log == []
+
+
+def _sse(body: str) -> Callable[[], httpx.Response]:
+    return lambda: httpx.Response(
+        200, content=body.encode(), headers={"content-type": "text/event-stream"}
+    )
+
+
+@pytest.mark.parametrize("end", ["\r", "\r\n", "\n"])
+async def test_event_stream_line_endings(end):
+    note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"})
+    body = f"id: 1{end}data: {note}{end}{end}data: {json.dumps(ANSWER)}{end}{end}"
+    assert await _mock_call(_handler(_sse(body))) == "42"
+
+
+async def test_an_event_cut_off_by_the_end_of_the_stream_is_dropped():
+    body = f"data: {json.dumps(ANSWER)}\n"  # no blank line: the event never completed
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(_sse(body)))
+    assert err.value.reason == "protocol"
+
+
+class _OpenStream(httpx.AsyncByteStream):
+    """Sends `chunks`, then stays open, as a server holding the stream for more events."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks = chunks
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self.chunks:
+            yield chunk
+        await asyncio.Event().wait()
+
+
+async def test_answer_returns_while_the_stream_stays_open():
+    # A CRLF split across chunks, and the response arriving before the stream ends.
+    event = f"data: {json.dumps(ANSWER)}\r".encode()
+    stream = _OpenStream([event, b"\n\r", b"\n"])
+    tools_call = lambda: httpx.Response(  # noqa: E731
+        200, stream=stream, headers={"content-type": "text/event-stream"}
+    )
+    started = time.perf_counter()
+    assert await _mock_call(_handler(tools_call), timeout=5.0) == "42"
+    assert time.perf_counter() - started < 2.0
+
+
+async def test_environment_proxies_are_ignored(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+    mounts: list[dict] = []
+    real = httpx.AsyncClient
+
+    class Spy(real):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            mounts.append(dict(self._mounts))
+
+    assert real()._mounts, "the environment proxy should mount on a default client"
+    monkeypatch.setattr(structured_client.httpx, "AsyncClient", Spy)
+    with pytest.raises(StructuredCallError):
+        await call_tool(
+            url="https://127.0.0.1:1/mcp",
+            tool="ask",
+            arguments={"question": "q"},
+            authorization=BEARER,
+            correlation_id="cid-1",
+            timeout=1.0,
+            client_version="0.0.0",
+        )
+    assert mounts == [{}]
+
+
+async def test_an_unsendable_session_id_sends_nothing_more():
+    log: list = []
+    handle = _handler(_good, log=log)
+
+    def bad_session(request: httpx.Request) -> httpx.Response:
+        response = handle(request)
+        if log == ["initialize"]:
+            response.headers["mcp-session-id"] = "sess ion"  # a space is not visible ASCII
+        return response
+
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(bad_session)
+    assert err.value.reason == "protocol"
+    assert log == ["initialize"]
+
+
+@pytest.mark.parametrize("texts", [[""], ["  ", "\n"]])
+async def test_blank_text_is_protocol(texts):
+    reply = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {"content": [{"type": "text", "text": t} for t in texts]},
+    }
+    with pytest.raises(StructuredCallError) as err:
+        await _mock_call(_handler(lambda: httpx.Response(200, json=reply)))
+    assert err.value.reason == "protocol"

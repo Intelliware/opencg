@@ -14,6 +14,7 @@ from opencg_pipeline.stages import routing
 from opencg_pipeline.stages.routing import check_startup, has_cue, note_for
 from opencg_shared import Coverage, IdentityContext, metrics
 from opencg_shared.auth import AuthenticatedIdentity, ConfigError, settings_from_env
+from opencg_shared.authz import OpaClient
 from opencg_shared.config import DEFAULT_ROUTING_CUES, StructuredRoutingCfg
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -173,26 +174,13 @@ class _FailingPool(FakeAuditPool):
         raise RuntimeError("audit pool closed")
 
 
-class _OrderedPool(FakeAuditPool):
-    """Records the fake server's request count at each insert."""
-
-    def __init__(self, fake: FakeMcp) -> None:
-        super().__init__()
-        self.fake = fake
-        self.seen_at_insert: list[int] = []
-
-    def acquire(self):
-        self.seen_at_insert.append(len(self.fake.requests))
-        return super().acquire()
-
-
 async def _run(
     *,
     cfg: StructuredRoutingCfg = CFG,
     coverage: Coverage | None = None,
     query: str = QUESTION,
     auth: AuthenticatedIdentity = OIDC,
-    opa: FakeOpa | None = None,
+    opa: Any = None,
     pool: Any = None,
     fake: FakeMcp | None = None,
 ):
@@ -303,6 +291,33 @@ async def test_failed_deny_write_is_counted_not_raised():
 
 
 @pytest.mark.asyncio
+async def test_forward_mode_deny_sends_nothing_even_with_a_qualifying_token():
+    out, _, pool, fake = await _run(
+        cfg=replace_cfg(mode="forward"), opa=FakeOpa(deny_actions={"route.structured"})
+    )
+    assert out.routing is None
+    assert fake.requests == []
+    assert pool.actions() == [("alice", "route.structured", "deny")]
+    assert out.audit == {"mode": "forward", "outcome": "denied"}
+
+
+@pytest.mark.parametrize("body", [[], None])
+@pytest.mark.asyncio
+async def test_a_malformed_policy_answer_fails_closed(body):
+    # The real OPA client, answering 200 with a body that is not an object.
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    )
+    opa = OpaClient("http://opa.test", client=client)
+    try:
+        out, _, pool, fake = await _run(cfg=replace_cfg(mode="forward"), opa=opa)
+    finally:
+        await opa.close()
+    assert out.routing is None and out.audit["outcome"] == "policy_unavailable"
+    assert fake.requests == [] and pool.rows == []
+
+
+@pytest.mark.asyncio
 async def test_policy_unavailable_fails_closed():
     out, _, pool, fake = await _run(cfg=replace_cfg(mode="forward"), opa=FakeOpa(unavailable=True))
     assert out.routing is None
@@ -313,15 +328,16 @@ async def test_policy_unavailable_fails_closed():
 
 @pytest.mark.asyncio
 async def test_forward_as_the_caller_after_the_allow_row(caplog):
-    fake = FakeMcp()
-    pool = _OrderedPool(fake)
+    pool = FakeAuditPool()
+    fake = FakeMcp(observe=lambda: pool.actions())
     before = _count("forwarded")
     with caplog.at_level("DEBUG"):
         out, _, _, _ = await _run(cfg=replace_cfg(mode="forward"), pool=pool, fake=fake)
     assert out.routing.status == "forwarded"
     assert out.routing.result == fake.answer and out.routing.truncated is False
     assert pool.actions() == [("alice", "route.structured", "allow")]
-    assert pool.seen_at_insert == [0]  # the allow row was written before any request
+    # The allow row was already written when the server saw the first request.
+    assert fake.observed[0] == [("alice", "route.structured", "allow")]
     call = next(r for r in fake.requests if r.body and r.body.get("method") == "tools/call")
     assert call.body["params"] == {"name": "ask", "arguments": {"question": QUESTION}}
     assert all(r.headers["authorization"] == TOKEN for r in fake.requests)

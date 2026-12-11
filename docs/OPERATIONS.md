@@ -458,7 +458,9 @@ openCG forwards a token only if it names the server in its `aud` (audience) clai
    OPENCG__ROUTING__STRUCTURED__AUDIENCE=<server-audience>
    ```
 
-   The URL is the server's Streamable HTTP endpoint, and it must use `https` unless `OPENCG__ENVIRONMENT` is `dev` or `test`. The audience must differ from `OPENCG__AUTH__OIDC__AUDIENCE`.
+   The URL is the server's Streamable HTTP endpoint, and it must use `https` unless `OPENCG__ENVIRONMENT` is `dev` or `test`. It can't hold a user name or password, because those would replace the caller's token. The audience must differ from `OPENCG__AUTH__OIDC__AUDIENCE`.
+
+   openCG connects to the URL directly and ignores `HTTP_PROXY` and `HTTPS_PROXY`, so no proxy sees the caller's token. For a server behind a private certificate authority, set `SSL_CERT_FILE` on the pipeline.
 3. Recreate the pipeline as above.
 4. Ask the same question with a token that names the server's audience. Success is `"status": "forwarded"` with the server's answer in `result`. An `access_audit_log` row with `action = "route.structured"` and `decision = "allow"` records the forward, and the retrieval's audit row has `intent_plan.routing`.
 

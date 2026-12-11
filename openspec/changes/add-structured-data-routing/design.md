@@ -61,8 +61,8 @@ When `enabled` is true, startup fails, naming the setting, if:
 - `retrieval.coverage.enabled` is false, because routing reads the coverage level;
 - `name`, `tool` or `argument` is empty;
 - `levels` is empty or holds anything other than `none`, `weak` or `partial`;
-- `timeout_seconds` is not above 0, or `max_result_chars` is below 1 (these bounds hold whether or not routing is on);
-- in forward mode, `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host;
+- `timeout_seconds` is not a finite number above 0, or `max_result_chars` is below 1 (these bounds hold whether or not routing is on);
+- in forward mode, `url` or `audience` is empty, or `url` is not an `http` or `https` URL with a host and no user information (`httpx` would send `user:password@` as Basic authentication in place of the caller's token);
 - in forward mode, `url` is plain `http` and `OPENCG__ENVIRONMENT` is not `dev` or `test`, because the caller's token would cross the network in clear;
 - in forward mode, `OPENCG__AUTH__MODE` is `none`, because no caller would have a token to forward (D6);
 - in forward mode, `audience` equals `OPENCG__AUTH__OIDC__AUDIENCE`. Every token openCG accepts already names that audience, so the D6 audience test would pass for every caller and forward tokens issued only for openCG.
@@ -141,7 +141,7 @@ The pipeline never forwards:
 
 In those cases, and when the audience test fails, the stage returns the hint instead (`status: suggested`), counted as `no_credential`. Nothing is sent, and nothing is logged beyond the outcome.
 
-The request goes only to the configured `url`, with redirects off (`httpx`'s default, set explicitly), so a redirect can't carry the token elsewhere. The token is never logged and never put on a span.
+The request goes only to the configured `url`, with redirects off (`httpx`'s default, set explicitly), so a redirect can't carry the token elsewhere. The client is built on an explicit transport, so `httpx` ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` and no proxy sees the request; `SSL_CERT_FILE` and `SSL_CERT_DIR` still work for a private CA. The token is never logged and never put on a span.
 
 *Alternatives:*
 - **Token exchange (RFC 8693):** the pipeline swaps the caller's token for one issued to the server's audience. This is cleaner, because the server never holds a token openCG accepts. But it needs a client secret for the pipeline at the IdP, and IdP support varies. Deferred (open question 1). The audience test makes sure openCG only hands a token to a server it was issued for. It doesn't stop that server holding a token openCG also accepts; only exchange does that (see Risks).
@@ -151,21 +151,23 @@ The request goes only to the configured `url`, with redirects off (`httpx`'s def
 
 `structured_client.py` calls one tool with `httpx`, in four steps. The bodies are complete JSON-RPC 2.0 messages, because SDK servers validate them. For example, the TypeScript SDK's `InitializeRequestParamsSchema` requires `capabilities` and `clientInfo.version`.
 
-1. `POST` `{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "opencg-pipeline", "version": "<pipeline version>"}}}`. The client keeps the `Mcp-Session-Id` response header, if any, and `result.protocolVersion`.
+1. `POST` `{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "opencg-pipeline", "version": "<pipeline version>"}}}`. The client keeps the `Mcp-Session-Id` response header, if any, and `result.protocolVersion`. A session ID that isn't visible ASCII, as the transport requires, can't be sent back, so it is `protocol` and nothing more is sent.
 2. `POST` `{"jsonrpc": "2.0", "method": "notifications/initialized"}`, a notification with no `id`.
 3. `POST` `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": <tool>, "arguments": {<argument>: <question>}}}`.
 4. `DELETE` the session, in a `finally` block, when the server gave one. Its errors are ignored, and it has its own short timeout (2 seconds), outside the main cap.
 
 The headers:
-- Every request carries the caller's `Authorization` and the request's `x-correlation-id`.
-- Every `POST` carries `Content-Type: application/json` and `Accept: application/json, text/event-stream`.
+- Every request carries the caller's `Authorization` and the request's `x-correlation-id`. A correlation ID that isn't printable ASCII can't be sent as a header, so the call fails as `protocol` before any request.
+- Every `POST` carries `Content-Type: application/json`, `Accept: application/json, text/event-stream` and `Accept-Encoding: identity`.
 - Every request after `initialize` (steps 2 to 4) carries `Mcp-Session-Id`, when the server issued one, and `MCP-Protocol-Version` with the negotiated version.
 
 The responses:
+- **Handshake:** the `initialize` result must name a `protocolVersion` the client handles (`2025-03-26`, `2025-06-18` or `2025-11-25`). A missing or unknown version is `protocol`, and nothing more is sent.
+- **Envelope:** a response counts only with `"jsonrpc": "2.0"` and the request's integer `id`.
 - **Status:** `initialize` and `tools/call` must answer 200, and `notifications/initialized` 200 or 202. Any other status, including a 3xx redirect, which `httpx` returns as is because redirects are off, raises `http_<status>`.
-- **Body:** for `initialize` and `tools/call`, `application/json` or `text/event-stream`. The answer to `notifications/initialized` is not read, so an empty 202 with no `Content-Type` is fine. For a stream, the client parses each event's `data:` as JSON and stops at the first JSON-RPC response whose `id` matches the request. The SSE `id:` line is a resumability marker, not the JSON-RPC ID, so it is ignored. Server requests and notifications on the stream are skipped. Any other content type is `protocol`.
-- **Result:** the `text` items of the result's `content`, joined with blank lines. A result with no text item (empty, or only images or resources) is `protocol`, because the agent would get nothing to read.
-- **Size:** a response body over 1 MiB is `protocol`. The body is read in chunks and the read stops at the cap, so a misbehaving server can't exhaust memory. `max_result_chars` then cuts the text.
+- **Body:** for `initialize` and `tools/call`, `application/json` or `text/event-stream`. The answer to `notifications/initialized` is not read, so an empty 202 with no `Content-Type` is fine. For a stream, the client parses each event's `data:` as JSON and stops at the first JSON-RPC response whose `id` matches the request. The SSE `id:` line is a resumability marker, not the JSON-RPC ID, so it is ignored. Server requests and notifications on the stream are skipped. Lines may end in CRLF, LF or CR, as the SSE format allows, and an event the stream cuts off before its blank line is dropped. Any other content type is `protocol`.
+- **Result:** the `text` items of the result's `content`, joined with blank lines. A result with no text item, or only blank ones (empty, or only images or resources), is `protocol`, because the agent would get nothing to read. So is text that isn't valid Unicode (JSON can carry an unpaired surrogate), which would otherwise fail later, when the result is hashed.
+- **Size:** a response body over 1 MiB is `protocol`. The body is read in chunks and the read stops at the cap, so a misbehaving server can't exhaust memory. The client asks for `Accept-Encoding: identity` and refuses a compressed answer as `protocol` before reading it, because a small compressed body could expand far past the cap before the check runs. `max_result_chars` then cuts the text.
 - **Time:** steps 1 to 3 together run under one `asyncio.timeout(timeout_seconds)`, so three slow requests can't add up past the cap. The `httpx` client's own per-request timeout is set to `timeout_seconds` too, not its 5-second default, which would cut a slow text-to-SQL answer short. Both `TimeoutError` and `httpx.TimeoutException` are `timeout`.
 
 `isError: true` raises `tool_error`, a JSON-RPC `error` `rpc_error`, an `httpx` connection error `transport`, and a missing or malformed response `protocol`. Each raises `StructuredCallError(reason)`.

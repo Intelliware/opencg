@@ -162,7 +162,13 @@ def _http_url_with_host(url: str) -> bool:
         parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port
     except ValueError:
         return False
-    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+    # No user information: httpx would send it as Basic auth in place of the caller's token.
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+    )
 
 
 class StructuredRoutingCfg(BaseModel):
@@ -183,7 +189,7 @@ class StructuredRoutingCfg(BaseModel):
     levels: list[str] = Field(default_factory=lambda: ["none", "weak"])
     cues: list[str] = Field(default_factory=lambda: list(DEFAULT_ROUTING_CUES))
     terms: list[str] = Field(default_factory=list)
-    timeout_seconds: float = Field(default=20.0, gt=0)
+    timeout_seconds: float = Field(default=20.0, gt=0, allow_inf_nan=False)
     max_result_chars: int = Field(default=8000, ge=1)
 
     @field_validator("levels", "cues", "terms", mode="before")
@@ -218,7 +224,10 @@ class StructuredRoutingCfg(BaseModel):
             )
         if self.mode == "forward":
             if not _http_url_with_host(self.url):
-                out.append("routing.structured.url must be an http or https URL with a host")
+                out.append(
+                    "routing.structured.url must be an http or https URL with a host and "
+                    "no user information"
+                )
             if not self.audience:
                 out.append("routing.structured.audience must be set in forward mode")
         return out

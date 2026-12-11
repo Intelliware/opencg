@@ -2,7 +2,8 @@
 
 Initialize, `notifications/initialized`, one `tools/call`, then close the session
 (add-structured-data-routing, design D7). Every request carries the caller's own
-`Authorization` value; redirects are never followed, so it can't reach another host.
+`Authorization` value; redirects are never followed, so it can't reach another host, and
+environment proxies are ignored, so it can't reach a third party on the way.
 """
 
 from __future__ import annotations
@@ -10,16 +11,28 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from typing import Any
 
 import httpx
 
-__all__ = ["MAX_BODY_BYTES", "PROTOCOL_VERSION", "StructuredCallError", "call_tool"]
+__all__ = [
+    "MAX_BODY_BYTES",
+    "PROTOCOL_VERSION",
+    "SUPPORTED_VERSIONS",
+    "StructuredCallError",
+    "call_tool",
+]
 
 PROTOCOL_VERSION = "2025-06-18"
+# Versions whose initialize, tools/call and Streamable HTTP shapes this client handles.
+SUPPORTED_VERSIONS = frozenset({"2025-03-26", "2025-06-18", "2025-11-25"})
 MAX_BODY_BYTES = 1 << 20
 CLOSE_TIMEOUT_SECONDS = 2.0
 _ACCEPT = "application/json, text/event-stream"
+_HEADER_VALUE = re.compile(r"[\x20-\x7e]*")
+_SESSION_ID = re.compile(r"[\x21-\x7e]+")  # visible ASCII, as the MCP transport requires
+_LINE_END = re.compile(r"\r\n|\r|\n")
 
 
 class StructuredCallError(Exception):
@@ -43,8 +56,15 @@ async def call_tool(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
     """The text of `tool`'s result, its text items joined by blank lines."""
+    if not _HEADER_VALUE.fullmatch(correlation_id):
+        # httpx would raise on it outside the handled errors; send nothing instead.
+        raise StructuredCallError("protocol")
+    # An explicit transport keeps httpx from mounting HTTP(S)_PROXY from the environment;
+    # the transport still honours SSL_CERT_FILE and SSL_CERT_DIR for a private CA.
     async with httpx.AsyncClient(
-        transport=transport, timeout=timeout, follow_redirects=False
+        transport=transport or httpx.AsyncHTTPTransport(),
+        timeout=timeout,
+        follow_redirects=False,
     ) as client:
         session = _Session(client, url, authorization, correlation_id)
         try:
@@ -86,9 +106,16 @@ class _Session:
             "clientInfo": {"name": "opencg-pipeline", "version": client_version},
         }
         result, headers = await self._request(1, "initialize", params)
-        self.session_id = headers.get("mcp-session-id") or None
+        session_id = headers.get("mcp-session-id") or None
+        if session_id is not None and not _SESSION_ID.fullmatch(session_id):
+            # It couldn't be sent back as a header; nothing more is sent, not even DELETE.
+            raise StructuredCallError("protocol")
+        self.session_id = session_id
         version = result.get("protocolVersion")
-        self.version = version if isinstance(version, str) and version else PROTOCOL_VERSION
+        if version not in SUPPORTED_VERSIONS:
+            # A missing or unknown version is a failed handshake: send nothing further.
+            raise StructuredCallError("protocol")
+        self.version = version
 
     async def notify_initialized(self) -> None:
         message = {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -113,7 +140,13 @@ class _Session:
                 pass
 
     def _post_headers(self) -> dict[str, str]:
-        return {**self._headers(), "Content-Type": "application/json", "Accept": _ACCEPT}
+        return {
+            **self._headers(),
+            "Content-Type": "application/json",
+            "Accept": _ACCEPT,
+            # The size cap counts bytes as read; a compressed body could expand far past it.
+            "Accept-Encoding": "identity",
+        }
 
     async def _request(
         self, request_id: int, method: str, params: dict[str, Any]
@@ -124,6 +157,8 @@ class _Session:
         ) as resp:
             if resp.status_code != 200:
                 raise StructuredCallError(f"http_{resp.status_code}")
+            if resp.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise StructuredCallError("protocol")
             kind = resp.headers.get("content-type", "").split(";")[0].strip().lower()
             if kind == "application/json":
                 try:
@@ -158,6 +193,7 @@ def _matching(message: Any, request_id: int) -> dict[str, Any] | None:
     """`message` when it is the JSON-RPC response to `request_id`, else None."""
     if (
         isinstance(message, dict)
+        and message.get("jsonrpc") == "2.0"
         and type(message.get("id")) is int  # JSON true would otherwise equal 1
         and message["id"] == request_id
         and ("result" in message or "error" in message)
@@ -168,7 +204,8 @@ def _matching(message: Any, request_id: int) -> dict[str, Any] | None:
 
 async def _read_events(resp: httpx.Response, request_id: int) -> dict[str, Any] | None:
     """Read SSE events until the response to `request_id`. The SSE `id:` line is a
-    resumability marker, not the JSON-RPC ID; requests and notifications are skipped."""
+    resumability marker, not the JSON-RPC ID; requests and notifications are skipped.
+    Lines end in CRLF, LF or CR; an event cut off by the end of the stream is dropped."""
     pending = ""
     data: list[str] = []
     read = 0
@@ -177,20 +214,29 @@ async def _read_events(resp: httpx.Response, request_id: int) -> dict[str, Any] 
         if read > MAX_BODY_BYTES:
             raise StructuredCallError("protocol")
         pending += chunk
-        *lines, pending = pending.split("\n")
-        for raw in lines:
-            line = raw.rstrip("\r")
-            if line:
-                if line.startswith("data:"):
-                    data.append(line[5:].removeprefix(" "))
-                continue
-            found = _event(data, request_id)
-            data = []
-            if found is not None:
-                return found
-    if pending.rstrip("\r").startswith("data:"):
-        data.append(pending.rstrip("\r")[5:].removeprefix(" "))
-    return _event(data, request_id)
+        *lines, pending = _LINE_END.split(pending)
+        if lines and pending == "" and chunk.endswith("\r"):
+            # A CR at the end of a chunk may be the first half of a CRLF: wait for more.
+            pending = lines.pop() + "\r"
+        found = _feed(lines, data, request_id)
+        if found is not None:
+            return found
+    # The stream ended: a trailing CR completes its line; any unfinished event is dropped.
+    return _feed([pending[:-1]], data, request_id) if pending.endswith("\r") else None
+
+
+def _feed(lines: list[str], data: list[str], request_id: int) -> dict[str, Any] | None:
+    """Take complete lines into `data`; at each blank line, the event's matching response."""
+    for line in lines:
+        if line:
+            if line.startswith("data:"):
+                data.append(line[5:].removeprefix(" "))
+            continue
+        found = _event(data, request_id)
+        data.clear()
+        if found is not None:
+            return found
+    return None
 
 
 def _event(data: list[str], request_id: int) -> dict[str, Any] | None:
@@ -214,6 +260,12 @@ def _text(result: dict[str, Any]) -> str:
         and item.get("type") == "text"
         and isinstance(item.get("text"), str)
     ]
-    if not texts:
+    if not any(t.strip() for t in texts):
+        # Nothing to read: the note would tell the model to answer from an empty result.
         raise StructuredCallError("protocol")
-    return "\n\n".join(texts)
+    text = "\n\n".join(texts)
+    try:
+        text.encode()  # JSON can carry an unpaired surrogate, which no UTF-8 reader accepts
+    except UnicodeEncodeError:
+        raise StructuredCallError("protocol") from None
+    return text

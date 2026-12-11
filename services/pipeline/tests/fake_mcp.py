@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,6 +42,9 @@ class FakeMcp:
     delay_seconds: float = 0.0  # before answering each POST
     status: dict[str, int] = field(default_factory=dict)  # method -> HTTP status
     requests: list[Recorded] = field(default_factory=list)
+    # Called as each request arrives; its results land in `observed`, in request order.
+    observe: Callable[[], Any] | None = None
+    observed: list[Any] = field(default_factory=list)
 
     def methods(self) -> list[str]:
         return [
@@ -51,6 +55,8 @@ class FakeMcp:
         request = Request(scope, receive)
         raw = await request.body()
         body = json.loads(raw) if raw else None
+        if self.observe is not None:
+            self.observed.append(self.observe())
         self.requests.append(
             Recorded(request.method, str(request.url), dict(request.headers), body)
         )
