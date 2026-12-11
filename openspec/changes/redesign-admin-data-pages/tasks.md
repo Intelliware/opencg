@@ -98,6 +98,13 @@
 - [ ] 10.5 `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make opa-test` and `openspec validate redesign-admin-data-pages --strict` pass
 - [ ] 10.6 The owner walks through the five pages in both themes and at phone width, and accepts them, or the findings are fixed or moved to a roadmap item
 
+## 10b. Editable description, understanding and quality (owner request 2026-12-11)
+
+- [ ] 10b.1 Entity page header: Edit beside the description for admins, using `DescriptionEditor` from `add-entity-descriptions`
+- [ ] 10b.2 Document pages: `UnderstandingCard` with `RatingControl` under Document details and the quality badge in the header, from `add-document-understanding`; nothing rendered before it lands
+- [ ] 10b.3 Entity list: quality badge and the Quality sort
+- [ ] 10b.4 Stories and e2e for editing and rating on the redesigned pages
+
 ## 11. Archive
 
 - [ ] 11.1 After `redesign-admin-ui` is archived (this change builds on its requirements), and after `fix-entitled-list-paging` if it modifies "Admin list query" or "Entitlement on entity routes" (restate them from its text first, design D1), run `openspec archive redesign-admin-data-pages`. Delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap` and `openspec validate --strict`

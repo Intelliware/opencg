@@ -305,13 +305,15 @@ The owner asked for descriptions "so it's easier to see how they relate to each 
 
   `catalog.list_entities` gains `parent_entity_id`, `parent_title` (a `LEFT JOIN` on the parent's primary key within the tenant) and `heading_path` (`metadata->'heading_path'`, which the Markdown chunker already writes). No body is read, so "Direct query" holds. The parent's title is shown only when the caller may see the chunk, and a chunk shares its parent's classification, so the join reveals nothing new.
 - **Entity page:**
-  - **Description:** under the `h1`, as the header's description line, which `redesign-admin-ui` D7 already gives one line of space. The source and classification move to the first line of the body.
+  - **Description:** under the `h1`, as the header's description line, which `redesign-admin-ui` D7 already gives one line of space. The source and classification move to the first line of the body. Admins get Edit beside it, which opens `add-entity-descriptions`' `DescriptionEditor` in place (owner request 2026-12-11: descriptions "saved and editable in this view").
+  - **Understanding:** for a document, `add-document-understanding`'s `UnderstandingCard` with its rating control sits under Document details, and the header shows the quality badge. Until that change lands, nothing is rendered.
   - **Document details:** a definition list of type, owner, version, effective date and review date, showing only the fields present. Dates are shown as written in the front matter, not reparsed, so there's no time-zone shift and no hydration risk. With no field present the block isn't rendered. A chunk shows its parent's details, under a "From <parent title>" link.
   - **Related documents:** the section is part of the page's layout but isn't rendered until the entity has declared links that `add-document-links` resolves. Until that change lands, no entity has them, so the section is never shown. There's no "coming soon" text and no empty heading. When it lands, it supplies the data and this section's list, under its own spec delta.
 - **Query detail:** each available context entity shows its description line under its title (D4), from the lookup's new `description` field.
 - **Null descriptions** (rows written before the backfill, or files with no prose): nothing is rendered, with no "No description" text and no empty line. The row is one line shorter, which the layout-shift gate allows because the server renders it.
 - **Why these fields and not all front matter:** the five are the ones an operator scans for (is this current, who owns it). `related` and `refers_to` are links, owned by `add-document-links`, and anything else stays in the existing Metadata section.
-- *Alternative:* generate descriptions with the chat model at display time. Rejected: it isn't deterministic, costs tokens per view, and `add-entity-descriptions` already produces them at ingest.
+- *Alternative:* generate descriptions with the chat model at display time. Rejected: it isn't deterministic and costs tokens per view. The model's reading of each document is instead generated once at ingest, as a separate rated field, by `add-document-understanding` (PR #48).
+- **Entity list:** once `add-document-understanding` lands, a quality badge beside the document-type badge, and a Quality sort.
 
 ### D14. "Concepts in this document": a filter on the graph's concept list
 

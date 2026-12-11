@@ -300,3 +300,17 @@ The admin UI SHALL expose `/ingestion`, listing connectors (name, supported, las
 - **WHEN** the page renders the connector list
 - **THEN** the git connector appears with `supported = true`
 - **AND** the deferred connectors (`confluence`, `custom-api`, `web`) appear with `supported = false` and a `Reason` tooltip naming the follow-up change
+
+### Requirement: Editable description and understanding on the entity page
+
+When `add-entity-descriptions` has landed, an admin SHALL be able to edit an entity's description in place on the redesigned entity page. When `add-document-understanding` has landed, a document's page SHALL show its understanding with the rating control and its quality badge in the header, and the entity list SHALL show quality badges and offer a Quality sort. Before those changes land, nothing for them MUST be rendered.
+
+#### Scenario: Admin edits in place
+
+- **WHEN** an admin selects Edit beside a document's description on its redesigned page and saves new text
+- **THEN** the header shows the new description without a full reload
+
+#### Scenario: Reader rates the understanding
+
+- **WHEN** a reader opens a document's page and rates its understanding 4
+- **THEN** the header's quality badge updates
