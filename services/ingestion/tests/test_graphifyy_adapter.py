@@ -143,7 +143,8 @@ def test_endpoint_naming_the_copy_root_is_dropped(tmp_path):
 def test_extractor_version_names_the_installed_release(monkeypatch):
     installed = importlib.metadata.version("graphifyy")
     assert extractor_version() == f"graphifyy/{installed}"
-    assert installed != "0.0.0"
+    release = tuple(int(part) for part in installed.split(".")[:3])
+    assert (0, 9, 70) <= release < (0, 10, 0)
 
     def missing(name: str) -> str:
         raise importlib.metadata.PackageNotFoundError(name)

@@ -33,12 +33,15 @@ def test_include_is_not_followed_with_gnu_cpp(tmp_path):
     assert outcome.problems(fixture, stand_in=False) == []
 
 
-def test_adapter_refuses_to_load_without_the_preprocessing_hook(monkeypatch):
+@pytest.mark.parametrize("hook", ["_cpp_preprocess", "_strip_include_directives"])
+def test_adapter_refuses_to_load_without_the_preprocessing_hook(monkeypatch, hook):
     import graphify.extractors.fortran as gfortran
     from opencg_ingestion import graphifyy_adapter
 
-    monkeypatch.delattr(gfortran, "_cpp_preprocess")
-    with pytest.raises(ImportError, match="preprocessing hook"):
+    monkeypatch.delattr(gfortran, hook)
+    try:
+        with pytest.raises(ImportError, match="preprocessing hook"):
+            importlib.reload(graphifyy_adapter)
+    finally:
+        monkeypatch.undo()
         importlib.reload(graphifyy_adapter)
-    monkeypatch.undo()
-    importlib.reload(graphifyy_adapter)

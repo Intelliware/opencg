@@ -94,7 +94,7 @@ def _discover_files(repo_path: Path) -> list[Path]:
     """File discovery via graphifyy + our text-ext fallback.
 
     `collect_files` covers code (Python, TS, Go, Rust, Kotlin, Swift, Elixir,
-    Lua, Zig, Verilog, ...) including ~80 extensions we don't enumerate. The
+    Lua, Zig, Verilog, ...) including many extensions we don't enumerate. The
     `TEXT_EXTS` fallback catches Markdown, plain text, YAML, JSON, etc. that
     graphifyy doesn't parse but we still want to embed.
     """
