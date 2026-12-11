@@ -39,7 +39,7 @@
 
 ## 7. Offline checks
 
-- [ ] 7.1 `make lint typecheck test-shared test-pipeline test-ingestion test-mcp test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-supersession-aware-retrieval --strict`
+- [x] 7.1 `make lint typecheck test-shared test-pipeline test-ingestion test-mcp test-bench opa-test check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows secrets-scan` and `openspec validate add-supersession-aware-retrieval --strict`. All pass (shared 101, pipeline 190 and 1 skipped, ingestion 166, MCP 101, scripts 410, bench 780, OPA 39/39). `secrets-scan` runs but sees 0 commits from a worktree, whose `.git` lies outside the mounted directory; the diff was checked for secrets by pattern instead
 - [x] 7.2 Blind code review; address every finding (two rounds; both reviewers approved round 2)
 
 ## 8. Live stack (owner)
