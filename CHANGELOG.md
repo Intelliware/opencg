@@ -69,6 +69,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Fixed
 
+- An OPA response whose body isn't a JSON object now answers `503 policy_unavailable` instead of `500`, and an access audit row records a NUL in a path segment as the text `\x00`, so a denied request with one still records its denial (`add-audit-search`).
 - The Makefile reads `.env` the way Compose does: `export`, spaces around `=`, one layer of quotes and inline ` #` comments now give the value the containers get. Before, `OPENCG__AUTH__MODE=oidc # bundled` left the bundled Keycloak out of `make up-d` while the services started in `oidc` mode, and quotes inside a value were deleted.
 - Intermittent React hydration error #418 in the admin UI under load (#2): 0 in 1,680 stressed loads on Next 16 vs 34 in 560 on 15.5.29. The e2e reload workaround is removed.
 

@@ -238,6 +238,13 @@ def test_reader_is_denied_a_hold_and_the_denial_is_audited():
     assert client.app.state.audit_pool.actions() == [("local-dev", "audit.legal_hold", "deny")]
 
 
+def test_a_denied_hold_records_a_nul_in_its_path_as_text_postgres_can_store():
+    client, audit = _client(opa=FakeOpa(deny_actions={"audit.legal_hold"}))
+    assert client.post("/audit/4%002/legal-hold").status_code == 403
+    rows = client.app.state.audit_pool.rows
+    assert [(r[6], r[7], r[8]) for r in rows] == [("audit.legal_hold", "4\\x002", "deny")]
+
+
 # Non-canonical spellings would reach OPA and the access audit row as written.
 @pytest.mark.parametrize(
     "audit_id", ["0", "-1", str(2**63), "abc", "007", "+7", "1_0", "%207", "7.0"]

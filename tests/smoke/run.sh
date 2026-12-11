@@ -416,6 +416,14 @@ row = items[0]
 assert all(i["correlation_id"] == sys.argv[1] for i in items), items
 assert row["query"] == "amber-context protocol", row
 assert row["final_entity_ids"] and row["legal_hold"] is False, row
+# Audit columns only: no document text, title or snippet.
+fields = {
+    "id", "created_at", "correlation_id", "tenant", "principal", "roles", "tool", "query",
+    "candidate_ids", "final_entity_ids", "final_context_hash", "tokens_in", "tokens_out",
+    "latency_ms", "outcome", "error_code", "estimated_cost_usd", "usage_by_provider",
+    "auth_method", "legal_hold",
+}
+assert all(set(i) == fields for i in items), sorted(set(row) ^ fields)
 print(row["id"])
 ' "smoke-$RUN_ID")" || fail "audit search did not return the current-run row with its query"
 # The smoke row stays held for good: the trigger refuses to clear a hold.

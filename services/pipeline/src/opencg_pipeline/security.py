@@ -145,8 +145,10 @@ def _correlation_id(request: Request) -> str:
 
 
 def _resource(request: Request) -> str | None:
+    # The raw path segment; Postgres text can't hold NUL, so a deny row for
+    # `/audit/%00/legal-hold` would otherwise fail to insert.
     params = request.path_params
-    return str(next(iter(params.values()))) if params else None
+    return str(next(iter(params.values()))).replace("\x00", "\\x00") if params else None
 
 
 def make_guard(

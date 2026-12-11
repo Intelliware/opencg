@@ -90,9 +90,10 @@ class OpaClient:
         if resp.status_code != 200:
             raise PolicyUnavailable(f"OPA returned HTTP {resp.status_code}")
         try:
-            result = resp.json().get("result")
+            body = resp.json()
         except ValueError as exc:
             raise PolicyUnavailable("OPA returned invalid JSON") from exc
+        result = body.get("result") if isinstance(body, Mapping) else None
         if not isinstance(result, Mapping):
             raise PolicyUnavailable("OPA returned no result (policy not loaded?)")
         return result
