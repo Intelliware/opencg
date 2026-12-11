@@ -1,7 +1,7 @@
 ## 1. Roadmap and sequencing
 
 - [x] 1.1 Set `redesign-admin-graph-and-vectors` in `ROADMAP.md` to `proposed` with Owner `emphilip`; extend its Scope with the audit findings in proposal.md's "Scope changes", its Capabilities with `knowledge-graph` and `vector-index`, and its `Depends on` with `add-graph-entitlement`. Verify with `make check-roadmap` and `openspec validate redesign-admin-graph-and-vectors --strict`
-- [ ] 1.2 On the owner's approval, set the item to `in-progress` and record the answers to the Open Questions in design.md. Verify with `make check-roadmap`
+- [x] 1.2 On the owner's approval, set the item to `in-progress` and record the answers to the Open Questions in design.md. Verify with `make check-roadmap` Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Confirm `redesign-admin-ui` (#19) is merged, and rebase this branch on `main`. Verify that `openspec list` no longer shows `redesign-admin-ui` as in flight or that its archive is scheduled before this change's
 - [ ] 1.4 Confirm `add-graph-entitlement` (#25) and `surface-admin-write-errors` (#32) are merged (design D1), and add `surface-admin-write-errors` to the item's `Depends on`. Verify with `make check-roadmap`
 - [ ] 1.5 If `add-ontology-admin-ui` (#26) has landed, move its "Open concept page" link from `ConceptDetail` to `ConceptPanel`'s Open full page, and rebase its `ConceptRow` link into the rewritten row. Verify its e2e still passes

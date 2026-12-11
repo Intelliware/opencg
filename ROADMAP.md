@@ -267,7 +267,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redesign-admin-graph-and-vectors
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** admin-ui, knowledge-graph, vector-index
 - **Depends on:** redesign-admin-ui, add-graph-entitlement
