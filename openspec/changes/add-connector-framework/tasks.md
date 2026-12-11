@@ -31,9 +31,9 @@
 
 ## 5. Scheduler, status and CLI
 
-- [ ] 5.1 `scheduler.py` (D9): due times, the 60-second floor per source, backoff with injected clock and deterministic jitter, the `ingestion.run` audit row before each run, one run at a time, state reload, error containment, the running set, status derivation. Tests for every `Scheduled runs with retry and backoff` scenario
-- [ ] 5.2 `server.py`: resolve sources at startup, start and cancel the scheduler, `/connectors` with `sources` (best-effort state read); `RunStore` gains `source`, `trigger`, `tombstoned`. Tests for every `Connector and source status` and `Run records name their source` scenario, and that `/healthz` answers while a run blocks in its worker thread
-- [ ] 5.3 `cli.py`: `source <name> [--full]`, with `setup_otel` called once, with its `ingestion.run` audit row; the `git` command's output unchanged. Tests
+- [x] 5.1 `scheduler.py` (D9): due times, the 60-second floor per source, backoff with injected clock and deterministic jitter, the `ingestion.run` audit row before each run, one run at a time, state reload, error containment, the running set, status derivation. Tests for every `Scheduled runs with retry and backoff` scenario
+- [x] 5.2 `server.py`: resolve sources at startup, start and cancel the scheduler, `/connectors` with `sources` (best-effort state read); `RunStore` gains `source`, `trigger`, `tombstoned`. Tests for every `Connector and source status` and `Run records name their source` scenario, and that `/healthz` answers while a run blocks in its worker thread
+- [x] 5.3 `cli.py`: `source <name> [--full]`, with `setup_otel` called once, with its `ingestion.run` audit row; the `git` command's output unchanged. Tests
 
 ## 6. Admin UI
 
