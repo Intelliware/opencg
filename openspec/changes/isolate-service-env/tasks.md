@@ -38,8 +38,8 @@
 
 ## 6. Verify offline
 
-- [ ] 6.1 `make lint typecheck`, `make test` (including `test-scripts`), `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows check-service-env`
-- [ ] 6.2 `openspec validate isolate-service-env --strict`; the secret grep in AGENTS.md over the branch's diff
+- [x] 6.1 `make lint typecheck`, `make test` (including `test-scripts`), `make check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows check-service-env`
+- [x] 6.2 `openspec validate isolate-service-env --strict`; the secret grep in AGENTS.md over the branch's diff
 
 ## 7. Verify on the live stack (owner or CI)
 
