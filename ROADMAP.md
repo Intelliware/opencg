@@ -262,7 +262,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### fix-entitled-list-paging
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** catalog-store, entitlement-audit, vector-index, retrieval-pipeline, admin-ui
 - **Depends on:** none

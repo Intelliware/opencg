@@ -1,7 +1,7 @@
 ## 1. Roadmap
 
 - [x] 1.1 Set the `fix-entitled-list-paging` roadmap item to `proposed` with Owner `emphilip`, and add `retrieval-pipeline` to its Capabilities (proposal, Capabilities); `make check-roadmap` passes.
-- [ ] 1.2 On owner approval, set the item to `in-progress`; `make check-roadmap` passes.
+- [x] 1.2 On owner approval, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 
 ## 2. Policy (`infra/opa/`)
 
