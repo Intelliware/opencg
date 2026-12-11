@@ -57,6 +57,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/graph/concepts/{concept_id}"): "graph.read",
     ("GET", "/graph/edges"): "graph.read",
     ("GET", "/graph/traverse"): "graph.read",
+    ("GET", "/graph/lookup"): "graph.read",
     ("POST", "/graph/concepts/{concept_id}/promote"): "graph.write",
     ("POST", "/graph/concepts/{concept_id}/demote"): "graph.write",
     ("DELETE", "/graph/concepts/{concept_id}"): "graph.write",
