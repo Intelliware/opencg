@@ -16,6 +16,7 @@ import logging
 import re
 import subprocess
 import tempfile
+import unicodedata
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -113,25 +114,32 @@ def _discover_files(repo_path: Path) -> list[Path]:
 _H1 = re.compile(r"^#[ \t]+(.+?)[ \t]*#*[ \t]*$")
 
 
+def _front_matter_fields(text: str) -> tuple[dict | None, int]:
+    """The parsed YAML front matter (None when absent or invalid) and where the body starts."""
+    meta_text, body_start = front_matter(text)
+    if meta_text is None:
+        return None, body_start
+    try:
+        # BaseLoader keeps every scalar a string: safe_load builds dates and
+        # raises ValueError on one that can't exist, such as 2025-02-30.
+        # An out-of-range escape such as "\U00110000" still raises ValueError.
+        meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
+    except (yaml.YAMLError, ValueError):
+        meta = None
+    return (meta if isinstance(meta, dict) else None), body_start
+
+
 def document_title(text: str, fallback: str) -> str:
     """A Markdown document's title (improve-retrieval-basics, design D4).
 
     The YAML front-matter `title`, else the first level-1 heading outside fenced
     code, else `fallback` (the relative path). Source URIs never use it.
     """
-    meta_text, body_start = front_matter(text)
-    if meta_text is not None:
-        try:
-            # BaseLoader keeps every scalar a string: safe_load builds dates and
-            # raises ValueError on one that can't exist, such as 2025-02-30.
-            # An out-of-range escape such as "\U00110000" still raises ValueError.
-            meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
-        except (yaml.YAMLError, ValueError):
-            meta = None
-        if isinstance(meta, dict):
-            title = meta.get("title")
-            if isinstance(title, str) and title.strip():
-                return title.strip()
+    meta, body_start = _front_matter_fields(text)
+    if meta is not None:
+        title = meta.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
     fences = FenceTracker()
     for line in text[body_start:].splitlines():
         if fences.feed(line):
@@ -140,6 +148,38 @@ def document_title(text: str, fallback: str) -> str:
         if h1:
             return h1.group(1)
     return fallback
+
+
+_MAX_REFERENCE = 200
+# BaseLoader reads a YAML null as a plain string.
+_YAML_NULLS = frozenset({"null", "Null", "NULL", "~"})
+
+
+def reference_string(value: object) -> str | None:
+    """A front-matter `id` or `id` reference, stripped; None when it isn't one.
+
+    A string of 1 to 200 characters after stripping, with no control character
+    (PostgreSQL rejects NUL in JSONB and text), that isn't a YAML null spelling.
+    The rules of add-supersession-aware-retrieval's `doc_id`, plus the control
+    character one (add-document-links, design D10).
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if (
+        not value
+        or len(value) > _MAX_REFERENCE
+        or value in _YAML_NULLS
+        or any(unicodedata.category(ch) == "Cc" for ch in value)
+    ):
+        return None
+    return value
+
+
+def document_id(text: str) -> str | None:
+    """A Markdown document's front-matter `id`, recorded as `metadata.doc_id`."""
+    meta, _ = _front_matter_fields(text)
+    return reference_string(meta.get("id")) if meta is not None else None
 
 
 def walk_repo(
@@ -182,16 +222,22 @@ def walk_repo(
             continue
         rel = path.relative_to(repo_path).as_posix()
         source_uri = f"git://{repo_name}/{rel}"
-        markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
+        is_markdown = path.suffix.lower() in MARKDOWN_EXTS
+        metadata: dict = {"path": rel, "ext": path.suffix.lower(), "size": len(data)}
+        if is_markdown:
+            # Recorded whatever the title and link switches say (add-document-links D10).
+            doc_id = document_id(text)
+            if doc_id is not None:
+                metadata["doc_id"] = doc_id
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
-            title=document_title(text, rel) if markdown else rel,
+            title=document_title(text, rel) if content_titles and is_markdown else rel,
             body=text,
             source="git",
             source_uri=source_uri,
             source_revision=revision,
             content_hash=_content_hash(data),
-            metadata={"path": rel, "ext": path.suffix.lower(), "size": len(data)},
+            metadata=metadata,
         )
 
 

@@ -196,3 +196,61 @@ def test_non_markdown_keeps_the_path_as_title(tmp_path: Path):
     assert docs["notes.txt"].title == "notes.txt"
     assert docs["guide.md"].title == "The Guide"
     assert docs["guide.md"].source_uri == "git://x/guide.md"
+
+
+# --- front-matter `id` as `doc_id` (add-document-links, design D10) -------------
+
+from opencg_ingestion.connectors.git import document_id  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("front", "expected"),
+    [
+        ('id: "  heloc-methodology "', "heloc-methodology"),
+        ("id: heloc-methodology", "heloc-methodology"),
+        ("id: ~", None),
+        ("id: null", None),
+        ("id: NULL", None),
+        ("id: [a, b]", None),
+        ("id: {a: b}", None),
+        ('id: "a\\0b"', None),
+        ('id: "a\\tb"', None),
+        (f"id: {'x' * 201}", None),
+        (f"id: {'x' * 200}", "x" * 200),
+        ('id: ""', None),
+        ("title: no id", None),
+    ],
+)
+def test_document_id(front, expected):
+    assert document_id(f"---\n{front}\n---\n# T\n") == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# No front matter\n\nid: looks-like-one\n", "---\nid: [unclosed\n---\n# T\n", "---\nid: x\n"],
+)
+def test_no_or_invalid_front_matter_gives_no_document_id(text):
+    assert document_id(text) is None
+
+
+def test_walk_records_doc_id_for_markdown_only(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("---\nid: alpha\ntitle: Alpha\n---\n# Alpha\n")
+    (repo / "b.md").write_text("# Beta\n")
+    (repo / "notes.yaml").write_text("---\nid: notes\n---\n")
+    for content_titles in (True, False):
+        docs = {
+            d.metadata["path"]: d
+            for d in walk_repo(
+                tenant="t",
+                repo_url="https://example.com/handbook.git",
+                repo_path=repo,
+                revision="r",
+                content_titles=content_titles,
+            )
+        }
+        assert docs["a.md"].metadata["doc_id"] == "alpha"
+        assert "doc_id" not in docs["b.md"].metadata
+        assert "doc_id" not in docs["notes.yaml"].metadata
+        assert set(docs["b.md"].metadata) == {"path", "ext", "size"}

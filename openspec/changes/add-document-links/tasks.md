@@ -13,8 +13,8 @@
 
 ## 2. Ingestion: `doc_id` and link parsing
 
-- [ ] 2.1 `connectors/git.py`: `_front_matter_fields` (the #43 helper) and `doc_id` in Markdown documents' metadata, with #43's validation plus the control-character rule; tests for valid, padded, null, list, NUL, overlong, absent and non-Markdown cases (D10)
-- [ ] 2.2 `opencg_ingestion/document_links.py` `declared_links(text, source_uri, cfg)`: front-matter keys and Markdown links per D2; tests for every skip rule (including control characters), the caps, self-links, duplicates, fenced code, front matter, percent-decoding, link titles, encoded NUL, the 2,000-character cap and resolution outside the root
+- [x] 2.1 `connectors/git.py`: `_front_matter_fields` (the #43 helper) and `doc_id` in Markdown documents' metadata, with #43's validation plus the control-character rule; tests for valid, padded, null, list, NUL, overlong, absent and non-Markdown cases (D10)
+- [x] 2.2 `opencg_ingestion/document_links.py` `declared_links(text, source_uri, cfg)`: front-matter keys and Markdown links per D2; tests for every skip rule (including control characters), the caps, self-links, duplicates, fenced code, front matter, percent-decoding, link titles, encoded NUL, the 2,000-character cap and resolution outside the root
 
 ## 3. Ingestion: the writer
 
