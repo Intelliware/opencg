@@ -456,11 +456,11 @@ With no `adapter` set, embeddings and chat use `ollama` and rerank uses `rerank-
 2. Run `make up-d` to recreate the ingestion service with the new settings.
 3. Ingest a source. The ingest output shows a line such as `chat: vllm:<model> (adapter openai-compatible)`, and the ingestion service's `/metrics` shows `opencg_tokens_total{stage="graph_extract_text",provider="<label>"}`.
 
-The server must accept JSON mode (`response_format: {"type": "json_object"}`), because extraction asks for a JSON reply. A server that rejects it fails each chunk's extraction, which is counted in `opencg_extractor_errors_total` and never stops the ingest. The smoke, end-to-end and demo stacks keep using their own chat stub whatever you set here.
+The server must accept JSON mode (`response_format: {"type": "json_object"}`), because extraction asks for a JSON reply. A server that rejects it fails each chunk's extraction, which is counted in `opencg_extractor_errors_total` and never stops the ingest. Smoke tests (by default) and the end-to-end stack keep using their own chat stub whatever you set here, and so does the demo with `DEMO_STUB=1`. The default demo seed and `make smoke-cloud` use the chat endpoint you configure, so they call it too.
 
 ### Pointing embeddings at an OpenAI-compatible server
 
-Embeddings work the same way with `OPENCG__PROVIDERS__EMBEDDINGS__*`, with one difference. While `OPENCG__PROVIDERS__EMBEDDINGS__ADAPTER` is unset, the embedding model's address, name and key come from the `OPENCG__OLLAMA__*` settings, as they always have. Once you set the adapter, the `OPENCG__PROVIDERS__EMBEDDINGS__*` settings are used alone and the `OPENCG__OLLAMA__*` ones are ignored for embeddings, so set all five.
+Embeddings work the same way with `OPENCG__PROVIDERS__EMBEDDINGS__*`, with one difference. While `OPENCG__PROVIDERS__EMBEDDINGS__ADAPTER` is unset, the embedding model's address, name and key come from the `OPENCG__OLLAMA__*` settings, as they always have. Once you set the adapter, the `OPENCG__PROVIDERS__EMBEDDINGS__*` settings are used alone and the `OPENCG__OLLAMA__*` ones are ignored for embeddings, so set the adapter, provider, base URL and model. Leave `__API_KEY` out, or empty, when your server needs no key.
 
 The pipeline's `/readyz` reports the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`), so you can check which client is running. A new embedding model usually needs a new vector size, embedding profile and a re-ingest: see [Changing the embedding profile](#changing-the-embedding-profile) and [Swapping the embedding model](#swapping-the-embedding-model).
 

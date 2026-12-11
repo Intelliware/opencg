@@ -357,6 +357,16 @@ async def test_http_errors_are_counted_by_status(fixture, code):
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_transport_failure_is_counted():
+    respx.post(CHAT_URL).mock(side_effect=httpx.ConnectError("connection refused"))
+    before = _errors("transport")
+    with pytest.raises(httpx.TransportError):
+        await _ask(_chat())
+    assert _errors("transport") == before + 1
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_timeout_is_counted():
     respx.post(EMBED_URL).mock(side_effect=httpx.ReadTimeout("slow"))
     before = _errors("timeout")
