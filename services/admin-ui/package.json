@@ -14,11 +14,13 @@
     "storybook": "storybook dev -p 6006",
     "prebuild-storybook": "pnpm --filter @opencg/shared build",
     "build-storybook": "storybook build",
+    "storybook-a11y": "playwright test -c playwright.storybook.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.0",
     "@opencg/shared": "workspace:*",
     "@opentelemetry/api": "1.9.1",
     "@opentelemetry/api-logs": "0.223.0",
@@ -32,9 +34,11 @@
     "@radix-ui/react-separator": "^1.1.0",
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-tabs": "^1.1.1",
+    "@radix-ui/react-tooltip": "1.4.1",
     "@tremor/react": "^3.18.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
+    "cmdk": "1.1.1",
     "ioredis": "6.0.0",
     "lucide-react": "^0.460.0",
     "next": "16.4.5",
@@ -47,8 +51,10 @@
     "tailwind-merge": "^2.5.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@headlessui/tailwindcss": "^0.2.1",
     "@playwright/test": "^1.65.0",
+    "@storybook/addon-a11y": "8.6.19",
     "@storybook/addon-essentials": "^8.6.19",
     "@storybook/react": "^8.6.19",
     "@storybook/react-vite": "^8.6.19",
