@@ -149,8 +149,8 @@ The ingestion CLI SHALL provide `backfill-descriptions [--dry-run]`, exposed as 
 
 #### Scenario: Missing column
 
-- **WHEN** the backfill runs before `095_entity_description.sql` is applied
-- **THEN** it exits non-zero naming `095_entity_description.sql` and writes nothing
+- **WHEN** the backfill runs before `096_entity_description.sql` is applied
+- **THEN** it exits non-zero naming `096_entity_description.sql` and writes nothing
 
 #### Scenario: Dry run
 

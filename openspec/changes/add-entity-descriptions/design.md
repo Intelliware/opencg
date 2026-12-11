@@ -57,6 +57,7 @@ A prototype of the paragraph rule (D3) and the clip (D5), run over the dumped bo
 - Every entity that has a sensible short description in its own text gets one, with no model call, the same result on every run, and no re-ingest.
 - Document type, owner and declared links are available as structured fields, not only as raw front matter in the body.
 - The fields reach the admin API under the entity's existing entitlement, and today's admin UI shows the description.
+- An admin can correct a description, and the correction survives re-ingest.
 - Retrieval, embeddings, fragments, MCP tools and every benchmark arm are untouched.
 
 **Non-Goals:**
@@ -64,7 +65,7 @@ A prototype of the paragraph rule (D3) and the clip (D5), run over the dumped bo
 - Resolving declared links to entities or graph edges (`add-document-links`).
 - The redesigned entity pages (`redesign-admin-data-pages`).
 - Descriptions in retrieval, the keyword index, embeddings, fragments or MCP results.
-- Generated summaries for documents that have no description in their text.
+- Generated summaries, ratings and a quality score (`add-document-understanding`).
 - Reading metadata from prose label lines (`Owner: …`) in documents without front matter.
 
 ## Decisions
@@ -75,7 +76,7 @@ Descriptions come from the document's own text by a fixed rule. A summary writte
 
 **Rationale:** the corpus already has an author-written `summary` on every document, the demo packs open with a purpose paragraph, and code has docstrings, so a rule covers every document the stack holds today. A rule is free, instant, reproducible (the backfill and a re-ingest give the same text), and can't state anything the document doesn't.
 
-**Alternative rejected: a model-written summary.** About 1,600 parent calls to `gemma4:31b` on Ollama Cloud for the current stack (more with chunks), each needing token accounting (`opencg_tokens_total`, span attributes), the best-effort rule (an extractor error must not fail the ingest), and a re-run on every rule or prompt change. It would vary between runs, could paraphrase a confidential figure into a shorter, more quotable form, and would mostly duplicate summaries the authors already wrote. It stays a possible later option for documents with no description from the rule, behind a switch and with its own proposal (open question 3).
+**Alternative rejected: a model-written summary.** About 1,600 parent calls to `gemma4:31b` on Ollama Cloud for the current stack (more with chunks), each needing token accounting (`opencg_tokens_total`, span attributes), the best-effort rule (an extractor error must not fail the ingest), and a re-run on every rule or prompt change. It would vary between runs, could paraphrase a confidential figure into a shorter, more quotable form, and would mostly duplicate summaries the authors already wrote. On 2026-12-11 the owner asked for exactly that, as a separate field: a model-written "understanding" of every document, which users rate. It is `add-document-understanding`, which keeps this field deterministic and adds its own beside it, so the author's summary and the model's reading can be compared (open question 3 is resolved that way).
 
 ### D2. Precedence
 
@@ -85,7 +86,7 @@ Descriptions come from the document's own text by a fixed rule. A summary writte
 4. For code files (`is_code_path`) and configuration files with a comment syntax (`.yaml`, `.yml`, `.toml`, `.ini`, `.css`, `.scss`, `.sass`): the docstring or leading comment (D4).
 5. Otherwise `null` (for example `.json` and `.html`).
 
-`metadata.description_source` is set to `front_matter`, `first_paragraph`, `docstring` or `comment` whenever a description is set, and is absent when it is `null`.
+`metadata.description_source` is set to `front_matter`, `first_paragraph`, `docstring` or `comment` whenever a description is set, and is absent when it is `null`. An admin's edit sets it to `edited` (D16). `metadata.description_derived` always holds the rule's text, whatever the source.
 
 **Rationale:** `summary` is the corpus's convention; `description` is the common convention elsewhere (static-site generators, many docs tools). An author's own summary beats any extraction. Recording the source lets the backfill report coverage and lets a UI label the text honestly.
 
@@ -157,15 +158,15 @@ A string `owner` from front matter (at most 200 characters) is written to `openc
 
 **Alternative:** `metadata.front_matter.owner` only. Rejected: it leaves a purpose-built column empty and makes a future owner filter a JSON expression.
 
-### D9. A `description` column, added by `095_entity_description.sql`
+### D9. A `description` column, added by `096_entity_description.sql`
 
 ```sql
 ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT;
 ```
 
 - Nullable, no default, no index: nothing searches or sorts by it in this change.
-- The file is re-runnable and is applied to existing volumes with `make db-apply SQL=095_entity_description.sql`. Numbers 085 and 100 are taken by in-flight branches (`add-graph-entitlement`, `add-domain-ontology`), and another proposal uses `100_audit_query_search.sql`, so this is 095.
-- `storage/schema.py` adds `("opencg", "entity", "description") → "095_entity_description.sql"` to `REQUIRED`, so both services' `/readyz` name the script when it is missing. Ingestion writes the column, so it must not report ready without it.
+- The file is re-runnable and is applied to existing volumes with `make db-apply SQL=096_entity_description.sql`. Numbers 085, 095, 100, 105 and 110 are taken by in-flight branches (`add-graph-entitlement`, `add-supersession-aware-retrieval`, `add-domain-ontology`, `add-audit-search`, `add-connector-framework`), so this is 096; `add-document-understanding` takes 097.
+- `storage/schema.py` adds `("opencg", "entity", "description") → "096_entity_description.sql"` to `REQUIRED`, so both services' `/readyz` name the script when it is missing. Ingestion writes the column, so it must not report ready without it.
 
 **Rationale:** a column is selected by the admin list query directly, typed, visible in the schema, and easy to add to the keyword index later if a benchmark row justifies it.
 
@@ -188,6 +189,7 @@ ALTER TABLE opencg.entity ADD COLUMN IF NOT EXISTS description TEXT;
 - It refuses to start, naming the script, when the `description` column is missing.
 - It reads every row of the tenant, tombstoned ones included (the entity page shows them), in keyset batches by `entity_id`: `entity_id`, `parent_entity_id`, `body`, `metadata`.
 - Parents: compute description, `description_source`, `front_matter` and owner with the same functions ingestion uses. Chunks: description and `description_source` from the chunk body, using the parent's `path` and `ext`, which chunk metadata already holds; owner from the parent row.
+- On a row whose `description_source` is `edited`, it updates `description_derived` and leaves `description` and `description_source` alone (D16).
 - It updates a row only when `description`, `owner` or those metadata keys differ (`IS DISTINCT FROM`), with one `UPDATE` per changed row, and touches nothing else: not `updated_at`, `content_hash`, `title`, `body`, `classification` or `tombstoned_at`. Other metadata keys are kept as they are.
 - It prints rows read, rows changed, and counts by `description_source` (and `null`). `--dry-run` prints the counts and writes nothing.
 - A second run changes 0 rows.
@@ -226,6 +228,22 @@ The description is not added to `search_tsv`, the embedded text, the Qdrant payl
 
 Deriving a description or parsing front matter is wrapped per entity: an exception leaves `description` `null`, stores no `front_matter`, logs a warning with the source URI, and the ingest continues. No metric is added: there is no model call, so the token and extractor-error rules don't apply, and the backfill's counts by source are the coverage report.
 
+### D16. Editable descriptions
+
+The owner asked for descriptions to be "saved and editable in this view". The derived text is a good default, not the last word: a first paragraph can be a disclaimer, and a summary can be stale.
+
+- **Route:** `PATCH /entities/{entity_id}` with `{"description": "<text>"}` or `{"description": null}`. Text is trimmed, must be 1 to 300 characters with no newline, and is stored as given (no Markdown). `null` resets to the derived text. Any other key is a 422 `invalid_arguments`.
+- **Authorisation:** new action `entity.edit` in `ROUTE_ACTIONS`, granted to `admin` in `infra/opa/data/opencg.json`, with an `admin_test.rego` case. The entity must also pass the caller's entitlement; a hidden entity is a 404, as on reads. A tombstoned entity is a 409 `tombstoned`.
+- **Storage:** the edit sets `description`, and `metadata.description_source = 'edited'`, `description_edited_by` (principal ID) and `description_edited_at`. Ingest and backfill always store the rule's text in `metadata.description_derived`; while the source is `edited` they leave `description` alone. A reset copies `description_derived` back and restores its source, so it needs no re-ingest and no ingestion code in the pipeline.
+- **Edit log:** `096_entity_description.sql` also creates `opencg.entity_edit_log` (`edit_id`, `tenant`, `entity_id`, `field`, `old_value`, `new_value`, `principal_id`, `correlation_id`, `created_at`), append-only by trigger like the audit tables. The row and the entity update share one transaction.
+- **Chunks:** editable like documents, through the same route; the UI offers it on documents only, since chunk descriptions are mostly read in lineage lists.
+- **Concurrency:** last write wins. The edit log keeps every earlier value, so a lost edit can be recovered; optimistic locking is left out for one field edited by admins.
+- **Admin UI:** the entity page's Description row gets an Edit button for admins (hidden from readers by the existing session role check). It becomes a text area with a 300-character counter, Save, Cancel, and "Reset to the document's own text" when the source is `edited`. Writes use `adminWrite()` from `surface-admin-write-errors`. The row notes "Edited by <principal> on <date>" when edited. The concept panel's source documents section in #35 calls the same proxy route.
+
+**Rationale:** admins already tombstone entities and edit concept descriptions in the graph; this is the same kind of curation, on the same role, with the same audit discipline.
+
+**Alternatives:** an override table keyed by entity (one more join on every list read); letting readers edit (the description is shown to everyone who can see the entity, so it is curation, not feedback; ratings in `add-document-understanding` are the reader's voice).
+
 ## Risks / Trade-offs
 
 - **[A first paragraph can be a poor description]** (a disclaimer, a "Draft" note, a greeting) → the 40-character floor and label-block skip remove the common cases; authors can always add a `summary`; the backfill's counts by source show how many come from paragraphs.
@@ -234,12 +252,13 @@ Deriving a description or parsing front matter is wrapped per entity: an excepti
 - **[Chunk metadata copies parent metadata]** → if the runner forgot to drop `front_matter`, every chunk row would grow by up to 4 KB; a unit test asserts chunk metadata has no `front_matter` key.
 - **[Conflicts with `redesign-admin-data-pages`]** → this change adds requirements and new optional fields only; the UI edits are small and the redesign replaces those components. Whichever lands second rebases.
 - **[Conflict with `improve-retrieval-basics` in `git.py` and `markdown.py`]** → this change adds a shared parse function and calls it from `document_title()` without changing its result; that change's title tests must still pass.
+- **[An edited description goes stale when the document changes]** → re-ingest keeps the edit but refreshes `description_derived`; the entity page shows the derived text beside an edited one when they differ, so an admin can reset it.
 - **[The rule drifts after the backfill]** → backfill is idempotent and cheap; OPERATIONS says to rerun it after upgrading.
 
 ## Migration Plan
 
-1. Deploy the new pipeline and ingestion images. On an existing volume, both services' `/readyz` report `503` naming `095_entity_description.sql`.
-2. Apply it: `make db-apply SQL=095_entity_description.sql`. Readiness turns green.
+1. Deploy the new pipeline and ingestion images. On an existing volume, both services' `/readyz` report `503` naming `096_entity_description.sql`.
+2. Apply it: `make db-apply SQL=096_entity_description.sql`. Readiness turns green.
 3. Run `make backfill-descriptions DRY_RUN=1` to see the counts, then `make backfill-descriptions`.
 4. Run it again and confirm it reports 0 rows changed.
 5. New volumes get the column from the init script; new ingests write descriptions directly.
@@ -263,5 +282,5 @@ Measured on the dev stack after the backfill, with SQL recorded in the PR:
 
 1. **Demo-pack front matter.** The 32 demo-pack files get descriptions but no document type or owner, because they have no front matter and D7 doesn't read prose label lines. Adding front matter to them would make the demo show type and owner. That edits the packs owned by `add-showcase-seed-packs`; proposed as a small follow-up there, not here.
 2. **Chunks without prose.** 10% of corpus chunks open with a table or list and get `null`. Should they fall back to their last `heading_path` segment (for example "Fee schedule")? Left out: the heading path is already shown, and a heading is a label, not a description.
-3. **Model-written summaries as a fallback** for documents where the rule gives `null`, behind a switch with token accounting. Not needed for any document in the stack today; revisit if a real connector (SharePoint, Confluence) brings documents with no summary and no prose lead.
+3. ~~**Model-written summaries as a fallback**~~ Resolved 2026-12-11: `add-document-understanding`. Original question: for documents where the rule gives `null`, behind a switch with token accounting. Not needed for any document in the stack today; revisit if a real connector (SharePoint, Confluence) brings documents with no summary and no prose lead.
 4. **Descriptions in retrieval.** Adding them to fragment headers or the keyword index might help answers; that is a benchmark question for a later item (D14).

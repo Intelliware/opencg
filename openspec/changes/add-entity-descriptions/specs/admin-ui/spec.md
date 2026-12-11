@@ -24,3 +24,23 @@ The entity list SHALL show an entity's description as one truncated line under i
 
 - **WHEN** Storybook builds
 - **THEN** `EntityRow` and `EntityDetail` each have a story with a description and one without
+
+### Requirement: Editing a description on the entity page
+
+For an admin, the entity page's Description row SHALL offer Edit, which turns it into a text area with a 300-character counter, Save and Cancel, and SHALL offer "Reset to the document's own text" when the description was edited. The row SHALL note who edited it and when. Saving MUST go through the shared admin write helper and a proxy route, and MUST show the helper's error on failure. Readers MUST NOT see Edit.
+
+#### Scenario: Admin edits and saves
+
+- **WHEN** an admin edits a document's description on `/entities/{id}` and saves
+- **THEN** the row shows the new text and "Edited by <principal> on <date>"
+- **AND** a reload shows the same text
+
+#### Scenario: Reader sees no edit control
+
+- **WHEN** a reader opens the same page
+- **THEN** the Description row has no Edit button
+
+#### Scenario: Edited description differs from the document
+
+- **WHEN** an edited description differs from `metadata.description_derived`
+- **THEN** the row shows the document's own text beneath it, labelled, with "Reset to the document's own text"
