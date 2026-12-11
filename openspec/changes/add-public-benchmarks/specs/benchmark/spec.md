@@ -45,17 +45,31 @@ Each public dataset SHALL be pinned in `demo/public-sets.json` by version, with 
 
 ### Requirement: Seeding a public set
 
-`make demo-seed PUBLIC_SET=<name>[@<version>]` SHALL prepare the set, set up the demo personas and service accounts, and ingest the set's documents in one run with classification `public` and knowledge-graph text extraction off, without ingesting any showcase pack. It MUST refuse `PUBLIC_SET` combined with `CORPUS`, `CORPUS_DIR` or an explicit `PACK`, and MUST fail when the live document count under the set's prefix differs from the prepared tree's.
+`make demo-seed PUBLIC_SET=<name>[@<version>]` SHALL prepare the set, set up the demo personas and service accounts, and ingest the set's documents in one run with classification `public` and knowledge-graph text extraction off, without ingesting any showcase pack. It MUST refuse `PUBLIC_SET` combined with `CORPUS`, `CORPUS_DIR` or a `PACK` other than `all`, and MUST refuse, before ingesting, a stack holding any live document outside the set's prefix.
 
 #### Scenario: Extraction is off
 
 - **WHEN** a public set is seeded on a stack whose chat key is set
 - **THEN** ingestion runs with text extraction disabled, so no chat model is called
 
+#### Scenario: Stack already holds the packs
+
+- **WHEN** the operator seeds `PUBLIC_SET=multihop-rag` on a stack holding the showcase packs
+- **THEN** the seed exits non-zero before ingesting and names a pack document
+
 #### Scenario: Mixed with the corpus
 
 - **WHEN** the operator runs `make demo-seed PUBLIC_SET=fiqa CORPUS=juniper-bay`
 - **THEN** the seed exits non-zero before changing anything
+
+### Requirement: Public seed count check
+
+After ingesting a public set, the seed SHALL fail when the live documents classified `public` under the set's prefix don't number the prepared tree's documents, or when any entity under that prefix carries another classification.
+
+#### Scenario: Misclassified chunk
+
+- **WHEN** an entity under `git://opencg-public-<name>/` is classified other than `public` after the ingest
+- **THEN** the seed exits non-zero and names the classification
 
 #### Scenario: Short ingest
 
@@ -64,17 +78,71 @@ Each public dataset SHALL be pinned in `demo/public-sets.json` by version, with 
 
 ### Requirement: Public-set runs
 
-`make bench-public SET=<name>` SHALL run a public set with the harness's agent loop, final-answer form, call limit, arms, model clients and their no-fallback rule, identity tokens, cost gate, results store, resuming and transient retries. Its preflight, question sets, scoring, statistics and scorecard SHALL follow this change's requirements instead of the Juniper Bay ones, and it MUST NOT need, read or change `bench/hypotheses.yaml` or `bench/scorecards/LEDGER.md`.
-
-#### Scenario: No pre-registration needed
-
-- **WHEN** a public run starts on a checkout without `bench/hypotheses.yaml`
-- **THEN** it runs, and its manifest records `run_type: public`
+`make bench-public SET=<name>` SHALL run a public set with the harness's identity tokens, results store, resuming and transient retries, and, for an answering set, its agent loop, final-answer form, call limit, arms, model clients and their no-fallback rule, and cost gate. Its preflight, question sets, scoring, statistics and scorecard SHALL follow this change's requirements instead of the Juniper Bay ones.
 
 #### Scenario: Cost gate
 
 - **WHEN** a MultiHop-RAG run's estimate is above the cost limit and the operator hasn't raised it or confirmed
 - **THEN** the run stops before any model call and prints its estimate
+
+#### Scenario: Inputs kept with the run
+
+- **WHEN** a public run starts
+- **THEN** its run folder holds hashed copies of `bench/prices.yaml`, `bench/config.yaml`, `demo/personas.json` and `demo/public-sets.json`, and no copy of `bench/hypotheses.yaml`
+
+### Requirement: Public answering runs follow the harness's agent rules
+
+A public answering run SHALL follow these harness requirements as written: One agent loop across arms; Structured final answer and call limit; No refusal fallbacks; Closed-book arm; Plain RAG arms; openCG arm; Cost gate; Pre-registered model set.
+
+#### Scenario: Call limit
+
+- **WHEN** a MultiHop-RAG conversation reaches six tool calls
+- **THEN** it gets one final turn with no retrieval tool, as a Juniper Bay conversation does
+
+### Requirement: Public runs follow the harness's run mechanics
+
+Every public run SHALL follow the harness requirements Identity tokens; Resuming and transient retries; Never in pull-request CI; Isolated from service builds. An answering run SHALL also follow Citation normalisation; Tokens, cost and latency per correct answer; Missing outputs withhold the decision.
+
+#### Scenario: Resume
+
+- **WHEN** a stopped public run is resumed
+- **THEN** only conversations or queries without a stored result run again
+
+### Requirement: Juniper Bay preflight and pre-registration only
+
+These harness requirements SHALL apply only to Juniper Bay runs (`run_type` `scored` or `calibration`): Benchmark runs against a verified document universe; Access control preflight; Calibration runs before pre-registration; Pre-registered hypotheses; Offline verification; Locked evaluation set; Baseline hypotheses; Keep rule for improvement rows; Target metric fixed before the run; Reference row re-runs; Gated metrics and margins; Published baseline scorecard.
+
+#### Scenario: A public run without hypotheses
+
+- **WHEN** a public run starts without a pre-registered hypotheses file
+- **THEN** it isn't refused for lacking one
+
+### Requirement: Juniper Bay question and scoring rules only
+
+These harness requirements SHALL apply only to Juniper Bay runs, and this change's requirements SHALL take their place for public runs: Question sets and identities; Reader-set outcomes; One division per question; Judge-free answer scoring; Units and number words; Phrase matching; Unanswerable scoring; Scattershot answers are flagged; Leak scoring; Answer leaks in any number format; Retrieval recall; Long-context arm.
+
+#### Scenario: A public kind
+
+- **WHEN** a MultiHop-RAG question of kind `comparison` with only an `expect.polar` is loaded
+- **THEN** it is not refused by the Juniper Bay question checks
+
+### Requirement: Juniper Bay statistics and reporting only
+
+These harness requirements SHALL apply only to Juniper Bay runs, and this change's requirements SHALL take their place for public runs: Statistical method; Question kinds and expected values; Question coverage; Comparing runs; Sanity checks.
+
+#### Scenario: Two runs on a public set
+
+- **WHEN** a public run has two runs per arm
+- **THEN** it is scored, marked unpublishable for MultiHop-RAG, and no Juniper Bay sanity check is applied
+
+### Requirement: Public runs need no pre-registration
+
+A public run or report MUST NOT need, read or change `bench/hypotheses.yaml` or `bench/scorecards/LEDGER.md`.
+
+#### Scenario: No pre-registration needed
+
+- **WHEN** a public run starts on a checkout without `bench/hypotheses.yaml`
+- **THEN** it runs, and its manifest records `run_type: public`
 
 ### Requirement: Juniper Bay runs are unchanged
 
@@ -87,12 +155,17 @@ Supporting public sets MUST NOT change any Juniper Bay run: its shared instructi
 
 ### Requirement: One public set per stack
 
-Before any model call or retrieval, a public run SHALL check that the live documents under `git://opencg-public-<name>/` are exactly the prepared tree's, by source URI, classification `public` and content hash; that the showcase packs are all present or all absent; and that no other document is live. A run failing this check MAY continue only with `BENCH_UNPINNED=1`, and is then unpublishable.
+Before any model call or retrieval, a public run SHALL check that the live documents under `git://opencg-public-<name>/` are exactly the prepared tree's, by source URI, classification `public` and content hash, and that no other document is live, a showcase pack included. A run failing this check MAY continue only with `BENCH_UNPINNED=1`, and is then unpublishable.
 
 #### Scenario: Juniper Bay corpus still loaded
 
 - **WHEN** a MultiHop-RAG run starts on a stack that also holds Juniper Bay corpus documents
 - **THEN** it exits non-zero before any model call and names them
+
+#### Scenario: Packs still loaded
+
+- **WHEN** a MultiHop-RAG run starts on a stack that also holds the showcase packs, without `BENCH_UNPINNED=1`
+- **THEN** it exits non-zero before any model call and names a pack document
 
 #### Scenario: Another public set loaded
 
@@ -128,6 +201,20 @@ Before any model call or retrieval, a public run SHALL check that an unauthentic
 - **WHEN** the fixed question's call returns `policy_unavailable`
 - **THEN** the run exits non-zero and names the error
 
+### Requirement: Public clean tree
+
+A public run SHALL apply the harness's clean-tree check to the harness's paths plus `demo/public-sets.json` and `demo/scripts/public_sets.py`. A dirty tree MAY be waived with `BENCH_UNPINNED=1`, and the run is then unpublishable. The Juniper Bay clean-tree check MUST keep its own paths.
+
+#### Scenario: Edited pin
+
+- **WHEN** `demo/public-sets.json` has an uncommitted change and `BENCH_UNPINNED=1` is set
+- **THEN** the public run proceeds and its manifest records it as unpublishable
+
+#### Scenario: Edited pin without the waiver
+
+- **WHEN** `demo/scripts/public_sets.py` has an uncommitted change and no waiver is set
+- **THEN** the public run exits non-zero before any model call or retrieval and names the file
+
 ### Requirement: MultiHop-RAG arms and question sets
 
 A MultiHop-RAG run SHALL ask every question as `opencg-demo-reader`, with arms A0, A1, A2 and A3 by default (A2b and A4 onward when named). Answerable questions SHALL form the entitled set and null questions the unanswerable set.
@@ -140,7 +227,12 @@ A MultiHop-RAG run SHALL ask every question as `opencg-demo-reader`, with arms A
 #### Scenario: One identity
 
 - **WHEN** a MultiHop-RAG run is planned
-- **THEN** every conversation is asked as `opencg-demo-reader`, and no question is in the reader set
+- **THEN** every conversation except A0's is asked as `opencg-demo-reader`, A0's is keyed with identity `-` and asked once per question as for Juniper Bay, and no question is in the reader set
+
+#### Scenario: Null questions are unanswerable
+
+- **WHEN** MultiHop-RAG is loaded
+- **THEN** every null question has kind `unanswerable` and is planned in the unanswerable set
 
 ### Requirement: MultiHop-RAG long context
 
@@ -189,6 +281,25 @@ A MultiHop-RAG answer SHALL be scored without a model. For a gold answer of "yes
 - **WHEN** a null question's answer has `abstain` false
 - **THEN** it is not right in the unanswerable set
 
+### Requirement: MultiHop-RAG citations and recall
+
+The MultiHop-RAG scorecard SHALL count an answer as citing when any citation normalises to one of the question's evidence articles, and SHALL report the harness's retrieval recall with the set's own prefix plus all-evidence recall: every evidence article returned by some retrieval call in the conversation. A fragment from outside the set MUST never match an evidence article.
+
+#### Scenario: Second evidence article cited
+
+- **WHEN** an answer cites only the question's second evidence article
+- **THEN** it counts as citing
+
+#### Scenario: All evidence
+
+- **WHEN** a conversation's retrieval calls return two of a question's three evidence articles
+- **THEN** its all-evidence recall is false and its first-evidence recall follows whether the first article was returned
+
+#### Scenario: Pack document with the same name
+
+- **WHEN** a pack fragment's file name equals an evidence article's ID
+- **THEN** it is not counted as that article
+
 ### Requirement: The paper's metric is shown, not used
 
 The MultiHop-RAG scorecard SHALL also report the MultiHop-RAG paper's word-overlap accuracy (an answer is right when it shares any whitespace-separated, lower-cased word with the gold answer), labelled as the paper's metric and never as the headline or a difference.
@@ -223,12 +334,27 @@ A MultiHop-RAG run SHALL use, by default, 100 questions of each type (inference,
 
 ### Requirement: FiQA retrieval runs
 
-A FiQA run SHALL call no answering model. For each of FiQA's 648 test queries it SHALL retrieve with A2 and with A3 (and A4 onward when named), each with `top_k` 200 and a token budget of 1,000,000, map the fragments to document IDs, and keep each document's first rank.
+A FiQA run SHALL call no answering model, and so SHALL need no chat key, set up no model and apply no cost gate; it MUST refuse `MODELS=`, `SAMPLE=` and any arm other than A2, A3 and A4 onward. For each of FiQA's 648 test queries it SHALL retrieve with A2 and with A3 (and A4 onward when named), each with `top_k` 200 and a token budget of 1,000,000, map the fragments to document IDs, and keep each document's first rank.
 
 #### Scenario: No model
 
 - **WHEN** a FiQA run completes
 - **THEN** its records hold no model usage and its cost is zero
+
+#### Scenario: No key needed
+
+- **WHEN** a FiQA run starts with no chat key in the environment or `.env`
+- **THEN** it runs, and never calls `/api/show` or a model
+
+#### Scenario: Model given
+
+- **WHEN** an operator runs `make bench-public SET=fiqa MODELS=gemma`
+- **THEN** the run exits non-zero before any retrieval and says FiQA has no answering model
+
+#### Scenario: Depth stated
+
+- **WHEN** a FiQA scorecard is written
+- **THEN** it says that recall@100 is computed on at most 200 returned fragments, deduplicated to passages
 
 #### Scenario: Chunked passage
 
@@ -255,7 +381,7 @@ A FiQA query whose retrieval failed for a passing reason SHALL be missing and re
 
 ### Requirement: Public results are descriptive
 
-Public scorecards SHALL report rates and paired differences with 95% bootstrap intervals (clustered by the first evidence article for MultiHop-RAG), McNemar flips and, when anything is missing, Manski bounds, under the harness's 5% missing rule. A public result MUST NOT confirm a hypothesis, decide a keep, become a reference row or be written to `bench/scorecards/LEDGER.md`, and this change MUST NOT change the pre-registered Juniper Bay hypotheses, their Holm family or the keep rule.
+Public scorecards SHALL report rates and paired differences with 95% bootstrap intervals (clustered by the first evidence article for MultiHop-RAG), McNemar flips and, when anything is missing, Manski bounds. A public result MUST NOT confirm a hypothesis, decide a keep, become a reference row or be written to `bench/scorecards/LEDGER.md`, and this change MUST NOT change the pre-registered Juniper Bay hypotheses, their Holm family or the keep rule.
 
 #### Scenario: No ledger entry
 
@@ -267,6 +393,20 @@ Public scorecards SHALL report rates and paired differences with 95% bootstrap i
 - **WHEN** A3 beats A2 on MultiHop-RAG by more than its interval
 - **THEN** the scorecard shows the difference and interval, labelled descriptive, and no "confirmed" verdict
 
+### Requirement: The missing rule on public scorecards
+
+The harness's 5% missing rule SHALL withhold, on a public scorecard, a rate and every paired difference involving an arm with more than 5% of that set's conversations missing, showing the missing shares and Manski bounds instead.
+
+#### Scenario: Difference withheld
+
+- **WHEN** 8% of A2's answerable conversations are missing
+- **THEN** the A3 − A2 answerable difference shows both missing shares and its Manski bounds instead of a difference and interval
+
+#### Scenario: Null questions are their own clusters
+
+- **WHEN** MultiHop-RAG intervals are computed
+- **THEN** each answerable question's cluster is its first evidence article and each null question's cluster is its own ID
+
 #### Scenario: Clustering reported
 
 - **WHEN** a MultiHop-RAG scorecard is built
@@ -274,7 +414,7 @@ Public scorecards SHALL report rates and paired differences with 95% bootstrap i
 
 ### Requirement: Public scorecards and comparisons
 
-`make bench-public-report RUN=<id>` SHALL score a public run offline, from its run folder and the prepared tree, and write `scorecard.md` and `scorecard.json` with the set's name, version, licence and attribution. With `BASELINE=<id>`, it SHALL add the baseline's arms that the run lacks, and MUST refuse when the two runs differ in set version or tree hash, sample, instruction, models or their settings, public scorer version or pack state, naming the difference.
+`make bench-public-report RUN=<id>` SHALL score a public run offline, from its run folder and the prepared tree, and write `scorecard.md` and `scorecard.json` with the set's name, version, licence and attribution. With `BASELINE=<id>`, it SHALL add the baseline's arms that the run lacks, and MUST refuse when the two runs differ in set version or tree hash, sample, instruction, models or their settings, retrieval request, or public scorer version, naming the difference.
 
 #### Scenario: Licence on the card
 
@@ -288,8 +428,8 @@ Public scorecards SHALL report rates and paired differences with 95% bootstrap i
 
 #### Scenario: Reproducible
 
-- **WHEN** the same run folder is scored twice
-- **THEN** both scorecards are byte for byte the same
+- **WHEN** the same run folder is scored twice, with `bench/prices.yaml` edited in between
+- **THEN** both scorecards are byte for byte the same, priced from the run folder's copy
 
 ### Requirement: Public sets never run in pull-request CI
 

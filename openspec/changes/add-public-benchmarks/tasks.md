@@ -13,7 +13,7 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 
 ## 2. Seeding and the CI guard
 
-- [ ] 2.1 `seed.sh` and `common.sh`: `PUBLIC_SET` (refused with `CORPUS`, `CORPUS_DIR` or an explicit `PACK`), prepare first, personas and service accounts, no packs, one ingest of `docs/` as `public` with extraction forced off, then the live count check (D3)
+- [ ] 2.1 `seed.sh` and `common.sh`: `PUBLIC_SET` (refused with `CORPUS`, `CORPUS_DIR` or a `PACK` other than `all`), prepare first, refuse a stack holding any live document outside the set (packs included) before ingesting, personas and service accounts, no packs, `demo/.corpus/.seeded` removed, one ingest of `docs/` as `public` with extraction forced off, then the count check (documents classified `public` equal the tree's, no entity under the prefix with another classification) (D3)
 - [ ] 2.2 `Makefile`: `PUBLIC_SET` on `demo-seed`; `bench-public` and `bench-public-report`
 - [ ] 2.3 `scripts/check-bench-workflows.py`: `bench-public`, `bench-public-report`, `public_sets.py`, and `PUBLIC_SET` with `demo-seed`, in an `env:` block, with `export` or through `$GITHUB_ENV`; its tests (D11)
 
@@ -23,18 +23,19 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 - [ ] 3.2 `Question.a1_divisions` and `question_divisions` honouring it; tests (D4)
 - [ ] 3.3 The dataset prefix as a parameter of `fragment_doc`, `unique_docs` and `recall`, defaulting to the corpus's; tests (D5)
 - [ ] 3.4 `check_oidc` and `probe_oidc` split out of the access-control check and probe; existing tests still pass (D9)
+- [ ] 3.5 `LiveStack.dirty` takes an optional path list (default the harness's `CLEAN_PATHS`), so public runs add `demo/public-sets.json` and `demo/scripts/public_sets.py` and Juniper Bay's check is unchanged (D9)
 
 ## 4. Public runs
 
 - [ ] 4.1 `public.py`: resolve a prepared set (verified and intact, or refuse), load MultiHop-RAG as a `Dataset` (categories as divisions, `expect` from the gold answer, `a1_divisions` for null questions), load FiQA queries and judgements, the expected universe, the stratified seeded sample (D2, D4, D6)
 - [ ] 4.2 `public_scoring.py`: the polar and phrase rules, null abstention, the paper's word-overlap metric, nDCG@k and recall@k; tests with hand-computed values, including every scenario in the spec (D5, D7)
-- [ ] 4.3 `public_run.py`: the public preflight (universe, sign-in, retrieval probe, clean tree, the `BENCH_UNPINNED` waiver), the MultiHop-RAG start (plan, cost gate, model setup, `demo-reader`'s secret, manifest, resume checks) over the harness's `Runner`, and the FiQA retrieval loop (A2 and A3 with `top_k` 200 and a 1,000,000-token budget, outages missing, `RETRY_MISSING`) (D3, D7, D9)
+- [ ] 4.3 `public_run.py`: the public preflight (universe: exactly the set, no pack; sign-in, retrieval probe on the first answerable question or first query, the public clean-tree paths, the `BENCH_UNPINNED` waiver), the MultiHop-RAG start (plan with the public kinds, cost gate, model setup, `demo-reader`'s secret, manifest, copied inputs, resume checks) over the harness's `Runner`, and the FiQA retrieval loop (no keys, no model setup, no cost gate; `MODELS=`, `SAMPLE=` and other arms refused; A2 and A3 with `top_k` 200 and a 1,000,000-token budget; outages missing; `RETRY_MISSING`) (D3, D7, D9)
 - [ ] 4.4 `bench/config.yaml` `public:` section (sample seed, per-type size, MultiHop-RAG A1 planning value) and the CLI's `public-run` and `public-report`; tests that no public path reads `bench/hypotheses.yaml` or the ledger
 - [ ] 4.5 End-to-end tests against the harness's fake stack and models: a MultiHop-RAG run with every default arm and a FiQA run, then their scorecards; the universe and retrieval preflight failures; a resumed run refusing a changed sample
 
 ## 5. Scorecards
 
-- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations, recall, tokens and cost per correct answer, missing, clusters and design effect, flips, Manski bounds); FiQA means with bootstrap intervals and A3 − A2 paired; the set's licence and attribution in the header; `BASELINE` with the comparability check; byte-identical re-scoring; no ledger write (D8, D9)
+- [ ] 5.1 `public_report.py`: MultiHop-RAG rows through the harness's `aggregate` and `comparisons` (entitled accuracy by type, null abstention, the paper's metric, A1's evidence-in-context rate, citations of any evidence article, first-evidence and all-evidence recall, tokens and cost per correct answer from the run folder's prices, missing, clusters and design effect, flips, Manski bounds), with the 5% rule withholding paired differences; FiQA means with bootstrap intervals and A3 − A2 paired, pack fragments never relevant, the 200-fragment depth stated; the set's licence and attribution in the header; `BASELINE` with the comparability check (per task); byte-identical re-scoring; no ledger write (D5, D8, D9)
 
 ## 6. Docs
 
@@ -61,4 +62,5 @@ The phases run in this order: roadmap; pins and preparation; seeding and the CI 
 ## 9. Ship
 
 - [ ] 9.1 Commit, push, open the pull request
-- [ ] 9.2 After merge, and after `add-benchmark-harness` is archived (this change's delta adds to its `benchmark` spec): `openspec archive add-public-benchmarks`, and delete the roadmap item in the same pull request
+- [ ] 9.2 After merge, and after `add-benchmark-harness` is archived (this change's delta adds to its `benchmark` spec): replace the three "Juniper Bay … only" requirements with a `MODIFIED` block for each requirement it names, each opening "For a Juniper Bay run (`run_type` `scored` or `calibration`)" (design D12); `openspec validate add-public-benchmarks --strict`
+- [ ] 9.3 `openspec archive add-public-benchmarks`, and delete the roadmap item in the same pull request

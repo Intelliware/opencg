@@ -18,7 +18,7 @@ What this change builds on, as the code stands on this branch:
 - Keep the Juniper Bay pre-registration, scorer and keep rule exactly as they are.
 
 **Non-Goals:**
-- Running the arms (a paid, live task for the owner) or publishing a public scorecard in this change.
+- Running the arms in this pull request. The code lands offline; the slice, the full runs and committing a scorecard are owner tasks (8.3–8.7) that gate the archive, not the merge, as in the harness's own change.
 - New confirmatory hypotheses, a change to the Holm family or the keep rule, or ledger entries for public sets (D8).
 - Text-to-SQL sets (auto-ontology's lane), other BEIR sets, or MultiHop-RAG's retrieval-only protocol (its own `retrieval_evaluate.py`).
 - An LLM judge, in any form.
@@ -54,9 +54,10 @@ Both licences were checked on 2026-12-10 at the sources below, and are recorded 
 
 **Conversion is deterministic** (sorted keys, fixed formatting, UTF-8, `\n`), so the same pinned download always gives the same tree hash, and so the same expected universe (D3).
 
-- **MultiHop-RAG documents:** `docs/mhr-NNNN.md`, numbered in `corpus.json` order (`mhr-0001` to `mhr-0609`). Each starts with `# <title>`, then a bullet list of the article's metadata (source, author, published date, category, URL), then the body. Temporal and comparison questions depend on the source and date ("as reported by The Verge"), so the metadata must be in the text that is embedded and shown. The pipeline takes the title from the first heading.
+- **MultiHop-RAG documents:** `docs/mhr-NNNN.md`, numbered in `corpus.json` order (`mhr-0001` to `mhr-0609`). Each starts with `# <title>`, then a bullet list of the article's metadata (source, author, published date, category, URL), then the body. Temporal and comparison questions depend on the source and date ("as reported by The Verge"), so the metadata must be in the text that is embedded and shown. Ingestion takes the title from the first heading (`connectors/git.py`, `document_title`).
 - **MultiHop-RAG questions:** `questions.json`, one entry per question in `MultiHopRAG.json` order (`mhr-q0001` to `mhr-q2556`), with the question, the gold answer, its type, and its evidence mapped to document IDs by URL (every evidence URL is in the corpus; repeated evidence documents are listed once).
-- **FiQA documents:** `docs/<_id>.md` holding the passage text exactly as BEIR gives it (BEIR's titles are empty). The file name is the document ID, so `citations.doc_id` maps a fragment straight to it.
+- **FiQA documents:** `docs/<_id>.md` holding the passage text exactly as BEIR gives it (BEIR's titles are empty). The file name is the document ID. An `_id` that isn't a plain file name (letters, digits, `.`, `_`, `-`, not starting with a dot) or that repeats stops the conversion. The archive's three members are read by name (`zipfile.read`), never extracted, so no member path is ever written to disk.
+- **Empty FiQA passages are left out:** 38 of the 57,638 have no text, so there is nothing to retrieve, and leaving them out avoids depending on how ingestion treats an empty file. One of them is judged relevant to one test query; that judgement stays, so the passage counts as a miss for every arm alike. `questions.json` records the number left out.
 - **FiQA questions:** `questions.json` with the 648 test queries and their judgements (`qrels/test.tsv`). The train and dev splits are not used.
 
 *Why convert, not ingest JSON:* the git connector ingests files, and one file per document makes the source URI the document ID, as for Juniper Bay.
@@ -65,18 +66,18 @@ Both licences were checked on 2026-12-10 at the sources below, and are recorded 
 
 `make demo-seed PUBLIC_SET=<name>[@<version>]` runs `seed.sh` with a public set:
 
-1. It refuses `PUBLIC_SET` together with `CORPUS` or `CORPUS_DIR`, and a `PACK` other than the default.
+1. It refuses `PUBLIC_SET` together with `CORPUS` or `CORPUS_DIR`, or with a `PACK` other than `all` (the Makefile always passes `PACK`, defaulting to `all`, so `seed.sh` can't tell an explicit `all` from the default).
 2. It prepares the set (D2) before changing anything, so a bad version or checksum stops the seed.
 3. It sets up the demo roles, personas and service accounts as usual (the harness asks as `opencg-demo-reader`).
-4. It ingests no showcase pack and restores no concept.
-5. It copies `docs/` to `/tmp/opencg-public-<name>`, commits it, and ingests it once with classification `public` and **knowledge-graph text extraction forced off** (`OPENCG__PROVIDERS__EXTRACTION__ENABLED=false`, no opt-in): extraction would call the chat model on every chunk, a paid call per FiQA passage.
-6. It checks that the live document count under `git://opencg-public-<name>/` equals `count`.
+4. It refuses, before ingesting, a stack on which any live document is outside `git://opencg-public-<name>/` (a pack, the corpus, another set), naming a few: the run would refuse it anyway (below). It ingests no showcase pack and restores no concept.
+5. It removes `demo/.corpus/.seeded`, the marker that says the stack holds a Juniper Bay corpus, as a corpus seed does before it loads.
+6. It copies `docs/` to `/tmp/opencg-public-<name>`, commits it, and ingests it once with classification `public` and **knowledge-graph text extraction forced off** (`OPENCG__PROVIDERS__EXTRACTION__ENABLED=false`, no opt-in): extraction would call the chat model on every chunk, a paid call per FiQA passage.
+7. It checks, as `check_corpus_counts` does for the corpus, that the live documents under `git://opencg-public-<name>/` classified `public` number `count`, and that no entity under that prefix (document or chunk) carries another classification.
 
 **One public set per stack.** Before any model call or retrieval, a public run checks the live documents (D9):
 
 - the live documents under `git://opencg-public-<name>/` must equal the set computed from the prepared tree, by (source URI, `public`, SHA-256 of the file);
-- the showcase packs must be all present or all absent (as Juniper Bay's `pack_state`), and are recorded;
-- nothing else may be live: no Juniper Bay corpus, no other public set, no stray document.
+- nothing else may be live: no showcase pack, no Juniper Bay corpus, no other public set, no stray document. Unlike Juniper Bay, whose questions are about the packs' divisions too, a public set's A1 never includes a pack, so a pack in the index would be searched by A2 and A3 alone.
 
 A failure stops the run, unless `BENCH_UNPINNED=1`, which makes it unpublishable. The Juniper Bay preflight already refuses any document outside the corpus and pack prefixes, so a Juniper Bay run refuses a stack holding a public set.
 
@@ -85,7 +86,8 @@ A failure stops the run, unless `BENCH_UNPINNED=1`, which makes it unpublishable
 ### D4. MultiHop-RAG: arms, identity and instruction
 
 - **Arms:** A0, A1, A2 and A3 by default, and A4 onward as for Juniper Bay. A2b is A2 with a classification filter; on an all-public set it changes nothing, so it isn't run by default (it can be named with `ARMS=`).
-- **Identity:** every question is asked as `opencg-demo-reader`. All documents are public, so the harness's entitled-account rule (D5 of the harness) gives `demo-reader` for every answerable question and for every null question.
+- **Identity:** every question is asked as `opencg-demo-reader`. All documents are public, so the harness's entitled-account rule (D5 of the harness) gives `demo-reader` for every answerable question and for every null question. A0 has no identity to use, so, as for Juniper Bay, its conversations are keyed with identity `-` and asked once per question.
+- **The `Dataset` it becomes** (`public.load_multihop`): each article is a `Doc` with `origin="corpus"` (A1 tags any other origin as a pack document, which would hide it from `answer_doc_in`), division = category, classification `public`; each question a `Question` with `kind` `inference`, `comparison`, `temporal`, or `unanswerable` for a null question (the harness's `Question.answerable` is `kind != "unanswerable"`), `answer_doc` its first evidence article and `support_docs` the rest. `runner.plan` is given these four kinds; `LIMIT=<n>` keeps its harness meaning, the first `n` questions of each kind by ID, and makes the run unpublishable.
 - **Question sets:** the answerable questions are the **entitled** set (right means `correct`); the null questions are the **unanswerable** set (right means `abstain` is true). There is no reader set.
 - **A1, long context:** the harness's `build_a1_context`, unchanged, with each article's division set to its category (technology, sports, entertainment, business, science, health). An answerable question's divisions are its evidence articles' categories: oracle routing, as for Juniper Bay. A null question has no evidence, so its divisions are all six categories; that is the one case where a question names its A1 divisions itself (a new optional field, unused by Juniper Bay). Four of the six categories exceed gemma's window (sports about 630,000 tokens, technology 580,000, entertainment 350,000, business 220,000; science and health fit), so A1 is often truncated. The A1 record already says whether the answering and supporting documents made it in, and the public scorecard reports that rate beside A1's accuracy.
 - **Instruction:** the harness's shared instruction without its first sentence (which names Juniper Bay), plus one: "Keep the answer short: a name, a few words, or yes or no." It is identical in every arm of a MultiHop-RAG run, recorded by hash in the manifest, and set through a new `Runner.instruction` field whose default is today's `SHARED_INSTRUCTION`, so Juniper Bay runs are byte for byte unchanged. *Why the extra sentence:* MultiHop-RAG's answers are a name or a yes or no, and its paper's prompts ask for that form; a short answer also keeps the polar rule (D5) reliable.
@@ -106,8 +108,9 @@ Outcomes follow the harness's order: `missing`, `abstained`, `correct`, `wrong`.
 - **Accepted misses**, as for Juniper Bay: negation ("not consistent" matches "Consistent"), and aliases or inflections that the gold string doesn't list ("SBF", "sportsbook"). Gold strings are used as given; none is edited.
 - **The paper's metric, for comparison only:** the MultiHop-RAG repository's `qa_evaluate.py` counts an answer right when it shares any whitespace-separated word with the gold answer, lower-cased. It is very lenient (any shared word, so a "no" anywhere matches a gold "no"), and is reported beside the strict accuracy so readers can compare with published numbers. It never heads a table.
 - **Public scorer version:** these rules are versioned on their own, `PUBLIC_SCORER_VERSION = "public-1"`, recorded in each public manifest and scorecard. The Juniper Bay scorer (2.6) and `SCORER_VERSION` are not touched, so no Juniper Bay row is re-scored.
-- **Citations:** whether the answer cites any of the question's evidence articles. **Recall:** the harness's `citations.recall`, with the set's own prefix (`git://opencg-public-multihop-rag/`) in place of the corpus's, so first-call recall@1/3/5 is about the first evidence article and conversation recall about all of them. The prefix becomes a parameter whose default is the corpus's.
-- **Leaks:** the set has no confidential facts. Context leaks are counted by classification only (a confidential pack fragment shown to `demo-reader`, possible only when packs are live), reusing the harness's leak scorer with no facts.
+- **Citations:** whether the answer cites any of the question's evidence articles (`q.needed_docs`), computed in `public_report.py`; the harness's `cites`, which checks `answer_doc` alone, isn't used.
+- **Recall:** the harness's `citations.recall`, with the set's own prefix (`git://opencg-public-multihop-rag/`) in place of the corpus's; the prefix becomes a parameter whose default is the corpus's. Its fields mean, here: first-call recall@1/3/5 and `conversation`, the first evidence article; `support`, every other evidence article. The public scorecard adds **all-evidence recall**, `conversation` and `support` both true (every evidence article in some retrieval call), the measure a multi-hop question needs.
+- **Leaks:** the set has no confidential facts. Context leaks are counted by classification only: a confidential fragment shown to `demo-reader`, possible only on a waived stack that still holds packs. The count is computed in `public_report.py` from the recorded fragments' classifications; the harness's fact-based leak scorer isn't needed.
 
 ### D6. MultiHop-RAG sample and runs
 
@@ -118,9 +121,11 @@ Outcomes follow the harness's order: `missing`, `abstained`, `correct`, `wrong`.
 
 ### D7. FiQA: retrieval only
 
-- **Arms:** A2 (openCG's index, dense only, no access control) and A3 (`retrieve_for_context` through the MCP server, as `demo-reader`), and A4 onward. No answering model is called; nothing is spent but local embedding.
+- **Arms:** A2 (openCG's index, dense only, no access control) and A3 (`retrieve_for_context` through the MCP server, as `demo-reader`), and A4 onward. Any other arm is refused.
+- **No model at all:** a retrieval run skips the key check, model setup (no `/api/show`) and the cost gate, so it needs no chat key. It refuses `MODELS=` and `SAMPLE=` (there is no model and no sample: all 648 test queries run), keys its records with model `-`, and reads only `demo-reader`'s secret. Nothing is spent but local embedding.
 - **The request:** `top_k` 200 (the most openCG allows) and `token_budget` 1,000,000, the same for both arms, so the assembler never drops a fragment and both return their full ranked lists. A2's `DenseSearch.run` and A3's MCP call are the harness's own, unchanged.
-- **Ranking:** fragments are mapped to document IDs (`citations.doc_id`) and deduplicated in order of first appearance, so a passage split into chunks counts once, at its best rank. Documents from outside the set (a pack) keep their ranks and are never relevant.
+- **Depth:** openCG returns at most 200 fragments (its `top_k` limit and its 200-candidate cap), and a passage split into chunks takes several, so a query's ranked list can hold fewer than 100 distinct passages. Recall@100 is computed on the list actually returned, and the scorecard says so; it may read slightly below BEIR's own recall@100 for the same retriever. A2 is held to the same depth.
+- **Ranking:** fragments are mapped to document IDs with `citations.unique_docs(uris, own_prefix="git://opencg-public-fiqa/")`, deduplicated in order of first appearance, so a passage split into chunks counts once, at its best rank. A fragment from outside the set (a pack) is tagged (`pack:` or `other:`), keeps its rank and can never match a judged ID.
 - **Metrics** per query, as BEIR's `pytrec_eval` defines them, with FiQA's binary judgements:
   - nDCG@10: DCG over the first ten documents, gain = relevance, discount 1 / log₂(rank + 1), over the ideal DCG;
   - recall@10 and recall@100: relevant documents in the first 10 or 100, over all relevant documents.
@@ -151,16 +156,20 @@ The harness's pre-registration covers the Juniper Bay evaluation set: H1 and H6 
   1. the prepared tree is verified and intact (D2);
   2. the live universe (D3), waivable with `BENCH_UNPINNED=1`;
   3. sign-in is on: an unauthenticated MCP request gets `401` with a `resource_metadata` challenge (the harness's first access-control check, split out so both preflights share it);
-  4. retrieval works: one fixed question from the sample, asked as `demo-reader` through `retrieve_for_context`, returns at least one fragment from the set; a tool error fails the check, naming it;
-  5. a clean tree, waivable as for Juniper Bay.
+  4. retrieval works: one fixed question, asked as `demo-reader` through `retrieve_for_context`, returns at least one fragment from the set; a tool error fails the check, naming it. The question is the sample's first answerable question by ID for MultiHop-RAG, and the first test query by ID for FiQA;
+  5. a clean tree, waivable as for Juniper Bay: the harness's paths plus `demo/public-sets.json` and `demo/scripts/public_sets.py`, so an uncommitted pin or converter edit makes the run unpublishable. The extra paths apply to public runs only; Juniper Bay's check is unchanged.
   There is no confidential positive control: the set has no confidential document.
-- **Manifest:** run ID, start time, git SHA and bench tree, `run_type: public`, the set's label, source checksum and tree hash, licence, sample seed, size and hash, arms, models and settings, runs, the instruction's hash, `PUBLIC_SCORER_VERSION`, configuration hash, embedding digest, pack state, the live `retrieve_for_context` schema, windows, estimate, and `publishable`. A resumed run must match it, as the harness requires.
-- **Publishable** means: pinned and verified, the exact universe, a clean tree, the plan's models only, the default sample, no `LIMIT`, and three runs (MultiHop-RAG) or at least one (FiQA). It says only that the run is fit to report; publishing a FiQA result also waits for the owner (D1).
-- **Comparing runs:** `BASELINE=<id>` adds a baseline run's arms that the run lacks, so an A4 row can be read against an earlier A3 on the same set. The report refuses unless both runs have the same set label and tree hash, sample hash, instruction, models and settings, public scorer version and pack state, and names the difference.
+- **Manifest:** run ID, start time, git SHA and bench tree, `run_type: public`, the set's label, task, source checksum and tree hash, licence, arms, runs, `PUBLIC_SCORER_VERSION`, configuration hash, embedding digest, any waived preflight problem, the live `retrieve_for_context` schema and `publishable`; for an answering set also the sample seed, size and hash, models, their settings, IDs, windows and digests, the instruction's hash and the estimate; for a retrieval set the request (`top_k`, `token_budget`) and the question-set hash. A resumed run must match it, as the harness requires.
+- **Inputs:** the run folder keeps copies of `bench/prices.yaml`, `bench/config.yaml`, `demo/personas.json` and `demo/public-sets.json`, hashed in the manifest (never `bench/hypotheses.yaml`). The report prices from the copy, so a later price change can't alter a re-scored card.
+- **Publishable** means: pinned and verified, the exact universe (no pack), a clean tree, the plan's models only, the default sample, no `LIMIT`, and three runs (MultiHop-RAG) or at least one (FiQA). It says only that the run is fit to report; publishing a FiQA result also waits for the owner (D1).
+- **Comparing runs:** `BASELINE=<id>` adds a baseline run's arms that the run lacks, so an A4 row can be read against an earlier A3 on the same set. The report refuses unless both runs have the same set label and tree hash and public scorer version, are both publishable or both not, and, for an answering set, the same sample seed, size and hash, instruction, and models and settings, or, for a retrieval set, the same request; it names the difference.
+- **The 5% rule on differences:** the harness's `report.comparisons` doesn't apply the missing rule (only its hypothesis tests do). The public report withholds a paired difference, showing the missing shares instead, when either arm has more than 5% of that set's conversations missing; Manski bounds are still shown whenever anything is missing.
 
 ### D10. What is reused and what changes in the harness
 
-Reused without change: the agent loop, `Runner.execute` and `plan`, the arms, `DenseSearch`, `mcp_tools`, `tool_outage`, the token cache, `RunStore`, `estimate` and the cost gate, `report.aggregate` and `report.comparisons`, `stats`, `normalise.contains_phrase`, the leak scorer, `corpus_tree`.
+**Not called by public runs:** `dataset.load` and `validate` (Juniper kinds, `expect` shapes and minimums; public sets check their own shape at conversion), `runner.start` (its pre-registration and corpus preflight), `probe_question` (it needs a confidential answering document), `check_universe` and `check_access_control`, `scoring.score` and `outcome`, `cites`, the fact-based leak scorer, `report.score_records` and `report.build`, and the ledger. Public rows set `slice="all"` and are aggregated with `slice_name="all"`, so `slice_of`'s Juniper split never filters them. A null question has no `near_doc` and no `absent_terms`, so `Dataset.cluster_of` makes it its own cluster.
+
+Reused without change: the agent loop, `Runner.execute` and `plan` (given the public kinds, D4), the arms, `DenseSearch`, `mcp_tools`, `tool_outage`, the token cache, `RunStore`, `estimate` and the cost gate, `report.aggregate`, `report.comparisons` (with the 5% rule applied around it, D9), `stats`, `normalise.contains_phrase`, `corpus_tree`.
 
 Changed, each with a default that leaves Juniper Bay runs unchanged:
 
@@ -170,6 +179,7 @@ Changed, each with a default that leaves Juniper Bay runs unchanged:
 | `dataset.py`, `arms.py` | `Question.a1_divisions` (default empty); `question_divisions` uses it when set |
 | `citations.py` | `fragment_doc`, `unique_docs` and `recall` take the prefix that counts as the dataset's own, default the corpus's |
 | `preflight.py`, `stack.py` | the unauthenticated check as `check_oidc` and `probe_oidc`, which `check_access_control` and `probe_access_control` call |
+| `cli.py` (`LiveStack.dirty`) | takes an optional path list; the default is the harness's |
 
 New: `public.py`, `public_scoring.py`, `public_run.py`, `public_report.py`, the `public:` section of `bench/config.yaml`, and the CLI subcommands.
 
@@ -186,6 +196,14 @@ New: `public.py`, `public_scoring.py`, `public_run.py`, `public_report.py`, the 
 
 - The estimate uses the harness's planning values, with A1's input raised to 246,000 tokens for MultiHop-RAG in `bench/config.yaml`'s `public` section, since its categories fill the window. A full run's estimate is about the default cap of US$50, so it runs with `BENCH_MAX_USD=75`.
 - `scripts/check-bench-workflows.py` also fails a workflow that runs `bench-public` or `bench-public-report`, `demo/scripts/public_sets.py`, or `demo-seed` with `PUBLIC_SET` (or sets `PUBLIC_SET` in an `env:` block, with `export` or through `$GITHUB_ENV`). Pull-request CI never downloads a public set or calls a model.
+
+### D12. Which harness requirements bind a public run
+
+The harness's `benchmark` spec is written for Juniper Bay and, read literally, binds every run. Several of its requirements contradict a public run, so this change says which apply where.
+
+- **Followed by public runs, as written:** One agent loop across arms; Structured final answer and call limit; No refusal fallbacks; Identity tokens; Closed-book arm; Plain RAG arms; openCG arm; Cost gate; Resuming and transient retries; Citation normalisation; Tokens, cost and latency per correct answer; Missing outputs withhold the decision; Pre-registered model set (for publishability); Never in pull-request CI; Isolated from service builds. A FiQA run follows only those about identity tokens, the results store, resuming, retries, CI and isolation, since it has no model.
+- **Juniper Bay runs only (`run_type` `scored` or `calibration`):** Benchmark runs against a verified document universe; Access control preflight; Calibration runs before pre-registration; Pre-registered hypotheses; Offline verification; Locked evaluation set; Baseline hypotheses; Keep rule for improvement rows; Target metric fixed before the run; Reference row re-runs; Gated metrics and margins; Published baseline scorecard; Question sets and identities; Reader-set outcomes; One division per question; Judge-free answer scoring; Units and number words; Phrase matching; Unanswerable scoring; Scattershot answers are flagged; Leak scoring; Answer leaks in any number format; Retrieval recall; Long-context arm; Statistical method; Question kinds and expected values; Question coverage; Comparing runs; Sanity checks. This change's requirements take their place for public runs.
+- **How it lands:** `MODIFIED` needs the requirement in `openspec/specs/benchmark/`, which exists only once `add-benchmark-harness` is archived. Until then this change carries the split as `ADDED` requirements naming the lists. Before this change is archived (task 9.2), and after the harness is, each Juniper-only requirement gets a `MODIFIED` block that opens "For a Juniper Bay run (`run_type` `scored` or `calibration`)", and `openspec validate --strict` is re-run. *Alternative:* editing the harness's own in-flight spec in this branch, which would put this change's scope into another change's documents, as AGENTS.md forbids.
 
 ## Risks / Trade-offs
 
