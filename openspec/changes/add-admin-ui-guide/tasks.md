@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Add `add-admin-ui-guide` to the Now band of `ROADMAP.md`, Status `proposed`, Owner `emphilip`; `make check-roadmap` passes
-- [ ] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answers to the open questions
+- [x] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answers to the open questions. Approved 2026-12-11 (owner: "Approve, but wait for the redesign"): open question 1 is answered **yes**, so implementation starts after `redesign-admin-ui` (#19) merges and the first screenshots show the new UI; the other open questions take the defaults in design.md.
 
 ## 2. Screenshot script
 

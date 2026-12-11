@@ -64,6 +64,6 @@ Docs and tooling only. Land the check after the guide and the first screenshots 
 
 ## Open Questions
 
-1. Should the first screenshots wait for the admin UI redesign (#19), since it changes every page? Default: no. Take them from `main` when this merges; #19 then updates them under the new rule.
+1. Should the first screenshots wait for the admin UI redesign (#19), since it changes every page? Default: no. Take them from `main` when this merges; #19 then updates them under the new rule. **Answered 2026-12-11: yes, wait.** The owner chose to build this after #19 merges, so the first screenshots show the redesigned pages.
 2. Dark-theme or phone screenshots in the guide? Default: light, desktop only.
 3. Should the graph map bug in the preview (one node drawn at full canvas size) get its own fix item? Default: yes, a small fix outside this change.

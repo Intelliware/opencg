@@ -262,10 +262,10 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-admin-ui-guide
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** release-readiness
-- **Depends on:** none
+- **Depends on:** none (built after the admin UI redesign, #19, merges: owner decision 2026-12-11)
 - **Source:** owner request (2026-12-11)
 - **Owner:** `emphilip`
 
