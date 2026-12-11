@@ -122,7 +122,12 @@ async def test_structured_answer_parses_from_text() -> None:
     sdk = FakeSdk([anthropic_message("anthropic_structured")])
     client = AnthropicClient(sdk, "claude-opus-5-5", "medium", 16000)
     res = await run_conversation(
-        client, system_blocks=["i", "docs"], question="q", tools=None, call_limit=6
+        client,
+        system_blocks=["i", "docs"],
+        question="q",
+        tools=None,
+        call_limit=6,
+        final_mode="structured",
     )
     assert res.answer is not None and res.answer.abstain is True
     assert sdk.calls[0]["output_config"]["format"]["type"] == "json_schema"

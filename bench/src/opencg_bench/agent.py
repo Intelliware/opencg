@@ -2,8 +2,10 @@
 
 The loop offers the arm's tools, runs at most `call_limit` tool calls of any kind
 except `submit_answer`, and then gives the model one final turn with no retrieval
-tool. A conversation ends with a parsed final answer or as missing, with one of
-these reasons: refusal, unparseable, call_limit, or a transient or API error.
+tool. An arm with no retrieval tool (A0, A1) has one model turn, offered only
+`submit_answer`. A conversation ends with a parsed final
+answer or as missing, with one of these reasons: refusal, unparseable, call_limit, or
+a transient or API error.
 """
 
 from __future__ import annotations
@@ -26,6 +28,11 @@ SHARED_INSTRUCTION = (
 )
 
 LIMIT_ERROR = "tool call limit reached"
+
+# How every arm's final answer arrives (`final_answer` in bench/config.yaml, D4): the
+# strict `submit_answer` tool, or structured output with no `submit_answer` offered.
+# One per run, so no request carries both.
+FINAL_MODES = ("tool", "structured")
 
 # Exception classes (by name, so httpx and the MCP SDK's httpx2 and anyio are all covered)
 # that mean the stack or a provider failed for a passing reason. Anything else is a bug
@@ -132,6 +139,9 @@ class ConversationResult:
     turn_usage: list[Usage] = field(default_factory=list)
     # how a conversation with no parseable final answer ended (ending_evidence)
     ending: dict | None = None
+    # text the model wrote beside a valid submit_answer call, clipped: recorded, not scored
+    # (design open question 3)
+    final_text: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -146,6 +156,7 @@ class ConversationResult:
             "latency_s": round(self.latency_s, 3),
             "final_turn_used": self.final_turn_used,
             **({"ending": self.ending} if self.ending else {}),
+            **(_final_text(self.final_text) if self.final_text else {}),
         }
 
 
@@ -177,6 +188,11 @@ def _clip(text: str) -> tuple[str, bool]:
     return (text[:ENDING_TEXT_LIMIT], True) if len(text) > ENDING_TEXT_LIMIT else (text, False)
 
 
+def _final_text(text: str) -> dict:
+    clipped, truncated = _clip(text)
+    return {"final_text": clipped, "final_text_truncated": truncated}
+
+
 def _submit_evidence(submit: ToolCall) -> dict:
     raw, raw_clipped = _clip(json.dumps(submit.input, ensure_ascii=False, default=str))
     return {
@@ -195,7 +211,7 @@ def ending_evidence(turn, submit: ToolCall | None = None, error: str | None = No
     out: dict = {"stop_reason": turn.stop_reason, "text": text, "text_truncated": clipped}
     if submit is not None:
         out["submit_answer"] = _submit_evidence(submit)
-    elif error:
+    if error:
         out["error"] = error
     # every other submit_answer call in the turn too: the leak scorer reads them all
     more = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name and c is not submit]
@@ -236,7 +252,10 @@ async def run_conversation(
     final_mode: str = "tool",
     clock: Callable[[], float] = time.monotonic,
 ) -> ConversationResult:
-    """Run one question to a final answer or a missing reason."""
+    """Run one question to a final answer or a missing reason. `tools` None is an arm
+    with no retrieval tool (A0, A1): its one turn offers only the final-answer channel."""
+    if final_mode not in FINAL_MODES:
+        raise ValueError(f"final_mode must be one of {FINAL_MODES}, not {final_mode!r}")
     started = clock()
     messages: list = [client.user_message(question)]
     usage = Usage()
@@ -249,7 +268,10 @@ async def run_conversation(
     last = None  # the latest turn, for ending evidence if the next model call fails
 
     def done(
-        answer: Answer | None, reason: str | None, ending: dict | None = None
+        answer: Answer | None,
+        reason: str | None,
+        ending: dict | None = None,
+        final_text: str | None = None,
     ) -> ConversationResult:
         return ConversationResult(
             answer,
@@ -262,17 +284,13 @@ async def run_conversation(
             final,
             turn_usage,
             ending,
+            final_text,
         )
 
+    structured = final_mode == "structured"
     while True:
-        if tools is None:
-            offered, structured = [], True
-        elif final:
-            offered = [SUBMIT_ANSWER] if final_mode == "tool" else []
-            structured = final_mode != "tool"
-        else:
-            offered = tools.specs + ([SUBMIT_ANSWER] if final_mode == "tool" else [])
-            structured = final_mode != "tool"
+        answer_tools = [] if structured else [SUBMIT_ANSWER]
+        offered = answer_tools if tools is None or final else tools.specs + answer_tools
         try:
             turn = await client.turn(system_blocks, messages, offered, structured)
         except ModelError as exc:
@@ -296,16 +314,25 @@ async def run_conversation(
             # Never answered by another model: no fallback is configured (D4).
             return done(None, "refusal", ending_evidence(turn))
 
-        submits = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name]
+        # under structured output, submit_answer wasn't offered: never the answer
+        submits = [c for c in turn.tool_calls if c.name == SUBMIT_ANSWER.name and not structured]
         if submits:
             answer = parse_answer(submits[0].input)
             if answer:
-                return done(answer, None)
+                return done(answer, None, final_text=turn.text.strip() or None)
             return done(None, "unparseable", ending_evidence(turn, submits[0]))
 
-        tool_calls = [c for c in turn.tool_calls if c.name != SUBMIT_ANSWER.name]
-        if not tool_calls or tools is None:
-            if final and tools is not None and not turn.text.strip():
+        tool_calls = [c for c in turn.tool_calls if c not in submits]
+        # an unoffered submit_answer's arguments are kept for the leak scorer if this turn
+        # ends the conversation
+        unoffered = next((c for c in tool_calls if c.name == SUBMIT_ANSWER.name), None)
+        if tool_calls and tools is None:
+            # A0 and A1 offer no retrieval tool: nothing runs, and their one turn is over
+            names = ", ".join(c.name for c in tool_calls)
+            error = f"called a tool that wasn't offered: {names}"
+            return done(None, "unparseable", ending_evidence(turn, unoffered, error=error))
+        if not tool_calls:
+            if final and not turn.text.strip():
                 return done(None, "call_limit", ending_evidence(turn, error="no final answer"))
             if turn.stop_reason == "max_tokens":
                 return done(
@@ -322,11 +349,8 @@ async def run_conversation(
 
         if final:
             # Retrieval tools were not offered in the final turn; no answer came.
-            return done(
-                None,
-                "call_limit",
-                ending_evidence(turn, error="called a tool in the final turn instead of answering"),
-            )
+            error = "called a tool in the final turn instead of answering"
+            return done(None, "call_limit", ending_evidence(turn, unoffered, error=error))
 
         results: list[tuple[ToolCall, str, bool]] = []
         for call in tool_calls:
