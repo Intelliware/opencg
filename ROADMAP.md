@@ -235,15 +235,16 @@ Page bodies keep their layout until the follow-up slices; the overview only gets
 
 ### redesign-admin-overview
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** admin-ui
-- **Depends on:** redesign-admin-ui
+- **Depends on:** redesign-admin-ui, fix-entitled-list-paging
 - **Source:** redesign-admin-ui review (2026-12-02)
+- **Owner:** `emphilip`
 
 **Problem:** the overview misleads and doesn't help a newcomer. "Recent queries" is the length of a 100-row page, so it never passes 100, and "Top sources" counts only the first 200 entities. Every read turns a failed service into an empty list, so a stopped ingestion service shows zero connectors, not an error. On an empty stack the page is four zeros, and its empty state points to `make ingest-git` instead of the Run-now form.
 
-**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only:
+**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only, plus the visible totals and per-source counts that `fix-entitled-list-paging` adds (without them the entity and source cards stay wrong for anyone who can't see everything):
 - a fixed card grid that doesn't shift as cards load;
 - status-reporting reads that are shared per request and keep sign-in and permission redirects;
 - honest labels and card links;
@@ -337,6 +338,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** leftover smoke fixtures with identical text can push the current run's documents out of the top results, so smoke fails intermittently on long-lived stacks.
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
+
+### fix-entitled-list-paging
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+
+**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
+
+**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
 
 ## Next
 
