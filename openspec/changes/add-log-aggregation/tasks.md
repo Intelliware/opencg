@@ -5,46 +5,46 @@
 
 ## 1. Shared Python logging (D1, D2, D3, D4, D7)
 
-- [ ] 1.1 `packages/shared/log-redaction-cases.json`: the redaction cases (text patterns, URL credentials, `name=value` pairs, sensitive field names, nesting depth, strings that must pass unchanged such as `tokens_in=5`)
+- [ ] 1.1 `packages/shared/log-redaction-cases.json`: the redaction cases (bearer tokens, JWTs, `sk-` and `ock_` keys, URL credentials, `name=value` pairs, sensitive field names, nesting depth, strings that must pass unchanged such as `tokens_in=5`)
 - [ ] 1.2 `opencg_shared/logs.py`: `redact_text`, `redact_fields`, `JsonFormatter`, `ContextFilter`, `correlation_scope`, `configure_logging(service_name)` (root handler on stderr, uvicorn routed, `uvicorn.access` off, `httpx`/`httpcore` at `WARNING`, idempotent)
-- [ ] 1.3 `OtlpLogHandler` and `setup_otel(..., export_logs=...)`: `LoggerProvider` with the trace resource, `BatchLogRecordProcessor`, `OTLPLogExporter` at `<endpoint>/v1/logs`; skipped when the endpoint is disabled; drops `opentelemetry.*` records; replaces the handler of an earlier call. `TelemetryCfg.export_logs` (default `false`) and `opencg.yaml`
+- [ ] 1.3 `OtlpLogHandler` and `setup_otel(..., export_logs=...)`: `LoggerProvider` with the trace resource, `BatchLogRecordProcessor`, `OTLPLogExporter` at `<endpoint>/v1/logs`; skipped when the endpoint is disabled; drops `opentelemetry.*` records. `setup_otel` is idempotent per process (later calls return a tracer and install nothing). `TelemetryCfg.export_logs` (default `false`) and `opencg.yaml`
 - [ ] 1.4 `request_log_middleware`: attaches a valid incoming `traceparent` when no span is active, opens the correlation scope from a valid `x-correlation-id`, logs the request line with the route template, `debug` for probes, `error` and re-raise on an unhandled exception
-- [ ] 1.5 Tests (`packages/shared-py/tests/test_logs.py`): every fixture case; JSON shape and reserved fields; stderr only; trace and span IDs inside a span; correlation from the scope and from the span; no keys outside context; exporter records via an in-memory exporter (body, attributes, trace context, redaction of the traceback); disabled endpoint creates no exporter; `opentelemetry.*` records not exported; middleware route template, no query string, probe level, invalid header ignored, `traceparent` continued and a route span still parented to it
+- [ ] 1.5 Tests (`packages/shared-py/tests/test_logs.py`): every fixture case; JSON shape and reserved fields; stderr only; trace and span IDs inside a span; correlation from the scope and from the span; no keys outside context; exporter records via an in-memory exporter (body, attributes, trace context, redaction of the traceback); disabled endpoint creates no exporter; `opentelemetry.*` records not exported; a second `setup_otel` call adds no handler or provider; middleware route template, no query string, probe level, invalid header ignored, `traceparent` continued on the request line and a route span still parented to it
 
 ## 2. Pipeline and ingestion (D2, D3, D5, D7)
 
-- [ ] 2.1 Pipeline `app.py`: `configure_logging("opencg-pipeline")` at import, the middleware, `export_logs` passed to `setup_otel`
-- [ ] 2.2 Ingestion `server.py` and `cli.py`: `configure_logging("opencg-ingestion")` (replacing `logging.basicConfig`), the middleware, `export_logs` passed to `setup_otel`; the run ID created before the clone and a correlation scope around every run (server background task and CLI)
+- [ ] 2.1 Pipeline `app.py`: `configure_logging("opencg-pipeline")` at import, `request_log_middleware` replacing `_tag_correlation_id`, `export_logs` passed to `setup_otel`
+- [ ] 2.2 Ingestion `server.py` and `cli.py`: `configure_logging("opencg-ingestion")` (replacing `logging.basicConfig`), `request_log_middleware` replacing `_tag_correlation_id`, `export_logs` passed to `setup_otel`; each CLI command calls `setup_otel` right after `load_config()`, before the clone; the run ID created before the clone, a correlation scope around every run (server background task and CLI) and an "ingestion run finished" line; `re-extract` gets its own scope and summary line
 - [ ] 2.3 Document-processing failure lines log the exception type and identifier, not the message: `pipeline_runner.py` (embed, text extractor, graph writer, graphifyy), `chunking.py`, `reextract.py`
-- [ ] 2.4 Tests: pipeline request line through the app with a `traceparent` (log `trace_id` equals the header's, `pipeline.retrieve` parent unchanged) and without one (route span is a root); a line inside `pipeline.entitle` carries its span and correlation ID; ingestion run lines carry the run ID from the clone on; a graphifyy failure whose message quotes the document logs only the type and source URI; the CLI keeps stdout for the summary
+- [ ] 2.4 Tests: pipeline request line through the app with a `traceparent` (log `trace_id` equals the header's, `pipeline.retrieve` parent unchanged) and without one (route span is a root, request line has no `trace_id`); a line inside `pipeline.entitle` carries its span and correlation ID; ingestion run lines carry the run ID from the clone to the finished line; a graphifyy failure whose message quotes the document logs only the type and source URI; the CLI keeps stdout for the summary
 
 ## 3. TypeScript shared helpers and MCP server (D1, D4, D5, D7, D8)
 
 - [ ] 3.1 `packages/shared/src/logging.ts`: `buildLogLine`, `redactLogText`, `redactLogFields`, the level type; exported from the package index
-- [ ] 3.2 MCP server dependencies `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` at `0.223.0`; `pnpm-lock.yaml` updated
+- [ ] 3.2 MCP server dependencies `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` at `0.223.0` (peers of the pinned api `1.9.1` and SDK `2.12.0`); `pnpm-lock.yaml` updated
 - [ ] 3.3 `src/logger.ts` (stderr line with the active span's IDs, plus an OTel logs record); `telemetry.ts` installs and flushes the `LoggerProvider` when `OPENCG__TELEMETRY__EXPORT_LOGS` is true and the endpoint is enabled
 - [ ] 3.4 Tool-call line in `instrumentedCallTool` (inside the span); `index.ts` start-up lines through the logger
 - [ ] 3.5 Tests: every fixture case; line shape and reserved fields; nothing on stdout; tool-call line for `ok`, `rejected` and `error` with trace and correlation IDs and no arguments; export on and off (in-memory log exporter), disabled endpoint
 
 ## 4. Admin UI (D3, D4, D5, D8)
 
-- [ ] 4.1 Dependencies `@opentelemetry/api`, `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http`, `@opentelemetry/resources` (versions matching the MCP server); lockfile updated
+- [ ] 4.1 Dependencies `@opentelemetry/api` `1.9.1`, `@opentelemetry/resources` `2.12.0`, and `@opentelemetry/api-logs`, `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-http` `0.223.0` (the MCP server's versions); lockfile updated
 - [ ] 4.2 `src/lib/log.ts`; `instrumentation-node.ts` installs the `LoggerProvider` when export is on and logs "admin UI started"; the existing `console.*` calls move to the logger
 - [ ] 4.3 `pipelineFetch`: mint `x-correlation-id` and a sampled `traceparent`, log the "pipeline call" line (`error` on a failed fetch), never the path
 - [ ] 4.4 Tests: headers sent and valid; line carries both IDs, action, status and duration and no path; failed fetch logs `error` and re-throws; logger redaction and line shape
 
 ## 5. Overlay, collector, Loki and Grafana (D4, D6, D10)
 
-- [ ] 5.1 `infra/loki/loki.yaml` (single binary, filesystem, TSDB `v13`, 72 h compactor retention, reporting off)
-- [ ] 5.2 `infra/otel/otel-collector.loki.yaml` (`otlphttp/loki` and the `logs` pipeline); the overlay's collector `command` and healthcheck load all three configs
+- [ ] 5.1 `infra/loki/loki.yaml` (single binary, filesystem, TSDB `v13`, `limits_config.retention_period: 72h` with compactor `retention_enabled` and `delete_request_store: filesystem`, reporting off)
+- [ ] 5.2 `infra/otel/otel-collector.loki.yaml` (`otlphttp/loki` and only the `service.pipelines.logs` key, so the traces pipeline of the Tempo file is not replaced); the overlay's collector `command` and healthcheck load all three configs
 - [ ] 5.3 Overlay: `loki` service at `grafana/loki:3.7.11`, loopback `${OPENCG__LOKI__HOST_PORT:-3100}`, `loki-data` volume, Grafana depends on it; `OPENCG__TELEMETRY__EXPORT_LOGS: "true"` on the pipeline, ingestion, MCP server and admin UI
-- [ ] 5.4 Grafana datasources: `opencg-loki` with the `trace_id` derived field to Tempo; Tempo `tracesToLogsV2`. Prometheus job `loki`
+- [ ] 5.4 Grafana datasources: `opencg-loki` with the `trace_id` derived field (label matcher) to Tempo; Tempo `tracesToLogsV2`; Grafana variables escaped as `$${...}`. Prometheus job `loki`
 - [ ] 5.5 `scripts/check-dashboards.py` accepts `opencg-loki`; its test
 - [ ] 5.6 Offline validation: `otelcol-contrib validate` on the three merged collector configs and `loki -verify-config` on `loki.yaml`, each with a one-off `docker run --rm` of the pinned image (no compose); `make check-dashboards` (promtool on `prometheus.yml`)
 
 ## 6. Smoke and CI (D9)
 
-- [ ] 6.1 `tests/smoke/lib.sh`: Loki query helpers; `tests/smoke/run.sh`: Loki ready, the call's lines from the MCP server and pipeline with the Tempo trace ID, every service present, no query text or bearer token, Grafana Loki datasource and Tempo link
+- [ ] 6.1 `tests/smoke/lib.sh`: Loki query helpers; `tests/smoke/run.sh`: `LOKI_URL` and `loki` in the overlay `up` list; Loki ready, the call's lines from the MCP server and pipeline with the Tempo trace ID, every service present (admin UI since its container started), no query text or bearer token in lines, labels or metadata, Grafana Loki datasource and derived field, Tempo link with the literal `${__trace.traceId}`
 - [ ] 6.2 CI `observability` job: pull `loki`; Loki readiness in the failure evidence
 - [ ] 6.3 `bash -n` and `shellcheck` (if installed) on the smoke scripts; `SMOKE_DRY_RUN=1` still works
 

@@ -29,7 +29,7 @@ The pipeline, the ingestion service (server and CLI), the MCP server and the adm
 
 ### Requirement: Trace context on log lines
 
-A log line written while an OpenTelemetry span is active MUST carry that span's `trace_id` (32 lower-case hex digits) and `span_id` (16). The pipeline and the ingestion service MUST use a valid incoming `traceparent` as the trace context of the request's log lines when no span is active, and MUST keep it as the parent of the spans the request opens. A line with no trace context MUST leave both keys out.
+A log line written while an OpenTelemetry span is active MUST carry that span's `trace_id` (32 lower-case hex digits) and `span_id` (16). When a request to the pipeline or the ingestion service carries a valid `traceparent` and no span is active, its log lines, the request line included, MUST carry that trace context, and the spans it opens MUST keep it as their parent. A line with no trace context MUST leave both keys out.
 
 #### Scenario: Pipeline lines share the MCP call's trace
 
@@ -55,7 +55,7 @@ A log line written while an OpenTelemetry span is active MUST carry that span's 
 
 ### Requirement: Correlation ID on log lines
 
-A log line written while serving a pipeline or ingestion request or an MCP tool call MUST carry the request's `correlation_id`: its `x-correlation-id` header when the value matches `^[A-Za-z0-9._:-]{1,128}$`, else the active span's `correlation_id`. A line written during an ingestion run MUST carry the run ID as `correlation_id`, from before the clone to the run summary. A line with no correlation ID in scope MUST leave the key out.
+A pipeline or ingestion request's lines MUST carry its `x-correlation-id` as `correlation_id` when the value matches `^[A-Za-z0-9._:-]{1,128}$`. Without a valid header, a line written inside a span MUST carry the span's `correlation_id`. An MCP tool-call line MUST carry the call's ID. Every line of an ingestion run MUST carry the run ID, from before the clone to a final "ingestion run finished" line. Otherwise the key MUST be left out.
 
 #### Scenario: Header sets the correlation ID
 
@@ -72,10 +72,16 @@ A log line written while serving a pipeline or ingestion request or an MCP tool 
 - **WHEN** a `/retrieve` call with body `correlation_id = "c-2"` and no header logs a warning inside `pipeline.entitle`
 - **THEN** the line carries `correlation_id = "c-2"`
 
+#### Scenario: Request line without a header
+
+- **WHEN** a `/retrieve` call has `correlation_id = "c-3"` in its body and no `x-correlation-id` header
+- **THEN** its request line has no `correlation_id`
+
 #### Scenario: Ingestion run lines carry the run ID
 
-- **WHEN** an ingestion run with run ID `ingest-r1` clones a repository and ingests it
-- **THEN** every line it logs from the clone to the summary carries `correlation_id = "ingest-r1"`
+- **WHEN** an ingestion run with run ID `ingest-r1` clones a repository and ingests it without errors
+- **THEN** every line it logs from the clone on carries `correlation_id = "ingest-r1"`
+- **AND** the last is an `info` "ingestion run finished" line with `status`, `documents`, `chunks` and `duration_ms`
 
 ### Requirement: Request line in the Python services
 
@@ -141,9 +147,9 @@ Log lines and exported log records MUST NOT contain query text, fragment or chun
 - **THEN** the log line names the exception type and the document's source URI
 - **AND** does not contain the quoted line
 
-### Requirement: Log redactor in every service
+### Requirement: Log redactor masks secret patterns
 
-Every service MUST redact each line's message, fields and traceback before stderr and export: bearer tokens, JWTs, `sk-` keys, URL credentials and `password=`-style pairs become `[REDACTED]`, as does the value of any field with a sensitive name (design D7, including `authorization`, `token`, `query` and `text`). The Python and TypeScript redactors MUST pass the cases in `packages/shared/log-redaction-cases.json`.
+Every service MUST redact each line's message, string fields and traceback before stderr and export, replacing with `[REDACTED]`: the token after `Bearer`; JWTs; `sk-` and `ock_` keys of 16 or more characters after the prefix; URL credentials (`scheme://user:pass@` or `scheme://token@`); and the value in `name=value` or `name: value` where the name is `password`, `passwd`, `secret`, `client_secret`, `api_key`, `api-key`, `apikey`, `token`, `access_token`, `refresh_token` or `id_token`.
 
 #### Scenario: Bearer token in a message
 
@@ -151,20 +157,48 @@ Every service MUST redact each line's message, fields and traceback before stder
 - **THEN** the line's message does not contain `abc.def.ghi`
 - **AND** contains `[REDACTED]`
 
+#### Scenario: openCG API key
+
+- **WHEN** a service logs a message containing an `ock_` key outside any `Bearer` prefix
+- **THEN** the line contains `[REDACTED]` and not the key
+
 #### Scenario: Credentials in a repository URL
 
 - **WHEN** ingestion logs the repository URL `https://user:<API_KEY>@git.example.com/org/repo.git`
 - **THEN** the line contains `https://[REDACTED]@git.example.com/org/repo.git`
+
+#### Scenario: Token counts pass unchanged
+
+- **WHEN** a service logs `tokens_in=5`
+- **THEN** the line contains `tokens_in=5`
+
+### Requirement: Redactor parity across languages
+
+The Python redactor and the TypeScript redactor MUST each pass every case in `packages/shared/log-redaction-cases.json`, which covers the secret patterns and the sensitive field names.
+
+#### Scenario: Same cases in both languages
+
+- **WHEN** the shared-py and the MCP server unit tests run
+- **THEN** both redactors produce the expected output for every case in the fixture
+
+### Requirement: Log redactor masks sensitive fields
+
+Every service MUST replace with `[REDACTED]` the value of any structured log field whose name, case-insensitive and with `-` read as `_`, is `authorization`, `cookie`, `set_cookie`, `password`, `passwd`, `secret`, `client_secret`, `token`, `access_token`, `refresh_token`, `id_token`, `api_key`, `apikey`, `x_api_key`, `query`, `text`, `content`, `body`, `fragments`, `prompt` or `response`. Nested objects MUST be handled to a depth of three, and anything deeper MUST become `[REDACTED]`.
 
 #### Scenario: Sensitive field name
 
 - **WHEN** a log call passes a field `query` with a value
 - **THEN** the line's `query` is `[REDACTED]`
 
-#### Scenario: Same cases in both languages
+#### Scenario: Nested sensitive field
 
-- **WHEN** the shared-py and the MCP server unit tests run
-- **THEN** both redactors produce the expected output for every case in the fixture
+- **WHEN** a log call passes a field `upstream` whose value is an object with an `Authorization` key
+- **THEN** the line's `upstream.Authorization` is `[REDACTED]`
+
+#### Scenario: Too deep
+
+- **WHEN** a log call passes a field nested four objects deep
+- **THEN** the value at the fourth level is `[REDACTED]`
 
 ### Requirement: Log export switch
 
@@ -191,6 +225,11 @@ Each service SHALL send its log records over OTLP/HTTP to the collector, with it
 - **WHEN** the log exporter fails and the OTel SDK logs the failure
 - **THEN** that record goes to stderr only
 
+#### Scenario: One exporter per process
+
+- **WHEN** a Python service calls `setup_otel` again, as an ingestion run does after the server's start-up
+- **THEN** the process still has exactly one log exporter and one export handler
+
 ### Requirement: Logs shipped to Loki only with the overlay
 
 The observability overlay MUST set `OPENCG__TELEMETRY__EXPORT_LOGS` to true on the pipeline, ingestion service, MCP server and admin UI, and MUST add a collector `logs` pipeline that exports to Loki's OTLP endpoint. The default stack MUST NOT set the variable, and the default collector config MUST NOT have a `logs` pipeline.
@@ -208,7 +247,7 @@ The observability overlay MUST set `OPENCG__TELEMETRY__EXPORT_LOGS` to true on t
 
 ### Requirement: Trace-to-logs links in Grafana
 
-Grafana in the overlay SHALL provision a Loki datasource with UID `opencg-loki`, whose `trace_id` values link to the `opencg-tempo` datasource. The Tempo datasource SHALL link a trace or span to its log lines in `opencg-loki` by `trace_id`, across every `opencg-` service, within five minutes either side of the span.
+Grafana in the overlay SHALL provision a Loki datasource with UID `opencg-loki`, whose `trace_id` structured metadata links to the `opencg-tempo` datasource. The Tempo datasource SHALL link a trace or span to its log lines in `opencg-loki` by `trace_id`, across every `opencg-` service, within five minutes either side of the span. Grafana variables in the provisioning file MUST be escaped so that Grafana stores them unexpanded.
 
 #### Scenario: From a trace to its logs
 
@@ -219,6 +258,11 @@ Grafana in the overlay SHALL provision a Loki datasource with UID `opencg-loki`,
 
 - **WHEN** an operator opens a Loki line with a `trace_id` in Grafana Explore
 - **THEN** the line offers a link that opens that trace in Tempo
+
+#### Scenario: Variables survive provisioning
+
+- **WHEN** a client reads the provisioned Tempo datasource from Grafana's API
+- **THEN** its trace-to-logs query contains the literal text `${__trace.traceId}`
 
 ### Requirement: Observability overlay and logs documented
 

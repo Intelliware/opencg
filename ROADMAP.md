@@ -338,7 +338,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 - **Status:** proposed
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** none
 - **Source:** add-observability-stack task 9.4a; add-foundation 13.1
 - **Owner:** `emphilip`
