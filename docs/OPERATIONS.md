@@ -310,7 +310,7 @@ The smoke also scrapes `/metrics` on the pipeline, the ingestion service and
 the MCP server (it makes one MCP `retrieve_for_context` call over HTTP, sending
 `OPENCG__MCP__HTTP_TOKEN` when it is set), fails if a required metric family is
 missing, and checks that ingestion's `opencg_tokens_total{stage="ingest_embed"}`
-went up. These checks need no Prometheus, Tempo or Grafana.
+went up. These checks need no Prometheus, Tempo, Loki or Grafana.
 
 The dev stack includes an OpenTelemetry Collector at
 `http://otel-collector:4318`. Set `OTEL_EXPORTER_OTLP_ENDPOINT=none` for an
@@ -319,7 +319,7 @@ explicit offline run; smoke reports that trace verification was skipped. The
 
 `make smoke-obs` is the optional observability smoke: it applies the
 observability overlay as well, runs the same smoke, then checks Prometheus,
-Tempo and Grafana (see [Observability](#observability)).
+Tempo, Loki and Grafana (see [Observability](#observability)).
 
 ### Test overlays (smoke and e2e)
 
