@@ -12,8 +12,8 @@
 
 ## 2. Policy (D4)
 
-- [ ] 2.1 `infra/opa/data/opencg.json`: `"route.structured": ["admin"]`. In `admin_test.rego`, a test that `reader` is denied with `insufficient_role` and `admin` allowed, and `route.structured` added to the configured-action list check
-- [ ] 2.2 `make opa-revision && make opa-test`
+- [x] 2.1 `infra/opa/data/opencg.json`: `"route.structured": ["admin"]`. In `admin_test.rego`, a test that `reader` is denied with `insufficient_role` and `admin` allowed, and `route.structured` added to the configured-action list check
+- [x] 2.2 `make opa-revision && make opa-test`
 
 ## 3. MCP client and fake server (D7)
 
