@@ -420,7 +420,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-audit-partitions
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** entitlement-audit

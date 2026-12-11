@@ -92,8 +92,16 @@ embeddings:
     document_template: "{title}\n{heading_path}\n\n{text}"
 
 audit:
-  # Retention in days. 0 disables pruning.
+  # Retention in days for the audit partition report. openCG never drops audit
+  # data; pass this value to `opencg.audit_partitions(<retention_days>)` when
+  # you follow the retention procedure in docs/OPERATIONS.md. 0 marks nothing as
+  # past retention.
   retention_days: 90
+  partitions:
+    # Weekly UTC partitions pre-created ahead of the current week (0-52).
+    weeks_ahead: 4
+    # Hours between scheduled partition maintenance runs (>= 1).
+    check_interval_hours: 24
 
 observability:
   # Cost estimation. USD per 1,000 tokens, keyed by the endpoint's `provider`

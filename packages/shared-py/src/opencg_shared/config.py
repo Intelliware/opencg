@@ -182,8 +182,14 @@ class EmbeddingsCfg(BaseModel):
     profile: EmbeddingProfileCfg = Field(default_factory=EmbeddingProfileCfg)
 
 
+class AuditPartitionsCfg(BaseModel):
+    weeks_ahead: int = Field(default=4, ge=0, le=52)
+    check_interval_hours: int = Field(default=24, ge=1)
+
+
 class AuditCfg(BaseModel):
     retention_days: int = 90
+    partitions: AuditPartitionsCfg = Field(default_factory=AuditPartitionsCfg)
 
 
 class PriceEntry(BaseModel):

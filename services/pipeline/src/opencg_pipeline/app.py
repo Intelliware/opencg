@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -38,7 +39,7 @@ from opencg_pipeline import admin_routes, security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import OllamaEmbeddings
 from opencg_pipeline.stages import assemble, entitle, hybrid_retrieval, identity
-from opencg_pipeline.storage import schema
+from opencg_pipeline.storage import audit_partitions, schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.graph import GraphStore
@@ -96,9 +97,16 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
+    partition_task = asyncio.create_task(
+        audit_partitions.maintain(app.state.audit_pool, cfg.audit.partitions),
+        name="audit-partition-maintenance",
+    )
     try:
         yield
     finally:
+        partition_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await partition_task
         await catalog.close()
         await audit.close()
         await graph.close()

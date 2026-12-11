@@ -536,7 +536,9 @@ The three backends add about 700 MB of resident memory, measured on 2026-11-12 a
 
 ## Audit log
 
-Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). The pipeline exposes two read endpoints:
+Every retrieval writes a row to `opencg.audit_log` (range-partitioned by UTC week on `created_at`, append-only enforced by trigger). On fresh volumes, `infra/postgres/init/130_audit_partitions.sql` creates weekly partitions (`opencg.audit_log_pYYYYMMDD`, Monday 00:00 UTC to next Monday 00:00 UTC) for the current week and the next four weeks. The pipeline runs `opencg.ensure_audit_partitions(audit.partitions.weeks_ahead)` at startup and then every `audit.partitions.check_interval_hours` under a transaction-scoped Postgres advisory lock.
+
+The pipeline exposes two read endpoints:
 
 ```bash
 # Both are scoped to the caller's tenant: another tenant's row is a 404.
@@ -546,9 +548,44 @@ curl http://localhost:8000/audit/42
 
 The admin UI's `/queries` page consumes these.
 
-## Known issues
+On an existing volume created before `130_audit_partitions.sql`, apply the script once and restart the pipeline:
 
-- **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
+```bash
+make db-apply SQL=130_audit_partitions.sql
+```
+
+Rows already in `opencg.audit_log_default` are never moved or deleted; if the current week already has rows in `audit_log_default`, `ensure_audit_partitions` skips that week and starts creating partitions from next week. To pre-create additional weeks by hand, run:
+
+```sql
+SELECT * FROM opencg.ensure_audit_partitions(8);
+```
+
+### Retention of the retrieval audit log
+
+openCG never drops, detaches or deletes audit data on its own. Retention is an operator procedure guided by the read-only report `opencg.audit_partitions(<retention_days>)` (pass your configured `audit.retention_days` value; passing `0` marks nothing as past retention):
+
+1. Inspect the partitions:
+
+```sql
+SELECT * FROM opencg.audit_partitions(90);
+```
+
+2. For each partition with `past_retention = true` and `has_legal_hold = false`, detach it concurrently as its own statement outside any transaction block (do not wrap multiple detaches in `BEGIN`/`COMMIT`), and wait for it to return before moving on:
+
+```sql
+ALTER TABLE opencg.audit_log DETACH PARTITION opencg.audit_log_p20260105 CONCURRENTLY;
+```
+
+3. Archive the detached table if your records policy requires it, for example with `pg_dump -t opencg.audit_log_p20260105`.
+4. Only after the detach has returned, drop the detached table:
+
+```sql
+DROP TABLE opencg.audit_log_p20260105;
+```
+
+Never detach or drop a partition where `has_legal_hold = true`, and never drop `opencg.audit_log_default`.
+
+## Known issues
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **Run history is in memory.** The ingestion run list clears when the service restarts.
 - **Moderate and low dependency advisories** remain, each needing a major-version upgrade. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).

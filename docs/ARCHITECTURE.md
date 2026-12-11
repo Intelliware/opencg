@@ -134,7 +134,7 @@ Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `openc
 
 Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
 
-**`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
+**`opencg.audit_log`** has one row per retrieval. It is range-partitioned by UTC week on `created_at` (`opencg.audit_log_pYYYYMMDD`, Monday 00:00 UTC to next Monday 00:00 UTC), with `audit_log_default` as a fallback. `130_audit_partitions.sql` defines `opencg.ensure_audit_partitions(weeks_ahead)` (called at init and periodically by the pipeline under a transaction-scoped advisory lock) and the read-only `opencg.audit_partitions(retention_days)` report used by the retention procedure in [`OPERATIONS.md`](./OPERATIONS.md#retention-of-the-retrieval-audit-log). The primary key is `(id, created_at)`.
 
 - **Columns:** `correlation_id`, `tenant`, `principal`, `roles text[]`, `tool`, `query`, `intent_plan`, `retriever_versions`, `model_versions` (`jsonb`), `vector_collection`, `vector_snapshot_id`, `candidate_ids uuid[]`, `candidate_decisions jsonb`, `final_entity_ids uuid[]`, `final_context_hash`, `tokens_in`, `tokens_out`, `latency_ms`, `outcome` (`ok` or `error`), `error_code`, `legal_hold boolean`, `auth_method`, and the cost columns.
 - **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set.
