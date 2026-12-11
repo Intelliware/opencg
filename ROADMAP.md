@@ -286,6 +286,30 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
+### entitle-entity-tombstone
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** entitlement-audit, catalog-store
+- **Depends on:** none
+- **Source:** code review of `add-ossie-import` (PR #53, 2026-12-11)
+
+**Problem:** `DELETE /entities/{id}` checks only the `entity.tombstone` action (admin). It never asks the entitlement policy whether the caller may read the entity, so an admin without the `legal` role can tombstone a `confidential:legal` document and read its title and classification in the response.
+
+**Scope:** run the entity through the entitlement decision before tombstoning, answer 404 when it is denied (the same answer as a missing entity), audit the decision, and test it with an admin who lacks the classification's role.
+
+### redact-trace-attributes
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** observability
+- **Depends on:** none
+- **Source:** code review of `add-log-aggregation` (PR #54, 2026-12-11)
+
+**Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
+
+**Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
+
 ### upgrade-graphifyy
 
 - **Status:** ready
