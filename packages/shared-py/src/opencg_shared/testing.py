@@ -56,7 +56,9 @@ class FakeOpa:
 
     async def entitle(self, *, identity, auth_method, request, candidates) -> EntitlementResult:
         cands = list(candidates)
-        self.entitle_calls.append({"principal": identity.principal, "candidates": cands})
+        self.entitle_calls.append(
+            {"principal": identity.principal, "request": dict(request), "candidates": cands}
+        )
         if self.unavailable or self.entitle_unavailable:
             raise PolicyUnavailable("down")
         decisions = {}

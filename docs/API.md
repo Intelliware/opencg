@@ -29,7 +29,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 |---|---|
 | `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; entities the caller may not see are not listed |
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
-| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
+| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent); answers `404` when the entity is missing or the caller may not see it |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 

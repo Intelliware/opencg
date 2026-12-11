@@ -590,8 +590,48 @@ print(detail.get("code"), detail.get("reason"))
   ")"
   [ "${ALLOW_ROW:-0}" -ge 1 ] || fail "no access_audit_log allow row for $SMOKE_PRINCIPAL's tombstone of $ENTITY_ID"
   pass "reader got 403 forbidden (${READER_ERR#* }); entity unchanged; access_audit_log: deny for $READER_PRINCIPAL, allow for $SMOKE_PRINCIPAL"
+
+  say "Entitlement: admin without legal role gets 404 on confidential:legal tombstone, audited as deny"
+  LEGAL_TARGET="${LEGAL_IDS%% *}"
+  [ -n "$LEGAL_TARGET" ] || fail "no confidential:legal entity id available for tombstone entitlement check"
+  LEGAL_TS_BODY="$(mktemp)"
+  LEGAL_TS_CODE="$(acurl -s -o "$LEGAL_TS_BODY" -w '%{http_code}'     -X DELETE "$PIPELINE_URL/entities/$LEGAL_TARGET")"
+  LEGAL_TS_OK="$(python3 -c '
+import json, sys
+print("ok" if json.load(open(sys.argv[1])) == {"detail": "entity not found"} else "bad")
+' "$LEGAL_TS_BODY" 2>/dev/null || echo bad)"
+  LEGAL_TS_RAW="$(cat "$LEGAL_TS_BODY")"
+  rm -f "$LEGAL_TS_BODY"
+  [ "$LEGAL_TS_CODE" = 404 ]     || fail "admin without legal role DELETE /entities/$LEGAL_TARGET returned $LEGAL_TS_CODE (want 404)"
+  [ "$LEGAL_TS_OK" = ok ]     || fail "hidden entity tombstone 404 body is '$LEGAL_TS_RAW' (want {"detail":"entity not found"})"
+  LEGAL_STILL_LIVE="$(psql_value "SELECT tombstoned_at IS NULL FROM opencg.entity WHERE entity_id = '$LEGAL_TARGET'")"
+  [ "$LEGAL_STILL_LIVE" = t ] || fail "denied entitlement tombstone changed $LEGAL_TARGET"
+  LEGAL_DENY_ROW="$(psql_value "
+    SELECT decision || ' ' || reason || ' ' || policy_package
+    FROM opencg.access_audit_log
+    WHERE principal = '$SMOKE_PRINCIPAL'
+      AND action = 'entity.tombstone'
+      AND resource = '$LEGAL_TARGET'
+      AND coalesce(policy_revision, '') <> ''
+    ORDER BY id DESC
+    LIMIT 1
+  ")"
+  case "$LEGAL_DENY_ROW" in
+    "deny "*" opencg.entitlement") ;;
+    *) fail "no access_audit_log entitlement deny row for $SMOKE_PRINCIPAL on $LEGAL_TARGET (got '$LEGAL_DENY_ROW')" ;;
+  esac
+  LEGAL_ALLOW_ROWS="$(psql_value "
+    SELECT count(*)
+    FROM opencg.access_audit_log
+    WHERE principal = '$SMOKE_PRINCIPAL'
+      AND action = 'entity.tombstone'
+      AND resource = '$LEGAL_TARGET'
+      AND decision = 'allow'
+  ")"
+  [ "${LEGAL_ALLOW_ROWS:-0}" -eq 0 ]     || fail "unexpected access_audit_log allow row for $SMOKE_PRINCIPAL on denied $LEGAL_TARGET"
+  pass "admin without legal role got 404 on confidential:legal tombstone; entity unchanged; entitlement deny audited"
 else
-  skip_auth "reader tombstone 403 + access_audit_log deny row"
+  skip_auth "reader tombstone 403 + entitlement tombstone 404 + access_audit_log deny rows"
 fi
 
 say "Verify the tombstoned chunk is no longer retrieved"

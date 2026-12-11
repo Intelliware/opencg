@@ -7,7 +7,7 @@ parameter binding, error handling, and response shape.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -43,7 +43,9 @@ class FakeCatalog:
         1,
     )
     get_result: dict[str, Any] | None = None
+    access_fields: dict[str, Any] | None = None
     tombstone_result: dict[str, Any] | None = None
+    tombstone_calls: list[dict[str, Any]] = field(default_factory=list)
     last_list_kwargs: dict[str, Any] | None = None
     tombstoned: frozenset[str] = frozenset()
 
@@ -54,7 +56,24 @@ class FakeCatalog:
     async def get_entity_with_lineage(self, *, tenant: str, entity_id: str):
         return self.get_result
 
-    async def tombstone(self, *, tenant: str, entity_id: str, on_conn=None):
+    async def get_entity_access_fields(self, *, tenant: str, entity_id: str):
+        return self.access_fields
+
+    async def tombstone(
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        expected_classification: str | None = None,
+        on_conn=None,
+    ):
+        self.tombstone_calls.append(
+            {
+                "tenant": tenant,
+                "entity_id": entity_id,
+                "expected_classification": expected_classification,
+            }
+        )
         return self.tombstone_result
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
@@ -114,6 +133,8 @@ def _mount(
     ingestion_client: httpx.AsyncClient | None = None,
     audit: FakeAudit | None = None,
     opa: FakeOpa | None = None,
+    audit_pool: Any | None = None,
+    raise_server_exceptions: bool = True,
 ) -> TestClient:
     app = guarded_app(opa=opa)
     app.include_router(admin_routes.router)
@@ -123,9 +144,11 @@ def _mount(
     app.state.vector = vector or FakeVector(hits=[])
     app.state.embeddings = embeddings or FakeEmbeddings()
     app.state.audit = audit or FakeAudit(appearances=[])
+    if audit_pool is not None:
+        app.state.audit_pool = audit_pool
     if ingestion_client is not None:
         app.state.ingestion_client = ingestion_client
-    return TestClient(app)
+    return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
 
 # ---------------------------------------------------------------------------
@@ -290,8 +313,18 @@ def test_get_entity_404():
     assert resp.status_code == 404
 
 
+def _access_fields(entity_id: str = "e1", classification: str = "internal") -> dict[str, Any]:
+    return {
+        "entity_id": entity_id,
+        "classification": classification,
+        "source": "git",
+        "source_uri": f"git://x/{entity_id}",
+    }
+
+
 def test_tombstone_returns_updated_row():
     catalog = FakeCatalog(
+        access_fields=_access_fields("e1", "internal"),
         tombstone_result={
             "entity_id": "e1",
             "tenant": "default",
@@ -302,20 +335,110 @@ def test_tombstone_returns_updated_row():
             "freshness_state": "fresh",
             "updated_at": datetime(2026, 6, 11),
             "tombstoned_at": datetime(2026, 6, 11),
-        }
+        },
     )
-    client = _mount(catalog=catalog)
+    opa = FakeOpa()
+    client = _mount(catalog=catalog, opa=opa)
 
     resp = client.delete("/entities/e1")
 
     assert resp.status_code == 200
     assert resp.json()["tombstoned_at"] is not None
+    assert catalog.tombstone_calls == [
+        {"tenant": "default", "entity_id": "e1", "expected_classification": "internal"}
+    ]
+    assert len(opa.entitle_calls) == 1
+    assert opa.entitle_calls[0]["request"]["tool"] == "entity.tombstone"
+    assert opa.entitle_calls[0]["candidates"] == [_access_fields("e1", "internal")]
+    assert client.app.state.audit_pool.actions() == [("local-dev", "entity.tombstone", "allow")]
+
+
+def test_tombstone_denied_answers_like_missing_and_audits_entitlement_deny():
+    catalog = FakeCatalog(access_fields=_access_fields("secret", "confidential:legal"))
+    opa = FakeOpa(deny_classifications={"confidential:legal"})
+    client = _mount(catalog=catalog, opa=opa)
+
+    denied = client.delete("/entities/secret", headers={"x-correlation-id": "corr-deny-1"})
+    missing = _mount().delete("/entities/missing")
+
+    assert denied.status_code == 404
+    assert denied.json() == missing.json() == {"detail": "entity not found"}
+    assert "confidential" not in denied.text
+    assert catalog.tombstone_calls == []
+    rows = client.app.state.audit_pool.rows
+    assert len(rows) == 1
+    row = rows[0]
+    assert row[0] == "corr-deny-1"
+    assert row[6] == "entity.tombstone"
+    assert row[7] == "secret"
+    assert row[8] == "deny"
+    assert row[9] == "classification_restricted"
+    assert row[10] == "opencg.entitlement"
+    assert row[11] == "rev-test"
 
 
 def test_tombstone_404():
-    client = _mount()  # tombstone_result is None by default
+    opa = FakeOpa()
+    catalog = FakeCatalog()  # access_fields is None by default
+    client = _mount(catalog=catalog, opa=opa)
+
     resp = client.delete("/entities/missing")
+
     assert resp.status_code == 404
+    assert resp.json() == {"detail": "entity not found"}
+    assert opa.entitle_calls == []
+    assert catalog.tombstone_calls == []
+    assert client.app.state.audit_pool.rows == []
+
+
+def test_tombstone_fails_closed_when_policy_unavailable():
+    catalog = FakeCatalog(access_fields=_access_fields("secret", "confidential:legal"))
+    opa = FakeOpa(entitle_unavailable=True)
+    client = _mount(catalog=catalog, opa=opa)
+
+    resp = client.delete("/entities/secret")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    assert catalog.tombstone_calls == []
+    assert client.app.state.audit_pool.rows == []
+
+
+def test_tombstone_reclassification_race_answers_404_without_allow_row():
+    catalog = FakeCatalog(
+        access_fields=_access_fields("e1", "internal"),
+        tombstone_result=None,  # simulated reclassification between lookup and UPDATE
+    )
+    client = _mount(catalog=catalog)
+
+    resp = client.delete("/entities/e1")
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "entity not found"}
+    assert catalog.tombstone_calls == [
+        {"tenant": "default", "entity_id": "e1", "expected_classification": "internal"}
+    ]
+    assert client.app.state.audit_pool.rows == []
+
+
+def test_tombstone_deny_audit_write_failure_answers_500():
+    class _BrokenAuditPool:
+        def acquire(self):
+            raise RuntimeError("audit db down")
+
+    catalog = FakeCatalog(access_fields=_access_fields("secret", "confidential:legal"))
+    opa = FakeOpa(deny_classifications={"confidential:legal"})
+    client = _mount(
+        catalog=catalog,
+        opa=opa,
+        audit_pool=_BrokenAuditPool(),
+        raise_server_exceptions=False,
+    )
+
+    resp = client.delete("/entities/secret")
+
+    assert resp.status_code == 500
+    assert catalog.tombstone_calls == []
 
 
 # ---------------------------------------------------------------------------
