@@ -336,5 +336,5 @@ def test_cases_override_files_and_mounted_fault_files_exist():
             for volume in svc.get("volumes", []):
                 host_rel = volume.split(":", 1)[0]
                 assert (
-                    override_path.parent / host_rel
+                    REPO_ROOT / "infra/compose" / host_rel
                 ).is_file(), f"missing mounted file {host_rel}"

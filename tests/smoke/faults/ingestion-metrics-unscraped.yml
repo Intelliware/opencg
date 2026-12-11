@@ -3,4 +3,4 @@
 services:
   prometheus:
     volumes:
-      - ./prometheus.ingestion-unscraped.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../tests/smoke/faults/prometheus.ingestion-unscraped.yml:/etc/prometheus/prometheus.yml:ro

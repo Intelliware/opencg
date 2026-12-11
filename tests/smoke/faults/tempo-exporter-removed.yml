@@ -3,4 +3,4 @@
 services:
   otel-collector:
     volumes:
-      - ./otel-collector.no-tempo.yaml:/etc/otelcol-contrib/tempo.yaml:ro
+      - ../../tests/smoke/faults/otel-collector.no-tempo.yaml:/etc/otelcol-contrib/tempo.yaml:ro
