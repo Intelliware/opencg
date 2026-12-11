@@ -49,8 +49,8 @@ No openCG service SHALL receive a name assigned in `.env.keycloak.example`. Each
 #### Scenario: Removed stopgap still refused under compose
 
 - **WHEN** `.env` sets `OPENCG__ADMIN_UI__PASSWORD` and an operator runs `make up-d`
-- **THEN** `make up-d` exits non-zero because the `pipeline` container exits with the message that the shared-password stopgap was removed
-- **AND** the `admin-ui` container, started on its own without its dependencies, exits non-zero with the same message
+- **THEN** `make up-d` exits non-zero, and the `pipeline` container has a non-zero exit code and the message that the shared-password stopgap was removed in its log
+- **AND** the `admin-ui` container, started on its own without its dependencies, has a non-zero exit code and the same message in its log
 
 #### Scenario: Keycloak secret never passed
 
@@ -120,12 +120,17 @@ The repository SHALL provide `make check-service-env`, part of `make ci-static` 
 
 ### Requirement: Smoke checks every container's environment against the compose file
 
-Smoke SHALL, in both test auth modes, compare the container environment of each running service in the compose configuration it ran under with that configuration. It SHALL fail when a container holds a variable name that its image doesn't set and its compose `environment:` doesn't give a value, or when its compose `environment:` gives a value for a name the container lacks. It MUST read names only and MUST NOT print any value.
+Smoke SHALL, in both test auth modes, compare the container environment of each running service in the compose configuration it ran under with that configuration. It SHALL fail when a container holds a variable name, other than `HOSTNAME`, that its image doesn't set and its compose `environment:` doesn't give a value, or when its compose `environment:` gives a value for a name the container lacks. It MUST read names only and MUST NOT print any value.
 
 #### Scenario: Smoke passes on a stack started by the tooling
 
 - **WHEN** `make smoke` runs, in `oidc` or `none` mode, on a stack started by `make up-d`
 - **THEN** the container environment check passes for every running service and prints no value
+
+#### Scenario: Docker's host name is not a leak
+
+- **WHEN** a running container's recorded environment holds `HOSTNAME` and its image doesn't set it
+- **THEN** the container environment check passes for that container
 
 #### Scenario: Smoke catches an extra variable
 
