@@ -120,7 +120,7 @@ The MCP server SHALL log one line per tool call, inside the call's `mcp.<tool>` 
 
 ### Requirement: Pipeline-call line in the admin UI
 
-The admin UI SHALL send `x-correlation-id` and a W3C `traceparent` with the sampled flag set on every pipeline call it makes for a user, and SHALL log one line per call with `action`, `method`, `status`, `duration_ms`, `correlation_id` and `trace_id`. The line MUST NOT contain the request path.
+The admin UI SHALL send `x-correlation-id` and a W3C `traceparent` with the sampled flag set on every pipeline call made through `pipelineFetch`, and SHALL log one line per call with `action`, `method`, `status` (when a response arrives), `duration_ms`, `correlation_id` and `trace_id`. The line MUST NOT contain the request path.
 
 #### Scenario: Admin UI and pipeline lines share IDs
 
@@ -202,7 +202,7 @@ Every service MUST replace with `[REDACTED]` the value of any structured log fie
 
 ### Requirement: Log export switch
 
-Each service SHALL send its log records over OTLP/HTTP to the collector, with its traces' resource, only when `OPENCG__TELEMETRY__EXPORT_LOGS` is `1`, `true`, `yes` or `on` (any case) and the OTLP endpoint is enabled. A record MUST carry the stderr line's redacted message and fields, its trace context and `correlation_id`. The OTel SDK's own log records MUST NOT be exported. An export failure MUST NOT fail or block the operation that logged.
+Each service SHALL send its log records over OTLP/HTTP to the collector, with its `service.name` and `service.namespace` as the resource, only when `OPENCG__TELEMETRY__EXPORT_LOGS` is `1`, `true`, `yes` or `on` (any case) and the OTLP endpoint is enabled. A record MUST carry the stderr line's redacted message and fields, its trace context and `correlation_id`. The OTel SDK's own log records MUST NOT be exported. An export failure MUST NOT fail or block the operation that logged.
 
 #### Scenario: Export follows the switch
 
@@ -262,7 +262,8 @@ Grafana in the overlay SHALL provision a Loki datasource with UID `opencg-loki`,
 #### Scenario: Variables survive provisioning
 
 - **WHEN** a client reads the provisioned Tempo datasource from Grafana's API
-- **THEN** its trace-to-logs query contains the literal text `${__trace.traceId}`
+- **THEN** its trace-to-logs settings have `customQuery` true and `filterByTraceID` false, and the query contains the literal text `${__trace.traceId}`
+- **AND** the provisioned Loki datasource's `trace_id` link URL is the literal text `${__value.raw}`
 
 ### Requirement: Observability overlay and logs documented
 
@@ -309,12 +310,12 @@ The repository SHALL ship `infra/compose/docker-compose.observability.yml`, whic
 
 ### Requirement: Backend ports, scraping and retention
 
-Overlay ports MUST NOT follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki MUST publish on `127.0.0.1:${OPENCG__<SERVICE>__HOST_PORT:-<default>}`; Grafana on `${OPENCG__GRAFANA__BIND_ADDRESS:-127.0.0.1}:${OPENCG__GRAFANA__HOST_PORT:-3030}`. Defaults are Grafana 3030 (3001 is taken by the e2e overlay), Prometheus 9090, Tempo 3200 and Loki 3100. Prometheus MUST scrape the pipeline, ingestion service, MCP server and collector. Prometheus retention MUST default to 7 days (`OPENCG__PROMETHEUS__RETENTION`), Tempo's to 48 hours and Loki's to 72 hours. Each backend MUST use a named volume.
+Overlay ports MUST NOT follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki MUST publish on `127.0.0.1:${OPENCG__<SERVICE>__HOST_PORT:-<default>}`; Grafana on `${OPENCG__GRAFANA__BIND_ADDRESS:-127.0.0.1}:${OPENCG__GRAFANA__HOST_PORT:-3030}`. Defaults are Grafana 3030 (3001 is taken by the e2e overlay), Prometheus 9090, Tempo 3200 and Loki 3100. Prometheus MUST scrape the pipeline, ingestion service, MCP server, collector and Loki. Prometheus retention MUST default to 7 days (`OPENCG__PROMETHEUS__RETENTION`), Tempo's to 48 hours and Loki's to 72 hours. Each backend MUST use a named volume.
 
 #### Scenario: Prometheus targets up
 
 - **WHEN** an operator runs `make up-obs` and the stack is healthy
-- **THEN** the Prometheus targets API reports the pipeline, ingestion, MCP server and collector targets as `up`
+- **THEN** the Prometheus targets API reports the pipeline, ingestion, MCP server, collector and Loki targets as `up`
 
 #### Scenario: Port override
 

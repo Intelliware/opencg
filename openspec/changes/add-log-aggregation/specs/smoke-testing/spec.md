@@ -10,15 +10,15 @@ Telemetry assertions MAY be skipped only when the operator explicitly sets the e
 
 The repository SHALL also provide an opt-in observability smoke (`make smoke-obs`). It applies the observability overlay on top of the smoke overlay, runs the default smoke, and then MUST verify, within a bounded wait:
 
-1. the Prometheus targets API reports the pipeline, ingestion, MCP server and collector targets as `up`;
+1. the Prometheus targets API reports the pipeline, ingestion, MCP server, collector and Loki targets as `up`;
 2. Prometheus returns a non-zero increase for `opencg_tokens_total` and a present `opencg_cost_usd_total` series;
 3. an MCP `retrieve_for_context` call made by the smoke can be found in Tempo by its `correlation_id`, as a single trace containing `mcp.retrieve_for_context` and `pipeline.hybrid_retrieval`;
 4. Loki is ready, and a Loki query for that call's `correlation_id` returns lines from both `opencg-mcp-server` and `opencg-pipeline`, all carrying one `trace_id` equal to the Tempo trace's ID;
-5. Loki has lines from `opencg-pipeline`, `opencg-ingestion` and `opencg-mcp-server` written since the smoke started, and from `opencg-admin-ui` written since its container last started;
-6. no Loki line written since the smoke started contains that call's query text or a bearer token, in its text, labels or structured metadata;
+5. Loki has lines from `opencg-pipeline`, `opencg-ingestion` and `opencg-mcp-server` written since the smoke started, and from `opencg-admin-ui` written since its container last started (skipped, visibly, when that was more than 72 hours ago, Loki's retention);
+6. no Loki line written since the smoke started contains that call's query text or a bearer token, in its text, labels or structured metadata, and the check fails rather than pass on a truncated result;
 7. the Grafana search API, called with the admin credentials, lists every dashboard in `infra/grafana/dashboards/` in the "openCG" folder;
 8. the same Grafana API refuses the request without credentials (HTTP 401);
-9. Grafana, called with the admin credentials, returns the `opencg-loki` datasource with a `trace_id` link to `opencg-tempo`, and the `opencg-tempo` datasource links traces to `opencg-loki` with a query containing the literal `${__trace.traceId}`.
+9. Grafana, called with the admin credentials, returns the `opencg-loki` datasource with a `trace_id` link to `opencg-tempo` whose URL is the literal `${__value.raw}`, and the `opencg-tempo` datasource links traces to `opencg-loki` with a custom query (`customQuery` true, `filterByTraceID` false) containing the literal `${__trace.traceId}`.
 
 #### Scenario: Collector receives extraction spans
 
