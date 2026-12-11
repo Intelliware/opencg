@@ -17,9 +17,9 @@
 
 ## 3. Metrics and wire types (`packages/`)
 
-- [ ] 3.1 `opencg_ingestion_tombstoned_total{connector}` counter in `opencg_shared.metrics`, and `record_ingestion_run(tombstoned=...)`; the module docstring lists it
-- [ ] 3.2 `IngestionRun.tombstoned: int | None` (Python) and `tombstoned?: number | null` (TypeScript)
-- [ ] 3.3 Test: the counter increments by the given amount
+- [x] 3.1 `opencg_ingestion_tombstoned_total{connector}` counter in `opencg_shared.metrics`, and `record_ingestion_run(tombstoned=...)`; the module docstring lists it
+- [x] 3.2 `IngestionRun.tombstoned: int | None` (Python) and `tombstoned?: number | null` (TypeScript)
+- [x] 3.3 Test: the counter increments by the given amount
 
 ## 4. The sweep (`services/ingestion`)
 
