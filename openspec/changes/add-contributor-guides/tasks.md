@@ -8,13 +8,13 @@
 - [ ] 1.1 Read `openspec/changes/archive/2026-11-27-add-foundation/design.md` and `docs/ARCHITECTURE.md`; list the reference architecture's layers and where openCG implements each
 - [ ] 1.2 In `docs/ARCHITECTURE.md`, add "## The reference architecture" after the opening paragraph and before "## The retrieval pipeline": one short paragraph, a Mermaid `flowchart` of the layers, then a table (layer, purpose, openCG component, state: built / planned with a `ROADMAP.md` link / not planned with a reason). Leave the other sections unchanged
 - [ ] 1.3 In `openspec/project.md`, point "Reference architecture" at `docs/ARCHITECTURE.md#the-reference-architecture` instead of `docs/reference-architecture/`
-- [ ] 1.4 `grep -rn "reference-architecture" --include='*.md' . | grep -v changes/archive` returns nothing; `make check-docs` passes
+- [ ] 1.4 `grep -rn "docs/reference-architecture" README.md CONTRIBUTING.md docs openspec/project.md` returns nothing; `make check-docs` passes
 
 ## 2. Connector guide
 
 - [ ] 2.1 Write `docs/CONNECTORS.md` following `docs/STYLE.md`: an H1 and a paragraph naming the reader (someone adding a source type) and the outcome; how a sync works (discover, list changes since a cursor, fetch, chunk, metadata) with a Mermaid sequence diagram; the `Connector` methods and class hooks with a signatures-only skeleton; numbered steps to implement, register in `CONNECTORS` (and drop any `DEFERRED` entry), test with `check_connector_contract` and `FixtureConnector`, and propose it through OpenSpec; a rules table (rule, why, what enforces it) per the "Connector rules are stated" requirement; links to `connectors/git.py` as the worked example and to the source settings in `docs/OPERATIONS.md`
-- [ ] 2.2 Add `services/ingestion/tests/test_connector_guide.py`: find the repo root from `__file__`, read the guide, collect `Connector.__abstractmethods__` plus `validate_source`, `uri_prefix_for`, `sensitive_strings`, `CONNECTORS` and `check_connector_contract`, and assert each appears in backticks; the failure message names the missing ones
-- [ ] 2.3 `uv run --package opencg-ingestion pytest services/ingestion/tests/test_connector_guide.py -q` passes; deleting one method name from a scratch copy of the guide makes it fail (check by hand, don't commit)
+- [ ] 2.2 Add `services/ingestion/tests/test_connector_guide.py`: find the repo root from `__file__`, read the guide, collect every public method and classmethod defined in `vars(Connector)` (abstract or not; skip properties, dunders and the lifecycle helper `close`) plus `CONNECTORS` and `check_connector_contract`, and assert each appears in backticks; the failure message names the missing ones
+- [ ] 2.3 `uv run --package opencg-ingestion pytest services/ingestion/tests/test_connector_guide.py -q` passes; deleting one method name (an abstract one and a default one such as `chunk`) from a scratch copy of the guide makes it fail (check by hand, don't commit)
 
 ## 3. Model provider guide
 

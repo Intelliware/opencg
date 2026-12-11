@@ -41,7 +41,7 @@ Each guide follows STYLE: a first paragraph naming the reader and outcome, the m
 
 ### D5. Drift tests, one per guide, in the service that owns the interface
 
-- `services/ingestion/tests/test_connector_guide.py` reads `docs/CONNECTORS.md` and asserts it names, in backticks, every abstract method of `Connector`, the hooks `validate_source`, `uri_prefix_for` and `sensitive_strings`, `CONNECTORS` and `check_connector_contract`.
+- `services/ingestion/tests/test_connector_guide.py` reads `docs/CONNECTORS.md` and asserts it names, in backticks, every public method and classmethod defined on `Connector`, abstract or not (today `uri_prefix_for`, `validate_source`, `sensitive_strings`, `discover`, `list_changes`, `fetch`, `chunk`, `metadata`), except the lifecycle helper `close`, plus `CONNECTORS` and `check_connector_contract`. Reading only `__abstractmethods__` would miss the methods with defaults.
 - `services/pipeline/tests/test_model_providers_guide.py` reads `docs/MODEL_PROVIDERS.md` and asserts it names every method of `EmbeddingProvider`, `ChatProvider` and `Reranker`, `CLIENTS`, `ADAPTER_CAPABILITIES`, and every adapter key in `ADAPTER_CAPABILITIES`.
 
 The method lists are read from the classes at test time, so adding a method without documenting it fails the test. The tests find the repository root from `__file__`, as existing pipeline tests that read repository files do.
@@ -69,5 +69,5 @@ None. Documentation and tests only; nothing to deploy or roll back.
 ## Open questions
 
 1. **The original reference architecture image.** Does the owner still have it, and should it be committed beside the Mermaid version for provenance? Default: Mermaid only, no image, and `openspec/project.md` stops pointing at the missing folder.
-2. **Does the reference architecture keep layers openCG has chosen not to build** (for example a separate cache layer, now Valkey and unused)? Default: show every layer of the original design, mark each one built, planned or not planned, and say why in one line.
+2. **Does the reference architecture keep layers openCG has chosen not to build** (for example a separate cache layer: Valkey runs and holds admin UI sessions, but its cache and streams roles are not built)? Default: show every layer of the original design, mark each one built, planned or not planned, and say why in one line.
 3. **A guide for adding an MCP tool or a pipeline stage.** Not in this item's Scope. Default: no; add a roadmap item if contributors ask.

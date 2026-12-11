@@ -17,12 +17,17 @@
 
 ### Requirement: No dangling reference-architecture pointer
 
-`openspec/project.md` SHALL point at the reference architecture section of `docs/ARCHITECTURE.md`, and no Markdown file outside `openspec/changes/archive/` MAY refer to `docs/reference-architecture/` unless that folder exists.
+`openspec/project.md` SHALL point at the reference architecture section of `docs/ARCHITECTURE.md`, and no user-facing document (`README.md`, `CONTRIBUTING.md`, `docs/`, `openspec/project.md`) MAY refer to `docs/reference-architecture/` unless that folder exists.
 
 #### Scenario: The project context points at a real section
 
 - **WHEN** a contributor follows the reference architecture link in `openspec/project.md`
 - **THEN** it resolves to the "The reference architecture" heading in `docs/ARCHITECTURE.md`
+
+#### Scenario: No user-facing document points at the missing folder
+
+- **WHEN** a reader searches `README.md`, `CONTRIBUTING.md`, `docs/` and `openspec/project.md` for `docs/reference-architecture/`
+- **THEN** there is no match, unless that folder exists
 
 ### Requirement: Connector guide
 
@@ -46,12 +51,17 @@
 
 ### Requirement: Connector guide stays in step with the interface
 
-An ingestion unit test SHALL fail when `docs/CONNECTORS.md` does not name, in backticks, every abstract method of `Connector`, the hooks `validate_source`, `uri_prefix_for` and `sensitive_strings`, `CONNECTORS` or `check_connector_contract`. The method list MUST be read from the class at test time.
+An ingestion unit test SHALL fail when `docs/CONNECTORS.md` does not name, in backticks, every public method and classmethod defined on `Connector` (abstract or with a default, such as `list_changes`, `chunk`, `metadata` and `validate_source`) except the lifecycle helper `close`, plus `CONNECTORS` and `check_connector_contract`. The method list MUST be read from the class at test time.
 
 #### Scenario: A new abstract method is undocumented
 
 - **WHEN** a contributor adds an abstract method to `Connector` and does not mention it in `docs/CONNECTORS.md`
 - **THEN** the ingestion test suite fails, naming the missing method
+
+#### Scenario: An overridable default method is renamed
+
+- **WHEN** a contributor renames `chunk` on `Connector` and the guide still names the old method
+- **THEN** the ingestion test suite fails, naming the new method
 
 ### Requirement: Model provider guide
 
@@ -70,7 +80,7 @@ An ingestion unit test SHALL fail when `docs/CONNECTORS.md` does not name, in ba
 
 ### Requirement: Provider adapter rules are stated
 
-`docs/MODEL_PROVIDERS.md` SHALL state the rules every adapter keeps, each with what enforces it: report tokens from the response's usage (or the existing estimate), emit the `model.embed` or `model.chat` span, count errors in `opencg_provider_errors_total`, raise `ProviderResponseError` on a malformed response, send the key only to its own `base_url` and never log it.
+`docs/MODEL_PROVIDERS.md` SHALL state the rules every adapter keeps, each with what enforces it: report tokens from the response's usage (or the existing estimate), emit the `model.embed`, `model.chat` or `model.rerank` span, count errors in `opencg_provider_errors_total`, raise `ProviderResponseError` on a malformed response, send the key only to its own `base_url` and never log it.
 
 #### Scenario: Tests never reach a paid provider
 
