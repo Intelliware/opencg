@@ -34,7 +34,7 @@
 
 - [x] 6.1 In `e2e/graph.spec.ts`, add "a failed promote shows the policy-outage message": `page.route("**/api/proxy/graph/edges/*/promote", …)` fulfils 503 `{ "detail": { "code": "policy_unavailable", "message": "ConnectError: opa:8181" } }`; click Promote on one of the current run's candidates; expect the toast, no "opa:8181" on the page, the row still listed, and `pipeline.edges("candidate")` still containing the edge. Unroute before the test ends
 - [x] 6.2 Update the existing flows to confirm in the dialog instead of `page.once("dialog")`: relationship delete and vocabulary deprecate in `graph.spec.ts`, entity tombstone in `entities.spec.ts` (both tests), and the reader's denied tombstone and the deprecate clean-up in `auth.spec.ts`. The denied tombstone still expects the permission-denied alert
-- [ ] 6.3 Run `make e2e` against the live stack
+- [x] 6.3 Run `make e2e` against the live stack Run 2026-12-11 on a fresh-volume stack, oidc mode: 24 passed, 1 skipped (the none-mode banner test).
 
 ## 7. Documentation
 
@@ -45,8 +45,8 @@
 
 - [x] 8.1 `pnpm --filter @opencg/admin-ui test`, `typecheck`, `lint` and `build-storybook` pass
 - [x] 8.2 `make ci-static` passes (includes `check-roadmap`, `check-docs` and `check-agent-guides`)
-- [ ] 8.3 `make smoke` and `make e2e` pass against the live stack
-- [ ] 8.4 Manually, with OPA stopped on a local stack, promote a candidate and tombstone an entity; both show the policy-outage message and change nothing
+- [x] 8.3 `make smoke` and `make e2e` pass against the live stack Run 2026-12-11 on a fresh-volume stack, oidc mode: smoke passed (34 checks), e2e 24 passed, 1 skipped. On a volume holding the Juniper Bay corpus, the smoke's candidate-queue check and the two candidate-review e2e tests can't find the run's candidates: 2,988 corpus candidates at confidence 1.0 fill the queue's first page. That is the same on `main` and not caused by this change.
+- [x] 8.4 Manually, with OPA stopped on a local stack, promote a candidate and tombstone an entity; both show the policy-outage message and change nothing Checked 2026-12-11 with a throwaway Playwright script against the live stack (OPA stopped after the pages loaded): both showed the fixed message, no "opa:8181" on the page, the edge stayed a candidate and the entity stayed live.
 
 ## 9. Archive
 
