@@ -167,7 +167,11 @@ async def test_a_submit_answer_beside_another_call_is_the_answer() -> None:
         call_limit=6,
     )
     assert res.answer is not None and res.answer.answer == "from memory"
-    assert res.tool_calls == [] and res.turns == 1  # search_knowledge wasn't run
+    # search_knowledge wasn't run, and is recorded as such (D8)
+    assert res.tool_calls == [
+        {"name": "search_knowledge", "input": {"query": "x"}, "skipped": "answered"}
+    ]
+    assert res.turns == 1
 
 
 @pytest.mark.parametrize("tools", [None, "retrieval"], ids=["A0", "A3"])
@@ -192,6 +196,10 @@ async def test_a_valid_submit_answer_after_a_malformed_one_is_the_answer(tools) 
     )
     assert res.missing_reason is None and res.answer is not None
     assert res.answer.citations == ["m"]
+    # the malformed call before it is recorded, not run and not counted (D8)
+    assert res.tool_calls == [
+        {"name": "submit_answer", "input": calls[0][1], "skipped": "answered"}
+    ]
 
 
 async def test_two_malformed_submit_answers_keep_both_as_evidence() -> None:
@@ -419,6 +427,17 @@ async def test_closed_book_and_long_context_runs_end_with_the_tool(tmp_path, ds)
     from test_end_to_end import ACCOUNTS, SEED, make_runner
 
     runner = make_runner(tmp_path, ds)
+    # what the runner actually sends: the fake model would answer in JSON text without
+    # the tool, so the records alone can't tell the channels apart
+    model = runner.models["gemma"]
+    model_turn = model.turn
+    sent: list[tuple[list[str], bool]] = []
+
+    async def recording_turn(system_blocks, messages, tools, structured):
+        sent.append(([t.name for t in tools], structured))
+        return await model_turn(system_blocks, messages, tools, structured)
+
+    model.turn = recording_turn
     opts = _opts()
     man = await start(runner, opts, SEED)
     assert man["answer_channels"] == {
@@ -427,6 +446,8 @@ async def test_closed_book_and_long_context_runs_end_with_the_tool(tmp_path, ds)
     await runner.execute(plan(ds, ACCOUNTS, opts, SEED), False)
     records = list(runner.store.records())
     assert records and {r["arm"] for r in records} == {"A0", "A1"}
+    assert len(sent) == len(records)  # one model turn per conversation
+    assert all(offer == (["submit_answer"], False) for offer in sent)
     for rec in records:
         assert rec["outcome"] == "answered" and rec["turns"] == 1 and rec["tool_calls"] == []
     rows = report.score_records(
@@ -590,3 +611,25 @@ def test_a_figure_in_a_malformed_closed_book_call_is_an_answer_leak(ds) -> None:
     reader = [r for r in rows if r.set == "reader"]
     assert reader and all(r.outcome == "missing" and r.answer_leaks > 0 for r in reader)
     assert all(r.recall is None for r in rows)
+
+
+@respx.mock
+async def test_arguments_that_are_not_json_keep_their_word_boundaries() -> None:
+    # gemma sends the arguments as a string that doesn't decode: the leak scorer reads
+    # them as sent, with "\n" a line break, not an "n" glued to the next word
+    from opencg_bench.normalise import contains_phrase
+
+    body = ollama_body("ollama_submit")
+    body["message"]["tool_calls"][0]["function"]["arguments"] = (
+        '{"answer": "Line one\\nHarbour team", "abstain": fal'
+    )
+    respx.post("https://ollama.test/api/chat").respond(200, json=body)
+    async with httpx.AsyncClient() as http:
+        client = OllamaClient(http, "https://ollama.test", "k", "gemma4:31b", 262144)
+        res = await run_conversation(
+            client, system_blocks=[SHARED_INSTRUCTION], question="q", tools=None, call_limit=6
+        )
+    assert res.answer is None and res.missing_reason == "unparseable"
+    rec = res.to_dict()
+    assert rec["ending"]["submit_answer"]["arguments"].startswith('{"answer": "Line one\\n')
+    assert contains_phrase(report.answer_text(rec), ["Harbour team"])

@@ -206,7 +206,14 @@ def _final_text(text: str) -> dict:
 
 
 def _submit_evidence(submit: ToolCall) -> dict:
-    raw, raw_clipped = _clip(json.dumps(submit.input, ensure_ascii=False, default=str))
+    # arguments that weren't a JSON object come wrapped (`_unparseable`, providers.py):
+    # kept as the model sent them, so the leak scorer decodes their escapes ("\\nHarbour")
+    # instead of reading them re-encoded
+    wrapped = submit.input.get("_unparseable") if len(submit.input) == 1 else None
+    text = wrapped if isinstance(wrapped, str) else None
+    if text is None:
+        text = json.dumps(submit.input, ensure_ascii=False, default=str)
+    raw, raw_clipped = _clip(text)
     return {
         "arguments": raw,
         "arguments_truncated": raw_clipped,
@@ -335,8 +342,13 @@ async def run_conversation(
         if submits:
             # the first valid call is the answer; with none valid, the first malformed one
             # is the evidence and the others are kept beside it
-            answer = next(filter(None, (parse_answer(c.input) for c in submits)), None)
-            if answer:
+            chosen = next((c for c in submits if parse_answer(c.input)), None)
+            if chosen is not None:
+                # every other call in the turn is recorded, not run and not counted (D8)
+                for c in turn.tool_calls:
+                    if c is not chosen:
+                        log.append({"name": c.name, "input": c.input, "skipped": "answered"})
+                answer = parse_answer(chosen.input)
                 return done(answer, None, final_text=turn.text.strip() or None)
             return done(None, "unparseable", ending_evidence(turn, submits[0]))
 
