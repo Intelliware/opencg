@@ -202,9 +202,12 @@ async def test_stale_links_tombstones_and_self_links(db):
     x = await doc(conn, t, "git://r1/x.md", doc_id="x")
     await import_links(conn, t, a, "git://r1/a.md", body)
     # Self declarations are never stored.
-    assert await conn.fetchval(
-        "SELECT count(*) FROM opencg.document_link WHERE source_entity_id = $1", a
-    ) == 1
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM opencg.document_link WHERE source_entity_id = $1", a
+        )
+        == 1
+    )
     # New text whose import hasn't run: the old links are not current.
     await conn.execute("UPDATE opencg.entity SET content_hash = 'h2' WHERE entity_id = $1", a)
     for direction, ids in (("outgoing", [a]), ("incoming", [x])):
@@ -239,7 +242,9 @@ async def test_stale_run_writes_nothing(db):
         0,
         0,
     )
-    assert await conn.fetchval("SELECT count(*) FROM opencg.document_link WHERE tenant = $1", t) == 0
+    assert (
+        await conn.fetchval("SELECT count(*) FROM opencg.document_link WHERE tenant = $1", t) == 0
+    )
 
 
 async def test_per_document_window(db):
@@ -267,7 +272,9 @@ async def test_find_documents_and_contributions(db):
     live = await chunk(conn, t, d, "git://r1/a.md#chunk=0")
     stale = await chunk(conn, t, d, "git://r1/a.md#chunk=1", content_hash="h0")
     odd = await doc(conn, t, "git://r1/odd.md", doc_id=str(uuid.uuid4()))
-    odd_id = await conn.fetchval("SELECT metadata->>'doc_id' FROM opencg.entity WHERE entity_id = $1", odd)
+    odd_id = await conn.fetchval(
+        "SELECT metadata->>'doc_id' FROM opencg.entity WHERE entity_id = $1", odd
+    )
 
     async def found(q):
         return [r["entity_id"] for r in await store.find_documents(conn, tenant=t, q=q, limit=10)]
@@ -315,5 +322,8 @@ async def test_find_documents_and_contributions(db):
 
     cands = await store.concept_candidates(conn, tenant=t, q="heloc", scan_limit=10)
     assert [c["concept_id"] for c in cands] == [heloc]
-    assert [c["concept_id"] for c in await store.concept_candidates(conn, tenant=t, q="50%_", scan_limit=10)] == [heloc]
+    assert [
+        c["concept_id"]
+        for c in await store.concept_candidates(conn, tenant=t, q="50%_", scan_limit=10)
+    ] == [heloc]
     assert await store.concept_candidates(conn, tenant=t, q="5_%", scan_limit=10) == []

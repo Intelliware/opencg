@@ -43,7 +43,7 @@
 
 ## 7. Checks and live verification
 
-- [ ] 7.1 Offline: `make ci-static` (lint, typecheck, every unit suite including `test-bench` and `test-scripts`, `opa-test`, Storybook, the `check-*` targets, `openspec-validate`, `secrets-scan`), and `openspec validate add-document-links --strict`
+- [x] 7.1 Offline: `make ci-static` (lint, typecheck, every unit suite including `test-bench` and `test-scripts`, `opa-test`, Storybook, the `check-*` targets, `openspec-validate`, `secrets-scan`), and `openspec validate add-document-links --strict` (run target by target; gitleaks scans 0 commits from a git worktree, so the diff was also checked with the pull request's secret grep)
 - [ ] 7.2 Live stack (owner): `make db-apply SQL=105_document_links.sql`, then `make smoke && make e2e` in `oidc` mode
 - [ ] 7.3 Corpus (owner): re-seed with `make demo-seed CORPUS=juniper-bay@<version>`, then confirm as `demo-reader` that no lookup of an internal document that `refers_to` a confidential one lists that link (D12)
 - [ ] 7.4 Benchmark (owner, paid), only once `bench/scorecards/LEDGER.md` names a current reference row on the same corpus version, re-scored on scorer `2.7`, and the candidate stack lists `opencg/lookup_graph`: `make bench-target ARM=A4-document-links TARGET=entitled_calculation_accuracy`, `make bench ARMS=A4-document-links SLICE=eval`, `make bench-report RUN=<run-id> BASELINE=<reference-run-id> KEEP=A4-document-links`. Unless the ledger records "kept", default `OPENCG__MCP__GRAPH_LOOKUP` to `false` in config, design and spec before archiving (D12)
