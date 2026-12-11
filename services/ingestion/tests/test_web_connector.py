@@ -930,4 +930,47 @@ def test_canonical_after_page_budget_does_not_fetch_other_origin_robots_txt(site
     with _connector(max_pages=1, allowed_prefixes=[START, f"{other}/kb/"]) as connector:
         changes = connector.list_changes(None)
     assert f"{other}/robots.txt" not in [u for u, _, _ in site.requests]
+    assert changes.changed == []
     assert changes.complete is False
+
+
+def test_canonical_after_page_budget_with_cached_disallowing_robots_keeps_page(site):
+    site.robots("User-agent: *\nDisallow: /handbook/blocked\n")
+    site.page(
+        START,
+        _html(head=f'<link rel="canonical" href="{START}blocked">', body="index"),
+    )
+    with _connector(max_pages=1) as connector:
+        changes = connector.list_changes(None)
+    assert _uris(changes) == [f"web://handbook/{START}"]
+    assert changes.complete is True
+
+
+def test_self_redirect_start_url_fails_crawl(site):
+    site.redirect(START, START, status=301)
+    with _connector() as connector, pytest.raises(WebCrawlError, match="no start URL"):
+        connector.list_changes(None)
+
+
+def test_robots_txt_redirect_chain_shares_one_timeout_deadline(site):
+    def slow_redirect() -> Route:
+        site.now += 11.0
+        return Route(302, b"", {"Location": f"{START}robots1.txt"})
+
+    site.routes[f"{HOST}/robots.txt"] = slow_redirect
+    site.routes[f"{START}robots1.txt"] = Route(
+        200, b"User-agent: *\nAllow: /\n", {"Content-Type": "text/plain"}
+    )
+    site.page(START, "<p>Handbook</p>")
+    with (
+        _connector(timeout_seconds=10.0) as connector,
+        pytest.raises(WebCrawlError, match="robots.txt"),
+    ):
+        connector.list_changes(None)
+    assert f"{START}robots1.txt" not in [u for u, _, _ in site.requests]
+
+
+def test_sensitive_strings_includes_normalised_bracketed_ipv6():
+    src = _source(allow_private_hosts=["[FD00::0001]"])
+    strings = WebConnector.sensitive_strings(src)
+    assert "fd00::1" in strings

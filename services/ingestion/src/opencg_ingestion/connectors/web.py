@@ -311,8 +311,11 @@ class _Crawler:
         self.last_request[origin] = self.c._clock()
         return True
 
-    def _get(self, url: str, policy: FetchPolicy) -> SafeResponse:
-        remaining = self.deadline - self.c._clock()
+    def _get(self, url: str, policy: FetchPolicy, *, deadline: float | None = None) -> SafeResponse:
+        effective = self.deadline if deadline is None else min(self.deadline, deadline)
+        remaining = effective - self.c._clock()
+        if deadline is not None and remaining <= 0:
+            raise FetchError("request timed out")
         clamped = replace(
             policy, timeout_seconds=min(policy.timeout_seconds, max(0.001, remaining))
         )
@@ -329,7 +332,7 @@ class _Crawler:
 
         robots.txt isn't paced: the delay (and `Crawl-delay`, which only it can
         tell) applies between page requests. Redirects are followed manually
-        only to this origin's `/robots.txt` or an allowed prefix.
+        only within allowed prefixes and share one `timeout_seconds` deadline.
         """
         origin = self._origin(url)
         if origin in self.robots:
@@ -337,9 +340,10 @@ class _Crawler:
         try:
             target = f"{origin}/robots.txt"
             seen = {target}
+            robots_deadline = min(self.deadline, self.c._clock() + self.o.timeout_seconds)
             response: SafeResponse | None = None
             for _ in range(ROBOTS_MAX_REDIRECTS + 1):
-                response = self._get(target, self.robots_policy)
+                response = self._get(target, self.robots_policy, deadline=robots_deadline)
                 if response.location is None:
                     break
                 next_url = normalise_url(response.location, target)
@@ -347,7 +351,7 @@ class _Crawler:
                     raise FetchError("robots.txt redirected to an unusable URL")
                 if target.startswith("https:") and next_url.startswith("http:"):
                     raise FetchError("robots.txt redirected from https to http")
-                if not (next_url == f"{origin}/robots.txt" or self.in_scope(next_url)):
+                if not self.in_scope(next_url):
                     raise FetchError("robots.txt redirected outside the allowed scope")
                 if next_url in seen:
                     raise FetchError("robots.txt redirect loop")
@@ -411,8 +415,10 @@ class _Crawler:
             r.outcomes[url] = "redirect_permanent" if permanent else "redirect_temporary"
             target = normalise_url(response.location)
             downgrade = url.startswith("https:") and (target or "").startswith("http:")
-            if not downgrade and self.enqueue(
-                target, depth, canonical=canonical_target, follow=follow
+            if (
+                not downgrade
+                and target != url
+                and self.enqueue(target, depth, canonical=canonical_target, follow=follow)
             ):
                 self.redirect_targets[url] = target  # type: ignore[assignment]
             return
@@ -441,7 +447,8 @@ class _Crawler:
             and self._crawlable(canonical)
             and self.result.outcomes.get(canonical) != "alias"
         ):
-            if canonical in r.outcomes or has_budget:
+            canonical_origin = self._origin(canonical)
+            if canonical in r.outcomes or has_budget or canonical_origin in self.robots:
                 target_robots = self.robots_for(canonical)
                 if target_robots.parser is None:
                     self._fail(url, target_robots.error or "robots.txt unavailable")
@@ -453,6 +460,8 @@ class _Crawler:
                     return
             else:
                 r.truncated = True
+                r.outcomes[url] = "canonical_deferred"
+                return
 
         if "noindex" in directives:
             r.outcomes[url] = "noindex"
@@ -516,7 +525,10 @@ class _Crawler:
         reasons: list[str] = []
         for url in self.o.start_urls:
             outcome = self.result.outcomes.get(url)
-            if outcome in ("page", "noindex", "alias") or url in self.redirect_targets:
+            if (
+                outcome in ("page", "noindex", "alias", "canonical_deferred")
+                or url in self.redirect_targets
+            ):
                 return
             if outcome is None:
                 reasons.append(f"{url}: not requested")
@@ -632,8 +644,16 @@ class WebConnector(Connector):
                     add(host and host.lower(), "<options host>")
         for host in opts.get("allow_private_hosts") or []:
             if isinstance(host, str):
-                add(host.strip(), "<allowed host>")
-                add(host.strip().lower(), "<allowed host>")
+                cleaned = host.strip()
+                add(cleaned, "<allowed host>")
+                add(cleaned.lower(), "<allowed host>")
+                bare = (
+                    cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
+                )
+                try:
+                    add(str(ipaddress.ip_address(bare)), "<allowed host>")
+                except ValueError:
+                    pass
         return strings
 
     def _crawl(self, remembered: list[str]) -> _CrawlResult:
