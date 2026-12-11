@@ -4,7 +4,7 @@ Model calls today, on this branch (based on `add-rerank-and-compression`, PR #39
 
 | Call site | Client | Built from |
 |---|---|---|
-| Query embedding (`/retrieve` dense leg, `/vectors/search`) | `OllamaEmbeddings` in `services/pipeline/src/opencg_pipeline/app.py` | the legacy `ollama` block, labelled by `cfg.embeddings_endpoint().provider` |
+| Query embedding (`/retrieve` dense leg, `POST /search/vector`) | `OllamaEmbeddings` in `services/pipeline/src/opencg_pipeline/app.py` | the legacy `ollama` block, labelled by `cfg.embeddings_endpoint().provider` |
 | Chunk embedding during ingest | `OllamaEmbeddings` in `services/ingestion/src/opencg_ingestion/pipeline_runner.py` | the same |
 | Ingestion `/readyz` probe | `OllamaEmbeddings` in `services/ingestion/src/opencg_ingestion/server.py` | the same |
 | Text extraction during ingest | `OllamaChat` in `pipeline_runner.py` | `providers.chat` |
@@ -17,6 +17,10 @@ Facts this design rests on, checked against the code on this branch:
 - **Every call site already records usage from the result object.** `hybrid_retrieval` (via `app.py`), `admin_routes.vector_search`, `pipeline_runner` and `graph/extract.py` call `record_stage_tokens(...)` with the result's `tokens_in`, `tokens_out`, `model` and `provider`; the rerank stage does the same from `RerankResult`. The one exception is the ingestion `/readyz` probe, which embeds the word `readyz` and records nothing.
 - **The clients share one shape.** `OllamaEmbeddings.embed(text) -> EmbeddingResult`, `OllamaChat.chat(*, system, user, response_schema) -> ChatResult`, and `Reranker.rerank(query, documents) -> RerankResult`, each with `model`, `provider` and `close()`. The model spans (`model.embed`, `model.chat`, `model.rerank`) and the provider error counter come from three helpers in `providers.py`.
 - **`provider` is a label, not an adapter.** The baseline "ProviderConfig block" makes `provider` the label every token, cost, error and span carries; `ollama` and `ollama-cloud` both use the Ollama adapter. Today any label is accepted and the capability's one client is used.
+- **The pipeline's `/readyz` reports `cfg.ollama.embedding_model`** (`app.py`), not the model of the client it built; the ingestion `/readyz` labels any embedding failure `ollama: …`.
+- **Ingest skips a chunk only on `httpx.HTTPError`.** `pipeline_runner` catches `httpx.HTTPError` around `embeddings.embed(...)`; any other exception aborts the run.
+- **The smoke, e2e and demo stacks point chat at a stub.** `tests/smoke/lib.sh`, `infra/compose/docker-compose.e2e.yml` and `demo/scripts/seed.sh` override `OPENCG__PROVIDERS__CHAT__BASE_URL`, `__PROVIDER`, `__MODEL` and `__API_KEY` to reach `smoke-chat`, which serves only Ollama's `POST /api/chat`.
+- **Services log at WARNING.** Nothing configures Python logging under uvicorn, so an INFO line from a service module doesn't reach the container log; the ingestion CLI (`cli.py`) configures INFO.
 - **The extractor is best-effort.** `extract_for_chunk` counts any provider exception in `opencg_extractor_errors_total{reason="provider"}` and re-raises; `pipeline_runner` and `reextract` log and continue.
 - **The extractor's system prompt asks for "ONLY a JSON object"**, so OpenAI's JSON mode (`response_format: {"type": "json_object"}`), which requires the word "JSON" in the messages, accepts it.
 - **Ollama serves an OpenAI-compatible API** at `/v1/embeddings` and `/v1/chat/completions`, locally and on Ollama Cloud, so the OpenAI-compatible adapter can be exercised at zero cost against the compose `ollama` service.
@@ -84,7 +88,7 @@ A shared `ProviderResponseError(ValueError)` covers "the provider answered 200 w
 | `openai-compatible` | embeddings, chat | `OpenAICompatibleEmbeddings`, `OpenAICompatibleChat` |
 | `rerank-api` | rerank | `RerankApiClient` |
 
-When `adapter` is unset, each capability uses the adapter it uses today: `ollama` for embeddings and chat, `rerank-api` for rerank. Config validation (a `ProvidersCfg` model validator, so it runs in every process that loads config, CLI runs included) rejects an unknown adapter, or one that doesn't serve the endpoint's capability, with a message naming the capability and the adapters that serve it. Setting `adapter` doesn't change the `ollama` → `ollama-cloud` label rule.
+When `adapter` is unset, each capability uses the adapter it uses today: `ollama` for embeddings and chat, `rerank-api` for rerank. An empty or blank `adapter` (for example `OPENCG__PROVIDERS__CHAT__ADAPTER=` in `.env`, which the env overlay keeps as `""`) is normalised to unset. Config validation (a `ProvidersCfg` model validator, so it runs in every process that loads config, CLI runs included) rejects an unknown adapter, or one that doesn't serve the endpoint's capability, with a message naming the capability and the adapters that serve it. Setting `adapter` doesn't change the `ollama` → `ollama-cloud` label rule.
 
 *Why a separate field:* the label is what metrics, prices and spans are keyed on, and one adapter serves many labels: an OpenAI-compatible server might be labelled `openai`, `vllm`, `lm-studio`, or `ollama` for the local Ollama's `/v1` routes, each with its own price rows. Deriving the adapter from the label would need a table of known labels and would break deployments that use a custom label with the Ollama adapter today.
 
@@ -102,7 +106,9 @@ def build_chat(cfg: openCGConfig) -> ChatProvider | None:      # None when provi
 def build_reranker(cfg: openCGConfig) -> Reranker | None:      # None unless rerank is enabled and configured
 ```
 
-Each builder resolves the capability's endpoint (D4 for embeddings), looks up the adapter's class, and constructs it with the endpoint's `provider` label, `model`, `base_url`, `api_key` and the timeout the call site uses today (embeddings 30 s, chat 60 s, rerank `retrieval.rerank.timeout_seconds`). It logs one line per capability per process, naming the endpoint as `provider:model` and its adapter, for example `chat: ollama-cloud:gemma4:31b (adapter ollama)`. The line never contains the key or the base URL.
+Each builder resolves the capability's endpoint (D4 for embeddings), looks up the adapter's class, and constructs it with the endpoint's `provider` label, `model`, `base_url`, `api_key` and the timeout the call site uses today (embeddings 30 s, chat 60 s, rerank `retrieval.rerank.timeout_seconds`). It logs one INFO line the first time a process builds each distinct `(capability, adapter, provider, model)`, naming the endpoint as `provider:model` and its adapter, for example `chat: ollama-cloud:gemma4:31b (adapter ollama)`. Ingestion builds clients per run and per `/readyz` call, so the seen set is module-level, with a `reset()` for tests, as `pricing` has. The line never contains the key or the base URL. Under uvicorn it reaches the log only if INFO logging is configured; the ingestion CLI shows it.
+
+Because the log line isn't always visible, the pipeline's `/readyz` reports the embeddings client it actually built: `embedding_model` comes from that client (today it reads `cfg.ollama.embedding_model`, which D4 can make wrong), and two fields are added, `embedding_provider` and `embedding_adapter`. `/readyz` is open, as today; neither field is a secret, and the base URL is not reported. The admin UI already reads `embedding_model` and ignores the rest. The ingestion `/readyz` error prefix becomes `embeddings: …`.
 
 `opencg_shared/config.py` holds the adapter-to-capability table that validation uses (`ADAPTER_CAPABILITIES`), because shared-py can't import the pipeline. A unit test asserts that the registry's table and `ADAPTER_CAPABILITIES` list the same pairs, so they can't drift.
 
@@ -123,19 +129,19 @@ The embeddings endpoint is resolved as:
 
 *Why:* existing stacks set `OPENCG__OLLAMA__*` and must keep working, and an explicit `adapter` is a clear opt-in. Taking embeddings from `providers.embeddings` unconditionally would silently change the model of every stack whose `.env` overrides only `OPENCG__OLLAMA__EMBEDDING_MODEL`.
 
-Changing the embedding model still needs a matching `qdrant.vector_size`, an embedding profile whose prefixes fit the new model, and a re-ingest; the docs say so. `/readyz` already reports the active embedding model.
+Changing the embedding model still needs a matching `qdrant.vector_size`, an embedding profile whose prefixes fit the new model, and a re-ingest; the docs say so. The pipeline's `/readyz` reports the model, provider and adapter actually in use (D3).
 
 ### D5. The OpenAI-compatible adapter
 
-`services/pipeline/src/opencg_pipeline/openai_compatible.py` holds two clients. `base_url` includes the API version path, as the OpenAI SDKs expect (`https://api.openai.com/v1`, `http://vllm:8000/v1`, `http://ollama:11434/v1`). Both take `provider` as a required keyword, so no label is hard-coded.
+`services/pipeline/src/opencg_pipeline/openai_compatible.py` holds two clients. `base_url` includes the API version path, as the OpenAI SDKs expect (`https://api.openai.com/v1`, `http://vllm:8000/v1`, `http://ollama:11434/v1`); a trailing slash is stripped before the path is appended, as the Ollama clients do. Both take `provider` as a required keyword, so no label is hard-coded.
 
 **Embeddings:** `POST {base_url}/embeddings` with `{"model", "input": text}`.
-- The response must be a JSON object whose `data` is a non-empty list; the item with `index` 0 (else the first item) must carry `embedding`, a non-empty list of finite numbers (booleans aren't numbers). Anything else raises `ProviderResponseError`.
-- `tokens_in` is `usage.prompt_tokens` when it is a positive integer, else `max(1, len(text) // 4)`, the estimate `OllamaEmbeddings` uses.
+- The response must be a JSON object whose `data` is a non-empty list of objects; the item whose `index` is the integer 0 (a boolean `false` doesn't count), else the first item, must carry `embedding`, a non-empty list of finite numbers (booleans aren't numbers). Anything else, a non-object item included, raises `ProviderResponseError`.
+- `tokens_in` is `usage.prompt_tokens`, else `usage.total_tokens`, each when a positive integer and not a boolean (some embedding servers send only `total_tokens`, as `RerankApiClient` already allows), else `max(1, len(text) // 4)`, the estimate `OllamaEmbeddings` uses.
 
 **Chat:** `POST {base_url}/chat/completions` with `{"model", "messages", "stream": false}`, where `messages` holds the system message (when given) and the user message, as `OllamaChat` builds them.
 - When `response_schema` is given, the body adds `"response_format": {"type": "json_object"}`, the JSON mode the most servers support (open question 4).
-- The response must be a JSON object whose `choices` is a non-empty list with a `message` object. The content is `choices[0].message.content`, stripped; a `null` content (a refusal or a tool call) is the empty string, which the extractor already treats as unparseable output. A missing `choices` or `message`, or a non-string, non-null content, raises `ProviderResponseError`.
+- The response must be a JSON object whose `choices` is a non-empty list whose first item is an object with a `message` object. The content is `choices[0].message.content`, stripped; a `null` content (a refusal or a tool call) is the empty string, which the extractor already treats as unparseable output. A missing `choices` or `message`, or a non-string, non-null content, raises `ProviderResponseError`.
 - `tokens_in` is `usage.prompt_tokens` and `tokens_out` is `usage.completion_tokens`, each when a positive integer, else the estimates `OllamaChat` uses.
 
 **Both:**
@@ -143,6 +149,7 @@ Changing the embedding model still needs a matching `qdrant.vector_size`, an emb
 - `model.embed` / `model.chat` spans through the shared helpers in `providers.py`, with the same attributes as the Ollama clients.
 - HTTP errors, timeouts and transport errors raise as `httpx` errors and count in `opencg_provider_errors_total` (status code, `timeout`, `transport`); a body that isn't JSON, or fails the checks above, counts as `invalid_response`.
 - No retries, as for the existing clients. The extractor is best-effort and the retrieve path fails the request, as today.
+- Ingest skips a chunk whose embedding call raises `ProviderResponseError`, as it does for `httpx.HTTPError`: `pipeline_runner` catches both. The Ollama client's own "no embedding" `RuntimeError` is left as it is, so the default stack's behaviour doesn't change.
 
 ### D6. Usage accounting
 
@@ -177,6 +184,12 @@ add-foundation task 6.1 put the protocols in `packages/shared-py/providers/`. Th
 
 The new code goes in two new modules, `openai_compatible.py` and `registry.py`, and `providers.py` gains only the two protocols and the shared error, which keeps conflicts with #29 small.
 
+### D10. The test stacks pin chat to the Ollama adapter
+
+The smoke, e2e and demo stacks override chat to reach `smoke-chat`, which speaks only Ollama's API. If an operator's `.env` sets `OPENCG__PROVIDERS__CHAT__ADAPTER=openai-compatible`, those overrides would keep the adapter and call `/chat/completions` on the stub. So each of `tests/smoke/lib.sh`, `infra/compose/docker-compose.e2e.yml` and `demo/scripts/seed.sh` also sets `OPENCG__PROVIDERS__CHAT__ADAPTER=ollama` beside its other chat overrides. A unit test reads the three files and checks that each sets all five chat variables.
+
+*Alternative:* teach the stub `/chat/completions`. It doubles the stub for no extra coverage; the adapter has its own recorded-response tests.
+
 ## Risks / Trade-offs
 
 - **Data leaves the deployment.** Pointing embeddings or chat at a hosted provider sends every ingested chunk (of every classification) or every query to that provider. → It needs an explicit `adapter` and `base_url`; the default stays local for embeddings. `docs/OPERATIONS.md` says so where it explains the setting, as it already does for Ollama Cloud chat.
@@ -184,7 +197,7 @@ The new code goes in two new modules, `openai_compatible.py` and `registry.py`, 
 - **A wrong label makes cost wrong or unpriced.** If an operator points an endpoint at OpenAI but leaves `provider: ollama`, the calls are labelled `ollama`. → Pricing is keyed on `(provider, model)`, so an OpenAI model under the `ollama` label has no row and shows as unpriced, never as free. The registry's start-up line shows the pair, and the docs say to set all of `adapter`, `provider`, `base_url` and `model`.
 - **A server without JSON mode.** Some servers reject `response_format: json_object`. → The extractor counts it as a provider error and ingest continues; the docs name the requirement (open question 4).
 - **Embedding dimension mismatch.** A new embedding model with another dimension fails Qdrant upserts. → Documented with the existing "Swapping the embedding model" procedure, which now covers OpenAI-compatible servers.
-- **Fixtures drift from the real APIs.** → The captured fixtures come from a real server; the live-stack task 7.3 exercises the adapter against the compose Ollama's `/v1` routes.
+- **Fixtures drift from the real APIs.** → The captured fixtures come from a real server; the live-stack task 7.4 exercises the adapter against the compose Ollama's `/v1` routes.
 
 ## Migration Plan
 

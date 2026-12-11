@@ -6,8 +6,8 @@ The pipeline SHALL define one provider protocol per model capability it calls: `
 
 #### Scenario: Two concrete model clients in this change
 
-- **WHEN** the pipeline and ingestion services start with the default configuration
-- **THEN** `OllamaEmbeddings` and `OllamaChat` are instantiated through the provider registry from the same `providers` config block
+- **WHEN** the pipeline builds its embeddings client at start-up, and ingestion builds its embeddings and chat clients for an ingest run, with the default configuration
+- **THEN** they are `OllamaEmbeddings` and `OllamaChat`, built through the provider registry from the same `providers` config block
 - **AND** each call site uses them only through `EmbeddingProvider` and `ChatProvider`
 
 #### Scenario: The extractor accepts any ChatProvider
@@ -88,12 +88,17 @@ The pipeline SHALL build every embeddings, chat and rerank client through a prov
 
 ### Requirement: Adapter validation at config load
 
-Config loading MUST fail, in every process that loads it, when a `providers` endpoint names an unknown adapter or an adapter that doesn't serve that endpoint's capability. The error MUST name the capability and the adapters that serve it.
+Config loading MUST treat an empty or blank `adapter` as unset. It MUST fail, in every process that loads it, when a `providers` endpoint names an unknown adapter or an adapter that doesn't serve that endpoint's capability. The error MUST name the capability and the adapters that serve it.
 
 #### Scenario: Adapter that can't serve the capability
 
 - **WHEN** `providers.rerank.adapter` is `ollama`
 - **THEN** loading the config fails with an error naming `rerank` and the adapter `rerank-api`
+
+#### Scenario: Empty adapter means unset
+
+- **WHEN** `OPENCG__PROVIDERS__CHAT__ADAPTER` is set to an empty string
+- **THEN** the config loads and chat uses the `ollama` adapter
 
 #### Scenario: Unknown adapter
 
@@ -102,7 +107,7 @@ Config loading MUST fail, in every process that loads it, when a `providers` end
 
 ### Requirement: Registry start-up line
 
-The registry MUST log one line per capability it builds in a process, naming the endpoint as `provider:model` and its adapter. The line MUST NOT contain the API key or the base URL.
+The registry MUST log one INFO line the first time a process builds a client for each distinct capability, adapter, provider and model, naming the endpoint as `provider:model` and its adapter. Building the same client again in that process MUST NOT log again. The line MUST NOT contain the API key or the base URL.
 
 #### Scenario: Start-up line names the pair, not the secret
 
@@ -110,9 +115,14 @@ The registry MUST log one line per capability it builds in a process, naming the
 - **THEN** it logs one line containing `ollama-cloud:gemma4:31b` and `ollama`
 - **AND** the line contains neither the key nor the base URL
 
+#### Scenario: Repeated builds log once
+
+- **WHEN** ingestion builds the same embeddings client for two runs in one process
+- **THEN** the registry logs its line once
+
 ### Requirement: OpenAI-compatible embeddings request
 
-The pipeline SHALL provide `OpenAICompatibleEmbeddings`, which treats `base_url` as the API root including its version path and sends `POST {base_url}/embeddings` with `{"model", "input"}`. It MUST take its `provider` label from configuration.
+The pipeline SHALL provide `OpenAICompatibleEmbeddings`, which treats `base_url` as the API root including its version path, with one trailing slash removed, and sends `POST {base_url}/embeddings` with `{"model", "input"}`. It MUST take its `provider` label from configuration.
 
 #### Scenario: Embeddings request
 
@@ -131,7 +141,8 @@ The pipeline SHALL provide `OpenAICompatibleChat`, which treats `base_url` as th
 #### Scenario: Chat request without JSON mode
 
 - **WHEN** the chat client is called with no `response_schema` and no system prompt
-- **THEN** the body has only the user message and no `response_format`
+- **THEN** the body has `model`, `stream: false` and a `messages` array holding only the user message
+- **AND** the body has no `response_format`
 
 ### Requirement: OpenAI-compatible adapter authentication
 
@@ -144,7 +155,7 @@ Both OpenAI-compatible clients MUST add `Authorization: Bearer <key>` when `api_
 
 ### Requirement: OpenAI-compatible embeddings response
 
-`OpenAICompatibleEmbeddings` SHALL accept a 200 response only when it is a JSON object whose `data` is a non-empty list in which the item with `index` 0 (or else the first item) has an `embedding` that is a non-empty list of finite numbers, booleans excluded, and SHALL return that embedding.
+`OpenAICompatibleEmbeddings` SHALL accept a 200 response only when it is a JSON object whose `data` is a non-empty list of objects in which the item whose `index` is the integer 0 (a boolean is not an integer), or else the first item, has an `embedding` that is a non-empty list of finite numbers, booleans excluded. It SHALL return that embedding.
 
 #### Scenario: Recorded embeddings response parsed
 
@@ -153,13 +164,13 @@ Both OpenAI-compatible clients MUST add `Authorization: Bearer <key>` when `api_
 
 #### Scenario: Malformed embeddings rejected
 
-- **WHEN** a 200 response has no `data`, or an embedding containing `true` or `NaN`
+- **WHEN** a 200 response has no `data`, a non-object item in `data`, or an embedding containing `true` or `NaN`
 - **THEN** the client raises
 - **AND** `opencg_provider_errors_total{error_code="invalid_response"}` increases by one
 
 ### Requirement: OpenAI-compatible chat response
 
-`OpenAICompatibleChat` SHALL accept a 200 response only when it is a JSON object whose `choices` is a non-empty list whose first item has a `message` object with a string or `null` `content`. It SHALL return the content stripped, with `null` as the empty string.
+`OpenAICompatibleChat` SHALL accept a 200 response only when it is a JSON object whose `choices` is a non-empty list whose first item is an object with a `message` object with a string or `null` `content`. It SHALL return the content stripped, with `null` as the empty string.
 
 #### Scenario: Recorded chat response parsed
 
@@ -182,14 +193,24 @@ A 200 response that an OpenAI-compatible client rejects MUST raise and increment
 - **THEN** the client raises
 - **AND** `opencg_provider_errors_total{error_code="429"}` increases by one
 
+#### Scenario: Ingest skips a chunk with an invalid embedding response
+
+- **WHEN** during an ingest run the embeddings client raises because one chunk's 200 response is malformed
+- **THEN** that chunk is logged and skipped, and the run goes on to the next chunk
+
 ### Requirement: OpenAI-compatible adapter usage
 
-`OpenAICompatibleEmbeddings` SHALL report `tokens_in` from `usage.prompt_tokens`. `OpenAICompatibleChat` SHALL report `tokens_in` from `usage.prompt_tokens` and `tokens_out` from `usage.completion_tokens`. Each value is used only when it is a positive integer and not a boolean; otherwise the client falls back to the character estimates the Ollama clients use.
+`OpenAICompatibleEmbeddings` SHALL report `tokens_in` from `usage.prompt_tokens`, else `usage.total_tokens`. `OpenAICompatibleChat` SHALL report `tokens_in` from `usage.prompt_tokens` and `tokens_out` from `usage.completion_tokens`. Each value is used only when it is a positive integer and not a boolean; otherwise the client falls back to the character estimates the Ollama clients use.
 
 #### Scenario: Tokens from the response
 
 - **WHEN** a chat response carries `usage.prompt_tokens = 412` and `usage.completion_tokens = 57`
 - **THEN** the result's `tokens_in` is 412 and `tokens_out` is 57
+
+#### Scenario: Embedding tokens from total_tokens
+
+- **WHEN** an embeddings response carries `usage.total_tokens = 16` and no `prompt_tokens`
+- **THEN** the result's `tokens_in` is 16
 
 #### Scenario: Tokens estimated without usage
 
@@ -233,3 +254,13 @@ The ingestion service's `/readyz` embedding probe SHALL record its tokens throug
 
 - **WHEN** `/readyz` on the ingestion service succeeds
 - **THEN** `opencg_tokens_total{stage="readyz_probe",direction="in"}` for the embeddings endpoint's provider and model increases
+
+### Requirement: Pipeline readiness reports the embeddings client
+
+The pipeline's `/readyz` SHALL report the embeddings client it built: `embedding_model`, `embedding_provider` and `embedding_adapter` from that client and its resolved endpoint. It MUST NOT report the base URL or the API key.
+
+#### Scenario: Readiness with a self-contained embeddings endpoint
+
+- **WHEN** `providers.embeddings` sets `adapter: openai-compatible`, `provider: ollama`, `model: nomic-embed-text` and `base_url: http://ollama:11434/v1`, and the `ollama` block names another model
+- **THEN** `/readyz` reports `embedding_model = "nomic-embed-text"`, `embedding_provider = "ollama"` and `embedding_adapter = "openai-compatible"`
+- **AND** the response contains no base URL or key

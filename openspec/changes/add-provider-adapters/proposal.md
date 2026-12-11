@@ -33,8 +33,9 @@ None.
 ## Impact
 
 - **Code:**
-  - pipeline: `EmbeddingProvider`, `ChatProvider` and a shared `ProviderResponseError` in `providers.py`; new `openai_compatible.py` (the adapter) and `registry.py` (adapter selection and client construction); `app.py` builds its embeddings client and reranker through the registry; type hints in `stages/hybrid_retrieval.py`, `admin_routes.py` and `graph/extract.py` name the protocols.
-  - ingestion: `server.py`, `pipeline_runner.py` and `reextract.py` build their clients through the registry.
+  - pipeline: `EmbeddingProvider`, `ChatProvider` and a shared `ProviderResponseError` in `providers.py`; new `openai_compatible.py` (the adapter) and `registry.py` (adapter selection and client construction); `app.py` builds its embeddings client and reranker through the registry, and its `/readyz` reports the embeddings model, provider and adapter actually in use; type hints in `app.py`, `stages/hybrid_retrieval.py` and `graph/extract.py` name the protocols.
+  - ingestion: `server.py`, `pipeline_runner.py` and `reextract.py` build their clients through the registry; ingest skips a chunk on an invalid embedding response as it does on an HTTP error.
+  - test stacks: `tests/smoke/lib.sh`, `infra/compose/docker-compose.e2e.yml` and `demo/scripts/seed.sh` also pin `OPENCG__PROVIDERS__CHAT__ADAPTER=ollama` for the chat stub.
   - shared: `opencg_shared/config.py` gains `ProviderEndpoint.adapter`, the adapter-to-capability table and start-up validation.
 - **Default behaviour:** unchanged. The shipped `opencg.yaml` sets no `adapter`, so embeddings stay on local Ollama (wire settings from the `ollama` block, as today), chat on Ollama Cloud, and rerank on the rerank-API adapter. Provider labels, metrics, prices and spans are unchanged.
 - **Data:** none. No migration and no audit-row change.
