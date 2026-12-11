@@ -16,8 +16,8 @@ Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programm
     - the host ports in `.env`;
   - then prints the number of conversations and an estimated cost, and needs `BENCH_CONFIRM=1` above a threshold;
   - writes every conversation, tool call, usage figure and score to `bench/results/<run-id>/` (gitignored), with a manifest and copies of its configuration, so `make bench-report` re-scores offline.
-- **One agent loop, five arms.** The same shared instruction, structured final answer, limit of six tool calls and answering model in every arm; only the context and tools differ:
-  - **A0 closed book:** no documents, no tools; the model may answer from its own knowledge or abstain;
+- **One agent loop, five arms.** The same shared instruction, final-answer schema (given through a `submit_answer` tool in every arm), limit of six tool calls and answering model in every arm; only the context and retrieval tools differ:
+  - **A0 closed book:** no documents and no retrieval tool, only `submit_answer`; the model may answer from its own knowledge or abstain;
   - **A1 long context:** the documents the identity may read from the question's divisions, interleaved across divisions and classifications so truncation is even;
   - **A2 plain RAG (dense only):** a search tool with `retrieve_for_context`'s schema and run-time behaviour, over the same live index, with no access control;
   - **A2b:** A2 restricted to the identity's classifications;
