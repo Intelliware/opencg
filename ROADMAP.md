@@ -421,15 +421,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-audit-replay
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
-- **Capabilities:** entitlement-audit, vector-index
-- **Depends on:** none
+- **Capabilities:** entitlement-audit, retrieval-pipeline, vector-index
+- **Depends on:** add-audit-search
 - **Source:** add-foundation 5.10, 9.4, 12.4, 12.6
+- **Owner:** `emphilip`
 
 **Problem:** audit rows record what was returned, but a decision can't be reconstructed: `vector_snapshot_id` is always null and there is no replay.
 
-**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence.
+**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence. The snapshot is a fingerprint of what the index returned plus the returned text, stored by hash, not a Qdrant collection snapshot. A replay as the original caller needs a policy decision, shows the replayer only text they may read, and is always audited.
 
 ### add-audit-partitions
 
@@ -441,7 +442,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`). Retention must also keep the stored fragment text (`opencg.context_text`, `add-audit-replay`) that retained or held rows refer to.
 
 ### add-graph-communities
 
