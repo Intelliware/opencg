@@ -265,8 +265,8 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** in-progress
 - **Size:** M
 - **Capabilities:** release-readiness
-- **Depends on:** none (built after the admin UI redesign, #19, merges: owner decision 2026-12-11)
-- **Source:** owner request (2026-12-11)
+- **Depends on:** none
+- **Source:** owner request (2026-12-11); approved 2026-12-11 to be built after the admin UI redesign (#19) merges
 - **Owner:** `emphilip`
 
 **Problem:** the README lists the admin UI's routes but shows none of it, so a newcomer never sees the audit trail, the knowledge graph or entity lineage. Hand-taken screenshots would go stale as the admin UI changes.
