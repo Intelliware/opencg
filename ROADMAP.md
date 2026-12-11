@@ -481,7 +481,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-alerting
 
-- **Status:** ready
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** observability
 - **Depends on:** add-log-aggregation
@@ -489,7 +489,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** dashboards exist but nothing alerts on errors, latency or cost.
 
-**Scope:** Prometheus alert rules and Grafana contact points in the overlay for provider errors, policy-unavailable responses, latency and daily cost.
+**Scope:** Prometheus alert rules, tested offline, in the overlay for provider errors, policy-unavailable responses, latency and daily cost, plus scrape-target-down and request-error alerts so a dead or failing service isn't silent; Alertmanager in the overlay with safe default receivers, shown in Grafana (Alertmanager receivers replace Grafana contact points so rules stay testable with `promtool`).
 
 ### add-observability-negative-checks
 
