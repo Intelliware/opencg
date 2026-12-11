@@ -33,7 +33,7 @@
 
 ## 6. Verify offline
 
-- [x] 6.1 `make lint typecheck test-pipeline test-ingestion test-shared test-scripts check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, and `openspec validate add-provider-adapters --strict`. All green on 2026-12-11, with `test-bench` too: pipeline 328, ingestion 145, shared 115, scripts 410, bench 781. `make secrets-scan` can't read history from a worktree (0 commits scanned), so gitleaks ran with `--no-git` over every file this branch changes: no leaks. No `infra/opa/` or admin UI change, so `opa-test` and the Storybook build don't apply
+- [x] 6.1 `make lint typecheck test-pipeline test-ingestion test-shared test-scripts check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows`, and `openspec validate add-provider-adapters --strict`. All green on 2026-12-11, with `test-bench` too: pipeline 329, ingestion 147, shared 115, scripts 410, bench 781 (after code review round 1). `make secrets-scan` can't read history from a worktree (0 commits scanned), so gitleaks ran with `--no-git` over every file this branch changes: no leaks. No `infra/opa/` or admin UI change, so `opa-test` and the Storybook build don't apply
 
 ## 7. Live stack (by the owner)
 
