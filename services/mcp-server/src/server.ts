@@ -24,7 +24,7 @@ import { withSpan } from "./telemetry.js";
 import {
   ConceptNotFoundError,
   NotImplementedInMvpError,
-  TOOL_DEFINITIONS,
+  listTools,
   type ToolCallContext,
   ToolValidationError,
   UnauthenticatedError,
@@ -139,7 +139,7 @@ export async function instrumentedCallTool(
   ctx: ToolCallContext,
   authFailure: AuthFailureReason | null = null,
 ): Promise<Awaited<ReturnType<typeof callTool>>> {
-  const tool = toolLabel(name);
+  const tool = toolLabel(name, ctx.config);
   const correlationId = ctx.correlationId || randomUUID();
   const started = process.hrtime.bigint();
   let outcome: Outcome = "ok";
@@ -197,7 +197,7 @@ export function buildMcpServer(ctx: McpServerContext): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOL_DEFINITIONS.map((t) => ({
+    tools: listTools(ctx.config).map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,

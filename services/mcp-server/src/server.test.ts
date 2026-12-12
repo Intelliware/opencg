@@ -7,17 +7,22 @@ import { Authenticator } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { buildMcpServer, handleMcpHttp } from "./server.js";
 
-function ctx(httpToken: string | null = null) {
+function ctx(httpToken: string | null = null, graphLookup: string | null = null) {
   const config = loadConfig({
     OPENCG__IDENTITY__PRINCIPAL: "t",
     OPENCG__IDENTITY__ROLES: "reader",
     OPENCG__PIPELINE__URL: "http://unused",
     OPENCG__ENVIRONMENT: "dev",
     ...(httpToken ? { OPENCG__MCP__HTTP_TOKEN: httpToken } : {}),
+    ...(graphLookup !== null ? { OPENCG__MCP__GRAPH_LOOKUP: graphLookup } : {}),
   });
   const pipeline = {
     retrieve: async () => ({}),
     traverse: async () => ({ nodes: [], edges: [] }),
+    lookup: async (req: { query: string }) => ({
+      concepts: [],
+      documents: [{ entity_id: "d1", source_uri: `git://r/${req.query}.md`, concepts: [], links: [] }],
+    }),
     health: async () => true,
   } as never;
   return { config, pipeline, authenticator: new Authenticator(config) };
@@ -30,16 +35,63 @@ const FIVE_TOOLS = [
   "opencg/submit_feedback",
   "opencg/traverse_graph",
 ];
+const SIX_TOOLS = [...FIVE_TOOLS, "opencg/lookup_graph"];
+
+async function inMemoryClient(c: ReturnType<typeof ctx>) {
+  const server = buildMcpServer(c);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+  await client.connect(clientTransport);
+  return client;
+}
 
 describe("buildMcpServer", () => {
-  it("advertises the five opencg tools over an in-memory client", async () => {
-    const server = buildMcpServer(ctx());
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
-    await client.connect(clientTransport);
+  it("advertises six opencg tools by default, with lookup_graph", async () => {
+    const client = await inMemoryClient(ctx());
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([...SIX_TOOLS].sort());
+    await client.close();
+  });
+
+  it("advertises the five tools when OPENCG__MCP__GRAPH_LOOKUP=false", async () => {
+    const client = await inMemoryClient(ctx(null, "false"));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...FIVE_TOOLS].sort());
+    await client.close();
+  });
+
+  it("returns lookup_graph's JSON whole", async () => {
+    const client = await inMemoryClient(ctx());
+    const result = (await client.callTool({
+      name: "opencg/lookup_graph",
+      arguments: { query: "a" },
+    })) as any;
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      concepts: [],
+      documents: [{ entity_id: "d1", source_uri: "git://r/a.md", concepts: [], links: [] }],
+    });
+    await client.close();
+  });
+
+  it("handles a disabled lookup_graph exactly as an unknown tool", async () => {
+    const client = await inMemoryClient(ctx(null, "FALSE"));
+    const disabled = (await client.callTool({
+      name: "opencg/lookup_graph",
+      arguments: { query: "a" },
+    })) as any;
+    const unknown = (await client.callTool({
+      name: "opencg/no_such_tool",
+      arguments: { query: "a" },
+    })) as any;
+    expect(disabled.isError).toBe(true);
+    const disabledBody = JSON.parse(disabled.content[0].text);
+    const unknownBody = JSON.parse(unknown.content[0].text);
+    expect(disabledBody.code).toBe(unknownBody.code);
+    expect(disabledBody.message.replace("lookup_graph", "X")).toBe(
+      unknownBody.message.replace("no_such_tool", "X"),
+    );
     await client.close();
   });
 });
@@ -91,7 +143,25 @@ describe("handleMcpHttp", () => {
     });
     expect(res2.statusCode).toBe(200);
     const text2 = await res2.body.text();
+    for (const tool of SIX_TOOLS) expect(text2).toContain(tool);
+  });
+
+  it("lists the same configured tools over /mcp as in memory (switch off)", async () => {
+    http = createServer((req, res) => void handleMcpHttp(req, res, ctx(null, "false")));
+    await new Promise<void>((resolve) => http!.listen(0, resolve));
+    const addr = http!.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/mcp`;
+    const res = await undiciRequest(url, { method: "POST", headers, body: initBody });
+    const sessionId = res.headers["mcp-session-id"] as string;
+    await res.body.text();
+    const res2 = await undiciRequest(url, {
+      method: "POST",
+      headers: { ...headers, "mcp-session-id": sessionId },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    const text2 = await res2.body.text();
     for (const tool of FIVE_TOOLS) expect(text2).toContain(tool);
+    expect(text2).not.toContain("opencg/lookup_graph");
   });
 
   it("rejects a follow-up with no/unknown session", async () => {

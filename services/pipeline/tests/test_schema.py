@@ -38,6 +38,7 @@ FULL = {
     ("entity", "understanding"),
     ("understanding_rating", "rating_id"),
     ("connector_state", "tenant"),
+    ("document_link", "link_id"),
 }
 
 
@@ -77,6 +78,7 @@ async def test_pre_060_volume_names_both_scripts():
         "096_entity_description.sql",
         "097_document_understanding.sql",
         "110_connector_state.sql",
+        "105_document_links.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -170,3 +172,31 @@ async def test_missing_connector_state_table_names_110():
     missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "connector_state"}))
     assert missing == {"110_connector_state.sql": ["opencg.connector_state"]}
     assert "make db-apply SQL=110_connector_state.sql" in schema.describe(missing)
+
+
+async def test_missing_document_link_names_its_script():
+    """add-document-links: /readyz names 105_document_links.sql until it is applied."""
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "document_link"}))
+    assert missing == {"105_document_links.sql": ["opencg.document_link"]}
+
+
+def test_document_links_script_is_idempotent_and_keeps_the_union():
+    """105_document_links.sql (design D3): transactional, re-runnable, and its audit
+    check keeps add-domain-ontology's kinds as well as `document_link`."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    sql = (root / "infra/postgres/init/105_document_links.sql").read_text()
+    body = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
+    assert body.strip().startswith("BEGIN;") and body.strip().endswith("COMMIT;")
+    assert "CREATE TABLE IF NOT EXISTS opencg.document_link" in body
+    assert body.count("CREATE INDEX IF NOT EXISTS") == 2
+    assert "DROP CONSTRAINT IF EXISTS graph_audit_log_target_kind_check" in body
+    check = re.search(
+        r"ADD CONSTRAINT graph_audit_log_target_kind_check\s+CHECK \(target_kind IN \(([^)]*)\)\)",
+        body,
+    )
+    assert check is not None
+    kinds = {k.strip().strip("'") for k in check.group(1).split(",")}
+    assert kinds == {"concept", "edge", "vocab", "kind", "link", "document_link"}

@@ -178,6 +178,64 @@ def test_repo_config_matches_the_defaults():
     assert repo_cfg.ingestion.understanding == openCGConfig().ingestion.understanding
 
 
+# --- graph.document_links (add-document-links, design D11) ---------------------
+
+
+def test_document_links_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    links = load_config().graph.document_links
+    assert links.enabled is True
+    assert links.markdown_links is True
+    assert links.front_matter_keys == {"refers_to": "refers_to", "related": "related_to"}
+
+
+def test_document_links_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED", "false")
+    monkeypatch.setenv("OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS", "false")
+    links = load_config(tmp_path / "absent.yaml").graph.document_links
+    assert links.enabled is False
+    assert links.markdown_links is False
+
+
+def test_document_links_extra_key_from_yaml(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(
+        "graph:\n  document_links:\n    front_matter_keys:\n"
+        "      refers_to: refers_to\n      policies: refers_to\n"
+    )
+    keys = load_config(cfg_file).graph.document_links.front_matter_keys
+    assert keys == {"refers_to": "refers_to", "policies": "refers_to"}
+
+
+@pytest.mark.parametrize("key", ["id", "title", "supersedes", "superseded_by"])
+def test_document_links_reserved_keys_refused(tmp_path, key):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(
+        f"graph:\n  document_links:\n    front_matter_keys:\n      {key}: refers_to\n"
+    )
+    with pytest.raises(ValidationError, match=re.escape(repr(key))):
+        load_config(cfg_file)
+
+
+@pytest.mark.parametrize("link_type", ["links_to", "supersedes", "depends_on"])
+def test_document_links_bad_type_refused(tmp_path, link_type):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(
+        f"graph:\n  document_links:\n    front_matter_keys:\n      see_also: {link_type}\n"
+    )
+    with pytest.raises(ValidationError, match="see_also"):
+        load_config(cfg_file)
+
+
+def test_checked_in_config_declares_document_links():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    links = load_config(root / "opencg.yaml").graph.document_links
+    assert links.front_matter_keys == {"refers_to": "refers_to", "related": "related_to"}
+
+
 # --- configured sources (add-connector-framework, design D2 and D3) ----------
 
 

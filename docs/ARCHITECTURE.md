@@ -133,7 +133,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `105_document_links`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -222,9 +222,15 @@ Common `metadata` keys:
 
 **Revision binding.** `concept_source` and `relationship_evidence` rows store the entity's `content_hash` and `classification` when they were written. A row counts only while both still match the entity. Re-ingesting a document with new text or a new classification also deletes its rows and its `entity_graph_state` record, and extraction writes fresh ones.
 
+**`opencg.document_link`** holds the links documents declare: one row per link.
+
+- **Columns:** `link_id` PK, `tenant`, `source_entity_id` (the declaring document, → `entity`, on delete cascade), `link_type` (`refers_to`, `related_to` or `links_to`), `target_kind` (`doc_id` or `uri`), `target_ref`, `declared_in` (`front_matter:<key>` or `markdown`), `source_revision`, `source_content_hash`, `created_at`.
+- **What it stores:** the reference as written, not the target's ID. A read resolves it against live documents, so a link appears as soon as its target is ingested, in any order.
+- **Keys:** unique `(source_entity_id, link_type, target_kind, target_ref)`; index `(tenant, target_kind, target_ref)`. `entity_doc_id_ix` indexes documents by front-matter `id` (`metadata->>'doc_id'`).
+
 **`opencg.graph_audit_log`** records every graph state change.
 
-- **Columns:** `id`, `created_at`, `actor`, `tenant`, `target_kind` (`concept`, `edge` or `vocab`), `target_id`, `from_state`, `to_state`, `reason`, `before` and `after` (`jsonb`).
+- **Columns:** `id`, `created_at`, `actor`, `tenant`, `target_kind` (`concept`, `edge`, `vocab` or `document_link`; the check also allows `kind` and `link` for the planned ontology tables), `target_id`, `from_state`, `to_state`, `reason`, `before` and `after` (`jsonb`).
 - **Immutability:** the trigger `graph_audit_log_no_modify` rejects every `UPDATE` and `DELETE`.
 - **Indexes:** `(target_id, created_at desc)`, `(actor, created_at desc)`, `(tenant, created_at desc)`.
 
@@ -248,6 +254,7 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 - **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.
 - **Graph states.** Code relationships from graphifyy are written `confirmed`. Relationships extracted from text stay `candidate` until an operator promotes them. Those below `OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE` (0.6) or with an unknown type are dropped.
 - **Graph entitlement.** Graph routes show each caller only concepts and edges backed by documents that caller may read; see the next section.
+- **Declared links.** Ingestion records the links each Markdown document declares: front-matter `refers_to` and `related` (by the target's front-matter `id`) and relative Markdown links. They are confirmed as written, with no review, and replaced on every re-ingest; each addition and withdrawal writes a `graph_audit_log` row. A link counts only while its document's text is the text it was read from. An `id` held by two live documents resolves to neither, so a copied `id` can break a link but never redirect it.
 - **Extraction is best-effort.** Extractor failures are logged and counted, and never fail an ingest.
 - **Audit logs are append-only.** Database triggers enforce it; corrections are new rows.
 - **Token accounting.** Every model call records its tokens on its OTel span and in `opencg_tokens_total`.
@@ -261,6 +268,7 @@ A concept such as "Payments API" can be mentioned by a public runbook and by a c
 - **Edges.** An edge is visible when both its concepts are visible and at least one readable document supports it. Its evidence list and confidence use only those documents.
 - **Hidden means missing.** A hidden concept or edge gets the same response as one that doesn't exist, on reads and on writes. Traversal walks only visible items, so a hidden concept never joins two visible ones.
 - **Current rows only.** A row written for an older version or classification of its document doesn't count, so a document reclassified to `confidential:legal` stops contributing to readers straight away.
+- **Document links.** A link between two documents is shown only to a caller who may read both. A link to or from a document you can't read is simply absent: the response never names that document, its title or its classification, and never says a link was left out.
 - **No admin bypass.** `admin` reviews the graph but sees confidential concepts only with the matching domain role.
 
 Lists read a bounded window of matching rows (`OPENCG__GRAPH__LIST_SCAN_LIMIT`) and count only the visible ones, so a search for a confidential codename answers exactly as a search for a word nobody used. The `pipeline.graph_entitle` span records how many documents each decision covered and how long it took.

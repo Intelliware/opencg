@@ -418,6 +418,42 @@ export interface TraverseResponse {
   edges: readonly RelationshipEdge[];
 }
 
+/** A document as a graph lookup shows it (add-document-links, design D7). */
+export interface LookupDocumentRef {
+  entity_id: string;
+  source_uri: string;
+  title?: string | null;
+  doc_id?: string | null;
+}
+
+export interface LookupConceptRef {
+  concept_id: string;
+  name: string;
+}
+
+export interface LookupLink {
+  direction: "outgoing" | "incoming";
+  type: "refers_to" | "related_to" | "links_to";
+  declared_in: string;
+  document: LookupDocumentRef;
+}
+
+export interface LookupDocument extends LookupDocumentRef {
+  concepts: readonly LookupConceptRef[];
+  links: readonly LookupLink[];
+}
+
+export interface LookupRequest {
+  query: string;
+  limit?: number;
+}
+
+/** `GET /graph/lookup`: visible concepts and documents a query names. */
+export interface LookupResponse {
+  concepts: readonly ConceptListItem[];
+  documents: readonly LookupDocument[];
+}
+
 export interface ExtractedConcept {
   name: string;
   description?: string | null;
@@ -442,7 +478,7 @@ export interface GraphAuditRow {
   created_at: string;
   actor: string;
   tenant: string;
-  target_kind: "concept" | "edge" | "vocab";
+  target_kind: "concept" | "edge" | "vocab" | "kind" | "link" | "document_link";
   target_id: string;
   from_state?: string | null;
   to_state?: string | null;

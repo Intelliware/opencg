@@ -863,3 +863,104 @@ async def test_understanding_runs_with_extraction_off_but_extraction_stays_off(m
     await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
     assert calls == []
     assert len(_Chat.calls) == 1
+
+
+# --- declared document links (add-document-links, design D4) ---------------------
+
+
+def _link_env(monkeypatch):
+    async def vocab(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
+    monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
+    monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
+    monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
+    monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: path.suffix == ".py")
+    monkeypatch.setattr(
+        pipeline_runner, "chunk_text", lambda text, **kwargs: [Chunk(index=0, text=text)]
+    )
+
+    async def no_code(tracer, doc, path):
+        return [Chunk(index=0, text=doc.body)], None
+
+    monkeypatch.setattr(pipeline_runner, "_extract_code", no_code)
+
+
+def _link_doc(path: str, body: str = "---\nrefers_to: x\n---\n# T\n") -> GitDocument:
+    return GitDocument(
+        entity_id=f"id-{path}",
+        title=path,
+        body=body,
+        source="git",
+        source_uri=f"git://repo/{path}",
+        source_revision="rev-1",
+        content_hash=f"hash-{path}",
+        metadata={"path": path},
+    )
+
+
+@pytest.mark.asyncio
+async def test_links_imported_for_markdown_with_extraction_off(monkeypatch):
+    _link_env(monkeypatch)
+    calls: list[dict] = []
+
+    async def record(**kwargs):
+        calls.append(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(pipeline_runner, "import_document_links", record)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    summary = await pipeline_runner.ingest_documents(
+        [
+            _link_doc("a.md"),
+            _link_doc("b.MARKDOWN"),
+            _link_doc("c.txt"),
+            _link_doc("d.py", "x = 1\n"),
+        ],
+        cfg=cfg,
+        run_id="ingest-42",
+    )
+    assert summary.parents == 4
+    assert [c["source_uri"] for c in calls] == ["git://repo/a.md", "git://repo/b.MARKDOWN"]
+    first = calls[0]
+    assert first["document_entity_id"] == "id-a.md"
+    assert first["content_hash"] == "hash-a.md"
+    assert first["source_revision"] == "rev-1"
+    assert first["front_matter_keys"] == {"refers_to": "refers_to", "related": "related_to"}
+    assert first["markdown_links"] is True
+    assert first["correlation_id"] == "ingest-42"
+
+
+@pytest.mark.asyncio
+async def test_links_switch_off(monkeypatch):
+    _link_env(monkeypatch)
+    calls: list[dict] = []
+
+    async def record(**kwargs):
+        calls.append(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(pipeline_runner, "import_document_links", record)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    cfg.graph.document_links.enabled = False
+    await pipeline_runner.ingest_documents([_link_doc("a.md")], cfg=cfg)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_link_failure_does_not_fail_the_ingest(monkeypatch):
+    """The real import against a catalogue without a pool fails, is counted, and the
+    document's chunks are still written."""
+    _link_env(monkeypatch)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    summary = await pipeline_runner.ingest_documents(
+        [_link_doc("a.md"), _link_doc("b.md")], cfg=cfg
+    )
+    assert (summary.parents, summary.chunks) == (2, 2)
+    assert len(_Catalog.inserted) == 4
+    assert len(_Vector.upserts) == 2

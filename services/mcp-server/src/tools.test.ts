@@ -4,6 +4,8 @@ import {
   NotImplementedInMvpError,
   TOOL_DEFINITIONS,
   callTool,
+  listTools,
+  toolLabel,
 } from "./tools.js";
 import { loadConfig } from "./config.js";
 import type { PipelineClient } from "./pipeline-client.js";
@@ -273,5 +275,103 @@ describe("retrieve_for_context include_superseded (add-supersession-aware-retrie
       ),
     ).rejects.toMatchObject({ code: "invalid_arguments" });
     expect(pipeline.lastRequest).toBeNull();
+  });
+});
+
+describe("lookup_graph (add-document-links D8)", () => {
+  class LookupPipeline extends FakePipeline {
+    public lookups: Array<{ req: any; correlationId: string | undefined; authorization: string | null | undefined }> = [];
+    async lookup(req: any, correlationId?: string, authorization?: string | null) {
+      this.lookups.push({ req, correlationId, authorization });
+      return { concepts: [], documents: [] };
+    }
+  }
+
+  const caller = {
+    principal: "bob",
+    roles: ["reader"],
+    tenant: "default",
+    authMethod: "oidc" as const,
+    authorization: "Bearer caller-token",
+  };
+
+  it("forwards the trimmed query, limit and the caller's own credentials", async () => {
+    const pipeline = new LookupPipeline();
+    const out = await callTool(
+      "opencg/lookup_graph",
+      { query: "  heloc-methodology ", limit: 5 },
+      {
+        config,
+        pipeline: pipeline as unknown as PipelineClient,
+        correlationId: "corr-1",
+        caller: caller as any,
+      },
+    );
+    expect(out).toEqual({ concepts: [], documents: [] });
+    expect(pipeline.lookups).toEqual([
+      {
+        req: { query: "heloc-methodology", limit: 5 },
+        correlationId: "corr-1",
+        authorization: "Bearer caller-token",
+      },
+    ]);
+  });
+
+  it.each([
+    [{}, "query"],
+    [{ query: "   " }, "query"],
+    [{ query: "x".repeat(501) }, "query"],
+    [{ query: "a\u0000b" }, "control"],
+    [{ query: "ok", limit: 0 }, "limit"],
+    [{ query: "ok", limit: 51 }, "limit"],
+    [{ query: "ok", limit: 2.5 }, "limit"],
+  ])("rejects %j with invalid_arguments and no pipeline call", async (args, word) => {
+    const pipeline = new LookupPipeline();
+    await expect(
+      callTool("opencg/lookup_graph", args, {
+        config,
+        pipeline: pipeline as unknown as PipelineClient,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_arguments", message: expect.stringContaining(word) });
+    expect(pipeline.lookups).toHaveLength(0);
+  });
+
+  it("is listed and labelled by the switch", () => {
+    const off = loadConfig({ OPENCG__PIPELINE__URL: "http://unused", OPENCG__MCP__GRAPH_LOOKUP: "false" });
+    expect(listTools(config).map((t) => t.name)).toContain("opencg/lookup_graph");
+    expect(listTools(off).map((t) => t.name)).not.toContain("opencg/lookup_graph");
+    expect(toolLabel("opencg/lookup_graph", config)).toBe("lookup_graph");
+    expect(toolLabel("opencg/lookup_graph", off)).toBe("unknown");
+  });
+
+  it("refuses a disabled lookup without calling the pipeline", async () => {
+    const off = loadConfig({ OPENCG__PIPELINE__URL: "http://unused", OPENCG__MCP__GRAPH_LOOKUP: "false" });
+    const pipeline = new LookupPipeline();
+    await expect(
+      callTool("opencg/lookup_graph", { query: "x" }, {
+        config: off,
+        pipeline: pipeline as unknown as PipelineClient,
+      }),
+    ).rejects.toMatchObject({ code: "unknown_tool" });
+    expect(pipeline.lookups).toHaveLength(0);
+  });
+
+  it.each([
+    [undefined, true],
+    ["", true],
+    ["true", true],
+    ["TRUE", true],
+    ["false", false],
+    ["False", false],
+  ])("reads OPENCG__MCP__GRAPH_LOOKUP=%j as %j", (value, expected) => {
+    const env: Record<string, string> = { OPENCG__PIPELINE__URL: "http://unused" };
+    if (value !== undefined) env.OPENCG__MCP__GRAPH_LOOKUP = value;
+    expect(loadConfig(env).graphLookup).toBe(expected);
+  });
+
+  it.each(["flase", "0", "1", "yes"])("refuses to start on OPENCG__MCP__GRAPH_LOOKUP=%j", (value) => {
+    expect(() =>
+      loadConfig({ OPENCG__PIPELINE__URL: "http://unused", OPENCG__MCP__GRAPH_LOOKUP: value }),
+    ).toThrow(/OPENCG__MCP__GRAPH_LOOKUP/);
   });
 });

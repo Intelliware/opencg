@@ -57,7 +57,14 @@ from opentelemetry import trace
 from opencg_pipeline.policy import Entitlement, entitle_entities
 
 GRAPH_TOOLS = frozenset(
-    {"graph.concepts", "graph.concept", "graph.edges", "graph.traverse", "graph.write"}
+    {
+        "graph.concepts",
+        "graph.concept",
+        "graph.edges",
+        "graph.traverse",
+        "graph.write",
+        "graph.lookup",
+    }
 )
 
 # Stored columns a projection replaces, and owner columns it never returns.
@@ -120,6 +127,10 @@ class GraphView:
     @property
     def revision(self) -> str:
         return self._entitlement.revision
+
+    def entity_entitled(self, entity_id: str | None) -> bool:
+        """Whether the decision allowed this entity (add-domain-ontology's name)."""
+        return entity_id is not None and str(entity_id) in self._entitlement.allowed
 
     def concept_exists(self, concept_id: str) -> bool:
         return str(concept_id) in self._heads
@@ -231,8 +242,16 @@ async def entitle_graph(
     tool: str,
     concept_ids: Iterable[str] = (),
     edges: Iterable[Mapping[str, Any]] = (),
+    entity_rows: Iterable[Mapping[str, Any]] = (),
+    conn: Any = None,
 ) -> GraphView:
-    """Load the inputs for `concept_ids` and `edges` (and their endpoints) and decide once."""
+    """Load the inputs for `concept_ids` and `edges` (and their endpoints) and decide once.
+
+    `entity_rows` (`entity_id`, `classification`, `source`, `source_uri`) join
+    the same decision as given, for a caller that shows those rows' fields and
+    must be decided on them; `conn` loads the graph inputs on the caller's
+    connection, so everything comes from one snapshot (add-document-links D7).
+    """
     if tool not in GRAPH_TOOLS:
         raise ValueError(f"unknown graph tool {tool!r}")
     edge_rows = list(edges)
@@ -249,13 +268,16 @@ async def entitle_graph(
     tracer = getattr(request.app.state, "tracer", None) or trace.get_tracer("opencg.pipeline")
     with tracer.start_as_current_span("pipeline.graph_entitle") as span:
         span.set_attribute("tool", tool)
+        load_kwargs: dict[str, Any] = {"conn": conn} if conn is not None else {}
         heads, sources, evidence = await graph.load_entitlement_inputs(
-            tenant=request.app.state.cfg.tenant, concept_ids=ids, edge_ids=edge_ids
+            tenant=request.app.state.cfg.tenant, concept_ids=ids, edge_ids=edge_ids, **load_kwargs
         )
         candidates: dict[str, Mapping[str, Any]] = {}
         for row in [*sources, *evidence]:
             if _is_current(row):
                 candidates.setdefault(str(row["entity_id"]), row)
+        for row in entity_rows:
+            candidates.setdefault(str(row["entity_id"]), row)
         span.set_attribute("concepts", len(ids))
         span.set_attribute("edges", len(edge_ids))
         span.set_attribute("entities", len(candidates))

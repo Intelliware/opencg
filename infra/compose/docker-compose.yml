@@ -406,6 +406,8 @@ services:
       OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
       # stdio transport in `oidc` mode only.
       OPENCG__MCP__STDIO_TOKEN:
+      # Offer the opencg/lookup_graph tool (true, the default, or false).
+      OPENCG__MCP__GRAPH_LOOKUP:
     depends_on:
       pipeline: { condition: service_healthy }
     ports:
@@ -436,6 +438,9 @@ services:
       OPENCG__INGESTION__GIT__ALLOWED_HOSTS:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS:
       OPENCG__INGESTION__SCHEDULER__ENABLED:
+      OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED:
+      OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS:
+      OPENCG__GRAPH__DOCUMENT_LINKS__FRONT_MATTER_KEYS:
       # Prometheus multiprocess mode: the server and every CLI process started
       # with `docker compose exec` (make ingest-git, the smoke) write their
       # counters here, and the server's /metrics sums them. Container env is

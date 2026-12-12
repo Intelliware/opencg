@@ -5,6 +5,8 @@
 
 import { randomUUID } from "node:crypto";
 import type {
+  LookupRequest,
+  LookupResponse,
   RetrievalRequest,
   RetrievalResponse,
   TraverseRequest,
@@ -19,7 +21,8 @@ export type ToolName =
   | "retrieve_for_context"
   | "get_entity"
   | "traverse_graph"
-  | "submit_feedback";
+  | "submit_feedback"
+  | "lookup_graph";
 
 export interface ToolDefinition {
   name: `opencg/${ToolName}`;
@@ -105,6 +108,25 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: "opencg/lookup_graph",
+    description:
+      "Look up graph IDs. Pass a concept name or alias, or a document reference: an entity_id or source_uri from retrieve_for_context, or a document's front-matter id. Returns matching concepts (their concept_id is what traverse_graph takes) and matching documents with the concepts they contribute to and the links they declare (refers_to, related_to, links_to) in both directions. Only what the caller may read is returned.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+          description: "A concept name or alias, or a document's entity_id, source_uri or id.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "opencg/submit_feedback",
     description: "Submit usage feedback for a prior retrieval. (Not implemented in thin MVP.)",
     inputSchema: {
@@ -142,9 +164,19 @@ export class UnauthenticatedError extends Error {
   code = "unauthenticated" as const;
 }
 
-/** `opencg/retrieve_for_context` → `retrieve_for_context`; anything unadvertised → `unknown`. */
-export function toolLabel(name: string): string {
-  return TOOL_DEFINITIONS.some((t) => t.name === name) ? name.replace(/^opencg\//, "") : "unknown";
+/**
+ * The tools this server offers under `config`: every definition, less
+ * `opencg/lookup_graph` when OPENCG__MCP__GRAPH_LOOKUP is false. `tools/list`,
+ * dispatch and the metric label all use it, so a disabled tool is unknown everywhere.
+ */
+export function listTools(config: Pick<McpConfig, "graphLookup">): ToolDefinition[] {
+  return TOOL_DEFINITIONS.filter((t) => t.name !== "opencg/lookup_graph" || config.graphLookup);
+}
+
+/** `opencg/retrieve_for_context` → `retrieve_for_context`; anything not offered → `unknown`. */
+export function toolLabel(name: string, config?: Pick<McpConfig, "graphLookup">): string {
+  const offered = config ? listTools(config) : TOOL_DEFINITIONS;
+  return offered.some((t) => t.name === name) ? name.replace(/^opencg\//, "") : "unknown";
 }
 
 export interface RetrieveContextArgs {
@@ -179,12 +211,17 @@ export async function callTool(
   name: string,
   args: unknown,
   ctx: ToolCallContext,
-): Promise<RetrievalResponse | TraverseResponse | Record<string, unknown>> {
+): Promise<RetrievalResponse | TraverseResponse | LookupResponse | Record<string, unknown>> {
+  if (!listTools(ctx.config).some((t) => t.name === name)) {
+    throw new UnknownToolError(`Unknown tool: ${name}`);
+  }
   switch (name) {
     case "opencg/retrieve_for_context":
       return retrieveForContext(args as RetrieveContextArgs, ctx);
     case "opencg/traverse_graph":
       return traverseGraph(args as TraverseRequest, ctx);
+    case "opencg/lookup_graph":
+      return lookupGraph(args as LookupRequest, ctx);
     case "opencg/search":
     case "opencg/get_entity":
     case "opencg/submit_feedback":
@@ -221,6 +258,33 @@ async function traverseGraph(
     }
     throw error;
   }
+}
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** The pipeline's own rules for `GET /graph/lookup`, checked before any call. */
+async function lookupGraph(args: LookupRequest, ctx: ToolCallContext): Promise<LookupResponse> {
+  if (!args || typeof args.query !== "string") {
+    throw new ToolValidationError("query is required and must be a string");
+  }
+  const query = args.query.trim();
+  if (!query || query.length > 500) {
+    throw new ToolValidationError("query must be 1 to 500 characters");
+  }
+  if (CONTROL_CHARACTER.test(query)) {
+    throw new ToolValidationError("query must not contain control characters");
+  }
+  if (args.limit !== undefined) {
+    if (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50) {
+      throw new ToolValidationError("limit must be an integer from 1 to 50");
+    }
+  }
+  return await ctx.pipeline.lookup(
+    { query, ...(args.limit !== undefined ? { limit: args.limit } : {}) },
+    ctx.correlationId,
+    callerOf(ctx).authorization,
+  );
 }
 
 async function retrieveForContext(

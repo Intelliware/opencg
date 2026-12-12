@@ -27,6 +27,7 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "entity", "understanding"): "097_document_understanding.sql",
     ("opencg", "understanding_rating", None): "097_document_understanding.sql",
     ("opencg", "connector_state", None): "110_connector_state.sql",
+    ("opencg", "document_link", None): "105_document_links.sql",
 }
 
 _PRESENT_SQL = """

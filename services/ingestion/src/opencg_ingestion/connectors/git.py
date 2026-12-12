@@ -15,6 +15,7 @@ import logging
 import re
 import subprocess
 import tempfile
+import unicodedata
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -142,19 +143,39 @@ def document_title(text: str, fallback: str) -> str:
     return fallback
 
 
-_MAX_VERSION_FIELD = 200
-_MAX_VERSION_LINKS = 50
+_MAX_REFERENCE = 200
 # BaseLoader reads a YAML null as a plain string.
-_YAML_NULLS = {"null", "Null", "NULL", "~"}
+_YAML_NULLS = frozenset({"null", "Null", "NULL", "~"})
 
 
-def _version_string(value: object) -> str | None:
+def reference_string(value: object) -> str | None:
+    """A front-matter `id` or `id` reference, stripped; None when it isn't one.
+
+    A string of 1 to 200 characters after stripping, with no control character
+    (PostgreSQL rejects NUL in JSONB and text), that isn't a YAML null spelling.
+    The rules of add-supersession-aware-retrieval's `doc_id`, plus the control
+    character one (add-document-links, design D10).
+    """
     if not isinstance(value, str):
         return None
     value = value.strip()
-    if not value or len(value) > _MAX_VERSION_FIELD or value in _YAML_NULLS:
+    if (
+        not value
+        or len(value) > _MAX_REFERENCE
+        or value in _YAML_NULLS
+        or any(unicodedata.category(ch) == "Cc" for ch in value)
+    ):
         return None
     return value
+
+
+def document_id(text: str) -> str | None:
+    """A Markdown document's front-matter `id`, recorded as `metadata.doc_id`."""
+    meta = parse_front_matter(text)
+    return reference_string(meta.get("id")) if meta is not None else None
+
+
+_MAX_VERSION_LINKS = 50
 
 
 def _version_links(value: object) -> list[str] | None:
@@ -162,7 +183,7 @@ def _version_links(value: object) -> list[str] | None:
     items = [value] if isinstance(value, str) else value
     if not isinstance(items, list) or not items or len(items) > _MAX_VERSION_LINKS:
         return None
-    links = [_version_string(v) for v in items]
+    links = [reference_string(v) for v in items]
     return links if all(links) else None  # type: ignore[return-value]
 
 
@@ -175,7 +196,7 @@ def version_metadata(text: str) -> dict:
         return {}
     out: dict = {}
     for key, name in (("id", "doc_id"), ("version", "version"), ("effective", "effective")):
-        value = _version_string(meta.get(key))
+        value = reference_string(meta.get(key))
         if value is not None:
             out[name] = value
     for key in ("supersedes", "superseded_by"):

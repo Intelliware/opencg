@@ -102,6 +102,7 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | `GET /graph/edges?state=&type=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), ordered by confidence |
 | `POST /graph/edges/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/edges/{id}` | Edge review; `DELETE` tombstones |
 | `GET /graph/traverse?concept_id=&depth=&types=&limit=&include_candidates=` | Neighbourhood traversal (depth 1–4, default 2; the map offers 1–3) |
+| `GET /graph/lookup?q=&limit=` | Turn a concept name or a document reference into graph IDs, with the document's concepts and declared links (`limit` 1–50, default 10) |
 
 What each caller gets:
 
@@ -109,6 +110,22 @@ What each caller gets:
 - **Hidden items.** A concept or edge you can't see answers exactly as a missing one: `404` on `GET /graph/concepts/{id}` and on traversal from it. A traversal never passes through a hidden concept.
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
+
+**Lookup.** `GET /graph/lookup` matches `q` against concept names and aliases, and tries it as a document reference: an entity or chunk ID, a `source_uri` (any `#chunk=N` is ignored) or a front-matter `id`. Each document it finds comes with the concepts it contributes to and the links it declares, in both directions. A link appears only when you may read both documents, and nothing in the response says that something was left out. An empty, over-long (over 500 characters) or control-character `q`, or a `limit` outside 1–50, is a `400`.
+
+```json
+{
+  "concepts": [{ "concept_id": "…", "name": "Home equity line", "aliases": ["HELOC"], "state": "candidate" }],
+  "documents": [{
+    "entity_id": "…", "source_uri": "git://handbook/heloc-methodology.md",
+    "title": "HELOC methodology", "doc_id": "heloc-methodology",
+    "concepts": [{ "concept_id": "…", "name": "Home equity line" }],
+    "links": [{ "direction": "outgoing", "type": "refers_to", "declared_in": "front_matter:refers_to",
+                "document": { "entity_id": "…", "source_uri": "git://handbook/heloc-parameters.md",
+                              "title": "HELOC parameters", "doc_id": "heloc-parameters" } }]
+  }]
+}
+```
 
 Every graph write accepts an optional `{"reason": "…"}` and records a row in `opencg.graph_audit_log`. A write first checks the request itself (`400` for an empty patch or an unknown relationship type), then gives a hidden target, merge member or new edge endpoint the same response as a missing one. It changes nothing, and `opencg.access_audit_log` gets a `deny` row with reason `item_not_entitled` for each hidden ID. A successful write returns the item as you would read it.
 

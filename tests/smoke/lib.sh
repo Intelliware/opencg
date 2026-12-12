@@ -515,6 +515,25 @@ fixture_ingest() {
     --classification "$classification"
 }
 
+# fixture_new RUN_ID, fixture_put RUN_ID NAME CONTENT, fixture_commit RUN_ID:
+# build a small fixture repository file by file (the document-link fixtures).
+fixture_new() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'rm -rf "$1" && mkdir -p "$1"' sh "$(fixture_dir "$1")"
+}
+fixture_put() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'printf "%s\n" "$3" >"$1/$2"' sh "$(fixture_dir "$1")" "$2" "$3"
+}
+fixture_commit() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    git -C "$1" init -q
+    git -C "$1" config user.name "openCG Smoke"
+    git -C "$1" config user.email "smoke@localhost"
+    git -C "$1" add .
+    git -C "$1" commit -qm "smoke fixture"
+  ' sh "$(fixture_dir "$1")"
+}
+
 # fixture_add_phrase RUN_ID: append a privileged-legal line carrying the copy's
 # run token to the fixture's README and commit, for the confidential:legal copy.
 fixture_add_phrase() {
@@ -1074,21 +1093,21 @@ print(f"{total:g}")
 # MCP over Streamable HTTP: initialize, call one tool, close the session.
 # ---------------------------------------------------------------------------
 
-# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context over HTTP and
-# print the result's correlation_id. In oidc mode it sends the opencg-smoke
-# service account's token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set
-# (in the environment or .env). The token is never printed.
-mcp_retrieve() {
+# mcp_tool_call MCP_URL TOOL ARGS_JSON: call one tool over HTTP and print the
+# text of its result. In oidc mode it sends the opencg-smoke service account's
+# token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set (in the environment
+# or .env). The token is never printed.
+mcp_tool_call() {
   local token
   if [ "$TEST_AUTH_MODE" = "oidc" ]; then
     token="$(bearer_token opencg-smoke)" || { echo "no token for opencg-smoke" >&2; return 1; }
   else
     token="$(cfg OPENCG__MCP__HTTP_TOKEN "")"
   fi
-  MCP_TOKEN="$token" python3 - "$1" "$2" <<'PY'
+  MCP_TOKEN="$token" python3 - "$1" "$2" "$3" <<'PY'
 import json, os, sys, urllib.error, urllib.request
 
-url, query = sys.argv[1], sys.argv[2]
+url, tool, arguments = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 token = os.environ.get("MCP_TOKEN", "").strip()
 session = None
 
@@ -1136,18 +1155,27 @@ result_for(post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
 }}), 1)
 post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 result = result_for(post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-    "name": "opencg/retrieve_for_context",
-    "arguments": {"query": query, "top_k": 5, "token_budget": 1000},
+    "name": tool,
+    "arguments": arguments,
 }}), 2)
 if result.get("isError"):
     raise SystemExit(f"tool call failed: {result['content'][0]['text']}")
-payload = json.loads(result["content"][0]["text"])
 try:
     post(None, method="DELETE")
 except SystemExit:
     pass  # closing the session is best effort
-print(payload["correlation_id"])
+print(result["content"][0]["text"])
 PY
+}
+
+# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context as opencg-smoke
+# and print the result's correlation ID.
+mcp_retrieve() {
+  local text
+  text="$(mcp_tool_call "$1" opencg/retrieve_for_context \
+    "$(python3 -c 'import json, sys; print(json.dumps({"query": sys.argv[1], "top_k": 5, "token_budget": 1000}))' "$2")")" \
+    || return 1
+  printf '%s' "$text" | python3 -c 'import json, sys; print(json.load(sys.stdin)["correlation_id"])'
 }
 
 # ---------------------------------------------------------------------------

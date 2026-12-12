@@ -19,6 +19,7 @@ The stack must be running (`make up-d`) for any of this to work. If it is down, 
 |---|---|---|
 | `opencg/retrieve_for_context` | Live | Returns the catalogue fragments that best answer a question, within a token budget, with a `correlation_id` that links to the audit record |
 | `opencg/traverse_graph` | Live | Walks named relationships out from a concept in the knowledge graph (confirmed edges by default) |
+| `opencg/lookup_graph` | Live | Turns a concept name, or a document's ID, URI or front-matter `id`, into graph IDs, and lists the document's concepts and the links it declares |
 | `opencg/search` | Planned | Lightweight search returning entity IDs and scores |
 | `opencg/get_entity` | Planned | Fetches one entity by ID |
 | `opencg/submit_feedback` | Planned | Rates a past retrieval as useful or not |
@@ -124,6 +125,21 @@ In hint mode, `routing` names the server and the tool to ask. In forward mode, o
 - `result`: the server's text answer, or `null`. `truncated` is `true` when it was cut short.
 
 The forwarded answer is not a fragment: it doesn't count against the token budget.
+
+### What `lookup_graph` returns
+
+`traverse_graph` needs a `concept_id`, and `lookup_graph` is how an agent gets one. Pass `query` and, optionally, `limit` (1–50, default 10):
+
+- a concept name or alias, such as `HELOC`, returns the matching concepts with their `concept_id`;
+- a document reference returns that document: an `entity_id` or `source_uri` from a `retrieve_for_context` fragment, or the document's front-matter `id`.
+
+Each document lists the concepts it contributes to and the links it declares in both directions: `refers_to` and `related_to` from its front matter, and `links_to` for relative Markdown links. A link appears only when the caller may read both documents. The result is the pipeline's [`GET /graph/lookup`](./API.md#knowledge-graph) response.
+
+```json
+{ "query": "heloc-methodology", "limit": 5 }
+```
+
+Set `OPENCG__MCP__GRAPH_LOOKUP=false` to hide the tool: it is then not listed, and a call to it is answered as for any unknown tool. Any value other than `true` or `false` stops the MCP server from starting.
 
 ## Local connection with Docker (stdio)
 

@@ -37,8 +37,10 @@ from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code
 from opencg_ingestion.connectors.base import ChunkPlan, default_chunk_plan
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.describe import DOCUMENT_ONLY_KEYS, chunk_fields, description_metadata
+from opencg_ingestion.document_links import import_document_links
 from opencg_ingestion.graph_writer import write_code_graph
 from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_version
+from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
 from opencg_ingestion.understand import is_current, understand_document
@@ -186,6 +188,7 @@ async def ingest_documents(
             # Without vocabulary the extractor would emit garbage; the
             # understanding doesn't need it.
             log.warning("could not load relationship vocabulary: %s", exc)
+    links_cfg = cfg.graph.document_links
     understood = {"generated": 0, "skipped": 0, "failed": 0}
     parents = 0
     chunks_total = 0
@@ -235,6 +238,23 @@ async def ingest_documents(
             code = plan.kind == "code"
             # Chunks describe themselves and carry no front matter (design D6, D7).
             chunk_base = {k: v for k, v in doc.metadata.items() if k not in DOCUMENT_ONLY_KEYS}
+
+            # Declared links, before the chunks so a later chunk or extraction
+            # failure can't skip them. No model call, so independent of
+            # extraction; best effort (add-document-links, design D4).
+            if links_cfg.enabled and path.suffix.lower() in MARKDOWN_EXTS:
+                await import_document_links(
+                    catalog=catalog,
+                    tenant=cfg.tenant,
+                    document_entity_id=doc.entity_id,
+                    source_uri=doc.source_uri,
+                    text=doc.body,
+                    content_hash=doc.content_hash,
+                    source_revision=doc.source_revision,
+                    front_matter_keys=links_cfg.front_matter_keys,
+                    markdown_links=links_cfg.markdown_links,
+                    correlation_id=run_id,
+                )
 
             if code:
                 # Symbol-chunk + write the code graph. Failures fall back to

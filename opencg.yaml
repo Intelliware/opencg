@@ -342,3 +342,14 @@ ingestion:
   #       start_urls: [https://docs.example.com/handbook/]
   #       max_pages: 500
   sources: []
+
+graph:
+  # Links Markdown documents declare, imported at ingest as confirmed links
+  # (front-matter references by `id`, and relative Markdown links). Read
+  # through GET /graph/lookup and the MCP tool opencg/lookup_graph.
+  document_links:
+    enabled: true          # OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED
+    markdown_links: true   # OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS
+    front_matter_keys:     # front-matter key -> link type (refers_to or related_to)
+      refers_to: refers_to
+      related: related_to
