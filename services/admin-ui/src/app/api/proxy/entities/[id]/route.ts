@@ -1,4 +1,6 @@
-// Client-side DELETE handler that proxies to the pipeline.
+// Client-side DELETE handler that proxies to the pipeline. The pipeline's
+// status and JSON body pass through unchanged, except 401/403, which become
+// the admin UI's own auth body.
 
 import { tombstoneEntity } from "@/lib/api";
 import { PipelineAuthError, authErrorResponse } from "@/lib/auth/errors";
@@ -8,15 +10,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  let out;
   try {
-    out = await tombstoneEntity(id);
+    const { status, body } = await tombstoneEntity(id);
+    return Response.json(body, { status });
   } catch (error) {
     if (error instanceof PipelineAuthError) return authErrorResponse(error);
     throw error;
   }
-  if (!out) {
-    return Response.json({ error: "tombstone failed" }, { status: 502 });
-  }
-  return Response.json(out, { status: 200 });
 }

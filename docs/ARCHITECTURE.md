@@ -14,6 +14,8 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Rerank (optional) | Which passages answer best? | A local cross-encoder scores the question against up to `top_k` or 20 allowed candidates, whichever is larger, and keeps the best `top_k`. If it fails, the original order stands |
 | Compress (optional) | How to fit more? | Drops candidates that repeat a higher-ranked one, then whole candidates that don't fit the budget; it shortens text only when nothing whole fits |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
+| Coverage | Do they answer it? | Off by default. Which words of the question the returned fragments contain, and how close the best one is, with advice for the model. No model call |
+| Routing | Would a database answer it? | Off by default. When coverage is weak and the question asks for a figure, and OPA allows it, names a configured structured-data MCP server or asks it as the caller. No model call |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
 Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification is a planned stage; see [`ROADMAP.md`](../ROADMAP.md).

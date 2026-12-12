@@ -1,8 +1,8 @@
 """Git connector — clones a repo into a temp dir, walks files via graphifyy,
 emits documents.
 
-The discovery loop delegates to `graphify.collect_files`, which knows 80+
-file extensions across 28 tree-sitter-supported languages and honours a
+The discovery loop delegates to `graphify.collect_files`, which knows the
+file extensions of every language graphifyy parses and honours a
 `.graphifyignore` file in the cloned repo. Our responsibility is the clone,
 the stable-id derivation, and the GitDocument shape — those are unchanged.
 
@@ -94,7 +94,7 @@ def _discover_files(repo_path: Path) -> list[Path]:
     """File discovery via graphifyy + our text-ext fallback.
 
     `collect_files` covers code (Python, TS, Go, Rust, Kotlin, Swift, Elixir,
-    Lua, Zig, Verilog, ...) including ~80 extensions we don't enumerate. The
+    Lua, Zig, Verilog, ...) including many extensions we don't enumerate. The
     `TEXT_EXTS` fallback catches Markdown, plain text, YAML, JSON, etc. that
     graphifyy doesn't parse but we still want to embed.
     """

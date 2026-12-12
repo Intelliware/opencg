@@ -37,7 +37,16 @@ from starlette.routing import Route
 from opencg_pipeline import admin_routes, security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import OllamaEmbeddings, RerankApiClient, Reranker
-from opencg_pipeline.stages import assemble, compress, entitle, hybrid_retrieval, identity, rerank
+from opencg_pipeline.stages import (
+    assemble,
+    compress,
+    coverage,
+    entitle,
+    hybrid_retrieval,
+    identity,
+    rerank,
+    routing,
+)
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -59,6 +68,7 @@ async def lifespan(app: FastAPI):
         tenant=cfg.tenant, stub_principal=cfg.identity.principal, stub_roles=cfg.identity.roles
     )
     startup_checks(auth_settings)
+    routing.check_startup(cfg.routing.structured, auth_settings)
     authenticator = Authenticator(auth_settings)
     opa = OpaClient()
     tracer = setup_otel(
@@ -108,6 +118,8 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
+    # Tests replace this with an in-process fake MCP server.
+    app.state.structured_transport = None
     try:
         yield
     finally:
@@ -435,6 +447,39 @@ async def _retrieve(
         _annotate_decisions(by_id, reranked, compressed)
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
+        # ----- Coverage (answerability; off by default, no model call) -----------
+        answerability = None
+        if cfg.retrieval.coverage.enabled:
+            answerability, coverage_usage = await coverage.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                query=req.query,
+                kept=kept,
+                settings=cfg.retrieval.coverage,
+            )
+            by_stage.append(coverage_usage)
+
+        # ----- Structured-data routing (off by default; after coverage) ----------
+        routed = routing.RoutingOutcome()
+        if cfg.routing.structured.enabled:
+            routed = await routing.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                cfg=cfg.routing.structured,
+                coverage=answerability,
+                query=req.query,
+                identity=ident,
+                auth=auth,
+                opa=app.state.opa,
+                audit_pool=app.state.audit_pool,
+                client_version=_VERSION,
+                transport=getattr(app.state, "structured_transport", None),
+            )
+            if routed.usage is not None:
+                by_stage.append(routed.usage)
+
         # ----- Stage 7: build response + write audit -------------------------------
         fragments = [
             ContextFragment(
@@ -463,7 +508,10 @@ async def _retrieve(
             "roles": list(ident.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {"mvp": "hybrid_only"},
+            "intent_plan": {
+                "mvp": "hybrid_only",
+                **({"routing": routed.audit} if routed.audit else {}),
+            },
             "retriever_versions": {
                 "pipeline": _VERSION,
                 **({"compress": "1"} if compressed else {}),
@@ -507,6 +555,8 @@ async def _retrieve(
                 cost_complete=cost_complete,
             ),
             final_context_hash=context_hash,
+            coverage=answerability,
+            routing=routed.routing,
         )
 
 
