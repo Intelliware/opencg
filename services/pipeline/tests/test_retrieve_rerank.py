@@ -57,6 +57,9 @@ def _hit(eid: str, classification: str = "internal", text: str | None = None) ->
 
 
 class _Catalog:
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
     def __init__(self, hits: list[CatalogHit]) -> None:
         self.hits = hits
         self.limits: list[int] = []
@@ -189,6 +192,7 @@ def test_switches_off_leave_retrieval_unchanged():
     assert [s["stage"] for s in body["usage"]["by_stage"]] == [
         "identity",
         "hybrid_retrieval",
+        "supersession",
         "entitle",
         "assemble",
     ]
@@ -197,7 +201,7 @@ def test_switches_off_leave_retrieval_unchanged():
     assert _spans("pipeline.rerank") == [] and _spans("pipeline.compress") == []
     row = audit.rows[-1]
     assert "reranker" not in row["model_versions"]
-    assert row["retriever_versions"] == {"pipeline": app_module._VERSION}
+    assert row["retriever_versions"] == {"pipeline": app_module._VERSION, "supersession": "exclude"}
 
 
 def test_rerank_pool_sizes_retrieval_and_entitlement_and_reorders():
@@ -442,3 +446,22 @@ async def test_entitle_keeps_the_pool_and_measures_short_against_short_of(
         short_of=short_of,
     )
     assert (len(out.allowed), out.short) == (kept, short)
+
+
+def test_history_mode_keeps_superseded_versions_last_after_rerank():
+    hits = [_hit(f"E{i}") for i in range(6)]
+    # History mode hands the reranker E0 last; score it highest.
+    fake = FakeReranker(lambda n: [0.0] * (n - 1) + [10.0])
+    client, _, catalog, _ = _client(hits, reranker=fake)
+
+    async def links(*, tenant: str, entity_ids: list[str]):
+        return {"E0": {"document": "E0", "doc_id": "fee-v1", "superseded_by": ["fee"]}}, {
+            "E0": ["E1"]
+        }
+
+    catalog.supersession_links = links
+    resp = client.post("/retrieve", json={**_body(3), "include_superseded": True})
+    assert resp.status_code == 200
+    fragments = resp.json()["fragments"]
+    assert [f["entity_id"] for f in fragments] == ["E1", "E2", "E0"]
+    assert fragments[-1]["version"]["status"] == "superseded"

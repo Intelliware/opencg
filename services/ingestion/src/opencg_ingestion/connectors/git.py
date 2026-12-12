@@ -142,6 +142,49 @@ def document_title(text: str, fallback: str) -> str:
     return fallback
 
 
+_MAX_VERSION_FIELD = 200
+_MAX_VERSION_LINKS = 50
+# BaseLoader reads a YAML null as a plain string.
+_YAML_NULLS = {"null", "Null", "NULL", "~"}
+
+
+def _version_string(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > _MAX_VERSION_FIELD or value in _YAML_NULLS:
+        return None
+    return value
+
+
+def _version_links(value: object) -> list[str] | None:
+    """A string or a list of strings, every one valid; anything else is left out."""
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list) or not items or len(items) > _MAX_VERSION_LINKS:
+        return None
+    links = [_version_string(v) for v in items]
+    return links if all(links) else None  # type: ignore[return-value]
+
+
+def version_metadata(text: str) -> dict:
+    """The version links a Markdown document declares in its front matter
+    (add-supersession-aware-retrieval, design D2): `id` (as `doc_id`), `supersedes`,
+    `superseded_by`, `version` and `effective`. Invalid values are left out."""
+    meta = parse_front_matter(text)
+    if meta is None:
+        return {}
+    out: dict = {}
+    for key, name in (("id", "doc_id"), ("version", "version"), ("effective", "effective")):
+        value = _version_string(meta.get(key))
+        if value is not None:
+            out[name] = value
+    for key in ("supersedes", "superseded_by"):
+        links = _version_links(meta.get(key))
+        if links is not None:
+            out[key] = links
+    return out
+
+
 def walk_repo(
     *,
     tenant: str,
@@ -190,13 +233,13 @@ def walk_repo(
             continue
         rel = path.relative_to(repo_path).as_posix()
         source_uri = f"{prefix}{rel}"
-        markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
+        is_markdown = path.suffix.lower() in MARKDOWN_EXTS
         # Descriptions don't depend on the `document_profile` switch: they never
         # reach the embedded text (add-entity-descriptions, design D14).
         fields = document_fields(text, rel, source_uri=source_uri)
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
-            title=document_title(text, rel) if markdown else rel,
+            title=document_title(text, rel) if content_titles and is_markdown else rel,
             body=text,
             source="git",
             source_uri=source_uri,
@@ -207,6 +250,7 @@ def walk_repo(
                 "ext": path.suffix.lower(),
                 "size": len(data),
                 **fields.metadata,
+                **(version_metadata(text) if is_markdown else {}),
             },
             description=fields.description,
             owner=fields.owner,

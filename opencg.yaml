@@ -105,6 +105,10 @@ retrieval:
     min_term_coverage: 0.5   # below this share of supported terms, the level is weak
     min_dense_score: 0.5     # cosine; below this best dense score, weak (null turns it off)
     max_terms: 32
+  # Leave superseded document versions (declared in front matter) out of retrieval,
+  # unless a request asks for history. Off ignores declared versions.
+  supersession:
+    enabled: true
 
 # Structured-data routing: when coverage is weak and the question asks for figures,
 # point the agent at an external MCP server (hint) or ask it as the caller (forward).

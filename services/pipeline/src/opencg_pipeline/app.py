@@ -47,6 +47,7 @@ from opencg_pipeline.stages import (
     identity,
     rerank,
     routing,
+    supersession,
 )
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
@@ -346,6 +347,19 @@ async def _retrieve(
             )
         )
 
+        # ----- Supersession: superseded versions ranked after current ones --------
+        sup: supersession.SupersessionOutcome | None = None
+        if cfg.retrieval.supersession.enabled:
+            sup, sup_usage = await supersession.run_stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                candidates=candidates,
+                include_superseded=req.include_superseded,
+            )
+            by_stage.append(sup_usage)
+
         # ----- Stage 5: entitle (one OPA call; denied never use budget) -----------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.entitle", cid) as span:
@@ -356,7 +370,7 @@ async def _retrieve(
                     auth_method=auth.auth_method,
                     tool=req.tool,
                     correlation_id=cid,
-                    candidates=candidates,
+                    candidates=sup.ordered if sup else candidates,
                     top_k=pool if basics.entitle_backfill else None,
                     short_of=top_k if reranker else None,
                 )
@@ -376,9 +390,11 @@ async def _retrieve(
             span.set_attribute("latency_ms", _elapsed_ms(t0))
         observe_stage("entitle", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
+        allowed, overflow, sup_drops = supersession.apply(
+            sup, ent.allowed, ent.overflow, tenant=ident.tenant
+        )
 
         token_budget = req.token_budget or cfg.retrieval.default_token_budget
-        allowed = ent.allowed
 
         # ----- Stage 5a: rerank (optional; falls back to fused order) ------------
         reranked: rerank.RerankOutcome | None = None
@@ -402,6 +418,9 @@ async def _retrieve(
             observe_stage("rerank", time.perf_counter() - t0)
             by_stage.append(rerank_usage)
             allowed = reranked.kept
+            if sup is not None:
+                # History mode keeps superseded versions ranked last, after rerank too.
+                allowed, _, _ = supersession.exclude(sup, allowed, [])
 
         # ----- Stage 5b: compress (optional; whole fragments first) --------------
         compressed: compress.CompressOutcome | None = None
@@ -432,13 +451,14 @@ async def _retrieve(
             span.set_attribute("budget", token_budget)
         observe_stage("assemble", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
-        # Every candidate, in retrieval order, with one decision: deny (policy),
-        # drop (beyond_top_k, rerank_cut, duplicate, budget_exhausted) or include.
+        # Every candidate, in retrieval order, with one decision: deny (policy), drop
+        # (beyond_top_k, superseded, rerank_cut, duplicate, budget_exhausted) or include.
         by_id = {
             d["entity_id"]: d
             for d in [
                 *ent.denied,
-                *ent.overflow,
+                *overflow,
+                *sup_drops,
                 *(reranked.decisions if reranked else []),
                 *(compressed.decisions if compressed else []),
                 *budget_decisions,
@@ -491,6 +511,7 @@ async def _retrieve(
                 score=c.score,
                 tokens=estimate_tokens(c.text, tokens_per_char=cfg.retrieval.tokens_per_char),
                 classification=c.classification,
+                version=sup.versions.get(c.entity_id) if sup else None,
             )
             for c in kept
         ]
@@ -513,7 +534,7 @@ async def _retrieve(
                 **({"routing": routed.audit} if routed.audit else {}),
             },
             "retriever_versions": {
-                "pipeline": _VERSION,
+                **_retriever_versions(cfg, req),
                 **({"compress": "1"} if compressed else {}),
             },
             "model_versions": {
@@ -560,6 +581,16 @@ async def _retrieve(
         )
 
 
+def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:
+    return {
+        "pipeline": _VERSION,
+        "supersession": supersession.mode_of(
+            enabled=cfg.retrieval.supersession.enabled,
+            include_superseded=req.include_superseded,
+        ),
+    }
+
+
 def _annotate_decisions(
     by_id: dict[str, dict],
     reranked: rerank.RerankOutcome | None,
@@ -602,7 +633,7 @@ async def _write_error_audit(
             "tool": req.tool,
             "query": req.query,
             "intent_plan": {"mvp": "hybrid_only"},
-            "retriever_versions": {"pipeline": _VERSION},
+            "retriever_versions": _retriever_versions(app.state.cfg, req),
             "candidate_ids": [c.entity_id for c in candidates or []],
             "candidate_decisions": [],
             "final_entity_ids": [],

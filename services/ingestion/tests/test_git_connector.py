@@ -356,3 +356,119 @@ def test_oversize_and_non_utf8_files_are_skipped_not_reported_unreadable(tmp_pat
     )
     # Their content changed, so the removal sweep must treat them as gone.
     assert docs == [] and unreadable == set()
+
+
+# --- Declared versions (add-supersession-aware-retrieval, design D2) ----------------
+
+from opencg_ingestion.connectors.git import version_metadata  # noqa: E402
+from opencg_pipeline.storage.catalog import VERSION_KEYS  # noqa: E402
+
+_OLD = """---
+title: "Fee Schedule (superseded)"
+id: fee-schedule-v1
+version: "1.3"
+effective: 2025-11-03
+superseded_by: fee-schedule
+---
+# Fee Schedule (superseded)
+"""
+
+_NEW = """---
+id: fee-schedule
+supersedes: [fee-schedule-v1, fee-schedule-v0]
+---
+# Fee Schedule
+"""
+
+
+def test_version_metadata_of_a_superseded_version():
+    assert version_metadata(_OLD) == {
+        "doc_id": "fee-schedule-v1",
+        "version": "1.3",
+        "effective": "2025-11-03",
+        "superseded_by": ["fee-schedule"],
+    }
+
+
+def test_version_metadata_of_a_current_version():
+    assert version_metadata(_NEW) == {
+        "doc_id": "fee-schedule",
+        "supersedes": ["fee-schedule-v1", "fee-schedule-v0"],
+    }
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "supersedes: {a: b}",
+        "supersedes: []",
+        "supersedes: [ok, {a: b}]",
+        "supersedes: [ok, '']",
+        f"supersedes: [{', '.join(f'd{i}' for i in range(51))}]",
+        f"supersedes: {'x' * 201}",
+        f"id: {'x' * 201}",
+        "id: ''",
+        "version: [1, 2]",
+        "effective: {year: 2026}",
+        "superseded_by: null",
+        "superseded_by: ~",
+        "superseded_by:",
+        "supersedes: [ok, NULL]",
+        "id: Null",
+    ],
+)
+def test_invalid_version_declarations_are_left_out(front):
+    assert version_metadata(f"---\n{front}\n---\n# T\n") == {}
+
+
+def test_version_strings_are_stripped():
+    meta = version_metadata('---\nid: "  fee  "\nsuperseded_by: ["  fee-v2 "]\n---\n')
+    assert meta == {"doc_id": "fee", "superseded_by": ["fee-v2"]}
+
+
+def test_version_metadata_limits_are_inclusive():
+    links = [f"d{i}" for i in range(50)]
+    meta = version_metadata(f"---\nid: {'x' * 200}\nsupersedes: [{', '.join(links)}]\n---\n")
+    assert meta == {"doc_id": "x" * 200, "supersedes": links}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# No front matter\n\nid: looks-like-one\n",
+        "---\nid: [unclosed\n---\n# T\n",
+        "---\nid: x\n# never closed\n",
+        '---\nid: "\\U00110000"\n---\n',
+    ],
+)
+def test_no_or_invalid_front_matter_gives_no_version_metadata(text):
+    assert version_metadata(text) == {}
+
+
+def test_walk_repo_records_versions_for_markdown_only(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "fee-schedule-v1.md").write_text(_OLD)
+    (repo / "fee-schedule.markdown").write_text(_NEW)
+    (repo / "notes.yaml").write_text("---\nid: notes\nsupersedes: [old]\n---\n")
+    (repo / "plain.md").write_text("# Plain\n")
+    (repo / "broken.md").write_text("---\nid: [unclosed\n---\n# Broken\n")
+    for content_titles in (True, False):
+        docs = {
+            d.metadata["path"]: d
+            for d in walk_repo(
+                tenant="t",
+                repo_url="https://example.com/x.git",
+                repo_path=repo,
+                revision="abc",
+                content_titles=content_titles,
+            )
+        }
+        assert docs["fee-schedule-v1.md"].metadata["superseded_by"] == ["fee-schedule"]
+        assert docs["fee-schedule-v1.md"].metadata["doc_id"] == "fee-schedule-v1"
+        assert docs["fee-schedule.markdown"].metadata["supersedes"] == [
+            "fee-schedule-v1",
+            "fee-schedule-v0",
+        ]
+        for path in ("notes.yaml", "plain.md", "broken.md"):
+            assert not set(docs[path].metadata) & set(VERSION_KEYS), path

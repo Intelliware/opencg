@@ -68,6 +68,9 @@ class _Embeddings:
 
 
 class _Catalog:
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return []
 

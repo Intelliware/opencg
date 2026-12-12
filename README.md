@@ -127,6 +127,7 @@ Every request from an AI tool runs the same stages. Each one answers a single qu
 |---|---|---|
 | Identity | Who is asking? | Reads the caller's access token, or uses the local stub identity |
 | Hybrid retrieval | What is relevant? | Searches by meaning (Qdrant) and by keyword (Postgres full-text), then fuses the two rankings |
+| Supersession | Which version is current? | Leaves out document versions that a newer one replaces, unless the caller asks for history |
 | Entitle | What may they see? | Asks OPA about each candidate's classification against the caller's roles, and drops what is denied |
 | Rerank (optional) | Which passages answer best? | A local cross-encoder reads the question with each allowed passage and puts the best answers first |
 | Compress (optional) | How to fit more? | Drops repeats, then whole passages that don't fit, before cutting any text |

@@ -114,6 +114,14 @@ def test_retrieval_switches_and_profile_env_overrides(tmp_path, monkeypatch):
     assert cfg.embeddings.profile.name == "plain"
 
 
+def test_supersession_switch_default_and_env_override(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    assert load_config(cfg_file).retrieval.supersession.enabled is True
+    monkeypatch.setenv("OPENCG__RETRIEVAL__SUPERSESSION__ENABLED", "false")
+    assert load_config(cfg_file).retrieval.supersession.enabled is False
+
+
 @pytest.mark.parametrize(
     ("template", "message"),
     [
@@ -161,6 +169,7 @@ def test_repo_config_matches_the_defaults():
 
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.retrieval.basics == openCGConfig().retrieval.basics
+    assert repo_cfg.retrieval.supersession == openCGConfig().retrieval.supersession
     assert repo_cfg.retrieval.coverage == openCGConfig().retrieval.coverage
     assert repo_cfg.routing == openCGConfig().routing
     assert repo_cfg.embeddings == openCGConfig().embeddings

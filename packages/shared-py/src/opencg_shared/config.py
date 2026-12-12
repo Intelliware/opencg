@@ -195,6 +195,15 @@ class RetrievalCoverageCfg(BaseModel):
         return value
 
 
+class RetrievalSupersessionCfg(BaseModel):
+    """Leave superseded document versions out of retrieval (add-supersession-aware-retrieval).
+
+    Off, retrieval ignores declared versions entirely, for the benchmark's reference row.
+    """
+
+    enabled: bool = True
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -203,6 +212,7 @@ class RetrievalCfg(BaseModel):
     # stage can backfill denied ones (capped at 200).
     entitle_overfetch: int = Field(default=3, ge=1)
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+    supersession: RetrievalSupersessionCfg = Field(default_factory=RetrievalSupersessionCfg)
     rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
     compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
 

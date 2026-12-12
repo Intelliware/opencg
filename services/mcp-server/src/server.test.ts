@@ -234,6 +234,27 @@ describe("toolResult (improve-retrieval-basics D7)", () => {
     expect(JSON.stringify(tool).toLowerCase()).not.toContain("routing");
   });
 
+  it("passes fragment versions through to the text the model reads", async () => {
+    const { toolResult } = await import("./server.js");
+    const version = {
+      document_id: "fee",
+      version: "1.5",
+      effective: "2026-09-01",
+      status: "current",
+      supersedes: ["fee-v1"],
+      superseded_by: [],
+    };
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [{ entity_id: "e1", text: "t", version }, { entity_id: "e2", text: "u" }],
+      usage: { total_tokens_in: 0, total_tokens_out: 0, total_latency_ms: 1, by_stage: [] },
+      final_context_hash: "h",
+    });
+    const [first, second] = JSON.parse(result.content[0]!.text).fragments;
+    expect(first.version).toEqual(version);
+    expect(second).not.toHaveProperty("version");
+  });
+
   it("leaves other tools' results whole", async () => {
     const { toolResult } = await import("./server.js");
     const result = toolResult("opencg/traverse_graph", { nodes: [], edges: [] });

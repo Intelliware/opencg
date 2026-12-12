@@ -728,6 +728,37 @@ class CatalogStore:
             rows = await conn.fetch(sql, tenant, entity_ids)
         return {row["entity_id"]: row["classification"] for row in rows}
 
+    async def supersession_links(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]]]:
+        """Declared versions for retrieval candidates (add-supersession-aware-retrieval, D8).
+
+        Returns (documents, successors): each candidate whose live document row declares
+        a version key, mapped to that document's entity ID and declared keys; and each
+        such document mapped to the live documents that supersede it under design D3.
+        """
+        if not entity_ids:
+            return {}, {}
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(SUPERSESSION_DOCUMENTS_SQL, tenant, entity_ids)
+            documents: dict[str, dict[str, Any]] = {}
+            for row in rows:
+                meta = row["metadata"]
+                meta = json.loads(meta) if isinstance(meta, str) else dict(meta or {})
+                documents[row["entity_id"]] = {
+                    "document": row["document_id"],
+                    **{k: meta[k] for k in VERSION_KEYS if k in meta},
+                }
+            linkable = sorted(
+                {d["document"] for d in documents.values() if "doc_id" in d or "superseded_by" in d}
+            )
+            successors: dict[str, list[str]] = {}
+            if linkable:
+                for row in await conn.fetch(SUPERSESSION_LINKS_SQL, tenant, linkable):
+                    successors.setdefault(row["document_id"], []).append(row["successor_id"])
+        return documents, {doc: sorted(ids) for doc, ids in successors.items()}
+
     async def get_evidence_chunks(self, *, tenant: str, edge_id: str) -> list[dict[str, Any]]:
         """Return compact catalog references supporting a graph edge."""
         pool = self._require_pool()
@@ -856,3 +887,64 @@ def lexical_search_sql(
         "LIMIT $3"
     )
     return sql, args
+
+
+# --- Supersession lookup (add-supersession-aware-retrieval, design D3 and D8) ---------
+
+VERSION_KEYS = ("doc_id", "version", "effective", "supersedes", "superseded_by")
+
+# Each candidate's live document row (the candidate itself for a document row), when
+# it declares a version key.
+SUPERSESSION_DOCUMENTS_SQL = """
+SELECT e.entity_id::text AS entity_id, d.entity_id::text AS document_id, d.metadata
+FROM opencg.entity e
+JOIN opencg.entity d ON d.entity_id = coalesce(e.parent_entity_id, e.entity_id)
+WHERE e.tenant = $1 AND e.entity_id = ANY($2::uuid[])
+  AND d.tenant = $1 AND d.parent_entity_id IS NULL AND d.tombstoned_at IS NULL
+  AND (d.metadata ? 'doc_id' OR d.metadata ? 'supersedes' OR d.metadata ? 'superseded_by')
+"""
+
+# The live documents that supersede each given document: named by its `superseded_by`,
+# or naming it in their `supersedes`; same tenant, source, repository (the non-empty
+# authority of a scheme:// URI) and classification; never itself, never a mutual claim. Containment
+# (@>) on document rows lets entity_document_metadata_ix serve both branches.
+SUPERSESSION_LINKS_SQL = """
+WITH d AS (
+  SELECT entity_id, source, classification, metadata,
+         CASE WHEN source_uri ~ '^[^/]+://' THEN split_part(source_uri, '/', 3) ELSE '' END
+           AS repo
+  FROM opencg.entity
+  WHERE tenant = $1 AND entity_id = ANY($2::uuid[])
+),
+pairs AS (
+  SELECT d.entity_id AS document_id, s.entity_id AS successor_id
+  FROM d
+  CROSS JOIN LATERAL jsonb_array_elements_text(
+    CASE WHEN jsonb_typeof(d.metadata->'superseded_by') = 'array'
+         THEN d.metadata->'superseded_by' ELSE '[]'::jsonb END
+  ) AS ref(doc_id)
+  JOIN opencg.entity s
+    ON s.tenant = $1 AND s.parent_entity_id IS NULL
+   AND s.metadata @> jsonb_build_object('doc_id', ref.doc_id)
+  UNION
+  SELECT d.entity_id, s.entity_id
+  FROM d
+  JOIN opencg.entity s
+    ON s.tenant = $1 AND s.parent_entity_id IS NULL
+   AND s.metadata @> jsonb_build_object('supersedes', jsonb_build_array(d.metadata->>'doc_id'))
+  WHERE d.metadata->>'doc_id' IS NOT NULL
+)
+SELECT p.document_id::text AS document_id, p.successor_id::text AS successor_id
+FROM pairs p
+JOIN d ON d.entity_id = p.document_id
+JOIN opencg.entity s ON s.entity_id = p.successor_id
+WHERE s.tombstoned_at IS NULL
+  AND d.repo <> ''
+  AND s.entity_id <> d.entity_id
+  AND s.source = d.source
+  AND s.classification = d.classification
+  AND s.source_uri ~ '^[^/]+://'
+  AND split_part(s.source_uri, '/', 3) = d.repo
+  AND NOT coalesce(d.metadata->'supersedes' ? (s.metadata->>'doc_id'), false)
+  AND NOT coalesce(s.metadata->'superseded_by' ? (d.metadata->>'doc_id'), false)
+"""

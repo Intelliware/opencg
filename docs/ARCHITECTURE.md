@@ -10,6 +10,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 |---|---|---|
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
+| Supersession | Which version is current? | Candidates from a document that a newer live version replaces are moved after the current ones, then left out after entitlement, unless the request asks for history. Documents declare their versions in front matter |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
 | Rerank (optional) | Which passages answer best? | A local cross-encoder scores the question against up to `top_k` or 20 allowed candidates, whichever is larger, and keeps the best `top_k`. If it fails, the original order stands |
 | Compress (optional) | How to fit more? | Drops candidates that repeat a higher-ranked one, then whole candidates that don't fit the budget; it shortens text only when nothing whole fits |
@@ -132,7 +133,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -157,13 +158,14 @@ Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `openc
 | `created_at` · `updated_at` · `ingested_at` · `last_verified_at` | `timestamptz` | |
 | `tombstoned_at` | `timestamptz` | Soft delete; cleared by re-ingest |
 
-Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
+Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, full-text GIN on `title || body` (the lexical retrieval leg), and a GIN index on document rows' `metadata` (`entity_document_metadata_ix`, for the supersession lookup).
 
 Common `metadata` keys:
 
 - `path`, `ext`, `size`: the file the row came from; chunks also carry `chunk_index`, `heading_path` or `symbol_id`.
 - `description_source`: where the description came from (`front_matter`, `first_paragraph`, `docstring`, `comment`, or `edited` after an admin's edit); absent when there is none.
 - `description_derived`: the document's own text, kept beside an edited description so a reset needs no re-ingest. While a description is edited, `description_derived_source`, `description_edited_by` and `description_edited_at` are set too.
+- `doc_id`, `version`, `effective`, `supersedes`, `superseded_by` (Markdown documents only): the version links the front matter declares, which retrieval reads to leave superseded versions out; invalid values are left out.
 - `front_matter` (documents only): the declared `id`, `doc_type`, `division`, `version`, `effective`, `review`, `related`, `refers_to`, `supersedes`, `superseded_by`, `policies`, `systems`, `products` and `committees`. Each value is a short string or a flat list of them, and the whole object is at most 4 KB. A front-matter `classification` is never stored: the run's classification is the only one.
 
 **`opencg.entity_edit_log`** records every description edit and reset: `edit_id`, `tenant`, `entity_id`, `field`, `old_value`, `new_value`, `principal_id`, `correlation_id`, `created_at`. It is written in the same transaction as the entity update, and the trigger `entity_edit_log_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too).
@@ -229,6 +231,7 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 ## Business rules
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
+- **Superseded versions.** Document S supersedes document D when D's front matter names S in `superseded_by`, or S's names D in `supersedes`, by front-matter `id`. Both must be live documents with the same tenant, source, repository and classification, and the two must not claim each other. A superseded version is left out of retrieval, recorded in the audit row as `drop` with reason `superseded`, unless the request sets `include_superseded`. A reference to a document that isn't live is ignored.
 - **Audit on every retrieval.** Each retrieval writes one audit row recording every candidate's decision and the policy revision.
 - **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search. Re-ingesting the source clears the tombstone. An admin tombstone does not cascade to chunks and keeps the Qdrant point.
 - **Removed source content is tombstoned.** After a complete git run (every file processed, no limit reached), each live entity under the repository's `git://<repo-name>/` prefix that the run did not write is tombstoned, chunks first, with one access audit row each, and its chunks' vector points are deleted. Failed or truncated runs, unreadable files and rows written after the run started are never tombstoned.

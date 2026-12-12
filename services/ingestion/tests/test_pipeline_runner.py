@@ -433,6 +433,27 @@ async def test_classification_reaches_catalogue_and_vector_payload(monkeypatch):
     assert payloads and {p["classification"] for p in payloads} == {"confidential:legal"}
 
 
+@pytest.mark.asyncio
+async def test_declared_versions_reach_the_document_and_chunk_rows(monkeypatch):
+    _text_only(monkeypatch)
+    rows: list[dict] = []
+
+    class Catalog(_Catalog):
+        async def insert_entity(self, **kwargs) -> None:
+            rows.append(kwargs)
+
+    monkeypatch.setattr(pipeline_runner, "CatalogStore", Catalog)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    doc = _doc(0)
+    doc.metadata = {"path": "0.md", "doc_id": "fee-v1", "superseded_by": ["fee"]}
+    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    assert [r.get("parent_entity_id") for r in rows] == [None, doc.entity_id]
+    for row in rows:  # the document row and its chunk
+        assert row["metadata"]["doc_id"] == "fee-v1"
+        assert row["metadata"]["superseded_by"] == ["fee"]
+
+
 # --- embedded text and profile (improve-retrieval-basics, design D3) ---------
 
 

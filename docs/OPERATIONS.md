@@ -302,6 +302,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
+| `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED` | `true` | Leave superseded document versions out of retrieval. See "Document versions". |
 | `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
 | `OPENCG__RETRIEVAL__COVERAGE__ENABLED` (and `__MIN_TERM_COVERAGE`, `__MIN_DENSE_SCORE`, `__MAX_TERMS`) | `false` (`0.5`, `0.5`, `32`) | Adds a coverage signal to every retrieval. See "Answerability coverage". |
 | `OPENCG__ROUTING__STRUCTURED__ENABLED` (and `__MODE`, `__NAME`, `__TOOL`, `__URL`, `__AUDIENCE` and others) | `false` | Points data questions at a structured-data MCP server, or asks it for the caller. See "Structured-data routing". |
@@ -810,6 +811,29 @@ Each document gets an **understanding**: the chat model's reading of it in at mo
 
 `FORCE=1` regenerates every understanding, for example after changing the model. A new text restarts the document's quality score from ratings of that text; earlier ratings stay in `opencg.understanding_rating`, which is append-only.
 
+## Document versions
+
+When a document replaces an older version, openCG leaves the older version out of retrieval, so an agent doesn't quote a superseded value next to the current one. You say which document replaces which in each Markdown file's YAML front matter.
+
+1. Give every version an `id` in its front matter.
+2. In the newer version, list the versions it replaces in `supersedes`. Or, in the older version, name its replacement in `superseded_by`. Either one is enough; you can write both.
+3. Ingest both versions from the same repository, with the same classification.
+
+```yaml
+---
+id: fee-schedule
+version: "1.5"
+effective: 2026-09-01
+supersedes: [fee-schedule-v1]
+---
+```
+
+`version` and `effective` are optional; the agent sees them in the fragment's `version` object ([`MCP.md`](./MCP.md#superseded-document-versions)). A reference to a document that isn't ingested, or is tombstoned, is ignored, so the older version stays until its replacement arrives. A link between two repositories or two classifications is ignored too, so one repository can't hide another's documents.
+
+To check it works, retrieve a question the older version answers: it shouldn't appear, and the audit row's `candidate_decisions` record it as `drop` with reason `superseded`. `opencg_retrieval_superseded_total` counts the superseded versions left out (`action="excluded"`) and those returned on request (`action="demoted"`). It counts only candidates the caller may read, so it never reveals that a confidential document matched.
+
+**Upgrading an existing stack.** Apply the lookup index with `make db-apply SQL=095_supersession_index.sql`; without it the lookup is correct but slower on a large catalogue. Then re-ingest every source whose documents declare versions, so their front matter is recorded. To turn the behaviour off, set `OPENCG__RETRIEVAL__SUPERSESSION__ENABLED=false` and run `make up-d`.
+
 ## Changing the embedding profile
 
 The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `retrieval.basics.document_profile` switch, means re-embedding everything.
@@ -1134,6 +1158,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_understanding_errors_total` | `reason` (`timeout`, `provider`, `parse`) | ingestion |
 | `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
+| `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 

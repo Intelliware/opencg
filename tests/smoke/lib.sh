@@ -529,6 +529,22 @@ fixture_add_phrase() {
   fixture_register "$1" "$(tail -n 1 <<<"$revision")"
 }
 
+# fixture_add_versions RUN_ID PHRASE: add a superseded and a current version of one
+# document, declared in front matter, with PHRASE so retrieval can single them out.
+fixture_add_versions() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    printf "%s\n" "---" "id: smoke-fee-schedule-v1" "version: 1" \
+      "superseded_by: smoke-fee-schedule" "---" "# Smoke fee schedule (superseded)" "" \
+      "The $2 returned-item fee was 13 dollars." >"$1/fee-schedule-v1.md"
+    printf "%s\n" "---" "id: smoke-fee-schedule" "version: 2" \
+      "supersedes: [smoke-fee-schedule-v1]" "---" "# Smoke fee schedule" "" \
+      "The $2 returned-item fee is 15 dollars." >"$1/fee-schedule.md"
+    git -C "$1" add fee-schedule-v1.md fee-schedule.md
+    git -C "$1" commit -qm "two versions"
+  ' sh "$(fixture_dir "$1")" "$2"
+}
+
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
 # assertion is scoped to the run's source_uri prefix). Best effort, for traps;
 # the prune removes directories itself and fails if it can't.

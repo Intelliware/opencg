@@ -23,7 +23,9 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 | `GET /audit/search?correlation_id=&principal=&tool=&entity_id=&since=&until=&limit=&before=` | Search retrieval audit rows, newest first, a page at a time (admin only by default; below) |
 | `POST /audit/{id}/legal-hold` | Place a legal hold on one retrieval audit row (admin only by default); a hold can't be cleared |
 
-`POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
+`POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?, include_superseded?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
+
+Superseded document versions are left out unless the body sets `include_superseded: true` (a boolean; any other value returns `422`), which ranks them after every current fragment instead. A fragment from a versioned document carries a `version` object (`document_id`, `version`, `effective`, `status`, `supersedes`, `superseded_by`); other fragments have no `version` key. See [`MCP.md`](./MCP.md#superseded-document-versions).
 
 The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
 

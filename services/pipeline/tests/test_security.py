@@ -88,6 +88,9 @@ class _Catalog:
         known = {h.entity_id: h.classification for h in self.hits}
         return {eid: known[eid] for eid in entity_ids if eid in known}
 
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
 
 class _Vector:
     async def search(self, **_kwargs):

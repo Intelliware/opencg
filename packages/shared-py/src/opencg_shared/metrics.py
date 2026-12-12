@@ -21,6 +21,7 @@ The standard metric set (see the `observability` capability):
   opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_retrieval_superseded_total{tenant,action}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
 
@@ -202,6 +203,20 @@ STRUCTURED_ROUTING = Counter(
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
+
+
+SUPERSEDED = Counter(
+    "opencg_retrieval_superseded_total",
+    "Retrieval candidates from superseded document versions, excluded or ranked last.",
+    labelnames=("tenant", "action"),
+    registry=REGISTRY,
+)
+
+
+def record_superseded(tenant: str, action: str, count: int) -> None:
+    """`action` is `excluded` (left out) or `demoted` (kept, ranked after current ones)."""
+    if count > 0:
+        SUPERSEDED.labels(tenant=tenant, action=action).inc(count)
 
 
 def record_coverage(tenant: str, level: str) -> None:

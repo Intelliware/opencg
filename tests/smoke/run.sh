@@ -33,6 +33,11 @@ SOURCE_PREFIX="$(fixture_prefix "$RUN_ID")"
 # A second copy, ingested as confidential:legal (oidc mode only).
 LEGAL_RUN_ID="$RUN_ID-legal"
 LEGAL_PREFIX="$(fixture_prefix "$LEGAL_RUN_ID")"
+LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# A third copy with two versions of one document (supersession).
+VERSIONS_RUN_ID="$RUN_ID-versions"
+VERSIONS_PREFIX="$(fixture_prefix "$VERSIONS_RUN_ID")"
+VERSIONS_PHRASE="ver$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
 # One-word run tokens: every chunk of a copy carries its token, and every query
 # that asserts on a copy's content includes it (design D1).
 RUN_TOKEN="$(fixture_token "$RUN_ID")"
@@ -182,6 +187,7 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  fixture_remove "$VERSIONS_RUN_ID"
   dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
@@ -625,6 +631,59 @@ prefix = sys.argv[1]
 assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), payload
 ' "$SOURCE_PREFIX"
 pass "vector search returned a current-run hit"
+
+# Supersession (add-supersession-aware-retrieval): fee-schedule-v1.md declares
+# superseded_by, fee-schedule.md declares supersedes. Earlier runs' copies live in
+# other repositories, so they never link to this run's.
+ingest_versions_copy() {
+  fixture_create "$VERSIONS_RUN_ID" stub
+  fixture_add_versions "$VERSIONS_RUN_ID" "$VERSIONS_PHRASE"
+  fixture_ingest "$VERSIONS_RUN_ID" stub
+}
+run_timed "Ingest a two-version fixture copy" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_versions_copy
+
+say "Supersession: the superseded version is left out, and ranked last on request"
+versions_retrieve() {
+  acurl -fsS -X POST "$PIPELINE_URL/retrieve" -H 'content-type: application/json' -d "{
+      \"correlation_id\": \"$1\",
+      \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
+      \"tool\": \"retrieve_for_context\",
+      \"query\": \"$VERSIONS_PHRASE returned-item fee\",
+      \"top_k\": 10,
+      \"token_budget\": 4000,
+      \"include_superseded\": $2
+    }"
+}
+CURRENT="$(versions_retrieve "smoke-$RUN_ID-versions" false)" || fail "supersession retrieve failed"
+printf '%s' "$CURRENT" | python3 -c '
+import json, sys
+frags = json.load(sys.stdin)["fragments"]
+prefix = sys.argv[1]
+old = [f for f in frags if f["source_uri"].startswith(prefix + "fee-schedule-v1.md")]
+new = [f for f in frags if f["source_uri"].startswith(prefix + "fee-schedule.md")]
+assert not old, f"superseded version returned: {old}"
+assert new, "current version not returned"
+v = new[0].get("version") or {}
+assert v.get("status") == "current" and v.get("supersedes") == ["smoke-fee-schedule-v1"], v
+' "$VERSIONS_PREFIX" || fail "the superseded version was not left out"
+SUPERSEDED_DROPS="$(psql_value "
+  SELECT count(*) FROM opencg.audit_log a, jsonb_array_elements(a.candidate_decisions) d
+  WHERE a.correlation_id = 'smoke-$RUN_ID-versions' AND d->>'reason' = 'superseded'
+")"
+[ "${SUPERSEDED_DROPS:-0}" -ge 1 ] \
+  || fail "audit_log for smoke-$RUN_ID-versions records no superseded drop"
+HISTORY="$(versions_retrieve "smoke-$RUN_ID-history" true)" || fail "history retrieve failed"
+printf '%s' "$HISTORY" | python3 -c '
+import json, sys
+frags = json.load(sys.stdin)["fragments"]
+prefix = sys.argv[1]
+old = [i for i, f in enumerate(frags) if f["source_uri"].startswith(prefix + "fee-schedule-v1.md")]
+new = [i for i, f in enumerate(frags) if f["source_uri"].startswith(prefix + "fee-schedule.md")]
+assert old and new, "expected both versions, got %s" % [f["source_uri"] for f in frags]
+assert min(old) > max(new), "superseded version ranked above its replacement"
+assert all(frags[i]["version"]["status"] == "superseded" for i in old)
+' "$VERSIONS_PREFIX" || fail "include_superseded did not rank the old version last"
+pass "superseded version left out ($SUPERSEDED_DROPS audited drops), and ranked last on request"
 
 if oidc; then
   ingest_legal_copy() {

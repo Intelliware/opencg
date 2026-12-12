@@ -210,6 +210,20 @@ def test_ingestion_tombstoned_counter_counts_swept_entities():
     assert _sample("opencg_ingestion_tombstoned_total", labels) == before + 7
 
 
+def test_record_superseded_counts_by_action_and_skips_zero():
+    labels = {"tenant": "sup-test", "action": "excluded"}
+    before = _sample("opencg_retrieval_superseded_total", labels)
+    metrics.record_superseded("sup-test", "excluded", 2)
+    metrics.record_superseded("sup-test", "demoted", 0)
+    assert _sample("opencg_retrieval_superseded_total", labels) == before + 2
+    assert (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_retrieval_superseded_total", {"tenant": "sup-test", "action": "demoted"}
+        )
+        is None
+    )
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}

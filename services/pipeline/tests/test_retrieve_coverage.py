@@ -39,6 +39,9 @@ class _Vector:
 class _Catalog:
     """Keyword leg returns nothing; term support counts words the way a test can check."""
 
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.term_calls: list[dict[str, Any]] = []
