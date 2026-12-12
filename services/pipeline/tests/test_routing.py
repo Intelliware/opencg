@@ -190,7 +190,7 @@ async def _run(
     out = await routing.stage(
         tracer=_TRACER,
         correlation_id="c-route",
-        cfg=cfg,
+        structured=cfg,
         coverage=_coverage() if coverage is None else coverage,
         query=query,
         identity=auth.identity,
@@ -237,7 +237,7 @@ async def test_coverage_unavailable_does_not_trigger():
     out = await routing.stage(
         tracer=_TRACER,
         correlation_id="c",
-        cfg=CFG,
+        structured=CFG,
         coverage=None,
         query=QUESTION,
         identity=IDENT,

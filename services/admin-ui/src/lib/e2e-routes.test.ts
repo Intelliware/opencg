@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { testRoutesEnabled } from "./test-routes";
+import { testRoutesEnabled } from "./e2e-routes";
 
 describe("testRoutesEnabled", () => {
   it.each([["dev"], ["test"]])("is on with the flag in %s", (environment) => {
