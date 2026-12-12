@@ -1,0 +1,152 @@
+## ADDED Requirements
+
+### Requirement: Sandbox chat route
+
+The pipeline SHALL serve `POST /sandbox/chat`, which takes a question and up to `max_history_turns` earlier question-and-answer pairs and answers with a `text/event-stream` trace. The route MUST map to the `sandbox.chat` action, and the conversation MUST NOT be stored by the pipeline.
+
+#### Scenario: A reader asks a question
+
+- **WHEN** a caller with the `reader` role sends `POST /sandbox/chat` with a question
+- **THEN** the response has content type `text/event-stream`
+- **AND** its first event is `start` and its last is `answer` or `error`
+
+#### Scenario: A caller without the action is refused
+
+- **WHEN** OPA data grants `sandbox.chat` to no role the caller holds
+- **THEN** the route returns 403 before any model call
+
+#### Scenario: No transcript is kept
+
+- **WHEN** a question has been answered
+- **THEN** no table holds the question or answer text, and no log line contains them
+
+### Requirement: Sandbox tools match the MCP server
+
+The sandbox SHALL offer the model exactly the MCP server's implemented tools, with the definitions in `packages/shared/mcp-tools.json`, which MUST be generated from the MCP server's `TOOL_DEFINITIONS`. A test MUST fail when the committed file differs from the definitions.
+
+#### Scenario: Tools offered today
+
+- **WHEN** the sandbox calls the model
+- **THEN** the tools offered are `retrieve_for_context` and `traverse_graph`, with the MCP server's descriptions and input schemas
+
+#### Scenario: Definitions drift
+
+- **WHEN** a tool's description changes in `services/mcp-server/src/tools.ts` and `packages/shared/mcp-tools.json` is not regenerated
+- **THEN** the MCP server's test suite fails
+
+### Requirement: Tools run as the caller
+
+The sandbox SHALL run every tool call in-process with the caller's identity, so entitlement applies as it does for MCP. Each retrieval MUST write its normal audit row with tool `sandbox`, and every retrieval for one question MUST share that question's correlation ID.
+
+#### Scenario: Retrieval is audited
+
+- **WHEN** the model calls `retrieve_for_context` during a question
+- **THEN** an audit row exists with tool `sandbox` and the correlation ID from the `start` event
+- **AND** the `tool_result` event carries that audit row's ID
+
+#### Scenario: Confidential content stays hidden
+
+- **WHEN** `demo-reader` asks a question whose best match is a `confidential:legal` document
+- **THEN** no event contains text, a title or a URI from a `confidential:legal` document
+
+#### Scenario: Same fragments as retrieve
+
+- **WHEN** the model calls `retrieve_for_context` with a query
+- **THEN** the fragments in the `tool_result` event equal those `POST /retrieve` returns for the same query, arguments and identity
+
+### Requirement: Bounded agent loop
+
+The sandbox SHALL run at most `max_tool_calls` tool calls per question (default 4), then make one final model call with no tools. A tool error MUST be returned to the model as the tool's result and shown in the trace; a provider error MUST end the question with an `error` event and no answer.
+
+#### Scenario: Tool-call limit
+
+- **WHEN** the model asks for a fifth tool call in one question
+- **THEN** the call is not run, and the next model call offers no tools
+
+#### Scenario: Tool error
+
+- **WHEN** the model calls `traverse_graph` with an unknown concept ID
+- **THEN** a `tool_result` event has outcome `error`, and the loop continues
+
+#### Scenario: Provider timeout
+
+- **WHEN** the chat provider times out
+- **THEN** the stream ends with an `error` event with code `provider_timeout` and no `answer` event
+
+### Requirement: Trace events
+
+The trace SHALL contain `start`, `model_turn`, `tool_call`, `tool_result`, `context`, `answer`, `usage` and `error` events as design D6 defines. A `context` event MUST precede every model call and list each block the model receives, in order, with its role, kind, token count and text.
+
+#### Scenario: The context window is shown
+
+- **WHEN** the model is called after a retrieval
+- **THEN** the preceding `context` event lists the system prompt, the history, the question, the assistant's tool call and the tool result, in that order
+
+#### Scenario: Usage is reported
+
+- **WHEN** a question is answered
+- **THEN** a `usage` event reports tokens and estimated cost per stage, including `sandbox_answer` and retrieval's embedding stage
+
+### Requirement: Fragment labels and citations
+
+The sandbox SHALL label each fragment a question receives `F1`, `F2` and onward, in the order the model first receives it, and the model's tool results MUST show those labels. The `answer` event MUST map each `[Fn]` in the answer to its fragment, list unknown labels separately, and mark uncited fragments unused.
+
+#### Scenario: Citations resolve
+
+- **WHEN** the answer contains `[F2]`
+- **THEN** the `answer` event maps `F2` to the second fragment the model received, with its entity ID
+
+#### Scenario: Unknown citation
+
+- **WHEN** the answer contains `[F9]` and the question received four fragments
+- **THEN** the `answer` event lists `F9` under unknown citations
+
+### Requirement: Model reasoning is shown only when the provider returns it
+
+The sandbox SHALL request reasoning text only when the chat model reports a `thinking` capability, and SHALL show it in `model_turn` events labelled as the model's own account. The sandbox MUST NOT generate an explanation of an answer with another model call.
+
+#### Scenario: Model without thinking
+
+- **WHEN** the configured model's capabilities lack `thinking`
+- **THEN** `model_turn` events have no reasoning text, and no extra model call is made
+
+### Requirement: Sandbox limits
+
+The sandbox SHALL refuse with 422, before any model call, a question over `max_question_chars` (default 2,000) or history over `max_history_turns` (default 6). It SHALL return 429 `sandbox_rate_limited` with `Retry-After` past `turns_per_hour` per principal (default 30), and 409 `sandbox_busy` while that principal has a question in flight.
+
+#### Scenario: Hourly limit
+
+- **WHEN** a principal sends a 31st question within an hour with the default limit
+- **THEN** the route returns 429 with code `sandbox_rate_limited` and a `Retry-After` header
+
+#### Scenario: One question at a time
+
+- **WHEN** a principal sends a question while their previous one is still streaming
+- **THEN** the route returns 409 with code `sandbox_busy`
+
+### Requirement: Sandbox availability
+
+The route SHALL return 503 `sandbox_unavailable` when `sandbox.enabled` is false or no chat provider is configured, without calling any model.
+
+#### Scenario: No chat provider
+
+- **WHEN** the pipeline starts with no chat provider configured
+- **THEN** `POST /sandbox/chat` returns 503 with code `sandbox_unavailable`
+
+### Requirement: Sandbox token accounting
+
+Every sandbox model call SHALL increment `opencg_tokens_total` with `stage="sandbox_answer"` and set token span attributes, and every question SHALL increment `opencg_sandbox_turns_total` with its outcome (`answered`, `abstained`, `error` or `rate_limited`).
+
+#### Scenario: Tokens counted
+
+- **WHEN** a question makes three model calls
+- **THEN** `opencg_tokens_total{stage="sandbox_answer"}` rises by the input and output tokens of all three
+
+### Requirement: Sandbox smoke check
+
+The smoke suite SHALL ask the sandbox one question against the deterministic chat stub, which calls `retrieve_for_context` once and then answers citing `[F1]`, and MUST check that the stream ends with an `answer` whose `F1` resolves to a fragment and whose audit row has tool `sandbox`.
+
+#### Scenario: Smoke passes
+
+- **WHEN** `make smoke` runs against the stack with the chat stub
+- **THEN** the sandbox check passes

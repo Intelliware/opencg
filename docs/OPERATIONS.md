@@ -216,7 +216,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`, `sandbox.chat`). `reader` gets `retrieve`, `search.vector`, `sandbox.chat` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -292,10 +292,10 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
 | `OPENCG__POSTGRES__URL` | derived | Set only to use an external database. |
 | `OPENCG__QDRANT__URL` | `http://qdrant:6333` | Vector store. |
-| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | The admin UI's sign-in sessions. |
+| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | Admin UI sign-in sessions and the answer sandbox's per-user limits. |
 | `OPENCG__OLLAMA__BASE_URL` | `http://ollama:11434` | Compose-internal Ollama by default. |
 | `OPENCG__OLLAMA__EMBEDDING_MODEL` | `nomic-embed-text` | See "Swapping the embedding model" below. |
-| `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction. |
+| `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction and the [answer sandbox](#answer-sandbox). |
 | `OPENCG__PROVIDERS__CHAT__MODEL` | `gemma4:31b` | Independently configurable extraction model. |
 | `OPENCG__PROVIDERS__CHAT__API_KEY` | empty | Secret bearer token for the chat endpoint. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
@@ -345,6 +345,32 @@ Text extraction is controlled by:
 | `OPENCG__PROVIDERS__EXTRACTION__CHAT_QPS` | empty | Reserved rate limit; empty means unbounded. |
 
 The active prompt and JSON response contract are documented in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+
+## Answer sandbox
+
+The answer sandbox lets a signed-in user ask a question and see how an answer is built: the tool calls the chat model made, the fragments it got back, the exact context window and which fragment each claim cites. It runs on the pipeline as `POST /sandbox/chat` (see [`API.md`](./API.md#answer-sandbox)). The model gets the same tools as an MCP client, and they run as the signed-in user, so the sandbox never shows more than that user could retrieve through MCP.
+
+To turn it on:
+
+1. Configure a chat provider: `OPENCG__PROVIDERS__CHAT__BASE_URL` and `OPENCG__PROVIDERS__CHAT__MODEL`, and `OPENCG__PROVIDERS__CHAT__API_KEY` for Ollama Cloud. The default is `gemma4:31b` on Ollama Cloud.
+2. Restart the pipeline. Its log says "answer sandbox unavailable" if the provider is missing; otherwise the route answers.
+3. Check the policy: `sandbox.chat` is granted to `reader` and `admin` in `infra/opa/data/opencg.json`. To narrow it, for example to admins only, edit that list, then run `make opa-revision && make opa-test` and restart `opa`.
+
+Without a chat provider, or with `OPENCG__SANDBOX__ENABLED=false`, the route returns `503 sandbox_unavailable` and makes no model call. At start-up the pipeline asks the model for its capabilities; when they include `thinking`, the sandbox requests and shows the model's reasoning text, labelled as the model's own unverified account.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__SANDBOX__ENABLED` | `true` | Turns the route on when a chat provider is configured. |
+| `OPENCG__SANDBOX__TURNS_PER_HOUR` | `30` | Questions per user per hour, counted in Valkey; over it the route returns `429` with `Retry-After`. |
+| `OPENCG__SANDBOX__MAX_TOOL_CALLS` | `4` | Tool calls per question; then the model gets one last call with no tools. |
+| `OPENCG__SANDBOX__MAX_HISTORY_TURNS` | `6` | Earlier question-and-answer pairs a request may carry. |
+| `OPENCG__SANDBOX__MAX_QUESTION_CHARS` | `2000` | Longest question accepted. |
+
+Each user can have one question in flight; a second gets `409 sandbox_busy` until the first ends, or after two minutes if the stream was cut. If Valkey is unreachable the sandbox refuses questions rather than run without limits.
+
+Cost: a question with four retrievals of 4,000 tokens each sends about 20,000 input tokens to the chat model, a few US cents on Ollama Cloud. Every model call counts in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`, and each question in `opencg_sandbox_turns_total{outcome}` (`answered`, `abstained`, `error`, `rate_limited`). The observability overlay's Requests dashboard has an Answer sandbox row.
+
+The pipeline keeps no transcript and logs no question or answer text. What stays is what an MCP client would leave: one audit row per retrieval with tool `sandbox` and the question's correlation ID, access-log rows for denied actions, and metrics.
 
 ## Ingestion
 

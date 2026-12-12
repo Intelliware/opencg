@@ -17,6 +17,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_sandbox_turns_total{outcome}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
 
@@ -153,12 +154,24 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+SANDBOX_TURNS = Counter(
+    "opencg_sandbox_turns_total",
+    "Answer sandbox questions by outcome (answered, abstained, error, rate_limited).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
 COVERAGE = Counter(
     "opencg_retrieval_coverage_total",
     "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
     labelnames=("tenant", "level"),
     registry=REGISTRY,
 )
+
+
+def record_sandbox_turn(outcome: str) -> None:
+    SANDBOX_TURNS.labels(outcome=outcome).inc()
 
 
 STRUCTURED_ROUTING = Counter(

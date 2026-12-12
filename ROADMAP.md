@@ -343,6 +343,19 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ## Next
 
+### add-answer-sandbox
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** new: answer-sandbox, admin-ui, model-providers
+- **Depends on:** none
+- **Source:** owner request (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** openCG builds the context window an AI tool answers from, but nobody can watch that happen inside openCG. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used or how it reached its answer.
+
+**Scope:** an "Ask" page in the admin UI where a signed-in user chats with the configured chat model, which calls the MCP server's implemented tools in the pipeline as that user. A streamed trace shows the model's turns and tool calls, its reasoning text when the provider returns one, the exact context window with token counts, the answer with each citation tied to a fragment, and the fragments' sources with links to their entities and audit records. Rate limits, a `sandbox.chat` action and token accounting; no stored transcripts and no impersonation.
+
 ### add-preregistered-mcp-clients
 
 - **Status:** ready

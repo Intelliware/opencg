@@ -555,6 +555,37 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Answer sandbox: one question against the chat stub"
+SANDBOX_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/chat" \
+  -H 'content-type: application/json' \
+  -d '{"question":"What is the amber-context protocol?"}')" \
+  || fail "POST /sandbox/chat failed"
+SANDBOX_AUDIT="$(printf '%s' "$SANDBOX_TRACE" | python3 -c '
+import json, sys
+events = []
+for chunk in sys.stdin.read().split("\n\n"):
+    if chunk.strip():
+        fields = dict(line.split(": ", 1) for line in chunk.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+names = [name for name, _ in events]
+assert names[0] == "start" and names[-1] == "answer", names
+answer = events[-1][1]
+cited = {c["label"]: c for c in answer["citations"]}
+assert "F1" in cited, answer
+results = [data for name, data in events if name == "tool_result" and data["outcome"] == "ok"]
+f1 = [f for r in results for f in r["fragments"] if f["label"] == "F1"]
+assert f1 and f1[0]["entity_id"] == cited["F1"]["entity_id"], (f1, cited)
+print(results[0]["audit_id"], events[0][1]["correlation_id"])
+')" || fail "sandbox trace did not end in an answer whose F1 resolves"
+read -r SANDBOX_AUDIT_ID SANDBOX_CID <<<"$SANDBOX_AUDIT"
+acurl -fsS "$PIPELINE_URL/audit/$SANDBOX_AUDIT_ID" | python3 -c '
+import json, sys
+row = json.load(sys.stdin)
+assert row["tool"] == "sandbox", row["tool"]
+assert row["correlation_id"] == sys.argv[1], (row["correlation_id"], sys.argv[1])
+' "$SANDBOX_CID" || fail "sandbox retrieval audit row missing or not tagged tool=sandbox"
+pass "sandbox answered citing [F1]; its retrieval is audited with tool=sandbox ($SANDBOX_CID)"
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \

@@ -27,6 +27,37 @@ The response also has `coverage`: `null` unless coverage is turned on, and other
 
 It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
 
+### Answer sandbox
+
+The answer sandbox lets a signed-in user ask a question and watch how an answer is built from openCG's context. The pipeline runs a short loop on the configured chat model: the model calls the same tools an MCP client can use, the pipeline runs them as the caller, and the model answers citing fragments as `[F1]`, `[F2]`. Each retrieval writes its normal audit row with tool `sandbox`. The pipeline stores no transcript.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /sandbox/chat` | Ask one question; answers with a `text/event-stream` trace of every step (action `sandbox.chat`) |
+
+The body is `{question, history?}`, where `history` is a list of up to six earlier `{question, answer}` pairs. Each event has an `event:` line with its name and a `data:` line of JSON. The first event is `start`; the last is `answer` or `error`.
+
+| Event | Data |
+|---|---|
+| `start` | The question's `correlation_id`, model, provider, prompt version, whether reasoning text was requested, the tools offered and the limits |
+| `context` | Sent before every model call: each block the model receives, in order, with its `role`, `kind` (`system`, `history`, `question`, `assistant`, `tool_result`), `tokens` and `text` |
+| `model_turn` | The model's text, its own reasoning text when the provider returns one, the tool calls it asked for, tokens, latency and cost |
+| `tool_call` | `call_id`, the tool and its arguments (or `raw_arguments` when they were not valid JSON) |
+| `tool_result` | `outcome` (`ok` or `error`), `error_code`, the result exactly as the model saw it, and for a retrieval its labelled fragments, `audit_id`, `correlation_id` and usage |
+| `usage` | Tokens and estimated cost by stage, including `sandbox_answer` and retrieval's embedding stage |
+| `answer` | The answer text, `citations` (label to entity), `unknown_citations`, `unused` labels and `abstained` |
+| `error` | A `code` (`provider_timeout`, `provider_error`, `rate_limited` or `internal_error`) and a message safe to show |
+
+A tool error, such as invalid arguments, an unknown concept, a denied action or a policy outage, goes back to the model as the tool's result and the loop continues. Before streaming starts, the route can refuse with a JSON body `{"detail": {"code", "message"}}`:
+
+| Status | Code | When |
+|---|---|---|
+| `403` | `forbidden` | The caller's roles don't grant `sandbox.chat` |
+| `409` | `sandbox_busy` | The caller already has a question in flight |
+| `422` | `sandbox_question_too_long` · `sandbox_history_too_long` | The question or history is over the configured limit |
+| `429` | `sandbox_rate_limited` | The caller's hourly limit is used up; `Retry-After` gives the seconds to wait |
+| `503` | `sandbox_unavailable` | The sandbox is off, no chat provider is configured, or Valkey is unreachable |
+
 ### Catalogue and ingestion
 
 | Method and path | Purpose |
@@ -85,6 +116,6 @@ The tools are listed in [`MCP.md`](./MCP.md#tools).
 
 ## Admin UI (`http://localhost:3000`)
 
-Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run` and `/api/proxy/graph/**`.
+Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run`, `/api/proxy/graph/**` and `/api/proxy/sandbox/chat`, which streams the answer sandbox's events through without buffering.
 
 The admin UI also serves `/api/healthz` (liveness that doesn't depend on the pipeline) and, in `oidc` mode, `/api/auth/signin`, `/api/auth/callback` and `/api/auth/signout`.

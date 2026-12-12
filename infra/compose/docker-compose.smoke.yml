@@ -4,8 +4,8 @@
 #   docker compose -f infra/compose/docker-compose.yml \
 #                  -f infra/compose/docker-compose.smoke.yml --profile dev ...
 #
-# Adds the deterministic Ollama-compatible chat stub and mounts the committed
-# smoke fixture into ingestion.
+# Adds the deterministic Ollama-compatible chat stub, points the pipeline's
+# answer sandbox at it, and mounts the committed smoke fixture into ingestion.
 services:
   smoke-chat:
     image: python:3.12-slim
@@ -30,3 +30,11 @@ services:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS: /tmp
     volumes:
       - ../../tests/smoke/fixtures/knowledge-repo:/opt/opencg/smoke-fixture:ro
+
+  pipeline:
+    environment:
+      # The answer sandbox (POST /sandbox/chat) talks to the chat stub in smoke and e2e.
+      OPENCG__PROVIDERS__CHAT__PROVIDER: ollama
+      OPENCG__PROVIDERS__CHAT__BASE_URL: http://smoke-chat:11434
+      OPENCG__PROVIDERS__CHAT__MODEL: smoke-chat
+      OPENCG__PROVIDERS__CHAT__API_KEY: ""

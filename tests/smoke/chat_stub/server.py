@@ -53,6 +53,32 @@ def build_content(user_text: str) -> str:
     )
 
 
+def sandbox_message(request: dict) -> dict | None:
+    """The answer sandbox's scripted exchange, or None for any other request.
+
+    With tools offered and no tool result yet, call `retrieve_for_context` with
+    the question; once a tool result is present, answer citing [F1].
+    """
+    if not request.get("tools"):
+        return None
+    messages = request.get("messages") or []
+    if not any(message.get("role") == "tool" for message in messages):
+        question = next(
+            (m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), ""
+        )
+        return {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"function": {"name": "retrieve_for_context", "arguments": {"query": question}}}
+            ],
+        }
+    return {
+        "role": "assistant",
+        "content": "The smoke fixture describes the amber-context protocol [F1].",
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, body: dict) -> None:
         payload = json.dumps(body).encode()
@@ -74,6 +100,9 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        if self.path == "/api/show":
+            self._json(200, {"capabilities": ["completion", "tools"]})
+            return
         if self.path != "/api/chat":
             self._json(404, {"error": "not found"})
             return
@@ -90,11 +119,15 @@ class Handler(BaseHTTPRequestHandler):
         )
         with _lock:
             _stats["requests"] += 1
+        message = sandbox_message(request) or {
+            "role": "assistant",
+            "content": build_content(user_text),
+        }
         self._json(
             200,
             {
                 "model": request.get("model", "smoke-chat"),
-                "message": {"role": "assistant", "content": build_content(user_text)},
+                "message": message,
                 "done": True,
                 "prompt_eval_count": 17,
                 "eval_count": 11,
