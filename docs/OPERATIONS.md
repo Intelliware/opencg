@@ -285,6 +285,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
 | `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
+| `OPENCG__RETRIEVAL__COVERAGE__ENABLED` (and `__MIN_TERM_COVERAGE`, `__MIN_DENSE_SCORE`, `__MAX_TERMS`) | `false` (`0.5`, `0.5`, `32`) | Adds a coverage signal to every retrieval. See "Answerability coverage". |
 | `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
 
 ## Extraction model
@@ -493,6 +494,20 @@ Until then, retrieval works but ranks worse. Each pipeline process logs one warn
 
 **Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
 
+## Answerability coverage
+
+Coverage tells the AI tool how well the returned fragments support the question, so it can say it can't find an answer rather than answer from weak context. Each retrieval then reports which words of the question appear in the fragments it returns, and a level from `strong` to `none`. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) shows what the model reads.
+
+It is off by default while the benchmark measures it. It makes no model call: it costs one short Postgres text-search query per retrieval, which reads no table. It looks only at the fragments the caller receives, so it can't reveal documents they may not read.
+
+1. Add `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true` to `.env`.
+2. Restart the pipeline with `make up-d`.
+3. Ask a question through `retrieve_for_context`. Success is a `coverage` object next to `fragments` in the result, and a growing `opencg_retrieval_coverage_total` on the pipeline's `/metrics`.
+
+Two thresholds set the `weak` level. `MIN_TERM_COVERAGE` (default `0.5`) is the share of the question's words that must appear in some fragment. `MIN_DENSE_SCORE` (default `0.5`) is the closest fragment's cosine similarity. Set `MIN_DENSE_SCORE` to an empty value or `null` to turn that test off, which you must do if `qdrant.distance` is `dot`.
+
+Each retrieval adds a `pipeline.coverage` span and a `coverage` entry to the usage envelope. If the coverage query fails, the retrieval still succeeds without `coverage`, and the counter records `level="unavailable"`. To turn coverage off, remove the line from `.env` and run `make up-d` again.
+
 ## Swapping the embedding model
 
 The vector dimension is per-collection in Qdrant. If you change `embedding_model`, you must also change `qdrant.vector_size` in `opencg.yaml` to match the new model's output dim — and either recreate the Qdrant collections or stand up a fresh tenant.
@@ -605,6 +620,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
+| `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 

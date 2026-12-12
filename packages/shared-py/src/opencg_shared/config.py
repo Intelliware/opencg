@@ -115,6 +115,27 @@ class RetrievalBasicsCfg(BaseModel):
     entitle_backfill: bool = True
 
 
+class RetrievalCoverageCfg(BaseModel):
+    """The answerability coverage signal (add-answerability-check, design D4).
+
+    Off by default until its benchmark row is kept. `min_dense_score` assumes
+    cosine similarity; null turns the dense test off (for `qdrant.distance: dot`).
+    """
+
+    enabled: bool = False
+    min_term_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_dense_score: float | None = Field(default=0.5, ge=-1.0, le=1.0)
+    max_terms: int = Field(default=32, ge=1, le=64)
+
+    @field_validator("min_dense_score", mode="before")
+    @classmethod
+    def _null_from_env(cls, value: Any) -> Any:
+        # Environment overrides are strings; these spell "turn the dense test off".
+        if isinstance(value, str) and value.strip().lower() in ("", "null", "none"):
+            return None
+        return value
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -123,6 +144,7 @@ class RetrievalCfg(BaseModel):
     # stage can backfill denied ones (capped at 200).
     entitle_overfetch: int = Field(default=3, ge=1)
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+    coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
 
 
 DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")

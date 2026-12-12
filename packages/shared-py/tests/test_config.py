@@ -160,4 +160,67 @@ def test_repo_config_matches_the_defaults():
 
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.retrieval.basics == openCGConfig().retrieval.basics
+    assert repo_cfg.retrieval.coverage == openCGConfig().retrieval.coverage
     assert repo_cfg.embeddings == openCGConfig().embeddings
+
+
+def test_coverage_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    coverage = load_config().retrieval.coverage
+    assert coverage.enabled is False
+    assert (coverage.min_term_coverage, coverage.min_dense_score, coverage.max_terms) == (
+        0.5,
+        0.5,
+        32,
+    )
+
+
+def test_coverage_env_overrides(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_TERM_COVERAGE", "0.6")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE", "0.45")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MAX_TERMS", "16")
+    coverage = load_config(cfg_file).retrieval.coverage
+    assert coverage.enabled is True
+    assert (coverage.min_term_coverage, coverage.min_dense_score, coverage.max_terms) == (
+        0.6,
+        0.45,
+        16,
+    )
+
+
+@pytest.mark.parametrize("value", ["", "null", "None", " NULL "])
+def test_coverage_dense_test_off_from_the_environment(tmp_path, monkeypatch, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE", value)
+    assert load_config(cfg_file).retrieval.coverage.min_dense_score is None
+
+
+def test_coverage_dense_test_off_from_yaml(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  coverage:\n    min_dense_score: null\n")
+    assert load_config(cfg_file).retrieval.coverage.min_dense_score is None
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("MIN_TERM_COVERAGE", "1.5"),
+        ("MIN_TERM_COVERAGE", "-0.1"),
+        ("MIN_DENSE_SCORE", "1.01"),
+        ("MIN_DENSE_SCORE", "-2"),
+        ("MIN_DENSE_SCORE", "off"),
+        ("MAX_TERMS", "0"),
+        ("MAX_TERMS", "65"),
+    ],
+)
+def test_coverage_bounds(tmp_path, monkeypatch, key, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv(f"OPENCG__RETRIEVAL__COVERAGE__{key}", value)
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)

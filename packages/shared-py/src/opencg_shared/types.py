@@ -103,6 +103,30 @@ def summarise_by_provider(stages: list[StageUsage]) -> tuple[list[ProviderUsage]
     return by_provider, total, not unpriced
 
 
+CoverageLevel = Literal["strong", "partial", "weak", "none"]
+
+
+class CoverageTerm(BaseModel):
+    # A content word of the query as the caller typed it, and how many returned
+    # fragments contain it (title or text).
+    term: str
+    fragments: int
+
+
+class Coverage(BaseModel):
+    """How well the returned fragments support the query (add-answerability-check)."""
+
+    level: CoverageLevel
+    terms: list[CoverageTerm] = Field(default_factory=list)
+    # Share of terms with at least one fragment; None with no terms.
+    term_coverage: float | None = None
+    # Best dense (cosine) similarity among the returned fragments; None when none came
+    # from dense search.
+    top_dense_score: float | None = None
+    # Advice for the model; None when the level is strong.
+    note: str | None = None
+
+
 class RetrievalResponse(BaseModel):
     correlation_id: str
     fragments: list[ContextFragment]
@@ -110,6 +134,8 @@ class RetrievalResponse(BaseModel):
     final_context_hash: str
     vector_collection: str | None = None
     vector_snapshot_id: str | None = None
+    # None unless retrieval.coverage.enabled.
+    coverage: Coverage | None = None
 
 
 class AuditRecord(BaseModel):

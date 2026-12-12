@@ -186,6 +186,14 @@ def test_ingestion_run_and_audit_helpers():
     assert _sample("opencg_provider_errors_total", {"provider": "ollama-test", "error_code": "503"})
 
 
+def test_record_coverage_counts_by_tenant_and_level():
+    labels = {"tenant": "coverage-test", "level": "partial"}
+    before = _sample("opencg_retrieval_coverage_total", labels)
+    metrics.record_coverage("coverage-test", "partial")
+    assert _sample("opencg_retrieval_coverage_total", labels) == before + 1
+    assert b"opencg_retrieval_coverage_total" in metrics.render_latest()
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}

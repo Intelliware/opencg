@@ -61,6 +61,26 @@ export interface UsageEnvelope {
   cost_complete?: boolean;
 }
 
+export type CoverageLevel = "strong" | "partial" | "weak" | "none";
+
+/** A content word of the query as the caller typed it, and how many returned fragments contain it. */
+export interface CoverageTerm {
+  term: string;
+  fragments: number;
+}
+
+/** How well the returned fragments support the query. */
+export interface Coverage {
+  level: CoverageLevel;
+  terms: readonly CoverageTerm[];
+  /** Share of terms with at least one fragment; null with no terms. */
+  term_coverage: number | null;
+  /** Best dense (cosine) similarity among the returned fragments; null when none came from dense search. */
+  top_dense_score: number | null;
+  /** Advice for the model; null when the level is strong. */
+  note: string | null;
+}
+
 export interface RetrievalResponse {
   correlation_id: string;
   fragments: readonly ContextFragment[];
@@ -68,6 +88,8 @@ export interface RetrievalResponse {
   final_context_hash: string;
   vector_collection?: string;
   vector_snapshot_id?: string;
+  /** Null unless the pipeline's retrieval.coverage.enabled is set. */
+  coverage?: Coverage | null;
 }
 
 export interface AuditRecord {

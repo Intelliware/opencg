@@ -16,6 +16,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_retrieval_coverage_total{tenant,level}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -144,9 +145,21 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+COVERAGE = Counter(
+    "opencg_retrieval_coverage_total",
+    "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
+    labelnames=("tenant", "level"),
+    registry=REGISTRY,
+)
+
+
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
+
+
+def record_coverage(tenant: str, level: str) -> None:
+    COVERAGE.labels(tenant=tenant, level=level).inc()
 
 
 def record_request(tool: str, outcome: str) -> None:
