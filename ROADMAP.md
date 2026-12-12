@@ -529,25 +529,26 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** knowledge-graph
+- **Capabilities:** knowledge-graph, admin-ui
 - **Depends on:** add-domain-ontology
 - **Source:** owner request (2026-12-08); open-source ontology landscape review (2026-12-08)
 
 **Problem:** an organisation that already has an ontology, or wants to curate one in standard tools such as Protégé, can't load it into openCG or get openCG's ontology back out.
 
-**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy, OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. `add-ossie-import` should reuse the same mapping.
+**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy (`skos:broader` onto the `broader` relationship), OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. An admin UI upload page under `/ontology` shows the dry-run preview before import (moved here from `add-ontology-admin-ui`). `add-ossie-import` should reuse the same mapping.
 
 ### add-ontology-admin-ui
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** admin-ui
 - **Depends on:** add-domain-ontology
 - **Source:** owner review of the graph screens (2026-12-08)
+- **Owner:** `emphilip`
 
 **Problem:** the graph pages show a force-directed map and a flat concept list, so the domain's vocabulary, its kinds and its lineage are invisible to the people who curate it.
 
-**Scope:** a list-first concept browser grouped by kind; a concept page with definition, aliases, kind, broader and narrower concepts, links and its lineage trail; kind review (confirm, rename, merge); link editing; and, once `add-ontology-turtle-io` lands, Turtle upload with the dry-run preview. Storybook and e2e coverage.
+**Scope:** a list-first concept browser grouped by kind; a concept page with definition, aliases, kind, broader and narrower concepts, links and its lineage trail; kind review (confirm, rename, merge); link editing. Storybook and e2e coverage. Built on `redesign-admin-ui`'s shell. Turtle upload moved to `add-ontology-turtle-io`, whose import API it depends on.
 
 ### add-log-aggregation
 
