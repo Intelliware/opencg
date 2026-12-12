@@ -10,6 +10,28 @@ import asyncpg
 
 _AGE_SERVER_SETTINGS = {"search_path": 'ag_catalog, "$user", public'}
 
+# Coverage's term support: the query's English lexemes in query order (stop words
+# have none; a hyphenated word or a URL is judged by its parts, not as a whole; one
+# entry per stem, under its first spelling), and how many of the texts contain each.
+TERM_SUPPORT_SQL = """
+WITH terms AS (
+  SELECT DISTINCT ON (d.lexemes[1]) d.token, d.lexemes[1] AS lexeme, d.ord
+  FROM ts_debug('english', $1) WITH ORDINALITY
+       AS d(alias, description, token, dictionaries, dictionary, lexemes, ord)
+  WHERE cardinality(d.lexemes) > 0
+    AND d.alias NOT IN ('asciihword', 'hword', 'numhword', 'url')
+  ORDER BY d.lexemes[1], d.ord
+), picked AS (SELECT token, lexeme, ord FROM terms ORDER BY ord LIMIT $3),
+fragments AS (
+  SELECT tsvector_to_array(to_tsvector('english', f)) AS lexemes
+  FROM unnest($2::text[]) AS f
+)
+SELECT p.token, count(fr.lexemes) AS fragments
+FROM picked p LEFT JOIN fragments fr ON p.lexeme = ANY(fr.lexemes)
+GROUP BY p.token, p.ord
+ORDER BY p.ord
+"""
+
 
 @dataclass
 class CatalogHit:
@@ -237,6 +259,19 @@ class CatalogStore:
         async with pool.acquire() as conn:
             rows = await conn.fetch(sql, tenant, entity_ids)
         return {row["entity_id"] for row in rows}
+
+    async def query_term_support(
+        self, *, query: str, texts: list[str], max_terms: int
+    ) -> list[tuple[str, int]]:
+        """The query's content words, as typed, and how many of `texts` contain each.
+
+        Pure text search (add-answerability-check, design D2): no table is read, so
+        only the texts the caller already receives are counted.
+        """
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(TERM_SUPPORT_SQL, query, texts, max_terms)
+        return [(r["token"], int(r["fragments"])) for r in rows]
 
     async def get_evidence_chunks(self, *, tenant: str, edge_id: str) -> list[dict[str, Any]]:
         """Return compact catalog references supporting a graph edge."""

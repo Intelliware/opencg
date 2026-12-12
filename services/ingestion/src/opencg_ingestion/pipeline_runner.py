@@ -30,6 +30,7 @@ from opentelemetry import trace
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.graph_writer import write_code_graph
+from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_version
 from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
@@ -352,22 +353,17 @@ def _materialised_code_path(doc: GitDocument, path: Path) -> Iterator[Path]:
 async def _extract_code(
     tracer: trace.Tracer, doc: GitDocument, path: Path
 ) -> tuple[list, dict | None]:
-    """Run the symbol chunker AND capture the raw graphify result.
+    """Extract the file once; chunk it AND keep the raw graphify result.
 
     Wrapped in an OTel span (`pipeline.graph_extract_code`) with zero token
     counts so observability tooling sees the deterministic extractor.
     Failures fall back to text chunking for embedding and skip the graph.
     """
-    import graphify
-    import graphify.extract as gex
-
     start = time.perf_counter()
     with stage_span(tracer, "pipeline.graph_extract_code", current_correlation_id()) as span:
         span.set_attribute("model", "graphifyy")
         span.set_attribute("provider", "graphifyy")
-        span.set_attribute(
-            "extractor_version", f"graphifyy/{getattr(graphify, '__version__', '0.0.0')}"
-        )
+        span.set_attribute("extractor_version", extractor_version())
         span.set_attribute("tokens_in", 0)
         span.set_attribute("tokens_out", 0)
         try:
@@ -375,8 +371,13 @@ async def _extract_code(
             # the body under its real repo-relative name (the temp tree is torn
             # down when the context exits — including on the failure path below).
             with _materialised_code_path(doc, path) as use_path:
-                graphify_result = gex.extract([use_path], parallel=False)
-                chunks = chunk_code_by_symbols(use_path, doc.body)
+                repo_root = (
+                    None
+                    if use_path == path
+                    else use_path.parents[len(_safe_relpath(doc, path).parts) - 1]
+                )
+                graphify_result = extract_code_graph(use_path, repo_root=repo_root)
+                chunks = chunk_code_by_symbols(use_path, doc.body, graph=graphify_result)
                 span.set_attribute("symbols", len(graphify_result.get("nodes", [])))
                 span.set_attribute("chunks", len(chunks))
         except Exception as exc:

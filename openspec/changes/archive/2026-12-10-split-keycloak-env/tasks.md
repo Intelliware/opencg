@@ -158,6 +158,15 @@ Run these before writing the code that relies on each one (design.md, "To verify
 
 ## 7. Finish
 
-- [ ] 7.1 Commit, push and open the pull request; CI `static`, `stack`, `observability` and `dependency-review` checks pass
-- [ ] 7.2 After `add-identity-and-opa` is archived (this delta modifies two of its `identity-access` requirements), run `openspec archive split-keycloak-env` and delete the `split-keycloak-env` item from `ROADMAP.md` in the same pull request
-- [ ] 7.3 Tick `add-identity-and-opa` task 15.8, or note in its archive that this change closes it
+- [x] 7.1 Commit, push and open the pull request; CI `static`, `stack`, `observability` and `dependency-review` checks pass (Done: merged as #17 with all four checks green.)
+- [x] 7.2 After `add-identity-and-opa` is archived (this delta modifies two of its `identity-access` requirements), run `openspec archive split-keycloak-env` and delete the `split-keycloak-env` item from `ROADMAP.md` in the same pull request (Done: `add-identity-and-opa` was archived on 2026-12-01; this change was archived on 2026-12-10.)
+- [x] 7.3 Tick `add-identity-and-opa` task 15.8, or note in its archive that this change closes it (Done at archive: 15.8 is ticked and its disposition row names this change.)
+
+## Disposition at archive (2026-12-10)
+
+| Task | Disposition |
+|---|---|
+| 6.2–6.7 Live-stack and by-hand checks | Carried to roadmap `run-live-stack-checks`. The unit and script tests behind each one (6.1) are green |
+| 7.1 Commit, push, open the PR | Done: merged as #17 |
+| 7.2 Archive | Done |
+| 7.3 `add-identity-and-opa` 15.8 | Done: ticked in its archive |

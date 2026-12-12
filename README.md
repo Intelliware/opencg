@@ -222,6 +222,8 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 
 Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.
 
+When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
+
 ## Status and roadmap
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:
@@ -256,4 +258,4 @@ Contributions are welcome. Every feature starts as an [OpenSpec](https://github.
 
 ## License
 
-[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) for symbol extraction across 28 tree-sitter languages. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).
+[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) to find the symbols in source code. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).

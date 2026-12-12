@@ -49,7 +49,7 @@
 - [x] 7.1 Fresh clone: `make demo-up && make demo-seed CORPUS=juniper-bay && make demo-corpus-smoke`. Record the timings and the coverage numbers in the pull request. Run from the published release on the existing dev stack, with `demo/.corpus` emptied first (not on empty volumes, to keep the owner's dev data): downloaded, checksum verified, 42 folders loaded in 12m28s, counts match, no leaks across 345 questions, answering document in the top 10 for 319/345 (92.5%); the smoke check took 27 minutes
 - [x] 7.2 `make ci-static`, `make test-scripts`, `make opa-test`, `make demo-smoke` and `make smoke` are green. CI is unchanged and never downloads the corpus. Locally: lint, typecheck, every test suite (Python 75/131/96, TypeScript 165, scripts 74), OPA 34/34, check-docs, check-roadmap, openspec-validate 17/17 and secrets-scan pass. `demo-smoke` with the corpus loaded: see 3.3
 - [x] 7.3 `openspec validate add-demo-corpus --strict`. Commit, push, open the pull request
-- [ ] 7.4 After merge: `openspec archive add-demo-corpus`, and delete the roadmap item in the same pull request
+- [x] 7.4 After merge: `openspec archive add-demo-corpus`, and delete the roadmap item in the same pull request (Done: merged as #12 and #13, archived on 2026-12-10.)
 - [x] 7.5 Owner decision (2026-12-07): match leak terms only in corpus fragments, so a generic phrase in a public pack document isn't reported as a leak (design D6, Risks). `fragment_leaks` in `corpus.py`, with unit tests for a corpus hit, a pack fragment carrying a leak term, and a confidential pack fragment
 
 ## 8. Review fixes ([#10](https://github.com/Intelliware/opencg/pull/10))

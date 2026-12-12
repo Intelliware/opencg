@@ -280,6 +280,41 @@ async def test_live_entity_ids_empty_input_skips_the_database():
     assert await store.live_entity_ids(tenant="default", entity_ids=[]) == set()
 
 
+# --- coverage term support (add-answerability-check, design D2) ---------------
+
+
+@pytest.mark.asyncio
+async def test_query_term_support_binds_query_texts_and_limit():
+    conn = _Conn(
+        fetch_rows=[[{"token": "Kestrel", "fragments": 0}, {"token": "fee", "fragments": 2}]]
+    )
+    store = _store_with(conn)
+    rows = await store.query_term_support(
+        query="What is the Kestrel fee?", texts=["Fees\nThe fee is $45.", "fee table"], max_terms=32
+    )
+    assert rows == [("Kestrel", 0), ("fee", 2)]
+    (kind, sql, args) = conn.calls[0]
+    assert kind == "fetch"
+    assert args == ("What is the Kestrel fee?", ["Fees\nThe fee is $45.", "fee table"], 32)
+    # The query's words, English stemming, one entry per stem, query order.
+    assert "ts_debug('english', $1) WITH ORDINALITY" in sql
+    assert "DISTINCT ON (d.lexemes[1])" in sql
+    assert "cardinality(d.lexemes) > 0" in sql
+    assert "LIMIT $3" in sql
+    assert "ORDER BY p.ord" in sql
+    # Hyphenated words and URLs count by their parts only.
+    assert "d.alias NOT IN ('asciihword', 'hword', 'numhword', 'url')" in sql
+    # Only the texts passed in are matched: no table is read.
+    assert "to_tsvector('english', f)" in sql
+    assert "unnest($2::text[])" in sql
+    assert "opencg.entity" not in sql
+    # Every term comes back, with zero when no text contains it: count(*) would count
+    # the LEFT JOIN's null row as one fragment.
+    assert "LEFT JOIN fragments fr ON p.lexeme = ANY(fr.lexemes)" in sql
+    assert "count(fr.lexemes) AS fragments" in sql
+    assert "count(*)" not in sql
+
+
 # --- keyword leg SQL (improve-retrieval-basics, design D1, D2, D6) ------------
 
 from opencg_pipeline.storage.catalog import lexical_search_sql  # noqa: E402
