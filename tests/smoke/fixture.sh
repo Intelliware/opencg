@@ -10,13 +10,16 @@
 #   tests/smoke/fixture.sh ingest RUN_ID [stub|cloud]
 #   tests/smoke/fixture.sh remove RUN_ID
 #   tests/smoke/fixture.sh paths  RUN_ID            # prints dir=… and prefix=…
+#   tests/smoke/fixture.sh prune  [KEEP_ID…]        # prune earlier copies (no deadline)
+#   tests/smoke/fixture.sh adopt  [--yes]           # once: let the prune remove copies made
+#                                                   # before fixture commits were recorded (asks first)
 set -euo pipefail
 
 # shellcheck source=tests/smoke/lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 usage() {
-  sed -n '2,12p' "$0" >&2
+  sed -n '2,15p' "$0" >&2
   exit 2
 }
 
@@ -48,6 +51,49 @@ case "$command" in
       docker compose -f "$ROOT/infra/compose/docker-compose.yml" "${env_files[@]}" \
         --profile dev --profile idp rm -sf keycloak >/dev/null 2>&1 || true
     fi
+    exit 0
+    ;;
+  prune)
+    # Tokens only if the running pipeline is in oidc mode (fixture_prune decides).
+    auth_init
+    # The prune runs in the background, in its own process group: bash runs a
+    # trap only once its foreground command returns, so a TERM would otherwise
+    # wait for prune.py's request to finish. The EXIT trap stops that group,
+    # then the in-container helper, then removes the token files; INT and TERM
+    # exit through it.
+    prune_pid=""
+    stop_prune() {
+      local tries=0
+      if [ -n "$prune_pid" ]; then
+        kill -TERM -- "-$prune_pid" >/dev/null 2>&1 || true
+        # Reaped first: a zombie leader still counts as a group member (Linux).
+        wait "$prune_pid" 2>/dev/null || true
+        while kill -0 -- "-$prune_pid" >/dev/null 2>&1; do
+          if [ "$tries" -ge 50 ]; then
+            kill -KILL -- "-$prune_pid" >/dev/null 2>&1 || true
+            break
+          fi
+          sleep 0.1
+          tries=$((tries + 1))
+        done
+        kill_prune_helpers
+      fi
+      auth_cleanup
+    }
+    trap stop_prune EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    set -m
+    fixture_prune "$@" </dev/null &
+    prune_pid=$!
+    set +m
+    status=0
+    wait "$prune_pid" || status=$?
+    prune_pid=""
+    exit "$status"
+    ;;
+  adopt)
+    fixture_adopt "$@"
     exit 0
     ;;
   sql)

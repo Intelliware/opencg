@@ -5,9 +5,16 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string;
   children: ReactNode;
+  prefetch?: boolean | null;
+  replace?: boolean;
+  scroll?: boolean;
 }
 
-export default function Link({ href, children, ...rest }: LinkProps) {
+// next/link's own props: passed to <a>, React warns they are not attributes.
+const NEXT_ONLY = new Set(["prefetch", "replace", "scroll"]);
+
+export default function Link({ href, children, ...props }: LinkProps) {
+  const rest = Object.fromEntries(Object.entries(props).filter(([key]) => !NEXT_ONLY.has(key)));
   return (
     <a href={href} {...rest}>
       {children}

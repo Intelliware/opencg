@@ -7,13 +7,7 @@ import { EntityDetail } from "@/components/EntityDetail";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
-export function EntityDetailView({
-  entity,
-  canEditDescription = false,
-}: {
-  entity: Entity;
-  canEditDescription?: boolean;
-}) {
+export function EntityDetailView({ entity, canEditDescription = false, showTitle = true }: { entity: Entity; canEditDescription?: boolean; showTitle?: boolean }) {
   const router = useRouter();
   const [showFullBody, setShowFullBody] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,12 +64,13 @@ export function EntityDetailView({
     <>
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
-        <div className="mb-3 rounded-md border border-destructive/50 p-3 text-sm text-red-600 dark:text-red-400">
+        <div className="mb-3 rounded-md border border-danger/50 p-3 text-sm text-danger-fg">
           {error}
         </div>
       ) : null}
       <EntityDetail
         entity={entity}
+        showTitle={showTitle}
         showFullBody={showFullBody}
         onToggleFullBody={() => setShowFullBody((v) => !v)}
         onTombstone={busy ? undefined : handleTombstone}
