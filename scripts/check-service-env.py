@@ -163,6 +163,33 @@ def load_compose(path: Path) -> dict:
     return data.get("services") or {}
 
 
+def duplicate_keys(path: Path) -> list[tuple[str, int]]:
+    """`(key, line)` for each key repeated in one mapping.
+
+    PyYAML keeps the last value without a word, while Docker Compose refuses
+    the file, so a repeated setting would pass this check and break `up`.
+    """
+    found: list[tuple[str, int]] = []
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = loader.construct_object(key_node)
+            if key in seen:
+                found.append((str(key), key_node.start_mark.line + 1))
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+    Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    yaml.load(path.read_text(), Loader=Loader)
+    return found
+
+
 # --- what a service reads ------------------------------------------------------------------
 
 
@@ -366,6 +393,11 @@ def check(root: Path) -> list[str]:
 
     for path, services in composes.items():
         rel = path.relative_to(root)
+        for key, line in duplicate_keys(path):
+            problems.append(
+                f"{rel}:{line}: `{key}` is defined twice in one mapping; Docker Compose "
+                "refuses the file"
+            )
         for name, service in services.items():
             if isinstance(service, dict) and "env_file" in service:
                 problems.append(
