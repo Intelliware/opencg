@@ -30,7 +30,10 @@ OIDC_ISSUER := $(call env_value,OPENCG__AUTH__OIDC__ISSUER)
 KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)
 BUNDLED_ISSUER := $(strip $(findstring //localhost:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //127.0.0.1:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //keycloak:,$(OIDC_ISSUER)))
 BUNDLED_IDP := $(if $(filter oidc,$(AUTH_MODE)),$(if $(OIDC_ISSUER),$(BUNDLED_ISSUER),yes))
-PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
+# RERANK=1 adds the optional `reranker` service (compose profile `rerank`) that the
+# pipeline's rerank stage calls when OPENCG__RETRIEVAL__RERANK__ENABLED=true.
+RERANK_PROFILE := $(if $(filter 1,$(RERANK)),--profile rerank)
+PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp) $(RERANK_PROFILE)
 # Preflight before anything starts the stack: refuses Keycloak secrets left in
 # .env and, with --keycloak, creates .env.keycloak (dev/test) and Keycloak's
 # database. See scripts/keycloak-env.sh.
@@ -38,8 +41,9 @@ KEYCLOAK_ENV := ./scripts/keycloak-env.sh
 KEYCLOAK_FLAG := $(if $(BUNDLED_IDP),--keycloak)
 # e2e and e2e-ui start Keycloak themselves unless OPENCG_TEST_AUTH_MODE=none.
 E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TEST_AUTH_MODE),oidc))),--keycloak)
-# down/down-v always name `idp` so a Keycloak started earlier is removed too.
-PROFILES_ALL := --profile dev --profile idp
+# down/down-v always name `idp` and `rerank` so a Keycloak or reranker started
+# earlier is removed too.
+PROFILES_ALL := --profile dev --profile idp --profile rerank
 
 .PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
@@ -55,7 +59,7 @@ up: ## Start the dev stack (foreground)
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up
 
-up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode)
+up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode; RERANK=1 adds the reranker)
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
@@ -173,14 +177,15 @@ e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST
 
 # Demo (add-showcase-seed-packs; docs/DEMO.md): the stack in oidc mode with the
 # bundled Keycloak and the demo overlay, which mounts demo/packs into ingestion.
-# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo.
+# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo,
+# and RERANK=1 the reranker.
 DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \
 	$(if $(OBS),-f infra/compose/docker-compose.observability.yml) \
-	--env-file .env $(KC_ENV_FILE) --profile dev --profile idp
+	--env-file .env $(KC_ENV_FILE) --profile dev --profile idp $(RERANK_PROFILE)
 PACK ?= all
 
-demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
+demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana, RERANK=1 the reranker)
 	@env="$${OPENCG__ENVIRONMENT-$$(. ./scripts/keycloak-env.sh && kenv_get .env OPENCG__ENVIRONMENT 2>/dev/null)}"; \
 	[ "$$env" = dev ] || { printf '✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got %s)\n' "'$${env:-production}'" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)

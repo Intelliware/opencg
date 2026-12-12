@@ -22,6 +22,11 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Reranking and compression** (`add-rerank-and-compression`), both off by default until the benchmark keeps them:
+  - a rerank stage after access control scores up to `max(top_k, 20)` allowed candidates with a local cross-encoder (`bge-reranker-v2-m3` on a pinned llama.cpp server, the optional `reranker` service in the `rerank` compose profile, `make up-d RERANK=1`) and keeps the best `top_k`. It goes through a new `Reranker` provider protocol and `/v1/rerank` adapter, counts its tokens and zero cost under `stage="rerank"`, and falls back to fused order if the reranker fails;
+  - a compression stage drops duplicate text, then whole fragments that don't fit the budget, and shortens the best fragment (marked ` […]`) only when nothing whole fits;
+  - switches `OPENCG__RETRIEVAL__RERANK__ENABLED` and `OPENCG__RETRIEVAL__COMPRESSION__ENABLED`; audit decisions `rerank_cut` and `duplicate`, `rerank_score` and `truncated` fields, `model_versions.reranker` and `retriever_versions.compress`;
+  - the benchmark harness renders the compose configuration it hashes with the same env files the demo stack starts with.
 - **Structured-data routing, off by default** (`add-structured-data-routing`). Configure one external MCP server, such as auto-ontology, under `OPENCG__ROUTING__STRUCTURED__*`. When coverage is `none` or `weak` and the question asks for a figure ("how many", "total" or a configured term), `/retrieve` and `retrieve_for_context` carry `routing`:
   - in `hint` mode, the server's name and tool, with a note to ask it;
   - in `forward` mode, the server's answer, asked with the caller's own OIDC token, sent only when the token names the server's audience; never an API key or a shared credential.
