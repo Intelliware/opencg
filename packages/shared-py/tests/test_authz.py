@@ -142,3 +142,76 @@ async def test_admin_decision_malformed_fails_closed():
             await client.decide(identity=ALICE, auth_method="none", action="graph.read")
     finally:
         await client.close()
+
+
+CLS = f"{OPA}/v1/data/opencg/entitlement/classification_filter"
+
+
+async def _classifications():
+    client = OpaClient(OPA, timeout_ms=200)
+    try:
+        return await client.entitled_classifications(
+            identity=ALICE, auth_method="oidc", request={"tool": "entity.list"}
+        )
+    finally:
+        await client.close()
+
+
+@respx.mock
+async def test_entitled_classifications_returns_the_set():
+    route = respx.post(CLS).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "result": {
+                    "classifications": ["internal", "public"],
+                    "package": "opencg.entitlement",
+                    "revision": "abc",
+                }
+            },
+        )
+    )
+    result = await _classifications()
+    assert result.classifications == frozenset({"internal", "public"})
+    assert result.package == "opencg.entitlement"
+    assert result.revision == "abc"
+    assert route.call_count == 1
+    body = route.calls[0].request.read().replace(b" ", b"")
+    assert b'"roles":["reader"]' in body
+    assert b'"tool":"entity.list"' in body
+    assert b"candidates" not in body
+
+
+@respx.mock
+async def test_entitled_classifications_empty_list_is_valid():
+    respx.post(CLS).mock(return_value=httpx.Response(200, json={"result": {"classifications": []}}))
+    result = await _classifications()
+    assert result.classifications == frozenset()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500),
+        httpx.Response(403),
+        httpx.Response(200, json={}),  # policy not loaded: no result
+        httpx.Response(200, json={"result": {}}),  # missing classifications
+        httpx.Response(200, json={"result": {"classifications": "public"}}),  # not a list
+        httpx.Response(200, json={"result": {"classifications": {"public": True}}}),
+        httpx.Response(200, json={"result": {"classifications": ["public", 3]}}),  # non-string
+        httpx.Response(200, json={"result": {"classifications": [None]}}),
+        httpx.Response(200, text="not json"),
+    ],
+)
+@respx.mock
+async def test_entitled_classifications_fails_closed(response):
+    respx.post(CLS).mock(return_value=response)
+    with pytest.raises(PolicyUnavailable):
+        await _classifications()
+
+
+@respx.mock
+async def test_entitled_classifications_transport_error_fails_closed():
+    respx.post(CLS).mock(side_effect=httpx.ConnectError("refused"))
+    with pytest.raises(PolicyUnavailable):
+        await _classifications()

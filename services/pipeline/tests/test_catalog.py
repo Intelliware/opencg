@@ -95,16 +95,19 @@ async def test_list_entities_no_filters():
         ],
         fetchval_rows=[1],
     )
-    rows, total = await _store_with(conn).list_entities(tenant="default")
+    rows, total = await _store_with(conn).list_entities(
+        tenant="default", classifications={"public", "internal"}
+    )
 
     assert total == 1
     assert rows[0]["entity_id"] == "e1"
 
     list_sql = conn.calls[0][1]
     assert "tenant = $1" in list_sql
+    assert "classification = ANY($2::text[])" in list_sql
     assert "source = " not in list_sql
-    # Pagination params come after the tenant arg.
-    assert conn.calls[0][2] == ("default", 50, 0)
+    # Pagination params come after the tenant and entitled classifications.
+    assert conn.calls[0][2] == ("default", ["internal", "public"], 50, 0)
 
 
 @pytest.mark.asyncio
@@ -115,16 +118,81 @@ async def test_list_entities_all_filters_param_ordering():
         source="git",
         classification="internal",
         freshness_state="fresh",
+        classifications={"public", "internal"},
         limit=10,
         offset=20,
     )
 
     sql, args = conn.calls[0][1], conn.calls[0][2]
-    assert "source = $2" in sql
-    assert "classification = $3" in sql
-    assert "freshness_state = $4" in sql
-    assert "LIMIT $5 OFFSET $6" in sql
-    assert args == ("default", "git", "internal", "fresh", 10, 20)
+    assert "classification = ANY($2::text[])" in sql
+    assert "source = $3" in sql
+    assert "classification = $4" in sql
+    assert "freshness_state = $5" in sql
+    assert "LIMIT $6 OFFSET $7" in sql
+    assert args == ("default", ["internal", "public"], "git", "internal", "fresh", 10, 20)
+
+
+@pytest.mark.asyncio
+async def test_list_entities_count_uses_the_same_entitled_filter():
+    """`total` counts eligible rows only: the count query carries the same set."""
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[5600])
+    _, total = await _store_with(conn).list_entities(
+        tenant="default", classifications=["public", "internal"], limit=50, offset=100
+    )
+
+    assert total == 5600
+    kind, count_sql, count_args = conn.calls[1]
+    assert kind == "fetchval"
+    assert "count(*)" in count_sql
+    assert "classification = ANY($2::text[])" in count_sql
+    assert count_args == ("default", ["internal", "public"])
+
+
+@pytest.mark.asyncio
+async def test_list_entities_sorts_stably_with_an_entity_id_tie_breaker():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(tenant="default", classifications={"internal"})
+
+    assert "ORDER BY updated_at DESC, entity_id" in conn.calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_count_entities_by_source_groups_visible_rows():
+    conn = _Conn(fetch_rows=[[{"source": "git", "count": 5600}, {"source": "wiki", "count": 3}]])
+    rows = await _store_with(conn).count_entities_by_source(
+        tenant="default", classifications={"public", "internal"}
+    )
+
+    assert rows == [{"source": "git", "count": 5600}, {"source": "wiki", "count": 3}]
+    assert len(conn.calls) == 1
+    kind, sql, args = conn.calls[0]
+    assert kind == "fetch"
+    assert "classification = ANY($2::text[])" in sql
+    assert "GROUP BY source" in sql
+    assert "ORDER BY count DESC, source" in sql
+    # Same rows as an unfiltered list: tombstoned rows are counted too.
+    assert "tombstoned_at" not in sql
+    assert args == ("default", ["internal", "public"])
+
+
+@pytest.mark.asyncio
+async def test_live_entity_classifications_returns_catalogue_classification():
+    conn = _Conn(fetch_rows=[[{"entity_id": "a", "classification": "confidential:legal"}]])
+    live = await _store_with(conn).live_entity_classifications(
+        tenant="default", entity_ids=["a", "b"]
+    )
+
+    assert live == {"a": "confidential:legal"}
+    _, sql, args = conn.calls[0]
+    assert "tombstoned_at IS NULL" in sql
+    assert "entity_id = ANY($2::uuid[])" in sql
+    assert args == ("default", ["a", "b"])
+
+
+@pytest.mark.asyncio
+async def test_live_entity_classifications_empty_input_skips_the_database():
+    store = CatalogStore("postgresql://unused")
+    assert await store.live_entity_classifications(tenant="default", entity_ids=[]) == {}
 
 
 @pytest.mark.asyncio
@@ -234,6 +302,93 @@ async def test_tombstone_missing_returns_none():
     conn = _Conn(fetchrow_rows=[None])
     out = await _store_with(conn).tombstone(tenant="default", entity_id="missing")
     assert out is None
+
+
+@pytest.mark.asyncio
+async def test_tombstone_without_guard_keeps_the_admin_sql():
+    conn = _Conn(fetchrow_rows=[None])
+    await _store_with(conn).tombstone(tenant="default", entity_id="e1")
+    _, sql, args = conn.calls[0]
+    assert "updated_at <" not in sql and "tombstoned_at IS NULL" not in sql
+    assert args == ("default", "e1")
+
+
+@pytest.mark.asyncio
+async def test_tombstone_written_before_guards_live_older_rows_only():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(fetchrow_rows=[None])
+    audited: list[object] = []
+
+    async def on_conn(c):
+        audited.append(c)
+
+    out = await _store_with(conn).tombstone(
+        tenant="default", entity_id="e1", on_conn=on_conn, written_before=started
+    )
+    _, sql, args = conn.calls[0]
+    assert "AND tombstoned_at IS NULL AND updated_at < $3" in sql
+    assert args == ("default", "e1", started)
+    # A row rewritten (or tombstoned) since is not updated, so no audit row.
+    assert out is None and audited == []
+
+
+@pytest.mark.asyncio
+async def test_tombstone_runs_on_conn_inside_the_update_transaction():
+    conn = _Conn(fetchrow_rows=[{"entity_id": "e1", "tombstoned_at": datetime(2026, 12, 10)}])
+    audited: list[object] = []
+
+    async def on_conn(c):
+        audited.append(c)
+
+    await _store_with(conn).tombstone(
+        tenant="default", entity_id="e1", on_conn=on_conn, written_before=datetime(2026, 12, 11)
+    )
+    assert audited == [conn]
+
+
+@pytest.mark.asyncio
+async def test_now_reads_the_database_clock():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(fetchval_rows=[started])
+    assert await _store_with(conn).now() == started
+    assert conn.calls[0][1] == "SELECT now()"
+
+
+@pytest.mark.asyncio
+async def test_stale_entities_is_prefix_scoped_live_and_chunks_first():
+    started = datetime(2026, 12, 10, 12, 0)
+    conn = _Conn(
+        fetch_rows=[
+            [
+                {"entity_id": "c1", "parent_entity_id": "p1"},
+                {"entity_id": "p1", "parent_entity_id": None},
+            ]
+        ]
+    )
+    rows = await _store_with(conn).stale_entities(
+        tenant="default", source="git", uri_prefix="git://my_repo%/", written_before=started
+    )
+    assert rows == [("c1", "p1"), ("p1", None)]
+    _, sql, args = conn.calls[0]
+    # starts_with takes `_` and `%` literally; LIKE would read them as wildcards.
+    assert "starts_with(source_uri, $3)" in sql and "LIKE" not in sql
+    assert "tombstoned_at IS NULL" in sql and "updated_at < $4" in sql
+    assert "ORDER BY (parent_entity_id IS NULL), entity_id" in sql
+    assert args == ("default", "git", "git://my_repo%/", started)
+
+
+@pytest.mark.asyncio
+async def test_tombstoned_chunk_ids_is_prefix_scoped():
+    conn = _Conn(fetch_rows=[[{"entity_id": "c1"}, {"entity_id": "c2"}]])
+    ids = await _store_with(conn).tombstoned_chunk_ids(
+        tenant="default", source="git", uri_prefix="git://a_b/"
+    )
+    assert ids == ["c1", "c2"]
+    _, sql, args = conn.calls[0]
+    assert "tenant = $1 AND source = $2" in sql
+    assert "starts_with(source_uri, $3)" in sql and "LIKE" not in sql
+    assert "parent_entity_id IS NOT NULL" in sql and "tombstoned_at IS NOT NULL" in sql
+    assert args == ("default", "git", "git://a_b/")
 
 
 @pytest.mark.asyncio

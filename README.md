@@ -66,7 +66,7 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
 
-   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none tombstoned=0`.
 
 4. Ask the pipeline a question directly:
 
@@ -128,6 +128,8 @@ Every request from an AI tool runs the same stages. Each one answers a single qu
 | Identity | Who is asking? | Reads the caller's access token, or uses the local stub identity |
 | Hybrid retrieval | What is relevant? | Searches by meaning (Qdrant) and by keyword (Postgres full-text), then fuses the two rankings |
 | Entitle | What may they see? | Asks OPA about each candidate's classification against the caller's roles, and drops what is denied |
+| Rerank (optional) | Which passages answer best? | A local cross-encoder reads the question with each allowed passage and puts the best answers first |
+| Compress (optional) | How to fit more? | Drops repeats, then whole passages that don't fit, before cutting any text |
 | Assemble | What fits? | Keeps the best allowed fragments that fit the token budget |
 | Audit | What happened? | Writes one append-only row with every decision, the policy revision, tokens and cost |
 
@@ -233,7 +235,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, and optional Prometheus, Tempo and Grafana dashboards (`make up-obs`).
 
-Not built yet: connectors beyond git, intent classification, reranking, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
+Reranking and compression are built and off by default while the benchmark measures them ([`docs/OPERATIONS.md`](./docs/OPERATIONS.md#reranking-and-compression)). Not built yet: connectors beyond git, intent classification, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 
 ## Documentation
 

@@ -81,13 +81,24 @@ def redact_compose(config_text: str) -> str:
     return "\n".join(lines)
 
 
-def compose_config(cwd: Path = ROOT) -> str:
-    """The demo stack's effective compose configuration. Read-only: starts nothing."""
+def compose_config_command(cwd: Path = ROOT) -> list[str]:
+    """`docker compose config` with the env files the demo stack starts with, so the
+    rendered values (the retrieval switches among them) are the running stack's.
+    Each env file is passed only when it exists: Compose exits on a missing one."""
     cmd = ["docker", "compose"]
     for f in COMPOSE_FILES:
         cmd += ["-f", f]
-    cmd += ["--profile", "dev", "--profile", "idp", "config"]
-    out = subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True)
+    for env_file in (".env", ".env.keycloak"):
+        if (cwd / env_file).is_file():
+            cmd += ["--env-file", env_file]
+    return [*cmd, "--profile", "dev", "--profile", "idp", "config"]
+
+
+def compose_config(cwd: Path = ROOT) -> str:
+    """The demo stack's effective compose configuration. Read-only: starts nothing."""
+    out = subprocess.run(
+        compose_config_command(cwd), cwd=cwd, check=True, capture_output=True, text=True
+    )
     return redact_compose(out.stdout)
 
 

@@ -58,3 +58,15 @@ planning:
     A2: {input: 18000, output: 1500}
     A2b: {input: 18000, output: 1500}
     A3: {input: 18000, output: 1500}
+
+# Public datasets (add-public-benchmarks D4, D6, D11). The sample seed is fixed before
+# any public run; a different seed or size is a different, non-comparable question set.
+public:
+  sample_seed: "2a92ea91cd8c555a"
+  per_type: 100
+  # MultiHop-RAG's categories fill gemma's window, so A1 plans for the whole window
+  # (262,144 tokens less the 16,000-token reserve) instead of a Juniper Bay division.
+  planning:
+    multihop-rag:
+      tokens_per_conversation:
+        A1: {input: 246000, cached_fraction: 0.0, output: 800}

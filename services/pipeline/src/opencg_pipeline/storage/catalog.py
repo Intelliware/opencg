@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -130,15 +132,23 @@ class CatalogStore:
         source: str | None = None,
         classification: str | None = None,
         freshness_state: str | None = None,
+        classifications: Iterable[str],
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        """Admin-side list with indexed filters. Returns (rows, total)."""
+        """Admin-side list with indexed filters. Returns (rows, total).
+
+        Only rows whose classification is in `classifications` (the caller's
+        entitled set, from OPA) are eligible, so every page is full while
+        visible rows remain and `total` counts visible rows only. `entity_id`
+        breaks `updated_at` ties so pages never overlap or skip.
+        """
         pool = self._require_pool()
         # Build WHERE clause with optional filters; each filter only kicks in if
-        # supplied, and they all reference indexed columns.
-        clauses = ["tenant = $1"]
-        params: list[Any] = [tenant]
+        # supplied, and they all reference indexed columns
+        # (`entity_classification_ix` serves the entitled set).
+        clauses = ["tenant = $1", "classification = ANY($2::text[])"]
+        params: list[Any] = [tenant, sorted(classifications)]
         if source is not None:
             params.append(source)
             clauses.append(f"source = ${len(params)}")
@@ -155,7 +165,7 @@ class CatalogStore:
                classification, freshness_state, updated_at, tombstoned_at
         FROM opencg.entity
         WHERE {where}
-        ORDER BY updated_at DESC
+        ORDER BY updated_at DESC, entity_id
         LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}
         """
         count_sql = f"SELECT count(*) FROM opencg.entity WHERE {where}"
@@ -164,6 +174,26 @@ class CatalogStore:
             rows = await conn.fetch(list_sql, *params, limit, offset)
             total = await conn.fetchval(count_sql, *params)
         return [dict(r) for r in rows], int(total or 0)
+
+    async def count_entities_by_source(
+        self, *, tenant: str, classifications: Iterable[str]
+    ) -> list[dict[str, Any]]:
+        """Entity counts per source over the caller's entitled classifications.
+
+        Counts the same rows as an unfiltered `list_entities` (tombstoned rows
+        included), sorted by count descending, then source.
+        """
+        pool = self._require_pool()
+        sql = """
+        SELECT source, count(*) AS count
+        FROM opencg.entity
+        WHERE tenant = $1 AND classification = ANY($2::text[])
+        GROUP BY source
+        ORDER BY count DESC, source
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, sorted(classifications))
+        return [{"source": r["source"], "count": int(r["count"])} for r in rows]
 
     async def get_entity_with_lineage(
         self, *, tenant: str, entity_id: str
@@ -221,32 +251,88 @@ class CatalogStore:
             return data
 
     async def tombstone(
-        self, *, tenant: str, entity_id: str, on_conn: Any | None = None
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        on_conn: Any | None = None,
+        written_before: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Soft delete. Idempotent — re-tombstoning preserves the original timestamp.
 
         `on_conn(conn)` runs in the same transaction after a successful update
-        (the pipeline writes its access audit row there).
+        (the pipeline writes its access audit row there). With `written_before`,
+        only a live row last written before that time is tombstoned, so a row
+        another writer touched since is left alone and gets no audit row.
         """
         pool = self._require_pool()
-        sql = """
+        guard = ""
+        args: list[Any] = [tenant, entity_id]
+        if written_before is not None:
+            args.append(written_before)
+            guard = " AND tombstoned_at IS NULL AND updated_at < $3"
+        sql = f"""
         UPDATE opencg.entity
         SET tombstoned_at = COALESCE(tombstoned_at, now())
-        WHERE tenant = $1 AND entity_id = $2
+        WHERE tenant = $1 AND entity_id = $2{guard}
         RETURNING entity_id::text, tenant, source, source_uri, title,
                   classification, freshness_state, updated_at, tombstoned_at
         """
         async with pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(sql, tenant, entity_id)
+            row = await conn.fetchrow(sql, *args)
             if row is not None and on_conn is not None:
                 await on_conn(conn)
         return dict(row) if row else None
 
+    async def now(self) -> datetime:
+        """The database clock, so run-start comparisons with `updated_at` share one clock."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            return await conn.fetchval("SELECT now()")
+
+    async def stale_entities(
+        self, *, tenant: str, source: str, uri_prefix: str, written_before: datetime
+    ) -> list[tuple[str, str | None]]:
+        """Live `(entity_id, parent_entity_id)` rows under `uri_prefix` last written
+        before `written_before`, chunks first.
+
+        `starts_with`, not LIKE: a repository name may contain `_` or `%`.
+        """
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, parent_entity_id::text
+        FROM opencg.entity
+        WHERE tenant = $1 AND source = $2
+          AND starts_with(source_uri, $3)
+          AND tombstoned_at IS NULL
+          AND updated_at < $4
+        ORDER BY (parent_entity_id IS NULL), entity_id
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, source, uri_prefix, written_before)
+        return [(r["entity_id"], r["parent_entity_id"]) for r in rows]
+
+    async def tombstoned_chunk_ids(self, *, tenant: str, source: str, uri_prefix: str) -> list[str]:
+        """IDs of every tombstoned chunk under `uri_prefix` (whose vector points serve nothing)."""
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text
+        FROM opencg.entity
+        WHERE tenant = $1 AND source = $2
+          AND starts_with(source_uri, $3)
+          AND parent_entity_id IS NOT NULL
+          AND tombstoned_at IS NOT NULL
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, source, uri_prefix)
+        return [r["entity_id"] for r in rows]
+
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         """The subset of `entity_ids` that exist and are not tombstoned.
 
-        Tombstoning never touches Qdrant, so anything served from the vector
-        index must pass through this before it reaches a caller.
+        An admin tombstone leaves the Qdrant point in place, and the ingestion
+        sweep deletes points only best-effort, so anything served from the
+        vector index must pass through this before it reaches a caller.
         """
         if not entity_ids:
             return set()
@@ -272,6 +358,27 @@ class CatalogStore:
         async with pool.acquire() as conn:
             rows = await conn.fetch(TERM_SUPPORT_SQL, query, texts, max_terms)
         return [(r["token"], int(r["fragments"])) for r in rows]
+
+    async def live_entity_classifications(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, str]:
+        """`entity_id -> classification` for the subset of `entity_ids` that is live.
+
+        Like `live_entity_ids`, plus the catalogue classification, so a hit
+        from the vector index can be checked against the catalogue (the source
+        of truth) rather than its Qdrant payload.
+        """
+        if not entity_ids:
+            return {}
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, classification
+        FROM opencg.entity
+        WHERE tenant = $1 AND entity_id = ANY($2::uuid[]) AND tombstoned_at IS NULL
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, entity_ids)
+        return {row["entity_id"]: row["classification"] for row in rows}
 
     async def get_evidence_chunks(self, *, tenant: str, edge_id: str) -> list[dict[str, Any]]:
         """Return compact catalog references supporting a graph edge."""

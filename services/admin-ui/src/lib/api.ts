@@ -8,6 +8,7 @@ import type {
   Entity,
   EntityListItem,
   EntityListResponse,
+  EntitySourceCountsResponse,
   IngestionRun,
   ConceptDetail,
   ConceptListItem,
@@ -131,7 +132,28 @@ export async function listEntities(
   return (await res.json()) as EntityListResponse;
 }
 
-/** Cached per request, as getAudit is: one read for the page and its title. */
+/**
+ * Visible entity counts per source, sorted by count (`GET /entities/sources`).
+ * Null when the read fails, so the caller can show its error state.
+ */
+export async function listEntitySources(): Promise<EntitySourceCountsResponse | null> {
+  const res = await readPage("/entities/sources", "view entities");
+  if (!res.ok) return null;
+  return (await res.json()) as EntitySourceCountsResponse;
+}
+
+/** The overview's top-sources rows, linked to the Entities page filtered by source. */
+export function topSources(
+  sources: EntitySourceCountsResponse | null,
+  limit = 5,
+): { label: string; value: number; href: string }[] {
+  return (sources?.items ?? []).slice(0, limit).map(({ source, count }) => ({
+    label: source,
+    value: count,
+    href: `/entities?source=${encodeURIComponent(source)}`,
+  }));
+}
+
 export const getEntity = cache(async (entityId: string): Promise<Entity | null> => {
   const res = await readPage(`/entities/${entityId}`, "view this entity");
   if (!res.ok) return null;

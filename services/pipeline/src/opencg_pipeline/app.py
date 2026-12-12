@@ -36,16 +36,18 @@ from starlette.routing import Route
 
 from opencg_pipeline import admin_routes, security
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
+from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings, RerankApiClient, Reranker
 from opencg_pipeline.sandbox import routes as sandbox_routes
 from opencg_pipeline.sandbox.limits import SandboxLimiter, ValkeyLimitStore
 from opencg_pipeline.sandbox.valkey import Valkey
 from opencg_pipeline.stages import (
     assemble,
+    compress,
     coverage,
     entitle,
     hybrid_retrieval,
     identity,
+    rerank,
     routing,
 )
 from opencg_pipeline.storage import schema
@@ -92,11 +94,29 @@ async def lifespan(app: FastAPI):
         api_key=cfg.ollama.api_key,
         provider=cfg.embeddings_endpoint().provider,
     )
+    reranker: Reranker | None = None
+    if cfg.retrieval.rerank.enabled and cfg.providers.rerank is not None:
+        ep = cfg.providers.rerank
+        reranker = RerankApiClient(
+            base_url=ep.base_url,
+            model=ep.model,
+            api_key=ep.api_key,
+            timeout=cfg.retrieval.rerank.timeout_seconds,
+            provider=ep.provider,
+        )
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
     await audit.connect()
     await graph.connect()
+    # Existing collections gain the `classification` payload index that the
+    # entitled vector search filters on (fix-entitled-list-paging, design D4).
+    # Best-effort: search still works without it, only slower, and ingest
+    # creates it on the next upsert.
+    try:
+        await vector.ensure_classification_indexes()
+    except Exception as exc:  # startup must not fail on Qdrant
+        log.warning("could not ensure the Qdrant classification index: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
@@ -104,6 +124,7 @@ async def lifespan(app: FastAPI):
     app.state.graph = graph
     app.state.vector = vector
     app.state.embeddings = embeddings
+    app.state.reranker = reranker
     app.state.ingestion_client = ingestion_client
     app.state.authenticator = authenticator
     app.state.opa = opa
@@ -128,6 +149,8 @@ async def lifespan(app: FastAPI):
         await graph.close()
         await vector.close()
         await embeddings.close()
+        if reranker is not None:
+            await reranker.close()
         await ingestion_client.aclose()
         await authenticator.close()
         await opa.close()
@@ -274,6 +297,7 @@ async def retrieve_audited(
     audit: AuditStore = app.state.audit
     vector: VectorIndex = app.state.vector
     embeddings: OllamaEmbeddings = app.state.embeddings
+    reranker: Reranker | None = getattr(app.state, "reranker", None)
     cid = req.correlation_id
     auth = security.auth_of(request)
     # oidc / api-key: identity from the token only; none: the body's, else the stub.
@@ -319,6 +343,8 @@ async def retrieve_audited(
             basics = cfg.retrieval.basics
             profile = cfg.embeddings.profile
             top_k = req.top_k or cfg.retrieval.default_top_k
+            # With rerank on, retrieval and entitlement work on the rerank pool.
+            pool = rerank.pool_size(top_k, cfg.retrieval.rerank.candidates) if reranker else top_k
             candidates, retr_tel = await hybrid_retrieval.run(
                 tenant=ident.tenant,
                 query=req.query,
@@ -327,7 +353,7 @@ async def retrieve_audited(
                 vector=vector,
                 embeddings=embeddings,
                 limit=hybrid_retrieval.candidate_limit(
-                    top_k,
+                    pool,
                     backfill=basics.entitle_backfill,
                     overfetch=cfg.retrieval.entitle_overfetch,
                 ),
@@ -382,7 +408,8 @@ async def retrieve_audited(
                     tool=req.tool,
                     correlation_id=cid,
                     candidates=candidates,
-                    top_k=top_k if basics.entitle_backfill else None,
+                    top_k=pool if basics.entitle_backfill else None,
+                    short_of=top_k if reranker else None,
                 )
             except PolicyUnavailable as exc:
                 log.warning("entitlement unavailable: %s", exc)
@@ -401,21 +428,74 @@ async def retrieve_audited(
         observe_stage("entitle", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
 
+        token_budget = req.token_budget or cfg.retrieval.default_token_budget
+        allowed = ent.allowed
+
+        # ----- Stage 5a: rerank (optional; falls back to fused order) ------------
+        reranked: rerank.RerankOutcome | None = None
+        if reranker is not None:
+            t0 = time.perf_counter()
+            with stage_span(tracer, "pipeline.rerank", cid) as span:
+                reranked = await rerank.run(
+                    reranker=reranker,
+                    query=req.query,
+                    candidates=allowed,
+                    top_k=top_k,
+                    max_chars=cfg.retrieval.rerank.max_chars,
+                )
+                rerank_usage = rerank.stage_usage(
+                    reranked, reranker, tenant=ident.tenant, latency_ms=_elapsed_ms(t0)
+                )
+                attrs = rerank.span_attributes(reranked, reranker, cost_usd=rerank_usage.cost_usd)
+                for key, value in attrs.items():
+                    span.set_attribute(key, value)
+                span.set_attribute("latency_ms", rerank_usage.latency_ms)
+            observe_stage("rerank", time.perf_counter() - t0)
+            by_stage.append(rerank_usage)
+            allowed = reranked.kept
+
+        # ----- Stage 5b: compress (optional; whole fragments first) --------------
+        compressed: compress.CompressOutcome | None = None
+        if cfg.retrieval.compression.enabled:
+            t0 = time.perf_counter()
+            with stage_span(tracer, "pipeline.compress", cid) as span:
+                compressed = compress.run(
+                    candidates=allowed,
+                    token_budget=token_budget,
+                    tokens_per_char=cfg.retrieval.tokens_per_char,
+                )
+                for key, value in compressed.span_attributes().items():
+                    span.set_attribute(key, value)
+            observe_stage("compress", time.perf_counter() - t0)
+            by_stage.append(StageUsage(stage="compress", latency_ms=_elapsed_ms(t0)))
+            allowed = compressed.kept
+
         # ----- Stage 6: assemble (token budget) -----------------------------------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.assemble", cid) as span:
             kept, budget_decisions = assemble.run(
-                candidates=ent.allowed,
-                token_budget=req.token_budget or cfg.retrieval.default_token_budget,
+                candidates=allowed,
+                token_budget=token_budget,
                 tokens_per_char=cfg.retrieval.tokens_per_char,
             )
-            span.set_attribute("candidates_in", len(ent.allowed))
+            span.set_attribute("candidates_in", len(allowed))
             span.set_attribute("kept", len(kept))
-            span.set_attribute("budget", req.token_budget or cfg.retrieval.default_token_budget)
+            span.set_attribute("budget", token_budget)
         observe_stage("assemble", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
-        # Every candidate, in retrieval order: deny (policy), drop (budget) or include.
-        by_id = {d["entity_id"]: d for d in [*ent.denied, *ent.overflow, *budget_decisions]}
+        # Every candidate, in retrieval order, with one decision: deny (policy),
+        # drop (beyond_top_k, rerank_cut, duplicate, budget_exhausted) or include.
+        by_id = {
+            d["entity_id"]: d
+            for d in [
+                *ent.denied,
+                *ent.overflow,
+                *(reranked.decisions if reranked else []),
+                *(compressed.decisions if compressed else []),
+                *budget_decisions,
+            ]
+        }
+        _annotate_decisions(by_id, reranked, compressed)
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
         # ----- Coverage (answerability; off by default, no model call) -----------
@@ -483,8 +563,18 @@ async def retrieve_audited(
                 "mvp": "hybrid_only",
                 **({"routing": routed.audit} if routed.audit else {}),
             },
-            "retriever_versions": {"pipeline": _VERSION},
-            "model_versions": {"embeddings": retr_tel["embed_model"]},
+            "retriever_versions": {
+                "pipeline": _VERSION,
+                **({"compress": "1"} if compressed else {}),
+            },
+            "model_versions": {
+                "embeddings": retr_tel["embed_model"],
+                **(
+                    {"reranker": reranker.model}
+                    if reranker and reranked and not reranked.fallback
+                    else {}
+                ),
+            },
             "vector_collection": None,
             "vector_snapshot_id": None,
             "candidate_ids": [c.entity_id for c in candidates],
@@ -520,6 +610,20 @@ async def retrieve_audited(
             routing=routed.routing,
         )
         return response, audit_id
+
+
+def _annotate_decisions(
+    by_id: dict[str, dict],
+    reranked: rerank.RerankOutcome | None,
+    compressed: compress.CompressOutcome | None,
+) -> None:
+    """Add what earlier stages recorded to each candidate's single, final decision."""
+    for entity_id, decision in by_id.items():
+        if reranked and entity_id in reranked.scores:
+            decision["rerank_score"] = reranked.scores[entity_id]
+        if compressed and entity_id in compressed.truncated and decision["decision"] == "include":
+            decision["truncated"] = True
+            decision["original_tokens"] = compressed.truncated[entity_id]
 
 
 def _policy_unavailable() -> HTTPException:
