@@ -204,3 +204,38 @@ check_corpus_counts() {
   [ "$bad" = 0 ] || die "corpus counts don't match the catalogue"
   say "corpus counts match the catalogue"
 }
+
+# The public benchmark sets helper (demo/scripts/public_sets.py): standard library only.
+PUBLIC_PY=(python3 "$DEMO/scripts/public_sets.py")
+
+# public_prefix_of NAME: the source URI prefix of every entity from a public set.
+public_prefix_of() { printf 'git://opencg-public-%s/' "$1"; }
+
+# check_public_alone NAME: no live document outside the public set, so a public run
+# can't search a pack, the corpus or another set (the benchmark refuses that stack too).
+check_public_alone() {
+  local others
+  others="$(sql "SELECT source_uri FROM opencg.entity
+                 WHERE parent_entity_id IS NULL AND tombstoned_at IS NULL
+                   AND NOT starts_with(source_uri, '$(public_prefix_of "$1")')
+                 ORDER BY source_uri LIMIT 5")"
+  [ -z "$others" ] || die "the stack holds documents outside $1 (for example: $(tr '\n' ' ' <<<"$others")); seed a public set on a fresh stack: make down-v && make demo-up"
+}
+
+# check_public_counts NAME COUNT: (after ingest) COUNT live public documents under the
+# set's prefix, and no entity there with another classification.
+check_public_counts() {
+  local prefix got wrong
+  prefix="$(public_prefix_of "$1")"
+  got="$(sql "SELECT count(DISTINCT split_part(source_uri, '#', 1)) FROM opencg.entity
+              WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                AND classification = 'public'")"
+  wrong="$(sql "SELECT count(*) || ' ' || coalesce(string_agg(DISTINCT classification, ','), '')
+                FROM opencg.entity
+                WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                  AND classification <> 'public'")"
+  if [ "$got" != "$2" ] || [ "${wrong%% *}" != "0" ]; then
+    die "public set $1: $got of $2 documents as public; ${wrong%% *} entity(ies) classified otherwise (${wrong#* })"
+  fi
+  say "public set $1: $got documents, all public"
+}

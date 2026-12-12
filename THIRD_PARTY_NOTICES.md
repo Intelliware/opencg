@@ -23,6 +23,15 @@ The default embedding model, [`nomic-embed-text`](https://huggingface.co/nomic-a
 - **[MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)** (MIT) for the MCP server.
 - **[FastAPI](https://github.com/fastapi/fastapi)** (MIT), **[asyncpg](https://github.com/MagicStack/asyncpg)** (Apache-2.0), **[httpx](https://github.com/encode/httpx)** (BSD-3-Clause) and **[qdrant-client](https://github.com/qdrant/qdrant-client)** (Apache-2.0) for the Python services.
 
+## Datasets the benchmark downloads
+
+The benchmark can download two public datasets at run time, pinned by checksum in `demo/public-sets.json`. Neither is stored in or distributed with this repository, and openCG's licence doesn't cover them.
+
+| Dataset | Source | Licence |
+|---|---|---|
+| MultiHop-RAG (Tang and Yang, COLM 2024) | [huggingface.co/datasets/yixuantt/MultiHopRAG](https://huggingface.co/datasets/yixuantt/MultiHopRAG) | [ODC-BY 1.0](https://opendatacommons.org/licenses/by/1-0/); the articles' text belongs to their publishers |
+| FiQA-2018 (Maia et al., WWW 2018), as packaged by [BEIR](https://github.com/beir-cellar/beir) | BEIR's `fiqa.zip` | Non-commercial use only, per the [FiQA 2018 organisers](https://sites.google.com/view/fiqa/home); BEIR's card says CC BY-SA 4.0 but BEIR grants no licence. The download needs `BENCH_ACCEPT_LICENCE=fiqa` |
+
 ## Weak-copyleft dependencies
 
 A licence scan of the installed npm and Python dependencies (2026-11-10) found no GPL or AGPL packages. These weak-copyleft packages are used unmodified, which their licences allow:

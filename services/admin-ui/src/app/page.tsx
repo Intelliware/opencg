@@ -10,8 +10,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   listConnectors,
   listEntities,
+  listEntitySources,
   listGraphEdges,
   listRecentAudits,
+  topSources,
 } from "@/lib/api";
 import { PAGES } from "@/lib/pages";
 
@@ -33,17 +35,6 @@ function queriesPerDay(audits: readonly { created_at: string }[]) {
     .map(([day, queries]) => ({ day: day.slice(5), queries }));
 }
 
-function topSources(items: readonly { source: string }[]) {
-  const bySource = new Map<string, number>();
-  for (const e of items) {
-    bySource.set(e.source, (bySource.get(e.source) ?? 0) + 1);
-  }
-  return [...bySource.entries()]
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 5)
-    .map(([label, value]) => ({ label, value, href: `/entities?source=${encodeURIComponent(label)}` }));
-}
-
 // The overview has no loading.tsx: a root one would wrap every route, and it
 // made row clicks hang on Next 15.5 (design D7). Its body streams in instead.
 export default function HomePage() {
@@ -58,9 +49,11 @@ export default function HomePage() {
 }
 
 async function OverviewBody() {
-  const [audits, entities, candidateEdges, connectors] = await Promise.all([
+  const [audits, entities, sources, candidateEdges, connectors] = await Promise.all([
     listRecentAudits(100),
-    listEntities({ limit: 200 }),
+    // Only the visible total is needed here; the source counts come from the server.
+    listEntities({ limit: 1 }),
+    listEntitySources(),
     listGraphEdges({ state: "candidate", limit: 1 }),
     listConnectors(),
   ]);
@@ -98,8 +91,12 @@ async function OverviewBody() {
         </BreakdownCard>
         <RankedList
           title="Top sources by entities"
-          items={topSources(entities.items)}
-          emptyMessage="Nothing ingested yet — try make ingest-git REPO=…"
+          items={topSources(sources)}
+          emptyMessage={
+            sources === null
+              ? "Source counts unavailable"
+              : "Nothing ingested yet — try make ingest-git REPO=…"
+          }
         />
       </div>
     </div>

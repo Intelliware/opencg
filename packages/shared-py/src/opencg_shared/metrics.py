@@ -11,11 +11,14 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
+  opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_retrieval_coverage_total{tenant,level}
+  opencg_structured_routing_total{tenant,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -109,6 +112,12 @@ INGESTION_CHUNKS = Counter(
     labelnames=("connector",),
     registry=REGISTRY,
 )
+INGESTION_TOMBSTONED = Counter(
+    "opencg_ingestion_tombstoned_total",
+    "Entities tombstoned by ingestion runs because their source content was removed.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
 INGESTION_RUN_DURATION = Histogram(
     "opencg_ingestion_run_duration_seconds",
     "Ingestion run wall-clock duration in seconds.",
@@ -144,9 +153,34 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+COVERAGE = Counter(
+    "opencg_retrieval_coverage_total",
+    "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
+    labelnames=("tenant", "level"),
+    registry=REGISTRY,
+)
+
+
+STRUCTURED_ROUTING = Counter(
+    "opencg_structured_routing_total",
+    "Triggered structured-data routing by outcome (suggested, forwarded, no_credential, "
+    "failed, denied, policy_unavailable).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
+
+
+def record_coverage(tenant: str, level: str) -> None:
+    COVERAGE.labels(tenant=tenant, level=level).inc()
+
+
+def record_structured_routing(tenant: str, outcome: str) -> None:
+    STRUCTURED_ROUTING.labels(tenant=tenant, outcome=outcome).inc()
 
 
 def record_request(tool: str, outcome: str) -> None:
@@ -185,6 +219,7 @@ def record_ingestion_run(
     status: str,
     documents: int = 0,
     chunks: int = 0,
+    tombstoned: int = 0,
     duration_seconds: float | None = None,
 ) -> None:
     INGESTION_RUNS.labels(connector=connector, status=status).inc()
@@ -192,6 +227,8 @@ def record_ingestion_run(
         INGESTION_DOCUMENTS.labels(connector=connector).inc(documents)
     if chunks:
         INGESTION_CHUNKS.labels(connector=connector).inc(chunks)
+    if tombstoned:
+        INGESTION_TOMBSTONED.labels(connector=connector).inc(tombstoned)
     if duration_seconds is not None:
         INGESTION_RUN_DURATION.labels(connector=connector).observe(duration_seconds)
 

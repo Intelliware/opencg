@@ -1,10 +1,10 @@
 """Chunkers — text + code.
 
 Text chunker stays the deterministic paragraph splitter from the thin MVP.
-Code chunker (`chunk_code_by_symbols`) wraps graphifyy's `extract([path])`
-to produce one chunk per AST symbol (class / function / method). Chunk
-metadata carries the symbol id so downstream graph writers can link evidence
-back without re-parsing.
+Code chunker (`chunk_code_by_symbols`) turns graphifyy's extraction of a file
+into one chunk per AST symbol (class / function / method). Chunk metadata
+carries the symbol id so downstream graph writers can link evidence back
+without re-parsing.
 """
 
 from __future__ import annotations
@@ -17,9 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import graphify
-import graphify.extract as gex
-
+from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_version, has_extractor
 from opencg_ingestion.markdown import FenceTracker, front_matter, is_front_matter_delimiter
 
 log = logging.getLogger(__name__)
@@ -198,6 +196,9 @@ _NON_CODE_EXTS_IN_DISPATCH = {
     ".ini",
     ".html",
     ".htm",
+    ".css",
+    ".scss",
+    ".sass",
 }
 
 
@@ -205,17 +206,14 @@ def is_code_path(path: Path) -> bool:
     """Whether to route this file through the symbol chunker.
 
     True iff graphifyy's tree-sitter dispatch knows the extension AND the
-    extension represents source code (i.e., NOT markdown / YAML / JSON / HTML
-    where symbol chunking would be the wrong shape).
+    extension represents source code (i.e., NOT markdown / YAML / JSON / HTML /
+    stylesheets, where symbol chunking would be the wrong shape). The
+    exclusion ignores case, like the git connector's text extensions; the
+    dispatch lookup doesn't, because graphifyy treats `.F90` and `.f90` apart.
     """
-    ext = path.suffix
-    if ext in _NON_CODE_EXTS_IN_DISPATCH:
+    if path.suffix.lower() in _NON_CODE_EXTS_IN_DISPATCH:
         return False
-    return ext in gex._DISPATCH
-
-
-def _extractor_version() -> str:
-    return f"graphifyy/{getattr(graphify, '__version__', '0.0.0')}"
+    return has_extractor(path)
 
 
 def _parse_line(loc: str | None) -> int | None:
@@ -258,30 +256,40 @@ def chunk_code_by_symbols(
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
     min_symbol_chars: int = DEFAULT_MIN_SYMBOL_CHARS,
     max_symbol_chars: int = DEFAULT_MAX_SYMBOL_CHARS,
+    graph: dict[str, Any] | None = None,
 ) -> list[Chunk]:
-    """Yield one chunk per AST symbol in `path` using graphifyy's extractor.
+    """Yield one chunk per AST symbol in `path`.
+
+    `graph` is graphifyy's extraction of `path` when the caller already has
+    it; otherwise the file is extracted here.
 
     - Symbols smaller than `min_symbol_chars` are merged with adjacent
       symbols in the same parent scope.
     - Symbols larger than `max_symbol_chars` are paragraph-split, each
       sub-chunk tagged with the parent symbol's id.
-    - Files that produce zero AST symbols (e.g. a config-heavy script)
-      fall back to `chunk_text(source_text)` on the whole body.
+    - Files that produce zero AST symbols with a line number (e.g. a
+      config-heavy script, or one that only references names defined
+      elsewhere) fall back to `chunk_text(source_text)` on the whole body.
 
     Errors from graphifyy on a single file fall back to text chunking
     rather than failing the caller.
     """
-    try:
-        result = gex.extract([path], parallel=False)
-    except Exception as exc:
-        log.warning("graphifyy.extract failed on %s: %s; falling back to text", path, exc)
+
+    def fallback() -> list[Chunk]:
         return chunk_text(
             source_text, target_chars=target_chars, overlap_chars=overlap_chars, headings=False
         )
 
+    if graph is None:
+        try:
+            graph = extract_code_graph(path)
+        except Exception as exc:
+            log.warning("graphifyy.extract failed on %s: %s; falling back to text", path, exc)
+            return fallback()
+
     raw_nodes = [
         n
-        for n in result.get("nodes", [])
+        for n in graph.get("nodes", [])
         if n.get("_origin") == "ast" and n.get("file_type") == "code"
     ]
     # Drop the top-level module node — its body is the whole file, which
@@ -297,14 +305,6 @@ def chunk_code_by_symbols(
         if n.get("source_location") != "L1" or _symbol_kind(n.get("label", "")) != "module"
     ]
 
-    if not symbol_nodes:
-        return chunk_text(
-            source_text, target_chars=target_chars, overlap_chars=overlap_chars, headings=False
-        )
-
-    lines = source_text.splitlines(keepends=True)
-    n_lines = len(lines)
-
     # Sort by start line; compute body span as [start_line, next_start_line - 1]
     # within the same parent. Without true end-line info we use the start of
     # the next sibling as the end. For the last symbol it's end-of-file.
@@ -315,6 +315,11 @@ def chunk_code_by_symbols(
             continue
         enriched.append({**n, "_start_line": start})
     enriched.sort(key=lambda n: n["_start_line"])
+    if not enriched:
+        return fallback()
+
+    lines = source_text.splitlines(keepends=True)
+    n_lines = len(lines)
 
     # End-line approximation: for each node, end = (next node's start - 1)
     # or n_lines if last.
@@ -359,7 +364,7 @@ def chunk_code_by_symbols(
             else _symbol_kind(pending[0].get("label", "")),
             "start_line": pending[0]["_start_line"],
             "end_line": pending[-1]["_end_line"],
-            "extractor_version": _extractor_version(),
+            "extractor_version": extractor_version(),
         }
         if pending_parent:
             meta["parent_symbol_id"] = pending_parent
@@ -389,7 +394,7 @@ def chunk_code_by_symbols(
                             "symbol_kind": _symbol_kind(node.get("label", "")),
                             "start_line": node["_start_line"],
                             "end_line": node["_end_line"],
-                            "extractor_version": _extractor_version(),
+                            "extractor_version": extractor_version(),
                             "split": True,
                         },
                     )
@@ -418,11 +423,11 @@ def chunk_code_by_symbols(
                     "symbol_kind": _symbol_kind(node.get("label", "")),
                     "start_line": node["_start_line"],
                     "end_line": node["_end_line"],
-                    "extractor_version": _extractor_version(),
+                    "extractor_version": extractor_version(),
                 },
             )
         )
         out_index += 1
 
     _flush_pending()
-    return chunks
+    return chunks or fallback()

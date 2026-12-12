@@ -398,11 +398,12 @@ wheels = [
 
 [[package]]
 name = "graphifyy"
-version = "0.8.38"
+version = "0.9.129"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "networkx" },
     { name = "numpy" },
+    { name = "pyyaml" },
     { name = "rapidfuzz" },
     { name = "tree-sitter" },
     { name = "tree-sitter-bash" },
@@ -431,9 +432,9 @@ dependencies = [
     { name = "tree-sitter-verilog" },
     { name = "tree-sitter-zig" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/ad/aae767af991128cf3b580f3ea4543b407843345d5a2de397636d108636fe/graphifyy-0.8.38.tar.gz", hash = "sha256:8782728ac52b145aa2c80971d6e5825b0f28af87ac117e90b2d08d16b42dd60a", size = 945091, upload-time = "2026-06-11T22:48:46.663Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/74/0557a31e7dbbc88d33b228eda5a1c58a8cd07dc9eb5aabf4b921bc19b284/graphifyy-0.9.129.tar.gz", hash = "sha256:4fb3789197f0d003f0b9d5c3f4c6921d300de11a78ee80c0a8087ab94de90d84", size = 3988012, upload-time = "2026-12-09T01:27:48.597Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/8a/b188e53686171006cc370becd1a0518b4afd17084042cb9ff797ad9641f4/graphifyy-0.8.38-py3-none-any.whl", hash = "sha256:9c93fcdf48216893088f46746eade1767e016fd2790b80ace04d770af7d158ef", size = 768801, upload-time = "2026-06-11T22:48:44.218Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/81/b7a11334e19193d83019094a647394bdff56743203552fdc5f0d73905945/graphifyy-0.9.129-py3-none-any.whl", hash = "sha256:b69f013759072f0d74b3465e414e73bfbb7513cc6977e98e3dcd98612736bfc6", size = 2221751, upload-time = "2026-12-09T01:27:46.918Z" },
 ]
 
 [[package]]
@@ -760,7 +761,7 @@ dependencies = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "click", specifier = ">=8.1" },
-    { name = "graphifyy", specifier = ">=0.8,<0.9" },
+    { name = "graphifyy", specifier = ">=0.9.70,<0.10" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "opencg-pipeline", editable = "services/pipeline" },
     { name = "opencg-shared", editable = "packages/shared-py" },

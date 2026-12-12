@@ -9,6 +9,9 @@
 # 4. With CORPUS (or CORPUS_DIR), loads the bulk corpus after the packs: a pinned,
 #    checksum-verified release (demo/corpora.json), one ingest run per
 #    corpus/<division>/<class>/ folder, text extraction off unless CORPUS_EXTRACT=1.
+# With PUBLIC_SET=<name>[@<version>] (a public benchmark set, demo/public-sets.json),
+# steps 2 and 3 are skipped: the set is prepared and checked first, the stack must hold
+# nothing else, and the set is ingested once as public with text extraction off.
 # Runs only with OPENCG__ENVIRONMENT=dev. DEMO_STUB=1 uses the smoke chat stub.
 set -euo pipefail
 # shellcheck source=demo/scripts/common.sh
@@ -16,6 +19,16 @@ source "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
 require_dev
 select_packs "${1:-${PACK:-all}}"
+
+# A public set is seeded alone (no packs, no corpus): check and prepare it before
+# anything changes, so a bad version, a checksum or a crowded stack stops the seed.
+if [ -n "${PUBLIC_SET:-}" ]; then
+  [ -z "${CORPUS:-}${CORPUS_DIR:-}" ] || die "PUBLIC_SET can't be combined with CORPUS or CORPUS_DIR"
+  [ "${1:-${PACK:-all}}" = all ] || die "PUBLIC_SET seeds no pack; leave PACK out"
+  public_vars="$("${PUBLIC_PY[@]}" prepare "$PUBLIC_SET")" || die "public set not prepared"
+  eval "$public_vars"
+  check_public_alone "$PUBLIC_NAME"
+fi
 
 # Resolve, download and verify the corpus first, so a bad version or checksum stops
 # the seed before anything changes.
@@ -287,13 +300,47 @@ if [ "${DEMO_API_KEYS:-0}" = "1" ]; then
   ensure_api_keys
 fi
 
-ingest_folder group internal
-for pack in "${SELECTED[@]}"; do
-  for class in "${CLASSES[@]}"; do
-    ingest_folder "$pack" "$class"
+if [ -z "${PUBLIC_SET:-}" ]; then
+  ingest_folder group internal
+  for pack in "${SELECTED[@]}"; do
+    for class in "${CLASSES[@]}"; do
+      ingest_folder "$pack" "$class"
+    done
   done
-done
-restore_reset_concepts
+  restore_reset_concepts
+fi
+
+# --- Public benchmark set (add-public-benchmarks) -------------------------------------
+# Extraction is always off: it would call the chat model on every chunk.
+if [ -n "${PUBLIC_SET:-}" ]; then
+  rm -f "$CORPUS_SEEDED" # the stack holds no Juniper Bay corpus now
+  "${COMPOSE[@]}" exec -T ingestion test -d "/opt/opencg/demo-corpus/$PUBLIC_REL/docs" </dev/null ||
+    die "the ingestion container can't see demo/.corpus; restart the stack with make demo-up"
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    src=/opt/opencg/demo-corpus/$1/docs
+    dst=/tmp/opencg-public-$2
+    rm -rf "$dst" && cp -R "$src" "$dst"
+    git -C "$dst" init -q
+    git -C "$dst" config user.name "openCG Demo"
+    git -C "$dst" config user.email "demo@localhost"
+    git -C "$dst" add . && git -C "$dst" commit -qm "public set $2"
+  ' sh "$PUBLIC_REL" "$PUBLIC_NAME" </dev/null
+  started=$SECONDS
+  log="$(mktemp)"
+  if ! "${COMPOSE[@]}" exec -T ${INGEST_ENV[@]+"${INGEST_ENV[@]}"} -e OPENCG__PROVIDERS__EXTRACTION__ENABLED=false ingestion \
+    uv run --package opencg-ingestion python -m opencg_ingestion.cli git "/tmp/opencg-public-$PUBLIC_NAME" \
+    --classification public >"$log" 2>&1 </dev/null; then
+    tail -n 30 "$log" >&2
+    rm -f "$log"
+    die "ingesting public set $PUBLIC_LABEL failed"
+  fi
+  rm -f "$log"
+  check_public_counts "$PUBLIC_NAME" "$PUBLIC_COUNT"
+  say "public set $PUBLIC_LABEL loaded in $(((SECONDS - started) / 60))m$(((SECONDS - started) % 60))s"
+  echo "✓ public set seeded: $PUBLIC_LABEL. Run it with make bench-public SET=$PUBLIC_NAME (docs/BENCHMARK.md)."
+  exit 0
+fi
 
 # --- Bulk corpus (add-demo-corpus) ------------------------------------------------
 # ingest_corpus_folder DIVISION CLASS: like ingest_folder, from the mounted corpus.

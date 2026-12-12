@@ -45,7 +45,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp --profile rerank
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -146,6 +146,24 @@ ingest-git: ## Ingest a git repo: `make ingest-git REPO=https://github.com/...`
 smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_MODE=oidc (default) or none)
 	./tests/smoke/run.sh
 
+# Throwaway Postgres + Keycloak in their own compose projects and ports, from a
+# generated env file: never reads .env or touches the dev stack. (Make itself
+# still reads the three auth and port settings above from .env, as for every
+# target; nothing here exports them, and the script drops OPENCG__* anyway.)
+idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registration in production and with OPENCG__ENVIRONMENT unset
+	./tests/smoke/idp-prod-check.sh
+
+# One-time step for a staging/production realm imported before anonymous
+# registration was turned off there (docs/OPERATIONS.md). Runs against the running
+# stack's keycloak; deletes nothing. IDP_ADMIN_USER / IDP_ADMIN_PASSWORD replace
+# the bootstrap admin; they are passed by name, never on a command line, and
+# whenever either is set, so the script can refuse one without the other.
+# $(value ...) tests them without expanding them: a `$(...)` in a password
+# would otherwise run when make reads this line.
+idp-restrict-registration: ## Turn anonymous client registration off in an existing bundled-Keycloak realm, then list unexpected clients
+	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(or $(value IDP_ADMIN_USER),$(value IDP_ADMIN_PASSWORD)),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
+		sh -s < infra/keycloak/restrict-registration.sh
+
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
 
@@ -176,8 +194,8 @@ demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS
 	@mkdir -p demo/.corpus
 	$(DEMO_COMPOSE) up -d --wait
 
-demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus
-	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" ./demo/scripts/seed.sh $(PACK)
+demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus; PUBLIC_SET=<name> seeds a public benchmark set alone
+	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" PUBLIC_SET="$(PUBLIC_SET)" ./demo/scripts/seed.sh $(PACK)
 
 demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PACK=...
 	./demo/scripts/reset.sh $(PACK)
@@ -203,6 +221,20 @@ bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>]
 	  $(if $(KEEP_TARGET),--keep-target $(KEEP_TARGET)) \
 	  $(if $(filter 1,$(REFRESH_REFERENCE)),--refresh-reference) \
 	  $(if $(CORPUS_DIR),--corpus-dir $(CORPUS_DIR))
+
+# Public benchmark sets (add-public-benchmarks; docs/BENCHMARK.md), by hand, never in CI.
+BENCH_PUBLIC_ARGS = $(if $(SET),--set $(SET)) $(if $(ARMS),--arms $(ARMS)) \
+	$(if $(MODELS),--models $(MODELS)) $(if $(RUNS),--runs $(RUNS)) $(if $(SAMPLE),--sample $(SAMPLE)) \
+	$(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME)) \
+	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CONCURRENCY),--concurrency $(CONCURRENCY))
+bench-public: ## Run a public set by hand: make bench-public SET=multihop-rag|fiqa [ARMS=...] [SAMPLE=...] (see docs/BENCHMARK.md)
+	@test -n "$(SET)$(RESUME)" || { echo "usage: make bench-public SET=<name>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-run $(BENCH_PUBLIC_ARGS)
+
+bench-public-report: ## Score a public run offline: make bench-public-report RUN=<id> [BASELINE=<id>]
+	@test -n "$(RUN)" || { echo "usage: make bench-public-report RUN=<run-id>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-report --run $(RUN) \
+	  $(if $(BASELINE),--baseline $(BASELINE))
 
 bench-target: ## Fix a change's target metric before its scored run: make bench-target ARM=A4-<name> TARGET=<metric>
 	@test -n "$(ARM)" && test -n "$(TARGET)" || { echo "usage: make bench-target ARM=<A4 arm> TARGET=<metric>" >&2; exit 2; }

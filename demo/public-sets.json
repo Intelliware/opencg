@@ -1,0 +1,50 @@
+{
+  "fiqa": {
+    "title": "FiQA-2018 (BEIR)",
+    "source": "https://github.com/beir-cellar/beir",
+    "licence": "FiQA-2018 terms: non-commercial use only",
+    "licence_url": "https://sites.google.com/view/fiqa/home",
+    "licence_note": "The FiQA 2018 organisers release the training and test data only for non-commercial use. BEIR's dataset card labels its copy cc-by-sa-4.0, but BEIR disclaims any licence grant.",
+    "attribution": "Maia et al., WWW'18 Open Challenge: Financial Opinion Mining and Question Answering (2018); Thakur et al., BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of Information Retrieval Models (NeurIPS 2021 Datasets and Benchmarks)",
+    "acknowledge": "non-commercial",
+    "format": "beir",
+    "task": "retrieval",
+    "latest": "2021-02-11",
+    "versions": {
+      "2021-02-11": {
+        "files": {
+          "fiqa.zip": {
+            "url": "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/fiqa.zip",
+            "sha256": "32c7df99ed21252fdfb2cf3f5673502a8d245ee0c44c4a133570d92ce2b3ad02"
+          }
+        }
+      }
+    }
+  },
+  "multihop-rag": {
+    "title": "MultiHop-RAG",
+    "source": "https://huggingface.co/datasets/yixuantt/MultiHopRAG",
+    "licence": "ODC-BY-1.0",
+    "licence_url": "https://opendatacommons.org/licenses/by/1-0/",
+    "licence_note": "Open Data Commons Attribution License 1.0, as the dataset's README and card state. The articles' text belongs to their publishers.",
+    "attribution": "Yixuan Tang and Yi Yang, MultiHop-RAG: Benchmarking Retrieval-Augmented Generation for Multi-Hop Queries, COLM 2024 (arXiv:2401.15391)",
+    "format": "multihop-rag",
+    "task": "answering",
+    "latest": "2024-01-30",
+    "versions": {
+      "2024-01-30": {
+        "revision": "71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82",
+        "files": {
+          "MultiHopRAG.json": {
+            "url": "https://huggingface.co/datasets/yixuantt/MultiHopRAG/resolve/71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82/MultiHopRAG.json",
+            "sha256": "03cfb4926461f868684903aadc8024447bdda5bb3f6804741424cce338515bff"
+          },
+          "corpus.json": {
+            "url": "https://huggingface.co/datasets/yixuantt/MultiHopRAG/resolve/71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82/corpus.json",
+            "sha256": "20b61b5ab84de84a927420c5d265b7ec8d859ae49980699958a787ade9e4d28f"
+          }
+        }
+      }
+    }
+  }
+}
