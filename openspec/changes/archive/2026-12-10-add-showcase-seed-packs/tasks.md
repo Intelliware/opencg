@@ -42,7 +42,7 @@
 - [x] 6.1 `openspec validate add-showcase-seed-packs --strict`
 - [x] 6.2 `make ci-static`, `make smoke`, `make demo-smoke` (`make ci-static`, `make smoke` and `make demo-smoke` pass locally)
 - [x] 6.3 Set the `ROADMAP.md` item to `in-progress` when implementation starts. Commit, push and open the PR
-- [ ] 6.4 After merge: `openspec archive add-showcase-seed-packs`, and delete the roadmap item in the same PR
+- [x] 6.4 After merge: `openspec archive add-showcase-seed-packs`, and delete the roadmap item in the same PR (Done: merged as #8, archived on 2026-12-10.)
 
 ## 7. Review fixes (PR #8 review, 2026-11-30)
 
@@ -51,3 +51,10 @@
 - [x] 7.3 Reset matches the three exact folder prefixes, tags its concept tombstones `demo-reset`, and skips concepts a relationship found outside the pack uses; seed restores only `demo-reset` tombstones in the selected packs, through the API (a reviewer's tombstone stays). Checked by hand with a test concept, since the chat stub's concepts are all first seen in the group documents
 - [x] 7.4 `demo-smoke`: leak check on each fragment's `classification`, every chunk's classification checked, bad-`PACK` check, and a reset → re-seed round trip
 - [x] 7.5 `cfg()` strips quotes like the Makefile; `demo-up` refuses a non-dev environment; `ci-stack` runs `demo-smoke`; DEMO.md, API.md and the approval-limits prose corrected; `check-docs` follows reference-style links and single-quoted HTML attributes
+
+## Disposition at archive (2026-12-10)
+
+| Task | Disposition |
+|---|---|
+| 5.3 Owner's walkthrough of `docs/DEMO.md` over OAuth and an API key | Carried to roadmap `run-live-stack-checks`, with `add-identity-and-opa` 13.3, which this task already covered |
+| 6.4 Archive | Done |
