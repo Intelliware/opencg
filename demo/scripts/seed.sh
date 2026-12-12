@@ -160,6 +160,7 @@ ensure_service_accounts() {
 INGEST_ENV=()
 if [ "${DEMO_STUB:-0}" = "1" ]; then
   INGEST_ENV=(
+    -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama
     -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434
     -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama
     -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat

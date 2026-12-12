@@ -66,6 +66,7 @@ PROFILE = {
                 "OPENCG__PROVIDERS__CHAT__BASE_URL",
                 "OPENCG__PROVIDERS__CHAT__MODEL",
                 "OPENCG__PROVIDERS__CHAT__API_KEY",
+                "OPENCG__PROVIDERS__CHAT__ADAPTER",
             },
         ),
         ("embeddings.profile.document_fingerprint", PROFILE),  # a property reads its model
@@ -299,6 +300,32 @@ def test_python_unknown_config_path_is_a_problem(tmp_path: Path) -> None:
     py_tree(tmp_path, {f"{PIPE}/app.py": "def f(cfg):\n    return cfg.providers.speech\n"})
     (problem,) = pipeline_reads(tmp_path).problems
     assert "cfg.providers.speech" in problem and "CONFIG_METHODS" in problem
+
+
+def test_python_endpoint_for_reads_only_its_capability(tmp_path: Path) -> None:
+    py_tree(tmp_path, {f"{PIPE}/app.py": "def f(cfg):\n    return cfg.endpoint_for('rerank')\n"})
+    reads = pipeline_reads(tmp_path)
+    assert reads.problems == []
+    assert reads.names == {
+        "OPENCG__PROVIDERS__RERANK__PROVIDER",
+        "OPENCG__PROVIDERS__RERANK__BASE_URL",
+        "OPENCG__PROVIDERS__RERANK__MODEL",
+        "OPENCG__PROVIDERS__RERANK__API_KEY",
+        "OPENCG__PROVIDERS__RERANK__ADAPTER",
+    }
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ("cfg.endpoint_for(capability)", "without a literal capability"),
+        ("cfg.endpoint_for('speech')", "providers.speech"),
+    ],
+)
+def test_python_endpoint_for_problems(tmp_path: Path, call: str, expected: str) -> None:
+    py_tree(tmp_path, {f"{PIPE}/app.py": f"def f(cfg, capability):\n    return {call}\n"})
+    (problem,) = pipeline_reads(tmp_path).problems
+    assert expected in problem
 
 
 # --- the whole check, on a copy of the repository --------------------------------------------
