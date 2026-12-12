@@ -5,15 +5,21 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"]
+write_actions := ["entity.tombstone", "entity.edit", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"]
 
 # Reads that are not `*.read`, so readers don't get them.
 admin_read_actions := ["audit.search"]
 
+# Writes every role that can read may make (add-document-understanding).
+reader_write_actions := ["entity.rate"]
+
 # Decided by /retrieve before it hints at or forwards to the structured-data server.
 routing_actions := ["route.structured"]
 
-all_actions := array.concat(array.concat(read_actions, write_actions), array.concat(admin_read_actions, routing_actions))
+all_actions := array.concat(
+	array.concat(read_actions, write_actions),
+	array.concat(array.concat(admin_read_actions, reader_write_actions), routing_actions),
+)
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
@@ -49,6 +55,29 @@ test_reader_denied_tombstone if {
 		"package": "opencg.admin",
 		"revision": common.revision,
 	}
+}
+
+test_reader_denied_entity_edit if {
+	decide(["reader"], "entity.edit") == {
+		"allow": false,
+		"reason": "insufficient_role",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.edit").allow == true
+}
+
+test_reader_and_admin_rate_understandings if {
+	decide(["reader"], "entity.rate") == {
+		"allow": true,
+		"reason": "allowed",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.rate").allow == true
+	d := decide(["auditor"], "entity.rate")
+	d.allow == false
+	d.reason == "no_role"
 }
 
 test_reader_denied_admin_reads if {

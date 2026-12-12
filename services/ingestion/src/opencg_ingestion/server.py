@@ -17,7 +17,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from opencg_pipeline.providers import OllamaEmbeddings, model_unavailable_warning
+from opencg_pipeline.providers import model_unavailable_warning
+from opencg_pipeline.registry import build_embeddings
 from opencg_pipeline.security import auth_of, make_guard, principal_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -27,6 +28,7 @@ from opencg_shared import (
     load_config,
     metrics_app,
     openCGConfig,
+    record_stage_tokens,
     setup_otel,
 )
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
@@ -129,19 +131,22 @@ async def readyz() -> dict:
         raise HTTPException(status_code=503, detail=f"qdrant: {exc}") from exc
     finally:
         await qdrant.close()
-    # Ollama embeddings
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
+    # Embeddings: a real call, so its tokens are counted like any other.
+    embeddings = build_embeddings(cfg)
     try:
-        await embeddings.embed("readyz")
+        emb = await embeddings.embed("readyz")
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"ollama: {exc}") from exc
+        raise HTTPException(status_code=503, detail=f"embeddings: {exc}") from exc
     finally:
         await embeddings.close()
+    record_stage_tokens(
+        stage="readyz_probe",
+        tenant=cfg.tenant,
+        tokens_in=emb.tokens_in,
+        tokens_out=0,
+        model=emb.model,
+        provider=emb.provider,
+    )
     body: dict = {"status": "ready"}
     warning = model_unavailable_warning()
     if warning:

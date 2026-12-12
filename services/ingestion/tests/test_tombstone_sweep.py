@@ -200,7 +200,7 @@ def env(monkeypatch):
     tracer = _Tracer()
     monkeypatch.setattr(pipeline_runner, "CatalogStore", lambda dsn: store)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", lambda **kwargs: vector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _Embeddings)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: tracer)
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
     # One chunk per non-empty paragraph, so tests control the chunk count.

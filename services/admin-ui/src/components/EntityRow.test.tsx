@@ -33,8 +33,30 @@ describe("EntityRow", () => {
     expect(screen.getByText("RIP")).toBeInTheDocument();
   });
 
+  it("shows the description on a muted line with the full text as a tooltip", () => {
+    render(<EntityRow entity={{ ...base, description: "What this document is for." }} />);
+    const line = screen.getByText("What this document is for.");
+    expect(line).toHaveAttribute("title", "What this document is for.");
+    expect(line).toHaveClass("text-muted-foreground", "truncate");
+  });
+
+  it("adds no line when the description is null", () => {
+    const { container } = render(<EntityRow entity={{ ...base, description: null }} />);
+    expect(container.querySelectorAll(".text-muted-foreground.truncate")).toHaveLength(0);
+  });
+
   it("links to the detail page", () => {
     render(<EntityRow entity={base} />);
     expect(screen.getByRole("link")).toHaveAttribute("href", "/entities/e1");
+  });
+
+  it("shows the quality badge beside a rated document's title", () => {
+    render(<EntityRow entity={{ ...base, quality_score: 4.2, quality_rating_count: 5 }} />);
+    expect(screen.getByTestId("quality-badge")).toHaveTextContent("4.2");
+  });
+
+  it("shows no badge for an unrated document", () => {
+    render(<EntityRow entity={base} />);
+    expect(screen.queryByTestId("quality-badge")).not.toBeInTheDocument();
   });
 });

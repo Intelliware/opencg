@@ -216,7 +216,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -232,7 +232,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone and legal-hold rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `entity.rate`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone, description-edit, rating and legal-hold rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -298,6 +298,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction. |
 | `OPENCG__PROVIDERS__CHAT__MODEL` | `gemma4:31b` | Independently configurable extraction model. |
 | `OPENCG__PROVIDERS__CHAT__API_KEY` | empty | Secret bearer token for the chat endpoint. |
+| `OPENCG__PROVIDERS__CHAT__ADAPTER` (and `__EMBEDDINGS__`, `__RERANK__`) | unset | Which client speaks to the endpoint: `ollama`, `openai-compatible` or `rerank-api`. Unset keeps today's client. See "Choosing model providers". |
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
@@ -567,6 +568,45 @@ To turn them off, set both switches to `false` (or remove them) and run `make up
 
 **In the audit row**, each candidate keeps one decision. Reranking adds `rerank_score` to every candidate it scored, and drops the ones below the cut as `rerank_cut`. Compression drops repeats as `duplicate` and passages over the budget as `budget_exhausted`, and marks a shortened passage `truncated` with its `original_tokens`. A compressed retrieval also has `retriever_versions.compress`.
 
+### Entity descriptions
+
+Each entity has a one-line description that says what it is about, shown under its title on `/entities` and at the top of its page. Ingestion takes it from the document's own text, with no model call: the front-matter `summary`, else the first prose paragraph, else a code file's docstring or leading comment. It also stores the front-matter `owner` and document type. The fields are listed in [`API.md`](./API.md#catalogue-and-ingestion).
+
+An admin can rewrite a description on the entity page, or reset it to the document's own text. An edited description is kept when the source is re-ingested. Every edit is recorded in `opencg.entity_edit_log`, which is append-only.
+
+**Upgrading an existing stack.** A volume created before descriptions existed has no `description` column, and both services' `/readyz` return `503` naming `096_entity_description.sql`. To add it and fill the existing rows without re-ingesting:
+
+1. Apply the script: `make db-apply SQL=096_entity_description.sql`. `/readyz` returns `200` again.
+2. See what the backfill would change, writing nothing: `make backfill-descriptions DRY_RUN=1`. It prints the rows read, the rows it would change, and the count by source (`front_matter`, `first_paragraph`, `docstring`, `comment`, `edited`, `null`).
+3. Run it: `make backfill-descriptions`.
+4. Run it again. Success is `changed=0`: the backfill changes only rows whose values differ.
+
+The backfill recomputes the description, owner and front matter from each row's stored text, tombstoned rows included. It keeps an admin's edited description and leaves every other column alone, including `updated_at` and `content_hash`. Rerun it after any upgrade that changes how descriptions are derived; a re-ingest does the same for the sources it touches.
+
+### Document understandings and quality scores
+
+Each document gets an **understanding**: the chat model's reading of it in at most 100 words, saying what it is, what it covers, who it is for and which documents or systems it relies on. It is shown on the entity page under the description. Anyone who can see the document can rate it from 1 ("wrong") to 5 ("exact"), and the mean of each person's latest rating is the document's **quality score**, shown as a badge on `/entities` with a Quality sort. A score from fewer than three people is labelled provisional. Nothing in retrieval or MCP uses the score yet.
+
+**What is sent to the model.** Ingestion sends each document's title, its declared type, owner, version and effective date, and its body up to about 6,000 tokens to the chat endpoint in `providers.chat`, the same endpoint graph extraction already sends every chunk to. The understanding is stored on the document and follows its access control, like the body; it is not in any retrieval result. If documents must not leave your network, point `providers.chat` at a local model, or turn understandings off.
+
+**When it runs.** Once a document and its chunks are written. It is skipped when the stored understanding was written for the same content, model and prompt, so re-ingesting unchanged sources costs nothing. A timeout, provider error or unusable reply is logged with the source, counted in `opencg_understanding_errors_total{reason}`, and leaves the stored understanding as it was; the ingest carries on. Tokens are counted in `opencg_tokens_total{stage="understand"}` and the cost metrics, and the ingest CLI prints how many were generated, skipped and failed.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__INGESTION__UNDERSTANDING__ENABLED` | `true` | Generate understandings at ingest. `false` makes no call and leaves stored ones as they are. |
+| `OPENCG__INGESTION__UNDERSTANDING__MAX_INPUT_TOKENS` | `6000` | How much of the body is sent (counted as characters ÷ 4). Longer documents are marked "from the first part of the document". |
+| `OPENCG__INGESTION__UNDERSTANDING__TIMEOUT_SECONDS` | `60` | Per-document deadline. |
+| `OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS` | `100` | Word limit; it can't be raised above 100. |
+
+**Upgrading an existing stack.** A volume created before understandings existed has no `understanding` column, and both services' `/readyz` return `503` naming `097_document_understanding.sql`. To add it and generate understandings for stored documents without re-ingesting:
+
+1. Apply the script: `make db-apply SQL=097_document_understanding.sql`. `/readyz` returns `200` again.
+2. See how many documents would be sent and roughly how many input tokens, with no model call: `make backfill-understanding DRY_RUN=1`.
+3. Run it: `make backfill-understanding`. Add `LIMIT=<n>` to stop after `n` documents. After each batch of 50 it prints documents generated, skipped and failed, tokens in and out, and the cost so far.
+4. Run it again. Success is `generated=0`: every document is skipped as current. A stopped run resumes the same way.
+
+`FORCE=1` regenerates every understanding, for example after changing the model. A new text restarts the document's quality score from ratings of that text; earlier ratings stay in `opencg.understanding_rating`, which is append-only.
+
 ## Changing the embedding profile
 
 The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `retrieval.basics.document_profile` switch, means re-embedding everything.
@@ -589,6 +629,50 @@ This zero check applies only with `retrieval.basics.document_profile` on. With i
 Until then, retrieval works but ranks worse. Each pipeline process logs one warning naming the current profile.
 
 **Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
+
+## Choosing model providers
+
+openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn it on, a reranker. Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat` and `rerank`. This section is for operators who want to run one of them somewhere other than the default.
+
+Each endpoint has two names. The **provider** is a label: tokens, cost, errors and traces are counted under it, and prices are looked up by provider and model. The **adapter** is the client that speaks to the server. One adapter can serve many labels, so a vLLM server and OpenAI can both use the OpenAI-compatible adapter under the labels `vllm` and `openai`.
+
+| Adapter | Serves | Speaks to |
+|---|---|---|
+| `ollama` | embeddings, chat | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
+| `openai-compatible` | embeddings, chat | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
+| `rerank-api` | rerank | `/v1/rerank`, as served by the bundled llama.cpp reranker |
+
+With no `adapter` set, embeddings and chat use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
+
+**What leaves your network.** Every ingested chunk is sent to the embeddings endpoint, of every classification, confidential included, and so is every query. Chunks sent for extraction go to the chat endpoint. Point either at a hosted provider only if your data may go there. The ingestion service's `/readyz` also makes one small embedding call each time it is checked; compose's own health checks use `/healthz`, so it runs only when you or your monitoring call it.
+
+### Pointing chat at an OpenAI-compatible server
+
+1. Add these lines to `.env`, with your server's values. `<base-url>` is the API root including its version path, such as `http://vllm:8000/v1`; `<label>` is the name you want in metrics and prices, such as `vllm`.
+
+   ```bash
+   OPENCG__PROVIDERS__CHAT__ADAPTER=openai-compatible
+   OPENCG__PROVIDERS__CHAT__PROVIDER=<label>
+   OPENCG__PROVIDERS__CHAT__BASE_URL=<base-url>
+   OPENCG__PROVIDERS__CHAT__MODEL=<model>
+   OPENCG__PROVIDERS__CHAT__API_KEY=<API_KEY>
+   ```
+
+2. Run `make up-d` to recreate the ingestion service with the new settings.
+3. Ingest a source. The ingest output shows a line such as `chat: vllm:<model> (adapter openai-compatible)`, and the ingestion service's `/metrics` shows `opencg_tokens_total{stage="graph_extract_text",provider="<label>"}`.
+
+The server must accept JSON mode (`response_format: {"type": "json_object"}`), because extraction asks for a JSON reply. A server that rejects it fails each chunk's extraction, which is counted in `opencg_extractor_errors_total` and never stops the ingest. Smoke tests (by default) and the end-to-end stack keep using their own chat stub whatever you set here, and so does the demo with `DEMO_STUB=1`. The default demo seed and `make smoke-cloud` use the chat endpoint you configure, so they call it too.
+
+### Pointing embeddings at an OpenAI-compatible server
+
+Embeddings work the same way with `OPENCG__PROVIDERS__EMBEDDINGS__*`, with one difference. While `OPENCG__PROVIDERS__EMBEDDINGS__ADAPTER` is unset, the embedding model's address, name and key come from the `OPENCG__OLLAMA__*` settings, as they always have. Once you set the adapter, the `OPENCG__PROVIDERS__EMBEDDINGS__*` settings are used alone and the `OPENCG__OLLAMA__*` ones are ignored for embeddings, so set the adapter, provider, base URL and model. Leave `__API_KEY` out, or empty, when your server needs no key.
+
+The pipeline's `/readyz` reports the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`), so you can check which client is running. A new embedding model usually needs a new vector size, embedding profile and a re-ingest: see [Changing the embedding profile](#changing-the-embedding-profile) and [Swapping the embedding model](#swapping-the-embedding-model).
+
+### Pricing a hosted model
+
+No price rows ship for hosted OpenAI-compatible models. Until you add one, a model's tokens are counted as **unpriced**, never as free: they go to `opencg_cost_unpriced_tokens_total`, and the admin UI shows "unpriced". To price it, add a row with your `<label>` and model to `observability.pricing`, as described in [Pricing](#pricing).
+
 
 ## Answerability coverage
 
@@ -698,7 +782,8 @@ Procedure to swap (full reset):
 ```bash
 make down-v
 # Edit opencg.yaml: ollama.embedding_model AND qdrant.vector_size
-# (also update .env's OPENCG__OLLAMA__EMBEDDING_MODEL)
+# (also update .env's OPENCG__OLLAMA__EMBEDDING_MODEL, or
+# OPENCG__PROVIDERS__EMBEDDINGS__MODEL once its adapter is set)
 make up-d
 # First start re-pulls the new model.
 make ingest-git REPO=<your repo>
@@ -794,11 +879,13 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
+| `opencg_understanding_errors_total` | `reason` (`timeout`, `provider`, `parse`) | ingestion |
+| `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 
-Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
+Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker, or the label you chose for another provider (see [Choosing model providers](#choosing-model-providers)). An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 
 **Ingestion multiprocess metrics.** The ingestion server and the CLI runs started with `docker compose exec` (`make ingest-git`, the smoke) share one container. `PROMETHEUS_MULTIPROC_DIR=/run/opencg-metrics` (a tmpfs) makes every process write its counters there, and the server's `/metrics` sums them, so CLI runs are counted after the process exits. The directory is emptied at every container start (a fresh tmpfs, and the compose `command` clears it before starting the server), so counters reset when the container restarts; Prometheus `rate()` and `increase()` handle that. A multiprocess registry only lists families some process has written to, so a family appears after its first event.
 

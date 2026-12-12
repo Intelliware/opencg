@@ -85,7 +85,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
 
-**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement.
+**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement. The admin UI's entity page shows a document's declared links as "Related documents", resolved to entities and subject to entitlement.
 
 ### add-graph-enriched-retrieval
 
@@ -279,6 +279,32 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### add-entity-descriptions
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** none
+- **Source:** owner request (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** an entity shows only its title, source and classification, so nobody browsing the catalogue can tell what a document is about or how it relates to its neighbours without opening its body. Corpus documents carry a one-line `summary`, a type and an owner in their YAML front matter, but ingestion stores the front matter as raw text and reads only the title from it.
+
+**Scope:** a short, deterministic `description` on every entity, written at ingest with no model call: the front-matter `summary` or `description`, else the first prose paragraph, else a code file's docstring or leading comment, clipped at a sentence. A whitelisted, size-capped set of front-matter keys stored in `metadata`, and the front-matter owner in the existing `owner` column. A new idempotent init script, a one-off backfill from stored bodies with no re-ingest, the fields on `GET /entities` and `GET /entities/{id}` under the entity's own entitlement, and one line of description in today's entity list and detail page. Admins can edit a description, or reset it to the derived text, on the entity page and in the concept panel; edits survive re-ingest and are logged. Retrieval, embeddings, fragments and MCP tools are unchanged.
+
+### add-document-understanding
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** add-entity-descriptions
+- **Source:** owner request (2026-12-11)
+- **Owner:** `emphilip`
+
+**Problem:** not every document carries a summary, and an author's summary says what they meant to write, not what openCG took from the document. Nobody can tell whether openCG has understood a document, or which documents are hard to understand.
+
+**Scope:** a model-written "understanding" of at most 100 words on every live document, generated at ingest and by a resumable backfill, regenerated only when the document, model or prompt changes, best-effort and token-accounted. Users who can see a document rate its understanding from 1 to 5; the ratings, kept append-only, give the document a stored quality score. The fields on the entity API, the entity list, the entity page and the concept panel. No ranking by quality; no retrieval, embedding, fragment or MCP change.
+
 ### run-live-stack-checks
 
 - **Status:** ready
@@ -434,15 +460,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-provider-adapters
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** model-providers
-- **Depends on:** none
-- **Source:** add-foundation 6.1, 6.3–6.5, 6.7
+- **Depends on:** add-rerank-and-compression
+- **Source:** add-foundation 6.1, 6.4, 6.5, 6.7
+- **Owner:** `emphilip`
 
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
-**Scope:** provider protocols, a registry resolving `provider:model`, Anthropic and OpenAI-compatible adapters with usage accounting, and recorded-response tests.
+**Scope:** provider protocols, a registry resolving `provider:model`, an OpenAI-compatible adapter with usage accounting, and recorded-response tests. The Anthropic adapter moved to `add-anthropic-adapter`, because the owner decided on 2026-12-07 not to use an Anthropic API key for now.
 
 ### add-audit-search
 
@@ -551,7 +578,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
 
-**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking.
+**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking. Document quality scores from `add-document-understanding` are one of the signals.
 
 ### add-audit-replay
 
@@ -722,3 +749,15 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not whether openCG beats a frontier model used alone, the comparison the Now programme says follows.
 
 **Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.
+
+### add-anthropic-adapter
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** add-provider-adapters
+- **Source:** add-foundation 6.3; split from add-provider-adapters (2026-12-10)
+
+**Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
+
+**Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.

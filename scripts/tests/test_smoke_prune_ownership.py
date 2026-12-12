@@ -336,7 +336,10 @@ PRUNED_EDGES = {"own-ab", "own-to-payments", "own2-ab"}
 def seed(container: str) -> None:
     psql(
         container,
-        "TRUNCATE opencg.relationship_evidence, opencg.relationship_edge, opencg.concept,"
+        # The cascade reaches the append-only understanding_rating, whose
+        # TRUNCATE trigger the replica role skips for this session only.
+        "SET session_replication_role = replica;"
+        " TRUNCATE opencg.relationship_evidence, opencg.relationship_edge, opencg.concept,"
         " opencg.entity CASCADE; DROP SCHEMA IF EXISTS opencg_smoke CASCADE;",
     )
     rows = []
@@ -529,7 +532,10 @@ LEGACY = [
 def seed_legacy(container: str) -> None:
     psql(
         container,
-        "TRUNCATE opencg.relationship_evidence, opencg.relationship_edge, opencg.concept,"
+        # The cascade reaches the append-only understanding_rating, whose
+        # TRUNCATE trigger the replica role skips for this session only.
+        "SET session_replication_role = replica;"
+        " TRUNCATE opencg.relationship_evidence, opencg.relationship_edge, opencg.concept,"
         " opencg.entity CASCADE; DROP SCHEMA IF EXISTS opencg_smoke CASCADE;",
     )
     rows = []

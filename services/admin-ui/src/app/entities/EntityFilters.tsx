@@ -7,6 +7,7 @@ export interface EntityFiltersProps {
   source?: string;
   classification?: string;
   freshnessState?: string;
+  sort?: string;
   limit?: number;
   /**
    * While the page loads, its loading.tsx renders the same form, disabled:
@@ -17,7 +18,14 @@ export interface EntityFiltersProps {
 }
 
 /** The entities page's filter form: a plain GET, so it works before hydration. */
-export function EntityFilters({ source, classification, freshnessState, limit, disabled = false }: EntityFiltersProps) {
+export function EntityFilters({
+  source,
+  classification,
+  freshnessState,
+  sort,
+  limit,
+  disabled = false,
+}: EntityFiltersProps) {
   return (
     <form method="get" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-card p-3">
       <input
@@ -47,6 +55,10 @@ export function EntityFilters({ source, classification, freshnessState, limit, d
         <option value="fresh">fresh</option>
         <option value="stale">stale</option>
         <option value="unknown">unknown</option>
+      </select>
+      <select name="sort" aria-label="Sort" defaultValue={sort ?? ""} disabled={disabled} className={inputClass}>
+        <option value="">sort — newest first</option>
+        <option value="quality">Quality — highest first</option>
       </select>
       {limit === undefined ? null : <input type="hidden" name="limit" value={limit} />}
       <Button type="submit" size="sm" disabled={disabled}>

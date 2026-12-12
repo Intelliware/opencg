@@ -36,7 +36,8 @@ from starlette.routing import Route
 
 from opencg_pipeline import admin_routes, audit_routes, security
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import OllamaEmbeddings, RerankApiClient, Reranker
+from opencg_pipeline.providers import EmbeddingProvider, Reranker
+from opencg_pipeline.registry import build_embeddings, build_reranker
 from opencg_pipeline.stages import (
     assemble,
     compress,
@@ -85,22 +86,8 @@ async def lifespan(app: FastAPI):
         vector_size=cfg.qdrant.vector_size,
         distance=cfg.qdrant.distance,
     )
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
-    reranker: Reranker | None = None
-    if cfg.retrieval.rerank.enabled and cfg.providers.rerank is not None:
-        ep = cfg.providers.rerank
-        reranker = RerankApiClient(
-            base_url=ep.base_url,
-            model=ep.model,
-            api_key=ep.api_key,
-            timeout=cfg.retrieval.rerank.timeout_seconds,
-            provider=ep.provider,
-        )
+    embeddings = build_embeddings(cfg)
+    reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
@@ -188,10 +175,13 @@ async def readyz() -> dict:
         await app.state.vector._client.get_collections()
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"qdrant: {exc}") from exc
+    embeddings: EmbeddingProvider = app.state.embeddings
     return {
         "status": "ready",
         "tenant": cfg.tenant,
-        "embedding_model": cfg.ollama.embedding_model,
+        "embedding_model": embeddings.model,
+        "embedding_provider": embeddings.provider,
+        "embedding_adapter": cfg.embeddings_endpoint().adapter,
         "vector_size": cfg.qdrant.vector_size,
     }
 
@@ -255,7 +245,7 @@ async def _retrieve(
     catalog: CatalogStore = app.state.catalog
     audit: AuditStore = app.state.audit
     vector: VectorIndex = app.state.vector
-    embeddings: OllamaEmbeddings = app.state.embeddings
+    embeddings: EmbeddingProvider = app.state.embeddings
     reranker: Reranker | None = getattr(app.state, "reranker", None)
     cid = req.correlation_id
     auth = security.auth_of(request)

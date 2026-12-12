@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from opencg_shared.config import load_config
@@ -165,6 +166,35 @@ def test_repo_config_matches_the_defaults():
     assert repo_cfg.embeddings == openCGConfig().embeddings
     assert repo_cfg.retrieval.rerank == openCGConfig().retrieval.rerank
     assert repo_cfg.retrieval.compression == openCGConfig().retrieval.compression
+    assert repo_cfg.ingestion.understanding == openCGConfig().ingestion.understanding
+
+
+def test_understanding_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    u = load_config().ingestion.understanding
+    assert (u.enabled, u.max_input_tokens, u.timeout_seconds, u.max_words) == (
+        True,
+        6000,
+        60.0,
+        100,
+    )
+
+
+def test_understanding_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__ENABLED", "false")
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS", "80")
+    u = load_config().ingestion.understanding
+    assert u.enabled is False
+    assert u.max_words == 80
+
+
+def test_understanding_max_words_is_capped_at_100(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("ingestion:\n  understanding:\n    max_words: 150\n")
+    with pytest.raises(ValidationError, match="max_words"):
+        load_config(cfg_file)
 
 
 def _clear_rerank_env(monkeypatch):
@@ -292,6 +322,131 @@ def test_rerank_settings_out_of_range_are_refused(tmp_path, monkeypatch, key, va
     monkeypatch.setenv(f"OPENCG__RETRIEVAL__RERANK__{key}", value)
     with pytest.raises(ValidationError, match=key.lower()):
         load_config(tmp_path / "missing.yaml")
+
+
+# --- provider adapters (add-provider-adapters) ----------------------------------
+
+_SHIPPED = Path(__file__).resolve().parents[3] / "opencg.yaml"
+
+
+def _clear_provider_env(monkeypatch):
+    import os
+
+    for key in list(os.environ):
+        if key.startswith(("OPENCG__PROVIDERS__", "OPENCG__OLLAMA__")):
+            monkeypatch.delenv(key)
+
+
+def test_shipped_config_sets_no_adapter_and_resolves_as_before(monkeypatch):
+    _clear_provider_env(monkeypatch)
+    cfg = load_config(_SHIPPED)
+    assert all(
+        getattr(cfg.providers, cap).adapter is None for cap in ("embeddings", "chat", "rerank")
+    )
+    emb = cfg.endpoint_for("embeddings")
+    assert (emb.adapter, emb.provider, emb.model) == ("ollama", "ollama", "nomic-embed-text")
+    assert emb.base_url == cfg.ollama.base_url
+    chat = cfg.endpoint_for("chat")
+    assert (chat.adapter, chat.provider, chat.base_url, chat.model) == (
+        "ollama",
+        "ollama-cloud",
+        "https://ollama.com",
+        "gemma4:31b",
+    )
+    rerank = cfg.endpoint_for("rerank")
+    assert (rerank.adapter, rerank.provider) == ("rerank-api", "llama-cpp")
+
+
+def test_chat_adapter_env_override(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", "openai-compatible")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__PROVIDER", "vllm")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__BASE_URL", "http://vllm:8000/v1")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__MODEL", "qwen3-8b")
+    chat = load_config(tmp_path / "missing.yaml").endpoint_for("chat")
+    assert (chat.adapter, chat.provider, chat.base_url, chat.model) == (
+        "openai-compatible",
+        "vllm",
+        "http://vllm:8000/v1",
+        "qwen3-8b",
+    )
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_adapter_means_unset(monkeypatch, value):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", value)
+    cfg = load_config(_SHIPPED)
+    assert cfg.providers.chat.adapter is None
+    assert cfg.endpoint_for("chat").adapter == "ollama"
+
+
+def test_adapter_that_cannot_serve_the_capability_is_refused(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  rerank:\n    adapter: ollama\n    base_url: http://reranker:8080\n"
+        "    model: m\n"
+    )
+    with pytest.raises(ValidationError) as err:
+        load_config(f)
+    message = str(err.value)
+    assert "providers.rerank.adapter 'ollama'" in message
+    assert "use one of: rerank-api" in message
+
+
+def test_unknown_adapter_is_refused(monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", "bedrock")
+    with pytest.raises(ValidationError) as err:
+        load_config(_SHIPPED)
+    message = str(err.value)
+    assert "providers.chat.adapter 'bedrock'" in message
+    assert "use one of: ollama, openai-compatible" in message
+
+
+def test_embeddings_without_adapter_keep_the_ollama_block(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__OLLAMA__BASE_URL", "http://ollama:11434")
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  embeddings:\n    provider: ollama\n    base_url: http://other:11434\n"
+        "    model: other-model\n"
+    )
+    emb = load_config(f).endpoint_for("embeddings")
+    assert emb.base_url == "http://ollama:11434"
+    assert emb.model == "nomic-embed-text"
+    assert emb.adapter == "ollama"
+
+
+def test_embeddings_with_adapter_are_self_contained(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__OLLAMA__API_KEY", "legacy-key")
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "ollama:\n  base_url: http://ollama:11434\n  embedding_model: nomic-embed-text\n"
+        "providers:\n  embeddings:\n    adapter: openai-compatible\n    provider: vllm\n"
+        "    base_url: http://vllm:8000/v1\n    model: BAAI/bge-m3\n"
+    )
+    emb = load_config(f).embeddings_endpoint()
+    assert (emb.adapter, emb.provider, emb.base_url, emb.model, emb.api_key) == (
+        "openai-compatible",
+        "vllm",
+        "http://vllm:8000/v1",
+        "BAAI/bge-m3",
+        None,
+    )
+
+
+def test_cloud_label_rule_applies_with_an_adapter(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  chat:\n    adapter: openai-compatible\n    provider: ollama\n"
+        "    base_url: https://ollama.com/v1\n    model: gemma4:31b\n"
+    )
+    chat = load_config(f).endpoint_for("chat")
+    assert (chat.provider, chat.adapter) == ("ollama-cloud", "openai-compatible")
 
 
 @pytest.mark.parametrize(

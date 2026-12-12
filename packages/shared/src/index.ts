@@ -154,12 +154,28 @@ export interface EntityListItem {
   freshness_state: string;
   updated_at: string;
   tombstoned_at?: string | null;
+  /** One plain line, at most 300 characters; null when the entity's text yields none. */
+  description?: string | null;
+  /** The front-matter `owner`, when the document declares one. */
+  owner?: string | null;
+  /** The front-matter `doc_type`, when the document declares one. */
+  doc_type?: string | null;
+  /** Mean of each rater's latest score on the current understanding (1-5); null until rated. */
+  quality_score?: number | null;
+  /** How many people's ratings make up `quality_score`. */
+  quality_rating_count?: number;
 }
 
 export interface EntityRef {
   entity_id: string;
   title?: string | null;
   source_uri: string;
+  description?: string | null;
+}
+
+/** `PATCH /entities/{id}` body: new text, or null to reset to the document's own text. */
+export interface EntityDescriptionEdit {
+  description: string | null;
 }
 
 export interface EntityLineage {
@@ -176,6 +192,39 @@ export interface EntityAuditAppearance {
   outcome: "ok" | "error";
 }
 
+/** How an understanding was written (tokens and hashes stay server-side). */
+export interface UnderstandingMeta {
+  model?: string | null;
+  prompt_version?: string | null;
+  generated_at?: string | null;
+  /** True when only the first part of the document was read. */
+  input_truncated?: boolean;
+  /** True when the model's reply was cut to the word limit. */
+  clipped?: boolean;
+  /** Why the last attempt failed (`timeout`, `provider`, `parse`), if it did. */
+  last_error?: string | null;
+}
+
+export interface UnderstandingRating {
+  score: number;
+  comment?: string | null;
+  created_at: string;
+}
+
+/** `POST /entities/{id}/understanding/rating` body. */
+export interface UnderstandingRatingRequest {
+  /** 1 (wrong) to 5 (exact). */
+  score: 1 | 2 | 3 | 4 | 5;
+  /** Optional, at most 500 characters. */
+  comment?: string | null;
+}
+
+export interface UnderstandingRatingResponse {
+  quality_score: number | null;
+  quality_rating_count: number;
+  my_rating: UnderstandingRating | null;
+}
+
 export interface Entity extends EntityListItem {
   body: string;
   content_hash: string;
@@ -187,6 +236,11 @@ export interface Entity extends EntityListItem {
   last_verified_at: string;
   lineage: EntityLineage;
   audit_appearances: readonly EntityAuditAppearance[];
+  /** A model's reading of the document, at most 100 words; null on chunks and before generation. */
+  understanding?: string | null;
+  understanding_meta?: UnderstandingMeta | null;
+  /** The caller's own latest rating of the current understanding. */
+  my_rating?: UnderstandingRating | null;
 }
 
 export interface EntityListResponse {

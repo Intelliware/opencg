@@ -5,6 +5,8 @@ import { EntityDetailView } from "./EntityDetailView";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { getEntity } from "@/lib/api";
+import { authMode } from "@/lib/auth/config";
+import { currentSession } from "@/lib/auth/request";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +29,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function EntityDetailPage({ params }: Props) {
   const entity = await load(params);
+  const open = authMode() === "none";
+  const session = open ? null : await currentSession();
+  const canEditDescription = open || (session?.roles.includes("admin") ?? false);
   const title = entity.title ?? entity.source_uri;
   return (
     <>
@@ -44,7 +49,7 @@ export default async function EntityDetailPage({ params }: Props) {
           ) : null
         }
       />
-      <EntityDetailView entity={entity} showTitle={false} />
+      <EntityDetailView entity={entity} showTitle={false} canEditDescription={canEditDescription} />
     </>
   );
 }

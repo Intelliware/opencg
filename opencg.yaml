@@ -304,3 +304,11 @@ telemetry:
 ingestion:
   git:
     repos: []  # populated at runtime via the ingestion CLI or admin UI
+  # A model-written understanding of each document, at most 100 words, sent to
+  # providers.chat (the whole body up to max_input_tokens). Regenerated only when
+  # the document, the model or the prompt changes. `enabled: false` turns it off.
+  understanding:
+    enabled: true
+    max_input_tokens: 6000
+    timeout_seconds: 60
+    max_words: 100  # capped at 100

@@ -17,7 +17,8 @@ What a service reads comes from its code:
   name, plus the
   `OPENCG__<SECTION>__<KEY>` override of every `opencg.yaml` setting read
   through a variable named `cfg` or through `load_config()`, found by walking
-  the `openCGConfig` model.
+  the `openCGConfig` model; `cfg.endpoint_for("<capability>")` reads that
+  capability's provider settings.
 
 Rules, for each openCG service:
 - no service in any compose file has `env_file`;
@@ -27,7 +28,8 @@ Rules, for each openCG service:
 - no name from `.env.keycloak.example` is in its `environment:`;
 - a Python module holds `openCGConfig` only in a variable named `cfg` (also
   when it takes it from `cfg` or `....cfg`), and
-  reads only configuration paths the model defines (or CONFIG_METHODS lists).
+  reads only configuration paths the model defines (or CONFIG_METHODS lists),
+  and passes `cfg.endpoint_for` a literal capability.
 And for `.env.example`: every name it assigns, active or commented out,
 reaches a service, a compose substitution or a host-side reader (HOST_ONLY).
 
@@ -118,6 +120,8 @@ TS_ENV_READ = re.compile(rf"\b(?:process\.env|env)\.({UPPER_SNAKE})\b")
 CFG_PATH = re.compile(
     r"(?:\bcfg|\bload_config\([^()]*\))\.([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*)"
 )
+ENDPOINT_FOR_CALL = re.compile(r"\bcfg\.endpoint_for\(")
+ENDPOINT_FOR = re.compile(r"""\bcfg\.endpoint_for\(\s*(["'])([a-z_]+)\1\s*\)""")
 CFG_BINDING = re.compile(
     r"\b(\w+)\s*(?::\s*openCGConfig\b"
     r"|=\s*(?:load_config\([^()]*\)|(?:[\w.]+\.)?cfg)[ \t]*(?:#[^\n]*)?$)",
@@ -262,6 +266,13 @@ class Reads:
     problems: list[str]
 
 
+def endpoint_for_settings(capability: str, model: type[BaseModel]) -> set[str]:
+    """The OPENCG__ settings read by `cfg.endpoint_for("<capability>")`."""
+    if capability == "embeddings":
+        return config_path_settings("embeddings_endpoint", model)
+    return config_path_settings(f"providers.{capability}", model)
+
+
 def strip_python_comments(text: str) -> str:
     """The source with every `#` comment blanked out (strings are kept)."""
     lines = text.splitlines(keepends=True)
@@ -290,7 +301,20 @@ def python_reads(root: Path, service: PythonService, model: type[BaseModel]) -> 
                     f"{rel}: holds the configuration in `{match.group(1)}`; name it `cfg` "
                     "so check-service-env can see which settings it reads"
                 )
+        literal = list(ENDPOINT_FOR.finditer(text))
+        if len(literal) != len(ENDPOINT_FOR_CALL.findall(text)):
+            problems.append(
+                f"{rel}: calls cfg.endpoint_for without a literal capability; pass one "
+                "so check-service-env can see which settings it reads"
+            )
+        for match in literal:
+            try:
+                names |= endpoint_for_settings(match.group(2), model)
+            except CheckError as exc:
+                problems.append(f"{rel}: cfg.endpoint_for({match.group(2)!r}) reads {exc}")
         for match in CFG_PATH.finditer(text):
+            if match.group(1) == "endpoint_for":
+                continue
             try:
                 names |= config_path_settings(match.group(1), model)
             except CheckError as exc:

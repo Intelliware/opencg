@@ -52,6 +52,19 @@ class OllamaCfg(BaseModel):
 
 _LOGGED_LABEL_RESOLUTIONS: set[str] = set()
 
+# The adapters and the capabilities each serves. The pipeline's registry maps every
+# pair to a client class; a test keeps the two in step.
+ADAPTER_CAPABILITIES: dict[str, frozenset[str]] = {
+    "ollama": frozenset({"embeddings", "chat"}),
+    "openai-compatible": frozenset({"embeddings", "chat"}),
+    "rerank-api": frozenset({"rerank"}),
+}
+DEFAULT_ADAPTERS: dict[str, str] = {
+    "embeddings": "ollama",
+    "chat": "ollama",
+    "rerank": "rerank-api",
+}
+
 
 def _is_ollama_cloud(base_url: str) -> bool:
     host = (urlparse(base_url).hostname or "").lower()
@@ -71,6 +84,16 @@ class ProviderEndpoint(BaseModel):
     base_url: str
     model: str
     api_key: str | None = None
+    # The client that speaks to the endpoint, independent of the label; unset means
+    # the capability's default in DEFAULT_ADAPTERS.
+    adapter: str | None = None
+
+    @field_validator("adapter", mode="before")
+    @classmethod
+    def _blank_adapter_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _resolve_cloud_label(self) -> ProviderEndpoint:
@@ -100,6 +123,22 @@ class ProvidersCfg(BaseModel):
     # The cross-encoder behind the rerank stage (add-rerank-and-compression).
     rerank: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
+
+    @model_validator(mode="after")
+    def _adapters_serve_their_capability(self) -> ProvidersCfg:
+        for capability in DEFAULT_ADAPTERS:
+            endpoint: ProviderEndpoint | None = getattr(self, capability)
+            if endpoint is None or endpoint.adapter is None:
+                continue
+            if capability not in ADAPTER_CAPABILITIES.get(endpoint.adapter, frozenset()):
+                serving = sorted(
+                    a for a, caps in ADAPTER_CAPABILITIES.items() if capability in caps
+                )
+                raise ValueError(
+                    f"providers.{capability}.adapter {endpoint.adapter!r} can't serve "
+                    f"{capability}; use one of: {', '.join(serving)}"
+                )
+        return self
 
 
 class RetrievalBasicsCfg(BaseModel):
@@ -358,8 +397,25 @@ class IngestionGitCfg(BaseModel):
         return value
 
 
+UNDERSTANDING_MAX_WORDS = 100  # the owner's limit (add-document-understanding D3)
+
+
+class UnderstandingCfg(BaseModel):
+    """The model-written understanding of each document (add-document-understanding D10).
+
+    The model and endpoint are `providers.chat`, shared with the text extractor.
+    """
+
+    enabled: bool = True
+    # Body budget, counted as characters / 4 like the providers' fallback estimate.
+    max_input_tokens: int = Field(default=6000, ge=100)
+    timeout_seconds: float = Field(default=60.0, gt=0)
+    max_words: int = Field(default=UNDERSTANDING_MAX_WORDS, ge=10, le=UNDERSTANDING_MAX_WORDS)
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
+    understanding: UnderstandingCfg = Field(default_factory=UnderstandingCfg)
 
 
 class openCGConfig(BaseModel):
@@ -385,19 +441,34 @@ class openCGConfig(BaseModel):
         return self
 
     def embeddings_endpoint(self) -> ProviderEndpoint:
-        """The endpoint embedding clients use.
+        """The endpoint embedding clients use, with its adapter resolved.
 
-        Wire settings come from the legacy `ollama` block, which existing
-        deployments (and `.env.example`) override through `OPENCG__OLLAMA__*`;
-        the label comes from `providers.embeddings.provider`, and an ollama.com
-        base URL resolves to `ollama-cloud`.
+        While `providers.embeddings.adapter` is unset, wire settings come from the
+        legacy `ollama` block, which existing deployments (and `.env.example`)
+        override through `OPENCG__OLLAMA__*`; the label comes from
+        `providers.embeddings.provider`, and an ollama.com base URL resolves to
+        `ollama-cloud`. Once `adapter` is set, `providers.embeddings` is used alone.
         """
-        label = self.providers.embeddings.provider if self.providers.embeddings else "ollama"
+        configured = self.providers.embeddings
+        if configured is not None and configured.adapter is not None:
+            return configured.model_copy()
         return ProviderEndpoint(
-            provider=label,
+            provider=configured.provider if configured else "ollama",
             base_url=self.ollama.base_url,
             model=self.ollama.embedding_model,
             api_key=self.ollama.api_key,
+            adapter=DEFAULT_ADAPTERS["embeddings"],
+        )
+
+    def endpoint_for(self, capability: str) -> ProviderEndpoint | None:
+        """The resolved endpoint for `embeddings`, `chat` or `rerank`, adapter filled in."""
+        if capability == "embeddings":
+            return self.embeddings_endpoint()
+        configured: ProviderEndpoint | None = getattr(self.providers, capability)
+        if configured is None:
+            return None
+        return configured.model_copy(
+            update={"adapter": configured.adapter or DEFAULT_ADAPTERS[capability]}
         )
 
     @model_validator(mode="after")

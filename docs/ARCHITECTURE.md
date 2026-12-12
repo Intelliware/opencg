@@ -42,7 +42,7 @@ flowchart LR
     opa["OPA: policy"]
   end
   idp["OIDC issuer: bundled Keycloak or your own"]
-  chat["Chat model: Ollama Cloud (graph extraction)"]
+  chat["Chat model: Ollama Cloud (graph extraction, understandings)"]
   src[("Git repositories")]
   ai --> mcp
   browser --> ui
@@ -92,8 +92,8 @@ Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPE
 | Catalogue, audit, graph | PostgreSQL 16 + Apache AGE |
 | Cache, admin UI sessions | Valkey |
 | Identity, policy | Any OIDC provider (bundled Keycloak `26.8.1` for local use); OPA `1.21.4` for entitlement and action decisions |
-| Embeddings | Ollama (`nomic-embed-text`, compose-internal) |
-| Chat, extraction | Ollama Cloud (`gemma4:31b` default) |
+| Embeddings | Ollama (`nomic-embed-text`, compose-internal), or any OpenAI-compatible server |
+| Chat, extraction, understandings | Ollama Cloud (`gemma4:31b` default), or any OpenAI-compatible server |
 | Admin UI | Next.js 16 (App Router, React 19) + Storybook |
 | Observability | OpenTelemetry → Collector → Tempo, Prometheus, Grafana (opt-in: `make up-obs`); `/metrics` on every service |
 | Tests | pytest, vitest, Playwright (admin UI end-to-end), a deterministic smoke script |
@@ -108,6 +108,7 @@ The `git` connector is the only one so far. It clones a repository and splits it
 - **Text files** become paragraph chunks. Each chunk records the Markdown headings it sits under. A Markdown document's title comes from its front-matter `title` or its first `# ` heading.
 - **Embedding.** Each chunk is embedded with its document title and heading path in front, and with the embedding model's document prefix (`search_document: ` for `nomic-embed-text`); queries get the query prefix. The stored text is the chunk alone. The wrapping is the **embedding profile** (`embeddings.profile` in `opencg.yaml`), and each vector records the profile's name and a fingerprint of its document prefix and template.
 - **Graph extraction.** After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+- **Understanding.** Once a document and its chunks are written, the same chat model reads the whole document (up to about 6,000 tokens) and writes its understanding: at most 100 words on what it is, what it covers, who it is for and what it relies on. It is skipped when the stored one was written for the same content, model and prompt, and a failure never fails the ingest. Its tokens are counted under the stage `understand`. People rate the understanding on the entity page, which gives the document its quality score.
 
 Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`.
 
@@ -115,7 +116,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `015_keycloak_db`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `096_entity_description`, `097_document_understanding`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -130,13 +131,28 @@ Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `openc
 | `title` · `body` | `text` (`body` not null) | Raw text, kept for replay and the admin UI |
 | `content_hash` | `text` not null | |
 | `classification` | `text`, default `internal` | Checked by OPA at retrieval |
-| `owner` | `text` | |
-| `metadata` | `jsonb`, default `{}` | For example `chunk_index`, `symbol_id` |
+| `owner` | `text` | The `owner` the document declares in its front matter, on the document and its chunks; null without one |
+| `description` | `text` | One plain line, at most 300 characters: the document's front-matter `summary`, its first prose paragraph, or a code file's docstring or leading comment (a chunk's comes from its own text), or an admin's edit. No index; not searched or embedded |
+| `understanding` | `text` | Documents only: a model's reading of the document in at most 100 words, written at ingest; null on chunks and before generation |
+| `understanding_meta` | `jsonb` | How it was written: `model`, `provider`, `prompt_version`, `content_hash`, `understanding_hash` (SHA-256 of the text), `generated_at`, `tokens_in`, `tokens_out`, `input_truncated`, `clipped`, and `last_error` after a failed attempt |
+| `quality_score` · `quality_rating_count` | `numeric(3,2)` · `integer` default 0 | The mean of each rater's latest score on the current understanding, and their number; null and 0 until rated |
+| `metadata` | `jsonb`, default `{}` | See the keys below |
 | `freshness_state` | `text`, default `fresh` | `fresh`, `stale` or `unknown` |
 | `created_at` · `updated_at` · `ingested_at` · `last_verified_at` | `timestamptz` | |
 | `tombstoned_at` | `timestamptz` | Soft delete; cleared by re-ingest |
 
 Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
+
+Common `metadata` keys:
+
+- `path`, `ext`, `size`: the file the row came from; chunks also carry `chunk_index`, `heading_path` or `symbol_id`.
+- `description_source`: where the description came from (`front_matter`, `first_paragraph`, `docstring`, `comment`, or `edited` after an admin's edit); absent when there is none.
+- `description_derived`: the document's own text, kept beside an edited description so a reset needs no re-ingest. While a description is edited, `description_derived_source`, `description_edited_by` and `description_edited_at` are set too.
+- `front_matter` (documents only): the declared `id`, `doc_type`, `division`, `version`, `effective`, `review`, `related`, `refers_to`, `supersedes`, `superseded_by`, `policies`, `systems`, `products` and `committees`. Each value is a short string or a flat list of them, and the whole object is at most 4 KB. A front-matter `classification` is never stored: the run's classification is the only one.
+
+**`opencg.entity_edit_log`** records every description edit and reset: `edit_id`, `tenant`, `entity_id`, `field`, `old_value`, `new_value`, `principal_id`, `correlation_id`, `created_at`. It is written in the same transaction as the entity update, and the trigger `entity_edit_log_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too).
+
+**`opencg.understanding_rating`** keeps every rating of a document's understanding: `rating_id`, `tenant`, `entity_id`, `understanding_hash` (the SHA-256 of the exact text rated), `principal_id`, `score` (1 to 5), `comment` (at most 500 characters), `correlation_id`, `created_at`. A rating and the recomputed `quality_score` share one transaction, under a lock on the entity row. When the understanding is regenerated with different text, the score restarts from ratings of the new text; older rows stay. The trigger `understanding_rating_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too). An index on `(tenant, quality_score DESC NULLS LAST)` over documents serves the quality sort.
 
 **`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 
@@ -9,6 +10,11 @@ import click
 from opencg_shared import load_config
 from opencg_shared.authz import is_valid_classification
 
+from opencg_ingestion.backfill import MissingDescriptionColumn, backfill_descriptions
+from opencg_ingestion.backfill_understanding import (
+    MissingUnderstandingColumn,
+    backfill_understanding,
+)
 from opencg_ingestion.pipeline_runner import run_sync
 from opencg_ingestion.reextract import reextract_sync
 
@@ -76,6 +82,10 @@ def git(
     click.echo(
         f"Ingested {summary.parents} files / {summary.chunks} chunks from {repo_url}{suffix}"
     )
+    click.echo(
+        f"Understandings: generated={summary.understandings_generated} "
+        f"skipped={summary.understandings_skipped} failed={summary.understandings_failed}"
+    )
 
 
 @main.command("re-extract")
@@ -93,6 +103,112 @@ def re_extract(source: str | None, since: datetime | None) -> None:
         "Re-extract complete: "
         f"succeeded={summary.succeeded} failed={summary.failed} skipped={summary.skipped}"
     )
+
+
+@main.command("backfill-descriptions")
+@click.option("--dry-run", is_flag=True, help="Print the counts and write nothing.")
+@click.option(
+    "--batch-size",
+    type=click.IntRange(min=1),
+    default=500,
+    show_default=True,
+    help="Rows read per keyset batch.",
+)
+def backfill_descriptions_cmd(dry_run: bool, batch_size: int) -> None:
+    """Recompute entity descriptions, front matter and owner from stored bodies."""
+    cfg = load_config()
+    try:
+        summary = asyncio.run(_backfill(cfg, dry_run=dry_run, batch_size=batch_size))
+    except MissingDescriptionColumn as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(summary.report(dry_run=dry_run))
+
+
+async def _backfill(cfg, *, dry_run: bool, batch_size: int):
+    from opencg_pipeline.storage.catalog import CatalogStore
+
+    catalog = CatalogStore(cfg.postgres.url)
+    await catalog.connect()
+    try:
+        return await backfill_descriptions(
+            catalog._require_pool(), tenant=cfg.tenant, dry_run=dry_run, batch_size=batch_size
+        )
+    finally:
+        await catalog.close()
+
+
+@main.command("backfill-understanding")
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Stop after calling the model for this many documents.",
+)
+@click.option("--force", is_flag=True, help="Regenerate even current understandings.")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Count the documents to call and estimate input tokens; make no model call.",
+)
+@click.option(
+    "--batch-size",
+    type=click.IntRange(min=1),
+    default=50,
+    show_default=True,
+    help="Documents read per keyset batch.",
+)
+def backfill_understanding_cmd(
+    limit: int | None, force: bool, dry_run: bool, batch_size: int
+) -> None:
+    """Generate document understandings from stored bodies; rerunning resumes."""
+    cfg = load_config()
+    try:
+        summary = asyncio.run(
+            _backfill_understanding(
+                cfg, limit=limit, force=force, dry_run=dry_run, batch_size=batch_size
+            )
+        )
+    except MissingUnderstandingColumn as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo("Done. " + summary.report(dry_run=dry_run))
+
+
+async def _backfill_understanding(
+    cfg, *, limit: int | None, force: bool, dry_run: bool, batch_size: int
+):
+    from opencg_pipeline.providers import OllamaChat
+    from opencg_pipeline.storage.catalog import CatalogStore
+
+    chat_cfg = cfg.providers.chat
+    if chat_cfg is None or not chat_cfg.base_url:
+        raise click.ClickException("no chat endpoint configured (providers.chat)")
+    chat = None
+    if not dry_run:
+        chat = OllamaChat(
+            base_url=chat_cfg.base_url,
+            model=chat_cfg.model,
+            api_key=chat_cfg.api_key,
+            provider=chat_cfg.provider,
+        )
+    catalog = CatalogStore(cfg.postgres.url)
+    await catalog.connect()
+    try:
+        return await backfill_understanding(
+            catalog._require_pool(),
+            chat=chat,
+            understanding_cfg=cfg.ingestion.understanding,
+            tenant=cfg.tenant,
+            model=chat_cfg.model,
+            limit=limit,
+            force=force,
+            dry_run=dry_run,
+            batch_size=batch_size,
+            echo=click.echo,
+        )
+    finally:
+        await catalog.close()
+        if chat is not None:
+            await chat.close()
 
 
 if __name__ == "__main__":  # pragma: no cover

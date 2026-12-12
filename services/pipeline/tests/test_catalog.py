@@ -534,3 +534,434 @@ def test_lexical_sql_filters_bind_as_text_arrays():
     assert args[3:] == [["git"], ["public", "internal"]]
     assert "source = ANY($4::text[])" in sql
     assert "classification = ANY($5::text[])" in sql
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_binds_description_and_owner():
+    conn = _Conn()
+    await _store_with(conn).insert_entity(
+        tenant="default",
+        entity_id="e1",
+        source="git",
+        source_uri="git://x/policy.md",
+        title="P",
+        body="b",
+        content_hash="h",
+        owner="Chief Human Resources Officer",
+        description="How employees report suspected wrongdoing.",
+        metadata={"description_source": "front_matter", "front_matter": {"doc_type": "policy"}},
+    )
+    kind, sql, args = conn.calls[0]
+    assert kind == "execute"
+    assert "owner, metadata, description" in sql
+    assert args[10] == "Chief Human Resources Officer"
+    assert json.loads(args[11])["front_matter"] == {"doc_type": "policy"}  # JSONB as a string
+    assert args[12] == "How employees report suspected wrongdoing."
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_upsert_keeps_an_edited_description():
+    conn = _Conn()
+    await _store_with(conn).insert_entity(
+        tenant="default", entity_id="e1", source="git", source_uri="u", body="b", content_hash="h"
+    )
+    sql = conn.calls[0][1]
+    edited = "opencg.entity.metadata->>'description_source' = 'edited'"
+    assert f"description = CASE WHEN {edited}" in sql
+    assert "THEN opencg.entity.description" in sql
+    assert "ELSE EXCLUDED.description END" in sql
+    # The edit keys survive; the rule's text and source are refreshed beside them.
+    assert "'description_derived_source', EXCLUDED.metadata->'description_source'" in sql
+    assert "'description_edited_by', opencg.entity.metadata->'description_edited_by'" in sql
+    assert "owner = EXCLUDED.owner" in sql
+    assert conn.calls[0][2][12] is None  # no description given
+
+
+@pytest.mark.asyncio
+async def test_list_entities_selects_description_owner_and_doc_type_without_body():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(tenant="default", classifications=["internal"])
+    sql = conn.calls[0][1]
+    assert "description, owner, metadata->'front_matter'->>'doc_type' AS doc_type" in sql
+    assert "body" not in sql
+
+
+@pytest.mark.asyncio
+async def test_detail_and_lineage_select_descriptions():
+    row = {"entity_id": "p1", "parent_entity_id": "p0", "metadata": "{}", "description": "d"}
+    conn = _Conn(fetchrow_rows=[row, {"entity_id": "p0", "description": "pd"}], fetch_rows=[[]])
+    out = await _store_with(conn).get_entity_with_lineage(tenant="default", entity_id="p1")
+    entity_sql, parent_sql, children_sql = (c[1] for c in conn.calls)
+    assert "description, owner" in entity_sql
+    assert "AS doc_type" in entity_sql
+    assert "source_uri, description" in parent_sql
+    assert "source_uri, description" in children_sql
+    assert out["lineage"]["parent"]["description"] == "pd"
+
+
+def _edit_conn(description: str | None, metadata: dict[str, Any]) -> _Conn:
+    return _Conn(
+        fetchrow_rows=[
+            {"description": description, "metadata": json.dumps(metadata)},
+            {"entity_id": "e1", "description": "returned"},
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_edit_description_updates_and_logs_in_one_transaction():
+    conn = _edit_conn(
+        "A", {"path": "p.md", "description_source": "front_matter", "description_derived": "A"}
+    )
+    hooked: list[Any] = []
+
+    async def on_conn(c):
+        hooked.append(c)
+
+    out = await _store_with(conn).edit_description(
+        tenant="default",
+        entity_id="e1",
+        text="B",
+        principal="alice",
+        correlation_id="corr-1",
+        on_conn=on_conn,
+    )
+    assert out == {"entity_id": "e1", "description": "returned"}
+    select, update, log = conn.calls
+    assert "FOR UPDATE" in select[1]
+    assert update[1].strip().startswith("UPDATE opencg.entity")
+    assert update[2][2] == "B"
+    meta = json.loads(update[2][3])
+    assert meta["description_source"] == "edited"
+    assert meta["description_derived_source"] == "front_matter"
+    assert meta["description_edited_by"] == "alice"
+    assert meta["description_edited_at"]
+    assert meta["description_derived"] == "A"
+    assert "INSERT INTO opencg.entity_edit_log" in log[1]
+    assert log[2] == ("default", "e1", "A", "B", "alice", "corr-1")
+    assert hooked == [conn]
+
+
+@pytest.mark.asyncio
+async def test_edit_description_reset_restores_the_derived_text_and_source():
+    conn = _edit_conn(
+        "B",
+        {
+            "description_source": "edited",
+            "description_derived": "A",
+            "description_derived_source": "first_paragraph",
+            "description_edited_by": "alice",
+            "description_edited_at": "2026-12-11T00:00:00+00:00",
+        },
+    )
+    await _store_with(conn).edit_description(
+        tenant="default", entity_id="e1", text=None, principal="bob", correlation_id=None
+    )
+    _, update, log = conn.calls
+    assert update[2][2] == "A"
+    assert json.loads(update[2][3]) == {
+        "description_source": "first_paragraph",
+        "description_derived": "A",
+    }
+    assert log[2][2:5] == ("B", "A", "bob")
+
+
+@pytest.mark.asyncio
+async def test_edit_description_reset_without_a_derived_source_drops_it():
+    conn = _edit_conn(
+        "B",
+        {
+            "description_source": "edited",
+            "description_derived": None,
+            "description_derived_source": None,
+        },
+    )
+    await _store_with(conn).edit_description(
+        tenant="default", entity_id="e1", text=None, principal="bob", correlation_id=None
+    )
+    update = conn.calls[1]
+    assert update[2][2] is None
+    assert "description_source" not in json.loads(update[2][3])
+
+
+@pytest.mark.asyncio
+async def test_edit_description_missing_row_returns_none():
+    conn = _Conn(fetchrow_rows=[None])
+    out = await _store_with(conn).edit_description(
+        tenant="default", entity_id="nope", text="B", principal="a", correlation_id=None
+    )
+    assert out is None
+    assert len(conn.calls) == 1  # no update, no log row
+
+
+# --- understandings and ratings (add-document-understanding, design D7) -------
+
+from datetime import UTC, timedelta  # noqa: E402
+from decimal import ROUND_HALF_UP, Decimal  # noqa: E402
+
+from opencg_pipeline.storage.catalog import (  # noqa: E402
+    LIST_ORDERS,
+    RatingConflict,
+    understanding_hash,
+)
+
+
+class _RatingDb(_Conn):
+    """A stateful fake for one entity and its ratings.
+
+    It interprets the statements the rating and understanding paths send, so
+    the scenarios can be checked end to end; the SQL text is checked separately.
+    """
+
+    def __init__(self, *, understanding: str | None = "Text one.", **entity: Any) -> None:
+        super().__init__()
+        self.entity: dict[str, Any] = {
+            "parent_entity_id": None,
+            "tombstoned_at": None,
+            "understanding": understanding,
+            "understanding_meta": (
+                {"understanding_hash": understanding_hash(understanding)} if understanding else None
+            ),
+            "quality_score": None,
+            "quality_rating_count": 0,
+            **entity,
+        }
+        self.ratings: list[dict[str, Any]] = []
+        self._clock = datetime(2026, 12, 11, tzinfo=UTC)
+
+    async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
+        self.calls.append(("fetchrow", sql, args))
+        if "FOR UPDATE" in sql and "understanding_hash" in sql:
+            return {
+                "understanding_hash": (self.entity["understanding_meta"] or {}).get(
+                    "understanding_hash"
+                )
+            }
+        if "FOR UPDATE" in sql:
+            return {
+                k: self.entity[k] for k in ("parent_entity_id", "tombstoned_at", "understanding")
+            }
+        if sql.strip().startswith("INSERT INTO opencg.understanding_rating"):
+            tenant, entity_id, h, principal, score, comment, corr = args
+            self._clock += timedelta(seconds=1)
+            row = {
+                "understanding_hash": h,
+                "principal_id": principal,
+                "score": score,
+                "comment": comment,
+                "created_at": self._clock,
+            }
+            self.ratings.append(row)
+            return {"score": score, "comment": comment, "created_at": self._clock}
+        if "WITH latest AS" in sql:
+            h = args[2]
+            latest: dict[str, int] = {}
+            for r in sorted(self.ratings, key=lambda r: r["created_at"]):
+                if r["understanding_hash"] == h:
+                    latest[r["principal_id"]] = r["score"]
+            if latest:
+                mean = Decimal(sum(latest.values())) / len(latest)
+                score = mean.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            else:
+                score = None
+            self.entity["quality_score"] = score
+            self.entity["quality_rating_count"] = len(latest)
+            return {"quality_score": score, "quality_rating_count": len(latest)}
+        raise AssertionError(f"unexpected fetchrow: {sql}")
+
+    async def execute(self, sql: str, *args: Any) -> None:
+        self.calls.append(("execute", sql, args))
+        if "SET understanding = $3" in sql:
+            self.entity["understanding"] = args[2]
+            self.entity["understanding_meta"] = json.loads(args[3])
+            return
+        raise AssertionError(f"unexpected execute: {sql}")
+
+
+async def _rate(store: CatalogStore, principal: str, score: int, comment: str | None = None):
+    return await store.rate_understanding(
+        tenant="default",
+        entity_id="e1",
+        principal=principal,
+        score=score,
+        comment=comment,
+        correlation_id="corr-1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_rating_replaced_counts_each_principal_once():
+    db = _RatingDb()
+    store = _store_with(db)
+    await _rate(store, "alice", 2)
+    await _rate(store, "alice", 4)
+    out = await _rate(store, "bob", 5)
+    assert out["quality_score"] == Decimal("4.50")
+    assert out["quality_rating_count"] == 2
+    assert out["my_rating"]["score"] == 5
+    assert len(db.ratings) == 3  # every rating row stays
+
+
+@pytest.mark.asyncio
+async def test_rating_is_one_transaction_under_a_row_lock_with_the_audit_hook():
+    db = _RatingDb()
+    hooked: list[Any] = []
+
+    async def on_conn(c):
+        hooked.append(c)
+
+    await _store_with(db).rate_understanding(
+        tenant="default",
+        entity_id="e1",
+        principal="alice",
+        score=3,
+        comment="Close, but misses the escalation step.",
+        correlation_id="corr-1",
+        on_conn=on_conn,
+    )
+    lock, insert, recompute = (c[1] for c in db.calls)
+    assert "FOR UPDATE" in lock
+    assert "INSERT INTO opencg.understanding_rating" in insert
+    assert db.calls[1][2][2] == understanding_hash("Text one.")
+    assert db.calls[1][2][5] == "Close, but misses the escalation step."
+    assert "DISTINCT ON (principal_id)" in recompute
+    assert "ORDER BY principal_id, created_at DESC" in recompute
+    assert "round(avg(score)::numeric, 2)" in recompute
+    assert hooked == [db]
+
+
+@pytest.mark.parametrize(
+    ("entity", "code"),
+    [
+        ({"parent_entity_id": "p0"}, "not_a_document"),
+        ({"tombstoned_at": datetime(2026, 12, 1, tzinfo=UTC)}, "tombstoned"),
+        ({"understanding": None}, "no_understanding"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_rating_conflicts(entity, code):
+    db = _RatingDb(**entity)
+    with pytest.raises(RatingConflict) as err:
+        await _rate(_store_with(db), "alice", 3)
+    assert err.value.code == code
+    assert db.ratings == []
+
+
+@pytest.mark.asyncio
+async def test_rating_a_missing_entity_is_none():
+    conn = _Conn(fetchrow_rows=[None])
+    assert await _rate(_store_with(conn), "alice", 3) is None
+
+
+@pytest.mark.asyncio
+async def test_regeneration_resets_the_score_and_keeps_old_ratings():
+    db = _RatingDb()
+    store = _store_with(db)
+    await _rate(store, "alice", 4)
+    await _rate(store, "bob", 5)
+    assert db.entity["quality_rating_count"] == 2
+    new = "Text two, a different reading of the document."
+    await store.store_understanding(
+        tenant="default",
+        entity_id="e1",
+        text=new,
+        meta={"model": "m", "understanding_hash": understanding_hash(new)},
+    )
+    assert db.entity["understanding"] == new
+    assert db.entity["quality_score"] is None
+    assert db.entity["quality_rating_count"] == 0
+    assert len(db.ratings) == 2
+
+
+@pytest.mark.asyncio
+async def test_storing_the_same_text_keeps_the_score():
+    db = _RatingDb()
+    store = _store_with(db)
+    await _rate(store, "alice", 4)
+    db.calls.clear()
+    await store.store_understanding(
+        tenant="default", entity_id="e1", text="Text one.", meta={"model": "m2"}
+    )
+    assert db.entity["quality_rating_count"] == 1
+    assert not any("WITH latest AS" in c[1] for c in db.calls)
+    # The hash is filled in when the caller leaves it out.
+    assert db.entity["understanding_meta"]["understanding_hash"] == understanding_hash("Text one.")
+
+
+@pytest.mark.asyncio
+async def test_failure_note_leaves_the_text():
+    conn = _Conn()
+    await _store_with(conn).record_understanding_failure(
+        tenant="default", entity_id="e1", reason="timeout"
+    )
+    [(kind, sql, args)] = conn.calls
+    assert kind == "execute"
+    assert "SET understanding_meta = coalesce(understanding_meta" in sql
+    assert "understanding =" not in sql
+    assert args == ("default", "e1", "timeout")
+
+
+@pytest.mark.asyncio
+async def test_my_rating_is_the_callers_latest_on_the_current_text():
+    conn = _Conn(fetchrow_rows=[{"score": 3, "comment": None, "created_at": "t"}])
+    out = await _store_with(conn).my_rating(
+        tenant="default", entity_id="e1", understanding="Text one.", principal="alice"
+    )
+    assert out == {"score": 3, "comment": None, "created_at": "t"}
+    sql, args = conn.calls[0][1], conn.calls[0][2]
+    assert "principal_id = $4" in sql and "ORDER BY created_at DESC" in sql
+    assert args == ("default", "e1", understanding_hash("Text one."), "alice")
+
+
+@pytest.mark.asyncio
+async def test_my_rating_without_an_understanding_reads_nothing():
+    conn = _Conn()
+    out = await _store_with(conn).my_rating(
+        tenant="default", entity_id="e1", understanding=None, principal="alice"
+    )
+    assert out is None and conn.calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_sorted_by_quality_puts_unrated_last():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(
+        tenant="default", classifications={"internal"}, sort="quality"
+    )
+    sql = conn.calls[0][1]
+    assert "ORDER BY quality_score DESC NULLS LAST, updated_at DESC, entity_id" in sql
+    assert "quality_score, quality_rating_count" in sql
+    assert LIST_ORDERS["updated"] == "updated_at DESC, entity_id"
+
+
+@pytest.mark.asyncio
+async def test_list_quality_max_filters_at_or_below():
+    conn = _Conn(fetch_rows=[[]], fetchval_rows=[0])
+    await _store_with(conn).list_entities(
+        tenant="default", classifications={"internal"}, quality_max=2.5
+    )
+    list_call, count_call = conn.calls
+    assert "quality_score <= $3" in list_call[1]
+    assert list_call[2][:3] == ("default", ["internal"], 2.5)
+    assert "quality_score <= $3" in count_call[1]
+
+
+@pytest.mark.asyncio
+async def test_detail_selects_understanding_and_decodes_its_meta():
+    row = {
+        "entity_id": "p1",
+        "parent_entity_id": None,
+        "metadata": "{}",
+        "understanding": "u",
+        "understanding_meta": json.dumps({"model": "m"}),
+    }
+    conn = _Conn(fetchrow_rows=[row], fetch_rows=[[]])
+    out = await _store_with(conn).get_entity_with_lineage(tenant="default", entity_id="p1")
+    assert (
+        "understanding, understanding_meta, quality_score, quality_rating_count"
+        in (conn.calls[0][1])
+    )
+    assert out["understanding_meta"] == {"model": "m"}

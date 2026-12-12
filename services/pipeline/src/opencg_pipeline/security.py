@@ -35,7 +35,15 @@ log = logging.getLogger(__name__)
 SERVICE = "pipeline"
 OPEN_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
 STATE_CHANGING = frozenset(
-    {"entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"}
+    {
+        "entity.tombstone",
+        "entity.edit",
+        "entity.rate",
+        "graph.write",
+        "vocab.write",
+        "ingestion.run",
+        "audit.legal_hold",
+    }
 )
 
 # (method, route template) -> action. A route missing here fails
@@ -50,6 +58,8 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/entities/sources"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",
+    ("PATCH", "/entities/{entity_id}"): "entity.edit",
+    ("POST", "/entities/{entity_id}/understanding/rating"): "entity.rate",
     ("POST", "/search/vector"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",
