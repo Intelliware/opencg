@@ -8,7 +8,8 @@ import { EntityDetail } from "@/components/EntityDetail";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { adminWrite } from "@/lib/admin-write";
 
-export function EntityDetailView({ entity }: { entity: Entity }) {
+/** The page header shows the title and the tombstone badge, so the body is told to leave them out. */
+export function EntityDetailView({ entity, showTitle = true }: { entity: Entity; showTitle?: boolean }) {
   const router = useRouter();
   const [showFullBody, setShowFullBody] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,12 +44,13 @@ export function EntityDetailView({ entity }: { entity: Entity }) {
     <>
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
-        <div className="mb-3 rounded-md border border-destructive/50 p-3 text-sm text-red-600 dark:text-red-400">
+        <div className="mb-3 rounded-md border border-danger/50 p-3 text-sm text-danger-fg">
           {error}
         </div>
       ) : null}
       <EntityDetail
         entity={entity}
+        showTitle={showTitle}
         showFullBody={showFullBody}
         onToggleFullBody={() => setShowFullBody((v) => !v)}
         onTombstone={busy ? undefined : () => setConfirming(true)}

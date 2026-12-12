@@ -17,6 +17,8 @@ import type {
   VectorSearchResponse,
 } from "@opencg/shared";
 
+import { cache } from "react";
+
 import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
 import { pipelineAuthHeaders } from "@/lib/auth/request";
@@ -76,11 +78,15 @@ export async function listRecentAudits(limit = 50): Promise<AuditRow[]> {
   return body.items ?? [];
 }
 
-export async function getAudit(id: number): Promise<AuditRow | null> {
+/**
+ * Cached per request: the page and its generateMetadata both read the record,
+ * and each pipeline read writes an access-audit row, so they share one.
+ */
+export const getAudit = cache(async (id: number): Promise<AuditRow | null> => {
   const res = await readPage(`/audit/${id}`, "view this query");
   if (!res.ok) return null;
   return (await res.json()) as AuditRow;
-}
+});
 
 // --- Pipeline readyz (status header on the vector page) -------------------
 
@@ -125,11 +131,12 @@ export async function listEntities(
   return (await res.json()) as EntityListResponse;
 }
 
-export async function getEntity(entityId: string): Promise<Entity | null> {
+/** Cached per request, as getAudit is: one read for the page and its title. */
+export const getEntity = cache(async (entityId: string): Promise<Entity | null> => {
   const res = await readPage(`/entities/${entityId}`, "view this entity");
   if (!res.ok) return null;
   return (await res.json()) as Entity;
-}
+});
 
 /** A proxied write's outcome: the pipeline's status and JSON body, or 502 when unreachable. */
 export interface PipelineWriteResult<T> {
@@ -223,6 +230,43 @@ export async function runGit(repoUrl: string): Promise<RunGitResult> {
     // Non-JSON error body: keep the status-only message.
   }
   return { ok: false, status: res.status >= 500 ? 502 : res.status, message };
+}
+
+// --- Service status (the help page) ----------------------------------------
+
+export type ServiceState = "answering" | "not-answering";
+
+export interface ServiceStatusResult {
+  pipeline: ServiceState;
+  ingestion: ServiceState;
+}
+
+/** Long enough for a busy service, short enough that a dead one does not hold the page. */
+const STATUS_TIMEOUT_MS = 3000;
+
+/**
+ * Whether a read answers. A refused connection, a timeout and a non-OK status
+ * all count as not answering, as in runGit; a 401 or 403 is rethrown so the
+ * page's pageRead() still sends the user to sign in or to the forbidden page.
+ */
+async function answers(read: () => Promise<Response>): Promise<ServiceState> {
+  try {
+    return (await read()).ok ? "answering" : "not-answering";
+  } catch (error) {
+    if (error instanceof PipelineAuthError) throw error;
+    return "not-answering";
+  }
+}
+
+/** The pipeline's readiness, and ingestion's, which the pipeline fronts. */
+export async function serviceStatus(): Promise<ServiceStatusResult> {
+  const [pipeline, ingestion] = await Promise.all([
+    answers(() => fetch(`${PIPELINE_URL}/readyz`, { cache: "no-store", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) })),
+    answers(() =>
+      pipelineFetch("/ingestion/connectors", "view connectors", { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),
+    ),
+  ]);
+  return { pipeline, ingestion };
 }
 
 // --- Knowledge graph ------------------------------------------------------
