@@ -215,6 +215,65 @@ def test_guard_runs_before_the_response():
     assert dep.scope == "function"
 
 
+# --- readiness names the description script (add-entity-descriptions) --------
+
+
+class _SchemaConn:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.columns = columns
+
+    async def execute(self, sql: str, *args) -> None:
+        return None
+
+    async def fetch(self, sql: str, *args):
+        return [
+            {"table_schema": "opencg", "table_name": t, "column_name": c}
+            for t, c in self.columns
+            if t in args[0]
+        ]
+
+
+class _SchemaAcquire:
+    def __init__(self, conn: _SchemaConn) -> None:
+        self.conn = conn
+
+    async def __aenter__(self) -> _SchemaConn:
+        return self.conn
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+class _SchemaCatalog:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.conn = _SchemaConn(columns)
+
+    def _require_pool(self):
+        return self
+
+    def acquire(self) -> _SchemaAcquire:
+        return _SchemaAcquire(self.conn)
+
+
+def test_readyz_names_the_description_script_when_the_column_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity_edit_log", "edit_id"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.entity.description" in detail
+    assert "096_entity_description.sql" in detail
+
+
 # --- /readyz embedding probe (add-provider-adapters) ------------------------------
 
 

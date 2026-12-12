@@ -79,3 +79,27 @@ test("a tombstoned chunk no longer appears in vector search", async ({ page, pip
 
   expect(await search()).not.toContain(victim.entity_id);
 });
+
+test("an admin edits a document's description, and resets it", async ({ page, pipeline, run }) => {
+  const entities = await pipeline.runEntities(run.prefix);
+  const document = entities.find((item) => !item.source_uri.includes("#") && !item.tombstoned_at);
+  expect(document, "an untombstoned document from this run").toBeTruthy();
+  const original = (await pipeline.entity(document!.entity_id)).description ?? null;
+  const text = `Edited by the e2e suite for ${run.id}.`;
+
+  await page.goto(`/entities/${document!.entity_id}`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Description").fill(text);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Edited( by .+)? on /)).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  expect((await pipeline.entity(document!.entity_id)).description).toBe(text);
+
+  await page.getByRole("button", { name: "Reset to the document's own text" }).click();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/^Edited( by .+)? on /)).toHaveCount(0);
+  expect((await pipeline.entity(document!.entity_id)).description ?? null).toBe(original);
+});

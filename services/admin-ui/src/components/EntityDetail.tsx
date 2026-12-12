@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DescriptionEditor } from "@/components/DescriptionEditor";
 
 const BODY_PREVIEW_CHARS = 50_000;
 
@@ -31,11 +32,25 @@ export interface EntityDetailProps {
   showFullBody?: boolean;
   onToggleFullBody?: () => void;
   onTombstone?: () => void;
-  /**
-   * The title and tombstone badge. The detail page puts them in its header,
-   * so it turns this off; on its own (stories, tests) the component shows them.
-   */
+  /** Admins may edit the description (the pipeline checks `entity.edit` again). */
   showTitle?: boolean;
+  canEditDescription?: boolean;
+  /** Save (text) or reset (null) the description; resolve to an error message on failure. */
+  onSaveDescription?: (text: string | null) => Promise<string | null | void>;
+}
+
+function metaString(metadata: Record<string, unknown>, key: string): string | null {
+  const value = metadata[key];
+  return typeof value === "string" ? value : null;
+}
+
+/** A lineage entry's description, as a muted second line. */
+function RefDescription({ text }: { text?: string | null }) {
+  return text ? (
+    <span className="block truncate font-sans text-xs text-muted-foreground" title={text}>
+      {text}
+    </span>
+  ) : null;
 }
 
 export function EntityDetail({
@@ -43,6 +58,8 @@ export function EntityDetail({
   showFullBody = false,
   onToggleFullBody,
   onTombstone,
+  canEditDescription = false,
+  onSaveDescription,
   showTitle = true,
 }: EntityDetailProps) {
   const tombstoned = entity.tombstoned_at != null;
@@ -63,6 +80,30 @@ export function EntityDetail({
           ) : null}
         </header>
       ) : null}
+
+      <Card>
+        <CardContent className="flex flex-col gap-3 p-4">
+          <div>
+            <div className="text-xs text-muted-foreground">Description</div>
+            <DescriptionEditor
+              key={`${entity.description ?? ""}|${metaString(entity.metadata, "description_source") ?? ""}`}
+              description={entity.description}
+              derived={metaString(entity.metadata, "description_derived")}
+              source={metaString(entity.metadata, "description_source")}
+              editedBy={metaString(entity.metadata, "description_edited_by")}
+              editedAt={metaString(entity.metadata, "description_edited_at")}
+              canEdit={canEditDescription && !tombstoned}
+              onSave={onSaveDescription}
+            />
+          </div>
+          {entity.doc_type || entity.owner ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {entity.doc_type ? <Pair label="Document type" value={entity.doc_type} /> : null}
+              {entity.owner ? <Pair label="Owner" value={entity.owner} /> : null}
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -94,12 +135,15 @@ export function EntityDetail({
             <div>
               <div className="mb-1 text-xs text-muted-foreground">Parent</div>
               {entity.lineage.parent ? (
-                <Link
-                  href={`/entities/${entity.lineage.parent.entity_id}`}
-                  className="font-mono text-sm text-primary underline-offset-4 hover:underline"
-                >
-                  {entity.lineage.parent.title ?? entity.lineage.parent.source_uri}
-                </Link>
+                <>
+                  <Link
+                    href={`/entities/${entity.lineage.parent.entity_id}`}
+                    className="font-mono text-sm text-primary underline-offset-4 hover:underline"
+                  >
+                    {entity.lineage.parent.title ?? entity.lineage.parent.source_uri}
+                  </Link>
+                  <RefDescription text={entity.lineage.parent.description} />
+                </>
               ) : (
                 <span className="text-muted-foreground">—</span>
               )}
@@ -121,6 +165,7 @@ export function EntityDetail({
                       >
                         {c.title ?? c.source_uri}
                       </Link>
+                      <RefDescription text={c.description} />
                     </li>
                   ))}
                 </ul>

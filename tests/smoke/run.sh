@@ -718,6 +718,44 @@ else
   skip_auth "entitled paging: GET /entities and /entities/sources count visible rows per caller"
 fi
 
+say "Entity descriptions: the Markdown and Python fixtures get one (add-entity-descriptions)"
+for name in README.md context_tools.py; do
+  DESC_ID="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${SOURCE_PREFIX}${name}' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$DESC_ID" ] || fail "no current-run parent entity for $name"
+  [ "$name" = README.md ] && DESC_README_ID="$DESC_ID"
+  acurl -fsS "$PIPELINE_URL/entities/$DESC_ID" | python3 -c '
+import json, sys
+desc = json.load(sys.stdin).get("description")
+assert isinstance(desc, str) and desc.strip(), f"{sys.argv[1]}: description is {desc!r}"
+assert len(desc) <= 300 and "\n" not in desc, f"{sys.argv[1]}: description breaks the 300-character, one-line rule: {desc!r}"
+' "$name" || fail "GET /entities/$DESC_ID ($name) has no description"
+done
+pass "README.md and context_tools.py each have a description through GET /entities/{id}"
+
+if oidc; then
+  say "Entity descriptions: a reader gets a 404 for the confidential copy's detail"
+  LEGAL_PARENT="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${LEGAL_PREFIX}README.md' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$LEGAL_PARENT" ] || fail "no confidential:legal parent entity for README.md"
+  LEGAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$LEGAL_PARENT")"
+  [ "$LEGAL_DETAIL_CODE" = 404 ] \
+    || fail "reader GET /entities/$LEGAL_PARENT (confidential:legal) returned $LEGAL_DETAIL_CODE, expected 404"
+  # Control: the same reader can read the internal copy of the same file.
+  INTERNAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$DESC_README_ID")"
+  [ "$INTERNAL_DETAIL_CODE" = 200 ] \
+    || fail "reader GET /entities/$DESC_README_ID (internal) returned $INTERNAL_DETAIL_CODE, expected 200"
+  pass "reader gets 404 for the confidential:legal entity's detail (200 for the internal copy), so its description isn't returned"
+else
+  skip_auth "reader gets 404 for the confidential:legal entity's detail"
+fi
+
 say "Tombstone a current-run chunk"
 ENTITY_ID="$(psql_value "
   SELECT entity_id
@@ -951,6 +989,21 @@ ROWS_AFTER="$(psql_value "SELECT count(*) FROM opencg.access_audit_log")"
 UNCHANGED="$(psql_value "SELECT reason IS DISTINCT FROM 'tampered' FROM opencg.access_audit_log WHERE id = $AUDIT_ROW_ID")"
 [ "$UNCHANGED" = t ] || fail "access_audit_log row $AUDIT_ROW_ID changed"
 pass "UPDATE, DELETE and TRUNCATE rejected; 070_access_audit.sql re-applied with rows intact"
+
+say "Entity edit log is append-only (add-entity-descriptions)"
+# Each statement runs after an INSERT in a transaction that is rolled back, so
+# the row triggers have a row to fire on and nothing is left behind.
+EDIT_LOG_INSERT="INSERT INTO opencg.entity_edit_log (tenant, entity_id, field, old_value, new_value, principal_id) VALUES ('smoke', '$ENTITY_ID', 'description', 'a', 'b', 'smoke')"
+for statement in \
+  "UPDATE opencg.entity_edit_log SET new_value = 'tampered'" \
+  "DELETE FROM opencg.entity_edit_log WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.entity_edit_log"; do
+  if OUT="$(psql_value "BEGIN; $EDIT_LOG_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "entity_edit_log accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+pass "entity_edit_log rejects UPDATE, DELETE and TRUNCATE"
 
 # Required families per service (observability spec). These need no
 # Prometheus, Tempo or Grafana, and run even with OTLP export disabled.

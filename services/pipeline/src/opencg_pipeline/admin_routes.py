@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from opencg_shared import (
     Entity,
     EntityAuditAppearance,
@@ -136,6 +136,71 @@ async def get_entity(request: Request, entity_id: str) -> Entity:
         EntityAuditAppearance.model_validate(item).model_dump() for item in appearances
     ]
     return Entity.model_validate(row)
+
+
+_DESCRIPTION_MAX_CHARS = 300
+
+
+def _description_text(body: Any) -> str | None:
+    """The validated `PATCH /entities/{id}` description: trimmed text, or None to reset."""
+
+    def invalid(message: str) -> HTTPException:
+        return HTTPException(
+            status_code=422, detail={"code": "invalid_arguments", "message": message}
+        )
+
+    if not isinstance(body, dict) or set(body) != {"description"}:
+        raise invalid('the body must be {"description": <text or null>} and nothing else')
+    value = body["description"]
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise invalid("description must be a string or null")
+    text = value.strip()
+    if not text:
+        raise invalid("description must not be empty; send null to reset it")
+    if len(text) > _DESCRIPTION_MAX_CHARS:
+        raise invalid(f"description must be at most {_DESCRIPTION_MAX_CHARS} characters")
+    if "\n" in text or "\r" in text:
+        raise invalid("description must be one line")
+    return text
+
+
+@router.patch("/entities/{entity_id}", response_model=EntityListItem)
+async def edit_entity_description(
+    request: Request, entity_id: str, body: Annotated[Any, Body()] = None
+) -> EntityListItem:
+    """Set or reset an entity's description (add-entity-descriptions, design D16).
+
+    The `entity.edit` action is checked by the guard; the entity must also pass
+    the caller's entitlement, so a hidden entity is a 404, as on reads.
+    """
+    cfg = request.app.state.cfg
+    catalog = request.app.state.catalog
+    text = _description_text(body)
+    row = await catalog.get_entity_with_lineage(tenant=cfg.tenant, entity_id=entity_id)
+    if (
+        row is None
+        or str(row["entity_id"])
+        not in (await entitle_entities(request, [row], tool="entity.edit")).allowed
+    ):
+        raise HTTPException(status_code=404, detail="entity not found")
+    if row.get("tombstoned_at") is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "tombstoned", "message": "a tombstoned entity can't be edited"},
+        )
+    updated = await catalog.edit_description(
+        tenant=cfg.tenant,
+        entity_id=entity_id,
+        text=text,
+        principal=security.principal_of(request),
+        correlation_id=request.headers.get("x-correlation-id"),
+        on_conn=security.insert_pending_access_row,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="entity not found")
+    return EntityListItem.model_validate(updated)
 
 
 @router.delete("/entities/{entity_id}", response_model=EntityListItem)

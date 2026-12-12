@@ -34,9 +34,21 @@ It also has `routing`: `null` unless a structured-data server is configured and 
 | `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; lists and counts only the entities you may see |
 | `GET /entities/sources` | Your visible entity counts per source, largest first: `{items: [{source, count}], total}` |
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
+| `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
+
+Every entity in the list and the detail carries three short fields, each `null` when absent:
+
+- `description`: one line of plain text, at most 300 characters, that says what the entity is about. Ingestion takes it from the document's own text with no model call: its front-matter `summary`, else its first prose paragraph, else a code file's docstring or leading comment. A chunk gets its own, from its own text. An admin can rewrite it.
+- `owner`: the `owner` the document declares in its front matter.
+- `doc_type`: the document type it declares in its front matter, such as `policy` or `runbook`.
+
+In the detail, each lineage entry (the parent and every chunk) also has its `description`, and `metadata` holds `description_source` (where the text came from, or `edited`), `description_derived` (the document's own text) and, on documents with front matter, `front_matter` (the declared type, version, dates and links). These fields follow the entity's access control: an entity you may not see is not listed, its detail is a `404`, and so its description is never returned.
+
+`PATCH /entities/{id}` takes `{"description": "<text>"}` or `{"description": null}`. Text is trimmed and must be 1 to 300 characters on one line; any other value or key returns `422` with `code: invalid_arguments`. `null` resets the description to the document's own text. OPA authorises it as the `entity.edit` action, which only `admin` has. An entity you may not see is a `404`, and a tombstoned one is a `409` with `code: tombstoned`. The response is the updated list item, and every edit is recorded in `opencg.entity_edit_log`.
+
 
 The entity list, the source counts and vector search show only what you may see, and say nothing about the rest:
 
@@ -69,7 +81,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
-The CLI inside the container (`python -m opencg_ingestion.cli git <url>` or `re-extract`) offers the same ingest plus re-extraction, without the URL restrictions. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
+The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `re-extract` or `backfill-descriptions`) offers the same ingest plus re-extraction and the description backfill, without the URL restrictions. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
 
 ## MCP server (`http://localhost:8181`, or stdio)
 

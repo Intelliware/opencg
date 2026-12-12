@@ -5,7 +5,7 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run"]
+write_actions := ["entity.tombstone", "entity.edit", "graph.write", "vocab.write", "ingestion.run"]
 
 # Decided by /retrieve before it hints at or forwards to the structured-data server.
 routing_actions := ["route.structured"]
@@ -44,6 +44,16 @@ test_reader_denied_tombstone if {
 		"package": "opencg.admin",
 		"revision": common.revision,
 	}
+}
+
+test_reader_denied_entity_edit if {
+	decide(["reader"], "entity.edit") == {
+		"allow": false,
+		"reason": "insufficient_role",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.edit").allow == true
 }
 
 test_admin_gets_everything if {

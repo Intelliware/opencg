@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import asyncpg
@@ -46,6 +46,57 @@ class CatalogHit:
     classification: str
 
 
+# An admin-edited description survives re-ingest (add-entity-descriptions, D16).
+_EDITED = "opencg.entity.metadata->>'description_source' = 'edited'"
+_KEEP_EDIT = """(EXCLUDED.metadata - 'description_source') || jsonb_build_object(
+                 'description_source', 'edited',
+                 'description_derived_source', EXCLUDED.metadata->'description_source',
+                 'description_edited_by', opencg.entity.metadata->'description_edited_by',
+                 'description_edited_at', opencg.entity.metadata->'description_edited_at')"""
+
+_EDIT_KEYS = ("description_derived_source", "description_edited_by", "description_edited_at")
+
+# The entity list item's columns (EntityListItem).
+_LIST_COLUMNS = """entity_id::text, tenant, source, source_uri, title,
+               classification, freshness_state, updated_at, tombstoned_at,
+               description, owner, metadata->'front_matter'->>'doc_type' AS doc_type"""
+
+
+def _decode_metadata(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def edited_metadata(
+    metadata: dict[str, Any], text: str | None, *, principal: str, edited_at: str
+) -> tuple[str | None, dict[str, Any]]:
+    """(new description, new metadata) for an edit (`text`) or a reset (`None`)."""
+    meta = dict(metadata)
+    edited = meta.get("description_source") == "edited"
+    if text is None:
+        if not edited:
+            # Nothing to reset: the description is already the rule's text.
+            return meta.get("description_derived"), meta
+        derived_source = meta.get("description_derived_source")
+        for key in _EDIT_KEYS:
+            meta.pop(key, None)
+        if derived_source:
+            meta["description_source"] = derived_source
+        else:
+            meta.pop("description_source", None)
+        return meta.get("description_derived"), meta
+    if not edited:
+        meta["description_derived_source"] = meta.get("description_source")
+    meta["description_source"] = "edited"
+    meta["description_edited_by"] = principal
+    meta["description_edited_at"] = edited_at
+    return text, meta
+
+
 class CatalogStore:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
@@ -71,15 +122,22 @@ class CatalogStore:
         return self._pool
 
     async def insert_entity(self, *, tenant: str, **row: Any) -> None:
-        sql = """
+        """Upsert one entity row on (tenant, source, source_uri).
+
+        A row whose description an admin edited (`metadata.description_source =
+        'edited'`) keeps its description and edit keys; the rule's text still
+        refreshes `metadata.description_derived`, and the rule's source is kept
+        in `description_derived_source` for a later reset (add-entity-descriptions D16).
+        """
+        sql = f"""
         INSERT INTO opencg.entity (
           entity_id, tenant, source, source_uri, source_revision,
           parent_entity_id, title, body, content_hash, classification,
-          owner, metadata
+          owner, metadata, description
         ) VALUES (
           $1, $2, $3, $4, $5,
           $6, $7, $8, $9, $10,
-          $11, $12
+          $11, $12, $13
         )
         ON CONFLICT (tenant, source, source_uri) DO UPDATE SET
           body = EXCLUDED.body,
@@ -87,7 +145,12 @@ class CatalogStore:
           content_hash = EXCLUDED.content_hash,
           classification = EXCLUDED.classification,
           owner = EXCLUDED.owner,
-          metadata = EXCLUDED.metadata,
+          description = CASE WHEN {_EDITED}
+                             THEN opencg.entity.description
+                             ELSE EXCLUDED.description END,
+          metadata = CASE WHEN {_EDITED}
+                          THEN {_KEEP_EDIT}
+                          ELSE EXCLUDED.metadata END,
           source_revision = EXCLUDED.source_revision,
           updated_at = now(),
           last_verified_at = now(),
@@ -110,6 +173,7 @@ class CatalogStore:
                 row.get("classification", "internal"),
                 row.get("owner"),
                 json.dumps(row.get("metadata") or {}),
+                row.get("description"),
             )
 
     async def get_entity(self, *, tenant: str, entity_id: str) -> dict[str, Any] | None:
@@ -161,8 +225,7 @@ class CatalogStore:
         where = " AND ".join(clauses)
 
         list_sql = f"""
-        SELECT entity_id::text, tenant, source, source_uri, title,
-               classification, freshness_state, updated_at, tombstoned_at
+        SELECT {_LIST_COLUMNS}
         FROM opencg.entity
         WHERE {where}
         ORDER BY updated_at DESC, entity_id
@@ -208,7 +271,8 @@ class CatalogStore:
         SELECT entity_id::text, tenant, source, source_uri, source_revision,
                parent_entity_id::text, title, body, content_hash, classification,
                freshness_state, metadata, created_at, updated_at, ingested_at,
-               last_verified_at, tombstoned_at
+               last_verified_at, tombstoned_at, description, owner,
+               metadata->'front_matter'->>'doc_type' AS doc_type
         FROM opencg.entity
         WHERE tenant = $1 AND entity_id = $2
         """
@@ -219,15 +283,11 @@ class CatalogStore:
             data = dict(row)
             # metadata comes back as a JSON string from asyncpg — decode for the
             # response shape.
-            if isinstance(data.get("metadata"), str):
-                try:
-                    data["metadata"] = json.loads(data["metadata"])
-                except json.JSONDecodeError:
-                    data["metadata"] = {}
+            data["metadata"] = _decode_metadata(data.get("metadata"))
             parent = None
             if data.get("parent_entity_id"):
                 parent_row = await conn.fetchrow(
-                    """SELECT entity_id::text, title, source_uri
+                    """SELECT entity_id::text, title, source_uri, description
                        FROM opencg.entity
                        WHERE tenant = $1 AND entity_id = $2""",
                     tenant,
@@ -236,7 +296,7 @@ class CatalogStore:
                 if parent_row is not None:
                     parent = dict(parent_row)
             children = await conn.fetch(
-                """SELECT entity_id::text, title, source_uri
+                """SELECT entity_id::text, title, source_uri, description
                    FROM opencg.entity
                    WHERE tenant = $1 AND parent_entity_id = $2
                    ORDER BY (metadata->>'chunk_index')::int NULLS LAST, source_uri
@@ -275,12 +335,72 @@ class CatalogStore:
         UPDATE opencg.entity
         SET tombstoned_at = COALESCE(tombstoned_at, now())
         WHERE tenant = $1 AND entity_id = $2{guard}
-        RETURNING entity_id::text, tenant, source, source_uri, title,
-                  classification, freshness_state, updated_at, tombstoned_at
+        RETURNING {_LIST_COLUMNS}
         """
         async with pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(sql, *args)
             if row is not None and on_conn is not None:
+                await on_conn(conn)
+        return dict(row) if row else None
+
+    async def edit_description(
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        text: str | None,
+        principal: str,
+        correlation_id: str | None,
+        on_conn: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Set an entity's description (`text`) or reset it to the rule's text (`None`).
+
+        The update and its `entity_edit_log` row share one transaction, as does
+        `on_conn(conn)` (the pipeline's access audit row). Returns the updated
+        list item, or None when the row doesn't exist. Last write wins.
+        """
+        pool = self._require_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            current = await conn.fetchrow(
+                """SELECT description, metadata
+                   FROM opencg.entity
+                   WHERE tenant = $1 AND entity_id = $2
+                   FOR UPDATE""",
+                tenant,
+                entity_id,
+            )
+            if current is None:
+                return None
+            old = current["description"]
+            new, metadata = edited_metadata(
+                _decode_metadata(current["metadata"]),
+                text,
+                principal=principal,
+                edited_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            )
+            row = await conn.fetchrow(
+                f"""UPDATE opencg.entity
+                    SET description = $3, metadata = $4::jsonb
+                    WHERE tenant = $1 AND entity_id = $2
+                    RETURNING {_LIST_COLUMNS}""",
+                tenant,
+                entity_id,
+                new,
+                json.dumps(metadata),
+            )
+            await conn.execute(
+                """INSERT INTO opencg.entity_edit_log (
+                     tenant, entity_id, field, old_value, new_value,
+                     principal_id, correlation_id
+                   ) VALUES ($1, $2, 'description', $3, $4, $5, $6)""",
+                tenant,
+                entity_id,
+                old,
+                new,
+                principal,
+                correlation_id,
+            )
+            if on_conn is not None:
                 await on_conn(conn)
         return dict(row) if row else None
 

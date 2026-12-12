@@ -204,12 +204,18 @@ class EntityListItem(BaseModel):
     freshness_state: str
     updated_at: datetime
     tombstoned_at: datetime | None = None
+    # add-entity-descriptions: one plain line (at most 300 characters) from the
+    # entity's own text or an admin's edit; the front-matter owner and doc_type.
+    description: str | None = None
+    owner: str | None = None
+    doc_type: str | None = None
 
 
 class EntityRef(BaseModel):
     entity_id: str
     title: str | None = None
     source_uri: str
+    description: str | None = None
 
 
 class EntityLineage(BaseModel):
