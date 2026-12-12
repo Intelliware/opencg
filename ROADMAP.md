@@ -221,15 +221,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redesign-admin-graph-and-vectors
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** admin-ui
-- **Depends on:** redesign-admin-ui
-- **Source:** redesign-admin-ui (2026-12-02)
+- **Capabilities:** admin-ui, knowledge-graph, vector-index
+- **Depends on:** redesign-admin-ui, add-graph-entitlement
+- **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
-**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's results are hard to scan and its usage line shows raw field names such as `tokens_in`, and the graph's "candidate edges" go unexplained.
+**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's results are hard to scan and its usage line shows raw field names such as `tokens_in`, and the graph's "candidate edges" go unexplained. The 2026-12-10 audit added: the map opens on an unconnected concept with candidates off, so a graph of 781 candidate relationships looks empty; candidate rows show two raw concept UUIDs and overflow a phone; the concept and candidate lists stop at 50 and concept detail loses the tabs; evidence links all read "evidence"; vector searches aren't in the URL, "show neighbours" re-runs the search with the snippet, results don't link to entities, and two passages of one document show as two results.
 
-**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, a search-first vector page, and plain-language labels with short explanations for token usage and candidate relationships (with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is.
+**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, a search-first vector page, and plain-language labels with short explanations for token usage and candidate relationships (with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is. From the audit: a map that opens on a connected concept; concept names on edge lists and source titles on evidence (projected by `add-graph-entitlement`); paged concept and candidate lists with concept detail inside its tab; vector searches in the URL; results grouped by document, with `parent_entity_id` and `chunk_index` on hits and links to entity pages; and "show neighbours" renamed to what it does. Readable, bulk candidate review (owner request, 2026-12-10): each candidate as a sentence with both concepts' descriptions and the evidence passage inline, grouped by source document with filters, sorts and counts, confidence only when it varies, bulk and keyboard promote and reject, and a finished state. A shared concept slide-over panel (owner request, 2026-12-10), opened from every concept name on the graph pages and kept in the URL as `concept=<id>`, replaces the inline and in-tab detail views; `redesign-admin-data-pages` and `add-ontology-admin-ui` reuse it. Reuses `surface-admin-write-errors`' write helper and confirmation dialogs.
 
 ### add-permission-aware-admin-actions
 
