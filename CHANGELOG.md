@@ -23,6 +23,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Web indexer** (`add-web-indexer`): a `web` connector for configured sources that crawls an allow-listed part of a public or intranet site. It obeys robots.txt (with the `protego` parser), `nofollow` and `noindex`, paces its requests and identifies itself; identifies each page by its canonical URL; skips binaries; and tombstones a page only when the site says it is gone. Every request goes through a new safe-HTTP module that refuses loopback, link-local, cloud metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, re-checks redirects and caps size and time. `GET /connectors` lists `web` as supported. See `docs/OPERATIONS.md` "Crawling web pages".
 - **Custom API connector** (`add-custom-api-connector`):
   - a `custom-api` connector for configured sources: one `GET` to one JSON URL per run, records picked out with JSONPath (`python-jsonpath`, no regular-expression functions), and fields mapped to the document's ID, body, title, revision, classification key and metadata; every document goes to the paragraph chunker;
   - header auth from a secret reference only, sent only over `https` and never after a redirect to another origin; static headers that look like credentials or change routing are refused at startup;

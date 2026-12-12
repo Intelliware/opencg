@@ -549,9 +549,9 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-web-indexer
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.5
 

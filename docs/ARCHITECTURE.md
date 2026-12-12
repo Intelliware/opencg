@@ -116,7 +116,9 @@ flowchart LR
 
 A **configured source** is a named source in `opencg.yaml` with its connector, classification and optional schedule; its position lives in `opencg.connector_state`. A one-off run (the admin UI's "Run now", `make ingest-git`) uses the same runner and keeps no position. How to configure sources is in [`OPERATIONS.md`](./OPERATIONS.md#configured-sources-and-schedules).
 
-Two connectors ship. The `custom-api` connector reads one JSON response from a configured URL, picks out records with JSONPath and turns each into a text document; its requests go through a guard that refuses loopback, link-local, metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, and caps time and size ([`OPERATIONS.md`](./OPERATIONS.md#custom-api-sources)). The `git` connector clones a repository and splits it two ways:
+Three connectors ship. The `custom-api` connector reads one JSON response from a configured URL, picks out records with JSONPath and turns each into a text document. The `web` connector crawls an allow-listed part of a website: it obeys robots.txt, `nofollow` and `noindex`, identifies each page by its canonical URL and sends every page to the paragraph chunker. Both fetch through one guard that refuses loopback, link-local, metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, and caps time and size. How to set them up is in [`OPERATIONS.md`](./OPERATIONS.md#custom-api-sources) and [`OPERATIONS.md`](./OPERATIONS.md#crawling-web-pages).
+
+The `git` connector clones a repository and splits it two ways:
 
 - **Code files** become one chunk per AST symbol (class, function or method), using [graphifyy](https://github.com/safishamsi/graphify). The same pass writes a deterministic code graph (`calls`, `imports`, `uses`) as confirmed edges.
 - **Text files** become paragraph chunks. Each chunk records the Markdown headings it sits under. A Markdown document's title comes from its front-matter `title` or its first `# ` heading.
@@ -216,7 +218,7 @@ Common `metadata` keys:
 
 ### Qdrant
 
-There is one collection per connector, named `<collection_prefix><connector>` (default `default__git`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
+There is one collection per connector, named `<collection_prefix><connector>` (default `default__git` and `default__web`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
 
 The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time. A tombstone from the admin API leaves its point in place; a re-ingest deletes the points of chunks whose content left the source.
 

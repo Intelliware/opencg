@@ -1,4 +1,8 @@
-"""Safe outbound HTTP for connectors that fetch configured URLs (add-custom-api-connector, D3).
+"""Safe outbound HTTP for connectors that fetch configured URLs.
+
+Shared by `add-custom-api-connector` (its design D3) and `add-web-indexer` (its
+design D3); both changes build this module to one interface, and whichever
+merges second keeps a single copy.
 
 Fetching a URL from configuration, on a timer, with nobody watching, is a
 server-side request forgery surface: the URL, a redirect or a DNS answer can
@@ -18,7 +22,10 @@ This module is the one way a connector should make such a request:
   size while streaming, checks the media type, and reports failures in its own
   words, never with text the server sent.
 
-It has no connector knowledge, so the web indexer can reuse it as is.
+It has no connector knowledge. With `max_redirects = 0` a redirect is returned
+to the caller unfollowed (with `location` set), so a crawler can apply its own
+scope and robots.txt checks to every hop. Status, media-type and size failures
+have their own `FetchError` subclasses, so a caller can tell them apart.
 """
 
 from __future__ import annotations
@@ -71,6 +78,29 @@ class FetchTimeout(FetchError):
     """The request passed its deadline."""
 
 
+class HttpStatusError(FetchError):
+    """The final status was outside 2xx (and not a returned redirect)."""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"request failed with status {status_code}")
+        self.status_code = status_code
+
+
+class UnexpectedContentType(FetchError):
+    """The response's media type is not one the caller accepts; its body was not read."""
+
+    def __init__(self, media_type: str) -> None:
+        super().__init__("response has an unaccepted content type")
+        self.media_type = media_type
+
+
+class ResponseTooLarge(FetchError):
+    """The response is larger than the policy's `max_bytes`."""
+
+    def __init__(self) -> None:
+        super().__init__("response too large")
+
+
 @dataclass(frozen=True)
 class FetchPolicy:
     schemes: frozenset[str] = frozenset({"https"})
@@ -90,6 +120,13 @@ class SafeResponse:
     status_code: int
     headers: httpx.Headers
     content: bytes = field(repr=False)
+    # Set only for a redirect returned unfollowed (`max_redirects = 0`): the
+    # `Location` resolved against `url`, not yet checked.
+    location: str | None = None
+
+    @property
+    def media_type(self) -> str:
+        return self.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
 
 class Deadline:
@@ -165,8 +202,21 @@ def check_address(address: str | IPAddress, *, private_ok: bool) -> str | None:
     return None
 
 
+def _parse_allow_ip(value: str) -> IPAddress | None:
+    try:
+        return ipaddress.ip_address(value.strip("[]"))
+    except ValueError:
+        return None
+
+
 def _private_ok(host: str, policy: FetchPolicy) -> bool:
-    return host.lower() in policy.allow_private_hosts
+    lower = host.lower()
+    if lower in policy.allow_private_hosts:
+        return True
+    ip = _parse_allow_ip(lower)
+    if ip is None:
+        return False
+    return any(_parse_allow_ip(entry) == ip for entry in policy.allow_private_hosts)
 
 
 def _refuse(host: str, category: str) -> UnsafeUrlError:
@@ -375,10 +425,14 @@ def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return (url.scheme, url.host, url.port)
 
 
+def _media_type(content_type: str) -> str:
+    return content_type.split(";", 1)[0].strip().lower()
+
+
 def _media_type_ok(content_type: str, accepted: tuple[str, ...]) -> bool:
     if not accepted:
         return True
-    media = content_type.split(";", 1)[0].strip().lower()
+    media = _media_type(content_type)
     for entry in accepted:
         if "/+" in entry:  # "application/+json": any application/<subtype>+json
             top, suffix = entry.split("/", 1)
@@ -410,7 +464,13 @@ def safe_get(
     inner_backend: httpcore.NetworkBackend | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> SafeResponse:
-    """GET `url` under `policy`. Raises `UnsafeUrlError`, `FetchTimeout` or `FetchError`."""
+    """GET `url` under `policy`. Raises `UnsafeUrlError`, `FetchTimeout` or `FetchError`.
+
+    Checks a response in this order: a redirect is followed (or, with
+    `max_redirects = 0`, returned with `location`); any other status outside 2xx
+    raises `HttpStatusError`; only a 2xx response is checked for its media type
+    (`UnexpectedContentType`) and size (`ResponseTooLarge`).
+    """
     deadline = Deadline(policy.timeout_seconds, clock)
     current = check_url(url, policy)
     request_headers = dict(headers or {})
@@ -437,6 +497,14 @@ def safe_get(
                         target = current.join(location)
                     except (httpx.InvalidURL, ValueError):
                         raise UnsafeUrlError("redirect to an invalid URL") from None
+                    if policy.max_redirects == 0:
+                        return SafeResponse(
+                            url=str(current),
+                            status_code=status,
+                            headers=response.headers,
+                            content=b"",
+                            location=str(target),
+                        )
                     target = check_url(target, policy)
                     if current.scheme == "https" and target.scheme != "https":
                         raise UnsafeUrlError("redirect from https to http refused")
@@ -447,18 +515,17 @@ def safe_get(
                     current = target
                     continue
                 if not 200 <= status < 300:
-                    raise FetchError(f"request failed with status {status}")
+                    raise HttpStatusError(status)
                 encoding = response.headers.get("content-encoding", "").strip().lower()
                 if encoding not in ("", "identity"):
                     raise FetchError("compressed response refused")
-                if not _media_type_ok(
-                    response.headers.get("content-type", ""), policy.accept_content_types
-                ):
-                    raise FetchError("response has an unaccepted content type")
+                content_type = response.headers.get("content-type", "")
+                if not _media_type_ok(content_type, policy.accept_content_types):
+                    raise UnexpectedContentType(_media_type(content_type))
                 declared = response.headers.get("content-length")
                 if declared is not None and declared.strip().isdigit():
                     if int(declared) > policy.max_bytes:
-                        raise FetchError("response too large")
+                        raise ResponseTooLarge()
                 chunks: list[bytes] = []
                 total = 0
                 # A test transport may hand back a body it has already read.
@@ -467,7 +534,7 @@ def safe_get(
                     for chunk in body:
                         total += len(chunk)
                         if total > policy.max_bytes:
-                            raise FetchError("response too large")
+                            raise ResponseTooLarge()
                         if deadline.remaining() <= 0:
                             raise FetchTimeout("request timed out")
                         chunks.append(chunk)

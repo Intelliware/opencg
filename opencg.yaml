@@ -330,4 +330,11 @@ ingestion:
   #       auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
   #       records: "$.items[*]"
   #       fields: {id: "$.id", title: "$.title", body: "$.content"}
+  #   - name: handbook-site
+  #     connector: web
+  #     classification: internal
+  #     schedule: {every_minutes: 1440}
+  #     options:
+  #       start_urls: [https://docs.example.com/handbook/]
+  #       max_pages: 500
   sources: []
