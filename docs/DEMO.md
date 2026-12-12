@@ -161,6 +161,8 @@ These division and pack names are confidential domains only on the demo stack. `
 
 **Benchmark.** With the corpus loaded, you can measure openCG against a model alone and plain retrieval. See [BENCHMARK.md](./BENCHMARK.md).
 
+**Public datasets.** `make demo-seed PUBLIC_SET=<name>` loads a public benchmark dataset instead of the packs and the corpus, on a fresh stack of its own. See [Public datasets](./BENCHMARK.md#public-datasets).
+
 ## Known limitations
 
 - **The graph isn't filtered by entitlement yet** ([`add-graph-entitlement`](../ROADMAP.md#add-graph-entitlement)). `/graph` shows `demo-reader` the concepts extracted from confidential documents, though not the documents themselves. Don't show the graph as `demo-reader` until that ships.

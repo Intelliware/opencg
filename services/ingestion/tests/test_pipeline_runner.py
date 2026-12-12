@@ -28,6 +28,17 @@ class _Catalog:
     async def insert_entity(self, **kwargs) -> None:
         self.inserted.append(kwargs["entity_id"])
 
+    async def now(self):
+        from datetime import UTC, datetime
+
+        return datetime(2026, 12, 10, tzinfo=UTC)
+
+    async def stale_entities(self, **kwargs) -> list:
+        return []
+
+    async def tombstoned_chunk_ids(self, **kwargs) -> list:
+        return []
+
 
 class _Vector:
     upserts: ClassVar[list[str]] = []
@@ -41,6 +52,9 @@ class _Vector:
 
     async def upsert(self, *, entity_id: str, **kwargs) -> None:
         self.upserts.append(entity_id)
+
+    async def delete(self, **kwargs) -> None:
+        return None
 
     async def close(self) -> None:
         return None
@@ -87,6 +101,12 @@ class _Span:
         return None
 
 
+def _cfg_with_chat() -> openCGConfig:
+    return openCGConfig.model_validate(
+        {"providers": {"chat": {"provider": "ollama", "base_url": "http://x", "model": "m"}}}
+    )
+
+
 class _Tracer:
     def start_as_current_span(self, name: str, **_kwargs) -> _Span:
         return _Span()
@@ -129,7 +149,7 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
     )
     parents, chunks = await pipeline_runner.ingest_documents(
         [doc],
-        cfg=openCGConfig(),
+        cfg=_cfg_with_chat(),
     )
 
     assert (parents, chunks) == (1, 2)
@@ -225,7 +245,7 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
 
     summary = await pipeline_runner.ingest_documents(
         [doc],
-        cfg=openCGConfig(),
+        cfg=_cfg_with_chat(),
         max_chunks=2,
     )
 
@@ -327,7 +347,7 @@ async def test_document_profile_switch_reaches_the_connector_titles(monkeypatch,
     _text_only(monkeypatch)
     seen: list[bool] = []
 
-    def ingest_repo(url, tenant, *, content_titles):
+    def ingest_repo(url, tenant, *, content_titles, unreadable):
         seen.append(content_titles)
         return []
 

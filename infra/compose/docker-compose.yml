@@ -196,7 +196,10 @@ services:
   # stays in .env because the admin UI uses it too. Every compose command adds
   # `--env-file .env.keycloak` when the file exists (Compose v2.17.0+).
   keycloak:
-    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images").
+    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images"). When bumping it,
+    # run `make idp-prod-check`: production refuses anonymous client registration
+    # through the Max Clients Limit, whose semantics a new version could change
+    # (CI runs it on pull requests that touch this file).
     image: quay.io/keycloak/keycloak:26.8.1-1
     entrypoint: ["/bin/bash", "/opt/opencg/keycloak/entrypoint.sh"]
     environment:
@@ -276,6 +279,47 @@ services:
       start_period: 30s
     profiles: [dev]
 
+  # Optional cross-encoder for the pipeline's rerank stage (retrieval.rerank),
+  # in its own `rerank` profile so the default stack never downloads it:
+  # `make up-d RERANK=1` or `make demo-up RERANK=1`. Compose-internal only, with
+  # no host port: the pipeline reaches it at reranker:8080 and never sends
+  # `top_n` (unvalidated in llama.cpp, CVE-2026-52132; this build is later).
+  # The image and the model file are pinned, so a benchmark row names one model.
+  # Each (query, passage) pair gets 8192 / 4 = 2048 tokens and must fit one batch.
+  reranker:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13151
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --rerank
+      - --no-webui
+      - --alias
+      - bge-reranker-v2-m3
+      - --model-url
+      - https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/3093af03b1a635e67b084b1d8c03c5f5e020fd05/bge-reranker-v2-m3-Q8_0.gguf
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "4"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "2048"
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - reranker-models:/models
+    healthcheck:
+      # Healthy once the model is loaded; the first start downloads ~640 MB.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    profiles: [rerank]
+
   # -----------------------------------------------------------------------
   # Application services (built in Phase D/E/F/G)
   # -----------------------------------------------------------------------
@@ -295,6 +339,39 @@ services:
       OPENCG__RETRIEVAL__BASICS__ENGLISH_FTS:
       OPENCG__RETRIEVAL__BASICS__QUERY_PREFIX:
       OPENCG__RETRIEVAL__BASICS__ENTITLE_BACKFILL:
+      # Rerank and compression switches, named so the rendered configuration (and
+      # the benchmark's configuration hash) shows them when set in the shell or
+      # .env. No default here: any value would override opencg.yaml.
+      OPENCG__RETRIEVAL__RERANK__ENABLED:
+      OPENCG__RETRIEVAL__COMPRESSION__ENABLED:
+      # Read only to warn at start-up when no chat model is configured.
+      OPENCG__PROVIDERS__CHAT__PROVIDER:
+      OPENCG__PROVIDERS__CHAT__BASE_URL:
+      OPENCG__PROVIDERS__CHAT__MODEL:
+      OPENCG__RETRIEVAL__RERANK__CANDIDATES:
+      OPENCG__RETRIEVAL__RERANK__MAX_CHARS:
+      OPENCG__RETRIEVAL__RERANK__TIMEOUT_SECONDS:
+      OPENCG__PROVIDERS__RERANK__PROVIDER:
+      OPENCG__PROVIDERS__RERANK__BASE_URL:
+      OPENCG__PROVIDERS__RERANK__MODEL:
+      OPENCG__PROVIDERS__RERANK__API_KEY:
+      OPENCG__RETRIEVAL__COVERAGE__ENABLED:
+      OPENCG__RETRIEVAL__COVERAGE__MAX_TERMS:
+      OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE:
+      OPENCG__RETRIEVAL__COVERAGE__MIN_TERM_COVERAGE:
+      OPENCG__ROUTING__STRUCTURED__ENABLED:
+      OPENCG__ROUTING__STRUCTURED__MODE:
+      OPENCG__ROUTING__STRUCTURED__NAME:
+      OPENCG__ROUTING__STRUCTURED__TOOL:
+      OPENCG__ROUTING__STRUCTURED__DESCRIPTION:
+      OPENCG__ROUTING__STRUCTURED__URL:
+      OPENCG__ROUTING__STRUCTURED__AUDIENCE:
+      OPENCG__ROUTING__STRUCTURED__ARGUMENT:
+      OPENCG__ROUTING__STRUCTURED__LEVELS:
+      OPENCG__ROUTING__STRUCTURED__CUES:
+      OPENCG__ROUTING__STRUCTURED__TERMS:
+      OPENCG__ROUTING__STRUCTURED__TIMEOUT_SECONDS:
+      OPENCG__ROUTING__STRUCTURED__MAX_RESULT_CHARS:
     depends_on:
       postgres: { condition: service_healthy }
       qdrant:   { condition: service_healthy }
@@ -396,6 +473,10 @@ services:
       OPENCG__ADMIN_UI__PUBLIC_URL: ${OPENCG__ADMIN_UI__PUBLIC_URL:-http://localhost:${OPENCG__ADMIN_UI__HOST_PORT:-3000}}
       # Server-side sign-in sessions live in Valkey.
       OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      # The help page shows `<this>/mcp`; the same expression as the MCP server's own.
+      OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
+      # Test-only /e2e-fault route; docker-compose.e2e.yml sets it to "1".
+      OPENCG__ADMIN_UI__TEST_ROUTES:
     depends_on:
       pipeline: { condition: service_healthy }
       valkey:   { condition: service_healthy }
@@ -408,3 +489,4 @@ volumes:
   qdrant-data:
   valkey-data:
   ollama-data:
+  reranker-models:

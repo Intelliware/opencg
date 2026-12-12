@@ -89,7 +89,7 @@ def test_config_paths(path: str, expected: set[str]) -> None:
 @pytest.mark.parametrize(
     ("path", "unknown"),
     [
-        ("providers.rerank", "providers.rerank"),
+        ("providers.speech", "providers.speech"),
         ("nope", "nope"),
         ("chat_endpoint", "chat_endpoint"),  # a top-level method not in CONFIG_METHODS
         ("retrieval.basics.nope", "retrieval.basics.nope"),
@@ -237,7 +237,7 @@ def test_python_comments_are_not_reads(tmp_path: Path) -> None:
         tmp_path,
         {
             f"{PIPE}/app.py": '# was os.environ.get("OPENCG__OLD__NAME")\n'
-            "X = 1  # settings = load_config(); cfg.providers.rerank\n"
+            "X = 1  # settings = load_config(); cfg.providers.speech\n"
             'Y = "# not a comment: OPENCG__IN__STRING"\n',
         },
     )
@@ -296,9 +296,9 @@ def test_python_config_named_cfg_passes(tmp_path: Path, line: str) -> None:
 
 
 def test_python_unknown_config_path_is_a_problem(tmp_path: Path) -> None:
-    py_tree(tmp_path, {f"{PIPE}/app.py": "def f(cfg):\n    return cfg.providers.rerank\n"})
+    py_tree(tmp_path, {f"{PIPE}/app.py": "def f(cfg):\n    return cfg.providers.speech\n"})
     (problem,) = pipeline_reads(tmp_path).problems
-    assert "cfg.providers.rerank" in problem and "CONFIG_METHODS" in problem
+    assert "cfg.providers.speech" in problem and "CONFIG_METHODS" in problem
 
 
 # --- the whole check, on a copy of the repository --------------------------------------------

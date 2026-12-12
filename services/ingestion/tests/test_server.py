@@ -12,6 +12,7 @@ from collections.abc import Callable
 import pytest
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
+from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_ingestion.runs import RunStore
 from opencg_shared import openCGConfig
 from opencg_shared.testing import install
@@ -25,7 +26,7 @@ def make_client(monkeypatch):
         app = srv.app
 
         async def default_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
-            return (1, 2)
+            return IngestionSummary(parents=1, chunks=2, tombstoned=3)
 
         async def chosen_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
             if ingest is None:
@@ -80,6 +81,7 @@ def test_run_git_then_runs_recent_reflects_success(make_client):
     assert listed[0]["status"] == "succeeded"
     assert listed[0]["parents"] == 1
     assert listed[0]["chunks"] == 2
+    assert listed[0]["tombstoned"] == 3
     assert listed[0]["finished_at"] is not None
 
 
@@ -153,7 +155,7 @@ def test_classified_run_records_classification_and_requester(make_client):
 
     async def ingest(repo_url, cfg, **kwargs):
         seen.update(kwargs)
-        return (1, 2)
+        return IngestionSummary(parents=1, chunks=2)
 
     client = make_client(ingest=None)
     from opencg_ingestion import server as srv
@@ -175,6 +177,11 @@ def test_classified_run_records_classification_and_requester(make_client):
     assert run["classification"] == "confidential:legal"
     assert run["requested_by"] == "local-dev"  # the stub principal in none mode
     assert seen["classification"] == "confidential:legal"
+    # The sweep's audit rows are attributed to the request's identity.
+    assert seen["actor"].principal == "local-dev"
+    assert set(seen["actor"].roles) == {"admin", "reader"}
+    assert seen["actor"].auth_method == "none"
+    assert run["status"] == "succeeded" and run["tombstoned"] is None
 
 
 def test_reader_cannot_start_a_run_directly(make_client):
@@ -206,3 +213,61 @@ def test_guard_runs_before_the_response():
     (dep,) = server.app.router.dependencies
     assert dep.dependency is server.guard
     assert dep.scope == "function"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model 'x' is unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    class _Conn:
+        async def execute(self, *_a):
+            return None
+
+    class _Acquire:
+        async def __aenter__(self):
+            return _Conn()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _Pool:
+        def acquire(self):
+            return _Acquire()
+
+    class _Catalog:
+        def _require_pool(self):
+            return _Pool()
+
+    class _Qdrant:
+        def __init__(self, **_k):
+            pass
+
+        async def get_collections(self):
+            return None
+
+        async def close(self):
+            return None
+
+    class _Emb:
+        def __init__(self, **_k):
+            pass
+
+        async def embed(self, _t):
+            return None
+
+        async def close(self):
+            return None
+
+    async def _no_missing(_conn):
+        return []
+
+    monkeypatch.setattr(srv.schema, "missing_schema", _no_missing)
+    monkeypatch.setattr(srv, "AsyncQdrantClient", _Qdrant)
+    monkeypatch.setattr(srv, "OllamaEmbeddings", _Emb)
+    monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
+    srv.app.state.cfg = openCGConfig.model_validate({})
+    srv.app.state.catalog = _Catalog()
+    body = await srv.readyz()
+    if warning:
+        assert body == {"status": "ready", "warnings": [warning]}
+    else:
+        assert body == {"status": "ready"}

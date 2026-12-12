@@ -40,6 +40,70 @@ Any other key is rejected with `invalid_arguments`. A filter can't widen access:
 { "query": "What is the NSF fee?", "filters": { "classification": "public" } }
 ```
 
+### Coverage: when the catalogue may not answer
+
+Retrieval always returns its best fragments, even when none of them answers the question. When an operator turns on coverage (see [`OPERATIONS.md`](./OPERATIONS.md#answerability-coverage)), the result also carries a `coverage` object for the model to read. It says which words of the question appear in the returned fragments, so the model can say it can't find an answer instead of quoting a nearby figure.
+
+Coverage looks only at the fragments you received, after access control and the token budget. It never reveals anything about documents you may not read, and it makes no model call. With coverage off, the result has no `coverage` key.
+
+```json
+{
+  "correlation_id": "4d1c…",
+  "fragments": ["…"],
+  "coverage": {
+    "level": "partial",
+    "terms": [
+      { "term": "Kestrel", "fragments": 0 },
+      { "term": "fee", "fragments": 3 }
+    ],
+    "term_coverage": 0.5,
+    "top_dense_score": 0.71,
+    "note": "No fragment mentions \"Kestrel\". If the answer depends on them, say you cannot find it rather than give a nearby value."
+  }
+}
+```
+
+- `terms`: each content word of the question, as you typed it, with how many returned fragments contain it. Common words such as "what" or "the" are left out, and "fees" matches "fee".
+- `term_coverage`: the share of those words found in at least one fragment, or `null` when the question has no content words.
+- `top_dense_score`: the highest cosine similarity (from -1 to 1) among the fragments that came from semantic search, or `null` when none did.
+- `level`, in this order of checks:
+  - `none`: no fragments;
+  - `weak`: fewer than half the words found, or `top_dense_score` below 0.5, or nothing to judge by (both values `null`);
+  - `partial`: at least one word missing;
+  - `strong`: every word found.
+
+  An operator can change the two thresholds.
+- `note`: one or two sentences of advice for the model, or `null` when the level is `strong`.
+
+### Routing: when a database may answer
+
+Some questions ask for figures held in a database, which documents don't contain. When an operator connects a structured-data server (see [`OPERATIONS.md`](./OPERATIONS.md#structured-data-routing)), a result whose coverage is weak or `none` for such a question can also carry a `routing` object. Only callers allowed to use that server see it. Without it, the result has no `routing` key.
+
+In hint mode, `routing` names the server and the tool to ask. In forward mode, openCG has already asked the server as you, and its answer is in `result`:
+
+```json
+{
+  "correlation_id": "4d1c…",
+  "fragments": [],
+  "coverage": { "level": "none", "note": "No fragments were returned for this question. …" },
+  "routing": {
+    "server": "auto-ontology",
+    "tool": "ask",
+    "description": "Deposits and lending data, queried with SQL",
+    "status": "forwarded",
+    "note": "openCG asked the structured-data server \"auto-ontology\" this question as you; its answer is in \"result\". …",
+    "result": "1,204 accounts were opened in Q3.",
+    "truncated": false
+  }
+}
+```
+
+- `status`: `suggested` (a hint: ask the server yourself), `forwarded` (its answer is in `result`), or `failed` (openCG couldn't get an answer; you may ask the server directly).
+- `note`: advice for the model. After a forward, it says to answer from `result` and cite the server, because the coverage note judges only the document fragments.
+- `result`: the server's text answer, or `null`. `truncated` is `true` when it was cut short.
+
+The forwarded answer is not a fragment: it doesn't count against the token budget.
+
 ## Local connection with Docker (stdio)
 
 The portable option runs the **already-built compose image** on openCG's Docker network, so you don't need a local Node install, a build or absolute paths. It works in `none` auth mode, the `.env.example` default.
@@ -105,21 +169,58 @@ To lock it down in `dev`, create an API key with `make api-key NAME=claude-code`
 claude mcp add --transport http opencg http://localhost:8181/mcp
 ```
 
-In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor and Claude Desktop use the `url` form:
+In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor uses the `url` form:
 
 ```json
 { "mcpServers": { "opencg": { "url": "http://localhost:8181/mcp" } } }
 ```
 
-With the bundled Keycloak, clients on `localhost` register themselves automatically. Entra ID has no dynamic registration, so pre-register a client and enter its ID; see [`OPERATIONS.md`](./OPERATIONS.md#connecting-your-own-idp-entra-id-okta-auth0-keycloak).
+Claude Desktop reaches a server by URL through the `mcp-remote` bridge, which needs Node.js. A browser opens for you to sign in the first time it connects:
+
+```json
+{ "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "http://localhost:8181/mcp"] } } }
+```
+
+With the bundled Keycloak in `dev` or `test`, clients on `localhost` register themselves, so that is all you need. Everywhere else they need a client ID: the bundled Keycloak refuses self-registration in `staging` and `production`, Entra ID has none, and other IdPs should restrict it. An administrator creates one client per kind of MCP client, as [`OPERATIONS.md`](./OPERATIONS.md#registering-mcp-clients-by-hand) describes, and gives you its client ID. A `403` from Keycloak's `/clients-registrations/` endpoint during sign-in means you need one.
+
+Claude Code takes the client ID and a fixed callback port. The port must match the client's redirect URI, `http://localhost:<port>/callback`. If you already added `opencg` without a client ID, run `claude mcp remove opencg` first:
+
+```bash
+claude mcp add --transport http --client-id <client-id> --callback-port <port> opencg <mcp-url>
+```
+
+Cursor takes it in an `auth` object in `.cursor/mcp.json` (or `~/.cursor/mcp.json`). The client's redirect URI is `http://localhost:8787/callback`:
+
+```json
+{ "mcpServers": { "opencg": { "url": "<mcp-url>", "auth": { "CLIENT_ID": "<client-id>" } } } }
+```
+
+Claude Desktop's own connectors (Settings → Connectors) work like claude.ai; see the next section. A `claude_desktop_config.json` entry reaches a remote server through the `mcp-remote` bridge, which takes the callback port after the URL and the client ID as JSON. The client's redirect URI is then `http://localhost:<port>/oauth/callback`:
+
+```json
+{
+  "mcpServers": {
+    "opencg": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "<mcp-url>", "<port>", "--transport", "http-only",
+        "--static-oauth-client-info", "{\"client_id\":\"<client-id>\"}"]
+    }
+  }
+}
+```
+
+In each, `<mcp-url>` is `${OPENCG__MCP__PUBLIC_URL}/mcp`, for example `https://opencg-mcp.example.com/mcp`.
 
 ## Connect from claude.ai
 
-claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS URL it can reach, and `oidc` mode.
+claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS URL it can reach, and `oidc` mode. claude.ai runs the sign-in from its own servers and returns to `https://claude.ai/api/mcp/auth_callback`, which is not a local address. So with the bundled Keycloak, claude.ai always needs a client an administrator created for it, in `dev` too. Claude Desktop's connectors are the same connectors and use the same client.
 
-1. Expose the MCP port, for example through a tunnel.
-2. Set `OPENCG__MCP__PUBLIC_URL` to that base URL and restart the stack.
-3. Add `https://<your-host>/mcp` as the connector. claude.ai discovers your IdP from the protected-resource metadata and runs the sign-in.
+1. Expose the MCP port over HTTPS, for example through a tunnel, and set `OPENCG__MCP__PUBLIC_URL` to that base URL.
+2. With the bundled Keycloak, expose it over HTTPS as well, because claude.ai fetches tokens from it. Set `OPENCG__KEYCLOAK__PUBLIC_URL` to its base URL and `OPENCG__AUTH__OIDC__ISSUER` to that URL plus `/realms/opencg`, then restart the stack with the two-file compose command in [Using the bundled Keycloak](./OPERATIONS.md#using-the-bundled-keycloak). Not with `make up-d`: once the issuer is a public URL, it no longer starts the bundled Keycloak.
+3. Have an administrator create a confidential client for claude.ai, as in [Registering MCP clients by hand](./OPERATIONS.md#registering-mcp-clients-by-hand), and give you its client ID and secret. With your own IdP, register claude.ai there with the same redirect URI.
+4. In claude.ai, add `https://<your-host>/mcp` as the connector. Under the OAuth client choice, pick **Your own OAuth client** (older dialogs: **Advanced settings**, **OAuth Client ID** and **OAuth Client Secret**), and enter the client ID and secret.
+
+Success looks like claude.ai sending you to Keycloak's sign-in page, then listing openCG's tools under the connector.
 
 Never expose a `none`-mode stack this way. The services refuse to start in `none` mode on a non-loopback bind address for that reason.
 
@@ -144,4 +245,5 @@ Either way, OPA decides what each identity may retrieve and do. See [`OPERATIONS
 
 - **Connection error in the client.** Check the stack is up (`make ps`) and the MCP server is ready: `curl -s http://localhost:8181/readyz`.
 - **`401` from `/mcp`.** The stack is in `oidc` mode: authenticate in the client, or use a dev API key.
+- **Sign-in fails with `403` from `/clients-registrations/`.** The IdP refuses self-registration: give the client a client ID, as in [Signed-in mode](#signed-in-mode-opencg__auth__modeoidc).
 - **Port 8181 is taken.** Set `OPENCG__MCP__HOST_PORT` in `.env`, restart, and use the new port in the client config.

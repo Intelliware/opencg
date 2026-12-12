@@ -103,6 +103,48 @@ def summarise_by_provider(stages: list[StageUsage]) -> tuple[list[ProviderUsage]
     return by_provider, total, not unpriced
 
 
+CoverageLevel = Literal["strong", "partial", "weak", "none"]
+
+
+class CoverageTerm(BaseModel):
+    # A content word of the query as the caller typed it, and how many returned
+    # fragments contain it (title or text).
+    term: str
+    fragments: int
+
+
+class Coverage(BaseModel):
+    """How well the returned fragments support the query (add-answerability-check)."""
+
+    level: CoverageLevel
+    terms: list[CoverageTerm] = Field(default_factory=list)
+    # Share of terms with at least one fragment; None with no terms.
+    term_coverage: float | None = None
+    # Best dense (cosine) similarity among the returned fragments; None when none came
+    # from dense search.
+    top_dense_score: float | None = None
+    # Advice for the model; None when the level is strong.
+    note: str | None = None
+
+
+RoutingStatus = Literal["suggested", "forwarded", "failed"]
+
+
+class Routing(BaseModel):
+    """Where a data question may be answered (add-structured-data-routing)."""
+
+    # The configured structured-data server's name, its tool and its one-line description.
+    server: str
+    tool: str
+    description: str = ""
+    status: RoutingStatus
+    # Advice for the model; quotes only configured strings.
+    note: str
+    # The server's text answer after a forward, cut to max_result_chars; None otherwise.
+    result: str | None = None
+    truncated: bool = False
+
+
 class RetrievalResponse(BaseModel):
     correlation_id: str
     fragments: list[ContextFragment]
@@ -110,6 +152,10 @@ class RetrievalResponse(BaseModel):
     final_context_hash: str
     vector_collection: str | None = None
     vector_snapshot_id: str | None = None
+    # None unless retrieval.coverage.enabled.
+    coverage: Coverage | None = None
+    # None unless routing.structured.enabled and routing triggered for an allowed caller.
+    routing: Routing | None = None
 
 
 class AuditRecord(BaseModel):
@@ -200,6 +246,18 @@ class EntityListResponse(BaseModel):
     offset: int
 
 
+class EntitySourceCount(BaseModel):
+    source: str
+    count: int
+
+
+class EntitySourceCountsResponse(BaseModel):
+    """Visible entity counts per source, count desc then source; `total` is the sum."""
+
+    items: list[EntitySourceCount]
+    total: int
+
+
 # --- Admin: vector search --------------------------------------------------
 
 
@@ -245,6 +303,8 @@ class IngestionRun(BaseModel):
     status: IngestionRunStatus
     parents: int | None = None
     chunks: int | None = None
+    # Entities the run's removal sweep tombstoned; None until success or when skipped.
+    tombstoned: int | None = None
     error: str | None = None
     classification: str = "internal"
     # The authenticated principal (the stub principal in `none` mode).

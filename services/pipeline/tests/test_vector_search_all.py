@@ -138,3 +138,161 @@ async def test_search_all_with_filter_pushes_down():
     await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, filters={"source": "git"})
     _, kwargs = fake.queries[0]
     assert kwargs["filter"] is not None
+
+
+# --- entitled classification filter (fix-entitled-list-paging, design D4) ----
+
+from qdrant_client import models  # noqa: E402
+
+
+def _matches(payload: dict[str, Any], qfilter: models.Filter | None) -> bool:
+    """Evaluate the `must` FieldConditions the wrapper builds, as Qdrant would."""
+    if qfilter is None:
+        return True
+    for cond in qfilter.must or []:
+        value = payload.get(cond.key)
+        if isinstance(cond.match, models.MatchAny):
+            if value not in cond.match.any:
+                return False
+        elif value != cond.match.value:
+            return False
+    return True
+
+
+class _FilteringQdrant(_FakeQdrant):
+    """Applies the query filter before the limit, like Qdrant."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.payload_schema: dict[str, dict[str, Any]] = {}
+        self.index_calls: list[tuple[str, str, Any]] = []
+        self.created: list[str] = []
+        self.existing: set[str] = set(self._collections)
+
+    async def query_points(
+        self, *, collection_name: str, query: list[float], limit: int, query_filter: Any = None
+    ) -> _QueryResult:
+        self.queries.append(
+            (collection_name, {"query": query, "limit": limit, "filter": query_filter})
+        )
+        points = [
+            p
+            for p in self._per_collection.get(collection_name, [])
+            if _matches(p.payload, query_filter)
+        ]
+        return _QueryResult(points=points[:limit])
+
+    async def collection_exists(self, name: str) -> bool:
+        return name in self.existing
+
+    async def create_collection(self, *, collection_name: str, vectors_config: Any) -> None:
+        self.created.append(collection_name)
+        self.existing.add(collection_name)
+
+    async def get_collection(self, *, collection_name: str) -> Any:
+        @dataclass
+        class _Info:
+            payload_schema: dict[str, Any]
+
+        return _Info(payload_schema=dict(self.payload_schema.get(collection_name, {})))
+
+    async def create_payload_index(
+        self, *, collection_name: str, field_name: str, field_schema: Any
+    ) -> None:
+        self.index_calls.append((collection_name, field_name, field_schema))
+        self.payload_schema.setdefault(collection_name, {})[field_name] = field_schema
+
+
+def _ranked(classes: list[str]) -> list[_Point]:
+    return [
+        _Point(id=f"p{i}", score=1.0 - i / 100, payload={"classification": c})
+        for i, c in enumerate(classes)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_hidden_points_do_not_take_result_slots():
+    # 13 of the 20 nearest points are confidential:payments.
+    classes = ["confidential:payments"] * 13 + ["internal"] * 7 + ["public"] * 20
+    fake = _FilteringQdrant(
+        collections=["default__git"], per_collection={"default__git": _ranked(classes)}
+    )
+    hits = await _vi_with(fake).search_all(
+        vector=[0.0] * 4, limit=20, classifications={"public", "internal"}
+    )
+
+    assert len(hits) == 20
+    assert {h.payload["classification"] for h in hits} == {"public", "internal"}
+    _, kwargs = fake.queries[0]
+    cond = kwargs["filter"].must[-1]
+    assert cond.key == "classification"
+    assert sorted(cond.match.any) == ["internal", "public"]
+
+
+@pytest.mark.asyncio
+async def test_caller_filter_on_a_hidden_classification_returns_nothing():
+    fake = _FilteringQdrant(
+        collections=["default__git"],
+        per_collection={"default__git": _ranked(["confidential:legal", "internal"])},
+    )
+    hits = await _vi_with(fake).search_all(
+        vector=[0.0] * 4,
+        limit=5,
+        filters={"classification": "confidential:legal"},
+        classifications={"public", "internal"},
+    )
+
+    assert hits == []
+    must = fake.queries[0][1]["filter"].must
+    assert len(must) == 2  # the caller's filter AND the entitled set
+
+
+@pytest.mark.asyncio
+async def test_empty_classification_set_queries_nothing():
+    fake = _FilteringQdrant(
+        collections=["default__git"], per_collection={"default__git": _ranked(["public"])}
+    )
+    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, classifications=set())
+
+    assert hits == []
+    assert fake.queries == []
+
+
+@pytest.mark.asyncio
+async def test_no_classifications_means_no_entitlement_filter():
+    fake = _FilteringQdrant(
+        collections=["default__git"], per_collection={"default__git": _ranked(["public"])}
+    )
+    await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5)
+    assert fake.queries[0][1]["filter"] is None
+
+
+@pytest.mark.asyncio
+async def test_existing_collections_gain_the_classification_index():
+    points = _ranked(["public", "internal"])
+    fake = _FilteringQdrant(
+        collections=["default__git", "default__wiki", "other__noise"],
+        per_collection={"default__git": points},
+    )
+    fake.payload_schema["default__wiki"] = {"classification": "keyword"}
+    checked = await _vi_with(fake).ensure_classification_indexes()
+
+    assert checked == ["default__git", "default__wiki"]
+    # Only the collection without the index gets one; points are unchanged.
+    assert fake.index_calls == [
+        ("default__git", "classification", models.PayloadSchemaType.KEYWORD)
+    ]
+    assert fake._per_collection["default__git"] == points
+
+
+@pytest.mark.asyncio
+async def test_ensure_collection_creates_the_index_once():
+    fake = _FilteringQdrant(collections=[], per_collection={})
+    vi = _vi_with(fake)
+    await vi.ensure_collection("git")
+    await vi.ensure_collection("git")
+
+    assert fake.created == ["default__git"]
+    assert fake.index_calls == [
+        ("default__git", "classification", models.PayloadSchemaType.KEYWORD)
+    ]

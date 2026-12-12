@@ -89,6 +89,13 @@ CONFIG_METHODS = {
         "ollama.api_key",
         "providers.embeddings.provider",
     ),
+    # Only whether a chat block exists; the API key alone never creates one, so it
+    # stays with ingestion.
+    "warn_if_chat_unset": (
+        "providers.chat.provider",
+        "providers.chat.base_url",
+        "providers.chat.model",
+    ),
 }
 
 # Fixed container wiring a service can't start without, which no image sets.

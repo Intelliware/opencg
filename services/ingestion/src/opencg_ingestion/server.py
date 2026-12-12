@@ -17,8 +17,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from opencg_pipeline.providers import OllamaEmbeddings
-from opencg_pipeline.security import make_guard, principal_of
+from opencg_pipeline.providers import OllamaEmbeddings, model_unavailable_warning
+from opencg_pipeline.security import auth_of, make_guard, principal_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import (
@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
 from starlette.routing import Route
 
+from opencg_ingestion.pipeline_runner import RunActor
 from opencg_ingestion.pipeline_runner import run as ingest_run
 from opencg_ingestion.repo_url import RepoUrlError, validate_repo_url
 from opencg_ingestion.runs import RunStore
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI):
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
     )
+    cfg.warn_if_chat_unset(log)
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
@@ -140,7 +142,11 @@ async def readyz() -> dict:
         raise HTTPException(status_code=503, detail=f"ollama: {exc}") from exc
     finally:
         await embeddings.close()
-    return {"status": "ready"}
+    body: dict = {"status": "ready"}
+    warning = model_unavailable_warning()
+    if warning:
+        body["warnings"] = [warning]
+    return body
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
@@ -187,18 +193,29 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
         classification=req.classification,
         requested_by=principal_of(request),
     )
+    auth = auth_of(request)
+    actor = RunActor(
+        principal=auth.identity.principal,
+        roles=tuple(auth.identity.roles),
+        auth_method=auth.auth_method,
+    )
 
     async def task() -> None:
         try:
             await runs.update(run.run_id, status="running")
-            parents, chunks = await ingest_run(
-                req.repo_url, cfg, run_id=run.run_id, classification=req.classification
+            summary = await ingest_run(
+                req.repo_url,
+                cfg,
+                run_id=run.run_id,
+                classification=req.classification,
+                actor=actor,
             )
             await runs.update(
                 run.run_id,
                 status="succeeded",
-                parents=parents,
-                chunks=chunks,
+                parents=summary.parents,
+                chunks=summary.chunks,
+                tombstoned=summary.tombstoned,
                 finished=True,
             )
         except Exception as exc:
