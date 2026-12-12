@@ -105,8 +105,8 @@ class LiveStack:
     async def embedding_digest(self) -> str:
         return await self.embed.digest()
 
-    def configuration_hash(self, embedding_digest: str) -> str:
-        return stack_configuration_hash(embedding_digest)
+    def configuration_hash(self, embedding_digest: str, answer_channels: dict) -> str:
+        return stack_configuration_hash(embedding_digest, answer_channels)
 
     def dirty(self, paths: list[str] | None = None):
         return dirty_paths(paths=paths)

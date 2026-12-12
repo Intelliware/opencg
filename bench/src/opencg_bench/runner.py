@@ -17,8 +17,15 @@ from pathlib import Path
 from typing import Protocol
 
 from opencg_bench import SCORER_VERSION, settings
-from opencg_bench.agent import SHARED_INSTRUCTION, Tools, run_conversation, transient_reason
+from opencg_bench.agent import (
+    FINAL_MODES,
+    SHARED_INSTRUCTION,
+    Tools,
+    run_conversation,
+    transient_reason,
+)
 from opencg_bench.arms import (
+    BASE_ARMS,
     DenseSearch,
     a2b_classes,
     base_arm,
@@ -33,7 +40,7 @@ from opencg_bench.dataset import Dataset, evaluations, slice_of
 from opencg_bench.preflight import PreflightError, ProbeResult, run_checks, run_type
 from opencg_bench.prereg import Prereg, PreregError, resolve_at_run_start
 from opencg_bench.prices import CostGateError, Estimate, check_cost_gate, estimate
-from opencg_bench.providers import ModelClient
+from opencg_bench.providers import SUBMIT_ANSWER, ModelClient
 from opencg_bench.results import Key, RunStore
 from opencg_bench.settings import DEMO, load_yaml, plan_models
 
@@ -57,7 +64,7 @@ class Stack(Protocol):
 
     async def embedding_digest(self) -> str: ...
 
-    def configuration_hash(self, embedding_digest: str) -> str: ...
+    def configuration_hash(self, embedding_digest: str, answer_channels: dict) -> str: ...
 
     def dirty(self) -> list[str]: ...
 
@@ -117,6 +124,38 @@ def resolve_corpus(spec: str | None, corpus_dir: str | None) -> CorpusRef:
 
 def instruction_sha256() -> str:
     return hashlib.sha256(SHARED_INSTRUCTION.encode()).hexdigest()
+
+
+def answer_tool_sha256() -> str:
+    """The `submit_answer` tool as every arm offers it: its description carries the
+    closed-book permission, so it is pinned like the instruction (D4)."""
+    tool = {
+        "name": SUBMIT_ANSWER.name,
+        "description": SUBMIT_ANSWER.description,
+        "input_schema": SUBMIT_ANSWER.input_schema,
+        "strict": SUBMIT_ANSWER.strict,
+    }
+    return hashlib.sha256(json.dumps(tool, sort_keys=True).encode()).hexdigest()
+
+
+def final_answer_mode(cfg: dict) -> str:
+    """Every arm's final-answer channel, `final_answer` in bench/config.yaml (D4)."""
+    if "retrieval_final_answer" in cfg:
+        raise RunError("bench/config.yaml: retrieval_final_answer is now final_answer")
+    mode = str(cfg.get("final_answer", "tool"))
+    if mode not in FINAL_MODES:
+        raise RunError(
+            f"bench/config.yaml: final_answer must be {' or '.join(FINAL_MODES)}, not {mode!r}"
+        )
+    return mode
+
+
+def answer_channels(cfg: dict) -> dict[str, str]:
+    """How each arm's final answer arrives, recorded in the manifest and covered by the
+    configuration hash and the comparability check (D4, D15). A run from before A0 and
+    A1 ended with `submit_answer` records none."""
+    channel = "submit_answer" if final_answer_mode(cfg) == "tool" else "structured output"
+    return {arm: channel for arm in BASE_ARMS}
 
 
 def plan(ds: Dataset, accounts: dict[str, str], opts: Options, seed: str) -> list[Key]:
@@ -187,7 +226,7 @@ class Runner:
         system = [self.instruction]
         tools: Tools | None = None
         a1_record = None
-        final_mode = str(self.cfg.get("retrieval_final_answer", "tool"))
+        final_mode = final_answer_mode(self.cfg)
         started = self.now().isoformat()
 
         async def converse() -> dict:
@@ -338,6 +377,22 @@ async def start(
             f"unknown arm(s) {', '.join(unknown)}: use A0, A1, A2, A2b, A3, "
             "or A4 onward (A4-<label>)"
         )
+    # from bench/config.yaml, since the CLI sets up the model clients only after this
+    # check (the cost gate comes first), and fail-safe: only an Anthropic model is known
+    # to honour structured output, so a misspelt provider (set up as Ollama) is refused
+    # too; a client already held is checked as well
+    ignores_format = [
+        m
+        for m in opts.models
+        if runner.cfg.get("models", {}).get(m, {}).get("provider") != "anthropic"
+        or getattr(runner.models.get(m), "provider", None) == "ollama-cloud"
+    ]
+    if final_answer_mode(runner.cfg) == "structured" and ignores_format:
+        raise RunError(
+            "bench/config.yaml: final_answer: structured can't be used with "
+            f"{', '.join(ignores_format)}: Ollama Cloud ignores `format` (task 3.1), and only "
+            "an Anthropic model is known to honour it; use tool"
+        )
     previous = None
     if opts.resume:
         if not runner.store.manifest_path.is_file():
@@ -426,6 +481,7 @@ async def start(
     from opencg_bench.report import split_hash
 
     eval_ids = sorted(q.id for q in runner.ds.questions if slice_of(q.id, seed) == "eval")
+    channels = answer_channels(runner.cfg)
     manifest = {
         "run_id": runner.store.run_id,
         "run_started": started.isoformat(),
@@ -454,12 +510,14 @@ async def start(
         "corpus_sha256": runner.corpus.sha256,
         "corpus_tree_sha256": runner.corpus.tree_sha256,
         "pack_state": pf.pack_state,
-        "configuration_hash": runner.stack.configuration_hash(digest),
+        "configuration_hash": runner.stack.configuration_hash(digest, channels),
         "embedding_digest": digest,
         "question_set_hash": runner.ds.question_set_hash(),
         "seed": seed,
         "split_hash": split_hash(seed, eval_ids),
         "instruction_sha256": instruction_sha256(),
+        "answer_tool_sha256": answer_tool_sha256(),
+        "answer_channels": channels,
         "scorer_version": SCORER_VERSION,
         "prereg": prereg.__dict__ if prereg else None,
         "inputs": inputs,
@@ -545,7 +603,7 @@ def _resume(
 
     files = input_files or INPUT_FILES
     current = {
-        "configuration_hash": runner.stack.configuration_hash(digest),
+        "configuration_hash": runner.stack.configuration_hash(digest, answer_channels(runner.cfg)),
         "corpus": runner.corpus.label,
         "corpus_sha256": runner.corpus.sha256,
         "corpus_tree_sha256": runner.corpus.tree_sha256,
@@ -554,6 +612,8 @@ def _resume(
         "scorer_version": SCORER_VERSION,
         "question_set_hash": runner.ds.question_set_hash(),
         "instruction_sha256": instruction_sha256(),
+        "answer_tool_sha256": answer_tool_sha256(),
+        "answer_channels": answer_channels(runner.cfg),
         "inputs": {name: sha256_file(p) for name, p in files.items() if p.is_file()},
         "git_sha": head_sha(),
         "bench_tree": bench_tree(),

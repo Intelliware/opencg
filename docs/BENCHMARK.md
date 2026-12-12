@@ -6,12 +6,12 @@ The benchmark asks every question in the Juniper Bay corpus (a fictional bank's 
 
 ## What it compares
 
-Each set-up, called an arm, gives the same model the same instruction and the same final-answer form. Only the context and the tools differ.
+Each set-up, called an arm, gives the same model the same instruction and the same final-answer form. Only the context and the search tools differ. Every arm ends the same way: the model calls a tool named `submit_answer` with its answer, whether it declines, and the documents it cites.
 
 | Arm | What the model gets |
 |---|---|
-| A0, closed book | No documents and no tools |
-| A1, long context | Every document the asking person may read from the question's divisions, in the prompt. Knowing the divisions is an oracle a real deployment wouldn't have, so A1 is an upper bound |
+| A0, closed book | No documents and no search tool |
+| A1, long context | Every document the asking person may read from the question's divisions, in the prompt, and no search tool. Knowing the divisions is an oracle a real deployment wouldn't have, so A1 is an upper bound |
 | A2, plain RAG | A search tool over openCG's own index, with no access control and no keyword search |
 | A2b, filtered plain RAG | A2, limited to the classifications the person may read |
 | A3, openCG | openCG's MCP tools, called with the person's own sign-in |
@@ -89,9 +89,9 @@ A full sweep runs every arm on every question, three times, on gemma4:31b. It is
 
 Most of the cost is the long-context arm, which sends up to a division's documents with every question. Ollama Cloud also sells subscriptions, so what you pay depends on your plan.
 
-**Don't start a full sweep yet.** Ollama Cloud ignores the structured-answer setting for gemma4:31b, so the two arms without a search tool (closed book and long context) get plain-text replies, which are scored as missing. The harness doesn't handle that yet. Until it does, a full sweep spends most of its budget on answers it can't score. Step 1 shows whether the version you have handles it.
+**Check that answers parse before a full sweep.** Ollama Cloud ignores the structured-answer setting for gemma4:31b, so every arm takes its final answer through the `submit_answer` tool, closed book and long context included. The model can't be made to call it, though. A reply in plain text instead is scored as missing, and step 1 shows how often that happens before you spend the full budget.
 
-1. Check that closed-book and long-context answers parse, on a few development questions (well under US$1):
+1. Check that closed-book and long-context answers parse, on a few development questions of each kind (about US$1 to US$2; the run prints its estimate first):
 
    ```bash
    make bench ARMS=A0,A1 MODELS=gemma SLICE=dev LIMIT=5 RUNS=1
