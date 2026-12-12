@@ -473,15 +473,28 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-audit-search
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** entitlement-audit, admin-ui
+- **Capabilities:** entitlement-audit, retrieval-pipeline
 - **Depends on:** none
 - **Source:** add-foundation 12.3, 12.5
+- **Owner:** `emphilip`
 
 **Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
 
-**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold.
+**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold. API only: the admin query pages are being rebuilt by `redesign-admin-ui` and `redesign-admin-data-pages`, so they can call this API once they settle.
+
+### filter-audit-reads-by-entitlement
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** entitlement-audit, retrieval-pipeline, admin-ui
+- **Depends on:** add-audit-search
+- **Source:** add-audit-search proposal review (2026-12-10); Open Questions 1 and 2 of the redesign-admin-data-pages proposal (PR #36), which this should follow
+
+**Problem:** every retrieval audit read (`/audit/recent`, `/audit/{id}`, `/audit/search` and an entity's audit appearances) returns each row's query text and candidate and final entity IDs to anyone with `audit.read`, which readers hold. A query can echo what its retrieval returned, so a viewer learns about documents their roles don't cover.
+
+**Scope:** one entitlement filter applied to every retrieval audit read: withhold the query when the retrieval returned an entity the viewer may not read, list only readable entity IDs and decisions, and show withheld values plainly in the admin UI. Decide with the owner whether readers keep `audit.read`.
 
 ### add-ossie-import
 
@@ -589,7 +602,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention.
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
 
 ### add-graph-communities
 

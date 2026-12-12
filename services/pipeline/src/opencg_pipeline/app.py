@@ -34,7 +34,7 @@ from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
 from opentelemetry import trace
 from starlette.routing import Route
 
-from opencg_pipeline import admin_routes, security
+from opencg_pipeline import admin_routes, audit_routes, security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import EmbeddingProvider, Reranker
 from opencg_pipeline.registry import build_embeddings, build_reranker
@@ -148,6 +148,8 @@ async def _tag_correlation_id(request: Request, call_next):
 
 app.include_router(admin_routes.router)
 app.include_router(graph_routes.router)
+# Before `GET /audit/{audit_id}` below, which would otherwise capture `/audit/search`.
+app.include_router(audit_routes.router)
 
 
 @app.get("/healthz")
