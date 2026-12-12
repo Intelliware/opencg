@@ -452,7 +452,11 @@ def test_admin_edits_a_description():
     assert edit["correlation_id"] == "corr-9"
     assert edit["principal"]
     assert edit["on_conn"] is not None  # the access audit row joins the transaction
-    assert {"principal": edit["principal"], "action": "entity.edit"} in opa.decide_calls
+    assert {
+        "principal": edit["principal"],
+        "action": "entity.edit",
+        "resource": "p1",
+    } in opa.decide_calls
     assert opa.entitle_calls, "the entity's entitlement must be checked"
 
 
