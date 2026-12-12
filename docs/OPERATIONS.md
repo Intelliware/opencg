@@ -10,10 +10,10 @@ make up-d    # build + start in the background
 make ps      # check status
 make logs    # follow combined logs
 make down    # stop (keeps volumes); also removes the optional observability containers
-make down-v  # stop + DELETE volumes (loses everything, incl. Prometheus/Tempo/Grafana data)
+make down-v  # stop + DELETE volumes (loses everything, incl. Prometheus/Tempo/Loki/Grafana data)
 ```
 
-Prometheus, Tempo and Grafana are **not** started by `make up-d`. They are an optional overlay you turn on with `make up-obs`; see [Observability](#observability).
+Prometheus, Tempo, Loki and Grafana are **not** started by `make up-d`. They are an optional overlay you turn on with `make up-obs`; see [Observability](#observability).
 
 First start downloads the Postgres+AGE image, the Qdrant image, the Valkey image, and the Ollama image, and then pulls the configured embedding model (~270 MB for `nomic-embed-text`). Expect 3–5 minutes on a typical laptop.
 
@@ -483,7 +483,7 @@ The smoke also scrapes `/metrics` on the pipeline, the ingestion service and
 the MCP server (it makes one MCP `retrieve_for_context` call over HTTP, sending
 `OPENCG__MCP__HTTP_TOKEN` when it is set), fails if a required metric family is
 missing, and checks that ingestion's `opencg_tokens_total{stage="ingest_embed"}`
-went up. These checks need no Prometheus, Tempo or Grafana.
+went up. These checks need no Prometheus, Tempo, Loki or Grafana.
 
 The dev stack includes an OpenTelemetry Collector at
 `http://otel-collector:4318`. Set `OTEL_EXPORTER_OTLP_ENDPOINT=none` for an
@@ -492,7 +492,7 @@ explicit offline run; smoke reports that trace verification was skipped. The
 
 `make smoke-obs` is the optional observability smoke: it applies the
 observability overlay as well, runs the same smoke, then checks Prometheus,
-Tempo and Grafana (see [Observability](#observability)).
+Tempo, Loki and Grafana (see [Observability](#observability)).
 
 ### Test overlays (smoke and e2e)
 
@@ -501,7 +501,7 @@ The default stack (`make up-d`) runs only what a real deployment needs. Test wir
 - `infra/compose/docker-compose.smoke.yml` (`make smoke`, `make smoke-cloud`, `make e2e`) adds the deterministic `smoke-chat` stub, mounts the committed fixture into ingestion, and allows local repository paths under `/tmp`.
 - `infra/compose/docker-compose.e2e.yml` (`make e2e` only) points ingestion's extraction at `smoke-chat`, so a "Run now" from the UI never calls a provider. `OPENCG_TEST_AUTH_MODE` picks the auth mode for `make smoke`, `make smoke-obs` and `make e2e`: `oidc` (the default) adds `infra/compose/docker-compose.oidc.yml` and the `idp` profile, so every service runs in `oidc` mode against the bundled Keycloak and the auth stages run; `none` is the faster path and prints each auth stage it skips.
 
-A third overlay, `infra/compose/docker-compose.observability.yml`, is not a test overlay: it is the optional Prometheus, Tempo and Grafana stack, applied by `make up-obs` and `make smoke-obs` only (see [Observability](#observability)).
+A third overlay, `infra/compose/docker-compose.observability.yml`, is not a test overlay: it is the optional Prometheus, Tempo, Loki and Grafana stack, applied by `make up-obs` and `make smoke-obs` only (see [Observability](#observability)).
 
 After the e2e suite, its teardown removes `admin-ui-gated` and `smoke-chat` and recreates ingestion with your `.env` settings. Set `E2E_KEEP_OVERLAY=1` to skip that between runs. After `make smoke`, ingestion keeps the smoke overlay (the fixture mount and `/tmp` local roots) until it is next recreated, for example by `make up-d`.
 
@@ -793,7 +793,7 @@ In-place swap (preserves catalog rows but rebuilds vector points) is not yet sup
 
 ## Observability
 
-> **The observability backends are optional.** Prometheus, Tempo and Grafana are **not** part of the default stack. `make up-d`, `make smoke`, `make e2e` and the CI `stack` job never start them. Turn them on with `make up-obs`; turn them off with `make down`. They add about 700 MB of RAM.
+> **The observability backends are optional.** Prometheus, Tempo, Loki and Grafana are **not** part of the default stack. `make up-d`, `make smoke`, `make e2e` and the CI `stack` job never start them. Turn them on with `make up-obs`; turn them off with `make down`. They add about 1 GB of RAM.
 
 ### What works without the overlay
 
@@ -802,39 +802,69 @@ Every service is instrumented whether or not the backends run:
 - **Traces.** The MCP server, the pipeline and the ingestion service export OpenTelemetry spans over OTLP/HTTP to the bundled collector, which prints them to its log (`docker compose -f infra/compose/docker-compose.yml logs otel-collector`). An MCP tool call and the pipeline work it triggers share one trace (`mcp.<tool>` → `pipeline.retrieve` → `pipeline.identity` / `pipeline.hybrid_retrieval` / `pipeline.entitle` / `pipeline.rerank` / `pipeline.compress` / `pipeline.assemble` → `model.embed` / `model.chat` / `model.rerank`; the rerank and compress spans appear only when those steps are on), and every span carries `correlation_id`.
 - **Metrics.** The pipeline (`:8000/metrics`), the ingestion service (`:8100/metrics`) and the MCP server (`:8181/metrics`) serve Prometheus text without authentication. `/metrics` on the MCP server works even when `OPENCG__MCP__HTTP_TOKEN` gates `/mcp`.
 - **Usage and cost.** Every `/retrieve` and `/search/vector` response carries a `usage` envelope with per-stage tokens, `by_provider`, `estimated_cost_usd` and `cost_complete`. The retrieval audit row stores the same cost, and the admin UI shows it beside every token count.
+- **Logs.** Every service writes structured JSON log lines to stderr, so `docker compose logs` shows them. See [Log lines](#log-lines).
 
-Without the overlay nothing stores the spans or charts the metrics over time.
+Without the overlay nothing stores the spans or logs, or charts the metrics over time.
+
+### Log lines
+
+The pipeline, the ingestion service (server and CLI), the MCP server and the admin UI's server all write one JSON object per line to stderr. Stdout stays free for the MCP server's stdio channel and the ingestion CLI's summary. A line written during a request, a tool call or an ingestion run carries the IDs you need to find the rest of that work.
+
+| Field | When | Value |
+|---|---|---|
+| `time` | always | UTC, for example `2026-12-10T23:02:11.482Z` |
+| `level` | always | `debug`, `info`, `warning`, `error` or `critical` |
+| `service` | always | `opencg-pipeline`, `opencg-ingestion`, `opencg-mcp-server` or `opencg-admin-ui` |
+| `message` | always | What happened, for example `request`, `tool call`, `pipeline call` or `ingestion run finished` |
+| `trace_id`, `span_id` | inside a trace | The OpenTelemetry trace and span, so you can open the trace in Tempo |
+| `correlation_id` | inside a request, tool call or run | The request's correlation ID, or the run ID for ingestion runs |
+| other fields | per line | For example `route`, `status` and `duration_ms` on a request line |
+
+Each unit of work logs one summary line. The pipeline and the ingestion service log a `request` line with the method, the route template (such as `/entities/{entity_id}`), the status and the duration. Health checks and `/metrics` scrapes log at `debug`, so they don't appear by default. The MCP server logs a `tool call` line with the tool, the outcome and the error code. The admin UI logs a `pipeline call` line for every call it makes to the pipeline.
+
+To read the lines by eye, pipe them through `jq`:
+
+```bash
+docker compose -f infra/compose/docker-compose.yml logs --no-log-prefix pipeline | jq -c '{time, level, message, route, status, trace_id}'
+```
+
+**What logs never contain.** Query text, fragment and chunk text, document bodies and titles, model prompts and responses, request and response bodies, tokens, API keys, passwords and cookies. A failure while processing a document logs the exception type and the document's identifier, not the exception message, because a message can quote the document. Lines do keep the identifiers you need to operate the system: entity IDs, source URIs, repository URLs (with any credentials masked), run IDs and status codes.
+
+As a second line of defence, every service passes each line through the same redactor before it is written or shipped. It masks bearer tokens, JWTs, `sk-` and `ock_` keys, credentials in URLs and `password=`-style pairs, and it replaces fields named like `authorization`, `token`, `query` or `text`. The redactor can't recognise free-form content, which is why the rule above keeps content out of log calls in the first place.
 
 ### What the overlay adds
 
-`infra/compose/docker-compose.observability.yml` adds three services and changes one:
+`infra/compose/docker-compose.observability.yml` adds four services and changes five:
 
 | Service | Image | What it does |
 |---|---|---|
-| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector and Tempo every 15 s ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
+| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector, Tempo and Loki every 15 s ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
 | Tempo | `grafana/tempo:3.1.1` | Stores traces (monolithic mode, local disk; [`infra/tempo/tempo.yaml`](../infra/tempo/tempo.yaml)). Its OTLP receiver is compose-internal; only the query API is published. |
-| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder ([`infra/grafana/`](../infra/grafana/)). |
-| OTel Collector (changed) | unchanged image | Also loads [`infra/otel/otel-collector.tempo.yaml`](../infra/otel/otel-collector.tempo.yaml): exports traces to Tempo as well as to its log, and serves its own metrics on `:8888` (internal only). |
+| Loki | `grafana/loki:3.7.11` | Stores log lines (single binary, local disk; [`infra/loki/loki.yaml`](../infra/loki/loki.yaml)). |
+| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder, and links between traces and their logs ([`infra/grafana/`](../infra/grafana/)). |
+| OTel Collector (changed) | unchanged image | Also loads [`infra/otel/otel-collector.tempo.yaml`](../infra/otel/otel-collector.tempo.yaml) (traces to Tempo as well as to its log, and its own metrics on `:8888`, internal only) and [`infra/otel/otel-collector.loki.yaml`](../infra/otel/otel-collector.loki.yaml) (logs to Loki). |
+| The four openCG services (changed) | unchanged images | `OPENCG__TELEMETRY__EXPORT_LOGS=true`: each also sends its log lines over OTLP to the collector. The default stack leaves this off, and its collector has no logs pipeline. |
 
 ### Turning it on and off
 
 ```bash
 make up-obs        # dev stack + overlay, detached; waits for health
 open http://localhost:3030   # Grafana (admin / admin unless you set a password)
-make smoke-obs     # optional: smoke + Prometheus/Tempo/Grafana checks
+make smoke-obs     # optional: smoke + Prometheus/Tempo/Loki/Grafana checks
 make down          # stops everything, overlay containers included (keeps volumes)
-make down-v        # also DELETES the prometheus-data, tempo-data and grafana-data volumes
+make down-v        # also DELETES the prometheus-data, tempo-data, loki-data and grafana-data volumes
 ```
 
-`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Tempo and Grafana running as orphans; run `make down` or `make up-obs` to get back to a consistent state.
+`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Tempo, Loki and Grafana running as orphans, and the services stop shipping logs; run `make down` or `make up-obs` to get back to a consistent state.
 
 | Port | Variable | Default | Notes |
 |---|---|---|---|
 | Grafana | `OPENCG__GRAFANA__HOST_PORT` | 3030 | Not 3000 (admin UI) or 3001 (the e2e overlay's gated admin UI). |
 | Prometheus | `OPENCG__PROMETHEUS__HOST_PORT` | 9090 | Web UI and HTTP API, no login. |
 | Tempo | `OPENCG__TEMPO__HOST_PORT` | 3200 | Query API, no login. |
+| Loki | `OPENCG__LOKI__HOST_PORT` | 3100 | Query API, no login. |
 
-Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus and Tempo have no authentication, and Tempo's traces carry principal and tenant names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
+Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki have no authentication, and traces and logs carry principal, tenant and source names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
 
 ### Grafana login
 
@@ -842,7 +872,7 @@ Anonymous access is off, even on loopback. Sign in as `admin` with the password 
 
 ### Dashboards
 
-The dashboards are code: JSON in [`infra/grafana/dashboards/`](../infra/grafana/dashboards/), provisioned read-only into the "openCG" folder against the fixed datasource UIDs `opencg-prometheus` and `opencg-tempo`. Edits in the Grafana UI are not saved; to change a dashboard, edit it in Grafana, export the JSON, normalise it (sorted keys, `"id": null`, no `version`) and commit it. `make check-dashboards` (part of `make ci-static`) checks every file: valid JSON, a stable `uid`, only the two datasource UIDs, and only `opencg_*` metrics that `opencg_shared.metrics` defines.
+The dashboards are code: JSON in [`infra/grafana/dashboards/`](../infra/grafana/dashboards/), provisioned read-only into the "openCG" folder against the fixed datasource UIDs `opencg-prometheus`, `opencg-tempo` and `opencg-loki`. Edits in the Grafana UI are not saved; to change a dashboard, edit it in Grafana, export the JSON, normalise it (sorted keys, `"id": null`, no `version`) and commit it. `make check-dashboards` (part of `make ci-static`) checks every file: valid JSON, a stable `uid`, only those datasource UIDs, and only `opencg_*` metrics that `opencg_shared.metrics` defines.
 
 | Dashboard | Shows |
 |---|---|
@@ -862,6 +892,22 @@ Every MCP result and every audit row carries a `correlation_id`. In Grafana, ope
 ```
 
 or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlencode 'q={ span.correlation_id = "<id>" }'`. Traces are searchable a few seconds after the call ends.
+
+### Finding the logs of a trace
+
+Grafana links traces and logs both ways:
+
+- **From a trace to its logs.** Open the trace in **Explore → Tempo**, then choose **Logs for this span** on any span. Grafana queries Loki for every openCG service's lines with that trace's ID, five minutes either side of the span.
+- **From a log line to its trace.** In **Explore → Loki**, expand a line that has a `trace_id`, then choose the **Trace** link beside it.
+
+You can also query Loki yourself in **Explore → Loki**. Replace `<correlation id>` or `<trace id>` with the ID you have:
+
+```text
+{service_name=~"opencg-.+"} | correlation_id="<correlation id>"
+{service_name=~"opencg-.+"} | trace_id="<trace id>"
+```
+
+The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and the line's other fields are structured metadata, so filter on them with `| name="value"` rather than searching the line text. Ingestion CLI runs (`make ingest-git`) are shipped too, under their run ID, even though they never reach `docker compose logs`.
 
 ### Metric catalogue
 
@@ -911,15 +957,17 @@ make db-apply SQL=060_audit_cost.sql
 |---|---|---|
 | Prometheus | `OPENCG__PROMETHEUS__RETENTION` (default `7d`), capped at 2 GB | `prometheus-data` |
 | Tempo | 48 h of trace blocks | `tempo-data` |
+| Loki | 72 h of log lines, so logs outlive the traces they link to ([`infra/loki/loki.yaml`](../infra/loki/loki.yaml)) | `loki-data` |
 | Grafana | users and preferences only (dashboards come from files) | `grafana-data` |
 
-The three backends add about 700 MB of resident memory, measured on 2026-11-12 after `make smoke-obs`: Tempo about 340 MB, Grafana about 260 MB and Prometheus about 70 MB. Tempo grows with trace volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all three volumes.
+The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `make smoke-obs`, Tempo used about 340 MB, Grafana about 260 MB and Prometheus about 70 MB; Loki is estimated at 150 to 300 MB. Tempo and Loki grow with volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all four volumes.
 
 ### Observability troubleshooting
 
-- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
-- **No traces in Tempo**: check that the collector loaded both configs (`docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
+- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200` and `loki` on `:3100`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **No traces in Tempo**: check that the collector loaded all three configs (`otel-collector.yaml`, `otel-collector.tempo.yaml` and `otel-collector.loki.yaml`; `docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
 - **Grafana shows "No data"**: the time range may predate the first scrape, or a family has not been written yet (for example `opencg_provider_errors_total` stays empty until a provider call fails).
+- **No logs in Loki**: check that Loki is ready (`curl localhost:3100/ready`) and that the collector loaded all three configs (its log should show the `otlphttp/loki` exporter; run `make up-obs` again if not). A service only ships logs when the overlay set `OPENCG__TELEMETRY__EXPORT_LOGS=true` on it, so a service started with plain `make up-d` ships nothing until you run `make up-obs`. Lines can take a few seconds to appear. Query by label, for example `{service_name="opencg-pipeline"}`, before adding filters.
 - **Grafana port clash**: move it with `OPENCG__GRAFANA__HOST_PORT` in `.env`.
 
 ## Audit log

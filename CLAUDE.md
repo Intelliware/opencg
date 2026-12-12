@@ -57,7 +57,7 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 | Storybook | **`@storybook/react-vite`** (NOT `@storybook/nextjs`) |
 | Tests | pytest, vitest, Playwright (admin UI e2e) |
 | Compose | Docker, `dev` profile only |
-| Observability | OpenTelemetry → Collector (always on); Prometheus `v3.15.1`, Tempo `3.1.1`, Grafana `13.2.5` only in the opt-in overlay (`make up-obs`), never in the default stack |
+| Observability | OpenTelemetry → Collector (always on); JSON logs on stderr from every service; Prometheus `v3.15.1`, Tempo `3.1.1`, Loki `3.7.11`, Grafana `13.2.5` only in the opt-in overlay (`make up-obs`), never in the default stack |
 
 ## Project conventions
 
@@ -70,7 +70,8 @@ In-flight changes: run `openspec list`. Shipped changes are archived under `open
 - **Compose environment**: no service has an `env_file`. Each openCG service's `environment:` lists exactly the settings its code reads; a bare `NAME:` passes a value through only when it is set. When code starts or stops reading a setting, update that list, and in Python read `opencg.yaml` settings through a variable named `cfg`. `make check-service-env` fails otherwise.
 - **Audit logs are append-only**: enforced by triggers on `opencg.audit_log` and `opencg.graph_audit_log`. Don't UPDATE them; write a state-transition row instead.
 - **Token accounting on every model call**: emit an OTel span attribute AND increment `opencg_tokens_total{stage,model,provider,tenant,direction}`. The spec's "per-stage token accounting" requirement is non-negotiable.
-- **Metrics and dashboards**: every service serves `/metrics`; metric families live in `packages/shared-py/src/opencg_shared/metrics.py` (the MCP server mirrors two in `services/mcp-server/src/metrics.ts`). Ingestion runs in Prometheus multiprocess mode, so use only counters and histograms there (a gauge needs a `multiprocess_mode`). Dashboards are JSON in `infra/grafana/dashboards/`; `make check-dashboards` fails on an `opencg_*` metric the shared module doesn't define. The observability overlay is opt-in: never add Prometheus, Tempo or Grafana to the default `dev` stack or the `stack` CI job.
+- **Metrics and dashboards**: every service serves `/metrics`; metric families live in `packages/shared-py/src/opencg_shared/metrics.py` (the MCP server mirrors two in `services/mcp-server/src/metrics.ts`). Ingestion runs in Prometheus multiprocess mode, so use only counters and histograms there (a gauge needs a `multiprocess_mode`). Dashboards are JSON in `infra/grafana/dashboards/`; `make check-dashboards` fails on an `opencg_*` metric the shared module doesn't define. The observability overlay is opt-in: never add Prometheus, Tempo, Loki, Grafana or a log shipper to the default `dev` stack or the `stack` CI job.
+- **Logging**: log through the shared loggers only: `logging.getLogger(__name__)` in Python (`opencg_shared.logs` formats it; structured fields go in `extra={"fields": {...}}`), `log()` from `services/mcp-server/src/logger.ts` or `services/admin-ui/src/lib/log.ts` in TypeScript; no `print` or `console.*` on the server side. Lines are JSON on stderr, never stdout. Never log query text, chunk or document content, titles, model prompts or output, request bodies or secrets; on a document-processing failure log the exception type and the document's identifier, not the message. The redactor (`packages/shared/log-redaction-cases.json`, run by both languages' tests) is a second line of defence, not a licence. Python services never set a global OTel logger provider (FastAPI would export unredacted exception records).
 - **Best-effort extraction**: ingest-time chat-model calls (the knowledge-graph text extractor) MUST NOT fail the ingest on extractor errors. Log + counter + continue.
 
 ## Writing documentation
@@ -106,13 +107,14 @@ infra/postgres/                     Dockerfile + init SQL (010_, 020_, ...)
 infra/opa/                          OPA policies (Rego), data and policy tests
 infra/keycloak/                     bundled Keycloak realm import + entrypoint
 infra/ollama/                       entrypoint + healthcheck scripts
-infra/otel/                         collector config (+ otel-collector.tempo.yaml for the overlay)
+infra/otel/                         collector config (+ otel-collector.tempo.yaml and otel-collector.loki.yaml for the overlay)
+infra/loki/                         loki.yaml, single binary, 72 h retention (observability overlay only)
 infra/prometheus/                   prometheus.yml (observability overlay only)
 infra/tempo/                        tempo.yaml, Tempo 3 monolithic (observability overlay only)
 infra/grafana/                      provisioning/ + dashboards/*.json (observability overlay only)
 infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
-infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Grafana overlay (make up-obs)
+infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Loki/Grafana overlay (make up-obs)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
 scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py, check-service-env.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)
@@ -136,7 +138,7 @@ cp .env.example .env
 make up-d                                                    # build + start
 make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
 make smoke && make e2e                                       # end-to-end verification
-make up-obs && make smoke-obs                               # OPTIONAL: Prometheus/Tempo/Grafana (Grafana on :3030)
+make up-obs && make smoke-obs                               # OPTIONAL: Prometheus/Tempo/Loki/Grafana (Grafana on :3030)
 open http://localhost:3000                                   # admin UI
 ```
 

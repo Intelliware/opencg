@@ -379,6 +379,22 @@ class ObservabilityCfg(BaseModel):
 class TelemetryCfg(BaseModel):
     otlp_endpoint: str = "http://otel-collector:4318"
     service_namespace: str = "opencg"
+    # Send log records to the collector too. Only the observability overlay sets
+    # it (OPENCG__TELEMETRY__EXPORT_LOGS): the default collector has no logs pipeline.
+    export_logs: bool = False
+
+    @field_validator("export_logs", mode="before")
+    @classmethod
+    def _switch(cls, value: object) -> object:
+        """Exactly the TypeScript services' values: 1/true/yes/on, 0/false/no/off."""
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in {"1", "true", "yes", "on"}:
+                return True
+            if text in {"", "0", "false", "no", "off"}:
+                return False
+            raise ValueError("must be 1, true, yes, on, 0, false, no or off")
+        return value
 
 
 class IngestionGitCfg(BaseModel):

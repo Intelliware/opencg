@@ -176,7 +176,7 @@ def walk_repo(
     try:
         paths = _discover_files(repo_path)
     except Exception as exc:
-        log.error("file discovery failed for %s: %s", repo_path, exc)
+        log.error("file discovery failed for %s: %s", repo_path, type(exc).__name__)
         raise DiscoveryError(f"file discovery failed for {repo_url}: {exc}") from exc
 
     for path in paths:
@@ -185,7 +185,7 @@ def walk_repo(
                 continue
             data = path.read_bytes()
         except OSError as exc:
-            log.warning("skip %s: %s", path, exc)
+            log.warning("skip %s: %s", path, type(exc).__name__)
             if unreadable is not None:
                 rel = path.relative_to(repo_path).as_posix()
                 unreadable.add(_stable_id(tenant, f"{prefix}{rel}"))

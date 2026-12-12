@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import uuid
 from datetime import datetime
 
 import click
-from opencg_shared import load_config
+from opencg_shared import load_config, openCGConfig, setup_otel
 from opencg_shared.authz import is_valid_classification
+from opencg_shared.logs import configure_logging, correlation_scope
 
 from opencg_ingestion.backfill import MissingDescriptionColumn, backfill_descriptions
 from opencg_ingestion.backfill_understanding import (
@@ -18,11 +21,24 @@ from opencg_ingestion.backfill_understanding import (
 from opencg_ingestion.pipeline_runner import run_sync
 from opencg_ingestion.reextract import reextract_sync
 
+log = logging.getLogger(__name__)
+
 
 @click.group()
 def main() -> None:
     """openCG ingestion CLI."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # JSON lines on stderr; stdout carries only the command's summary.
+    configure_logging("opencg-ingestion")
+
+
+def _telemetry(cfg: openCGConfig) -> None:
+    """Tracing and log export before the clone, so a run's first lines are exported."""
+    setup_otel(
+        "opencg-ingestion",
+        cfg.telemetry.service_namespace,
+        config_endpoint=cfg.telemetry.otlp_endpoint,
+        export_logs=cfg.telemetry.export_logs,
+    )
 
 
 @main.command()
@@ -57,6 +73,7 @@ def git(
             param_hint="--classification",
         )
     cfg = load_config()
+    _telemetry(cfg)
     summary = run_sync(
         repo_url,
         cfg,
@@ -98,7 +115,22 @@ def git(
 )
 def re_extract(source: str | None, since: datetime | None) -> None:
     """Re-run graph extraction over existing text chunks."""
-    summary = reextract_sync(load_config(), source=source, since=since)
+    cfg = load_config()
+    _telemetry(cfg)
+    started = time.perf_counter()
+    with correlation_scope(f"reextract-{uuid.uuid4()}"):
+        summary = reextract_sync(cfg, source=source, since=since)
+        log.info(
+            "re-extract finished",
+            extra={
+                "fields": {
+                    "succeeded": summary.succeeded,
+                    "failed": summary.failed,
+                    "skipped": summary.skipped,
+                    "duration_ms": int((time.perf_counter() - started) * 1000),
+                }
+            },
+        )
     click.echo(
         "Re-extract complete: "
         f"succeeded={summary.succeeded} failed={summary.failed} skipped={summary.skipped}"

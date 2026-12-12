@@ -309,3 +309,93 @@ def test_no_hard_coded_provider_labels():
             ):
                 offenders.append(f"{path}:{match.group(0)}")
     assert offenders == []
+
+
+# ----- Structured logs (add-log-aggregation) ---------------------------------
+
+
+@pytest.fixture
+def log_lines():
+    """The pipeline's JSON log lines, captured in a buffer."""
+    import io
+    import json
+
+    from opencg_shared.logs import configure_logging
+
+    buf = io.StringIO()
+    configure_logging("opencg-pipeline", stream=buf)
+
+    def read() -> list[dict[str, Any]]:
+        return [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+
+    yield read
+    configure_logging("opencg-pipeline")
+
+
+def _request_line(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    (line,) = [entry for entry in lines if entry["message"] == "request"]
+    return line
+
+
+def test_request_line_carries_the_callers_trace(log_lines):
+    client, _ = _client()
+    resp = client.post(
+        "/retrieve",
+        json=_body("c-trace"),
+        headers={"traceparent": TRACEPARENT, "x-correlation-id": "c-trace"},
+    )
+    assert resp.status_code == 200
+    line = _request_line(log_lines())
+    assert line["service"] == "opencg-pipeline"
+    assert line["trace_id"] == TRACE_ID
+    assert line["correlation_id"] == "c-trace"
+    assert line["route"] == "/retrieve"
+    assert line["status"] == 200
+    retrieve = next(s for s in _EXPORTER.get_finished_spans() if s.name == "pipeline.retrieve")
+    assert format(retrieve.context.trace_id, "032x") == TRACE_ID
+    # The query never reaches a log line.
+    assert all("amber protocol" not in json_line for json_line in map(str, log_lines()))
+
+
+def test_request_line_without_traceparent_carries_the_new_trace(log_lines):
+    client, _ = _client()
+    assert client.post("/retrieve", json=_body("c-3")).status_code == 200
+    line = _request_line(log_lines())
+    retrieve = next(s for s in _EXPORTER.get_finished_spans() if s.name == "pipeline.retrieve")
+    assert line["trace_id"] == format(retrieve.context.trace_id, "032x")
+    assert line["trace_id"] != TRACE_ID
+    # Without a header the request line has no correlation ID (the body's is on spans).
+    assert "correlation_id" not in line
+
+
+def test_line_inside_entitle_carries_its_span_and_correlation_id(log_lines):
+    from authfakes import FakeOpa
+    from opencg_pipeline.storage.catalog import CatalogHit
+
+    class _OneHit(_Catalog):
+        async def lexical_search(self, **_kwargs):
+            hit = CatalogHit(
+                entity_id="e1",
+                source="git",
+                source_uri="git://e1",
+                title="e1",
+                text="x" * 40,
+                score=1.0,
+                classification="internal",
+            )
+            return [hit]
+
+    client, _ = _client()
+    app_module.app.state.catalog = _OneHit()
+    install(app_module.app, opa=FakeOpa(entitle_unavailable=True))
+    resp = client.post("/retrieve", json=_body("c-2"))
+    assert resp.status_code == 503
+    (warning,) = [
+        line for line in log_lines() if line["message"].startswith("entitlement unavailable")
+    ]
+    entitle_span = next(s for s in _EXPORTER.get_finished_spans() if s.name == "pipeline.entitle")
+    assert warning["level"] == "warning"
+    assert warning["trace_id"] == format(entitle_span.context.trace_id, "032x")
+    assert warning["span_id"] == format(entitle_span.context.span_id, "016x")
+    assert warning["correlation_id"] == "c-2"
+    assert _request_line(log_lines())["status"] == 503

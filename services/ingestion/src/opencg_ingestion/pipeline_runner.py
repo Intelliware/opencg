@@ -27,6 +27,7 @@ from opencg_pipeline.security import insert_access_row
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens, setup_otel, stage_span
+from opencg_shared.logs import correlation_scope
 from opencg_shared.metrics import record_ingestion_run
 from opencg_shared.otel import current_correlation_id
 from opentelemetry import trace
@@ -138,6 +139,7 @@ async def ingest_documents(
         "opencg-ingestion",
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
+        export_logs=cfg.telemetry.export_logs,
     )
     catalog = CatalogStore(cfg.postgres.url)
     vector = VectorIndex(
@@ -272,7 +274,12 @@ async def ingest_documents(
                         )
                     )
                 except (httpx.HTTPError, ProviderResponseError) as exc:
-                    log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
+                    log.error(
+                        "embed failed for %s chunk %d: %s",
+                        doc.source_uri,
+                        ch_index,
+                        type(exc).__name__,
+                    )
                     continue
                 record_stage_tokens(
                     stage="ingest_embed",
@@ -337,7 +344,7 @@ async def ingest_documents(
                             "text extractor skipped for %s chunk %d: %s",
                             doc.source_uri,
                             ch_index,
-                            exc,
+                            type(exc).__name__,
                         )
 
             # Persist the graph for code files. Best-effort — a graph write
@@ -351,7 +358,9 @@ async def ingest_documents(
                         graphify_result=code_graph,
                     )
                 except Exception as exc:
-                    log.warning("graph_writer failed for %s: %s", doc.source_uri, exc)
+                    log.warning(
+                        "graph_writer failed for %s: %s", doc.source_uri, type(exc).__name__
+                    )
 
             # The document's understanding, once its chunks are written (D4).
             # Best-effort: never fails the ingest.
@@ -588,8 +597,14 @@ async def _extract_code(
                 span.set_attribute("symbols", len(graphify_result.get("nodes", [])))
                 span.set_attribute("chunks", len(chunks))
         except Exception as exc:
-            log.warning("graphifyy failed for %s: %s; using text chunker", doc.source_uri, exc)
-            span.record_exception(exc)
+            log.warning(
+                "graphifyy failed for %s: %s; using text chunker",
+                doc.source_uri,
+                type(exc).__name__,
+            )
+            # The type only: the exception message can quote the document, and
+            # span events reach the collector's log and Tempo.
+            span.set_attribute("error.type", type(exc).__name__)
             return chunk_text(doc.body, headings=False), None
         span.set_attribute("latency_ms", int((time.perf_counter() - start) * 1000))
         return chunks, graphify_result
@@ -629,51 +644,78 @@ async def run(
     classification: str = "internal",
     actor: RunActor = CLI_ACTOR,
 ) -> IngestionSummary:
-    """Clone, walk and ingest one repository; counts the run per connector."""
+    """Clone, walk and ingest one repository; counts the run per connector.
+
+    Every line the run logs, from the clone to the final "ingestion run
+    finished" line, carries `correlation_id = run_id`.
+    """
     from opencg_ingestion.connectors.git import ingest_repo, repo_prefix
 
+    run_id = run_id or f"ingest-{uuid.uuid4()}"
     started = time.perf_counter()
-    try:
-        # Before the clone: a row a concurrent run writes during the clone or
-        # walk must count as newer than this run.
-        started_at = await _database_now(cfg)
-        unreadable: set[str] = set()
-        docs = list(
-            ingest_repo(
-                repo_url,
-                cfg.tenant,
-                content_titles=cfg.retrieval.basics.document_profile,
-                unreadable=unreadable,
+    with correlation_scope(run_id):
+        try:
+            # Before the clone: a row a concurrent run writes during the clone or
+            # walk must count as newer than this run.
+            started_at = await _database_now(cfg)
+            unreadable: set[str] = set()
+            docs = list(
+                ingest_repo(
+                    repo_url,
+                    cfg.tenant,
+                    content_titles=cfg.retrieval.basics.document_profile,
+                    unreadable=unreadable,
+                )
             )
-        )
-        log.info("ingesting %d documents from %s", len(docs), repo_url)
-        summary = await ingest_documents(
-            docs,
-            cfg=cfg,
-            max_documents=max_documents,
-            max_chunks=max_chunks,
-            run_id=run_id,
-            classification=classification,
-            sweep=Sweep(
-                repo_prefix=repo_prefix(repo_url),
-                started_at=started_at,
-                actor=actor,
-                unreadable=frozenset(unreadable),
-            ),
-        )
-    except BaseException:
+            log.info("ingesting %d documents from %s", len(docs), repo_url)
+            summary = await ingest_documents(
+                docs,
+                cfg=cfg,
+                max_documents=max_documents,
+                max_chunks=max_chunks,
+                run_id=run_id,
+                classification=classification,
+                sweep=Sweep(
+                    repo_prefix=repo_prefix(repo_url),
+                    started_at=started_at,
+                    actor=actor,
+                    unreadable=frozenset(unreadable),
+                ),
+            )
+        except BaseException as exc:
+            duration = time.perf_counter() - started
+            record_ingestion_run(connector="git", status="failed", duration_seconds=duration)
+            log.error(
+                "ingestion run finished",
+                extra={
+                    "fields": {
+                        "status": "failed",
+                        "error_type": type(exc).__name__,
+                        "duration_ms": int(duration * 1000),
+                    }
+                },
+            )
+            raise
+        duration = time.perf_counter() - started
         record_ingestion_run(
-            connector="git", status="failed", duration_seconds=time.perf_counter() - started
+            connector="git",
+            status="succeeded",
+            documents=summary.parents,
+            chunks=summary.chunks,
+            tombstoned=summary.tombstoned or 0,
+            duration_seconds=duration,
         )
-        raise
-    record_ingestion_run(
-        connector="git",
-        status="succeeded",
-        documents=summary.parents,
-        chunks=summary.chunks,
-        tombstoned=summary.tombstoned or 0,
-        duration_seconds=time.perf_counter() - started,
-    )
+        log.info(
+            "ingestion run finished",
+            extra={
+                "fields": {
+                    "status": "succeeded",
+                    "documents": summary.parents,
+                    "chunks": summary.chunks,
+                    "duration_ms": int(duration * 1000),
+                }
+            },
+        )
     return summary
 
 

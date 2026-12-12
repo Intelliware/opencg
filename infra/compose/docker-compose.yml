@@ -48,6 +48,8 @@ x-opencg-caller-env: &opencg-caller-env
   OPENCG__MCP__HTTP_TOKEN:
   OTEL_EXPORTER_OTLP_ENDPOINT:
   OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+  # Set to true by the observability overlay, which ships the logs to Loki.
+  OPENCG__TELEMETRY__EXPORT_LOGS:
 
 # Read by both Python services, pipeline and ingestion: OPA, storage, the
 # embedding model and the opencg.yaml overrides they share.
@@ -483,6 +485,10 @@ services:
       OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
       # Test-only /e2e-fault route; docker-compose.e2e.yml sets it to "1".
       OPENCG__ADMIN_UI__TEST_ROUTES:
+      # Log export, which the observability overlay switches on.
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+      OPENCG__TELEMETRY__EXPORT_LOGS:
     depends_on:
       pipeline: { condition: service_healthy }
       valkey:   { condition: service_healthy }

@@ -284,7 +284,11 @@ def chunk_code_by_symbols(
         try:
             graph = extract_code_graph(path)
         except Exception as exc:
-            log.warning("graphifyy.extract failed on %s: %s; falling back to text", path, exc)
+            log.warning(
+                "graphifyy.extract failed on %s: %s; falling back to text",
+                path,
+                type(exc).__name__,
+            )
             return fallback()
 
     raw_nodes = [

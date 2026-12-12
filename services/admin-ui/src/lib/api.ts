@@ -23,6 +23,7 @@ import { cache } from "react";
 import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
 import { pipelineAuthHeaders } from "@/lib/auth/request";
+import { log, newTraceContext, traceparent } from "@/lib/log";
 
 export const PIPELINE_URL =
   process.env.OPENCG__PIPELINE__URL || "http://pipeline:8000";
@@ -34,11 +35,38 @@ export const PIPELINE_URL =
  * page (pageRead); `/api/proxy/**` route handlers turn it into JSON.
  */
 export async function pipelineFetch(path: string, action: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`${PIPELINE_URL}${path}`, {
-    cache: "no-store",
-    ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), ...(await pipelineAuthHeaders()) },
-  });
+  // Each call gets its own correlation ID and trace context; the pipeline's
+  // request line and spans join them, and so does this call's log line.
+  const correlationId = crypto.randomUUID();
+  const ids = newTraceContext();
+  const method = (init.method ?? "GET").toUpperCase();
+  // Before the clock and the try: a session-store or IdP failure is not a pipeline call.
+  const authHeaders = await pipelineAuthHeaders();
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  let res: Response;
+  try {
+    res = await fetch(`${PIPELINE_URL}${path}`, {
+      cache: "no-store",
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        "x-correlation-id": correlationId,
+        traceparent: traceparent(ids),
+        ...authHeaders,
+      },
+    });
+  } catch (err) {
+    // Never the path: it holds entity IDs and search text.
+    log(
+      "error",
+      "pipeline call",
+      { action, method, error_type: err instanceof Error ? err.name : typeof err, duration_ms: elapsed() },
+      { correlationId, trace: ids },
+    );
+    throw err;
+  }
+  log("info", "pipeline call", { action, method, status: res.status, duration_ms: elapsed() }, { correlationId, trace: ids });
   if (res.status === 401 || res.status === 403) throw new PipelineAuthError(res.status, action);
   return res;
 }

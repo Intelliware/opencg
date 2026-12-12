@@ -510,11 +510,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-log-aggregation
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** none
 - **Source:** add-observability-stack task 9.4a; add-foundation 13.1
+- **Owner:** `emphilip`
 
 **Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
 
