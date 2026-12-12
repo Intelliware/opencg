@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
-import { testRoutesEnabled } from "@/lib/test-routes";
+import { testRoutesEnabled } from "@/lib/e2e-routes";
 
 export const dynamic = "force-dynamic";
 

@@ -1,6 +1,10 @@
 # Provisioned datasources for the opt-in observability overlay. The UIDs are
 # fixed: every dashboard in infra/grafana/dashboards/ references a datasource
-# only by one of these two UIDs (enforced by scripts/check-dashboards.py).
+# only by one of these UIDs (enforced by scripts/check-dashboards.py).
+#
+# Grafana expands $VAR and ${VAR} in provisioning files from its environment,
+# so Grafana's own variables are written $${...} here; Grafana stores ${...}.
+# `make smoke-obs` checks the stored values.
 apiVersion: 1
 
 datasources:
@@ -35,9 +39,37 @@ datasources:
             query: sum by (tool, outcome) (rate(opencg_requests_total[5m]))
           - name: Stage latency p95
             query: histogram_quantile(0.95, sum by (le, stage) (rate(opencg_stage_latency_seconds_bucket[5m])))
+      # Trace -> logs: every openCG service's Loki lines with this trace's ID.
+      # `trace_id` is structured metadata on the OTLP path, not a stream label
+      # or line text, so the built-in trace filter can't find it: use a custom
+      # query instead.
+      tracesToLogsV2:
+        datasourceUid: opencg-loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: false
+        filterBySpanID: false
+        customQuery: true
+        query: '{service_name=~"opencg-.+"} | trace_id="$${__trace.traceId}"'
       search:
         hide: false
       nodeGraph:
         enabled: true
       # No serviceMap: Tempo's metrics-generator (service graphs) is out of
       # scope for this overlay.
+
+  - name: Loki
+    uid: opencg-loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # Log -> trace: a line's `trace_id` structured metadata opens the trace.
+      derivedFields:
+        - name: Trace
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: opencg-tempo
+          url: "$${__value.raw}"

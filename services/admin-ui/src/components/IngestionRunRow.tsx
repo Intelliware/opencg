@@ -53,9 +53,9 @@ export function IngestionRunRow({ run }: IngestionRunRowProps) {
       <span className="min-w-0">
         <span
           className="block truncate font-mono text-xs"
-          title={run.repo ?? run.run_id}
+          title={run.repo ?? run.source ?? run.run_id}
         >
-          {run.repo ?? run.run_id}
+          {run.repo ?? run.source ?? run.run_id}
         </span>
         {run.error ? (
           <span className="block text-[11px] text-danger-fg">

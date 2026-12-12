@@ -82,6 +82,12 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def live_entity_classifications(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, str]:
+        known = {h.entity_id: h.classification for h in self.hits}
+        return {eid: known[eid] for eid in entity_ids if eid in known}
+
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return {}, {}
 
@@ -398,26 +404,38 @@ async def test_pending_row_is_written_in_the_callers_transaction():
 
 
 def test_vector_search_drops_unentitled_hits():
+    """Qdrant filters on the entitled set; the catalogue catches a stale payload."""
     from authfakes import guarded_app as _g  # noqa: F401
     from opencg_pipeline import admin_routes
     from opencg_pipeline.storage.vector import VectorHit
 
+    seen: dict = {}
+
     class Vector:
-        async def search_all(self, *, vector, limit, filters=None):
-            return [
+        async def search_all(self, *, vector, limit, filters=None, classifications=None):
+            seen["classifications"] = classifications
+            points = [
                 VectorHit(
                     entity_id="ok",
                     score=0.9,
                     collection="c",
                     payload={"classification": "internal", "source": "git"},
                 ),
+                # Stale: the payload says internal, the catalogue says legal.
                 VectorHit(
                     entity_id="legal",
                     score=0.8,
                     collection="c",
+                    payload={"classification": "internal", "source": "git"},
+                ),
+                VectorHit(
+                    entity_id="filtered",
+                    score=0.7,
+                    collection="c",
                     payload={"classification": "confidential:legal", "source": "git"},
                 ),
             ]
+            return [p for p in points if p.payload["classification"] in classifications]
 
     class Tracer:
         attributes: ClassVar[dict] = {}
@@ -443,10 +461,17 @@ def test_vector_search_drops_unentitled_hits():
     app.state.tracer = Tracer()
     app.state.vector = Vector()
     app.state.embeddings = _Embeddings()
-    app.state.catalog = _Catalog([])
+    app.state.catalog = _Catalog(
+        [
+            _hit("ok", "internal"),
+            _hit("legal", "confidential:legal"),
+            _hit("filtered", "confidential:legal"),
+        ]
+    )
     resp = TestClient(app).post("/search/vector", json={"query": "q", "top_k": 5})
     assert resp.status_code == 200, resp.text
     assert [h["entity_id"] for h in resp.json()["hits"]] == ["ok"]
+    assert "confidential:legal" not in seen["classifications"]
     assert Tracer.attributes["entitlement_filtered"] == 1
 
 

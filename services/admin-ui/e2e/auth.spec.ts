@@ -83,8 +83,8 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
 
       await page.goto(`/entities/${entityId}`);
       await expect(userMenuTrigger(page, "bob")).toHaveCount(1);
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByRole("button", { name: "Tombstone", exact: true }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Tombstone", exact: true }).click();
       await expect(
         page.getByRole("alert").filter({ hasText: "You don't have permission to tombstone this entity." }),
       ).toBeVisible();
@@ -95,6 +95,44 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
         SELECT decision, reason FROM opencg.access_audit_log
         WHERE principal = 'bob' AND action = 'entity.tombstone' AND resource = ${lit(entityId)}`);
       expect(denials, "access_audit_log rows for bob's tombstone").toEqual([["deny", "insufficient_role"]]);
+    });
+
+    test("a reader rates an understanding with the keyboard only", async ({ page, run }) => {
+      const [[entityId]] = sql(`
+        SELECT entity_id FROM opencg.entity
+        WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+          AND tombstoned_at IS NULL AND understanding IS NOT NULL
+        ORDER BY source_uri LIMIT 1`);
+      expect(entityId, "a document from this run with an understanding").toBeTruthy();
+      await page.goto(`/entities/${entityId}`);
+      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      const card = page.getByTestId("understanding-card");
+      // Tab into the group lands on its first star; two right arrows pick 3.
+      await card.getByLabel("1, wrong").focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await expect(card.getByLabel("3, partly right")).toBeChecked();
+      await page.keyboard.press("Tab"); // the comment
+      await page.keyboard.press("Tab"); // Save
+      await expect(card.getByRole("button", { name: "Save", exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(card.getByTestId("my-rating")).toHaveText("Your rating: 3 of 5");
+      const [[score]] = sql(`
+        SELECT score FROM opencg.understanding_rating
+        WHERE entity_id = ${lit(entityId)} AND principal_id = 'bob'
+        ORDER BY created_at DESC LIMIT 1`);
+      expect(score).toBe("3");
+    });
+
+    test("a reader sees no Edit button on an entity's description", async ({ page, run }) => {
+      const [[entityId]] = sql(`
+        SELECT entity_id FROM opencg.entity
+        WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+        ORDER BY source_uri LIMIT 1`);
+      await page.goto(`/entities/${entityId}`);
+      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      await expect(page.getByTestId("description-editor")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
     });
   });
 
@@ -110,6 +148,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
 
     // Deprecate it again, so the extractor's vocabulary keeps no e2e names.
     await page.locator("div.grid").filter({ has: description }).getByRole("button", { name: "Deprecate" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Deprecate" }).click();
     await expect
       .poll(async () => (await pipeline.vocabulary()).find((item) => item.name === name)?.deprecated_at)
       .toBeTruthy();

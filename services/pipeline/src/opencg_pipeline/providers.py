@@ -1,11 +1,17 @@
-"""Concrete Ollama embeddings client. Hardcoded — no adapter abstraction yet
-(introduced in a follow-up `model-providers` change)."""
+"""Model provider protocols (`EmbeddingProvider`, `ChatProvider`, `Reranker`), the
+Ollama embeddings and chat clients, and the rerank-API client.
+
+Call sites depend only on the protocols and get their clients from
+`opencg_pipeline.registry`; the OpenAI-compatible clients live in
+`opencg_pipeline.openai_compatible`."""
 
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass
+from typing import Protocol
 
 import httpx
 from opencg_shared import pricing
@@ -51,8 +57,18 @@ def _note_model_unavailable(exc: ModelUnavailableError) -> None:
         _log.error("%s", exc)
 
 
-def _error_code(exc: BaseException) -> str | None:
-    """Provider error label: the HTTP status, `timeout`, or None (not a provider error)."""
+class ProviderResponseError(ValueError):
+    """The provider answered 200 with a body the client can't use."""
+
+
+class RerankResponseError(ProviderResponseError):
+    """The rerank endpoint answered without exactly one finite score per document."""
+
+
+def provider_error_code(exc: BaseException) -> str | None:
+    """Return the provider error label, or None for other errors."""
+    if isinstance(exc, ProviderResponseError | RerankResponseError):
+        return "invalid_response"
     if isinstance(exc, ModelUnavailableError):
         return "model_unavailable"
     if isinstance(exc, httpx.TimeoutException):
@@ -88,7 +104,7 @@ def _finish_model_span(
 
 
 def _fail_model_span(span, provider: str, exc: BaseException) -> None:
-    code = _error_code(exc)
+    code = provider_error_code(exc)
     if code is not None:
         record_provider_error(provider, code)
         span.set_attribute("error_code", code)
@@ -103,6 +119,20 @@ class EmbeddingResult:
     model: str
     provider: str = "ollama"
     cost_usd: float | None = None
+
+
+class EmbeddingProvider(Protocol):
+    """Embeds one text. Hybrid retrieval, vector search and ingest depend only on this."""
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
+    async def embed(self, text: str) -> EmbeddingResult: ...
+
+    async def close(self) -> None: ...
 
 
 class _PathNotFound(Exception):
@@ -235,6 +265,26 @@ class ChatResult:
     cost_usd: float | None = None
 
 
+class ChatProvider(Protocol):
+    """One system and one user message in, the reply text with usage out.
+
+    `response_schema` asks the provider for a JSON reply; the caller parses it.
+    Text extraction and re-extraction depend only on this.
+    """
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
+    async def chat(
+        self, *, system: str | None, user: str, response_schema: dict | None = None
+    ) -> ChatResult: ...
+
+    async def close(self) -> None: ...
+
+
 class OllamaChat:
     """Chat completion via Ollama's `/api/chat`.
 
@@ -339,6 +389,153 @@ class OllamaChat:
             provider=self._provider,
             cost_usd=cost,
         )
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+
+# ---------------------------------------------------------------------------
+# Rerank
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RerankResult:
+    scores: list[float]  # one per document, in the order the documents were sent
+    tokens_in: int
+    model: str
+    provider: str
+    cost_usd: float | None = None
+
+
+class Reranker(Protocol):
+    """A cross-encoder: scores each document against the query.
+
+    The rerank stage depends only on this protocol.
+    """
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def provider(self) -> str: ...
+
+    async def rerank(self, query: str, documents: list[str]) -> RerankResult: ...
+
+    async def close(self) -> None: ...
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def parse_rerank_response(body: object, n_documents: int) -> tuple[list[float], int | None]:
+    """(scores in input order, usage tokens or None). Raises `RerankResponseError`."""
+    if not isinstance(body, dict):
+        raise RerankResponseError("rerank response is not a JSON object")
+    results = body.get("results")
+    if not isinstance(results, list):
+        raise RerankResponseError("rerank response has no `results` list")
+    scores: list[float | None] = [None] * n_documents
+    for item in results:
+        if not isinstance(item, dict):
+            raise RerankResponseError("rerank result is not an object")
+        index, score = item.get("index"), item.get("relevance_score")
+        if not _is_int(index) or not 0 <= index < n_documents:
+            raise RerankResponseError(f"rerank result has an invalid index {index!r}")
+        if scores[index] is not None:
+            raise RerankResponseError(f"rerank results name index {index} twice")
+        if not _is_finite_number(score):
+            raise RerankResponseError(f"rerank result {index} has an invalid score {score!r}")
+        scores[index] = float(score)
+    missing = [i for i, s in enumerate(scores) if s is None]
+    if missing:
+        raise RerankResponseError(f"rerank results omit indexes {missing}")
+    usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    tokens = next(
+        (
+            v
+            for v in (usage.get("prompt_tokens"), usage.get("total_tokens"))
+            if _is_int(v) and v > 0
+        ),
+        None,
+    )
+    return [s for s in scores if s is not None], tokens
+
+
+class RerankApiClient:
+    """A `Reranker` for the rerank API (`POST /v1/rerank`, the Jina/Cohere shape),
+    as served by the llama.cpp server with `--rerank`.
+
+    - Sends `{"model", "query", "documents"}` and never `top_n`: every score is
+      needed, and llama.cpp does not validate `top_n` (CVE-2026-52132).
+    - Accepts only a JSON object whose `results` name every document index once,
+      each with a finite `relevance_score`; anything else is `invalid_response`.
+    - `tokens_in` is `usage.prompt_tokens`, else `usage.total_tokens`, else a
+      quarter of the characters sent, as the embeddings client estimates.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        timeout: float = 30.0,
+        provider: str = "llama-cpp",
+    ) -> None:
+        self._base = base_url.rstrip("/")
+        self._model = model
+        self._provider = provider
+        headers: dict[str, str] = {}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        self._client = httpx.AsyncClient(timeout=timeout, headers=headers)
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def provider(self) -> str:
+        return self._provider
+
+    async def rerank(self, query: str, documents: list[str]) -> RerankResult:
+        if not documents:
+            return RerankResult([], 0, self._model, self._provider, 0.0)
+        span = _start_model_span("rerank", self._provider, self._model)
+        t0 = time.perf_counter()
+        try:
+            with trace.use_span(span, end_on_exit=False):
+                resp = await self._client.post(
+                    f"{self._base}/v1/rerank",
+                    json={"model": self._model, "query": query, "documents": documents},
+                )
+                resp.raise_for_status()
+                try:
+                    body = resp.json()
+                except ValueError as exc:
+                    raise RerankResponseError("rerank response is not JSON") from exc
+            scores, usage_tokens = parse_rerank_response(body, len(documents))
+            tokens_in = usage_tokens or max(1, (len(query) + sum(map(len, documents))) // 4)
+            cost = _finish_model_span(
+                span,
+                provider=self._provider,
+                model=self._model,
+                tokens_in=tokens_in,
+                tokens_out=0,
+                t0=t0,
+            )
+        except BaseException as exc:
+            _fail_model_span(span, self._provider, exc)
+            raise
+        finally:
+            span.end()
+        return RerankResult(scores, tokens_in, self._model, self._provider, cost)
 
     async def close(self) -> None:
         await self._client.aclose()

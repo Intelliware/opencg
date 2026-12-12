@@ -83,6 +83,7 @@ jobs:
       - run: make check-agent-guides
       - run: make check-docs
       - run: make check-dashboards
+      - run: make check-service-env
       - run: make check-roadmap
       - run: make openspec-validate
       - run: make secrets-scan
@@ -160,8 +161,8 @@ jobs:
       - name: Build images (layer cache per image)
         uses: docker/bake-action@v7
         with:
-          # Bake resolves env_file and build contexts from its working directory,
-          # so run it where the compose file's ../../ paths make sense.
+          # Bake resolves build contexts from its working directory, so run it
+          # where the compose file's ../../ paths make sense.
           source: ./infra/compose
           files: docker-compose.yml
           allow: fs.read=../..
@@ -409,7 +410,7 @@ jobs:
         run: |
           extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
           for attempt in 1 2 3; do
-            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus tempo grafana otel-collector && exit 0
+            $COMPOSE_OBS "${extra[@]}" pull --quiet prometheus tempo loki grafana otel-collector && exit 0
             echo "pull failed (attempt $attempt of 3); retrying in 15 s"
             sleep 15
           done
@@ -422,7 +423,7 @@ jobs:
 
       - run: make smoke-obs
 
-      - name: Collect compose logs and Prometheus target state
+      - name: Collect compose logs, Prometheus target state and Loki readiness
         if: failure()
         run: |
           extra=(); [ -f .env.keycloak ] && extra=(--env-file .env.keycloak)
@@ -431,6 +432,7 @@ jobs:
           $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps opa > opa-logs.txt 2>&1 || true
           $COMPOSE_OBS_TEST "${extra[@]}" logs --no-color --timestamps keycloak > keycloak-logs.txt 2>&1 || true
           curl -fsS http://localhost:9090/api/v1/targets > prometheus-targets.json 2>&1 || true
+          curl -sS http://localhost:3100/ready > loki-ready.txt 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -440,5 +442,6 @@ jobs:
             opa-logs.txt
             keycloak-logs.txt
             prometheus-targets.json
+            loki-ready.txt
           retention-days: 14
           if-no-files-found: ignore

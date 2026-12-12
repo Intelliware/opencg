@@ -123,6 +123,8 @@ class AuthenticatedIdentity:
     auth_method: AuthMethod
     # The Authorization header value to forward to other openCG services, if any.
     bearer: str | None = None
+    # The verified token's `aud` entries; empty for API keys and `none` mode.
+    audiences: tuple[str, ...] = ()
 
 
 # --- configuration --------------------------------------------------------------
@@ -288,8 +290,8 @@ def keycloak_only_message(names: list[str], environment: str) -> str:
     )
     return (
         f"{', '.join(names)} reached this service, which never uses them: they are the "
-        "bundled Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env "
-        "into every service). Without the bundled Keycloak, delete these lines from .env; "
+        "bundled Keycloak's secrets and belong in .env.keycloak, which only Keycloak and "
+        "Postgres read, not in .env. Without the bundled Keycloak, delete these lines from .env; "
         f"with it, move them to .env.keycloak. {action} "
         f"(OPENCG__ENVIRONMENT={environment}). See {KEYCLOAK_ENV_MIGRATION_DOC}."
     )
@@ -394,6 +396,15 @@ def identity_from_claims(claims: Mapping[str, Any], settings: AuthSettings) -> I
 # --- authenticator ------------------------------------------------------------------------
 
 
+def _audiences(aud: Any) -> tuple[str, ...]:
+    """The `aud` claim, a string or a list, as a tuple of its string entries."""
+    if isinstance(aud, str):
+        return (aud,)
+    if isinstance(aud, list):
+        return tuple(a for a in aud if isinstance(a, str))
+    return ()
+
+
 class Authenticator:
     def __init__(self, settings: AuthSettings, jwks: JwksCache | None = None) -> None:
         self.settings = settings
@@ -475,6 +486,7 @@ class Authenticator:
             identity=identity_from_claims(claims, self.settings),
             auth_method="oidc",
             bearer=f"Bearer {raw}",
+            audiences=_audiences(claims.get("aud")),
         )
 
 

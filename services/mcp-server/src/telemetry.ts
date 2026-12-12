@@ -13,10 +13,20 @@ import {
   SpanStatusCode,
   trace,
 } from "@opentelemetry/api";
+import { logs } from "@opentelemetry/api-logs";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { defaultResource, resourceFromAttributes } from "@opentelemetry/resources";
+import { defaultResource, type Resource, resourceFromAttributes } from "@opentelemetry/resources";
+import {
+  BatchLogRecordProcessor,
+  InMemoryLogRecordExporter,
+  type LogRecordProcessor,
+  LoggerProvider,
+  SimpleLogRecordProcessor,
+} from "@opentelemetry/sdk-logs";
+import { envFlag } from "@opencg/shared";
 import {
   BatchSpanProcessor,
   InMemorySpanExporter,
@@ -43,8 +53,33 @@ export function serviceNamespace(env: NodeJS.ProcessEnv = process.env): string {
   return (env.OPENCG__TELEMETRY__SERVICE_NAMESPACE ?? "").trim() || "opencg";
 }
 
+/** Log export: `OPENCG__TELEMETRY__EXPORT_LOGS` is 1/true/yes/on (only the observability overlay sets it). */
+export function exportLogsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return envFlag(env.OPENCG__TELEMETRY__EXPORT_LOGS);
+}
+
 let provider: TracerProvider | null = null;
+let loggerProvider: LoggerProvider | null = null;
 let contextManager: AsyncLocalStorageContextManager | null = null;
+
+function resourceFor(env: NodeJS.ProcessEnv): Resource {
+  return defaultResource().merge(
+    resourceFromAttributes({
+      "service.name": SERVICE_NAME,
+      "service.namespace": serviceNamespace(env),
+    }),
+  );
+}
+
+/** Replace the global logger provider; none when `processors` is empty (logs API no-op). */
+function installLogs(processors: LogRecordProcessor[], env: NodeJS.ProcessEnv): void {
+  void loggerProvider?.shutdown().catch(() => undefined);
+  loggerProvider = null;
+  logs.disable();
+  if (processors.length === 0) return;
+  loggerProvider = new LoggerProvider({ resource: resourceFor(env), processors });
+  logs.setGlobalLoggerProvider(loggerProvider);
+}
 
 function install(processors: SpanProcessor[], env: NodeJS.ProcessEnv): TracerProvider {
   // Tear down any earlier install so the global setters accept the new one.
@@ -54,12 +89,7 @@ function install(processors: SpanProcessor[], env: NodeJS.ProcessEnv): TracerPro
   context.disable();
   propagation.disable();
 
-  const resource = defaultResource().merge(
-    resourceFromAttributes({
-      "service.name": SERVICE_NAME,
-      "service.namespace": serviceNamespace(env),
-    }),
-  );
+  const resource = resourceFor(env);
   provider = new TracerProvider({ resource, spanProcessors: processors });
   contextManager = new AsyncLocalStorageContextManager().enable();
   context.setGlobalContextManager(contextManager);
@@ -76,21 +106,47 @@ function install(processors: SpanProcessor[], env: NodeJS.ProcessEnv): TracerPro
  */
 export function initTelemetry(env: NodeJS.ProcessEnv = process.env): void {
   const endpoint = resolveEndpoint(env);
+  const base = endpoint.replace(/\/+$/, "");
   const processors: SpanProcessor[] = [];
+  const logProcessors: LogRecordProcessor[] = [];
   if (!exportDisabled(endpoint)) {
-    const exporter = new OTLPTraceExporter({ url: `${endpoint.replace(/\/+$/, "")}/v1/traces` });
+    const exporter = new OTLPTraceExporter({ url: `${base}/v1/traces` });
     processors.push(new BatchSpanProcessor({ exporter }));
+    if (exportLogsEnabled(env)) {
+      const logExporter = new OTLPLogExporter({ url: `${base}/v1/logs` });
+      logProcessors.push(new BatchLogRecordProcessor({ exporter: logExporter }));
+    }
   }
   install(processors, env);
+  installLogs(logProcessors, env);
 }
 
-/** Flush pending spans and stop the exporter (best effort). */
+/** True when a log exporter is installed (tests). */
+export function logExportInstalled(): boolean {
+  return loggerProvider !== null;
+}
+
+/** Flush pending spans and log records and stop the exporters (best effort). */
 export async function shutdownTelemetry(): Promise<void> {
   try {
     await provider?.shutdown();
   } catch {
     // Collector unreachable at shutdown: drop silently.
   }
+  try {
+    await loggerProvider?.shutdown();
+  } catch {
+    // Same for log records.
+  }
+}
+
+/** Test hook: export log records to memory, as `initTelemetry` does with log export on. */
+export function installInMemoryLogExporterForTests(
+  env: NodeJS.ProcessEnv = process.env,
+): InMemoryLogRecordExporter {
+  const exporter = new InMemoryLogRecordExporter();
+  installLogs([new SimpleLogRecordProcessor({ exporter })], env);
+  return exporter;
 }
 
 /** Test hook: install a provider that records spans in memory. */
