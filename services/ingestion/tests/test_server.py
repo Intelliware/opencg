@@ -302,3 +302,12 @@ async def test_readyz_probe_failure_is_labelled_embeddings(monkeypatch):
     assert err.value.status_code == 503
     assert err.value.detail == "embeddings: connection refused"
     assert embeddings.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    _probe_state(monkeypatch, _ProbeEmbeddings(fail=False))
+    monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
+    body = await srv.readyz()
+    assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})

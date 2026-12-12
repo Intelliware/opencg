@@ -50,10 +50,18 @@ def test_legacy_ollama_populates_provider_defaults(tmp_path, monkeypatch):
     assert cfg.providers.embeddings.base_url == "http://local-ollama:11434"
     assert cfg.providers.embeddings.model == "qwen3-embedding"
     assert cfg.providers.embeddings.api_key == "legacy-embedding-key"
-    assert cfg.providers.chat is not None
-    assert cfg.providers.chat.base_url == "http://local-ollama:11434"
-    assert cfg.providers.chat.model == "gemma3:4b"
-    assert cfg.providers.chat.api_key is None
+    assert cfg.providers.chat is None
+
+
+def test_missing_chat_block_logs_one_startup_warning(tmp_path, caplog):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("ollama:\n  base_url: http://local-ollama:11434\n")
+    cfg = load_config(cfg_file)
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        cfg.warn_if_chat_unset(logging.getLogger("test"))
+    assert [r.getMessage() for r in caplog.records if "providers.chat" in r.getMessage()]
 
 
 def test_chat_provider_env_overrides(tmp_path, monkeypatch):

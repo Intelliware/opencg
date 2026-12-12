@@ -17,6 +17,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from opencg_pipeline.providers import model_unavailable_warning
 from opencg_pipeline.registry import build_embeddings
 from opencg_pipeline.security import make_guard, principal_of
 from opencg_pipeline.storage import schema
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
     )
+    cfg.warn_if_chat_unset(log)
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
@@ -144,7 +146,11 @@ async def readyz() -> dict:
         model=emb.model,
         provider=emb.provider,
     )
-    return {"status": "ready"}
+    body: dict = {"status": "ready"}
+    warning = model_unavailable_warning()
+    if warning:
+        body["warnings"] = [warning]
+    return body
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
