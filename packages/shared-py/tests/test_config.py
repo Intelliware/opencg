@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from opencg_shared.config import load_config
@@ -160,7 +161,12 @@ def test_repo_config_matches_the_defaults():
 
     repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
     assert repo_cfg.retrieval.basics == openCGConfig().retrieval.basics
+    assert repo_cfg.retrieval.coverage == openCGConfig().retrieval.coverage
+    assert repo_cfg.routing == openCGConfig().routing
     assert repo_cfg.embeddings == openCGConfig().embeddings
+    assert repo_cfg.retrieval.rerank == openCGConfig().retrieval.rerank
+    assert repo_cfg.retrieval.compression == openCGConfig().retrieval.compression
+    assert repo_cfg.ingestion.understanding == openCGConfig().ingestion.understanding
 
 
 # --- configured sources (add-connector-framework, design D2 and D3) ----------
@@ -272,3 +278,512 @@ def test_a_source_name_with_a_trailing_newline_is_rejected():
 
     with pytest.raises(ValidationError, match="name"):
         IngestionSourceCfg(name="handbook\n", connector="git")
+
+
+def test_understanding_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    u = load_config().ingestion.understanding
+    assert (u.enabled, u.max_input_tokens, u.timeout_seconds, u.max_words) == (
+        True,
+        6000,
+        60.0,
+        100,
+    )
+
+
+def test_understanding_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__ENABLED", "false")
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS", "80")
+    u = load_config().ingestion.understanding
+    assert u.enabled is False
+    assert u.max_words == 80
+
+
+def test_understanding_max_words_is_capped_at_100(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("ingestion:\n  understanding:\n    max_words: 150\n")
+    with pytest.raises(ValidationError, match="max_words"):
+        load_config(cfg_file)
+
+
+def _clear_rerank_env(monkeypatch):
+    import os
+
+    for key in list(os.environ):
+        if key.startswith(("OPENCG__RETRIEVAL__", "OPENCG__PROVIDERS__RERANK__")):
+            monkeypatch.delenv(key)
+
+
+def test_rerank_and_compression_default_off(tmp_path, monkeypatch):
+    _clear_rerank_env(monkeypatch)
+    cfg = load_config(tmp_path / "missing.yaml")
+    assert cfg.retrieval.rerank.enabled is False
+    assert cfg.retrieval.compression.enabled is False
+    assert (
+        cfg.retrieval.rerank.candidates,
+        cfg.retrieval.rerank.max_chars,
+        cfg.retrieval.rerank.timeout_seconds,
+    ) == (20, 2000, 30.0)
+    assert cfg.providers.rerank is None
+
+
+def test_shipped_rerank_endpoint_and_price(monkeypatch):
+    from pathlib import Path
+
+    _clear_rerank_env(monkeypatch)
+    cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    rerank = cfg.providers.rerank
+    assert rerank is not None
+    assert (rerank.provider, rerank.base_url, rerank.model, rerank.api_key) == (
+        "llama-cpp",
+        "http://reranker:8080",
+        "bge-reranker-v2-m3",
+        None,
+    )
+    price = next(
+        p
+        for p in cfg.observability.pricing
+        if (p.provider, p.model) == ("llama-cpp", "bge-reranker-v2-m3")
+    )
+    assert (price.input_usd_per_1k, price.output_usd_per_1k) == (0, 0)
+    assert price.source and price.as_of
+
+
+def test_rerank_env_overrides(monkeypatch):
+    from pathlib import Path
+
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__CANDIDATES", "30")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COMPRESSION__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__PROVIDERS__RERANK__BASE_URL", "http://rerank.internal:8080")
+    cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    assert cfg.retrieval.rerank.enabled is True
+    assert cfg.retrieval.rerank.candidates == 30
+    assert cfg.retrieval.rerank.max_chars == 2000
+    assert cfg.retrieval.rerank.timeout_seconds == 30.0
+    assert cfg.retrieval.compression.enabled is True
+    assert cfg.providers.rerank is not None
+    assert cfg.providers.rerank.base_url == "http://rerank.internal:8080"
+
+
+def test_rerank_enabled_without_an_endpoint_is_refused(tmp_path, monkeypatch):
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__ENABLED", "true")
+    with pytest.raises(ValidationError, match=re.escape("providers.rerank")):
+        load_config(tmp_path / "missing.yaml")
+
+
+def test_coverage_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    coverage = load_config().retrieval.coverage
+    assert coverage.enabled is False
+    assert (coverage.min_term_coverage, coverage.min_dense_score, coverage.max_terms) == (
+        0.5,
+        0.5,
+        32,
+    )
+
+
+def test_coverage_env_overrides(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_TERM_COVERAGE", "0.6")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE", "0.45")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MAX_TERMS", "16")
+    coverage = load_config(cfg_file).retrieval.coverage
+    assert coverage.enabled is True
+    assert (coverage.min_term_coverage, coverage.min_dense_score, coverage.max_terms) == (
+        0.6,
+        0.45,
+        16,
+    )
+
+
+@pytest.mark.parametrize("value", ["", "null", "None", " NULL "])
+def test_coverage_dense_test_off_from_the_environment(tmp_path, monkeypatch, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE", value)
+    assert load_config(cfg_file).retrieval.coverage.min_dense_score is None
+
+
+def test_coverage_dense_test_off_from_yaml(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  coverage:\n    min_dense_score: null\n")
+    assert load_config(cfg_file).retrieval.coverage.min_dense_score is None
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("CANDIDATES", "0"),
+        ("CANDIDATES", "201"),
+        ("MAX_CHARS", "0"),
+        ("TIMEOUT_SECONDS", "0"),
+        ("TIMEOUT_SECONDS", "-1"),
+    ],
+)
+def test_rerank_settings_out_of_range_are_refused(tmp_path, monkeypatch, key, value):
+    _clear_rerank_env(monkeypatch)
+    monkeypatch.setenv(f"OPENCG__RETRIEVAL__RERANK__{key}", value)
+    with pytest.raises(ValidationError, match=key.lower()):
+        load_config(tmp_path / "missing.yaml")
+
+
+# --- provider adapters (add-provider-adapters) ----------------------------------
+
+_SHIPPED = Path(__file__).resolve().parents[3] / "opencg.yaml"
+
+
+def _clear_provider_env(monkeypatch):
+    import os
+
+    for key in list(os.environ):
+        if key.startswith(("OPENCG__PROVIDERS__", "OPENCG__OLLAMA__")):
+            monkeypatch.delenv(key)
+
+
+def test_shipped_config_sets_no_adapter_and_resolves_as_before(monkeypatch):
+    _clear_provider_env(monkeypatch)
+    cfg = load_config(_SHIPPED)
+    assert all(
+        getattr(cfg.providers, cap).adapter is None for cap in ("embeddings", "chat", "rerank")
+    )
+    emb = cfg.endpoint_for("embeddings")
+    assert (emb.adapter, emb.provider, emb.model) == ("ollama", "ollama", "nomic-embed-text")
+    assert emb.base_url == cfg.ollama.base_url
+    chat = cfg.endpoint_for("chat")
+    assert (chat.adapter, chat.provider, chat.base_url, chat.model) == (
+        "ollama",
+        "ollama-cloud",
+        "https://ollama.com",
+        "gemma4:31b",
+    )
+    rerank = cfg.endpoint_for("rerank")
+    assert (rerank.adapter, rerank.provider) == ("rerank-api", "llama-cpp")
+
+
+def test_chat_adapter_env_override(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", "openai-compatible")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__PROVIDER", "vllm")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__BASE_URL", "http://vllm:8000/v1")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__MODEL", "qwen3-8b")
+    chat = load_config(tmp_path / "missing.yaml").endpoint_for("chat")
+    assert (chat.adapter, chat.provider, chat.base_url, chat.model) == (
+        "openai-compatible",
+        "vllm",
+        "http://vllm:8000/v1",
+        "qwen3-8b",
+    )
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_adapter_means_unset(monkeypatch, value):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", value)
+    cfg = load_config(_SHIPPED)
+    assert cfg.providers.chat.adapter is None
+    assert cfg.endpoint_for("chat").adapter == "ollama"
+
+
+def test_adapter_that_cannot_serve_the_capability_is_refused(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  rerank:\n    adapter: ollama\n    base_url: http://reranker:8080\n"
+        "    model: m\n"
+    )
+    with pytest.raises(ValidationError) as err:
+        load_config(f)
+    message = str(err.value)
+    assert "providers.rerank.adapter 'ollama'" in message
+    assert "use one of: rerank-api" in message
+
+
+def test_unknown_adapter_is_refused(monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", "bedrock")
+    with pytest.raises(ValidationError) as err:
+        load_config(_SHIPPED)
+    message = str(err.value)
+    assert "providers.chat.adapter 'bedrock'" in message
+    assert "use one of: ollama, openai-compatible" in message
+
+
+def test_embeddings_without_adapter_keep_the_ollama_block(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__OLLAMA__BASE_URL", "http://ollama:11434")
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  embeddings:\n    provider: ollama\n    base_url: http://other:11434\n"
+        "    model: other-model\n"
+    )
+    emb = load_config(f).endpoint_for("embeddings")
+    assert emb.base_url == "http://ollama:11434"
+    assert emb.model == "nomic-embed-text"
+    assert emb.adapter == "ollama"
+
+
+def test_embeddings_with_adapter_are_self_contained(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("OPENCG__OLLAMA__API_KEY", "legacy-key")
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "ollama:\n  base_url: http://ollama:11434\n  embedding_model: nomic-embed-text\n"
+        "providers:\n  embeddings:\n    adapter: openai-compatible\n    provider: vllm\n"
+        "    base_url: http://vllm:8000/v1\n    model: BAAI/bge-m3\n"
+    )
+    emb = load_config(f).embeddings_endpoint()
+    assert (emb.adapter, emb.provider, emb.base_url, emb.model, emb.api_key) == (
+        "openai-compatible",
+        "vllm",
+        "http://vllm:8000/v1",
+        "BAAI/bge-m3",
+        None,
+    )
+
+
+def test_cloud_label_rule_applies_with_an_adapter(tmp_path, monkeypatch):
+    _clear_provider_env(monkeypatch)
+    f = tmp_path / "opencg.yaml"
+    f.write_text(
+        "providers:\n  chat:\n    adapter: openai-compatible\n    provider: ollama\n"
+        "    base_url: https://ollama.com/v1\n    model: gemma4:31b\n"
+    )
+    chat = load_config(f).endpoint_for("chat")
+    assert (chat.provider, chat.adapter) == ("ollama-cloud", "openai-compatible")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("MIN_TERM_COVERAGE", "1.5"),
+        ("MIN_TERM_COVERAGE", "-0.1"),
+        ("MIN_DENSE_SCORE", "1.01"),
+        ("MIN_DENSE_SCORE", "-2"),
+        ("MIN_DENSE_SCORE", "off"),
+        ("MAX_TERMS", "0"),
+        ("MAX_TERMS", "65"),
+    ],
+)
+def test_coverage_bounds(tmp_path, monkeypatch, key, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    monkeypatch.setenv(f"OPENCG__RETRIEVAL__COVERAGE__{key}", value)
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)
+
+
+# --- structured-data routing (add-structured-data-routing, design D2) ----------------
+
+_HINT = {
+    "retrieval": {"coverage": {"enabled": True}},
+    "routing": {"structured": {"enabled": True, "name": "auto-ontology", "tool": "ask"}},
+}
+
+
+def _routing(**structured):
+    from opencg_shared.config import openCGConfig
+
+    data = {
+        "retrieval": {"coverage": {"enabled": True}},
+        "routing": {"structured": {**_HINT["routing"]["structured"], **structured}},
+    }
+    return openCGConfig.model_validate(data)
+
+
+def test_routing_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    s = load_config().routing.structured
+    assert s.enabled is False
+    assert (s.mode, s.argument, s.levels) == ("hint", "question", ["none", "weak"])
+    assert (s.timeout_seconds, s.max_result_chars) == (20.0, 8000)
+    assert "how many" in s.cues and "mean" not in s.cues
+    assert s.terms == []
+
+
+def test_routing_env_overrides_and_lists(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  coverage:\n    enabled: true\n")
+    for key, value in {
+        "ENABLED": "true",
+        "MODE": "forward",
+        "NAME": "auto-ontology",
+        "TOOL": "ask",
+        "URL": "https://warehouse.example/mcp",
+        "AUDIENCE": "auto-ontology",
+        "TERMS": "deposit, branch",
+        "LEVELS": "none,weak,partial",
+        "CUES": "how many, total",
+        "TIMEOUT_SECONDS": "5",
+    }.items():
+        monkeypatch.setenv(f"OPENCG__ROUTING__STRUCTURED__{key}", value)
+    s = load_config(cfg_file).routing.structured
+    assert (s.enabled, s.mode, s.url, s.audience) == (
+        True,
+        "forward",
+        "https://warehouse.example/mcp",
+        "auto-ontology",
+    )
+    assert s.terms == ["deposit", "branch"]
+    assert s.levels == ["none", "weak", "partial"]
+    assert s.cues == ["how many", "total"]
+    assert s.timeout_seconds == 5.0
+
+
+@pytest.mark.parametrize("value", ["inf", "Infinity", "nan"])
+def test_routing_timeout_from_the_environment_must_be_finite(tmp_path, monkeypatch, value):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("routing:\n  structured:\n    timeout_seconds: 5\n")
+    monkeypatch.setenv("OPENCG__ROUTING__STRUCTURED__TIMEOUT_SECONDS", value)
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)
+
+
+def test_routing_strings_are_stripped():
+    s = _routing(
+        mode="forward", name=" auto-ontology ", url=" https://x/mcp ", audience="ao\n"
+    ).routing.structured
+    assert (s.name, s.url, s.audience) == ("auto-ontology", "https://x/mcp", "ao")
+
+
+def test_routing_hint_mode_needs_no_url():
+    s = _routing().routing.structured
+    assert (s.enabled, s.mode, s.url) == (True, "hint", "")
+
+
+@pytest.mark.parametrize(
+    ("data", "named"),
+    [
+        ({"retrieval": {"coverage": {"enabled": False}}}, "retrieval.coverage.enabled"),
+        ({"routing": {"structured": {"name": " "}}}, "routing.structured.name"),
+        ({"routing": {"structured": {"tool": ""}}}, "routing.structured.tool"),
+        ({"routing": {"structured": {"argument": ""}}}, "routing.structured.argument"),
+        ({"routing": {"structured": {"levels": []}}}, "routing.structured.levels"),
+        ({"routing": {"structured": {"levels": ["strong"]}}}, "routing.structured.levels"),
+        (
+            {"routing": {"structured": {"mode": "forward", "audience": "ao"}}},
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https:///mcp", "audience": "a"}
+                }
+            },
+            "routing.structured.url",
+        ),
+        (
+            {"routing": {"structured": {"mode": "forward", "url": "ftp://x/mcp", "audience": "a"}}},
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https://x:99999/mcp", "audience": "a"}
+                }
+            },
+            "routing.structured.url",
+        ),
+        (
+            {"routing": {"structured": {"mode": "forward", "url": "https://x/mcp"}}},
+            "routing.structured.audience",
+        ),
+        # User information would replace the caller's token with Basic auth.
+        (
+            {
+                "routing": {
+                    "structured": {
+                        "mode": "forward",
+                        "url": "https://svc:<PASSWORD>@x/mcp",
+                        "audience": "a",
+                    }
+                }
+            },
+            "routing.structured.url",
+        ),
+        (
+            {
+                "routing": {
+                    "structured": {"mode": "forward", "url": "https://svc@x/mcp", "audience": "a"}
+                }
+            },
+            "routing.structured.url",
+        ),
+    ],
+)
+def test_routing_refused_when_unsafe(data, named):
+    from opencg_shared.config import openCGConfig
+
+    merged = {
+        "retrieval": {
+            "coverage": {"enabled": True, **data.get("retrieval", {}).get("coverage", {})}
+        },
+        "routing": {
+            "structured": {
+                **_HINT["routing"]["structured"],
+                **data.get("routing", {}).get("structured", {}),
+            }
+        },
+    }
+    with pytest.raises(ValidationError, match=re.escape(named)):
+        openCGConfig.model_validate(merged)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("timeout_seconds", 0),
+        ("timeout_seconds", -1),
+        ("timeout_seconds", float("inf")),
+        ("timeout_seconds", "inf"),  # as an environment override spells it
+        ("timeout_seconds", "nan"),
+        ("max_result_chars", 0),
+    ],
+)
+def test_routing_bounds_hold_even_when_off(key, value):
+    from opencg_shared.config import openCGConfig
+
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate({"routing": {"structured": {key: value}}})
+
+
+def test_routing_off_ignores_incomplete_settings():
+    from opencg_shared.config import openCGConfig
+
+    cfg = openCGConfig.model_validate({"routing": {"structured": {"mode": "forward"}}})
+    assert cfg.routing.structured.enabled is False
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://warehouse.example/mcp\nfoo",
+        "https://warehouse.example/mcp with spaces",
+        "https://warehouse.example/mcp\x00",
+    ],
+)
+def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
+    from opencg_shared.config import openCGConfig
+
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate(
+            {
+                **_HINT,
+                "routing": {
+                    "structured": {
+                        **_HINT["routing"]["structured"],
+                        "mode": "forward",
+                        "url": bad_url,
+                        "audience": "warehouse",
+                    }
+                },
+            }
+        )

@@ -58,6 +58,9 @@ class Document:
     metadata: dict
     # Set by the framework from the source's classification settings.
     classification: str | None = None
+    # add-entity-descriptions: derived from the text, never from a model.
+    description: str | None = None
+    owner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,8 @@ class ChangeSet:
     # The connector enumerated the whole source. Items it can't ingest may
     # still be missing from `changed`, so this never means "the rest is gone".
     complete: bool = False
+    # Entity IDs of items listed but not readable; a removal sweep keeps them.
+    unreadable: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -141,6 +146,8 @@ class Connector(ABC):
     name: ClassVar[str]
     options_model: ClassVar[type[BaseModel]]
     secret_names: ClassVar[frozenset[str]] = frozenset()
+    # After a complete listing, tombstone what the run didn't write (D13).
+    sweeps_removed: ClassVar[bool] = False
 
     def __init__(
         self,

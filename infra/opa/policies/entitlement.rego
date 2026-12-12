@@ -1,5 +1,14 @@
 # Per-candidate retrieval entitlement (design D8).
 #
+# CONTRACT: every decision in this package depends ONLY on the candidate's
+# `classification` and the principal (its roles). No rule may read
+# `entity_id`, `source`, `source_uri` or any other candidate attribute. The
+# admin list and vector-search routes rely on this: they ask
+# `classification_filter` once and filter rows in Postgres and Qdrant instead
+# of sending each row here. entitlement_test.rego checks both properties; a
+# policy that needs more attributes needs its own change to bring back
+# per-row decisions on those routes.
+#
 # The pipeline sends ONE request per retrieval:
 #
 #   POST /v1/data/opencg/entitlement/decisions
@@ -24,6 +33,20 @@
 #   no_role                 the principal holds none of the roles the policy knows
 #   allowed                 the principal holds a role the classification needs
 #   classification_restricted  otherwise
+#
+# The caller's entitled classifications, for routes that filter in storage:
+#
+#   POST /v1/data/opencg/entitlement/classification_filter
+#   {"input": {"principal": {...}, "request": {"tool": "entity.list", ...}}}
+#
+# returns, in `result`:
+#
+#   {"classifications": ["internal", "public"],
+#    "package": "opencg.entitlement", "revision": "<meta.revision>"}
+#
+# the sorted classifications a candidate could carry and be allowed. It is
+# built from the same `known_classification` and `permitted` helpers as
+# `decide`, and is empty for a principal with no known role.
 package opencg.entitlement
 
 import data.opencg.common
@@ -47,6 +70,28 @@ reason(candidate) := "unknown_classification" if {
 } else := "allowed" if {
 	permitted(candidate)
 } else := "classification_restricted"
+
+classification_filter := {
+	"classifications": sort([c | some c in entitled_classifications]),
+	"package": "opencg.entitlement",
+	"revision": common.revision,
+}
+
+# Every known classification, each tested through `reason`, so the set can
+# never disagree with the per-candidate decision.
+entitled_classifications contains c if {
+	some c in known_classifications
+	reason({"classification": c}) == "allowed"
+}
+
+known_classifications contains c if {
+	some c, _ in data.classifications
+}
+
+known_classifications contains c if {
+	some domain in common.confidential_domains
+	c := concat("", [confidential_prefix, domain])
+}
 
 known_classification(candidate) if {
 	data.classifications[candidate.classification]

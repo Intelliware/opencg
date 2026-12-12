@@ -1,0 +1,60 @@
+# Loki for the opt-in observability overlay
+# (infra/compose/docker-compose.observability.yml). Single binary, local disk.
+#
+# Services send log records over OTLP to the collector, which forwards them to
+# Loki's OTLP endpoint (infra/otel/otel-collector.loki.yaml). Loki keeps the
+# resource attributes `service.name` and `service.namespace` as the stream
+# labels `service_name` and `service_namespace`, and `trace_id`, `span_id` and
+# the record attributes (`correlation_id`, ...) as structured metadata.
+#
+# No authentication: the host port is loopback only, and Grafana reaches Loki
+# compose-internally. Retention is 72 hours, so logs outlive the 48 hours of
+# traces they link to.
+
+target: all
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 72h
+  allow_structured_metadata: true
+  # Our services send at most a few lines per request; keep the defaults'
+  # per-stream limits and reject anything older than retention.
+  reject_old_samples: true
+  reject_old_samples_max_age: 72h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+# No ruler and no alerting here: alert rules belong to add-alerting.
+
+analytics:
+  reporting_enabled: false

@@ -61,6 +61,41 @@ export interface UsageEnvelope {
   cost_complete?: boolean;
 }
 
+export type CoverageLevel = "strong" | "partial" | "weak" | "none";
+
+/** A content word of the query as the caller typed it, and how many returned fragments contain it. */
+export interface CoverageTerm {
+  term: string;
+  fragments: number;
+}
+
+/** How well the returned fragments support the query. */
+export interface Coverage {
+  level: CoverageLevel;
+  terms: readonly CoverageTerm[];
+  /** Share of terms with at least one fragment; null with no terms. */
+  term_coverage: number | null;
+  /** Best dense (cosine) similarity among the returned fragments; null when none came from dense search. */
+  top_dense_score: number | null;
+  /** Advice for the model; null when the level is strong. */
+  note: string | null;
+}
+
+export type RoutingStatus = "suggested" | "forwarded" | "failed";
+
+/** Where a data question may be answered: the configured structured-data server. */
+export interface Routing {
+  server: string;
+  tool: string;
+  description: string;
+  status: RoutingStatus;
+  /** Advice for the model; quotes only configured strings. */
+  note: string;
+  /** The server's text answer after a forward, cut to max_result_chars; null otherwise. */
+  result: string | null;
+  truncated: boolean;
+}
+
 export interface RetrievalResponse {
   correlation_id: string;
   fragments: readonly ContextFragment[];
@@ -68,6 +103,10 @@ export interface RetrievalResponse {
   final_context_hash: string;
   vector_collection?: string;
   vector_snapshot_id?: string;
+  /** Null unless the pipeline's retrieval.coverage.enabled is set. */
+  coverage?: Coverage | null;
+  /** Null unless the pipeline's routing.structured.enabled is set and routing triggered. */
+  routing?: Routing | null;
 }
 
 export interface AuditRecord {
@@ -115,12 +154,28 @@ export interface EntityListItem {
   freshness_state: string;
   updated_at: string;
   tombstoned_at?: string | null;
+  /** One plain line, at most 300 characters; null when the entity's text yields none. */
+  description?: string | null;
+  /** The front-matter `owner`, when the document declares one. */
+  owner?: string | null;
+  /** The front-matter `doc_type`, when the document declares one. */
+  doc_type?: string | null;
+  /** Mean of each rater's latest score on the current understanding (1-5); null until rated. */
+  quality_score?: number | null;
+  /** How many people's ratings make up `quality_score`. */
+  quality_rating_count?: number;
 }
 
 export interface EntityRef {
   entity_id: string;
   title?: string | null;
   source_uri: string;
+  description?: string | null;
+}
+
+/** `PATCH /entities/{id}` body: new text, or null to reset to the document's own text. */
+export interface EntityDescriptionEdit {
+  description: string | null;
 }
 
 export interface EntityLineage {
@@ -137,6 +192,39 @@ export interface EntityAuditAppearance {
   outcome: "ok" | "error";
 }
 
+/** How an understanding was written (tokens and hashes stay server-side). */
+export interface UnderstandingMeta {
+  model?: string | null;
+  prompt_version?: string | null;
+  generated_at?: string | null;
+  /** True when only the first part of the document was read. */
+  input_truncated?: boolean;
+  /** True when the model's reply was cut to the word limit. */
+  clipped?: boolean;
+  /** Why the last attempt failed (`timeout`, `provider`, `parse`), if it did. */
+  last_error?: string | null;
+}
+
+export interface UnderstandingRating {
+  score: number;
+  comment?: string | null;
+  created_at: string;
+}
+
+/** `POST /entities/{id}/understanding/rating` body. */
+export interface UnderstandingRatingRequest {
+  /** 1 (wrong) to 5 (exact). */
+  score: 1 | 2 | 3 | 4 | 5;
+  /** Optional, at most 500 characters. */
+  comment?: string | null;
+}
+
+export interface UnderstandingRatingResponse {
+  quality_score: number | null;
+  quality_rating_count: number;
+  my_rating: UnderstandingRating | null;
+}
+
 export interface Entity extends EntityListItem {
   body: string;
   content_hash: string;
@@ -148,6 +236,11 @@ export interface Entity extends EntityListItem {
   last_verified_at: string;
   lineage: EntityLineage;
   audit_appearances: readonly EntityAuditAppearance[];
+  /** A model's reading of the document, at most 100 words; null on chunks and before generation. */
+  understanding?: string | null;
+  understanding_meta?: UnderstandingMeta | null;
+  /** The caller's own latest rating of the current understanding. */
+  my_rating?: UnderstandingRating | null;
 }
 
 export interface EntityListResponse {
@@ -155,6 +248,17 @@ export interface EntityListResponse {
   total: number;
   limit: number;
   offset: number;
+}
+
+export interface EntitySourceCount {
+  source: string;
+  count: number;
+}
+
+/** Visible entity counts per source, count desc then source; `total` is the sum. */
+export interface EntitySourceCountsResponse {
+  items: readonly EntitySourceCount[];
+  total: number;
 }
 
 // --- Admin: vector search --------------------------------------------------
@@ -219,13 +323,13 @@ export interface IngestionRun {
   status: IngestionRunStatus;
   parents?: number;
   chunks?: number;
+  tombstoned?: number | null;
   error?: string | null;
   classification?: string;
   requested_by?: string | null;
   /** The configured source's name; null for a one-off run. */
   source?: string | null;
   trigger?: IngestionRunTrigger;
-  tombstoned?: number | null;
   embed_errors?: number | null;
 }
 
@@ -332,3 +436,15 @@ export interface GraphAuditRow {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
 }
+
+export {
+  type BuildLogLineOptions,
+  buildLogLine,
+  envFlag,
+  type LogFields,
+  type LogLevel,
+  type LogLine,
+  REDACTED,
+  redactLogFields,
+  redactLogText,
+} from "./logging.js";

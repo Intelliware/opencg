@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { EntityListItem } from "@opencg/shared";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { QualityBadge } from "@/components/QualityBadge";
 
 export interface EntityRowProps {
   entity: EntityListItem;
@@ -23,8 +24,18 @@ export function EntityRow({ entity }: EntityRowProps) {
         tombstoned && "text-fg-dimmed",
       )}
     >
-      <span className="truncate" title={entity.source_uri}>
-        {entity.title ?? entity.source_uri}
+      <span className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate" title={entity.source_uri}>
+            {entity.title ?? entity.source_uri}
+          </span>
+          <QualityBadge score={entity.quality_score} count={entity.quality_rating_count} />
+        </span>
+        {entity.description ? (
+          <span className="truncate text-xs text-muted-foreground" title={entity.description}>
+            {entity.description}
+          </span>
+        ) : null}
       </span>
       <span className="font-mono text-xs text-muted-foreground">{entity.source}</span>
       <span className="text-xs text-muted-foreground">{entity.classification}</span>

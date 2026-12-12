@@ -24,51 +24,11 @@ Each item has:
 
 **Current programme: prove that openCG beats closed book, long context and plain RAG on the same open model, gemma4:31b; the comparison with a frontier model follows.** The items below build a public, reproducible benchmark on gemma4:31b, then raise openCG's score on it, in this order. The frontier-model comparison is `add-frontier-model-benchmark` (Later), which adds a frontier model as a second answering model with its own pre-registration. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
 
-- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
+- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no retrieval tool); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
 - **Models:** gemma4:31b, an open model, so the result holds for banks that self-host. A frontier model (Claude Opus 5.5 or its successor) joins in `add-frontier-model-benchmark`.
 - **Scored without an LLM judge:** answer accuracy, calculations, confidential leaks, abstention on unanswerable questions, current versus superseded values, citations, and tokens and cost per correct answer.
-- **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a no-tools control, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
+- **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a closed-book control with no retrieval tool, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
 - **Targets**, committed before the first run and revisited after the baseline: at least 15 points over plain RAG overall and 25 on calculations, zero leaks, at least 90% abstention, and at most a quarter of the long-context arm's tokens per correct answer.
-
-### add-showcase-seed-packs
-
-- **Status:** in-progress
-- **Size:** L
-- **Capabilities:** new: showcase-packs, ingestion, smoke-testing
-- **Depends on:** none
-- **Source:** owner request (2026-11-12, restated 2026-11-27)
-
-**Problem:** the only seeded data is the smoke fixture, so there is no realistic way to demonstrate openCG's access control, knowledge graph and cost tracing to financial-services audiences.
-
-**Scope:**
-- Three fully synthetic packs: wealth, payments and retail banking. Use fictional institutions and people only.
-- Policies, procedures, product sheets and runbooks, split across `public`, `internal` and `confidential:<domain>` sources. Ingestion sets classification per run and accepts only `https`, `ssh` or `git` repository URLs.
-- Demo personas and roles in the bundled Keycloak.
-- `make demo-seed PACK=…` and `make demo-reset`.
-- `docs/DEMO.md`: run the stack, connect Claude Code, Claude Desktop and Cursor over MCP, and follow a per-pack script.
-- Smoke coverage that each pack ingests and that persona differences hold.
-
-### add-demo-corpus
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** new: demo-corpus
-- **Depends on:** add-showcase-seed-packs
-- **Source:** owner request (2026-11-30)
-- **Owner:** `emphilip`
-
-**Problem:** the showcase packs are a small CI fixture (32 documents). They prove the persona split but can't show retrieval picking the right document out of thousands, a dense knowledge graph, or ingestion throughput and cost at volume.
-
-**Scope:**
-- A bulk synthetic Juniper Bay corpus in its own repository, [Intelliware/juniper-bay-corpus](https://github.com/Intelliware/juniper-bay-corpus), with:
-  - a fact sheet that keeps the generated documents consistent with the showcase packs;
-  - a generator;
-  - a leak checker: no public or internal document may state a confidential fact;
-  - question-and-answer pairs;
-  - versioned releases with checksums.
-- `make demo-seed CORPUS=juniper-bay@<version>` downloads a pinned release, verifies its checksum and ingests it alongside the packs, with classification per folder.
-- The showcase packs and `make demo-smoke` stay as they are; CI never needs the corpus.
-- The corpus's question-and-answer pairs are the main evaluation set for `add-benchmark-harness`, and its office formats later test `add-sharepoint-connector`.
 
 ### add-benchmark-harness
 
@@ -90,26 +50,14 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - Corpus additions, in the corpus repository: expected values or phrases on every question, for judge-free scoring; about 100 unanswerable questions near real topics, calculations grown to about 100, 40 supersession questions with superseded document versions, 40 synonym and codename questions, and 30 questions across three or more documents.
 - Ships with the published baseline scorecard of openCG as it is today.
 
-### improve-retrieval-basics
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** retrieval-pipeline, ingestion, mcp-server
-- **Depends on:** add-benchmark-harness
-- **Source:** benchmark programme code review (2026-12-01)
-- **Owner:** `emphilip`
-
-**Problem:** retrieval loses accuracy for avoidable reasons. Keyword search uses the `'simple'` text-search configuration (no stemming) and can return whole-file parent rows that crowd out chunks. Embeddings skip the model's task prefixes and carry no title or heading context. Entitlement runs after the top-k cut with no backfill, so restricted users get fewer results. `filters` is accepted but ignored, and the usage JSON is sent into the model's context.
-
-**Scope:** fix each: exclude parent rows from the lexical leg, an English text-search configuration, nomic query and document prefixes, the document title (from front matter or the first heading) and heading path in the embedded text, entitlement before the cut with overfetch and backfill, working `filters`, and usage kept out of the tool result the model reads. Each retrieval fix gets its own switch and its own development-slice ablation row; the evaluation set is used once, for the change as a whole, under the benchmark's keep rule, so seven fixes don't spend seven looks at it. `filters` and the usage change are tested rather than screened, because no benchmark question exercises them. Keep the change only if it beats run-to-run noise without raising leaks.
-
 ### add-rerank-and-compression
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
 - **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** add-foundation 5.6
+- **Owner:** `emphilip`
 
 **Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
 
@@ -137,31 +85,32 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
 
-**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement.
+**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement. The admin UI's entity page shows a document's declared links as "Related documents", resolved to entities and subject to entitlement.
 
 ### add-graph-enriched-retrieval
 
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, knowledge-graph
-- **Depends on:** add-graph-entitlement, add-document-links
+- **Depends on:** add-graph-entitlement, add-document-links, add-answerability-check
 - **Source:** add-foundation 5.5
 
 **Problem:** retrieval does not use the knowledge graph, so related concepts never reach the agent unless their text matches.
 
-**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions.
+**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions. It also adds confirmed graph matches (concept names and aliases, subject to entitlement) to the answerability coverage signal, so a question that uses a codename or synonym isn't reported as unsupported.
 
 ### add-answerability-check
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, mcp-server
-- **Depends on:** add-benchmark-harness
+- **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
 
-**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and graph matches, with no extra model call by default. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
+**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and the question's terms in the returned fragments, with no extra model call by default. Graph matches join it in `add-graph-enriched-retrieval`: concept aliases merge across documents of every classification, so they wait for `add-graph-entitlement`. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
 
 ### add-supersession-aware-retrieval
 
@@ -177,11 +126,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-public-benchmarks
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** new: benchmark
+- **Capabilities:** benchmark
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** results on our own synthetic corpus alone invite the criticism that we chose the ground. Open-source credibility needs public datasets others already trust.
 
@@ -201,11 +151,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-structured-data-routing
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** mcp-server, retrieval-pipeline
+- **Capabilities:** mcp-server, retrieval-pipeline, entitlement-audit
 - **Depends on:** add-answerability-check
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
 
@@ -291,36 +242,25 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### restrict-dynamic-client-registration
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** identity-access
-- **Depends on:** none
+- **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.9
+- **Owner:** `emphilip`
 
 **Problem:** the bundled Keycloak allows anonymous dynamic client registration in every environment, so anyone who can reach it can register an OAuth client.
 
 **Scope:** turn anonymous registration off in staging and production, or cap it with trusted hosts and a client limit. Document how operators register MCP clients instead.
 
-### split-keycloak-env
+### isolate-service-env
 
 - **Status:** in-progress
 - **Size:** M
 - **Capabilities:** identity-access
-- **Depends on:** add-identity-and-opa
-- **Source:** add-identity-and-opa task 15.8
-- **Owner:** `emphilip`
-
-**Problem:** Keycloak's admin and database secrets sit in the shared `.env` that every service loads.
-
-**Scope:** move them into their own env file, along with the other Keycloak-only credentials no openCG service uses: the smoke service-account secrets and the dev and demo user passwords. Compose substitutes from the new file; Keycloak receives its secrets, Postgres receives only the Keycloak database password, and no openCG service receives any of them. Update `.env.example`, OPERATIONS and the dev-only guards.
-
-### isolate-service-env
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** identity-access
 - **Depends on:** split-keycloak-env
 - **Source:** split-keycloak-env review (2026-12-02)
+- **Owner:** `emphilip`
 
 **Problem:** compose gives the pipeline, ingestion, MCP server and admin UI the whole shared `.env` through `env_file`, so each container holds every secret in it, including ones it never uses. For example, the admin UI's OIDC client secret reaches the pipeline, ingestion and MCP server, and the Ollama Cloud key reaches every service.
 
@@ -339,6 +279,81 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### add-entity-descriptions
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** none
+- **Source:** owner request (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** an entity shows only its title, source and classification, so nobody browsing the catalogue can tell what a document is about or how it relates to its neighbours without opening its body. Corpus documents carry a one-line `summary`, a type and an owner in their YAML front matter, but ingestion stores the front matter as raw text and reads only the title from it.
+
+**Scope:** a short, deterministic `description` on every entity, written at ingest with no model call: the front-matter `summary` or `description`, else the first prose paragraph, else a code file's docstring or leading comment, clipped at a sentence. A whitelisted, size-capped set of front-matter keys stored in `metadata`, and the front-matter owner in the existing `owner` column. A new idempotent init script, a one-off backfill from stored bodies with no re-ingest, the fields on `GET /entities` and `GET /entities/{id}` under the entity's own entitlement, and one line of description in today's entity list and detail page. Admins can edit a description, or reset it to the derived text, on the entity page and in the concept panel; edits survive re-ingest and are logged. Retrieval, embeddings, fragments and MCP tools are unchanged.
+
+### add-document-understanding
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** add-entity-descriptions
+- **Source:** owner request (2026-12-11)
+- **Owner:** `emphilip`
+
+**Problem:** not every document carries a summary, and an author's summary says what they meant to write, not what openCG took from the document. Nobody can tell whether openCG has understood a document, or which documents are hard to understand.
+
+**Scope:** a model-written "understanding" of at most 100 words on every live document, generated at ingest and by a resumable backfill, regenerated only when the document, model or prompt changes, best-effort and token-accounted. Users who can see a document rate its understanding from 1 to 5; the ratings, kept append-only, give the document a stored quality score. The fields on the entity API, the entity list, the entity page and the concept panel. No ranking by quality; no retrieval, embedding, fragment or MCP change.
+
+### run-live-stack-checks
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark
+- **Depends on:** none
+- **Source:** carried from the archived changes' unticked verification tasks (2026-12-08)
+
+**Problem:** three changes shipped and were archived with checks still owed: runs against a live stack, two paid benchmark runs and an owner walkthrough that needs an interactive sign-in. No code is missing for any of them, but nobody has run them, and the archived task lists no longer track them.
+
+**Scope:** run each check below, record its result in the pull request that closes this item, and fix or add a roadmap item for anything that fails. The `improve-retrieval-basics` checks (8.1–8.4) need `add-benchmark-harness`'s published baseline and reference row, and the corpus version it pins; the `split-keycloak-env` checks and the demo walkthrough can run now.
+- `split-keycloak-env` 6.2: on a fresh clone, run `cp .env.example .env` and nothing else, then `make up-d` (`none` mode, no `.env.keycloak`), `make smoke`, `make e2e`, `make demo-up` and `make demo-smoke`. All pass in `oidc` mode, including smoke's container-environment checks.
+- `split-keycloak-env` 6.3: on a stack seeded with `make demo-seed CORPUS=juniper-bay`, `make demo-corpus-smoke` passes and `demo/scripts/client-token.sh` still prints only the token.
+- `split-keycloak-env` 6.4: with no `.env.keycloak`, `OPENCG_TEST_AUTH_MODE=none make e2e` passes and its restore succeeds.
+- `split-keycloak-env` 6.5: in a checkout whose `.env` came from the old `.env.example`, `make up-d` stops and lists the nine Keycloak lines. After you delete them (`none` mode) it starts. After `scripts/keycloak-env.sh --move` (bundled Keycloak, `OPENCG__AUTH__MODE=oidc`), Keycloak comes back with its realm and data.
+- `split-keycloak-env` 6.6: with `OPENCG__ENVIRONMENT=production` and a moved variable such as `OPENCG__KEYCLOAK__ADMIN_PASSWORD` injected into the pipeline container, the pipeline refuses to start with the migration message, which names the variable and not its value.
+- `split-keycloak-env` 6.7: on a running `none`-mode stack, record the Postgres volume name and one catalogue row the check didn't create. Set `OPENCG__AUTH__MODE=oidc` and run `make up-d`, which recreates Postgres once. The volume and the row survive, and the pipeline and ingestion serve requests again without their own restart; if they don't, the preflight must restart them.
+- `improve-retrieval-basics` 8.1 and 9.9: on a demo stack built from `main`, with every `retrieval.basics` switch on, re-seed with the corpus version the baseline pins (`make demo-seed CORPUS=juniper-bay@<version>`). Confirm `profile_mismatch` is 0 (see `docs/OPERATIONS.md`) and `make demo-corpus-smoke` reports no leaks. Record its coverage beside 92.5% (before the change) and 95.9% (v1.0.0, 2026-12-07).
+- `improve-retrieval-basics` 8.2: a development-slice ablation, `make bench ARMS=A3 MODELS=gemma RUNS=1 SLICE=dev` once per row. The rows are all switches on (twice, for noise), each of `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` and `ENTITLE_BACKFILL` off in turn, and the reference build. The services read the switches only from `.env`, so for each switch row set `OPENCG__RETRIEVAL__BASICS__<SWITCH>=false` in `.env` and run `make demo-up` to recreate the pipeline and ingestion before the bench command; a variable on the bench command line changes nothing. For `DOCUMENT_PROFILE`, also re-seed with `make demo-seed CORPUS=juniper-bay@<version>` before the row and again after you turn it back on. The reference build row is the same bench command on a stack built from the baseline's commit. Turn off any switch whose row leaks, or whose first-call recall@5 falls by more than the two all-on runs differ, and record why.
+- `improve-retrieval-basics` 8.3: the evaluation-set keep decision on gemma4:31b, three runs: `make bench ARMS=A4-improve-retrieval-basics SLICE=eval`, then `make bench-report RUN=<run-id> BASELINE=<reference-run-id> KEEP=A4-improve-retrieval-basics`. The target is entitled accuracy. Record the scorecard and the ledger entry. The task also named a second model; since the owner's decision of 2026-12-07 only gemma4:31b keeps a change, and the frontier model is `add-frontier-model-benchmark`.
+- `improve-retrieval-basics` 8.4 and 10.3: if the change is not kept, stop and bring the scorecard to the owner before any other retrieval change. If it is kept, add a roadmap item for the clean-up that removes the `retrieval.basics` switches.
+- `add-showcase-seed-packs` 5.3, which also covers `add-identity-and-opa` 13.3: the owner follows `docs/DEMO.md` end to end on a fresh clone, connecting Claude Code over OAuth as `demo-reader` and as `demo-payments-ops`, and Cursor with a persona API key (`DEMO_API_KEYS=1`).
+
+### fix-entitled-list-paging
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, retrieval-pipeline, admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
+
+**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
+
+### surface-admin-write-errors
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** the graph and vocabulary write controls treat any response other than 401 or 403 as success (`checkProxyAuth` in `src/lib/proxy-client.ts`), so a 409, 422, 500 or 503 on promote, demote, delete, merge or deprecate clears the busy state and refreshes the page with no error. Destructive actions (delete, tombstone, deprecate) run without confirmation, and merge asks for concept IDs in a browser prompt.
+
+**Scope:** a shared write helper that checks `res.ok`, shows the pipeline's error message (and a policy-outage message for 503 `policy_unavailable`), and toasts success; confirmation dialogs for destructive actions. The merge concept picker stays with `redesign-admin-graph-and-vectors`, which #19 adds. Vitest for each status, and an e2e test that a failed promote shows an error.
+
 ### fix-chat-fallback-model
 
 - **Status:** in-progress
@@ -353,6 +368,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
 
 ## Next
+
+### add-preregistered-mcp-clients
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** identity-access
+- **Depends on:** restrict-dynamic-client-registration
+- **Source:** restrict-dynamic-client-registration review (2026-12-02)
+
+**Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
+
+**Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
 
 ### add-connector-framework
 
@@ -369,15 +396,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### tombstone-deleted-git-files
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, observability
 - **Depends on:** none
 - **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
+- **Owner:** `emphilip`
 
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, every chunk a still-present file no longer produces, and every file the run no longer yields (skipped as too large or not UTF-8, or newly ignored), deleting the vector points of tombstoned chunks; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### fix-concept-tombstone-consistency
 
@@ -394,41 +422,80 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - Concept tombstone: tombstone the concept's live edges with it (audited, like any other), or have the edge lists and traversal skip edges with a tombstoned endpoint.
 - Tests for both, through the code and text writers and the review API.
 
-### upgrade-graphifyy
+### entitle-entity-tombstone
 
 - **Status:** ready
+- **Size:** S
+- **Capabilities:** entitlement-audit, catalog-store
+- **Depends on:** none
+- **Source:** code review of `add-ossie-import` (PR #53, 2026-12-11)
+
+**Problem:** `DELETE /entities/{id}` checks only the `entity.tombstone` action (admin). It never asks the entitlement policy whether the caller may read the entity, so an admin without the `legal` role can tombstone a `confidential:legal` document and read its title and classification in the response.
+
+**Scope:** run the entity through the entitlement decision before tombstoning, answer 404 when it is denied (the same answer as a missing entity), audit the decision, and test it with an admin who lacks the classification's role.
+
+### redact-trace-attributes
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** observability
+- **Depends on:** none
+- **Source:** code review of `add-log-aggregation` (PR #54, 2026-12-11)
+
+**Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
+
+**Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
+
+### upgrade-graphifyy
+
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** ingestion, knowledge-graph
 - **Depends on:** none
 - **Source:** Dependabot alert 109 (GHSA-pcc4-rvhr-2pr8), PR #22 (2026-12-09)
+- **Owner:** `emphilip`
 
-**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, duplicating entities and orphaning confirmed graph concepts (`test_extract_code_symbol_ids_are_stable` fails).
+**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, adding duplicate chunk entities that keep being served (`test_extract_code_symbol_ids_are_stable` fails).
 
-**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from repository-relative paths. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
+**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from the file's name, never the temporary checkout, keeping today's IDs. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
 
 ### add-provider-adapters
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** model-providers
-- **Depends on:** none
-- **Source:** add-foundation 6.1, 6.3–6.5, 6.7
+- **Depends on:** add-rerank-and-compression
+- **Source:** add-foundation 6.1, 6.4, 6.5, 6.7
+- **Owner:** `emphilip`
 
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
-**Scope:** provider protocols, a registry resolving `provider:model`, Anthropic and OpenAI-compatible adapters with usage accounting, and recorded-response tests.
+**Scope:** provider protocols, a registry resolving `provider:model`, an OpenAI-compatible adapter with usage accounting, and recorded-response tests. The Anthropic adapter moved to `add-anthropic-adapter`, because the owner decided on 2026-12-07 not to use an Anthropic API key for now.
 
 ### add-audit-search
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** entitlement-audit, admin-ui
+- **Capabilities:** entitlement-audit, retrieval-pipeline
 - **Depends on:** none
 - **Source:** add-foundation 12.3, 12.5
+- **Owner:** `emphilip`
 
 **Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
 
-**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold.
+**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold. API only: the admin query pages are being rebuilt by `redesign-admin-ui` and `redesign-admin-data-pages`, so they can call this API once they settle.
+
+### filter-audit-reads-by-entitlement
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** entitlement-audit, retrieval-pipeline, admin-ui
+- **Depends on:** add-audit-search
+- **Source:** add-audit-search proposal review (2026-12-10); Open Questions 1 and 2 of the redesign-admin-data-pages proposal (PR #36), which this should follow
+
+**Problem:** every retrieval audit read (`/audit/recent`, `/audit/{id}`, `/audit/search` and an entity's audit appearances) returns each row's query text and candidate and final entity IDs to anyone with `audit.read`, which readers hold. A query can echo what its retrieval returned, so a viewer learns about documents their roles don't cover.
+
+**Scope:** one entitlement filter applied to every retrieval audit read: withhold the query when the retrieval returned an entity the viewer may not read, list only readable entity IDs and decisions, and show withheld values plainly in the admin UI. Decide with the owner whether readers keep `audit.read`.
 
 ### add-ossie-import
 
@@ -444,11 +511,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-log-aggregation
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** none
 - **Source:** add-observability-stack task 9.4a; add-foundation 13.1
+- **Owner:** `emphilip`
 
 **Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
 
@@ -512,7 +580,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
 
-**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking.
+**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking. Document quality scores from `add-document-understanding` are one of the signals.
 
 ### add-audit-replay
 
@@ -536,7 +604,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention.
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
 
 ### add-graph-communities
 
@@ -683,3 +751,15 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not whether openCG beats a frontier model used alone, the comparison the Now programme says follows.
 
 **Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.
+
+### add-anthropic-adapter
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** add-provider-adapters
+- **Source:** add-foundation 6.3; split from add-provider-adapters (2026-12-10)
+
+**Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
+
+**Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.

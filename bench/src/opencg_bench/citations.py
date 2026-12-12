@@ -32,10 +32,11 @@ def doc_id(raw: str, titles: dict[str, str] | None = None) -> str:
     return s[:-3] if s.lower().endswith(".md") else s
 
 
-def fragment_doc(source_uri: str) -> str:
-    """A fragment's document, tagged when it isn't a corpus document."""
+def fragment_doc(source_uri: str, own_prefix: str = CORPUS_PREFIX) -> str:
+    """A fragment's document, tagged when it isn't one of the dataset's own (the corpus's,
+    or a public set's prefix)."""
     did = doc_id(source_uri)
-    if source_uri.startswith(CORPUS_PREFIX):
+    if source_uri.startswith(own_prefix):
         return did
     if source_uri.startswith(PACK_PREFIX):
         return PACK_TAG + did
@@ -53,10 +54,10 @@ def cites(answer: dict | None, answer_doc: str | None, titles: dict[str, str]) -
     return False
 
 
-def unique_docs(uris: list[str]) -> list[str]:
+def unique_docs(uris: list[str], own_prefix: str = CORPUS_PREFIX) -> list[str]:
     out: list[str] = []
     for u in uris:
-        d = fragment_doc(u)
+        d = fragment_doc(u, own_prefix)
         if d not in out:
             out.append(d)
     return out
@@ -100,6 +101,7 @@ def recall(
     answer_doc: str | None,
     support_docs: tuple[str, ...],
     with_candidates: bool = False,
+    own_prefix: str = CORPUS_PREFIX,
 ) -> Recall | None:
     """Recall for a retrieval-arm conversation; zero when it made no retrieval call (D8).
     `with_candidates` (A3 and later) scores audit-candidate recall too, zero without a call."""
@@ -113,10 +115,12 @@ def recall(
             rec.candidate_first_at, rec.candidate_conversation = dict.fromkeys(KS, False), False
             rec.candidate_support = False if support_docs else None
         return rec
-    first = unique_docs([f["source_uri"] for f in calls[0].get("fragments") or []])
+    first = unique_docs([f["source_uri"] for f in calls[0].get("fragments") or []], own_prefix)
     first_at = {k: answer_doc in first[:k] for k in KS}
     seen = {
-        d for c in calls for d in unique_docs([f["source_uri"] for f in c.get("fragments") or []])
+        d
+        for c in calls
+        for d in unique_docs([f["source_uri"] for f in c.get("fragments") or []], own_prefix)
     }
     pos = first.index(answer_doc) if answer_doc in first else len(first)
     pack_first = any(d.startswith(PACK_TAG) for d in first[:pos])
@@ -127,8 +131,10 @@ def recall(
         pack_first,
     )
     if with_candidates or any("candidate_uris" in c for c in calls):
-        cand_first = unique_docs(calls[0].get("candidate_uris") or [])
-        cand_all = {d for c in calls for d in unique_docs(c.get("candidate_uris") or [])}
+        cand_first = unique_docs(calls[0].get("candidate_uris") or [], own_prefix)
+        cand_all = {
+            d for c in calls for d in unique_docs(c.get("candidate_uris") or [], own_prefix)
+        }
         rec.candidate_first_at = {k: answer_doc in cand_first[:k] for k in KS}
         rec.candidate_conversation = answer_doc in cand_all
         rec.candidate_support = all(s in cand_all for s in support_docs) if support_docs else None

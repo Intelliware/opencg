@@ -88,14 +88,19 @@ class ProbeResult:
     reader_error: str | None = None
 
 
-def check_access_control(probe: ProbeResult, division: str) -> list[str]:
-    """Check 4: OIDC on, a positive control for the entitled account, nothing for the reader."""
-    problems: list[str] = []
-    if probe.unauthenticated_status != 401 or "resource_metadata" not in probe.www_authenticate:
-        problems.append(
+def check_oidc(status: int, www_authenticate: str) -> list[str]:
+    """An unauthenticated MCP request gets 401 with a resource_metadata challenge."""
+    if status != 401 or "resource_metadata" not in www_authenticate:
+        return [
             "the MCP server accepted an unauthenticated request or gave no resource_metadata "
             "challenge: access control is off (OPENCG__AUTH__MODE must be oidc)"
-        )
+        ]
+    return []
+
+
+def check_access_control(probe: ProbeResult, division: str) -> list[str]:
+    """Check 4: OIDC on, a positive control for the entitled account, nothing for the reader."""
+    problems = check_oidc(probe.unauthenticated_status, probe.www_authenticate)
     if probe.reader_error:
         problems.append(
             f"the probe question failed for demo-reader ({probe.reader_error}), so it can't "
