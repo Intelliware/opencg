@@ -7,6 +7,9 @@ read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "grap
 
 write_actions := ["entity.tombstone", "entity.edit", "graph.write", "vocab.write", "ingestion.run"]
 
+# Writes every role that can read may make (add-document-understanding).
+reader_write_actions := ["entity.rate"]
+
 # Decided by /retrieve before it hints at or forwards to the structured-data server.
 routing_actions := ["route.structured"]
 
@@ -56,8 +59,21 @@ test_reader_denied_entity_edit if {
 	decide(["admin"], "entity.edit").allow == true
 }
 
+test_reader_and_admin_rate_understandings if {
+	decide(["reader"], "entity.rate") == {
+		"allow": true,
+		"reason": "allowed",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.rate").allow == true
+	d := decide(["auditor"], "entity.rate")
+	d.allow == false
+	d.reason == "no_role"
+}
+
 test_admin_gets_everything if {
-	every action in array.concat(array.concat(read_actions, write_actions), routing_actions) {
+	every action in array.concat(array.concat(array.concat(read_actions, write_actions), reader_write_actions), routing_actions) {
 		decide(["admin"], action).allow == true
 	}
 }
@@ -75,7 +91,7 @@ test_structured_routing_is_admin_only if {
 
 test_every_configured_action_is_tested if {
 	configured := {a | some a, _ in data.actions}
-	configured == {a | some a in array.concat(array.concat(read_actions, write_actions), routing_actions)}
+	configured == {a | some a in array.concat(array.concat(array.concat(read_actions, write_actions), reader_write_actions), routing_actions)}
 }
 
 test_unknown_action_denied if {

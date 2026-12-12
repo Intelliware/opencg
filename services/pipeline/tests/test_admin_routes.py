@@ -130,6 +130,24 @@ class FakeCatalog:
             if eid not in self.tombstoned
         }
 
+    # add-document-understanding
+    my_rating_result: dict[str, Any] | None = None
+    my_rating_kwargs: dict[str, Any] | None = None
+    ratings: list[dict[str, Any]] | None = None
+    rate_result: Any = None  # a dict, or an exception to raise
+
+    async def my_rating(self, **kwargs):
+        self.my_rating_kwargs = kwargs
+        return self.my_rating_result
+
+    async def rate_understanding(self, **kwargs):
+        if self.ratings is None:
+            self.ratings = []
+        self.ratings.append(kwargs)
+        if isinstance(self.rate_result, Exception):
+            raise self.rate_result
+        return self.rate_result
+
 
 @dataclass
 class FakeEmbeddings:
@@ -260,6 +278,8 @@ def test_list_entities_passes_filters_and_caps_limit():
         "source": "git",
         "classification": "internal",
         "freshness_state": "fresh",
+        "quality_max": None,
+        "sort": "updated",
         "classifications": frozenset({"public", "internal", "confidential:legal"}),
         "limit": 200,
         "offset": 10,
@@ -721,6 +741,199 @@ def test_300_characters_is_accepted():
     catalog = FakeCatalog(get_result=_described_row())
     resp = _mount(catalog=catalog).patch("/entities/p1", json={"description": "x" * 300})
     assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Understandings and ratings (add-document-understanding)
+# ---------------------------------------------------------------------------
+
+_UNDERSTANDING = (
+    "A whistleblowing policy that tells staff how to report suspected wrongdoing "
+    "in confidence and who handles reports."
+)
+
+
+def _understood_row(**overrides: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {"quality_score": 4.2, "quality_rating_count": 5, **overrides}
+    return _described_row(
+        understanding=_UNDERSTANDING,
+        understanding_meta={
+            "model": "gemma4:31b",
+            "provider": "ollama-cloud",
+            "prompt_version": "understanding-v1",
+            "generated_at": "2026-12-11T09:00:00+00:00",
+            "content_hash": "h",
+            "understanding_hash": "abc",
+            "tokens_in": 1800,
+            "tokens_out": 140,
+            "input_truncated": True,
+            "clipped": False,
+        },
+        **fields,
+    )
+
+
+def _rated(score: int = 4) -> dict[str, Any]:
+    return {
+        "quality_score": 4.33,
+        "quality_rating_count": 3,
+        "my_rating": {"score": score, "comment": None, "created_at": datetime(2026, 12, 11)},
+    }
+
+
+def test_reader_rates_an_understanding():
+    from opencg_shared import metrics
+
+    labels = {"tenant": "default", "score": "4"}
+    before = metrics.REGISTRY.get_sample_value("opencg_understanding_ratings_total", labels) or 0
+    catalog = FakeCatalog(get_result=_understood_row(), rate_result=_rated(4))
+    opa = FakeOpa()
+    client = _mount(catalog=catalog, opa=opa)
+    resp = client.post(
+        "/entities/p1/understanding/rating",
+        json={"score": 4, "comment": "  Misses the escalation step.  "},
+        headers={"x-correlation-id": "corr-7"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["my_rating"]["score"] == 4
+    assert body["quality_score"] == 4.33
+    assert body["quality_rating_count"] == 3
+    [rating] = catalog.ratings
+    assert rating["score"] == 4
+    assert rating["comment"] == "Misses the escalation step."
+    assert rating["correlation_id"] == "corr-7"
+    assert rating["on_conn"] is not None  # the access audit row joins the transaction
+    assert {
+        "principal": rating["principal"],
+        "action": "entity.rate",
+        "resource": "p1",
+    } in opa.decide_calls
+    assert opa.entitle_calls, "the entity's entitlement must be checked"
+    after = metrics.REGISTRY.get_sample_value("opencg_understanding_ratings_total", labels)
+    assert after == before + 1
+
+
+def test_hidden_document_cannot_be_rated():
+    catalog = FakeCatalog(
+        get_result=_understood_row(classification="confidential:legal"), rate_result=_rated()
+    )
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_classifications={"confidential:legal"}))
+    resp = client.post("/entities/p1/understanding/rating", json={"score": 4})
+    assert resp.status_code == 404
+    assert catalog.ratings is None
+
+
+def test_a_role_without_entity_rate_is_403():
+    catalog = FakeCatalog(get_result=_understood_row(), rate_result=_rated())
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_actions={"entity.rate"}))
+    resp = client.post("/entities/p1/understanding/rating", json={"score": 4})
+    assert resp.status_code == 403
+    assert catalog.ratings is None
+
+
+def test_missing_document_rating_is_404():
+    resp = _mount().post("/entities/missing/understanding/rating", json={"score": 3})
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"score": 0},
+        {"score": 6},
+        {"score": 3, "stars": 3},
+        {"score": "3"},
+        {"score": 3.5},
+        {"score": True},
+        {"score": 3, "comment": "x" * 501},
+        {"score": 3, "comment": 7},
+        {"comment": "no score"},
+        {},
+        [3],
+        None,
+    ],
+)
+def test_invalid_rating_is_422(body):
+    catalog = FakeCatalog(get_result=_understood_row(), rate_result=_rated())
+    resp = _mount(catalog=catalog).post("/entities/p1/understanding/rating", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "invalid_arguments"
+    assert catalog.ratings is None
+
+
+def test_500_character_comment_is_accepted():
+    catalog = FakeCatalog(get_result=_understood_row(), rate_result=_rated())
+    resp = _mount(catalog=catalog).post(
+        "/entities/p1/understanding/rating", json={"score": 2, "comment": "x" * 500}
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("code", ["no_understanding", "not_a_document", "tombstoned"])
+def test_rating_conflicts_are_409(code):
+    from opencg_pipeline.storage.catalog import RatingConflict
+
+    catalog = FakeCatalog(
+        get_result=_understood_row(), rate_result=RatingConflict(code, "can't rate")
+    )
+    resp = _mount(catalog=catalog).post("/entities/p1/understanding/rating", json={"score": 3})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == code
+
+
+def test_detail_has_understanding_quality_and_my_rating():
+    catalog = FakeCatalog(
+        get_result=_understood_row(),
+        my_rating_result={"score": 3, "comment": "ok", "created_at": datetime(2026, 12, 11)},
+    )
+    body = _mount(catalog=catalog).get("/entities/p1").json()
+    assert body["understanding"] == _UNDERSTANDING
+    assert body["my_rating"]["score"] == 3
+    assert (body["quality_score"], body["quality_rating_count"]) == (4.2, 5)
+    meta = body["understanding_meta"]
+    assert meta["model"] == "gemma4:31b"
+    assert meta["prompt_version"] == "understanding-v1"
+    assert meta["input_truncated"] is True and meta["clipped"] is False
+    for hidden in ("tokens_in", "tokens_out", "content_hash", "understanding_hash"):
+        assert hidden not in meta
+    assert catalog.my_rating_kwargs["understanding"] == _UNDERSTANDING
+    assert catalog.my_rating_kwargs["principal"]
+
+
+def test_older_rows_have_no_understanding_or_score():
+    body = _mount(catalog=FakeCatalog(get_result=_described_row())).get("/entities/p1").json()
+    assert body["understanding"] is None and body["understanding_meta"] is None
+    assert body["my_rating"] is None
+    assert (body["quality_score"], body["quality_rating_count"]) == (None, 0)
+
+
+def test_hidden_document_hides_its_understanding():
+    secret = _understood_row(
+        entity_id="secret", classification="confidential:legal", quality_score=1.5
+    )
+    catalog = FakeCatalog(get_result=secret)
+    client = _mount(catalog=catalog, opa=FakeOpa(deny_classifications={"confidential:legal"}))
+    resp = client.get("/entities/secret")
+    assert resp.status_code == 404
+    assert "whistleblowing" not in resp.text
+
+
+def test_list_items_carry_quality_and_accept_sort_and_quality_max():
+    catalog = FakeCatalog()
+    catalog.rows = [_understood_row()]
+    client = _mount(catalog=catalog)
+    resp = client.get("/entities", params={"sort": "quality", "quality_max": 2.5})
+    assert resp.status_code == 200
+    item = resp.json()["items"][0]
+    assert (item["quality_score"], item["quality_rating_count"]) == (4.2, 5)
+    assert catalog.last_list_kwargs["sort"] == "quality"
+    assert catalog.last_list_kwargs["quality_max"] == 2.5
+
+
+@pytest.mark.parametrize("params", [{"sort": "stars"}, {"quality_max": 6}, {"quality_max": 0}])
+def test_list_rejects_unknown_sort_and_out_of_range_quality(params):
+    assert _mount().get("/entities", params=params).status_code == 422
 
 
 # ---------------------------------------------------------------------------

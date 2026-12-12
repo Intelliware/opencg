@@ -1,4 +1,7 @@
+import { sql } from "./fixture-cli";
 import { expect, test } from "./fixtures";
+
+const lit = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 const isCodeChunk = (uri: string) => uri.includes("#symbol=");
 
@@ -102,4 +105,61 @@ test("an admin edits a document's description, and resets it", async ({ page, pi
   await expect(page.getByText(text, { exact: true })).toHaveCount(0);
   await expect(page.getByText(/^Edited( by .+)? on /)).toHaveCount(0);
   expect((await pipeline.entity(document!.entity_id)).description ?? null).toBe(original);
+});
+
+test("a user rates a document's understanding; the score updates without a reload", async ({ page, run }) => {
+  const [[entityId]] = sql(`
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+      AND tombstoned_at IS NULL AND understanding IS NOT NULL
+    ORDER BY source_uri DESC LIMIT 1`);
+  expect(entityId, "a document from this run with an understanding").toBeTruthy();
+  const comment = `Rated by the e2e suite for ${run.id}.`;
+
+  await page.goto(`/entities/${entityId}`);
+  const card = page.getByTestId("understanding-card");
+  await expect(card.getByText(/^Written by .+ on \d{1,2} \w{3} \d{4}/)).toBeVisible();
+  const group = card.getByRole("group", { name: "How well does this capture the document?" });
+  // The radios are visually hidden; a user clicks the star, which is their label.
+  await group.locator("label").filter({ hasText: "2, mostly wrong" }).click();
+  await expect(group.getByLabel("2, mostly wrong")).toBeChecked();
+  await card.getByLabel("Comment (optional)").fill(comment);
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(card.getByTestId("my-rating")).toHaveText("Your rating: 2 of 5");
+  await expect(card.getByTestId("quality-score")).not.toHaveText("Not rated yet");
+  const [[score, saved, count]] = sql(`
+    SELECT r.score, r.comment, e.quality_rating_count
+    FROM opencg.understanding_rating r JOIN opencg.entity e ON e.entity_id = r.entity_id
+    WHERE r.entity_id = ${lit(entityId)} ORDER BY r.created_at DESC LIMIT 1`);
+  expect([score, saved]).toEqual(["2", comment]);
+  expect(Number(count)).toBeGreaterThanOrEqual(1);
+});
+
+test("the Quality sort lists rated documents highest first", async ({ page, run }) => {
+  // Rate two of this run's documents first (5 and 1), so the sort has something to order.
+  const docs = sql(`
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+      AND tombstoned_at IS NULL AND understanding IS NOT NULL
+    ORDER BY source_uri LIMIT 2`).map(([id]) => id);
+  expect(docs.length, "two documents from this run with understandings").toBe(2);
+  for (const [i, id] of docs.entries()) {
+    await page.goto(`/entities/${id}`);
+    const card = page.getByTestId("understanding-card");
+    const label = i === 0 ? "5, exact" : "1, wrong";
+    await card.locator("label").filter({ hasText: label }).click();
+    await expect(card.getByLabel(label)).toBeChecked();
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card.getByTestId("my-rating")).toBeVisible();
+  }
+
+  await page.goto("/entities");
+  await page.getByLabel("Sort").selectOption("quality");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/[?&]sort=quality\b/);
+  const badges = page.getByTestId("quality-badge");
+  await expect(badges.first()).toBeVisible();
+  const values = (await badges.allTextContents()).map((text) => Number.parseFloat(text.replace("★", "")));
+  expect(values, "badges in descending order").toEqual([...values].sort((a, b) => b - a));
 });

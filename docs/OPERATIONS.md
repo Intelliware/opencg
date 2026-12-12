@@ -216,7 +216,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.edit`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
 
@@ -232,7 +232,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `graph.write`, `vocab.write`, `ingestion.run`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone and description-edit rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `entity.rate`, `graph.write`, `vocab.write`, `ingestion.run`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone, description-edit and rating rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -583,6 +583,30 @@ An admin can rewrite a description on the entity page, or reset it to the docume
 
 The backfill recomputes the description, owner and front matter from each row's stored text, tombstoned rows included. It keeps an admin's edited description and leaves every other column alone, including `updated_at` and `content_hash`. Rerun it after any upgrade that changes how descriptions are derived; a re-ingest does the same for the sources it touches.
 
+### Document understandings and quality scores
+
+Each document gets an **understanding**: the chat model's reading of it in at most 100 words, saying what it is, what it covers, who it is for and which documents or systems it relies on. It is shown on the entity page under the description. Anyone who can see the document can rate it from 1 ("wrong") to 5 ("exact"), and the mean of each person's latest rating is the document's **quality score**, shown as a badge on `/entities` with a Quality sort. A score from fewer than three people is labelled provisional. Nothing in retrieval or MCP uses the score yet.
+
+**What is sent to the model.** Ingestion sends each document's title, its declared type, owner, version and effective date, and its body up to about 6,000 tokens to the chat endpoint in `providers.chat`, the same endpoint graph extraction already sends every chunk to. The understanding is stored on the document and follows its access control, like the body; it is not in any retrieval result. If documents must not leave your network, point `providers.chat` at a local model, or turn understandings off.
+
+**When it runs.** Once a document and its chunks are written. It is skipped when the stored understanding was written for the same content, model and prompt, so re-ingesting unchanged sources costs nothing. A timeout, provider error or unusable reply is logged with the source, counted in `opencg_understanding_errors_total{reason}`, and leaves the stored understanding as it was; the ingest carries on. Tokens are counted in `opencg_tokens_total{stage="understand"}` and the cost metrics, and the ingest CLI prints how many were generated, skipped and failed.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__INGESTION__UNDERSTANDING__ENABLED` | `true` | Generate understandings at ingest. `false` makes no call and leaves stored ones as they are. |
+| `OPENCG__INGESTION__UNDERSTANDING__MAX_INPUT_TOKENS` | `6000` | How much of the body is sent (counted as characters ÷ 4). Longer documents are marked "from the first part of the document". |
+| `OPENCG__INGESTION__UNDERSTANDING__TIMEOUT_SECONDS` | `60` | Per-document deadline. |
+| `OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS` | `100` | Word limit; it can't be raised above 100. |
+
+**Upgrading an existing stack.** A volume created before understandings existed has no `understanding` column, and both services' `/readyz` return `503` naming `097_document_understanding.sql`. To add it and generate understandings for stored documents without re-ingesting:
+
+1. Apply the script: `make db-apply SQL=097_document_understanding.sql`. `/readyz` returns `200` again.
+2. See how many documents would be sent and roughly how many input tokens, with no model call: `make backfill-understanding DRY_RUN=1`.
+3. Run it: `make backfill-understanding`. Add `LIMIT=<n>` to stop after `n` documents. After each batch of 50 it prints documents generated, skipped and failed, tokens in and out, and the cost so far.
+4. Run it again. Success is `generated=0`: every document is skipped as current. A stopped run resumes the same way.
+
+`FORCE=1` regenerates every understanding, for example after changing the model. A new text restarts the document's quality score from ratings of that text; earlier ratings stay in `opencg.understanding_rating`, which is append-only.
+
 ## Changing the embedding profile
 
 The embedding profile says how text is wrapped before it is embedded: a query prefix, a document prefix, and a template that puts the document title and heading path before each chunk. Query and document vectors must come from the same profile, so changing any part of it, or the `retrieval.basics.document_profile` switch, means re-embedding everything.
@@ -855,6 +879,8 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
+| `opencg_understanding_errors_total` | `reason` (`timeout`, `provider`, `parse`) | ingestion |
+| `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |

@@ -97,6 +97,33 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
       expect(denials, "access_audit_log rows for bob's tombstone").toEqual([["deny", "insufficient_role"]]);
     });
 
+    test("a reader rates an understanding with the keyboard only", async ({ page, run }) => {
+      const [[entityId]] = sql(`
+        SELECT entity_id FROM opencg.entity
+        WHERE source_uri LIKE ${lit(`${run.prefix}%`)} AND parent_entity_id IS NULL
+          AND tombstoned_at IS NULL AND understanding IS NOT NULL
+        ORDER BY source_uri LIMIT 1`);
+      expect(entityId, "a document from this run with an understanding").toBeTruthy();
+      await page.goto(`/entities/${entityId}`);
+      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      const card = page.getByTestId("understanding-card");
+      // Tab into the group lands on its first star; two right arrows pick 3.
+      await card.getByLabel("1, wrong").focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await expect(card.getByLabel("3, partly right")).toBeChecked();
+      await page.keyboard.press("Tab"); // the comment
+      await page.keyboard.press("Tab"); // Save
+      await expect(card.getByRole("button", { name: "Save", exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(card.getByTestId("my-rating")).toHaveText("Your rating: 3 of 5");
+      const [[score]] = sql(`
+        SELECT score FROM opencg.understanding_rating
+        WHERE entity_id = ${lit(entityId)} AND principal_id = 'bob'
+        ORDER BY created_at DESC LIMIT 1`);
+      expect(score).toBe("3");
+    });
+
     test("a reader sees no Edit button on an entity's description", async ({ page, run }) => {
       const [[entityId]] = sql(`
         SELECT entity_id FROM opencg.entity

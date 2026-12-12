@@ -199,4 +199,47 @@ describe("EntityDetail inside the detail page", () => {
     );
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
+
+  it("shows the Understanding section on a document, with the score and rating control", () => {
+    render(
+      <EntityDetail
+        entity={{
+          ...base,
+          understanding: "A short policy that says how staff report wrongdoing and to whom.",
+          understanding_meta: { model: "gemma4:31b", generated_at: "2026-12-11T09:00:00Z" },
+          quality_score: 4.2,
+          quality_rating_count: 5,
+        }}
+        onRateUnderstanding={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Understanding")).toBeInTheDocument();
+    expect(screen.getByTestId("quality-score")).toHaveTextContent("4.2 · 5 ratings");
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+  });
+
+  it("says a document has no understanding yet", () => {
+    render(<EntityDetail entity={base} />);
+    expect(screen.getByText("No understanding yet.")).toBeInTheDocument();
+  });
+
+  it("shows no Understanding section on a chunk", () => {
+    render(<EntityDetail entity={{ ...base, parent_entity_id: "p0" }} />);
+    expect(screen.queryByText("Understanding")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("understanding-card")).not.toBeInTheDocument();
+  });
+
+  it("makes the rating read-only on a tombstoned document", () => {
+    render(
+      <EntityDetail
+        entity={{
+          ...base,
+          tombstoned_at: new Date("2026-06-12T00:00:00Z").toISOString(),
+          understanding: "A short policy that says how staff report wrongdoing and to whom.",
+        }}
+        onRateUnderstanding={vi.fn()}
+      />,
+    );
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+  });
 });

@@ -166,6 +166,35 @@ def test_repo_config_matches_the_defaults():
     assert repo_cfg.embeddings == openCGConfig().embeddings
     assert repo_cfg.retrieval.rerank == openCGConfig().retrieval.rerank
     assert repo_cfg.retrieval.compression == openCGConfig().retrieval.compression
+    assert repo_cfg.ingestion.understanding == openCGConfig().ingestion.understanding
+
+
+def test_understanding_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    u = load_config().ingestion.understanding
+    assert (u.enabled, u.max_input_tokens, u.timeout_seconds, u.max_words) == (
+        True,
+        6000,
+        60.0,
+        100,
+    )
+
+
+def test_understanding_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__ENABLED", "false")
+    monkeypatch.setenv("OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS", "80")
+    u = load_config().ingestion.understanding
+    assert u.enabled is False
+    assert u.max_words == 80
+
+
+def test_understanding_max_words_is_capped_at_100(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("ingestion:\n  understanding:\n    max_words: 150\n")
+    with pytest.raises(ValidationError, match="max_words"):
+        load_config(cfg_file)
 
 
 def _clear_rerank_env(monkeypatch):

@@ -39,6 +39,7 @@ from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_ver
 from opencg_ingestion.markdown import MARKDOWN_EXTS
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
+from opencg_ingestion.understand import is_current, understand_document
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +80,11 @@ class IngestionSummary:
     chunk_limit: int | None = None
     documents_truncated: bool = False
     chunks_truncated: bool = False
+    # add-document-understanding: understandings written, skipped as current, failed.
+    understandings_generated: int = 0
+    understandings_skipped: int = 0
+    understandings_failed: int = 0
+
     # Entities the removal sweep tombstoned; None when it did not run.
     tombstoned: int | None = None
 
@@ -141,19 +147,27 @@ async def ingest_documents(
         distance=cfg.qdrant.distance,
     )
     embeddings = build_embeddings(cfg)
-    # Chat client for LLM-based text extraction. The text extractor is the
-    # only caller; for code files we use graphifyy and skip chat entirely.
+    # Chat client for LLM-based text extraction (per text chunk; code files use
+    # graphifyy) and the document understanding (per parent document). Both are
+    # switched on their own and skipped when no chat endpoint is configured.
+    understanding_cfg = cfg.ingestion.understanding
+    extract_on = cfg.providers.extraction.enabled
+    understand_on = understanding_cfg.enabled
     chat: ChatProvider | None = None
     vocabulary: list[str] = []
-    if cfg.providers.extraction.enabled:
-        chat = build_chat(cfg.endpoint_for("chat"))
+    chat_endpoint = cfg.endpoint_for("chat")
+    if (extract_on or understand_on) and chat_endpoint is not None and chat_endpoint.base_url:
+        chat = build_chat(chat_endpoint)
+    understand_on = understand_on and chat is not None
     await catalog.connect()
-    if chat is not None:
+    if chat is not None and extract_on:
         try:
             vocabulary = await load_vocabulary(catalog, cfg.tenant)
         except Exception as exc:
+            # Without vocabulary the extractor would emit garbage; the
+            # understanding doesn't need it.
             log.warning("could not load relationship vocabulary: %s", exc)
-            chat = None  # without vocab the extractor would emit garbage
+    understood = {"generated": 0, "skipped": 0, "failed": 0}
     parents = 0
     chunks_total = 0
     documents_truncated = False
@@ -299,7 +313,7 @@ async def ingest_documents(
                 # written below. For text chunks (markdown, yaml, etc.), each
                 # chunk individually gets the LLM extractor. Best-effort —
                 # a failed chunk doesn't abort the loop.
-                if not code and chat is not None and vocabulary:
+                if not code and chat is not None and extract_on and vocabulary:
                     try:
                         result, _telemetry = await extract_for_chunk(
                             chunk_text=ch.text,
@@ -339,6 +353,12 @@ async def ingest_documents(
                 except Exception as exc:
                     log.warning("graph_writer failed for %s: %s", doc.source_uri, exc)
 
+            # The document's understanding, once its chunks are written (D4).
+            # Best-effort: never fails the ingest.
+            if understand_on and chat is not None:
+                outcome = await _understand(catalog, chat, cfg, doc)
+                understood[outcome] += 1
+
         if sweep is not None:
             if documents_truncated or chunks_truncated:
                 run_span.set_attribute("tombstone_skipped", True)
@@ -351,6 +371,8 @@ async def ingest_documents(
     finally:
         run_span.set_attribute("documents", parents)
         run_span.set_attribute("chunks", chunks_total)
+        for key, count in understood.items():
+            run_span.set_attribute(f"understandings_{key}", count)
         run_cm.__exit__(None, None, None)
         await catalog.close()
         await vector.close()
@@ -364,8 +386,50 @@ async def ingest_documents(
         chunk_limit=max_chunks,
         documents_truncated=documents_truncated,
         chunks_truncated=chunks_truncated,
+        understandings_generated=understood["generated"],
+        understandings_skipped=understood["skipped"],
+        understandings_failed=understood["failed"],
         tombstoned=tombstoned,
     )
+
+
+async def _understand(catalog: CatalogStore, chat: ChatProvider, cfg: openCGConfig, doc) -> str:
+    """Generate and store one document's understanding: `generated`, `skipped` or `failed`.
+
+    Skipped when the stored one was written for the same content, model and
+    prompt (D4). Every error is caught: the ingest goes on.
+    """
+    try:
+        stored = await catalog.understanding_state(tenant=cfg.tenant, entity_id=doc.entity_id)
+        if is_current(stored, content_hash=doc.content_hash, model=chat.model):
+            return "skipped"
+        fields = dict(doc.metadata.get("front_matter") or {})
+        if doc.owner:
+            fields["owner"] = doc.owner
+        outcome = await understand_document(
+            chat=chat,
+            understanding_cfg=cfg.ingestion.understanding,
+            tenant=cfg.tenant,
+            entity_id=doc.entity_id,
+            source_uri=doc.source_uri,
+            title=doc.title,
+            body=doc.body,
+            content_hash=doc.content_hash,
+            fields=fields,
+        )
+        result = outcome.understanding
+        if result is None:
+            await catalog.record_understanding_failure(
+                tenant=cfg.tenant, entity_id=doc.entity_id, reason=outcome.reason or "provider"
+            )
+            return "failed"
+        await catalog.store_understanding(
+            tenant=cfg.tenant, entity_id=doc.entity_id, text=result.text, meta=result.meta
+        )
+        return "generated"
+    except Exception as exc:
+        log.warning("understanding not stored for %s: %s", doc.source_uri, exc)
+        return "failed"
 
 
 def _sweep_audit_row(*, sweep: Sweep, tenant: str, entity_id: str, run_id: str) -> dict:

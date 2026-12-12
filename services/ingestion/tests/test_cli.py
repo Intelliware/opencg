@@ -42,7 +42,7 @@ def test_git_cli_reports_limits_and_truncation(monkeypatch):
     assert result.exit_code == 0
     assert "limits=max_documents=1,max_chunks=2" in result.output
     assert "truncated=documents,chunks" in result.output
-    assert result.output.rstrip().endswith("tombstoned=skipped")
+    assert result.output.splitlines()[0].endswith("tombstoned=skipped")
 
 
 def test_git_cli_reports_the_tombstone_count(monkeypatch):
@@ -55,4 +55,4 @@ def test_git_cli_reports_the_tombstone_count(monkeypatch):
     result = CliRunner().invoke(main, ["git", "https://example.com/repo.git"])
 
     assert result.exit_code == 0
-    assert result.output.rstrip().endswith("truncated=none tombstoned=5")
+    assert result.output.splitlines()[0].endswith("truncated=none tombstoned=5")
