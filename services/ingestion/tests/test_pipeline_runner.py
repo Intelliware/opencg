@@ -125,8 +125,8 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _Embeddings)
-    monkeypatch.setattr(pipeline_runner, "OllamaChat", _Chat)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
+    monkeypatch.setattr(pipeline_runner, "build_chat", lambda cfg: _Chat())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "extract_for_chunk", timeout_extract)
@@ -165,7 +165,7 @@ async def test_document_limit_stops_before_second_parent(monkeypatch):
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _Embeddings)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
@@ -217,8 +217,8 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _Embeddings)
-    monkeypatch.setattr(pipeline_runner, "OllamaChat", _Chat)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
+    monkeypatch.setattr(pipeline_runner, "build_chat", lambda cfg: _Chat())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "extract_for_chunk", extract)
@@ -272,7 +272,7 @@ def _text_only(monkeypatch):
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _Embeddings)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "load_vocabulary", vocab)
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
@@ -462,7 +462,7 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _RecordingCatalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _RecordingVector)
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", _RecordingEmbeddings)
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _RecordingEmbeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
     monkeypatch.setattr(pipeline_runner, "is_code_path", lambda path: False)
     monkeypatch.setattr(
@@ -499,3 +499,40 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
         assert "embed_profile_fingerprint" not in payloads[0]
     assert payloads[0]["text"] == "the fee is ten"
     assert bodies[-1] == "the fee is ten"  # the chunk row stores the raw text
+
+
+class _FlakyEmbeddings(_Embeddings):
+    """Answers chunk 0 with `failure`, every other chunk normally."""
+
+    failure: ClassVar[BaseException] = RuntimeError("unset")
+
+    async def embed(self, text: str) -> EmbeddingResult:
+        if "document 0" in text:
+            raise self.failure
+        return await super().embed(text)
+
+
+@pytest.mark.asyncio
+async def test_invalid_embedding_response_skips_the_chunk(monkeypatch, caplog):
+    from opencg_pipeline.providers import ProviderResponseError
+
+    _text_only(monkeypatch)
+    _FlakyEmbeddings.failure = ProviderResponseError("embeddings response has no `data` list")
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _FlakyEmbeddings())
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+    # Document 1's chunk is embedded and stored; document 0's is logged and skipped.
+    assert len(_Vector.upserts) == 1
+    assert "embed failed for git://repo/0.md chunk 0" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_ollama_missing_embedding_still_fails_the_run(monkeypatch):
+    _text_only(monkeypatch)
+    _FlakyEmbeddings.failure = RuntimeError("Ollama returned no embedding")
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _FlakyEmbeddings())
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    with pytest.raises(RuntimeError, match="no embedding"):
+        await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)

@@ -298,6 +298,7 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction. |
 | `OPENCG__PROVIDERS__CHAT__MODEL` | `gemma4:31b` | Independently configurable extraction model. |
 | `OPENCG__PROVIDERS__CHAT__API_KEY` | empty | Secret bearer token for the chat endpoint. |
+| `OPENCG__PROVIDERS__CHAT__ADAPTER` (and `__EMBEDDINGS__`, `__RERANK__`) | unset | Which client speaks to the endpoint: `ollama`, `openai-compatible` or `rerank-api`. Unset keeps today's client. See "Choosing model providers". |
 | `OPENCG__RETRIEVAL__DEFAULT_TOP_K` | `20` | Per-leg retrieval limit. |
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
@@ -590,6 +591,50 @@ Until then, retrieval works but ranks worse. Each pipeline process logs one warn
 
 **Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
 
+## Choosing model providers
+
+openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn it on, a reranker. Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat` and `rerank`. This section is for operators who want to run one of them somewhere other than the default.
+
+Each endpoint has two names. The **provider** is a label: tokens, cost, errors and traces are counted under it, and prices are looked up by provider and model. The **adapter** is the client that speaks to the server. One adapter can serve many labels, so a vLLM server and OpenAI can both use the OpenAI-compatible adapter under the labels `vllm` and `openai`.
+
+| Adapter | Serves | Speaks to |
+|---|---|---|
+| `ollama` | embeddings, chat | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
+| `openai-compatible` | embeddings, chat | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
+| `rerank-api` | rerank | `/v1/rerank`, as served by the bundled llama.cpp reranker |
+
+With no `adapter` set, embeddings and chat use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
+
+**What leaves your network.** Every ingested chunk is sent to the embeddings endpoint, of every classification, confidential included, and so is every query. Chunks sent for extraction go to the chat endpoint. Point either at a hosted provider only if your data may go there. The ingestion service's `/readyz` also makes one small embedding call each time it is checked; compose's own health checks use `/healthz`, so it runs only when you or your monitoring call it.
+
+### Pointing chat at an OpenAI-compatible server
+
+1. Add these lines to `.env`, with your server's values. `<base-url>` is the API root including its version path, such as `http://vllm:8000/v1`; `<label>` is the name you want in metrics and prices, such as `vllm`.
+
+   ```bash
+   OPENCG__PROVIDERS__CHAT__ADAPTER=openai-compatible
+   OPENCG__PROVIDERS__CHAT__PROVIDER=<label>
+   OPENCG__PROVIDERS__CHAT__BASE_URL=<base-url>
+   OPENCG__PROVIDERS__CHAT__MODEL=<model>
+   OPENCG__PROVIDERS__CHAT__API_KEY=<API_KEY>
+   ```
+
+2. Run `make up-d` to recreate the ingestion service with the new settings.
+3. Ingest a source. The ingest output shows a line such as `chat: vllm:<model> (adapter openai-compatible)`, and the ingestion service's `/metrics` shows `opencg_tokens_total{stage="graph_extract_text",provider="<label>"}`.
+
+The server must accept JSON mode (`response_format: {"type": "json_object"}`), because extraction asks for a JSON reply. A server that rejects it fails each chunk's extraction, which is counted in `opencg_extractor_errors_total` and never stops the ingest. Smoke tests (by default) and the end-to-end stack keep using their own chat stub whatever you set here, and so does the demo with `DEMO_STUB=1`. The default demo seed and `make smoke-cloud` use the chat endpoint you configure, so they call it too.
+
+### Pointing embeddings at an OpenAI-compatible server
+
+Embeddings work the same way with `OPENCG__PROVIDERS__EMBEDDINGS__*`, with one difference. While `OPENCG__PROVIDERS__EMBEDDINGS__ADAPTER` is unset, the embedding model's address, name and key come from the `OPENCG__OLLAMA__*` settings, as they always have. Once you set the adapter, the `OPENCG__PROVIDERS__EMBEDDINGS__*` settings are used alone and the `OPENCG__OLLAMA__*` ones are ignored for embeddings, so set the adapter, provider, base URL and model. Leave `__API_KEY` out, or empty, when your server needs no key.
+
+The pipeline's `/readyz` reports the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`), so you can check which client is running. A new embedding model usually needs a new vector size, embedding profile and a re-ingest: see [Changing the embedding profile](#changing-the-embedding-profile) and [Swapping the embedding model](#swapping-the-embedding-model).
+
+### Pricing a hosted model
+
+No price rows ship for hosted OpenAI-compatible models. Until you add one, a model's tokens are counted as **unpriced**, never as free: they go to `opencg_cost_unpriced_tokens_total`, and the admin UI shows "unpriced". To price it, add a row with your `<label>` and model to `observability.pricing`, as described in [Pricing](#pricing).
+
+
 ## Answerability coverage
 
 Coverage tells the AI tool how well the returned fragments support the question, so it can say it can't find an answer rather than answer from weak context. Each retrieval then reports which words of the question appear in the fragments it returns, and a level from `strong` to `none`. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) shows what the model reads.
@@ -698,7 +743,8 @@ Procedure to swap (full reset):
 ```bash
 make down-v
 # Edit opencg.yaml: ollama.embedding_model AND qdrant.vector_size
-# (also update .env's OPENCG__OLLAMA__EMBEDDING_MODEL)
+# (also update .env's OPENCG__OLLAMA__EMBEDDING_MODEL, or
+# OPENCG__PROVIDERS__EMBEDDINGS__MODEL once its adapter is set)
 make up-d
 # First start re-pulls the new model.
 make ingest-git REPO=<your repo>
@@ -798,7 +844,7 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 
-Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
+Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker, or the label you chose for another provider (see [Choosing model providers](#choosing-model-providers)). An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 
 **Ingestion multiprocess metrics.** The ingestion server and the CLI runs started with `docker compose exec` (`make ingest-git`, the smoke) share one container. `PROMETHEUS_MULTIPROC_DIR=/run/opencg-metrics` (a tmpfs) makes every process write its counters there, and the server's `/metrics` sums them, so CLI runs are counted after the process exits. The directory is emptied at every container start (a fresh tmpfs, and the compose `command` clears it before starting the server), so counters reset when the container restarts; Prometheus `rate()` and `increase()` handle that. A multiprocess registry only lists families some process has written to, so a family appears after its first event.
 

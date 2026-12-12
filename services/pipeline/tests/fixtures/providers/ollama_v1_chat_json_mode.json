@@ -1,0 +1,46 @@
+{
+  "source": "captured 2026-12-11 from a throwaway ollama/ollama:0.30.7 container's OpenAI-compatible route (outside the compose stack, no hosted provider); model qwen2.5:0.5b, JSON mode",
+  "request": {
+    "path": "/v1/chat/completions",
+    "body": {
+      "model": "qwen2.5:0.5b",
+      "stream": false,
+      "response_format": {
+        "type": "json_object"
+      },
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a careful information extractor. Produce ONLY a JSON object with two arrays: \"concepts\" and \"relations\"."
+        },
+        {
+          "role": "user",
+          "content": "Text:\nThe wire transfer service depends on the payments gateway."
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "id": "chatcmpl-495",
+    "object": "chat.completion",
+    "created": 1796961475,
+    "model": "qwen2.5:0.5b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\n  \"concepts\": [\n    \"Wire Transfer Service\",\n    \"Payments Gateway\"\n  ],\n  \"relations\": [\n    {\n      \"relation\": \"service to payment gateway\",\n      \"value\": \"wire transfer service → payments gateway\"\n    }\n  ]\n}"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 49,
+      "completion_tokens": 55,
+      "total_tokens": 104
+    }
+  }
+}

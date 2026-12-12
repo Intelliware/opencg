@@ -215,59 +215,106 @@ def test_guard_runs_before_the_response():
     assert dep.scope == "function"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("warning", [None, "chat model 'x' is unavailable"])
-async def test_readyz_warnings_only_when_present(monkeypatch, warning):
-    class _Conn:
-        async def execute(self, *_a):
-            return None
+# --- /readyz embedding probe (add-provider-adapters) ------------------------------
 
-    class _Acquire:
-        async def __aenter__(self):
-            return _Conn()
 
-        async def __aexit__(self, *_a):
-            return False
+class _ReadyConn:
+    async def execute(self, sql: str):
+        return None
 
-    class _Pool:
-        def acquire(self):
-            return _Acquire()
 
-    class _Catalog:
-        def _require_pool(self):
-            return _Pool()
+class _ReadyPool:
+    def acquire(self):
+        import contextlib
 
-    class _Qdrant:
-        def __init__(self, **_k):
-            pass
+        @contextlib.asynccontextmanager
+        async def _cm():
+            yield _ReadyConn()
 
-        async def get_collections(self):
-            return None
+        return _cm()
 
-        async def close(self):
-            return None
 
-    class _Emb:
-        def __init__(self, **_k):
-            pass
+class _Qdrant:
+    def __init__(self, url: str) -> None:
+        return None
 
-        async def embed(self, _t):
-            return None
-
-        async def close(self):
-            return None
-
-    async def _no_missing(_conn):
+    async def get_collections(self):
         return []
 
-    monkeypatch.setattr(srv.schema, "missing_schema", _no_missing)
+    async def close(self) -> None:
+        return None
+
+
+class _ProbeEmbeddings:
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+        self.closed = False
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        if self.fail:
+            raise RuntimeError("connection refused")
+        return EmbeddingResult(vector=[0.1], tokens_in=2, model="probe-model", provider="probe")
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _probe_state(monkeypatch, embeddings: _ProbeEmbeddings) -> None:
+    from types import SimpleNamespace
+
+    async def no_missing(conn):
+        return {}
+
+    monkeypatch.setattr(srv.schema, "missing_schema", no_missing)
     monkeypatch.setattr(srv, "AsyncQdrantClient", _Qdrant)
-    monkeypatch.setattr(srv, "OllamaEmbeddings", _Emb)
+    monkeypatch.setattr(srv, "build_embeddings", lambda cfg: embeddings)
+    monkeypatch.setattr(
+        srv.app,
+        "state",
+        SimpleNamespace(
+            cfg=openCGConfig(), catalog=SimpleNamespace(_require_pool=lambda: _ReadyPool())
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_tokens_are_counted(monkeypatch):
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "readyz_probe",
+        "model": "probe-model",
+        "provider": "probe",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    embeddings = _ProbeEmbeddings(fail=False)
+    _probe_state(monkeypatch, embeddings)
+    assert await srv.readyz() == {"status": "ready"}
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 2
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_failure_is_labelled_embeddings(monkeypatch):
+    from fastapi import HTTPException
+
+    embeddings = _ProbeEmbeddings(fail=True)
+    _probe_state(monkeypatch, embeddings)
+    with pytest.raises(HTTPException) as err:
+        await srv.readyz()
+    assert err.value.status_code == 503
+    assert err.value.detail == "embeddings: connection refused"
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    _probe_state(monkeypatch, _ProbeEmbeddings(fail=False))
     monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
-    srv.app.state.cfg = openCGConfig.model_validate({})
-    srv.app.state.catalog = _Catalog()
     body = await srv.readyz()
-    if warning:
-        assert body == {"status": "ready", "warnings": [warning]}
-    else:
-        assert body == {"status": "ready"}
+    assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})

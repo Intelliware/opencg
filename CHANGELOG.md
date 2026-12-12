@@ -22,6 +22,12 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Model provider adapters** (`add-provider-adapters`): embeddings and chat can run on any OpenAI-compatible server (vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes) by configuration alone.
+  - A new `adapter` setting per endpoint (`OPENCG__PROVIDERS__CHAT__ADAPTER` and the same for `EMBEDDINGS` and `RERANK`) picks the client: `ollama`, `openai-compatible` or `rerank-api`. Unset, every endpoint keeps the client it used before, so existing stacks are unchanged; an adapter that can't serve its endpoint stops the services at start-up.
+  - Every model call goes through a provider protocol (`EmbeddingProvider`, `ChatProvider`, `Reranker`) and one registry, which logs each endpoint once as `provider:model` with its adapter, never its key or URL. The OpenAI-compatible clients report tokens from the response's `usage`, trace and count errors like the Ollama clients, and are tested only against recorded responses.
+  - Once `OPENCG__PROVIDERS__EMBEDDINGS__ADAPTER` is set, the embeddings endpoint takes its address, model and key from `OPENCG__PROVIDERS__EMBEDDINGS__*` instead of `OPENCG__OLLAMA__*`. The pipeline's `/readyz` reports `embedding_provider` and `embedding_adapter` beside `embedding_model`, which now names the model actually in use.
+  - The ingestion `/readyz` probe counts its embedding tokens (`stage="readyz_probe"`) and labels a failure `embeddings:`. Ingest skips a chunk whose OpenAI-compatible embedding response is malformed, as it does on an HTTP error.
+  - See `docs/OPERATIONS.md` "Choosing model providers". An Anthropic adapter is a separate roadmap item, `add-anthropic-adapter`.
 - **Reranking and compression** (`add-rerank-and-compression`), both off by default until the benchmark keeps them:
   - a rerank stage after access control scores up to `max(top_k, 20)` allowed candidates with a local cross-encoder (`bge-reranker-v2-m3` on a pinned llama.cpp server, the optional `reranker` service in the `rerank` compose profile, `make up-d RERANK=1`) and keeps the best `top_k`. It goes through a new `Reranker` provider protocol and `/v1/rerank` adapter, counts its tokens and zero cost under `stage="rerank"`, and falls back to fused order if the reranker fails;
   - a compression stage drops duplicate text, then whole fragments that don't fit the budget, and shortens the best fragment (marked ` […]`) only when nothing whole fits;
