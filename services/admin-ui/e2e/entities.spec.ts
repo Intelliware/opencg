@@ -17,6 +17,8 @@ test("browse, paginate, open detail and lineage, then tombstone a run chunk", as
 
   await test.step("filter to git and find the run's chunk", async () => {
     await page.goto("/entities");
+    // The loading state renders a disabled copy of the filters until the list streams in.
+    await expect(page.getByText(/ matching · showing /)).toBeVisible();
     await page.getByPlaceholder("source (e.g. git)").fill("git");
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/[?&]source=git\b/);
@@ -155,6 +157,7 @@ test("the Quality sort lists rated documents highest first", async ({ page, run 
   }
 
   await page.goto("/entities");
+  await expect(page.getByText(/ matching · showing /)).toBeVisible();
   await page.getByLabel("Sort").selectOption("quality");
   await page.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(/[?&]sort=quality\b/);
