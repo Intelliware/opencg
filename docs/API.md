@@ -16,22 +16,77 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 | Method and path | Purpose |
 |---|---|
-| `GET /healthz` · `GET /readyz` | Liveness; readiness of Postgres and Qdrant, plus the active embedding model and vector size |
+| `GET /healthz` · `GET /readyz` | Liveness; readiness of Postgres and Qdrant, plus the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`) and the vector size. It never reports a base URL or key |
 | `GET /metrics` | Prometheus metrics, including `opencg_tokens_total{stage,model,provider,tenant,direction}` |
 | `POST /retrieve` | Run the retrieval pipeline (body below); returns fragments, a per-stage `usage` envelope and the context hash; writes one audit row |
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |
+| `GET /audit/search?correlation_id=&principal=&tool=&entity_id=&since=&until=&limit=&before=` | Search retrieval audit rows, newest first, a page at a time (admin only by default; below) |
+| `POST /audit/{id}/legal-hold` | Place a legal hold on one retrieval audit row (admin only by default); a hold can't be cleared |
 
 `POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
+
+The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
+
+It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
+
+`GET /audit/search` finds retrieval audit rows in your tenant. Every filter is optional, and filters combine:
+
+- `correlation_id`, `principal` and `tool` match exactly;
+- `entity_id` (a UUID) matches retrievals that considered that entity, whether it was returned, denied or dropped;
+- `since` (inclusive) and `until` (exclusive) are ISO 8601 times with an offset, such as `2026-12-01T00:00:00Z`;
+- `limit` is 1 to 200 (default 50), and `before` takes the previous page's `next_cursor`.
+
+The response is `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item has the fields of `GET /audit/recent` plus `legal_hold`. A bad value, such as a time without an offset, a Unix timestamp or `since` not before `until`, returns `422`.
+
+`POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`, and an `{id}` that isn't a whole number from 1 to 2⁶³−1, written without a sign or leading zeros, returns `422`.
+
+Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 
 ### Catalogue and ingestion
 
 | Method and path | Purpose |
 |---|---|
-| `GET /entities?source=&classification=&freshness_state=&limit=&offset=` | Paginated entity list, newest first; entities the caller may not see are not listed |
+| `GET /entities?source=&classification=&freshness_state=&sort=&quality_max=&limit=&offset=` | Paginated entity list, newest first (or by quality with `sort=quality`); lists and counts only the entities you may see |
+| `GET /entities/sources` | Your visible entity counts per source, largest first: `{items: [{source, count}], total}` |
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
+| `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
+| `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
+
+Every entity in the list and the detail carries three short fields, each `null` when absent:
+
+- `description`: one line of plain text, at most 300 characters, that says what the entity is about. Ingestion takes it from the document's own text with no model call: its front-matter `summary`, else its first prose paragraph, else a code file's docstring or leading comment. A chunk gets its own, from its own text. An admin can rewrite it.
+- `owner`: the `owner` the document declares in its front matter.
+- `doc_type`: the document type it declares in its front matter, such as `policy` or `runbook`.
+
+In the detail, each lineage entry (the parent and every chunk) also has its `description`, and `metadata` holds `description_source` (where the text came from, or `edited`), `description_derived` (the document's own text) and, on documents with front matter, `front_matter` (the declared type, version, dates and links). These fields follow the entity's access control: an entity you may not see is not listed, its detail is a `404`, and so its description is never returned.
+
+`PATCH /entities/{id}` takes `{"description": "<text>"}` or `{"description": null}`. Text is trimmed and must be 1 to 300 characters on one line; any other value or key returns `422` with `code: invalid_arguments`. `null` resets the description to the document's own text. OPA authorises it as the `entity.edit` action, which only `admin` has. An entity you may not see is a `404`, and a tombstoned one is a `409` with `code: tombstoned`. The response is the updated list item, and every edit is recorded in `opencg.entity_edit_log`.
+
+
+The entity list, the source counts and vector search show only what you may see, and say nothing about the rest:
+
+- Each `GET /entities` page is full while visible entities remain, and `total` counts visible entities only. A `classification` filter you may not see returns no items and `total: 0`, just like a classification no entity has.
+- `GET /entities/sources` counts the same entities as an unfiltered `GET /entities`, tombstoned ones included, so its `total` equals the list's `total`.
+- `POST /search/vector` returns `top_k` hits whenever that many visible, live entities match, after scanning at most 1,000 points.
+- If the access policy can't be reached, these routes return `503` with the body `{"code": "policy_unavailable", "message": "access policy unavailable"}`.
+
+#### Understandings and quality scores
+
+A document's **understanding** is a model's reading of the whole document in at most 100 words: what it is, what it covers, who it is for and what it relies on. Ingestion writes it with the configured chat model; chunks never get one. People rate it, and the ratings give the document a **quality score**: the mean of each person's latest score on the current understanding, from 1.00 to 5.00. Nothing in retrieval or MCP reads either field.
+
+The detail of a document adds:
+
+- `understanding`: the text, or `null` before one is written.
+- `understanding_meta`: `model`, `prompt_version`, `generated_at`, `input_truncated` (only the first part of a long document was read), `clipped` (the reply was cut to 100 words) and `last_error` (why the last attempt failed: `timeout`, `provider` or `parse`).
+- `quality_score` and `quality_rating_count`: `null` and `0` until the first rating.
+- `my_rating`: your own latest rating of the current text, `{score, comment, created_at}`, or `null`. Other people's ratings and comments are never returned.
+
+List items carry `quality_score` and `quality_rating_count`. `sort=quality` lists the highest score first and unrated entities last; `quality_max=<1-5>` keeps entities scored at or below it. These fields follow the entity's access control, like its body.
+
+`POST /entities/{id}/understanding/rating` takes `{"score": <1-5>}` with an optional `"comment"` of at most 500 characters. Any other key or value returns `422` with `code: invalid_arguments`. OPA authorises it as the `entity.rate` action, which `reader` and `admin` have, and the document must be one you may see, or the response is a `404`. A chunk is a `409` with `code: not_a_document`, a document without an understanding `no_understanding`, and a tombstoned one `tombstoned`. Rating again replaces your earlier score in the mean, and every rating is kept in `opencg.understanding_rating`. The response is `{quality_score, quality_rating_count, my_rating}`.
 
 ### Knowledge graph
 
@@ -53,7 +108,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
 | `GET /connectors` | Available connectors (`git` and `custom-api` supported; Confluence and web deferred), each with its configured sources |
 | `POST /run/git` | Start a one-off git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs |
+| `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs, with `parents`, `chunks` and `tombstoned` counts |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
@@ -61,7 +116,7 @@ Each `/connectors` entry has `name`, `supported`, `reason` (for deferred connect
 
 Each `/runs/recent` entry also has `source` (the configured source, or `null` for a one-off run), `trigger` (`manual`, `schedule` or `retry`), `tombstoned` and `embed_errors`. Scheduled runs have no `repo` and are requested by `opencg-scheduler`.
 
-The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `source <name>` or `re-extract`) offers the same ingest, a run of one configured source, and re-extraction, without the URL restrictions for one-off runs. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
+The CLI inside the container (`python -m opencg_ingestion.cli git <url>`, `source <name>`, `re-extract`, `backfill-descriptions` or `backfill-understanding`) offers the same ingest, a run of one configured source, re-extraction and the description and understanding backfills, without the URL restrictions for one-off runs. See [`OPERATIONS.md`](./OPERATIONS.md#ingestion).
 
 ## MCP server (`http://localhost:8181`, or stdio)
 

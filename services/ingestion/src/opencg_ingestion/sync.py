@@ -3,8 +3,11 @@
 `run_source` is the only place a connector is driven. It resolves the run's
 secrets, reads the source's saved cursor, lists and fetches in a worker thread,
 hands the documents to `ingest_documents`, tombstones the deletions the
-connector reported, and saves the source's state. One-off runs (`POST /run/git`,
-`opencg-ingest git`) pass `transient=True` and keep no state.
+connector reported (and, for a connector that sweeps, what a complete listing no
+longer holds), and saves the source's state. One-off runs (`POST /run/git`,
+`opencg-ingest git`) pass `transient=True` and keep no state. Every line a run
+logs, up to its final "ingestion run finished" line, carries
+`correlation_id = run_id`.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from typing import Any
 from opencg_pipeline.security import insert_access_row, write_access_row
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared.config import IngestionSourceCfg, openCGConfig
+from opencg_shared.logs import correlation_scope
 from opencg_shared.metrics import record_ingestion_run, record_ingestion_skip
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
@@ -35,7 +39,14 @@ from opencg_ingestion.connectors.base import (
     valid_prefix,
 )
 from opencg_ingestion.connectors.registry import connector_class
-from opencg_ingestion.pipeline_runner import IngestionSummary, ingest_documents
+from opencg_ingestion.pipeline_runner import (
+    CLI_ACTOR,
+    IngestionSummary,
+    RunActor,
+    Sweep,
+    access_row,
+    ingest_documents,
+)
 from opencg_ingestion.source_state import SourceState, SourceStateStore
 from opencg_ingestion.sources import (
     redact,
@@ -51,16 +62,6 @@ SERVICE = "ingestion"
 ONE_OFF_NAME = "one-off"
 
 
-@dataclass(frozen=True)
-class RunActor:
-    """Who a run acts for, as written on its access-audit rows."""
-
-    principal: str
-    roles: tuple[str, ...] = ()
-    auth_method: str = "cli"
-
-
-CLI_ACTOR = RunActor("opencg-ingest", (), "cli")
 SCHEDULER_ACTOR = RunActor("opencg-scheduler", (), "scheduler")
 
 
@@ -83,6 +84,7 @@ def one_off_git_source(repo_url: str, classification: str = "internal") -> Inges
 
 @dataclass
 class _Collected:
+    prefix: str
     documents: list[Document]
     plans: dict[str, ChunkPlan]
     change_set: ChangeSet
@@ -169,27 +171,29 @@ def _collect(
             document.classification = classification
             plans[document.source_uri] = connector.chunk(document)
             documents.append(document)
-    return _Collected(documents, plans, change_set, deleted, unmapped, skipped, held)
+    return _Collected(prefix, documents, plans, change_set, deleted, unmapped, skipped, held)
 
 
 def _access_row(
     *, cfg: openCGConfig, actor: RunActor, run_id: str, action: str, resource: str, reason: str
 ) -> dict[str, Any]:
-    return {
-        "correlation_id": run_id,
-        "service": SERVICE,
-        "principal": actor.principal,
-        "roles": list(actor.roles),
-        "tenant": cfg.tenant,
-        "auth_method": actor.auth_method,
-        "action": action,
-        "resource": resource,
-        "decision": "allow",
-        "reason": reason,
-        # No OPA decision is made per run or per entity (design D6, D9).
-        "policy_package": None,
-        "policy_revision": None,
-    }
+    return access_row(
+        tenant=cfg.tenant,
+        actor=actor,
+        run_id=run_id,
+        action=action,
+        resource=resource,
+        reason=reason,
+    )
+
+
+async def _database_now(cfg: openCGConfig) -> datetime:
+    catalog = CatalogStore(cfg.postgres.url)
+    await catalog.connect()
+    try:
+        return await catalog.now()
+    finally:
+        await catalog.close()
 
 
 async def _tombstone_uris(
@@ -199,8 +203,13 @@ async def _tombstone_uris(
     actor: RunActor,
     run_id: str,
     reason: str,
+    written_before: datetime | None = None,
 ) -> int:
-    """Tombstone each URI's live chunks, then its document (design D6)."""
+    """Tombstone each URI's live chunks, then its document (design D6).
+
+    With `written_before`, a row another run rewrote since this one started is
+    left alone (D13).
+    """
     tenant = cfg.tenant
     count = 0
     for uri in uris:
@@ -221,7 +230,9 @@ async def _tombstone_uris(
             async def audit(conn: Any, row: dict[str, Any] = row) -> None:
                 await insert_access_row(conn, row)
 
-            if await catalog.tombstone(tenant=tenant, entity_id=entity_id, on_conn=audit):
+            if await catalog.tombstone(
+                tenant=tenant, entity_id=entity_id, on_conn=audit, written_before=written_before
+            ):
                 count += 1
     return count
 
@@ -239,9 +250,45 @@ async def run_source(
 ) -> IngestionSummary:
     """Run one source once. Raises on failure (redacted as `SourceRunError` when needed)."""
     run_id = run_id or f"ingest-{uuid.uuid4()}"
+    with correlation_scope(run_id):
+        return await _run_source(
+            source,
+            cfg,
+            transient=transient,
+            run_id=run_id,
+            actor=actor,
+            use_cursor=use_cursor,
+            max_documents=max_documents,
+            max_chunks=max_chunks,
+        )
+
+
+def _log_finished(status: str, started: float, **fields: Any) -> None:
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    level = logging.INFO if status == "succeeded" else logging.ERROR
+    log.log(
+        level,
+        "ingestion run finished",
+        extra={"fields": {"status": status, **fields, "duration_ms": duration_ms}},
+    )
+
+
+async def _run_source(
+    source: IngestionSourceCfg,
+    cfg: openCGConfig,
+    *,
+    transient: bool,
+    run_id: str,
+    actor: RunActor,
+    use_cursor: bool,
+    max_documents: int | None,
+    max_chunks: int | None,
+) -> IngestionSummary:
     connector_cls = connector_class(source.connector)
     name = connector_cls.name
     label = name if transient else f"source {source.name!r}"
+    # The finish line names a configured source; a one-off run's URL stays out of logs.
+    named = {} if transient else {"source": source.name}
     tracer = trace.get_tracer("opencg-ingestion")
     started = time.perf_counter()
     replacements = {} if transient else redactions(None, connector_cls, source)
@@ -288,10 +335,24 @@ async def run_source(
             if state is not None and use_cursor and state.settings_fingerprint == fingerprint:
                 cursor = state.cursor
 
+            # Before the listing: a row a concurrent run writes during the clone or
+            # walk must count as newer than this run.
+            started_at = await _database_now(cfg) if connector_cls.sweeps_removed else None
             collected = await asyncio.to_thread(
                 _collect, connector_cls, source, cfg, secrets, cursor, transient, replacements
             )
-            if collected.documents:
+            log.info("ingesting %d documents from %s", len(collected.documents), label)
+            change_set = collected.change_set
+            sweep = None
+            if connector_cls.sweeps_removed and change_set.complete and started_at is not None:
+                sweep = Sweep(
+                    repo_prefix=collected.prefix,
+                    started_at=started_at,
+                    actor=actor,
+                    unreadable=change_set.unreadable,
+                )
+            # A sweep runs even with nothing to write: every item may be gone.
+            if collected.documents or sweep is not None:
                 plans = collected.plans
                 summary = await ingest_documents(
                     collected.documents,
@@ -304,6 +365,7 @@ async def run_source(
                     chunk_plan=lambda document: plans[document.source_uri],
                     tracer=tracer,
                     run_span=span,
+                    sweep=sweep,
                 )
             else:
                 summary = IngestionSummary(
@@ -313,19 +375,25 @@ async def run_source(
                 span.set_attribute("chunks", 0)
                 span.set_attribute("embed_errors", 0)
 
-            tombstoned = None
+            tombstoned = summary.tombstoned
             if collected.deleted or collected.unmapped:
                 if catalog is None:
                     catalog = CatalogStore(cfg.postgres.url)
                     await catalog.connect()
-                tombstoned = await _tombstone_uris(
-                    catalog, cfg, collected.deleted, actor, run_id, "source_deleted"
+                removed = await _tombstone_uris(
+                    catalog, cfg, collected.deleted, actor, run_id, "source_deleted", started_at
                 )
                 # A copy ingested before the map existed must not stay live at its old label.
-                tombstoned += await _tombstone_uris(
-                    catalog, cfg, collected.unmapped, actor, run_id, "unmapped_classification"
+                removed += await _tombstone_uris(
+                    catalog,
+                    cfg,
+                    collected.unmapped,
+                    actor,
+                    run_id,
+                    "unmapped_classification",
+                    started_at,
                 )
-            change_set = collected.change_set
+                tombstoned = (tombstoned or 0) + removed
             summary = replace(
                 summary,
                 skipped=sum(collected.skipped.values()),
@@ -371,22 +439,26 @@ async def run_source(
             span.set_attribute("unchanged", summary.unchanged)
             if tombstoned is not None:
                 span.set_attribute("tombstoned", tombstoned)
+            _log_finished(
+                "succeeded", started, **named, documents=summary.parents, chunks=summary.chunks
+            )
             return summary
         except Exception as exc:
             failure = redact(str(exc) or type(exc).__name__, replacements)
-            log.error("ingest of %s failed: %s", label, failure)
             span.set_status(Status(StatusCode.ERROR, failure))
             record_ingestion_run(
                 connector=name, status="failed", duration_seconds=time.perf_counter() - started
             )
+            _log_finished("failed", started, **named, error_type=type(exc).__name__)
             if store is not None:
                 await _save_failure(store, cfg, source, name, state, failure, replacements)
             if not redact_errors:
                 raise
-        except BaseException:
+        except BaseException as exc:
             record_ingestion_run(
                 connector=name, status="failed", duration_seconds=time.perf_counter() - started
             )
+            _log_finished("failed", started, **named, error_type=type(exc).__name__)
             raise
         finally:
             if catalog is not None:

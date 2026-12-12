@@ -19,7 +19,7 @@ dependencies = [
   # Code-side ingestion: graphifyy provides language-aware file discovery
   # (collect_files) + tree-sitter symbol extraction (extract). See
   # openspec/changes/adopt-graphifyy/ for the contract.
-  "graphifyy>=0.8,<0.9",
+  "graphifyy>=0.9.70,<0.10",
 ]
 
 [project.scripts]

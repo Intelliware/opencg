@@ -18,6 +18,10 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "access_audit_log", None): "070_access_audit.sql",
     ("opencg", "audit_log", "auth_method"): "070_access_audit.sql",
     ("opencg", "entity", "search_tsv"): "080_retrieval_fts.sql",
+    ("opencg", "entity", "description"): "096_entity_description.sql",
+    ("opencg", "entity_edit_log", None): "096_entity_description.sql",
+    ("opencg", "entity", "understanding"): "097_document_understanding.sql",
+    ("opencg", "understanding_rating", None): "097_document_understanding.sql",
     ("opencg", "connector_state", None): "110_connector_state.sql",
 }
 

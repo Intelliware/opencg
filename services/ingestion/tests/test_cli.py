@@ -14,6 +14,7 @@ def test_git_cli_rejects_non_positive_limits():
 
 def test_git_cli_reports_limits_and_truncation(monkeypatch):
     monkeypatch.setattr("opencg_ingestion.cli.load_config", lambda: object())
+    monkeypatch.setattr("opencg_ingestion.cli._telemetry", lambda cfg: None)
     monkeypatch.setattr(
         "opencg_ingestion.cli.run_sync",
         lambda *args, **kwargs: IngestionSummary(
@@ -42,6 +43,21 @@ def test_git_cli_reports_limits_and_truncation(monkeypatch):
     assert result.exit_code == 0
     assert "limits=max_documents=1,max_chunks=2" in result.output
     assert "truncated=documents,chunks" in result.output
+    assert result.output.splitlines()[0].endswith("tombstoned=skipped")
+
+
+def test_git_cli_reports_the_tombstone_count(monkeypatch):
+    monkeypatch.setattr("opencg_ingestion.cli.load_config", lambda: object())
+    monkeypatch.setattr("opencg_ingestion.cli._telemetry", lambda cfg: None)
+    monkeypatch.setattr(
+        "opencg_ingestion.cli.run_sync",
+        lambda *args, **kwargs: IngestionSummary(parents=3, chunks=6, tombstoned=5),
+    )
+
+    result = CliRunner().invoke(main, ["git", "https://example.com/repo.git"])
+
+    assert result.exit_code == 0
+    assert result.output.splitlines()[0].endswith("truncated=none tombstoned=5")
 
 
 def _sources_config(tmp_path, monkeypatch, sources):

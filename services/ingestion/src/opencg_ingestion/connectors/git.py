@@ -1,8 +1,8 @@
 """Git connector — clones a repo into a temp dir, walks files via graphifyy,
 emits documents.
 
-The discovery loop delegates to `graphify.collect_files`, which knows 80+
-file extensions across 28 tree-sitter-supported languages and honours a
+The discovery loop delegates to `graphify.collect_files`, which knows the
+file extensions of every language graphifyy parses and honours a
 `.graphifyignore` file in the cloned repo. Our responsibility is the clone,
 the stable-id derivation, and the GitDocument shape — those are unchanged.
 
@@ -19,7 +19,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
 from graphify import collect_files
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,7 +31,13 @@ from opencg_ingestion.connectors.base import (
     content_hash,
     stable_entity_id,
 )
-from opencg_ingestion.markdown import MARKDOWN_EXTS, FenceTracker, front_matter
+from opencg_ingestion.describe import document_fields
+from opencg_ingestion.markdown import (
+    MARKDOWN_EXTS,
+    FenceTracker,
+    front_matter,
+    parse_front_matter,
+)
 from opencg_ingestion.repo_url import SCP_LIKE, RepoUrlError, validate_repo_url
 
 log = logging.getLogger(__name__)
@@ -65,6 +70,12 @@ _stable_id = stable_entity_id
 _content_hash = content_hash
 
 
+def repo_prefix(repo_url: str) -> str:
+    """`git://<repo-name>/`: the source URI prefix every file of this repository gets."""
+    repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    return f"git://{repo_name}/"
+
+
 class DiscoveryError(RuntimeError):
     """Listing the repository's files failed, so the run has no complete tree."""
 
@@ -90,7 +101,7 @@ def _discover_files(repo_path: Path) -> list[Path]:
     """File discovery via graphifyy + our text-ext fallback.
 
     `collect_files` covers code (Python, TS, Go, Rust, Kotlin, Swift, Elixir,
-    Lua, Zig, Verilog, ...) including ~80 extensions we don't enumerate. The
+    Lua, Zig, Verilog, ...) including many extensions we don't enumerate. The
     `TEXT_EXTS` fallback catches Markdown, plain text, YAML, JSON, etc. that
     graphifyy doesn't parse but we still want to embed.
     """
@@ -115,19 +126,12 @@ def document_title(text: str, fallback: str) -> str:
     The YAML front-matter `title`, else the first level-1 heading outside fenced
     code, else `fallback` (the relative path). Source URIs never use it.
     """
-    meta_text, body_start = front_matter(text)
-    if meta_text is not None:
-        try:
-            # BaseLoader keeps every scalar a string: safe_load builds dates and
-            # raises ValueError on one that can't exist, such as 2025-02-30.
-            # An out-of-range escape such as "\U00110000" still raises ValueError.
-            meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
-        except (yaml.YAMLError, ValueError):
-            meta = None
-        if isinstance(meta, dict):
-            title = meta.get("title")
-            if isinstance(title, str) and title.strip():
-                return title.strip()
+    meta = parse_front_matter(text)
+    if meta is not None:
+        title = meta.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    _, body_start = front_matter(text)
     fences = FenceTracker()
     for line in text[body_start:].splitlines():
         if fences.feed(line):
@@ -145,21 +149,24 @@ def walk_repo(
     repo_path: Path,
     revision: str,
     content_titles: bool = True,
+    unreadable: set[str] | None = None,
 ) -> Iterator[GitDocument]:
     """Walk the cloned repo via graphifyy + text fallback, yield GitDocuments.
 
     Per-file errors (unreadable, non-utf8, oversize) skip the offending file
     with a structured log and continue the iteration — the ingest must not
-    fail on a single bad file. A failure to list the files at all raises
-    `DiscoveryError`: an empty stream would look like an empty tree, and a
-    configured source would save that commit as done. `content_titles` off (the
+    fail on a single bad file. The entity ID of a file that could not be read
+    is added to `unreadable`, so the removal sweep keeps its rows. A failure to
+    list the files at all raises `DiscoveryError`: an empty stream would look
+    like an empty tree, and a configured source would save that commit as done.
+    `content_titles` off (the
     `retrieval.basics.document_profile` switch) titles every file by its path.
     """
-    repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    prefix = repo_prefix(repo_url)
     try:
         paths = _discover_files(repo_path)
     except Exception as exc:
-        log.error("file discovery failed for %s: %s", repo_path, exc)
+        log.error("file discovery failed for %s: %s", repo_path, type(exc).__name__)
         raise DiscoveryError(f"file discovery failed for {repo_url}: {exc}") from exc
 
     for path in paths:
@@ -168,7 +175,10 @@ def walk_repo(
                 continue
             data = path.read_bytes()
         except OSError as exc:
-            log.warning("skip %s: %s", path, exc)
+            log.warning("skip %s: %s", path, type(exc).__name__)
+            if unreadable is not None:
+                rel = path.relative_to(repo_path).as_posix()
+                unreadable.add(_stable_id(tenant, f"{prefix}{rel}"))
             continue
         if len(data) > MAX_FILE_BYTES:
             log.info("skip large file %s (%d bytes)", path, len(data))
@@ -179,8 +189,11 @@ def walk_repo(
             log.info("skip non-utf8 %s", path)
             continue
         rel = path.relative_to(repo_path).as_posix()
-        source_uri = f"git://{repo_name}/{rel}"
+        source_uri = f"{prefix}{rel}"
         markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
+        # Descriptions don't depend on the `document_profile` switch: they never
+        # reach the embedded text (add-entity-descriptions, design D14).
+        fields = document_fields(text, rel, source_uri=source_uri)
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
             title=document_title(text, rel) if markdown else rel,
@@ -189,12 +202,23 @@ def walk_repo(
             source_uri=source_uri,
             source_revision=revision,
             content_hash=_content_hash(data),
-            metadata={"path": rel, "ext": path.suffix.lower(), "size": len(data)},
+            metadata={
+                "path": rel,
+                "ext": path.suffix.lower(),
+                "size": len(data),
+                **fields.metadata,
+            },
+            description=fields.description,
+            owner=fields.owner,
         )
 
 
 def ingest_repo(
-    repo_url: str, tenant: str, *, content_titles: bool = True
+    repo_url: str,
+    tenant: str,
+    *,
+    content_titles: bool = True,
+    unreadable: set[str] | None = None,
 ) -> Iterator[GitDocument]:
     """High-level: clone into a temp dir and walk it."""
     with tempfile.TemporaryDirectory(prefix="opencg-git-") as tmp:
@@ -207,6 +231,7 @@ def ingest_repo(
             repo_path=dest,
             revision=sha,
             content_titles=content_titles,
+            unreadable=unreadable,
         )
 
 
@@ -253,11 +278,13 @@ class GitConnector(Connector):
 
     name = "git"
     options_model = GitOptions
+    sweeps_removed = True
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._docs: dict[str, Document] | None = None
         self._head: str | None = None
+        self._unreadable: set[str] = set()
 
     @classmethod
     def uri_prefix_for(cls, source: Source) -> str:
@@ -305,6 +332,7 @@ class GitConnector(Connector):
                 self.options.repo_url,
                 self.tenant,
                 content_titles=self.cfg.retrieval.basics.document_profile,
+                unreadable=self._unreadable,
             )
             self._docs = {doc.source_uri: doc for doc in docs}
         return self._docs
@@ -318,7 +346,12 @@ class GitConnector(Connector):
         docs = self._walk()
         revision = next(iter(docs.values())).source_revision if docs else self._head
         refs = [ItemRef(uri=uri, revision=doc.source_revision) for uri, doc in docs.items()]
-        return ChangeSet(changed=refs, cursor=revision, complete=True)
+        return ChangeSet(
+            changed=refs,
+            cursor=revision,
+            complete=True,
+            unreadable=frozenset(self._unreadable),
+        )
 
     def discover(self) -> list[ItemRef]:
         return [ItemRef(uri=uri, revision=d.source_revision) for uri, d in self._walk().items()]

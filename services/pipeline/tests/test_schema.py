@@ -29,6 +29,10 @@ FULL = {
     ("audit_log", "auth_method"),
     ("access_audit_log", "id"),
     ("entity", "search_tsv"),
+    ("entity", "description"),
+    ("entity_edit_log", "edit_id"),
+    ("entity", "understanding"),
+    ("understanding_rating", "rating_id"),
     ("connector_state", "tenant"),
 }
 
@@ -65,6 +69,8 @@ async def test_pre_060_volume_names_both_scripts():
         "060_audit_cost.sql",
         "070_access_audit.sql",
         "080_retrieval_fts.sql",
+        "096_entity_description.sql",
+        "097_document_understanding.sql",
         "110_connector_state.sql",
     }
     detail = schema.describe(missing)
@@ -75,6 +81,65 @@ async def test_missing_search_column_names_080():
     missing = await schema.missing_schema(_Conn(FULL - {("entity", "search_tsv")}))
     assert missing == {"080_retrieval_fts.sql": ["opencg.entity.search_tsv"]}
     assert "make db-apply SQL=080_retrieval_fts.sql" in schema.describe(missing)
+
+
+async def test_missing_description_column_names_096():
+    missing = await schema.missing_schema(_Conn(FULL - {("entity", "description")}))
+    assert missing == {"096_entity_description.sql": ["opencg.entity.description"]}
+    assert "make db-apply SQL=096_entity_description.sql" in schema.describe(missing)
+
+
+async def test_missing_edit_log_names_096():
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "entity_edit_log"}))
+    assert missing == {"096_entity_description.sql": ["opencg.entity_edit_log"]}
+
+
+def test_096_script_is_rerunnable_and_edit_log_append_only():
+    """Static checks on the script; the live UPDATE/DELETE refusal is in the smoke suite."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    sql = (root / "infra/postgres/init/096_entity_description.sql").read_text()
+    assert "ADD COLUMN IF NOT EXISTS description TEXT;" in sql
+    assert "CREATE TABLE IF NOT EXISTS opencg.entity_edit_log" in sql
+    assert "BEFORE UPDATE OR DELETE ON opencg.entity_edit_log" in sql
+    assert "BEFORE TRUNCATE ON opencg.entity_edit_log" in sql
+    assert "IF NOT EXISTS" in sql.split("CREATE TRIGGER entity_edit_log_no_modify")[0]
+
+
+async def test_missing_understanding_column_names_097():
+    missing = await schema.missing_schema(_Conn(FULL - {("entity", "understanding")}))
+    assert missing == {"097_document_understanding.sql": ["opencg.entity.understanding"]}
+    assert "make db-apply SQL=097_document_understanding.sql" in schema.describe(missing)
+
+
+async def test_missing_rating_table_names_097():
+    missing = await schema.missing_schema(
+        _Conn({c for c in FULL if c[0] != "understanding_rating"})
+    )
+    assert missing == {"097_document_understanding.sql": ["opencg.understanding_rating"]}
+
+
+def test_097_script_is_rerunnable_and_ratings_append_only():
+    """Static checks on the script; the live refusals are in the smoke suite."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    sql = (root / "infra/postgres/init/097_document_understanding.sql").read_text()
+    for column in (
+        "understanding TEXT",
+        "understanding_meta JSONB",
+        "quality_score NUMERIC(3,2)",
+        "quality_rating_count INTEGER NOT NULL DEFAULT 0",
+    ):
+        assert f"ADD COLUMN IF NOT EXISTS {column}" in sql
+    assert "CREATE TABLE IF NOT EXISTS opencg.understanding_rating" in sql
+    assert "CHECK (score BETWEEN 1 AND 5)" in sql
+    assert "char_length(comment) <= 500" in sql
+    assert "BEFORE UPDATE OR DELETE ON opencg.understanding_rating" in sql
+    assert "BEFORE TRUNCATE ON opencg.understanding_rating" in sql
+    assert "CREATE INDEX IF NOT EXISTS entity_quality_ix" in sql
+    assert "IF NOT EXISTS" in sql.split("CREATE TRIGGER understanding_rating_no_modify")[0]
 
 
 async def test_missing_connector_state_table_names_110():

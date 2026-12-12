@@ -11,14 +11,18 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
+  opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_ingestion_retries_total{connector}
   opencg_ingestion_skipped_total{connector,reason}
-  opencg_ingestion_tombstoned_total{connector}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
+  opencg_understanding_errors_total{reason}
+  opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_retrieval_coverage_total{tenant,level}
+  opencg_structured_routing_total{tenant,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -112,6 +116,12 @@ INGESTION_CHUNKS = Counter(
     labelnames=("connector",),
     registry=REGISTRY,
 )
+INGESTION_TOMBSTONED = Counter(
+    "opencg_ingestion_tombstoned_total",
+    "Entities tombstoned by ingestion runs because their source content was removed.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
 INGESTION_RUN_DURATION = Histogram(
     "opencg_ingestion_run_duration_seconds",
     "Ingestion run wall-clock duration in seconds.",
@@ -129,12 +139,6 @@ INGESTION_SKIPPED = Counter(
     "opencg_ingestion_skipped_total",
     "Source items an ingestion run skipped, by reason.",
     labelnames=("connector", "reason"),
-    registry=REGISTRY,
-)
-INGESTION_TOMBSTONED = Counter(
-    "opencg_ingestion_tombstoned_total",
-    "Entities tombstoned by ingestion runs because their source item is gone.",
-    labelnames=("connector",),
     registry=REGISTRY,
 )
 AUTH_FAILURES = Counter(
@@ -156,6 +160,19 @@ EXTRACTOR_ERRORS = Counter(
     registry=REGISTRY,
 )
 
+UNDERSTANDING_ERRORS = Counter(
+    "opencg_understanding_errors_total",
+    "Document understanding failures by reason (timeout, provider, parse).",
+    labelnames=("reason",),
+    registry=REGISTRY,
+)
+UNDERSTANDING_RATINGS = Counter(
+    "opencg_understanding_ratings_total",
+    "Ratings of document understandings, by tenant and score (1-5).",
+    labelnames=("tenant", "score"),
+    registry=REGISTRY,
+)
+
 
 PROFILE_MISMATCH = Counter(
     "opencg_retrieval_profile_mismatch_total",
@@ -165,9 +182,34 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+COVERAGE = Counter(
+    "opencg_retrieval_coverage_total",
+    "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
+    labelnames=("tenant", "level"),
+    registry=REGISTRY,
+)
+
+
+STRUCTURED_ROUTING = Counter(
+    "opencg_structured_routing_total",
+    "Triggered structured-data routing by outcome (suggested, forwarded, no_credential, "
+    "failed, denied, policy_unavailable).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
+
+
+def record_coverage(tenant: str, level: str) -> None:
+    COVERAGE.labels(tenant=tenant, level=level).inc()
+
+
+def record_structured_routing(tenant: str, outcome: str) -> None:
+    STRUCTURED_ROUTING.labels(tenant=tenant, outcome=outcome).inc()
 
 
 def record_request(tool: str, outcome: str) -> None:
