@@ -282,6 +282,19 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### fix-legal-fixture-prune
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** smoke-testing, identity-access
+- **Depends on:** isolate-smoke-fixtures, add-graph-entitlement
+- **Source:** local deployment of `development` (2026-12-12); owner decision the same day
+- **Owner:** `emphilip`
+
+**Problem:** the fixture prune that smoke and e2e run first tombstones earlier copies' graph items through the API as `opencg-smoke`, an admin without the `legal` role. Since `add-graph-entitlement`, a concept or edge that only the `confidential:legal` copy supports answers that identity with the missing-item `404`, so the prune stops and so does the run. Any stack that has run e2e once can't run it again, and CI's stack job, which runs smoke then e2e on one stack, fails.
+
+**Scope:** a dedicated `opencg-smoke-prune` service account (`admin`, `reader`, `legal`) that the prune uses, optional so older `.env.keycloak` files and realms keep working; and, for a graph item the API still answers `404`, a direct tombstone through the pipeline's graph store that writes the same state change and audit row.
+
 ### add-entity-descriptions
 
 - **Status:** in-progress
