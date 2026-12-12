@@ -16,3 +16,6 @@ export const NoRoles: Story = { args: { principal: "carol", roles: [] } };
 export const LongName: Story = {
   args: { principal: "service-account-opencg-smoke-legal", roles: ["legal", "reader", "auditor"] },
 };
+
+/** The 52 px rail: the avatar alone. The user menu's tooltip carries the name and roles. */
+export const Compact: Story = { args: { principal: "alice", roles: ["admin", "reader"], compact: true } };
