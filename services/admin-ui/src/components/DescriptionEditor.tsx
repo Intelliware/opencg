@@ -98,7 +98,7 @@ export function DescriptionEditor({
             <span
               className={cn(
                 "text-xs",
-                tooLong ? "text-red-600 dark:text-red-400" : "text-muted-foreground",
+                tooLong ? "text-danger-fg" : "text-muted-foreground",
               )}
             >
               {trimmed.length} / {DESCRIPTION_MAX_CHARS}
@@ -178,7 +178,7 @@ export function DescriptionEditor({
       {error ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/50 p-2 text-sm text-red-600 dark:text-red-400"
+          className="rounded-md border border-destructive/50 p-2 text-sm text-danger-fg"
         >
           {error}
         </div>
