@@ -14,5 +14,5 @@
 ## 3. Docs and verification
 
 - [x] 3.1 `docs/OPERATIONS.md`: the realm's service accounts, the Keycloak secret names, the fresh-import client list, and how the prune reaches legal copies; `CHANGELOG.md`.
-- [ ] 3.2 On a stack whose realm predates the client: smoke then e2e then smoke, with no volume reset (fallback path).
-- [ ] 3.3 After `make down-v`: smoke then e2e then smoke (prune account path).
+- [x] 3.2 On a stack whose realm predates the client: smoke then e2e then smoke, with no volume reset (fallback path).
+- [x] 3.3 After `make down-v`: smoke then e2e then smoke (prune account path).
