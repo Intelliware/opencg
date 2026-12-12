@@ -7,6 +7,7 @@ import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptSearch } from "@/components/ConceptSearch";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { buildGraphModel, labelVisibility, type GraphNode, type TraverseData } from "./graph-model";
 import { PolicyUnavailableError, isPolicyUnavailable, throwIfPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
@@ -16,18 +17,28 @@ type FgLink = LinkObject<GraphNode, { type: string; state: string }>;
 
 const DEGREE_THRESHOLD = 4;
 const ZOOM_LABEL_ALL = 1.5;
+const SETTLE_MS = 400;
 
-const COLORS = {
-  confirmed: "#10b981",
-  candidate: "#f59e0b",
-  linkConfirmed: { dark: "#475569", light: "#cbd5e1" },
-  linkCandidate: "#f59e0b",
-  label: { dark: "#e5e7eb", light: "#374151" },
-  ring: { dark: "#f8fafc", light: "#0f172a" },
-};
+// The canvas cannot use a class, so it reads the same tokens through the
+// document's computed style and re-reads them when the theme changes.
+const CANVAS_TOKENS = {
+  confirmed: "success",
+  candidate: "warning",
+  linkConfirmed: "border-strong",
+  linkCandidate: "warning",
+  label: "fg",
+  ring: "ring",
+} as const;
 
-function isDark() {
-  return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+type Palette = Record<keyof typeof CANVAS_TOKENS, string>;
+
+function readPalette(): Palette {
+  const styles = getComputedStyle(document.documentElement);
+  const entries = Object.entries(CANVAS_TOKENS).map(([role, token]) => [
+    role,
+    `hsl(${styles.getPropertyValue(`--${token}`).trim()})`,
+  ]);
+  return Object.fromEntries(entries) as Palette;
 }
 
 async function fetchTraverse(
@@ -76,6 +87,8 @@ export function GraphExplorer({
   const [includeCandidates, setIncludeCandidates] = useState(initialCandidates);
   const [data, setData] = useState<TraverseData>({ nodes: [], edges: [] });
   const [detail, setDetail] = useState<ConceptDetailType | null>(null);
+  // A focus in the URL means a detail card is on its way from the first render.
+  const [detailLoading, setDetailLoading] = useState(Boolean(initialFocus));
   const [error, setError] = useState<string | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -93,6 +106,17 @@ export function GraphExplorer({
     return () => {
       active = false;
     };
+  }, []);
+
+  // Canvas colours follow the theme: next-themes toggles `dark` on <html>, so
+  // watching that class is enough to re-read the tokens and redraw.
+  const [palette, setPalette] = useState<Palette | null>(null);
+  useEffect(() => {
+    const update = () => setPalette(readPalette());
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
   }, []);
 
   const fgRef = useRef<ForceGraphMethods<FgNode, FgLink> | undefined>(undefined);
@@ -141,10 +165,17 @@ export function GraphExplorer({
     if (!selectedId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the detail card when the selection is cleared; no fetch to run
       setDetail(null);
+      setDetailLoading(false);
       return;
     }
     let active = true;
-    fetchDetail(selectedId).then((d) => active && setDetail(d));
+    setDetailLoading(true);
+    // A missing, forbidden or unreachable concept ends the wait too, so the
+    // placeholder never outlives the request it stands in for.
+    fetchDetail(selectedId)
+      .then((d) => active && setDetail(d))
+      .catch(() => active && setDetail(null))
+      .finally(() => active && setDetailLoading(false));
     return () => {
       active = false;
     };
@@ -174,7 +205,7 @@ export function GraphExplorer({
 
   const drawNode = useCallback(
     (node: FgNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const dark = isDark();
+      if (!palette) return;
       const x = node.x ?? 0;
       const y = node.y ?? 0;
       const radius = node.isFocus ? 7 : 3 + Math.min(node.degree, 8) * 0.6;
@@ -183,11 +214,11 @@ export function GraphExplorer({
       ctx.globalAlpha = dim ? 0.25 : 1;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, 2 * Math.PI);
-      ctx.fillStyle = node.state === "candidate" ? COLORS.candidate : COLORS.confirmed;
+      ctx.fillStyle = node.state === "candidate" ? palette.candidate : palette.confirmed;
       ctx.fill();
       if (node.isFocus) {
         ctx.lineWidth = 2 / globalScale;
-        ctx.strokeStyle = dark ? COLORS.ring.dark : COLORS.ring.light;
+        ctx.strokeStyle = palette.ring;
         ctx.stroke();
       }
 
@@ -196,21 +227,18 @@ export function GraphExplorer({
         ctx.font = `${node.isFocus ? "bold " : ""}${fontSize}px ui-sans-serif, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillStyle = dark ? COLORS.label.dark : COLORS.label.light;
+        ctx.fillStyle = palette.label;
         ctx.fillText(node.name, x, y + radius + 1);
       }
       ctx.globalAlpha = 1;
     },
-    [baseLabels, neighbours, hoverId],
+    [baseLabels, neighbours, hoverId, palette],
   );
 
   const linkColor = useCallback(
-    (link: FgLink) => {
-      const dark = isDark();
-      if (link.state === "candidate") return COLORS.linkCandidate;
-      return dark ? COLORS.linkConfirmed.dark : COLORS.linkConfirmed.light;
-    },
-    [],
+    (link: FgLink) =>
+      link.state === "candidate" ? palette?.linkCandidate ?? "" : palette?.linkConfirmed ?? "",
+    [palette],
   );
 
   const linkDash = useCallback(
@@ -228,7 +256,10 @@ export function GraphExplorer({
   const onNodeClick = useCallback((node: FgNode) => focusConcept(node.id), [focusConcept]);
 
   const onEngineStop = useCallback(() => {
-    fgRef.current?.zoomToFit(400, 60);
+    // The simulation itself settles the layout and is not decoration, so it
+    // runs either way; only the camera glide is motion.
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    fgRef.current?.zoomToFit(reduced ? 0 : SETTLE_MS, 60);
   }, []);
 
   if (!focus) {
@@ -262,7 +293,7 @@ export function GraphExplorer({
             {includeCandidates ? "Candidates: on" : "Candidates: off"}
           </Button>
           {loading ? <span className="text-xs text-muted-foreground">Loading…</span> : null}
-          {error ? <span className="text-xs text-destructive">{error}</span> : null}
+          {error ? <span className="text-xs text-danger-fg">{error}</span> : null}
           <div className="ml-auto">
             <ConceptSearch onSelect={focusConcept} />
           </div>
@@ -310,6 +341,13 @@ export function GraphExplorer({
       {detail && !policyUnavailable ? (
         <aside className="w-full shrink-0 lg:w-80">
           <ConceptDetail concept={detail} onNavigate={focusConcept} />
+        </aside>
+      ) : detailLoading ? (
+        // Hold the card's column while it loads, from the first render when
+        // the URL has a focus, so the map does not resize under the pointer
+        // when the card arrives.
+        <aside className="hidden shrink-0 lg:block lg:w-80" aria-hidden>
+          <Skeleton className="h-64 w-full rounded-lg" />
         </aside>
       ) : null}
     </div>

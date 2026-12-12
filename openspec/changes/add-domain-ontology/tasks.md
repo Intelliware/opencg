@@ -68,6 +68,7 @@
 - [x] 8.5 Lineage authorisation (D17): 404 for a hidden target; a row only when every cited entity is entitled on both snapshot and current attributes and every referenced element is visible; no withheld count or flag, and visible-only totals.
 - [x] 8.6 Writes on hidden kinds, labels and links return the missing-item `404`; a link edit to an unentitled entity is rejected the same way.
 - [x] 8.7 Route tests for each role (admin, reader, domain reader): confidential kind hidden after confirmation, public concept shown unkinded, published alias shows the kind, edit and merge rows naming hidden elements withheld, confidential-alias `implemented_by` edge hidden, reclassified chunk judged on its snapshot.
+- [x] 8.8 Move on-demand induction behind ingestion (design I16): ingestion `POST /ontology/induce` (`graph.write`, `409 extraction_disabled`, background run); the pipeline route forwards with the caller's credentials and reads no chat setting; route tests on both sides.
 
 ## 9. Ingestion hook and CLI
 

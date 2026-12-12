@@ -1,8 +1,10 @@
 // Settings for the e2e suite, resolved the same way as tests/smoke/lib.sh:
-// environment first, then the repo's .env, then the compose default.
-import { readFileSync } from "node:fs";
+// environment first, then the repo's .env.keycloak (the bundled Keycloak's
+// secrets), then .env, then the compose default.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { settingFrom } from "./dotenv";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, "../../..");
@@ -12,24 +14,8 @@ export const ALICE_STATE = path.join(here, ".auth/alice.json");
 export const BOB_STATE = path.join(here, ".auth/bob.json");
 export const CAROL_STATE = path.join(here, ".auth/carol.json");
 
-function dotenv(): Record<string, string> {
-  try {
-    const values: Record<string, string> = {};
-    for (const line of readFileSync(path.join(REPO_ROOT, ".env"), "utf8").split("\n")) {
-      const match = /^([A-Z0-9_]+)=(.*)$/.exec(line);
-      if (match) values[match[1]] = match[2];
-    }
-    return values;
-  } catch {
-    return {};
-  }
-}
-
-const fromFile = dotenv();
-
-export function setting(key: string, fallback = ""): string {
-  return process.env[key] || fromFile[key] || fallback;
-}
+/** Shell, then .env.keycloak (re-read on every call), then .env, then FALLBACK. */
+export const setting = settingFrom(REPO_ROOT);
 
 export const ADMIN_URL =
   process.env.E2E_BASE_URL ?? `http://localhost:${setting("OPENCG__ADMIN_UI__HOST_PORT", "3000")}`;
@@ -55,7 +41,7 @@ export const OIDC_ISSUER = `${setting(
   `http://localhost:${setting("OPENCG__KEYCLOAK__HOST_PORT", "8380")}`,
 ).replace(/\/+$/, "")}/realms/opencg`;
 
-/** Dev users imported into the bundled realm (.env.example, dev-only values). */
+/** Dev users imported into the bundled realm (.env.keycloak, dev-only values in .env.keycloak.example). */
 export const USERS = {
   alice: { username: "alice", password: () => setting("OPENCG__IDP__ALICE_PASSWORD") },
   bob: { username: "bob", password: () => setting("OPENCG__IDP__BOB_PASSWORD") },

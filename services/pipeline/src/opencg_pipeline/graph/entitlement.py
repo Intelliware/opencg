@@ -85,6 +85,7 @@ GRAPH_TOOLS = frozenset(
         "graph.edges",
         "graph.traverse",
         "graph.write",
+        "graph.lookup",
         "graph.kinds",
         "graph.links",
         "graph.lineage",
@@ -192,6 +193,10 @@ class GraphView:
     def revision(self) -> str:
         return self._entitlement.revision
 
+    def entity_entitled(self, entity_id: str | None) -> bool:
+        """Whether the decision allowed this entity (add-domain-ontology's name)."""
+        return entity_id is not None and str(entity_id) in self._entitlement.allowed
+
     def concept_exists(self, concept_id: str) -> bool:
         return str(concept_id) in self._heads
 
@@ -241,9 +246,6 @@ class GraphView:
         return projected
 
     # --- add-domain-ontology -------------------------------------------------
-
-    def entity_entitled(self, entity_id: str | None) -> bool:
-        return entity_id is not None and str(entity_id) in self._entitlement.allowed
 
     def input_entitled(self, row: Mapping[str, Any]) -> bool:
         """A lineage input: snapshot and current entity must both allow (D17)."""
@@ -460,12 +462,19 @@ async def entitle_graph(
     provenance_ids: Iterable[int] = (),
     entity_ids: Iterable[str] = (),
     merged_concept_ids: Iterable[str] = (),
+    entity_rows: Iterable[Mapping[str, Any]] = (),
+    conn: Any = None,
 ) -> GraphView:
     """Load the inputs for `concept_ids` and `edges` (and their endpoints) and decide once.
 
     The ontology arguments add kinds (with their parents and the kinds the
     loaded concepts are assigned), links (with their concepts), lineage rows,
     entities and merged-away concepts to the same decision.
+
+    `entity_rows` (`entity_id`, `classification`, `source`, `source_uri`) join
+    the same decision as given, for a caller that shows those rows' fields and
+    must be decided on them; `conn` loads the graph inputs on the caller's
+    connection, so everything comes from one snapshot (add-document-links D7).
     """
     if tool not in GRAPH_TOOLS:
         raise ValueError(f"unknown graph tool {tool!r}")
@@ -486,8 +495,9 @@ async def entitle_graph(
     with tracer.start_as_current_span("pipeline.graph_entitle") as span:
         span.set_attribute("tool", tool)
         tenant = request.app.state.cfg.tenant
+        load_kwargs: dict[str, Any] = {"conn": conn} if conn is not None else {}
         heads, sources, evidence = await graph.load_entitlement_inputs(
-            tenant=tenant, concept_ids=ids, edge_ids=edge_ids
+            tenant=tenant, concept_ids=ids, edge_ids=edge_ids, **load_kwargs
         )
         kinds = [
             *(str(k) for k in kind_ids if k),
@@ -527,6 +537,8 @@ async def entitle_graph(
                         },
                     )
                 candidates.setdefault(snapshot_candidate_id(row), row)
+        for row in entity_rows:
+            candidates.setdefault(str(row["entity_id"]), row)
         span.set_attribute("concepts", len(ids))
         span.set_attribute("edges", len(edge_ids))
         span.set_attribute("kinds", len(ontology["kinds"]))

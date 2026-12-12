@@ -33,7 +33,7 @@ from opencg_shared.metrics import (
 from opencg_shared.otel import current_correlation_id
 from opentelemetry import trace
 
-from opencg_pipeline.providers import OllamaChat
+from opencg_pipeline.providers import ChatProvider
 
 if TYPE_CHECKING:
     from opencg_pipeline.graph.kinds import KindEntry
@@ -221,7 +221,7 @@ async def extract_for_chunk(
     chunk_text: str,
     chunk_entity_id: str | None = None,
     vocabulary: list[str],
-    chat: OllamaChat,
+    chat: ChatProvider,
     tenant: str = "default",
     min_confidence: float = 0.6,
     timeout_seconds: float = 30.0,

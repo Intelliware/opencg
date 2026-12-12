@@ -1,10 +1,14 @@
 """Entity entitlement decisions, shared by the entity, vector-search and graph routes.
 
 `entitle_entities` sends every candidate entity to `opencg.entitlement` in one
-OPA call, with the same input shape `/retrieve` uses. Any failure, including an
-undecided candidate, is a `503` whose body is always `POLICY_UNAVAILABLE`: the
-policy client's message can name an entity the caller may not see, so it goes
-to the log and the current span only (add-graph-entitlement, design D2).
+OPA call, with the same input shape `/retrieve` uses. `entitled_classifications`
+asks the same package, once per request, which classifications the caller may
+see, so list and search routes can filter in Postgres and Qdrant instead of
+deciding row by row (fix-entitled-list-paging, design D1 and D6).
+
+Any failure is a `503` whose body is always `POLICY_UNAVAILABLE`: the policy
+client's message can name an entity the caller may not see, so it goes to the
+log and the current span only (add-graph-entitlement, design D2).
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException, Request
-from opencg_shared.authz import PolicyUnavailable
+from opencg_shared.authz import ClassificationFilter, PolicyUnavailable
 from opentelemetry import trace
 
 log = logging.getLogger(__name__)
@@ -26,6 +30,18 @@ POLICY_UNAVAILABLE = {"code": "policy_unavailable", "message": "access policy un
 
 def policy_unavailable() -> HTTPException:
     return HTTPException(status_code=503, detail=dict(POLICY_UNAVAILABLE))
+
+
+def _fail_closed(tool: str, exc: Exception) -> HTTPException:
+    log.warning("entitlement policy unavailable for %s: %s", tool, exc)
+    span = trace.get_current_span()
+    span.set_attribute("error.reason", "policy_unavailable")
+    span.set_attribute("error.detail", str(exc))
+    return policy_unavailable()
+
+
+def _correlation_id(request: Request, correlation_id: str | None) -> str:
+    return correlation_id or request.headers.get("x-correlation-id") or f"req-{uuid.uuid4()}"
 
 
 @dataclass(frozen=True)
@@ -66,22 +82,33 @@ async def entitle_entities(
         result = await request.app.state.opa.entitle(
             identity=auth.identity,
             auth_method=auth.auth_method,
-            request={
-                "tool": tool,
-                "correlation_id": correlation_id
-                or request.headers.get("x-correlation-id")
-                or f"req-{uuid.uuid4()}",
-            },
+            request={"tool": tool, "correlation_id": _correlation_id(request, correlation_id)},
             candidates=cands,
         )
     except PolicyUnavailable as exc:
-        log.warning("entitlement policy unavailable for %s: %s", tool, exc)
-        span = trace.get_current_span()
-        span.set_attribute("error.reason", "policy_unavailable")
-        span.set_attribute("error.detail", str(exc))
-        raise policy_unavailable() from None
+        raise _fail_closed(tool, exc) from None
     return Entitlement(
         allowed=frozenset(eid for eid, d in result.decisions.items() if d.allow),
         package=result.package,
         revision=result.revision,
     )
+
+
+async def entitled_classifications(
+    request: Request, *, tool: str, correlation_id: str | None = None
+) -> ClassificationFilter:
+    """The caller's entitled classifications, from one OPA call (design D1).
+
+    An empty set is a valid answer: the caller may see nothing. Exact only
+    while entitlement depends on classification and roles alone (design D2),
+    which `infra/opa/policies/entitlement_test.rego` enforces.
+    """
+    auth = request.state.auth
+    try:
+        return await request.app.state.opa.entitled_classifications(
+            identity=auth.identity,
+            auth_method=auth.auth_method,
+            request={"tool": tool, "correlation_id": _correlation_id(request, correlation_id)},
+        )
+    except PolicyUnavailable as exc:
+        raise _fail_closed(tool, exc) from None

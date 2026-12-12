@@ -23,6 +23,7 @@ htmlcov/
 
 # Env / secrets
 .env
+.env.keycloak
 .env.local
 .env.*.local
 .env.bak*

@@ -8,17 +8,22 @@ DEMO="$ROOT/demo"
 PACKS=(wealth payments retail)
 CLASSES=(public internal confidential)
 
-# cfg KEY DEFAULT: the shell value, else the last KEY= line in .env, else DEFAULT.
-# Like the Makefile's env_value, surrounding quotes are stripped from .env values.
+# The Keycloak env-file preflight and its Compose-compatible parser (kenv_get).
+KEYCLOAK_ENV_SCRIPT="$ROOT/scripts/keycloak-env.sh"
+# shellcheck source=scripts/keycloak-env.sh
+source "$KEYCLOAK_ENV_SCRIPT"
+
+# cfg KEY DEFAULT: the shell value, else KEY in .env.keycloak (the bundled
+# Keycloak's secrets, e.g. OPENCG__DEMO__PASSWORD), else KEY in .env, else
+# DEFAULT. Both files are read the way Compose reads them (kenv_get: `export`,
+# spaces around `=`, quotes, CRLF and inline ` #` comments; the last one wins).
 cfg() {
   local key="$1" default="$2" value="${!1:-}"
-  if [ -z "$value" ] && [ -f "$ROOT/.env" ]; then
-    value="$(sed -n "s/^[[:space:]]*${key}=//p" "$ROOT/.env" | tail -n 1)"
-    value="${value%$'\r'}"
-    case "$value" in
-      \"*\") value="${value#\"}"; value="${value%\"}" ;;
-      \'*\') value="${value#\'}"; value="${value%\'}" ;;
-    esac
+  if [ -z "$value" ]; then
+    value="$(kenv_get_after "$ROOT/.env" "$ROOT/.env.keycloak" "$key" || true)"
+  fi
+  if [ -z "$value" ]; then
+    value="$(kenv_get "$ROOT/.env" "$key" || true)"
   fi
   printf '%s' "${value:-$default}"
 }
@@ -39,7 +44,13 @@ fi
 if [ -n "$(docker ps -q --filter label=com.docker.compose.service=grafana 2>/dev/null)" ]; then
   COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
 fi
-COMPOSE+=(--env-file "$ROOT/.env" --profile dev --profile idp)
+COMPOSE+=(--env-file "$ROOT/.env")
+# The bundled Keycloak's secrets, only when the file exists (compose exits on a
+# missing --env-file); demo_preflight adds it after creating it.
+if [ -f "$ROOT/.env.keycloak" ]; then
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
+fi
+COMPOSE+=(--profile dev --profile idp)
 
 # The demo overlay mounts this file into pipeline and mcp-server, and demo/.corpus
 # into ingestion; both must exist.
@@ -58,10 +69,32 @@ PIPELINE_URL="http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)"
 die() { echo "✗ $*" >&2; exit 1; }
 say() { echo "• $*"; }
 
+# require_dev: the environment the demo stack runs as. Compose gives every service
+# ${OPENCG__ENVIRONMENT:-production}, so a shell value wins over .env even when
+# empty, and empty means production (as in `make demo-up`); cfg would fall through.
 require_dev() {
   local env
-  env="$(cfg OPENCG__ENVIRONMENT production)"
+  if [ -n "${OPENCG__ENVIRONMENT+set}" ]; then
+    env="${OPENCG__ENVIRONMENT:-production}"
+  else
+    env="$(cfg OPENCG__ENVIRONMENT production)"
+  fi
   [ "$env" = "dev" ] || die "demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$env')"
+}
+
+# demo_preflight: for scripts that start the demo stack (demo/scripts/smoke.sh),
+# after require_dev and before compose `up`. Refuses Keycloak secrets left in
+# .env, creates .env.keycloak from the example (dev) and Keycloak's database; see
+# scripts/keycloak-env.sh. All its output is on stderr. Never run it from a script
+# that only uses a running stack: client-token.sh's stdout is a token.
+demo_preflight() {
+  OPENCG_ROOT="$ROOT" "$KEYCLOAK_ENV_SCRIPT" --keycloak || exit 1
+  local arg
+  [ -f "$ROOT/.env.keycloak" ] || return 0
+  for arg in "${COMPOSE[@]}"; do
+    [ "$arg" != "$ROOT/.env.keycloak" ] || return 0
+  done
+  COMPOSE+=(--env-file "$ROOT/.env.keycloak")
 }
 
 # select_packs ARG: set SELECTED from wealth|payments|retail|all. Runs in the
@@ -170,4 +203,39 @@ check_corpus_counts() {
   done <<<"$expected"
   [ "$bad" = 0 ] || die "corpus counts don't match the catalogue"
   say "corpus counts match the catalogue"
+}
+
+# The public benchmark sets helper (demo/scripts/public_sets.py): standard library only.
+PUBLIC_PY=(python3 "$DEMO/scripts/public_sets.py")
+
+# public_prefix_of NAME: the source URI prefix of every entity from a public set.
+public_prefix_of() { printf 'git://opencg-public-%s/' "$1"; }
+
+# check_public_alone NAME: no live document outside the public set, so a public run
+# can't search a pack, the corpus or another set (the benchmark refuses that stack too).
+check_public_alone() {
+  local others
+  others="$(sql "SELECT source_uri FROM opencg.entity
+                 WHERE parent_entity_id IS NULL AND tombstoned_at IS NULL
+                   AND NOT starts_with(source_uri, '$(public_prefix_of "$1")')
+                 ORDER BY source_uri LIMIT 5")"
+  [ -z "$others" ] || die "the stack holds documents outside $1 (for example: $(tr '\n' ' ' <<<"$others")); seed a public set on a fresh stack: make down-v && make demo-up"
+}
+
+# check_public_counts NAME COUNT: (after ingest) COUNT live public documents under the
+# set's prefix, and no entity there with another classification.
+check_public_counts() {
+  local prefix got wrong
+  prefix="$(public_prefix_of "$1")"
+  got="$(sql "SELECT count(DISTINCT split_part(source_uri, '#', 1)) FROM opencg.entity
+              WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                AND classification = 'public'")"
+  wrong="$(sql "SELECT count(*) || ' ' || coalesce(string_agg(DISTINCT classification, ','), '')
+                FROM opencg.entity
+                WHERE starts_with(source_uri, '$prefix') AND tombstoned_at IS NULL
+                  AND classification <> 'public'")"
+  if [ "$got" != "$2" ] || [ "${wrong%% *}" != "0" ]; then
+    die "public set $1: $got of $2 documents as public; ${wrong%% *} entity(ies) classified otherwise (${wrong#* })"
+  fi
+  say "public set $1: $got documents, all public"
 }

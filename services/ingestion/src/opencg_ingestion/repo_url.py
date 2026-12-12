@@ -9,8 +9,9 @@ server-side request forgery and argument-injection surface:
 * hostnames like `pipeline`, `postgres` or `169.254.169.254` reach services
   that are only meant to be compose-internal.
 
-This guard is applied to HTTP-submitted URLs only. The CLI is operator-driven
-and stays unrestricted. DNS is checked at submission time, so a host that
+This guard is applied to HTTP-submitted URLs and, before any git command, to
+every run of a configured git source (the scheduler clones with nobody
+watching). The one-off CLI command is operator-driven and stays unrestricted. DNS is checked at submission time, so a host that
 re-resolves (DNS rebinding) between check and clone is not covered; treat this
 as a stopgap alongside the admin access gate, not as a network policy.
 """
@@ -27,7 +28,7 @@ from urllib.parse import unquote, urlsplit
 ALLOWED_SCHEMES = frozenset({"https", "ssh", "git"})
 
 # scp-like syntax: [user@]host:path (no scheme, no leading slash before host).
-_SCP_LIKE = re.compile(r"^(?:(?P<user>[\w.+-]+)@)?(?P<host>[A-Za-z0-9.-]+):(?!//)(?P<path>.+)$")
+SCP_LIKE = re.compile(r"^(?:(?P<user>[\w.+-]+)@)?(?P<host>[A-Za-z0-9.-]+):(?!//)(?P<path>.+)$")
 
 Resolver = Callable[..., list]
 
@@ -72,7 +73,7 @@ def validate_repo_url(
             raise RepoUrlError("embedded password in repository URL is not allowed")
         host = (parts.hostname or "").lower()
     else:
-        match = _SCP_LIKE.match(url)
+        match = SCP_LIKE.match(url)
         if not match:
             raise RepoUrlError(
                 f"unsupported scheme or form; use one of {sorted(ALLOWED_SCHEMES)} "

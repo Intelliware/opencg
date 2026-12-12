@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from opencg_shared import IngestionRun, IngestionRunStatus
+from opencg_shared import IngestionRun, IngestionRunStatus, IngestionRunTrigger
 
 
 class RunStore:
@@ -29,6 +29,8 @@ class RunStore:
         repo: str | None,
         classification: str = "internal",
         requested_by: str | None = None,
+        source: str | None = None,
+        trigger: IngestionRunTrigger = "manual",
     ) -> IngestionRun:
         run = IngestionRun(
             run_id=str(uuid4()),
@@ -38,6 +40,8 @@ class RunStore:
             status="queued",
             classification=classification,
             requested_by=requested_by,
+            source=source,
+            trigger=trigger,
         )
         async with self._lock:
             self._runs.appendleft(run)
@@ -50,7 +54,9 @@ class RunStore:
         status: IngestionRunStatus | None = None,
         parents: int | None = None,
         chunks: int | None = None,
+        tombstoned: int | None = None,
         error: str | None = None,
+        embed_errors: int | None = None,
         finished: bool = False,
         kinds_created: int | None = None,
         kinds_reused: int | None = None,
@@ -69,8 +75,12 @@ class RunStore:
                     updates["parents"] = parents
                 if chunks is not None:
                     updates["chunks"] = chunks
+                if tombstoned is not None:
+                    updates["tombstoned"] = tombstoned
                 if error is not None:
                     updates["error"] = error
+                if embed_errors is not None:
+                    updates["embed_errors"] = embed_errors
                 for key, value in (
                     ("kinds_created", kinds_created),
                     ("kinds_reused", kinds_reused),
