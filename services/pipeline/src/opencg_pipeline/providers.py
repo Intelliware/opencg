@@ -67,7 +67,7 @@ class RerankResponseError(ProviderResponseError):
 
 def provider_error_code(exc: BaseException) -> str | None:
     """Return the provider error label, or None for other errors."""
-    if isinstance(exc, (ProviderResponseError, RerankResponseError)):
+    if isinstance(exc, ProviderResponseError | RerankResponseError):
         return "invalid_response"
     if isinstance(exc, ModelUnavailableError):
         return "model_unavailable"
