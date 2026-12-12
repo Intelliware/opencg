@@ -377,15 +377,15 @@ class openCGConfig(BaseModel):
                 model=self.ollama.embedding_model,
                 api_key=self.ollama.api_key,
             )
+        # `providers.chat` is deliberately NOT defaulted: no chat model is
+        # guessed. Chat features are skipped until a block is configured.
+
+    def warn_if_chat_unset(self, logger: logging.Logger) -> None:
+        """Log the start-up warning for a config with no `providers.chat`."""
         if self.providers.chat is None:
-            # Backwards-compatible deployments that only have the legacy
-            # Ollama block remain local. The checked-in YAML explicitly opts
-            # new deployments into Ollama Cloud chat.
-            self.providers.chat = ProviderEndpoint(
-                provider="ollama",
-                base_url=self.ollama.base_url,
-                model="gemma3:4b",
-                api_key=None,
+            logger.warning(
+                "no `providers.chat` configured; graph extraction and document "
+                "understanding are off. Add a `providers.chat` block (see opencg.yaml)."
             )
 
 

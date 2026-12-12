@@ -11,16 +11,14 @@ export interface ConnectorCardProps {
 export function ConnectorCard({ connector, lastRunSummary }: ConnectorCardProps) {
   const sources = connector.sources ?? [];
   return (
-    <Card className={cn(!connector.supported && "bg-muted/50 opacity-70")}>
+    <Card className={cn(!connector.supported && "bg-muted/50 text-fg-dimmed")}>
       <CardHeader className="flex-row items-baseline gap-2 space-y-0 p-4 pb-0">
         <CardTitle className="text-sm">{connector.name}</CardTitle>
         <Badge
           variant={connector.supported ? "secondary" : "outline"}
           className={cn(
             "px-1.5 py-0 text-[11px]",
-            connector.supported
-              ? "text-emerald-600 dark:text-emerald-400"
-              : "text-amber-600 dark:text-amber-400",
+            connector.supported ? "text-success-fg" : "text-warning-fg",
           )}
         >
           {connector.supported ? "supported" : "deferred"}

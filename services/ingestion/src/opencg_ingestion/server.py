@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from opencg_pipeline.providers import OllamaEmbeddings
+from opencg_pipeline.providers import OllamaEmbeddings, model_unavailable_warning
 from opencg_pipeline.security import auth_of, make_guard, principal_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
     )
     # An invalid source stops startup, naming the source and the field.
     sources = resolve_sources(cfg)
+    cfg.warn_if_chat_unset(log)
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
@@ -162,7 +163,11 @@ async def readyz() -> dict:
         raise HTTPException(status_code=503, detail=f"ollama: {exc}") from exc
     finally:
         await embeddings.close()
-    return {"status": "ready"}
+    body: dict = {"status": "ready"}
+    warning = model_unavailable_warning()
+    if warning:
+        body["warnings"] = [warning]
+    return body
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])

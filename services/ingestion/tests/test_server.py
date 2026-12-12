@@ -382,3 +382,61 @@ async def test_a_failed_scheduled_run_records_the_redacted_error(make_client, mo
     run = (await client.app.state.runs.list_recent())[0]
     assert (run.status, run.trigger) == ("failed", "retry")
     assert run.error == "clone of <options.repo_url> failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model 'x' is unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    class _Conn:
+        async def execute(self, *_a):
+            return None
+
+    class _Acquire:
+        async def __aenter__(self):
+            return _Conn()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _Pool:
+        def acquire(self):
+            return _Acquire()
+
+    class _Catalog:
+        def _require_pool(self):
+            return _Pool()
+
+    class _Qdrant:
+        def __init__(self, **_k):
+            pass
+
+        async def get_collections(self):
+            return None
+
+        async def close(self):
+            return None
+
+    class _Emb:
+        def __init__(self, **_k):
+            pass
+
+        async def embed(self, _t):
+            return None
+
+        async def close(self):
+            return None
+
+    async def _no_missing(_conn):
+        return []
+
+    monkeypatch.setattr(srv.schema, "missing_schema", _no_missing)
+    monkeypatch.setattr(srv, "AsyncQdrantClient", _Qdrant)
+    monkeypatch.setattr(srv, "OllamaEmbeddings", _Emb)
+    monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
+    srv.app.state.cfg = openCGConfig.model_validate({})
+    srv.app.state.catalog = _Catalog()
+    body = await srv.readyz()
+    if warning:
+        assert body == {"status": "ready", "warnings": [warning]}
+    else:
+        assert body == {"status": "ready"}

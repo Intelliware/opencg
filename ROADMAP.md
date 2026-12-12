@@ -211,6 +211,84 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** configure an external MCP server for structured data. Return a routing hint, or forward the question, when coverage shows a data question. Identity is propagated; nothing is forwarded without configuration. Shown as a joint demo with auto-ontology, not a contest: SQL accuracy is its lane.
 
+### redesign-admin-ui
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** add-identity-and-opa, upgrade-admin-ui-next-16
+- **Source:** owner request (2026-12-02): "make sure the UI for the admin is modern, sleek, and intuitive to use"; Linear as the look-and-feel reference
+- **Owner:** `emphilip`
+
+**Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
+
+**Scope:** the first of five slices of the redesign:
+- design tokens for both themes;
+- a slim app shell with the openCG logo, a command palette and keyboard shortcuts;
+- one page frame for every route (header, loading skeleton, error and not-found states);
+- a compact mode banner and user menu;
+- an offline help and status page;
+- small label, target-size and overflow fixes on the other pages;
+- accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook.
+
+Page bodies keep their layout until the follow-up slices; the overview only gets the page header and a loading skeleton. Accessibility exceptions for those bodies may sit in a checked-in list that the follow-ups empty.
+
+### redesign-admin-overview
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui review (2026-12-02)
+
+**Problem:** the overview misleads and doesn't help a newcomer. "Recent queries" is the length of a 100-row page, so it never passes 100, and "Top sources" counts only the first 200 entities. Every read turns a failed service into an empty list, so a stopped ingestion service shows zero connectors, not an error. On an empty stack the page is four zeros, and its empty state points to `make ingest-git` instead of the Run-now form.
+
+**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only:
+- a fixed card grid that doesn't shift as cards load;
+- status-reporting reads that are shared per request and keep sign-in and permission redirects;
+- honest labels and card links;
+- recent queries and recent ingestion runs panels;
+- per-card loading and error states, with an `ErrorState` card variant;
+- a getting-started checklist that tracks real data: ingest a repository, then connect an AI tool and ask it a question.
+
+It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/` and `BreakdownCard`'s story entries (Tremor's chart legend markup) from the accessibility exceptions list.
+
+### redesign-admin-data-pages
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens, the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge.
+
+**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status, and plain-language labels ("Tombstoned" instead of "RIP", with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list.
+
+### redesign-admin-graph-and-vectors
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's results are hard to scan and its usage line shows raw field names such as `tokens_in`, and the graph's "candidate edges" go unexplained.
+
+**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, a search-first vector page, and plain-language labels with short explanations for token usage and candidate relationships (with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is.
+
+### add-permission-aware-admin-actions
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui, identity-access, entitlement-audit
+- **Depends on:** redesign-admin-ui, add-identity-and-opa
+- **Source:** redesign-admin-ui (2026-12-02)
+
+**Problem:** the admin UI cannot tell which actions the signed-in user may take, so a reader sees Tombstone, Promote, Run now and Add type and only learns on click, from a 403. Mirroring the role table in the UI would drift from the OPA policy.
+
+**Scope:** a pipeline route that returns the actions the caller is allowed, decided by OPA (with a `ROUTE_ACTIONS` entry and tests). The admin UI disables the actions a user can't take, with the reason and the role that allows it, in pages and the command palette, and shows "Your access" in the user menu. The pipeline stays the authority: a 403 is still handled. Applies to whichever pages have been redesigned when it lands.
+
 ### restrict-dynamic-client-registration
 
 - **Status:** ready
@@ -250,15 +328,29 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### isolate-smoke-fixtures
 
-- **Status:** ready
-- **Size:** S
+- **Status:** in-progress
+- **Size:** M
 - **Capabilities:** smoke-testing
 - **Depends on:** none
 - **Source:** add-identity-and-opa verification (2026-11-23)
+- **Owner:** `emphilip`
 
 **Problem:** leftover smoke fixtures with identical text can push the current run's documents out of the top results, so smoke fails intermittently on long-lived stacks.
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
+
+### fix-chat-fallback-model
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** none
+- **Source:** owner decision (2026-12-11), after a retired chat model silently stopped graph extraction
+- **Owner:** `emphilip`
+
+**Problem:** when the configured chat model no longer exists, every ingest-time chat call fails quietly: extraction and document understandings are skipped and only a counter moves. The legacy fallback for configs without a `providers.chat` block also names `gemma3:4b`, a model the stack never installs.
+
+**Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
 
 ## Next
 
@@ -286,6 +378,21 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
 **Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+
+### fix-concept-tombstone-consistency
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** knowledge-graph, ingestion
+- **Depends on:** none
+- **Source:** isolate-smoke-fixtures review (2026-12-02)
+
+**Problem:** deleting (tombstoning) a concept leaves the knowledge graph inconsistent in two ways. When a code concept a reviewer tombstoned is re-ingested, the Graphifyy writer keeps it tombstoned in Postgres but marks it confirmed in the graph store, and re-confirms its edges. And a tombstoned concept's edges stay live, so the candidate review queue still lists them.
+
+**Scope:**
+- Re-ingest: decide whether re-ingesting brings a tombstoned code concept back or leaves it tombstoned, and make the Postgres row and the graph store agree either way, along with its edges.
+- Concept tombstone: tombstone the concept's live edges with it (audited, like any other), or have the edge lists and traversal skip edges with a tombstoned endpoint.
+- Tests for both, through the code and text writers and the review API.
 
 ### upgrade-graphifyy
 

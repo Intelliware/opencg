@@ -82,9 +82,9 @@ export function VocabCreateForm() {
     router.refresh();
   }
   return (
-    <form onSubmit={submit} className="mb-3 flex gap-2">
-      <Input aria-label="Relationship name" value={name} onChange={(event) => setName(event.target.value)} placeholder="relationship_name" className="max-w-xs" />
-      <Input aria-label="Relationship description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Description" className="max-w-sm" />
+    <form onSubmit={submit} className="mb-3 flex flex-wrap gap-2">
+      <Input aria-label="Relationship name" value={name} onChange={(event) => setName(event.target.value)} placeholder="relationship_name" className="w-full sm:max-w-xs" />
+      <Input aria-label="Relationship description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Description" className="w-full sm:max-w-sm" />
       <Button type="submit" variant="secondary">Add type</Button>
     </form>
   );

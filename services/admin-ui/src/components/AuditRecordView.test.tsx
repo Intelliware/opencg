@@ -42,3 +42,20 @@ describe("AuditRecordView cost", () => {
     expect(within(screen.getByTestId("cost-breakdown")).getByText("—")).toBeInTheDocument();
   });
 });
+
+describe("AuditRecordView headings", () => {
+  it("leaves Audit #<id> to the page header, so it is a heading once", () => {
+    render(<AuditRecordView record={record} />);
+    expect(screen.queryByRole("heading", { name: "Audit #7" })).toBeNull();
+  });
+
+  it("titles its four sections with h2s", () => {
+    render(<AuditRecordView record={record} />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Query",
+      "Token usage",
+      "Estimated cost by provider",
+      "Candidates (1) → final (1)",
+    ]);
+  });
+});
