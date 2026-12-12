@@ -160,10 +160,28 @@ export const getEntity = cache(async (entityId: string): Promise<Entity | null> 
   return (await res.json()) as Entity;
 });
 
-export async function tombstoneEntity(entityId: string): Promise<EntityListItem | null> {
-  const res = await pipelineFetch(`/entities/${entityId}`, "tombstone this entity", { method: "DELETE" });
-  if (!res.ok) return null;
-  return (await res.json()) as EntityListItem;
+/** A proxied write's outcome: the pipeline's status and JSON body, or 502 when unreachable. */
+export interface PipelineWriteResult<T> {
+  status: number;
+  body: T | Record<string, unknown>;
+}
+
+/** Tombstone an entity; a 401 or 403 still throws PipelineAuthError. */
+export async function tombstoneEntity(entityId: string): Promise<PipelineWriteResult<EntityListItem>> {
+  let res: Response;
+  try {
+    res = await pipelineFetch(`/entities/${entityId}`, "tombstone this entity", { method: "DELETE" });
+  } catch (error) {
+    if (error instanceof PipelineAuthError) throw error;
+    return { status: 502, body: { error: "Pipeline is unreachable." } };
+  }
+  const text = await res.text();
+  try {
+    return { status: res.status, body: JSON.parse(text) as EntityListItem | Record<string, unknown> };
+  } catch {
+    // Non-JSON body: keep the status, describe it in the admin UI's own shape.
+    return { status: res.status, body: { error: `The pipeline answered HTTP ${res.status}.` } };
+  }
 }
 
 // --- Vector search ---------------------------------------------------------

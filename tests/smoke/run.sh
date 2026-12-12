@@ -179,6 +179,7 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
     stop_timer "$OVERALL_TIMER"
@@ -404,9 +405,33 @@ assert meta.get("resource", "").endswith("/mcp"), meta
 print("resource=%s authorization_servers=%s" % (meta["resource"], meta["authorization_servers"]))
 ' "$OIDC_ISSUER" || fail "MCP protected-resource metadata does not name $OIDC_ISSUER"
   pass "protected-resource metadata names $OIDC_ISSUER"
+
+  # The smoke stack runs with OPENCG__ENVIRONMENT=dev, where MCP clients on the
+  # developer's machine register themselves. `up -d keycloak` leaves a running
+  # container alone, so one started before the entrypoint logged the setting
+  # has no line to check: skip that part locally rather than fail (never in CI).
+  say "Dynamic client registration (dev): local clients register themselves, others are refused"
+  DCR_SETTING="$(idp_registration_setting)"
+  case "$(idp_registration_verdict "$DCR_SETTING")" in
+    pass) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
+    skip) printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
+    *) fail "entrypoint logged anonymous client registration '${DCR_SETTING:-<no line>}' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
+  esac
+  DCR_CODE="$(dcr_register local http://localhost:33418/callback)"
+  [ "$DCR_CODE" = 201 ] && [ -n "$(dcr_client_id local)" ] \
+    || fail "anonymous registration with a localhost redirect URI returned $DCR_CODE (want 201 with a client_id)"
+  DCR_DELETE_CODE="$(dcr_delete local)"
+  [ "$DCR_DELETE_CODE" = 204 ] \
+    || fail "deleting the registered client with its registration access token returned $DCR_DELETE_CODE (want 204)"
+  pass "localhost redirect URI: 201, then deleted with its registration access token (204)"
+  DCR_CODE="$(dcr_register remote https://registration-check.invalid/cb)"
+  [ "$DCR_CODE" = 403 ] && [ -z "$(dcr_client_id remote)" ] \
+    || fail "anonymous registration with a non-local redirect URI returned $DCR_CODE (want 403 with no client_id)"
+  pass "non-local redirect URI: 403, no client created"
 else
   skip_auth "401 without a token"
   skip_auth "MCP protected-resource metadata"
+  skip_auth "dynamic client registration"
 fi
 
 say "Verify Qdrant client/server compatibility"

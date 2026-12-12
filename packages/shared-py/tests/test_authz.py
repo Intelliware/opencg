@@ -121,6 +121,18 @@ async def test_admin_decision_and_audit_row():
     assert row["roles"] == ["reader"]
 
 
+@pytest.mark.parametrize("body", [[], None, "allow", 1])
+@respx.mock
+async def test_a_non_object_body_fails_closed(body):
+    respx.post(ADM).mock(return_value=httpx.Response(200, json=body))
+    client = OpaClient(OPA)
+    try:
+        with pytest.raises(PolicyUnavailable):
+            await client.decide(identity=ALICE, auth_method="oidc", action="route.structured")
+    finally:
+        await client.close()
+
+
 @respx.mock
 async def test_admin_decision_malformed_fails_closed():
     respx.post(ADM).mock(return_value=httpx.Response(200, json={"result": {"reason": "x"}}))

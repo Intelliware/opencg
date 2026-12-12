@@ -23,6 +23,10 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 
 `POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
 
+The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
+
+It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
+
 ### Catalogue and ingestion
 
 | Method and path | Purpose |
@@ -61,7 +65,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
 | `GET /connectors` | Available connectors (`git` supported; Confluence, custom API and web deferred) |
 | `POST /run/git` | Start a git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart) |
+| `GET /runs/recent` | In-memory run history (cleared on restart), with `parents`, `chunks` and `tombstoned` counts |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 

@@ -10,6 +10,8 @@ from qdrant_client import AsyncQdrantClient, models
 
 from opencg_pipeline.util import reciprocal_rank_fusion
 
+_DELETE_BATCH = 500
+
 log = logging.getLogger(__name__)
 
 # The payload field entitlement filters on (fix-entitled-list-paging, design D4).
@@ -91,6 +93,21 @@ class VectorIndex:
                 models.PointStruct(id=entity_id, vector=vector, payload=payload),
             ],
         )
+
+    async def delete(self, *, source: str, entity_ids: list[str]) -> None:
+        """Delete points by ID, in batches. An ID with no point is a no-op in Qdrant."""
+        if not entity_ids:
+            return
+        coll = self._collection(source)
+        if not await self._client.collection_exists(coll):
+            return
+        for start in range(0, len(entity_ids), _DELETE_BATCH):
+            await self._client.delete(
+                collection_name=coll,
+                points_selector=models.PointIdsList(
+                    points=list(entity_ids[start : start + _DELETE_BATCH])
+                ),
+            )
 
     async def search(
         self,

@@ -5,11 +5,34 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import asyncpg
 
 _AGE_SERVER_SETTINGS = {"search_path": 'ag_catalog, "$user", public'}
+
+# Coverage's term support: the query's English lexemes in query order (stop words
+# have none; a hyphenated word or a URL is judged by its parts, not as a whole; one
+# entry per stem, under its first spelling), and how many of the texts contain each.
+TERM_SUPPORT_SQL = """
+WITH terms AS (
+  SELECT DISTINCT ON (d.lexemes[1]) d.token, d.lexemes[1] AS lexeme, d.ord
+  FROM ts_debug('english', $1) WITH ORDINALITY
+       AS d(alias, description, token, dictionaries, dictionary, lexemes, ord)
+  WHERE cardinality(d.lexemes) > 0
+    AND d.alias NOT IN ('asciihword', 'hword', 'numhword', 'url')
+  ORDER BY d.lexemes[1], d.ord
+), picked AS (SELECT token, lexeme, ord FROM terms ORDER BY ord LIMIT $3),
+fragments AS (
+  SELECT tsvector_to_array(to_tsvector('english', f)) AS lexemes
+  FROM unnest($2::text[]) AS f
+)
+SELECT p.token, count(fr.lexemes) AS fragments
+FROM picked p LEFT JOIN fragments fr ON p.lexeme = ANY(fr.lexemes)
+GROUP BY p.token, p.ord
+ORDER BY p.ord
+"""
 
 
 @dataclass
@@ -228,32 +251,88 @@ class CatalogStore:
             return data
 
     async def tombstone(
-        self, *, tenant: str, entity_id: str, on_conn: Any | None = None
+        self,
+        *,
+        tenant: str,
+        entity_id: str,
+        on_conn: Any | None = None,
+        written_before: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Soft delete. Idempotent — re-tombstoning preserves the original timestamp.
 
         `on_conn(conn)` runs in the same transaction after a successful update
-        (the pipeline writes its access audit row there).
+        (the pipeline writes its access audit row there). With `written_before`,
+        only a live row last written before that time is tombstoned, so a row
+        another writer touched since is left alone and gets no audit row.
         """
         pool = self._require_pool()
-        sql = """
+        guard = ""
+        args: list[Any] = [tenant, entity_id]
+        if written_before is not None:
+            args.append(written_before)
+            guard = " AND tombstoned_at IS NULL AND updated_at < $3"
+        sql = f"""
         UPDATE opencg.entity
         SET tombstoned_at = COALESCE(tombstoned_at, now())
-        WHERE tenant = $1 AND entity_id = $2
+        WHERE tenant = $1 AND entity_id = $2{guard}
         RETURNING entity_id::text, tenant, source, source_uri, title,
                   classification, freshness_state, updated_at, tombstoned_at
         """
         async with pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(sql, tenant, entity_id)
+            row = await conn.fetchrow(sql, *args)
             if row is not None and on_conn is not None:
                 await on_conn(conn)
         return dict(row) if row else None
 
+    async def now(self) -> datetime:
+        """The database clock, so run-start comparisons with `updated_at` share one clock."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            return await conn.fetchval("SELECT now()")
+
+    async def stale_entities(
+        self, *, tenant: str, source: str, uri_prefix: str, written_before: datetime
+    ) -> list[tuple[str, str | None]]:
+        """Live `(entity_id, parent_entity_id)` rows under `uri_prefix` last written
+        before `written_before`, chunks first.
+
+        `starts_with`, not LIKE: a repository name may contain `_` or `%`.
+        """
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, parent_entity_id::text
+        FROM opencg.entity
+        WHERE tenant = $1 AND source = $2
+          AND starts_with(source_uri, $3)
+          AND tombstoned_at IS NULL
+          AND updated_at < $4
+        ORDER BY (parent_entity_id IS NULL), entity_id
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, source, uri_prefix, written_before)
+        return [(r["entity_id"], r["parent_entity_id"]) for r in rows]
+
+    async def tombstoned_chunk_ids(self, *, tenant: str, source: str, uri_prefix: str) -> list[str]:
+        """IDs of every tombstoned chunk under `uri_prefix` (whose vector points serve nothing)."""
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text
+        FROM opencg.entity
+        WHERE tenant = $1 AND source = $2
+          AND starts_with(source_uri, $3)
+          AND parent_entity_id IS NOT NULL
+          AND tombstoned_at IS NOT NULL
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, source, uri_prefix)
+        return [r["entity_id"] for r in rows]
+
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         """The subset of `entity_ids` that exist and are not tombstoned.
 
-        Tombstoning never touches Qdrant, so anything served from the vector
-        index must pass through this before it reaches a caller.
+        An admin tombstone leaves the Qdrant point in place, and the ingestion
+        sweep deletes points only best-effort, so anything served from the
+        vector index must pass through this before it reaches a caller.
         """
         if not entity_ids:
             return set()
@@ -266,6 +345,19 @@ class CatalogStore:
         async with pool.acquire() as conn:
             rows = await conn.fetch(sql, tenant, entity_ids)
         return {row["entity_id"] for row in rows}
+
+    async def query_term_support(
+        self, *, query: str, texts: list[str], max_terms: int
+    ) -> list[tuple[str, int]]:
+        """The query's content words, as typed, and how many of `texts` contain each.
+
+        Pure text search (add-answerability-check, design D2): no table is read, so
+        only the texts the caller already receives are counted.
+        """
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(TERM_SUPPORT_SQL, query, texts, max_terms)
+        return [(r["token"], int(r["fragments"])) for r in rows]
 
     async def live_entity_classifications(
         self, *, tenant: str, entity_ids: list[str]

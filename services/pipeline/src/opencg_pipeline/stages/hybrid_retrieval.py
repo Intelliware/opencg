@@ -97,6 +97,8 @@ class Candidate:
     text: str
     classification: str
     via: list[str]
+    # The dense leg's cosine similarity; `score` is the rank-only fusion score.
+    dense_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,7 @@ async def run(
             text=h.payload.get("text", ""),
             classification=h.payload.get("classification", "internal"),
             via=["dense"],
+            dense_score=h.score,
         )
     for c in lexical_hits:
         if c.entity_id in lookup:
