@@ -1,5 +1,8 @@
 """`induce-kinds` and `classify-concepts`: kind induction and classification on demand.
 
+`induce` also serves `POST /ontology/induce`, which the pipeline's
+`POST /graph/kinds/induce` forwards here: only ingestion holds the chat model's key.
+
 Both use the configured chat model and the ingestion embedder, so the work is
 token-accounted under `kind_induction` and `concept_classify` like the
 post-run hook (add-domain-ontology, D3 and D6).
@@ -11,7 +14,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from opencg_pipeline.graph.kinds import KindStore, OntologyRunner, OntologySummary
-from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
+from opencg_pipeline.registry import build_chat, build_embeddings
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import openCGConfig
 
@@ -30,22 +33,11 @@ def source_prefix(source: str) -> str:
 async def _with_runner(
     cfg: openCGConfig, work: Callable[[OntologyRunner], Awaitable[OntologySummary]]
 ) -> OntologySummary:
-    chat_cfg = cfg.providers.chat
-    if chat_cfg is None:
+    chat = build_chat(cfg.endpoint_for("chat"))
+    if chat is None:
         raise ChatNotConfigured("no chat provider is configured (providers.chat)")
     catalog = CatalogStore(cfg.postgres.url)
-    chat = OllamaChat(
-        base_url=chat_cfg.base_url,
-        model=chat_cfg.model,
-        api_key=chat_cfg.api_key,
-        provider=chat_cfg.provider,
-    )
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
+    embeddings = build_embeddings(cfg)
     await catalog.connect()
     try:
         runner = OntologyRunner(
@@ -61,9 +53,13 @@ async def _with_runner(
         await catalog.close()
 
 
-def induce_sync(cfg: openCGConfig, source: str) -> OntologySummary:
+async def induce(cfg: openCGConfig, source: str) -> OntologySummary:
     prefix = source_prefix(source)
-    return asyncio.run(_with_runner(cfg, lambda r: r.induce(source_prefix=prefix)))
+    return await _with_runner(cfg, lambda r: r.induce(source_prefix=prefix))
+
+
+def induce_sync(cfg: openCGConfig, source: str) -> OntologySummary:
+    return asyncio.run(induce(cfg, source))
 
 
 def classify_sync(cfg: openCGConfig, source: str | None, limit: int | None) -> OntologySummary:

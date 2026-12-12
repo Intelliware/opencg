@@ -21,8 +21,8 @@ from opencg_bench.normalise import (
 from opencg_bench.scoring import discloses, outcome, score
 
 
-def test_the_scorer_version_is_2_5() -> None:
-    assert SCORER_VERSION == "2.6"
+def test_the_scorer_version_is_2_7() -> None:
+    assert SCORER_VERSION == "2.7"
 
 
 # 1. percentage points are "percentage points" or "pp"; a bare "points" is a count

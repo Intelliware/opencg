@@ -9,15 +9,75 @@ const MODES: readonly AuthMode[] = ["none", "oidc"];
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const REMOVED_STOPGAPS = ["OPENCG__ADMIN_UI__PASSWORD", "OPENCG__MCP__OAUTH_PASSWORD"] as const;
 const MIGRATION_DOC = "the migration section of docs/OPERATIONS.md";
-// `.env.example` ships publicly known `dev-only-*` values; refused outside dev and test.
+// `.env.example` and `.env.keycloak.example` ship publicly known `dev-only-*` values;
+// refused outside dev and test.
 const DEV_ONLY_PREFIX = "dev-only-";
 const DEV_ONLY_ENVIRONMENTS = new Set(["dev", "test"]);
+/**
+ * The bundled Keycloak's secrets (split-keycloak-env). They live in `.env.keycloak`,
+ * which no openCG service receives; one in this service's environment means `.env`
+ * still holds it. Must equal the names in `.env.keycloak.example` (a test checks).
+ */
+export const KEYCLOAK_ONLY_VARIABLES: readonly string[] = [
+  "OPENCG__DEMO__PASSWORD",
+  "OPENCG__IDP__ALICE_PASSWORD",
+  "OPENCG__IDP__BOB_PASSWORD",
+  "OPENCG__IDP__CAROL_PASSWORD",
+  "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
+  "OPENCG__KEYCLOAK__DB_PASSWORD",
+  "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+  "OPENCG__SMOKE_READER__CLIENT_SECRET",
+  "OPENCG__SMOKE__CLIENT_SECRET",
+];
+export const KEYCLOAK_ENV_MIGRATION_DOC =
+  "docs/OPERATIONS.md, section 'Moving Keycloak secrets to .env.keycloak'";
+
+function keycloakOnlyVariables(env: Env): string[] {
+  return KEYCLOAK_ONLY_VARIABLES.filter((k) => value(env, k) !== undefined).sort();
+}
+
+function keycloakOnlyMessage(names: string[], environment: string): string {
+  const action = DEV_ONLY_ENVIRONMENTS.has(environment)
+    ? "Allowed only because OPENCG__ENVIRONMENT is dev or test"
+    : "Refusing to start";
+  return (
+    `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
+    `Keycloak's secrets and belong in .env.keycloak, which only Keycloak and Postgres read, ` +
+    `not in .env. Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
+    `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
+  );
+}
+
+/**
+ * The startup warning for Keycloak-only secrets in dev and test, or null.
+ * `startupProblems` refuses them outside dev and test. Names only, never values.
+ */
+export function keycloakOnlyWarning(env: Env = process.env): string | null {
+  const environment = value(env, "OPENCG__ENVIRONMENT") ?? "production";
+  if (!DEV_ONLY_ENVIRONMENTS.has(environment)) return null;
+  const names = keycloakOnlyVariables(env);
+  return names.length > 0 ? keycloakOnlyMessage(names, environment) : null;
+}
 
 function value(env: Env, key: string): string | undefined {
   const raw = env[key];
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * `OPENCG__ENVIRONMENT`, where unset means `production`: a forgotten line fails
+ * safe. Dev-only features are allowed in named environments, never denied in one.
+ */
+export function deploymentEnvironment(env: Env = process.env): string {
+  return value(env, "OPENCG__ENVIRONMENT") ?? "production";
+}
+
+/** True in the environments where dev-only features and secrets are allowed. */
+export function isDevEnvironment(env: Env = process.env): boolean {
+  return DEV_ONLY_ENVIRONMENTS.has(deploymentEnvironment(env));
 }
 
 /** `OPENCG__AUTH__MODE`, default `none`. Throws on an unknown value. */
@@ -86,15 +146,24 @@ export function startupProblems(env: Env = process.env): string[] {
       );
     }
   }
-  const environment = value(env, "OPENCG__ENVIRONMENT") ?? "production";
-  if (!DEV_ONLY_ENVIRONMENTS.has(environment)) {
+  const environment = deploymentEnvironment(env);
+  if (!isDevEnvironment(env)) {
+    // split-keycloak-env: Keycloak-only secrets get the migration message, and only it.
+    const moved = keycloakOnlyVariables(env);
+    if (moved.length > 0) problems.push(keycloakOnlyMessage(moved, environment));
     const leaked = Object.keys(env)
-      .filter((k) => (k.startsWith("OPENCG__") || k.startsWith("KC_")) && (value(env, k) ?? "").startsWith(DEV_ONLY_PREFIX))
+      .filter(
+        (k) =>
+          (k.startsWith("OPENCG__") || k.startsWith("KC_")) &&
+          !KEYCLOAK_ONLY_VARIABLES.includes(k) &&
+          (value(env, k) ?? "").startsWith(DEV_ONLY_PREFIX),
+      )
       .sort();
     if (leaked.length > 0) {
       problems.push(
-        `${leaked.join(", ")} still set to the publicly known "${DEV_ONLY_PREFIX}*" value from .env.example, ` +
-          `but OPENCG__ENVIRONMENT=${environment}. Set real secrets, or OPENCG__ENVIRONMENT=dev for local use.`,
+        `${leaked.join(", ")} still set to the publicly known "${DEV_ONLY_PREFIX}*" value from .env.example ` +
+          `or .env.keycloak.example, but OPENCG__ENVIRONMENT=${environment}. Set real secrets, or ` +
+          `OPENCG__ENVIRONMENT=dev for local use.`,
       );
     }
   }

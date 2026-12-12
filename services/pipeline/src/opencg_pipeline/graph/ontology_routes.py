@@ -10,12 +10,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from opencg_shared import ConceptKind, ConceptLink, LineageResponse, LinkType
 from opencg_shared.authz import PolicyUnavailable
 from pydantic import BaseModel, Field, model_validator
 
 from opencg_pipeline import security
+from opencg_pipeline.admin_routes import proxy_ingestion
 from opencg_pipeline.graph.entitlement import GraphView, entitle_graph
 from opencg_pipeline.graph.routes import ReasonBody, _deny_hidden
 
@@ -369,46 +370,9 @@ async def reject_alias(
 
 
 @router.post("/kinds/induce", status_code=202)
-async def induce_kinds(request: Request, body: KindInduce, background: BackgroundTasks) -> dict:
-    cfg = request.app.state.cfg
-    chat_cfg = cfg.providers.chat
-    if chat_cfg is None or not cfg.providers.extraction.enabled:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "extraction_disabled", "message": "kind induction needs a chat model"},
-        )
-    source = body.source if "://" in body.source else f"git://{body.source.strip('/')}/"
-    if not source.endswith("/"):
-        source += "/"
-    background.add_task(_run_induction, request.app, source)
-    return {"status": "accepted", "source": source}
-
-
-async def _run_induction(app: Any, source: str) -> None:
-    from opencg_pipeline.graph.kinds import KindStore, OntologyRunner
-    from opencg_pipeline.providers import OllamaChat
-
-    cfg = app.state.cfg
-    chat_cfg = cfg.providers.chat
-    chat = OllamaChat(
-        base_url=chat_cfg.base_url,
-        model=chat_cfg.model,
-        api_key=chat_cfg.api_key,
-        provider=chat_cfg.provider,
-    )
-    try:
-        runner = OntologyRunner(
-            store=KindStore(app.state.graph._require_pool(), cfg.tenant),
-            cfg=cfg,
-            chat=chat,
-            embedder=getattr(app.state, "embeddings", None),
-        )
-        summary = await runner.induce(source_prefix=source)
-        log.info("kind induction for %s: %s", source, summary)
-    except Exception:
-        log.exception("kind induction failed for %s", source)
-    finally:
-        await chat.close()
+async def induce_kinds(request: Request, body: KindInduce) -> dict:
+    """Start kind induction in the ingestion service, which holds the chat model (I16)."""
+    return await proxy_ingestion(request, "POST", "/ontology/induce", json=body.model_dump())
 
 
 # --- Links ---------------------------------------------------------------------

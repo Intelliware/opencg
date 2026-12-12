@@ -11,14 +11,22 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
+  opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
+  opencg_ingestion_retries_total{connector}
+  opencg_ingestion_skipped_total{connector,reason}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
   opencg_kind_induction_total{outcome}
   opencg_kind_assignments_total{mode,outcome}
   opencg_ossie_imports_total{outcome}
+  opencg_understanding_errors_total{reason}
+  opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
   opencg_retrieval_profile_mismatch_total{tenant}
+  opencg_retrieval_superseded_total{tenant,action}
+  opencg_retrieval_coverage_total{tenant,level}
+  opencg_structured_routing_total{tenant,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -112,11 +120,29 @@ INGESTION_CHUNKS = Counter(
     labelnames=("connector",),
     registry=REGISTRY,
 )
+INGESTION_TOMBSTONED = Counter(
+    "opencg_ingestion_tombstoned_total",
+    "Entities tombstoned by ingestion runs because their source content was removed.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
 INGESTION_RUN_DURATION = Histogram(
     "opencg_ingestion_run_duration_seconds",
     "Ingestion run wall-clock duration in seconds.",
     labelnames=("connector",),
     buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600),
+    registry=REGISTRY,
+)
+INGESTION_RETRIES = Counter(
+    "opencg_ingestion_retries_total",
+    "Retries of a failed configured-source run started by the scheduler.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
+INGESTION_SKIPPED = Counter(
+    "opencg_ingestion_skipped_total",
+    "Source items an ingestion run skipped, by reason.",
+    labelnames=("connector", "reason"),
     registry=REGISTRY,
 )
 AUTH_FAILURES = Counter(
@@ -135,6 +161,33 @@ EXTRACTOR_ERRORS = Counter(
     "opencg_extractor_errors_total",
     "Graph extractor failures by reason.",
     labelnames=("reason",),
+    registry=REGISTRY,
+)
+
+# Declared document links (add-document-links, design D4). Counters only:
+# ingestion runs in Prometheus multiprocess mode.
+DOCUMENT_LINK_WRITES = Counter(
+    "opencg_document_link_writes_total",
+    "Document link imports by outcome (ok, stale, error).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+DOCUMENT_LINKS_CHANGED = Counter(
+    "opencg_document_links_changed_total",
+    "Declared document links added or removed at ingest.",
+    labelnames=("change",),
+    registry=REGISTRY,
+)
+UNDERSTANDING_ERRORS = Counter(
+    "opencg_understanding_errors_total",
+    "Document understanding failures by reason (timeout, provider, parse).",
+    labelnames=("reason",),
+    registry=REGISTRY,
+)
+UNDERSTANDING_RATINGS = Counter(
+    "opencg_understanding_ratings_total",
+    "Ratings of document understandings, by tenant and score (1-5).",
+    labelnames=("tenant", "score"),
     registry=REGISTRY,
 )
 
@@ -182,9 +235,48 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+COVERAGE = Counter(
+    "opencg_retrieval_coverage_total",
+    "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
+    labelnames=("tenant", "level"),
+    registry=REGISTRY,
+)
+
+
+STRUCTURED_ROUTING = Counter(
+    "opencg_structured_routing_total",
+    "Triggered structured-data routing by outcome (suggested, forwarded, no_credential, "
+    "failed, denied, policy_unavailable).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
 def record_profile_mismatch(tenant: str, count: int) -> None:
     if count > 0:
         PROFILE_MISMATCH.labels(tenant=tenant).inc(count)
+
+
+SUPERSEDED = Counter(
+    "opencg_retrieval_superseded_total",
+    "Retrieval candidates from superseded document versions, excluded or ranked last.",
+    labelnames=("tenant", "action"),
+    registry=REGISTRY,
+)
+
+
+def record_superseded(tenant: str, action: str, count: int) -> None:
+    """`action` is `excluded` (left out) or `demoted` (kept, ranked after current ones)."""
+    if count > 0:
+        SUPERSEDED.labels(tenant=tenant, action=action).inc(count)
+
+
+def record_coverage(tenant: str, level: str) -> None:
+    COVERAGE.labels(tenant=tenant, level=level).inc()
+
+
+def record_structured_routing(tenant: str, outcome: str) -> None:
+    STRUCTURED_ROUTING.labels(tenant=tenant, outcome=outcome).inc()
 
 
 def record_request(tool: str, outcome: str) -> None:
@@ -213,8 +305,17 @@ def record_auth_failure(service: str, reason: str) -> None:
     AUTH_FAILURES.labels(service=service, reason=reason).inc()
 
 
-def record_audit_write(log: str, outcome: str) -> None:
-    AUDIT_WRITES.labels(log=log, outcome=outcome).inc()
+def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0) -> None:
+    """One document's link import: its outcome and the links it added and removed."""
+    DOCUMENT_LINK_WRITES.labels(outcome=outcome).inc()
+    if added:
+        DOCUMENT_LINKS_CHANGED.labels(change="added").inc(added)
+    if removed:
+        DOCUMENT_LINKS_CHANGED.labels(change="removed").inc(removed)
+
+
+def record_audit_write(log: str, outcome: str, count: int = 1) -> None:
+    AUDIT_WRITES.labels(log=log, outcome=outcome).inc(count)
 
 
 def record_ingestion_run(
@@ -224,14 +325,26 @@ def record_ingestion_run(
     documents: int = 0,
     chunks: int = 0,
     duration_seconds: float | None = None,
+    tombstoned: int | None = None,
 ) -> None:
     INGESTION_RUNS.labels(connector=connector, status=status).inc()
     if documents:
         INGESTION_DOCUMENTS.labels(connector=connector).inc(documents)
     if chunks:
         INGESTION_CHUNKS.labels(connector=connector).inc(chunks)
+    if tombstoned:
+        INGESTION_TOMBSTONED.labels(connector=connector).inc(tombstoned)
     if duration_seconds is not None:
         INGESTION_RUN_DURATION.labels(connector=connector).observe(duration_seconds)
+
+
+def record_ingestion_skip(*, connector: str, reason: str, count: int = 1) -> None:
+    if count:
+        INGESTION_SKIPPED.labels(connector=connector, reason=reason).inc(count)
+
+
+def record_ingestion_retry(*, connector: str) -> None:
+    INGESTION_RETRIES.labels(connector=connector).inc()
 
 
 def record_stage_tokens(

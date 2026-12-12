@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "98d938a9425527924214d1654fa0a5cff41aa9276eaab25ee2af0a648b1d56f6"
+    "revision": "ce0e9104a175f83616b1e07f0f3279a1514ccc7337eb1c5f799beea98dbd1759"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -15,9 +15,14 @@
     "graph.read": ["reader", "admin"],
     "ingestion.read": ["reader", "admin"],
     "entity.tombstone": ["admin"],
+    "entity.edit": ["admin"],
+    "entity.rate": ["reader", "admin"],
     "graph.write": ["admin"],
     "graph.import": ["admin"],
     "vocab.write": ["admin"],
-    "ingestion.run": ["admin"]
+    "ingestion.run": ["admin"],
+    "audit.search": ["admin"],
+    "audit.legal_hold": ["admin"],
+    "route.structured": ["admin"]
   }
 }

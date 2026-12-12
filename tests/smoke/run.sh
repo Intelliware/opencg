@@ -6,15 +6,15 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/smoke/lib.sh
 source "$ROOT/tests/smoke/lib.sh"
 
-PIPELINE_URL="${PIPELINE_URL:-http://localhost:$(cfg OPENCG__PIPELINE__HOST_PORT 8000)}"
-QDRANT_URL="${QDRANT_URL:-http://localhost:$(cfg OPENCG__QDRANT__HOST_PORT 6333)}"
+# PIPELINE_URL, QDRANT_URL and psql_value come from lib.sh.
 INGESTION_URL="${INGESTION_URL:-http://localhost:$(cfg OPENCG__INGESTION__HOST_PORT 8100)}"
 MCP_URL="${MCP_URL:-http://localhost:$(cfg OPENCG__MCP__HOST_PORT 8181)}"
 # SMOKE_OBS=1 (`make smoke-obs`) also applies the OPTIONAL observability overlay
-# and checks Prometheus, Tempo and Grafana after the default smoke.
+# and checks Prometheus, Tempo, Loki and Grafana after the default smoke.
 SMOKE_OBS="${SMOKE_OBS:-0}"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://localhost:$(cfg OPENCG__PROMETHEUS__HOST_PORT 9090)}"
 TEMPO_URL="${TEMPO_URL:-http://localhost:$(cfg OPENCG__TEMPO__HOST_PORT 3200)}"
+LOKI_URL="${LOKI_URL:-http://localhost:$(cfg OPENCG__LOKI__HOST_PORT 3100)}"
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:$(cfg OPENCG__GRAFANA__HOST_PORT 3030)}"
 SMOKE_OBS_WAIT_SECONDS="${SMOKE_OBS_WAIT_SECONDS:-120}"
 if [ "$SMOKE_OBS" = "1" ]; then
@@ -25,6 +25,7 @@ fi
 SMOKE_INGEST_TIMEOUT_SECONDS="${SMOKE_INGEST_TIMEOUT_SECONDS:-120}"
 SMOKE_IDP_TIMEOUT_SECONDS="${SMOKE_IDP_TIMEOUT_SECONDS:-180}"
 SMOKE_TOKEN_TIMEOUT_SECONDS="${SMOKE_TOKEN_TIMEOUT_SECONDS:-60}"
+SMOKE_PRUNE_TIMEOUT_SECONDS="${SMOKE_PRUNE_TIMEOUT_SECONDS:-120}"
 SMOKE_CHAT_MODE="${SMOKE_CHAT_MODE:-stub}"
 RUN_ID="$(date -u +%Y%m%d%H%M%S)-$$"
 FIXTURE_DIR="$(fixture_dir "$RUN_ID")"
@@ -33,14 +34,35 @@ SOURCE_PREFIX="$(fixture_prefix "$RUN_ID")"
 LEGAL_RUN_ID="$RUN_ID-legal"
 LEGAL_PREFIX="$(fixture_prefix "$LEGAL_RUN_ID")"
 LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# A third copy with two versions of one document (supersession).
+VERSIONS_RUN_ID="$RUN_ID-versions"
+VERSIONS_PREFIX="$(fixture_prefix "$VERSIONS_RUN_ID")"
+VERSIONS_PHRASE="ver$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# One-word run tokens: every chunk of a copy carries its token, and every query
+# that asserts on a copy's content includes it (design D1).
+RUN_TOKEN="$(fixture_token "$RUN_ID")"
+LEGAL_TOKEN="$(fixture_token "$LEGAL_RUN_ID")"
+# Document-link fixtures (oidc mode only): an internal methodology that refers to
+# a confidential:legal schedule, each in its own repository.
+LINKS_RUN_ID="$RUN_ID-links"
+LINKS_LEGAL_RUN_ID="$RUN_ID-links-legal"
+METHOD_DOC_ID="smoke-method-$RUN_ID"
+SCHEDULE_DOC_ID="smoke-schedule-$RUN_ID"
 # Principals the bundled Keycloak gives the client-credentials accounts.
 SMOKE_PRINCIPAL="service-account-opencg-smoke"
 READER_PRINCIPAL="service-account-opencg-smoke-reader"
 START_SECONDS=$SECONDS
 SMOKE_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Loki queries look at lines written since the smoke started (nanoseconds).
+SMOKE_START_NS="$(date +%s)000000000"
 ACTIVE_PID=""
+ACTIVE_NAME=""
+ACTIVE_HINT=""
+ACTIVE_STARTED=0
+STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
+PRUNE_PENDING=0
 
 say() { printf '\n\e[1;36m▌ %s\e[0m\n' "$*"; }
 pass() { printf '✓ %s\n' "$*"; }
@@ -88,17 +110,96 @@ kill_ingestion_children() {
   ' >/dev/null 2>&1 || true
 }
 
+# reap_stage_leader: reap the stage's leader once it has exited. Until it is
+# reaped, a zombie leader still counts as a member of its process group (on
+# Linux), so `kill -0 -- -PGID` would keep succeeding after every process died.
+reap_stage_leader() {
+  case "$(ps -o stat= -p "$ACTIVE_PID" 2>/dev/null || true)" in
+    "" | *Z*) wait "$ACTIVE_PID" 2>/dev/null || true ;;
+  esac
+}
+
+# stop_timer PID: stop a timer that runs as its own process group, its sleep
+# included. A child forked at the instant the first TERM is sent can miss that
+# signal and outlive its parent, so the TERM is repeated until the group is
+# empty (KILL after 2 s). The timer itself is reaped first, so only real
+# stragglers keep the loop going.
+stop_timer() {
+  local pid=$1 tries=0
+  kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+  wait "$pid" 2>/dev/null || true
+  while kill -0 -- "-$pid" >/dev/null 2>&1; do
+    if [ "$tries" -ge 20 ]; then
+      kill -KILL -- "-$pid" >/dev/null 2>&1 || true
+      break
+    fi
+    kill -TERM -- "-$pid" >/dev/null 2>&1 || true
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+}
+
+# stop_stage: stop the active stage's timer, then its whole process group
+# (TERM, then KILL after a 5 s grace), and wait until the group is gone.
+# Waiting on the stage's subshell alone isn't enough: it dies at once on TERM
+# while its children (prune.py, docker compose exec) may not.
+stop_stage() {
+  if [ -n "$STAGE_TIMER" ]; then
+    stop_timer "$STAGE_TIMER"
+    STAGE_TIMER=""
+  fi
+  if [ -n "$ACTIVE_PID" ]; then
+    local tries=0
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+    reap_stage_leader
+    while kill -0 -- "-$ACTIVE_PID" >/dev/null 2>&1; do
+      if [ "$tries" -eq 50 ]; then
+        kill -KILL -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+      elif [ "$tries" -ge 70 ]; then
+        printf '✗ stage process group %s still running after KILL\n' "$ACTIVE_PID" >&2
+        break
+      fi
+      sleep 0.1
+      reap_stage_leader
+      tries=$((tries + 1))
+    done
+    wait "$ACTIVE_PID" 2>/dev/null || true
+    ACTIVE_PID=""
+  fi
+}
+
+# interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
+# deadline) while a stage is running, stop the stage and report it as
+# run_timed reports a failed one: its log, the resume hint, the time it ran.
+interrupted_stage() {
+  [ -n "$ACTIVE_PID" ] || return 0
+  stop_stage
+  if [ -n "$STAGE_LOG" ]; then
+    cat "$STAGE_LOG" >&2
+  fi
+  if [ -n "$ACTIVE_HINT" ]; then
+    printf '  to resume: %s\n' "$ACTIVE_HINT" >&2
+  fi
+  printf '✗ %s interrupted after %ss\n' "$ACTIVE_NAME" "$((SECONDS - ACTIVE_STARTED))" >&2
+}
+
 cleanup() {
   local status=$?
-  if [ -n "$ACTIVE_PID" ]; then
-    kill "$ACTIVE_PID" >/dev/null 2>&1 || true
+  interrupted_stage
+  stop_stage
+  if [ "$PRUNE_PENDING" = 1 ]; then
+    kill_prune_helpers
   fi
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  fixture_remove "$LINKS_RUN_ID"
+  fixture_remove "$LINKS_LEGAL_RUN_ID"
+  fixture_remove "$VERSIONS_RUN_ID"
+  dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
-    kill "$OVERALL_TIMER" >/dev/null 2>&1 || true
+    stop_timer "$OVERALL_TIMER"
   fi
   if [ -n "$STAGE_LOG" ]; then
     rm -f "$STAGE_LOG"
@@ -109,55 +210,89 @@ cleanup() {
   return "$status"
 }
 
+# Before the cleanup trap and the overall timer: a refused preflight (Keycloak
+# secrets left in .env, a missing .env.keycloak outside dev/test) runs no
+# compose command at all.
+smoke_preflight || exit 1
+
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 auth_init
 
+# The overall timer runs as its own process group (job control on for the
+# launch only), so cleanup() can stop it and its sleep together. Its sleep has
+# no stdout or stderr, so nothing it leaves holds run.sh's output open (a pipe
+# such as `make smoke | tee` would wait).
+set -m
 (
-  sleep "$SMOKE_TIMEOUT_SECONDS"
+  sleep "$SMOKE_TIMEOUT_SECONDS" >/dev/null 2>&1
   printf '\n✗ full smoke exceeded %ss overall deadline\n' "$SMOKE_TIMEOUT_SECONDS" >&2
   kill -TERM "$$"
 ) &
 OVERALL_TIMER=$!
+set +m
 
+# run_timed [--hint TEXT] NAME SECONDS COMMAND...: run COMMAND as a stage with
+# its own deadline, capped at the overall budget left. The stage runs in its own
+# process group, so a timeout or an exit stops everything it started. On
+# failure, TEXT (if given) says how to resume.
 run_timed() {
+  local hint=""
+  if [ "$1" = "--hint" ]; then
+    hint=$2
+    shift 2
+  fi
   local name=$1
   local timeout=$2
   shift 2
   local started=$SECONDS
-  local timer
-  STAGE_LOG="$(mktemp)"
+  local remaining=$((SMOKE_TIMEOUT_SECONDS - (SECONDS - START_SECONDS)))
   say "$name"
-  "$@" >"$STAGE_LOG" 2>&1 &
+  if [ "$remaining" -le 0 ]; then
+    if [ -n "$hint" ]; then
+      printf '  to resume: %s\n' "$hint" >&2
+    fi
+    fail "$name: no time left in the ${SMOKE_TIMEOUT_SECONDS}s overall budget"
+  fi
+  if [ "$timeout" -gt "$remaining" ]; then
+    timeout=$remaining
+  fi
+  # One log per stage: drop the previous stage's before making the next.
+  if [ -n "$STAGE_LOG" ]; then
+    rm -f "$STAGE_LOG"
+  fi
+  STAGE_LOG="$(mktemp)"
+  ACTIVE_NAME=$name ACTIVE_HINT=$hint ACTIVE_STARTED=$started
+  # Job control only for these launches: the stage and its timer each get
+  # their own process group, so each can be stopped with everything it started.
+  set -m
+  "$@" >"$STAGE_LOG" 2>&1 </dev/null &
   ACTIVE_PID=$!
+  # The timer's sleep must not hold run.sh's stdout and stderr open (a pipe
+  # such as `make smoke | tee` would wait for it).
   (
     sleep "$timeout"
-    kill -TERM "$ACTIVE_PID" >/dev/null 2>&1 || true
-  ) &
-  timer=$!
+    kill -TERM -- "-$ACTIVE_PID" >/dev/null 2>&1 || true
+  ) </dev/null >/dev/null 2>&1 &
+  STAGE_TIMER=$!
+  set +m
   local status
   if wait "$ACTIVE_PID"; then
-    kill "$timer" >/dev/null 2>&1 || true
-    wait "$timer" 2>/dev/null || true
     ACTIVE_PID=""
+    stop_stage
     cat "$STAGE_LOG"
     pass "$name completed in $((SECONDS - started))s"
     return 0
   else
     status=$?
   fi
-  kill "$timer" >/dev/null 2>&1 || true
-  wait "$timer" 2>/dev/null || true
-  ACTIVE_PID=""
+  stop_stage
   cat "$STAGE_LOG" >&2
+  if [ -n "$hint" ]; then
+    printf '  to resume: %s\n' "$hint" >&2
+  fi
   fail "$name failed after $((SECONDS - started))s (exit $status)"
-}
-
-psql_value() {
-  # Credentials come from the container's own POSTGRES_* environment.
-  "${COMPOSE[@]}" exec -T postgres \
-    sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F "|" -c "$1"' sh "$1" \
-    | tr -d '\r'
 }
 
 # Wait until COMMAND succeeds, at most SECONDS; print its last output.
@@ -216,12 +351,22 @@ else
 fi
 
 if [ "$SMOKE_OBS" = "1" ]; then
-  say "Apply the smoke + observability overlays (auth=$TEST_AUTH_MODE; chat stub, fixture mount, Prometheus, Tempo, Grafana)"
-  "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}" otel-collector prometheus tempo grafana
+  say "Apply the smoke + observability overlays (auth=$TEST_AUTH_MODE; chat stub, fixture mount, Prometheus, Tempo, Loki, Grafana)"
+  "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}" otel-collector prometheus tempo loki grafana
 else
   say "Apply the smoke overlay (auth=$TEST_AUTH_MODE; chat stub, fixture mount)"
   "${COMPOSE[@]}" up -d --wait "${OVERLAY_SERVICES[@]}"
 fi
+
+if oidc; then
+  say "Keycloak secrets reach only Keycloak and Postgres (names only)"
+  check_keycloak_secret_isolation || fail "a container holds the wrong Keycloak secrets (see above)"
+  pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
+fi
+
+say "Each container holds only the settings compose gives it (names only)"
+check_service_env || fail "a container's environment doesn't match the compose configuration (see above)"
+pass "every running service holds exactly its compose settings and its image's"
 
 if oidc; then
   run_timed "token: client credentials for opencg-smoke, -reader, -legal" \
@@ -284,9 +429,33 @@ assert meta.get("resource", "").endswith("/mcp"), meta
 print("resource=%s authorization_servers=%s" % (meta["resource"], meta["authorization_servers"]))
 ' "$OIDC_ISSUER" || fail "MCP protected-resource metadata does not name $OIDC_ISSUER"
   pass "protected-resource metadata names $OIDC_ISSUER"
+
+  # The smoke stack runs with OPENCG__ENVIRONMENT=dev, where MCP clients on the
+  # developer's machine register themselves. `up -d keycloak` leaves a running
+  # container alone, so one started before the entrypoint logged the setting
+  # has no line to check: skip that part locally rather than fail (never in CI).
+  say "Dynamic client registration (dev): local clients register themselves, others are refused"
+  DCR_SETTING="$(idp_registration_setting)"
+  case "$(idp_registration_verdict "$DCR_SETTING")" in
+    pass) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
+    skip) printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
+    *) fail "entrypoint logged anonymous client registration '${DCR_SETTING:-<no line>}' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
+  esac
+  DCR_CODE="$(dcr_register local http://localhost:33418/callback)"
+  [ "$DCR_CODE" = 201 ] && [ -n "$(dcr_client_id local)" ] \
+    || fail "anonymous registration with a localhost redirect URI returned $DCR_CODE (want 201 with a client_id)"
+  DCR_DELETE_CODE="$(dcr_delete local)"
+  [ "$DCR_DELETE_CODE" = 204 ] \
+    || fail "deleting the registered client with its registration access token returned $DCR_DELETE_CODE (want 204)"
+  pass "localhost redirect URI: 201, then deleted with its registration access token (204)"
+  DCR_CODE="$(dcr_register remote https://registration-check.invalid/cb)"
+  [ "$DCR_CODE" = 403 ] && [ -z "$(dcr_client_id remote)" ] \
+    || fail "anonymous registration with a non-local redirect URI returned $DCR_CODE (want 403 with no client_id)"
+  pass "non-local redirect URI: 403, no client created"
 else
   skip_auth "401 without a token"
   skip_auth "MCP protected-resource metadata"
+  skip_auth "dynamic client registration"
 fi
 
 say "Verify Qdrant client/server compatibility"
@@ -305,6 +474,14 @@ if client.split(".")[:2] != server.split(".")[:2]:
     )
 PY
 pass "Qdrant client $CLIENT_VERSION matches server $SERVER_VERSION"
+
+# Until the prune succeeds, cleanup() also stops its Qdrant helper in the
+# pipeline container (docker exec passes no signal on).
+PRUNE_PENDING=1
+run_timed --hint "tests/smoke/fixture.sh prune" \
+  "Prune earlier smoke runs" "$SMOKE_PRUNE_TIMEOUT_SECONDS" \
+  fixture_prune "$RUN_ID" "$LEGAL_RUN_ID"
+PRUNE_PENDING=0
 
 say "Record ingestion embedding tokens before the run"
 INGEST_EMBED_BEFORE="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="ingest_embed"')" \
@@ -377,7 +554,7 @@ RESP="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -398,10 +575,66 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
+SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+items = payload["items"]
+assert items, f"audit search found no row for {sys.argv[1]}"
+row = items[0]
+assert all(i["correlation_id"] == sys.argv[1] for i in items), items
+assert row["query"] == sys.argv[2], row
+assert row["final_entity_ids"] and row["legal_hold"] is False, row
+# Audit columns only: no document text, title or snippet.
+fields = {
+    "id", "created_at", "correlation_id", "tenant", "principal", "roles", "tool", "query",
+    "candidate_ids", "final_entity_ids", "final_context_hash", "tokens_in", "tokens_out",
+    "latency_ms", "outcome", "error_code", "estimated_cost_usd", "usage_by_provider",
+    "auth_method", "legal_hold",
+}
+assert all(set(i) == fields for i in items), sorted(set(row) ^ fields)
+print(row["id"])
+' "smoke-$RUN_ID" "amber-context protocol $RUN_TOKEN")" || fail "audit search did not return the current-run row with its query"
+# The smoke row stays held for good: the trigger refuses to clear a hold.
+hold_changed() {
+  acurl -fsS -X POST "$PIPELINE_URL/audit/$SEARCH_ID/legal-hold" \
+    | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["legal_hold"] is True, r; print(r["changed"])'
+}
+[ "$(hold_changed)" = True ] || fail "first legal hold on audit row $SEARCH_ID did not report changed"
+[ "$(hold_changed)" = False ] || fail "second legal hold on audit row $SEARCH_ID reported a change"
+[ "$(psql_value "SELECT legal_hold FROM opencg.audit_log WHERE id = $SEARCH_ID")" = t ] \
+  || fail "audit row $SEARCH_ID is not held in Postgres"
+HOLD_ROWS="$(psql_value "
+  SELECT count(*) FROM opencg.access_audit_log
+  WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+")"
+[ "${HOLD_ROWS:-0}" -eq 2 ] || fail "want 2 access_audit_log allow rows for the holds on $SEARCH_ID, got ${HOLD_ROWS:-0}"
+if OUT="$(psql_value "BEGIN; UPDATE opencg.audit_log SET legal_hold = FALSE WHERE id = $SEARCH_ID; ROLLBACK;" 2>&1)"; then
+  fail "audit_log let legal_hold be cleared on $SEARCH_ID"
+fi
+grep -q 'cannot clear legal_hold' <<<"$OUT" || fail "unexpected error clearing legal_hold: $OUT"
+if oidc; then
+  HOLD_BY_SMOKE="$(psql_value "
+    SELECT count(*) FROM opencg.access_audit_log
+    WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+      AND principal = '$SMOKE_PRINCIPAL'
+  ")"
+  [ "${HOLD_BY_SMOKE:-0}" -eq 2 ] \
+    || fail "want 2 legal hold allow rows for $SEARCH_ID by $SMOKE_PRINCIPAL, got ${HOLD_BY_SMOKE:-0}"
+  for route in "GET /audit/search" "POST /audit/$SEARCH_ID/legal-hold"; do
+    CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X "${route%% *}" "$PIPELINE_URL${route#* }")"
+    [ "$CODE" = 403 ] || fail "reader $route returned $CODE (want 403)"
+  done
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused; reader got 403 on both routes"
+else
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused"
+  skip_auth "reader 403 on audit search and legal hold"
+fi
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
-  -d '{"query":"amber-context protocol","top_k":20}')"
+  -d "{\"query\":\"amber-context protocol $RUN_TOKEN\",\"top_k\":20}")"
 printf '%s' "$VS" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
@@ -410,10 +643,63 @@ assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), p
 ' "$SOURCE_PREFIX"
 pass "vector search returned a current-run hit"
 
+# Supersession (add-supersession-aware-retrieval): fee-schedule-v1.md declares
+# superseded_by, fee-schedule.md declares supersedes. Earlier runs' copies live in
+# other repositories, so they never link to this run's.
+ingest_versions_copy() {
+  fixture_create "$VERSIONS_RUN_ID" stub
+  fixture_add_versions "$VERSIONS_RUN_ID" "$VERSIONS_PHRASE"
+  fixture_ingest "$VERSIONS_RUN_ID" stub
+}
+run_timed "Ingest a two-version fixture copy" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_versions_copy
+
+say "Supersession: the superseded version is left out, and ranked last on request"
+versions_retrieve() {
+  acurl -fsS -X POST "$PIPELINE_URL/retrieve" -H 'content-type: application/json' -d "{
+      \"correlation_id\": \"$1\",
+      \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
+      \"tool\": \"retrieve_for_context\",
+      \"query\": \"$VERSIONS_PHRASE returned-item fee\",
+      \"top_k\": 10,
+      \"token_budget\": 4000,
+      \"include_superseded\": $2
+    }"
+}
+CURRENT="$(versions_retrieve "smoke-$RUN_ID-versions" false)" || fail "supersession retrieve failed"
+printf '%s' "$CURRENT" | python3 -c '
+import json, sys
+frags = json.load(sys.stdin)["fragments"]
+prefix = sys.argv[1]
+old = [f for f in frags if f["source_uri"].startswith(prefix + "fee-schedule-v1.md")]
+new = [f for f in frags if f["source_uri"].startswith(prefix + "fee-schedule.md")]
+assert not old, f"superseded version returned: {old}"
+assert new, "current version not returned"
+v = new[0].get("version") or {}
+assert v.get("status") == "current" and v.get("supersedes") == ["smoke-fee-schedule-v1"], v
+' "$VERSIONS_PREFIX" || fail "the superseded version was not left out"
+SUPERSEDED_DROPS="$(psql_value "
+  SELECT count(*) FROM opencg.audit_log a, jsonb_array_elements(a.candidate_decisions) d
+  WHERE a.correlation_id = 'smoke-$RUN_ID-versions' AND d->>'reason' = 'superseded'
+")"
+[ "${SUPERSEDED_DROPS:-0}" -ge 1 ] \
+  || fail "audit_log for smoke-$RUN_ID-versions records no superseded drop"
+HISTORY="$(versions_retrieve "smoke-$RUN_ID-history" true)" || fail "history retrieve failed"
+printf '%s' "$HISTORY" | python3 -c '
+import json, sys
+frags = json.load(sys.stdin)["fragments"]
+prefix = sys.argv[1]
+old = [i for i, f in enumerate(frags) if f["source_uri"].startswith(prefix + "fee-schedule-v1.md")]
+new = [i for i, f in enumerate(frags) if f["source_uri"].startswith(prefix + "fee-schedule.md")]
+assert old and new, "expected both versions, got %s" % [f["source_uri"] for f in frags]
+assert min(old) > max(new), "superseded version ranked above its replacement"
+assert all(frags[i]["version"]["status"] == "superseded" for i in old)
+' "$VERSIONS_PREFIX" || fail "include_superseded did not rank the old version last"
+pass "superseded version left out ($SUPERSEDED_DROPS audited drops), and ranked last on request"
+
 if oidc; then
   ingest_legal_copy() {
     fixture_create "$LEGAL_RUN_ID" stub
-    fixture_add_phrase "$LEGAL_RUN_ID" "$LEGAL_PHRASE"
+    fixture_add_phrase "$LEGAL_RUN_ID"
     fixture_ingest "$LEGAL_RUN_ID" stub confidential:legal
   }
   run_timed "Ingest a confidential:legal fixture copy" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_legal_copy
@@ -437,7 +723,7 @@ if oidc; then
       \"correlation_id\": \"$2\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\",\"legal\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 10,
       \"token_budget\": 4000
     }"
@@ -462,7 +748,7 @@ assert not leaked, f"confidential:legal fragments returned to opencg-smoke: {lea
   [ "${DENY_DECISIONS:-0}" -ge 1 ] \
     || fail "audit_log for smoke-$RUN_ID-legal-deny has no deny decision with package + revision for the legal copy"
   VS_DENIED="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_DENIED" | python3 -c '
 import json, sys
 hits = [h["entity_id"] for h in json.load(sys.stdin)["hits"] if h["source_uri"].startswith(sys.argv[1])]
@@ -479,7 +765,7 @@ assert not hits, f"vector search returned confidential:legal hits to opencg-smok
       \"correlation_id\": \"smoke-$RUN_ID-backfill\",
       \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
       \"tool\": \"retrieve_for_context\",
-      \"query\": \"$LEGAL_PHRASE privileged legal matter settlement terms\",
+      \"query\": \"$LEGAL_TOKEN privileged legal matter settlement terms\",
       \"top_k\": 2,
       \"token_budget\": 4000
     }")" || fail "backfill retrieve as opencg-smoke failed"
@@ -507,14 +793,200 @@ assert got, "opencg-smoke-legal got no confidential:legal fragment"
 assert all(f["classification"] == "confidential:legal" for f in got), got
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal did not get the confidential:legal copy from /retrieve"
   VS_ALLOWED="$(acurl_as opencg-smoke-legal -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-    -d "{\"query\":\"$LEGAL_PHRASE privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
+    -d "{\"query\":\"$LEGAL_TOKEN privileged legal matter\",\"top_k\":20,\"filters\":{\"source_uri\":\"$LEGAL_URI\"}}")"
   printf '%s' "$VS_ALLOWED" | python3 -c '
 import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal got no confidential:legal hit from /search/vector"
   pass "legal copy returned to opencg-smoke-legal by /retrieve and /search/vector"
+
+  # Declared document links (add-document-links): a link is shown only to a caller
+  # entitled to both documents, and never reveals a document the caller can't read.
+  ingest_link_fixtures() {
+    fixture_new "$LINKS_RUN_ID"
+    fixture_put "$LINKS_RUN_ID" method.md "---
+id: $METHOD_DOC_ID
+refers_to: $SCHEDULE_DOC_ID
+---
+# Smoke methodology
+
+Smoke run: $LINKS_RUN_ID
+
+The calculation uses the schedule. See [the notes](notes.md)."
+    fixture_put "$LINKS_RUN_ID" notes.md "# Smoke notes
+
+Smoke run: $LINKS_RUN_ID"
+    fixture_commit "$LINKS_RUN_ID"
+    fixture_new "$LINKS_LEGAL_RUN_ID"
+    fixture_put "$LINKS_LEGAL_RUN_ID" schedule.md "---
+id: $SCHEDULE_DOC_ID
+related: [$METHOD_DOC_ID]
+---
+# Smoke schedule
+
+Smoke run: $LINKS_LEGAL_RUN_ID"
+    fixture_commit "$LINKS_LEGAL_RUN_ID"
+    fixture_ingest "$LINKS_RUN_ID" stub internal
+    fixture_ingest "$LINKS_LEGAL_RUN_ID" stub confidential:legal
+  }
+  run_timed "Ingest the document-link fixtures" "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_link_fixtures
+  lookup_as() {
+    acurl_as "$1" -fsS -G "$PIPELINE_URL/graph/lookup" --data-urlencode "q=$2"
+  }
+  LINKS_PREFIX="$(fixture_prefix "$LINKS_RUN_ID")"
+  LINKS_LEGAL_PREFIX="$(fixture_prefix "$LINKS_LEGAL_RUN_ID")"
+
+  say "Document links: opencg-smoke sees the internal link and not the confidential one"
+  READER_LOOKUP="$(lookup_as opencg-smoke "$METHOD_DOC_ID")" || fail "lookup as opencg-smoke failed"
+  printf '%s' "$READER_LOOKUP" | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+body = json.loads(raw)
+prefix, legal_prefix, schedule_id = sys.argv[1:4]
+[doc] = body["documents"]
+assert doc["source_uri"] == prefix + "method.md", doc
+links = [(l["direction"], l["type"], l["document"]["source_uri"]) for l in doc["links"]]
+assert links == [("outgoing", "links_to", prefix + "notes.md")], links
+assert legal_prefix not in raw and schedule_id not in raw, raw
+assert "classification" not in raw, raw
+' "$LINKS_PREFIX" "$LINKS_LEGAL_PREFIX" "$SCHEDULE_DOC_ID" \
+    || fail "opencg-smoke saw the confidential link, or missed the internal one"
+  HIDDEN_LOOKUP="$(lookup_as opencg-smoke "$SCHEDULE_DOC_ID")" || fail "lookup of the hidden id failed"
+  MISSING_LOOKUP="$(lookup_as opencg-smoke "smoke-no-such-$RUN_ID")" || fail "lookup of a missing id failed"
+  [ "$HIDDEN_LOOKUP" = "$MISSING_LOOKUP" ] && [ "$HIDDEN_LOOKUP" = '{"concepts":[],"documents":[]}' ] \
+    || fail "a confidential document's id is distinguishable from a missing one: $HIDDEN_LOOKUP"
+  pass "reader lookup shows only the internal link; the confidential id looks missing"
+
+  say "Document links: opencg-smoke-legal sees both, in both directions"
+  LEGAL_LOOKUP="$(lookup_as opencg-smoke-legal "$METHOD_DOC_ID")" || fail "lookup as opencg-smoke-legal failed"
+  printf '%s' "$LEGAL_LOOKUP" | python3 -c '
+import json, sys
+prefix, legal_prefix = sys.argv[1:3]
+[doc] = json.load(sys.stdin)["documents"]
+links = sorted((l["direction"], l["type"], l["document"]["source_uri"]) for l in doc["links"])
+assert links == sorted([
+    ("outgoing", "links_to", prefix + "notes.md"),
+    ("outgoing", "refers_to", legal_prefix + "schedule.md"),
+    ("incoming", "related_to", legal_prefix + "schedule.md"),
+]), links
+' "$LINKS_PREFIX" "$LINKS_LEGAL_PREFIX" || fail "opencg-smoke-legal did not see the declared links"
+  pass "legal persona sees refers_to, related_to and links_to"
+
+  say "Document links: MCP opencg/lookup_graph forwards the caller"
+  MCP_LOOKUP="$(mcp_tool_call "$MCP_URL/mcp" opencg/lookup_graph "{\"query\": \"$METHOD_DOC_ID\"}")" \
+    || fail "MCP opencg/lookup_graph failed"
+  [ "$(printf '%s' "$MCP_LOOKUP" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+    = "$(printf '%s' "$READER_LOOKUP" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" ] \
+    || fail "MCP lookup_graph did not return the pipeline's response for opencg-smoke"
+  pass "MCP lookup_graph returned opencg-smoke's own lookup"
+
+  say "Document links: additions are audited in the append-only graph audit log"
+  METHOD_ENTITY="$(psql_value "SELECT entity_id FROM opencg.entity WHERE source_uri = '${LINKS_PREFIX}method.md'")"
+  LINK_AUDITS="$(psql_value "
+    SELECT count(*) FROM opencg.graph_audit_log
+    WHERE target_kind = 'document_link' AND to_state = 'confirmed'
+      AND after->>'source_entity_id' = '$METHOD_ENTITY'
+  ")"
+  [ "${LINK_AUDITS:-0}" -eq 2 ] || fail "expected 2 document_link audit rows for method.md, got ${LINK_AUDITS:-0}"
+  AUDIT_ROW="$(psql_value "
+    SELECT id FROM opencg.graph_audit_log
+    WHERE target_kind = 'document_link' AND after->>'source_entity_id' = '$METHOD_ENTITY'
+    LIMIT 1
+  ")"
+  if psql_value "UPDATE opencg.graph_audit_log SET reason = 'tampered' WHERE id = $AUDIT_ROW" >/dev/null 2>&1 \
+    && [ "$(psql_value "SELECT reason FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW")" = "tampered" ]; then
+    fail "a document_link audit row was updated"
+  fi
+  psql_value "DELETE FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW" >/dev/null 2>&1 || true
+  [ "$(psql_value "SELECT count(*) FROM opencg.graph_audit_log WHERE id = $AUDIT_ROW")" = "1" ] \
+    || fail "a document_link audit row was deleted"
+  pass "2 document_link audit rows written; UPDATE and DELETE refused"
+
+  # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
+  # rows, so a per-page filter would leave opencg-smoke short pages. The list
+  # filters in Postgres instead: full pages, and a total of visible rows only.
+  say "Entitled paging: GET /entities pages and counts visible rows only"
+  # $1 client, $2 SQL list of the classifications it may see, $3 1 if it holds legal.
+  check_entitled_list() {
+    local client="$1" visible_sql="$2" sees_legal="$3" visible page sources hidden_filter
+    visible="$(psql_value "
+      SELECT count(*) FROM opencg.entity
+      WHERE tenant = 'default' AND classification IN ($visible_sql)
+    ")"
+    page="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?limit=50")" \
+      || fail "GET /entities as $client failed"
+    sources="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities/sources")" \
+      || fail "GET /entities/sources as $client failed"
+    hidden_filter="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?classification=confidential:legal&limit=50")" \
+      || fail "GET /entities?classification=confidential:legal as $client failed"
+    python3 -c '
+import json, sys
+client, visible, sees_legal = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
+page, sources, hidden = (json.loads(a) for a in sys.argv[4:7])
+items, total, sources_total = page["items"], page["total"], sources["total"]
+assert total == visible, f"{client}: total {total} != visible count {visible} in Postgres"
+assert len(items) == min(50, visible), f"{client}: short first page ({len(items)} of {min(50, visible)})"
+legal = [i["entity_id"] for i in items if i["classification"] == "confidential:legal"]
+if sees_legal:
+    assert legal, f"{client}: no confidential:legal row on the first page"
+    assert hidden["total"] > 0, f"{client}: classification=confidential:legal gave total 0"
+else:
+    assert not legal, f"{client}: confidential:legal rows listed: {legal}"
+    assert hidden == {"items": [], "total": 0, "limit": 50, "offset": 0}, f"{client}: {hidden}"
+assert sources_total == total, f"{client}: sources total {sources_total} != list total {total}"
+assert sources_total == sum(r["count"] for r in sources["items"]), sources
+' "$client" "$visible" "$sees_legal" "$page" "$sources" "$hidden_filter" \
+      || fail "entitled paging check failed for $client"
+    printf '%s' "$visible"
+  }
+  SMOKE_VISIBLE="$(check_entitled_list opencg-smoke "'public','internal'" 0)" || exit 1
+  LEGAL_VISIBLE="$(check_entitled_list opencg-smoke-legal "'public','internal','confidential:legal'" 1)" || exit 1
+  [ "$LEGAL_VISIBLE" -gt "$SMOKE_VISIBLE" ] \
+    || fail "opencg-smoke-legal's total ($LEGAL_VISIBLE) is not larger than opencg-smoke's ($SMOKE_VISIBLE)"
+  pass "entitled paging: opencg-smoke sees $SMOKE_VISIBLE rows, opencg-smoke-legal $LEGAL_VISIBLE; full pages, sources agree"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "document links filtered by entitlement for opencg-smoke and opencg-smoke-legal"
+  skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "entitled paging: GET /entities and /entities/sources count visible rows per caller"
+fi
+
+say "Entity descriptions: the Markdown and Python fixtures get one (add-entity-descriptions)"
+for name in README.md context_tools.py; do
+  DESC_ID="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${SOURCE_PREFIX}${name}' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$DESC_ID" ] || fail "no current-run parent entity for $name"
+  [ "$name" = README.md ] && DESC_README_ID="$DESC_ID"
+  acurl -fsS "$PIPELINE_URL/entities/$DESC_ID" | python3 -c '
+import json, sys
+desc = json.load(sys.stdin).get("description")
+assert isinstance(desc, str) and desc.strip(), f"{sys.argv[1]}: description is {desc!r}"
+assert len(desc) <= 300 and "\n" not in desc, f"{sys.argv[1]}: description breaks the 300-character, one-line rule: {desc!r}"
+' "$name" || fail "GET /entities/$DESC_ID ($name) has no description"
+done
+pass "README.md and context_tools.py each have a description through GET /entities/{id}"
+
+if oidc; then
+  say "Entity descriptions: a reader gets a 404 for the confidential copy's detail"
+  LEGAL_PARENT="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${LEGAL_PREFIX}README.md' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$LEGAL_PARENT" ] || fail "no confidential:legal parent entity for README.md"
+  LEGAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$LEGAL_PARENT")"
+  [ "$LEGAL_DETAIL_CODE" = 404 ] \
+    || fail "reader GET /entities/$LEGAL_PARENT (confidential:legal) returned $LEGAL_DETAIL_CODE, expected 404"
+  # Control: the same reader can read the internal copy of the same file.
+  INTERNAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$DESC_README_ID")"
+  [ "$INTERNAL_DETAIL_CODE" = 200 ] \
+    || fail "reader GET /entities/$DESC_README_ID (internal) returned $INTERNAL_DETAIL_CODE, expected 200"
+  pass "reader gets 404 for the confidential:legal entity's detail (200 for the internal copy), so its description isn't returned"
+else
+  skip_auth "reader gets 404 for the confidential:legal entity's detail"
 fi
 
 say "Tombstone a current-run chunk"
@@ -593,7 +1065,7 @@ AFTER="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" \
     \"correlation_id\": \"smoke-$RUN_ID-after-tombstone\",
     \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
     \"tool\": \"retrieve_for_context\",
-    \"query\": \"amber-context protocol\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
     \"top_k\": 10,
     \"token_budget\": 2000
   }")"
@@ -968,7 +1440,7 @@ else
 fi
 
 say "Call retrieve_for_context through the MCP server (HTTP transport)"
-MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
   || fail "MCP retrieve_for_context call failed"
 [ -n "$MCP_CORRELATION_ID" ] || fail "MCP result had no correlation_id"
 pass "MCP retrieve_for_context returned correlation_id $MCP_CORRELATION_ID"
@@ -1031,6 +1503,121 @@ for statement in \
   grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
 done
 pass "UPDATE, DELETE and TRUNCATE rejected on graph_provenance and graph_provenance_input"
+
+say "Entity edit log is append-only (add-entity-descriptions)"
+# Each statement runs after an INSERT in a transaction that is rolled back, so
+# the row triggers have a row to fire on and nothing is left behind.
+EDIT_LOG_INSERT="INSERT INTO opencg.entity_edit_log (tenant, entity_id, field, old_value, new_value, principal_id) VALUES ('smoke', '$ENTITY_ID', 'description', 'a', 'b', 'smoke')"
+for statement in \
+  "UPDATE opencg.entity_edit_log SET new_value = 'tampered'" \
+  "DELETE FROM opencg.entity_edit_log WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.entity_edit_log"; do
+  if OUT="$(psql_value "BEGIN; $EDIT_LOG_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "entity_edit_log accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+pass "entity_edit_log rejects UPDATE, DELETE and TRUNCATE"
+
+say "Document understandings (add-document-understanding)"
+# Every live current-run document has one from the stub (plain prose, at most
+# 100 words, no newline, prompt understanding-v1); no chunk has one.
+UNDERSTOOD="$(psql_value "
+  SELECT count(*) FILTER (WHERE parent_entity_id IS NULL)
+         || ' ' || count(*) FILTER (
+              WHERE parent_entity_id IS NULL
+                AND understanding IS NOT NULL
+                AND understanding_meta->>'prompt_version' = 'understanding-v1'
+                AND understanding_meta->>'content_hash' = content_hash
+                AND strpos(understanding, chr(10)) = 0
+                AND array_length(regexp_split_to_array(trim(understanding), '\s+'), 1) <= 100)
+         || ' ' || count(*) FILTER (WHERE parent_entity_id IS NOT NULL AND understanding IS NOT NULL)
+  FROM opencg.entity
+  WHERE source_uri LIKE '${SOURCE_PREFIX}%' AND tombstoned_at IS NULL
+")"
+read -r DOCS_TOTAL DOCS_UNDERSTOOD CHUNKS_UNDERSTOOD <<<"$UNDERSTOOD"
+[ "${DOCS_TOTAL:-0}" -ge 1 ] || fail "no live current-run documents to check understandings on"
+[ "$DOCS_UNDERSTOOD" = "$DOCS_TOTAL" ] \
+  || fail "$DOCS_UNDERSTOOD of $DOCS_TOTAL current-run documents have a valid understanding"
+[ "$CHUNKS_UNDERSTOOD" = 0 ] || fail "$CHUNKS_UNDERSTOOD current-run chunks have an understanding"
+UNDERSTAND_TOKENS="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="understand"')"
+[ "$(python3 -c 'import sys; print(float(sys.argv[1]) > 0)' "$UNDERSTAND_TOKENS")" = True ] \
+  || fail "ingestion /metrics has no opencg_tokens_total{stage=\"understand\"}"
+pass "understandings on $DOCS_UNDERSTOOD/$DOCS_TOTAL documents, none on chunks; understand tokens=$UNDERSTAND_TOKENS"
+
+say "Understanding ratings are append-only, scores are 1-5, and 097 re-applies"
+DOC_ID="$(psql_value "
+  SELECT entity_id FROM opencg.entity
+  WHERE source_uri LIKE '${SOURCE_PREFIX}%' AND parent_entity_id IS NULL AND tombstoned_at IS NULL
+    AND understanding IS NOT NULL
+  ORDER BY source_uri LIMIT 1
+")"
+[ -n "$DOC_ID" ] || fail "no current-run document with an understanding"
+RATING_INSERT="INSERT INTO opencg.understanding_rating (tenant, entity_id, understanding_hash, principal_id, score) VALUES ('smoke', '$DOC_ID', 'smoke', 'smoke', 3)"
+for statement in \
+  "UPDATE opencg.understanding_rating SET score = 1" \
+  "DELETE FROM opencg.understanding_rating WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.understanding_rating"; do
+  if OUT="$(psql_value "BEGIN; $RATING_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "understanding_rating accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+RATING_SIX="INSERT INTO opencg.understanding_rating (tenant, entity_id, understanding_hash, principal_id, score) VALUES ('smoke', '$DOC_ID', 'smoke', 'smoke', 6)"
+if OUT="$(psql_value "BEGIN; $RATING_SIX; ROLLBACK;" 2>&1)"; then
+  fail "understanding_rating accepted a score of 6"
+fi
+grep -q 'check constraint' <<<"$OUT" || fail "unexpected error for a score of 6: $OUT"
+for _ in 1 2; do
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    <"$ROOT/infra/postgres/init/097_document_understanding.sql" >/dev/null \
+    || fail "re-applying 097_document_understanding.sql failed"
+done
+COLUMNS_ONCE="$(psql_value "
+  SELECT count(*) FROM information_schema.columns
+  WHERE table_schema = 'opencg' AND table_name = 'entity'
+    AND column_name IN ('understanding', 'understanding_meta', 'quality_score', 'quality_rating_count')
+")"
+[ "$COLUMNS_ONCE" = 4 ] || fail "after re-applying 097 the entity has $COLUMNS_ONCE of 4 understanding columns"
+pass "understanding_rating rejects UPDATE, DELETE, TRUNCATE and score 6; 097 applied twice"
+
+if oidc; then
+  say "Ratings: a reader rates an internal document; the confidential copy is a 404"
+  RATE_BODY="$(mktemp)"
+  RATE_CODE="$(acurl_as opencg-smoke-reader -s -o "$RATE_BODY" -w '%{http_code}' \
+    -X POST "$PIPELINE_URL/entities/$DOC_ID/understanding/rating" \
+    -H 'content-type: application/json' -d '{"score": 4, "comment": "smoke rating"}')"
+  [ "$RATE_CODE" = 200 ] || fail "reader rating of $DOC_ID returned $RATE_CODE: $(cat "$RATE_BODY")"
+  python3 -c '
+import json, sys
+body = json.load(open(sys.argv[1]))
+assert body["my_rating"]["score"] == 4, body
+assert body["quality_rating_count"] >= 1 and body["quality_score"] is not None, body
+' "$RATE_BODY" || fail "reader rating response is wrong: $(cat "$RATE_BODY")"
+  rm -f "$RATE_BODY"
+  RATED="$(psql_value "
+    SELECT count(*) FROM opencg.understanding_rating
+    WHERE entity_id = '$DOC_ID' AND principal_id = '$READER_PRINCIPAL' AND score = 4
+  ")"
+  [ "${RATED:-0}" -ge 1 ] || fail "no understanding_rating row for $READER_PRINCIPAL on $DOC_ID"
+  LEGAL_DOC="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LEGAL_PREFIX}%' AND parent_entity_id IS NULL
+      AND classification = 'confidential:legal'
+    ORDER BY source_uri LIMIT 1
+  ")"
+  [ -n "$LEGAL_DOC" ] || fail "no confidential:legal document to check the rating route on"
+  LEGAL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    -X POST "$PIPELINE_URL/entities/$LEGAL_DOC/understanding/rating" \
+    -H 'content-type: application/json' -d '{"score": 1}')"
+  [ "$LEGAL_CODE" = 404 ] || fail "reader rating of the confidential:legal $LEGAL_DOC returned $LEGAL_CODE (want 404)"
+  LEGAL_RATED="$(psql_value "SELECT count(*) FROM opencg.understanding_rating WHERE entity_id = '$LEGAL_DOC'")"
+  [ "$LEGAL_RATED" = 0 ] || fail "a rating was stored for the hidden $LEGAL_DOC"
+  pass "reader rated $DOC_ID 4; the confidential:legal $LEGAL_DOC is a 404 with nothing stored"
+else
+  skip_auth "reader rating + confidential rating 404"
+fi
 
 # Required families per service (observability spec). These need no
 # Prometheus, Tempo or Grafana, and run even with OTLP export disabled.
@@ -1099,8 +1686,13 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Tempo not ready at $TEMPO_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
   pass "Tempo is ready"
 
+  say "Observability: Loki ready"
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" sh -c "curl -fsS '$LOKI_URL/ready' >/dev/null 2>&1" \
+    || fail "Loki not ready at $LOKI_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
+  pass "Loki is ready"
+
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server otel-collector"
+  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
@@ -1125,7 +1717,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Prometheus has no pipeline retrieval token sample within ${SMOKE_OBS_WAIT_SECONDS}s"
 
   say "Observability: traced MCP call"
-  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol")" \
+  OBS_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
     || fail "MCP retrieve_for_context call failed"
   pass "MCP retrieve_for_context correlation_id $OBS_CORRELATION_ID"
 
@@ -1152,6 +1744,54 @@ if [ "$SMOKE_OBS" = "1" ]; then
   wait_until "$SMOKE_OBS_WAIT_SECONDS" trace_found \
     || fail "Tempo trace for correlation_id $OBS_CORRELATION_ID not complete: ${TRACE_RESULT:-no result}"
   pass "Tempo trace ${TRACE_RESULT#ok } has $TRACE_SPANS, one trace_id, correlation_id on every span"
+  OBS_TRACE_ID="${TRACE_RESULT#ok }"
+  OBS_TRACE_ID="${OBS_TRACE_ID%% *}"
+
+  say "Observability: the call's log lines in Loki carry its trace"
+  logs_found() {
+    LOGS_RESULT="$(loki_call_check "$LOKI_URL" "$OBS_CORRELATION_ID" "$OBS_TRACE_ID" "$SMOKE_START_NS")"
+    case "$LOGS_RESULT" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  LOGS_RESULT=""
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" logs_found \
+    || fail "Loki lines for correlation_id $OBS_CORRELATION_ID: ${LOGS_RESULT:-no result}"
+  pass "Loki has ${LOGS_RESULT#ok } lines from opencg-mcp-server and opencg-pipeline with trace_id $OBS_TRACE_ID"
+
+  say "Observability: every service ships logs to Loki"
+  for service in opencg-pipeline opencg-ingestion opencg-mcp-server; do
+    wait_until "$SMOKE_OBS_WAIT_SECONDS" loki_has_lines "$LOKI_URL" "$service" "$SMOKE_START_NS" \
+      || fail "Loki has no $service lines since the smoke started"
+  done
+  # The admin UI logs a line when it starts and the smoke makes no admin UI
+  # calls, so look back to its container's start, within Loki's 72 h retention.
+  ADMIN_UI_STARTED_NS="$(docker inspect -f '{{.State.StartedAt}}' "$("${COMPOSE[@]}" ps -q admin-ui)" 2>/dev/null \
+    | python3 -c '
+import datetime, sys
+raw = sys.stdin.read().strip()
+# Whole seconds are enough, and Python before 3.11 rejects trimmed fractions.
+try:
+    started = datetime.datetime.fromisoformat(raw[:19] + "+00:00")
+except ValueError:
+    raise SystemExit(0)
+print(int(started.timestamp()) * 1_000_000_000)
+')"
+  [ -n "$ADMIN_UI_STARTED_NS" ] || fail "could not read the admin UI container's start time"
+  RETENTION_START_NS="$(( $(date +%s) - 72 * 3600 ))000000000"
+  if [ "$ADMIN_UI_STARTED_NS" -lt "$RETENTION_START_NS" ]; then
+    printf '\e[33m○ skipped: the admin UI container started more than 72 h ago, beyond Loki retention\e[0m\n'
+    pass "Loki has lines from opencg-pipeline, opencg-ingestion and opencg-mcp-server (admin UI skipped)"
+  else
+    wait_until "$SMOKE_OBS_WAIT_SECONDS" loki_has_lines "$LOKI_URL" opencg-admin-ui "$ADMIN_UI_STARTED_NS" \
+      || fail "Loki has no opencg-admin-ui lines since its container started"
+    pass "Loki has lines from opencg-pipeline, opencg-ingestion, opencg-mcp-server and opencg-admin-ui"
+  fi
+
+  say "Observability: logs carry no query text or bearer token"
+  LEAK_RESULT="$(loki_leak_check "$LOKI_URL" "$SMOKE_START_NS" "amber-context protocol")"
+  case "$LEAK_RESULT" in
+    ok\ *) pass "log redaction: none of ${LEAK_RESULT#ok } Loki lines holds the query text or a bearer token" ;;
+    *) fail "log redaction: $LEAK_RESULT" ;;
+  esac
 
   say "Observability: Grafana dashboards"
   GRAFANA_PASSWORD="$(cfg OPENCG__GRAFANA__ADMIN_PASSWORD admin)"
@@ -1184,6 +1824,11 @@ print(" ".join(sorted(i["uid"] for i in items if i.get("folderTitle") == "openCG
   [ "$ANON_SEARCH" = 401 ] && [ "$ANON_DASHBOARD" = 401 ] \
     || fail "Grafana answered unauthenticated requests with $ANON_SEARCH / $ANON_DASHBOARD (want 401)"
   pass "Grafana returns 401 without credentials"
+
+  say "Observability: Grafana Loki datasource and trace links"
+  WIRING_RESULT="$(grafana_loki_wiring_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
+  [ "$WIRING_RESULT" = ok ] || fail "Grafana Loki wiring: $WIRING_RESULT"
+  pass "Grafana links Loki lines to Tempo traces and Tempo traces to Loki lines"
 fi
 
 TOTAL_SECONDS=$((SECONDS - START_SECONDS))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import uuid
@@ -338,20 +339,30 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin):
         }
 
     async def load_entitlement_inputs(
-        self, *, tenant: str, concept_ids: list[str], edge_ids: list[str]
+        self,
+        *,
+        tenant: str,
+        concept_ids: list[str],
+        edge_ids: list[str],
+        conn: Any = None,
     ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         """What graph/entitlement.py needs, in two queries.
 
         Returns (concept heads by id, source rows, evidence rows); every source
         and evidence row carries its binding and its entity's current
-        `content_hash`, `classification`, `source` and `source_uri`.
+        `content_hash`, `classification`, `source` and `source_uri`. With `conn`,
+        the queries run on that connection (a caller's snapshot,
+        add-document-links D7); otherwise on one from the pool.
         """
         concept_ids = [c for c in concept_ids if _is_uuid(c)]
         edge_ids = [e for e in edge_ids if _is_uuid(e)]
         heads: dict[str, dict[str, Any]] = {}
         sources: list[dict[str, Any]] = []
         evidence: list[dict[str, Any]] = []
-        async with self._require_pool().acquire() as conn:
+        acquire = (
+            contextlib.nullcontext(conn) if conn is not None else self._require_pool().acquire()
+        )
+        async with acquire as conn:
             if concept_ids:
                 rows = await conn.fetch(
                     """

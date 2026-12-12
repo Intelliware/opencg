@@ -1,4 +1,6 @@
 import type {
+  LookupRequest,
+  LookupResponse,
   RetrievalRequest,
   RetrievalResponse,
   TraverseRequest,
@@ -88,6 +90,26 @@ export class PipelineClient {
       throw new PipelineRequestError(res.statusCode, body);
     }
     return (await res.body.json()) as TraverseResponse;
+  }
+
+  async lookup(
+    req: LookupRequest,
+    correlationId?: string,
+    authorization?: string | null,
+  ): Promise<LookupResponse> {
+    const url = new URL(`${this.baseUrl.replace(/\/$/, "")}/graph/lookup`);
+    url.searchParams.set("q", req.query);
+    if (req.limit !== undefined) {
+      url.searchParams.set("limit", String(req.limit));
+    }
+    const headers: Record<string, string> = { ...traceHeaders(), ...authHeaders(authorization) };
+    if (correlationId) headers["x-correlation-id"] = correlationId;
+    const res = await undiciRequest(url, { headers });
+    if (res.statusCode >= 400) {
+      const body = await res.body.text();
+      throw new PipelineRequestError(res.statusCode, body);
+    }
+    return (await res.body.json()) as LookupResponse;
   }
 
   async health(): Promise<boolean> {

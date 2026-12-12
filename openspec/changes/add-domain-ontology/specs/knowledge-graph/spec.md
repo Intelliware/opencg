@@ -92,6 +92,19 @@ The system SHALL induce candidate kinds from a sample of a source's newly ingest
 - **AND** `opencg_kind_induction_total{outcome="error"}` increments
 - **AND** the ingestion run's status is unchanged
 
+#### Scenario: On-demand induction runs where the chat key is
+
+- **WHEN** an admin calls `POST /graph/kinds/induce` with `{"source": "handbook"}` and text extraction is on
+- **THEN** the pipeline forwards the request with the caller's credentials to the ingestion service's `POST /ontology/induce`
+- **AND** ingestion authorises it as `graph.write`, starts induction for `git://handbook/` in the background and returns `202`
+- **AND** the pipeline is given no `OPENCG__PROVIDERS__CHAT__API_KEY`
+
+#### Scenario: On-demand induction without a chat model is refused
+
+- **WHEN** an admin calls `POST /graph/kinds/induce` and extraction is off or no chat model is configured
+- **THEN** the response is `409` with `code: extraction_disabled`
+- **AND** no induction starts
+
 #### Scenario: Induction tokens are accounted
 
 - **WHEN** an induction call completes

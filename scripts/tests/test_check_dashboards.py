@@ -84,3 +84,18 @@ def test_main_fails_on_the_broken_fixture_directory(capsys: pytest.CaptureFixtur
 
 def test_main_passes_on_the_shipped_dashboards() -> None:
     assert cd.main(["--no-promtool"]) == 0
+
+
+def test_loki_datasource_uid_is_allowed(tmp_path: Path, known: set[str]) -> None:
+    dashboard = {
+        "uid": "logs",
+        "panels": [
+            {
+                "type": "logs",
+                "datasource": {"type": "loki", "uid": "opencg-loki"},
+                "targets": [{"datasource": {"uid": "opencg-loki"}, "expr": '{service_name="x"}'}],
+            }
+        ],
+    }
+    (tmp_path / "logs.json").write_text(json.dumps(dashboard))
+    assert cd.check_dashboard(tmp_path / "logs.json", known) == []

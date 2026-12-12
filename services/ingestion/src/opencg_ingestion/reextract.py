@@ -18,7 +18,8 @@ from datetime import datetime
 from opencg_pipeline.graph.extract import PROMPT_VERSION, extract_for_chunk
 from opencg_pipeline.graph.kinds import ExtractionKinds, load_extraction_kinds
 from opencg_pipeline.graph.lineage import model_agent
-from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider
+from opencg_pipeline.registry import build_chat, build_embeddings
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens
@@ -67,29 +68,18 @@ async def reextract_chunks(
     since: datetime | None = None,
     force: bool = False,
 ) -> ReextractSummary:
-    chat_cfg = cfg.providers.chat
-    if not cfg.providers.extraction.enabled or chat_cfg is None:
+    chat = build_chat(cfg.endpoint_for("chat")) if cfg.providers.extraction.enabled else None
+    if chat is None:
         return ReextractSummary()
     catalog = CatalogStore(cfg.postgres.url)
-    chat = OllamaChat(
-        base_url=chat_cfg.base_url,
-        model=chat_cfg.model,
-        api_key=chat_cfg.api_key,
-        provider=chat_cfg.provider,
-    )
     vectors = VectorIndex(
         url=cfg.qdrant.url,
         collection_prefix=cfg.qdrant.collection_prefix,
         vector_size=cfg.qdrant.vector_size,
         distance=cfg.qdrant.distance,
     )
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
-    version = current_extractor_version(chat_cfg.model)
+    embeddings = build_embeddings(cfg)
+    version = current_extractor_version(chat.model)
     await catalog.connect()
     try:
         vocabulary = await load_vocabulary(catalog, cfg.tenant)
@@ -121,7 +111,7 @@ async def reextract_chunks(
 
 async def reextract_rows(
     catalog: CatalogStore,
-    chat: OllamaChat,
+    chat: ChatProvider,
     rows: list[dict],
     *,
     cfg: openCGConfig,
@@ -130,14 +120,11 @@ async def reextract_rows(
     force: bool,
     kinds: ExtractionKinds | None = None,
     vectors: VectorIndex | None = None,
-    embeddings: OllamaEmbeddings | None = None,
+    embeddings: EmbeddingProvider | None = None,
 ) -> ReextractSummary:
     summary = ReextractSummary()
-    chat_cfg = cfg.providers.chat
     agent = model_agent(
-        chat_cfg.provider if chat_cfg else None,
-        chat_cfg.model if chat_cfg else None,
-        PROMPT_VERSION,
+        getattr(chat, "provider", None), getattr(chat, "model", None), PROMPT_VERSION
     )
     for row in rows:
         if not force and is_current(row, version):
@@ -173,7 +160,7 @@ async def reextract_rows(
             summary.succeeded += 1
         except Exception as exc:
             summary.failed += 1
-            log.warning("re-extract failed for chunk %s: %s", row["entity_id"], exc)
+            log.warning("re-extract failed for chunk %s: %s", row["entity_id"], type(exc).__name__)
     return summary
 
 
@@ -182,7 +169,7 @@ async def chunk_vector(
     *,
     cfg: openCGConfig,
     vectors: VectorIndex | None,
-    embeddings: OllamaEmbeddings | None,
+    embeddings: EmbeddingProvider | None,
 ) -> list[float] | None:
     """The chunk's stored vector (D19); embedded, token-accounted, when it is missing."""
     if vectors is not None:
@@ -191,7 +178,7 @@ async def chunk_vector(
                 source=row.get("source") or "git", entity_id=row["entity_id"]
             )
         except Exception as exc:
-            log.info("vector lookup failed for chunk %s: %s", row["entity_id"], exc)
+            log.info("vector lookup failed for chunk %s: %s", row["entity_id"], type(exc).__name__)
             stored = None
         if stored:
             return stored

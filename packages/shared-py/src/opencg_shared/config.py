@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import string
 from datetime import date
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,19 @@ class OllamaCfg(BaseModel):
 
 _LOGGED_LABEL_RESOLUTIONS: set[str] = set()
 
+# The adapters and the capabilities each serves. The pipeline's registry maps every
+# pair to a client class; a test keeps the two in step.
+ADAPTER_CAPABILITIES: dict[str, frozenset[str]] = {
+    "ollama": frozenset({"embeddings", "chat"}),
+    "openai-compatible": frozenset({"embeddings", "chat"}),
+    "rerank-api": frozenset({"rerank"}),
+}
+DEFAULT_ADAPTERS: dict[str, str] = {
+    "embeddings": "ollama",
+    "chat": "ollama",
+    "rerank": "rerank-api",
+}
+
 
 def _is_ollama_cloud(base_url: str) -> bool:
     host = (urlparse(base_url).hostname or "").lower()
@@ -71,6 +85,16 @@ class ProviderEndpoint(BaseModel):
     base_url: str
     model: str
     api_key: str | None = None
+    # The client that speaks to the endpoint, independent of the label; unset means
+    # the capability's default in DEFAULT_ADAPTERS.
+    adapter: str | None = None
+
+    @field_validator("adapter", mode="before")
+    @classmethod
+    def _blank_adapter_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _resolve_cloud_label(self) -> ProviderEndpoint:
@@ -97,7 +121,25 @@ class ExtractionCfg(BaseModel):
 class ProvidersCfg(BaseModel):
     embeddings: ProviderEndpoint | None = None
     chat: ProviderEndpoint | None = None
+    # The cross-encoder behind the rerank stage (add-rerank-and-compression).
+    rerank: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
+
+    @model_validator(mode="after")
+    def _adapters_serve_their_capability(self) -> ProvidersCfg:
+        for capability in DEFAULT_ADAPTERS:
+            endpoint: ProviderEndpoint | None = getattr(self, capability)
+            if endpoint is None or endpoint.adapter is None:
+                continue
+            if capability not in ADAPTER_CAPABILITIES.get(endpoint.adapter, frozenset()):
+                serving = sorted(
+                    a for a, caps in ADAPTER_CAPABILITIES.items() if capability in caps
+                )
+                raise ValueError(
+                    f"providers.{capability}.adapter {endpoint.adapter!r} can't serve "
+                    f"{capability}; use one of: {', '.join(serving)}"
+                )
+        return self
 
 
 class RetrievalBasicsCfg(BaseModel):
@@ -115,6 +157,53 @@ class RetrievalBasicsCfg(BaseModel):
     entitle_backfill: bool = True
 
 
+class RetrievalRerankCfg(BaseModel):
+    """The rerank stage (add-rerank-and-compression, design D2-D5). Off until kept."""
+
+    enabled: bool = False
+    # The rerank pool is max(top_k, candidates), capped at 200.
+    candidates: int = Field(default=20, ge=1, le=200)
+    # Each candidate's text is cut to this many characters for scoring only.
+    max_chars: int = Field(default=2000, ge=1)
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
+class RetrievalCompressionCfg(BaseModel):
+    """The compression stage (add-rerank-and-compression, design D7). Off until kept."""
+
+    enabled: bool = False
+
+
+class RetrievalCoverageCfg(BaseModel):
+    """The answerability coverage signal (add-answerability-check, design D4).
+
+    Off by default until its benchmark row is kept. `min_dense_score` assumes
+    cosine similarity; null turns the dense test off (for `qdrant.distance: dot`).
+    """
+
+    enabled: bool = False
+    min_term_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_dense_score: float | None = Field(default=0.5, ge=-1.0, le=1.0)
+    max_terms: int = Field(default=32, ge=1, le=64)
+
+    @field_validator("min_dense_score", mode="before")
+    @classmethod
+    def _null_from_env(cls, value: Any) -> Any:
+        # Environment overrides are strings; these spell "turn the dense test off".
+        if isinstance(value, str) and value.strip().lower() in ("", "null", "none"):
+            return None
+        return value
+
+
+class RetrievalSupersessionCfg(BaseModel):
+    """Leave superseded document versions out of retrieval (add-supersession-aware-retrieval).
+
+    Off, retrieval ignores declared versions entirely, for the benchmark's reference row.
+    """
+
+    enabled: bool = True
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -123,6 +212,103 @@ class RetrievalCfg(BaseModel):
     # stage can backfill denied ones (capped at 200).
     entitle_overfetch: int = Field(default=3, ge=1)
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+    supersession: RetrievalSupersessionCfg = Field(default_factory=RetrievalSupersessionCfg)
+    rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
+    compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
+
+    coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
+
+
+DEFAULT_ROUTING_CUES = (
+    "how many", "how much", "number of", "count", "total", "sum", "average", "median",
+    "percentage", "percent", "ratio", "proportion", "trend", "growth", "per month",
+    "per quarter", "per year", "monthly", "quarterly", "year over year", "top", "highest",
+    "lowest", "largest", "smallest", "maximum", "minimum",
+)  # fmt: skip
+ROUTING_LEVELS = ("none", "weak", "partial")
+
+
+def _http_url_with_host(url: str) -> bool:
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parsed = urlparse(url)
+        parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port
+    except ValueError:
+        return False
+    # No user information: httpx would send it as Basic auth in place of the caller's token.
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+class StructuredRoutingCfg(BaseModel):
+    """One external structured-data MCP server (add-structured-data-routing, design D2).
+
+    Off by default. `hint` points the agent at the server; `forward` asks it as the
+    caller. Requires `retrieval.coverage.enabled`, which supplies the trigger level.
+    """
+
+    enabled: bool = False
+    mode: Literal["hint", "forward"] = "hint"
+    name: str = ""
+    description: str = ""
+    tool: str = ""
+    argument: str = "question"
+    url: str = ""
+    audience: str = ""
+    levels: list[str] = Field(default_factory=lambda: ["none", "weak"])
+    cues: list[str] = Field(default_factory=lambda: list(DEFAULT_ROUTING_CUES))
+    terms: list[str] = Field(default_factory=list)
+    timeout_seconds: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+    max_result_chars: int = Field(default=8000, ge=1)
+
+    @field_validator("levels", "cues", "terms", mode="before")
+    @classmethod
+    def _split_csv(cls, value: Any) -> Any:
+        # Environment overrides are strings: a comma-separated list.
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("name", "description", "tool", "argument", "url", "audience", mode="before")
+    @classmethod
+    def _strip(cls, value: Any) -> Any:
+        # The audience test, the OPA resource and the URL checks compare these exactly.
+        return value.strip() if isinstance(value, str) else value
+
+    def problems(self, coverage_enabled: bool) -> list[str]:
+        """The shape checks that apply when routing is on (design D2), as messages."""
+        if not self.enabled:
+            return []
+        out: list[str] = []
+        if not coverage_enabled:
+            out.append("routing.structured.enabled needs retrieval.coverage.enabled")
+        for key in ("name", "tool", "argument"):
+            if not getattr(self, key):
+                out.append(f"routing.structured.{key} must be set when routing is enabled")
+        bad = [lv for lv in self.levels if lv not in ROUTING_LEVELS]
+        if not self.levels or bad:
+            out.append(
+                f"routing.structured.levels must name one or more of {', '.join(ROUTING_LEVELS)}"
+                + (f"; got {', '.join(bad)}" if bad else "")
+            )
+        if self.mode == "forward":
+            if not _http_url_with_host(self.url):
+                out.append(
+                    "routing.structured.url must be an http or https URL with a host and "
+                    "no user information"
+                )
+            if not self.audience:
+                out.append("routing.structured.audience must be set in forward mode")
+        return out
+
+
+class RoutingCfg(BaseModel):
+    structured: StructuredRoutingCfg = Field(default_factory=StructuredRoutingCfg)
 
 
 DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
@@ -204,6 +390,57 @@ class ObservabilityCfg(BaseModel):
 class TelemetryCfg(BaseModel):
     otlp_endpoint: str = "http://otel-collector:4318"
     service_namespace: str = "opencg"
+    # Send log records to the collector too. Only the observability overlay sets
+    # it (OPENCG__TELEMETRY__EXPORT_LOGS): the default collector has no logs pipeline.
+    export_logs: bool = False
+
+    @field_validator("export_logs", mode="before")
+    @classmethod
+    def _switch(cls, value: object) -> object:
+        """Exactly the TypeScript services' values: 1/true/yes/on, 0/false/no/off."""
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in {"1", "true", "yes", "on"}:
+                return True
+            if text in {"", "0", "false", "no", "off"}:
+                return False
+            raise ValueError("must be 1, true, yes, on, 0, false, no or off")
+        return value
+
+
+# Front-matter keys that can't be link keys: `id` and `title` are the document's
+# own, and supersession belongs to add-supersession-aware-retrieval (design D10).
+RESERVED_LINK_KEYS = frozenset({"id", "title", "supersedes", "superseded_by"})
+# Link types a front-matter key may map to; `links_to` is for Markdown links.
+FRONT_MATTER_LINK_TYPES = frozenset({"refers_to", "related_to"})
+
+
+class DocumentLinksCfg(BaseModel):
+    """Declared document links imported at ingest (add-document-links, design D11)."""
+
+    enabled: bool = True
+    markdown_links: bool = True
+    # Front-matter key -> link type. YAML only (no env override for the map).
+    front_matter_keys: dict[str, str] = Field(
+        default_factory=lambda: {"refers_to": "refers_to", "related": "related_to"}
+    )
+
+    @field_validator("front_matter_keys")
+    @classmethod
+    def _check_keys(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, link_type in value.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("graph.document_links.front_matter_keys: empty key")
+            if key in RESERVED_LINK_KEYS:
+                raise ValueError(
+                    f"graph.document_links.front_matter_keys: {key!r} can't be a link key"
+                )
+            if link_type not in FRONT_MATTER_LINK_TYPES:
+                raise ValueError(
+                    f"graph.document_links.front_matter_keys: {key!r} maps to "
+                    f"{link_type!r}; use one of {sorted(FRONT_MATTER_LINK_TYPES)}"
+                )
+        return value
 
 
 class OntologyCfg(BaseModel):
@@ -227,12 +464,13 @@ class GraphCfg(BaseModel):
     # Graph lists filter by entitlement in a bounded window of matching rows
     # (add-graph-entitlement, design D7); `total` counts visible rows in it.
     list_scan_limit: int = Field(default=1000, ge=1)
+    document_links: DocumentLinksCfg = Field(default_factory=DocumentLinksCfg)
     ontology: OntologyCfg = Field(default_factory=OntologyCfg)
 
 
 class IngestionGitCfg(BaseModel):
-    repos: list[str] = Field(default_factory=list)
-    # Guards for URLs submitted over the HTTP API (admin UI "Run now").
+    # Guards for URLs submitted over the HTTP API (admin UI "Run now") and for
+    # every run of a configured git source.
     # allowed_hosts: hosts that may resolve to private addresses (internal git).
     # local_roots: directories local repo paths may live under (empty = none).
     allowed_hosts: list[str] = Field(default_factory=list)
@@ -246,8 +484,132 @@ class IngestionGitCfg(BaseModel):
         return value
 
 
+UNDERSTANDING_MAX_WORDS = 100  # the owner's limit (add-document-understanding D3)
+
+
+class UnderstandingCfg(BaseModel):
+    """The model-written understanding of each document (add-document-understanding D10).
+
+    The model and endpoint are `providers.chat`, shared with the text extractor.
+    """
+
+    enabled: bool = True
+    # Body budget, counted as characters / 4 like the providers' fallback estimate.
+    max_input_tokens: int = Field(default=6000, ge=100)
+    timeout_seconds: float = Field(default=60.0, gt=0)
+    max_words: int = Field(default=UNDERSTANDING_MAX_WORDS, ge=10, le=UNDERSTANDING_MAX_WORDS)
+
+
+SOURCE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\Z")
+MIN_EVERY_MINUTES = 5
+MAX_RETRY_ATTEMPTS = 10
+MAX_BACKOFF_SECONDS = 86_400
+
+
+class SecretRef(BaseModel):
+    """Where a source secret lives: an environment variable or a file, never the YAML."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    env: str | None = Field(default=None, min_length=1)
+    file: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> SecretRef:
+        if (self.env is None) == (self.file is None):
+            raise ValueError("needs exactly one of `env` or `file`")
+        return self
+
+
+class SourceScheduleCfg(BaseModel):
+    every_minutes: int
+
+
+class SourceRetryCfg(BaseModel):
+    max_attempts: int = 3
+    initial_backoff_seconds: int = 60
+    max_backoff_seconds: int = 3600
+
+
+class IngestionSourceCfg(BaseModel):
+    """One configured source (add-connector-framework, design D2).
+
+    `options` are checked by the source's connector when the ingestion service
+    starts, because this package can't import the connectors.
+    """
+
+    name: str
+    connector: str
+    classification: str = "internal"
+    classification_map: dict[str, str] = Field(default_factory=dict)
+    force_text: bool = False
+    schedule: SourceScheduleCfg | None = None
+    retry: SourceRetryCfg = Field(default_factory=SourceRetryCfg)
+    secrets: dict[str, SecretRef] = Field(default_factory=dict)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_literal_secrets(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("secrets"), dict):
+            for key, ref in data["secrets"].items():
+                if not isinstance(ref, dict | SecretRef):
+                    raise ValueError(
+                        f"source {data.get('name')!r}: secrets.{key} must be "
+                        "{env: VAR} or {file: PATH}, not a literal value"
+                    )
+        return data
+
+    @model_validator(mode="after")
+    def _check(self) -> IngestionSourceCfg:
+        from opencg_shared.authz import is_valid_classification
+
+        def fail(field: str, problem: str) -> ValueError:
+            return ValueError(f"source {self.name!r}: {field}: {problem}")
+
+        if not SOURCE_NAME_RE.match(self.name):
+            raise fail("name", "use lowercase letters, digits and hyphens (at most 63)")
+        if not is_valid_classification(self.classification):
+            raise fail("classification", "must be public, internal or confidential:<domain>")
+        for key, value in self.classification_map.items():
+            if not is_valid_classification(value):
+                raise fail(
+                    f"classification_map.{key}", "must be public, internal or confidential:<domain>"
+                )
+        if self.schedule is not None and self.schedule.every_minutes < MIN_EVERY_MINUTES:
+            raise fail("schedule.every_minutes", f"must be at least {MIN_EVERY_MINUTES}")
+        retry = self.retry
+        if not 1 <= retry.max_attempts <= MAX_RETRY_ATTEMPTS:
+            raise fail("retry.max_attempts", f"must be between 1 and {MAX_RETRY_ATTEMPTS}")
+        if retry.initial_backoff_seconds < 1:
+            raise fail("retry.initial_backoff_seconds", "must be at least 1")
+        if not retry.initial_backoff_seconds <= retry.max_backoff_seconds <= MAX_BACKOFF_SECONDS:
+            raise fail(
+                "retry.max_backoff_seconds",
+                f"must be between initial_backoff_seconds and {MAX_BACKOFF_SECONDS}",
+            )
+        return self
+
+
+class IngestionSchedulerCfg(BaseModel):
+    enabled: bool = True
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
+    understanding: UnderstandingCfg = Field(default_factory=UnderstandingCfg)
+    scheduler: IngestionSchedulerCfg = Field(default_factory=IngestionSchedulerCfg)
+    sources: list[IngestionSourceCfg] = Field(default_factory=list)
+
+    @field_validator("sources")
+    @classmethod
+    def _unique_names(cls, sources: list[IngestionSourceCfg]) -> list[IngestionSourceCfg]:
+        seen: set[str] = set()
+        for source in sources:
+            if source.name in seen:
+                raise ValueError(f"source {source.name!r}: name: used by more than one source")
+            seen.add(source.name)
+        return sources
 
 
 class openCGConfig(BaseModel):
@@ -259,6 +621,7 @@ class openCGConfig(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     providers: ProvidersCfg = Field(default_factory=ProvidersCfg)
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    routing: RoutingCfg = Field(default_factory=RoutingCfg)
     embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     audit: AuditCfg = Field(default_factory=AuditCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
@@ -266,21 +629,49 @@ class openCGConfig(BaseModel):
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
 
-    def embeddings_endpoint(self) -> ProviderEndpoint:
-        """The endpoint embedding clients use.
+    @model_validator(mode="after")
+    def _rerank_needs_an_endpoint(self) -> openCGConfig:
+        if self.retrieval.rerank.enabled and self.providers.rerank is None:
+            raise ValueError("retrieval.rerank.enabled is true but providers.rerank is not set")
+        return self
 
-        Wire settings come from the legacy `ollama` block, which existing
-        deployments (and `.env.example`) override through `OPENCG__OLLAMA__*`;
-        the label comes from `providers.embeddings.provider`, and an ollama.com
-        base URL resolves to `ollama-cloud`.
+    def embeddings_endpoint(self) -> ProviderEndpoint:
+        """The endpoint embedding clients use, with its adapter resolved.
+
+        While `providers.embeddings.adapter` is unset, wire settings come from the
+        legacy `ollama` block, which existing deployments (and `.env.example`)
+        override through `OPENCG__OLLAMA__*`; the label comes from
+        `providers.embeddings.provider`, and an ollama.com base URL resolves to
+        `ollama-cloud`. Once `adapter` is set, `providers.embeddings` is used alone.
         """
-        label = self.providers.embeddings.provider if self.providers.embeddings else "ollama"
+        configured = self.providers.embeddings
+        if configured is not None and configured.adapter is not None:
+            return configured.model_copy()
         return ProviderEndpoint(
-            provider=label,
+            provider=configured.provider if configured else "ollama",
             base_url=self.ollama.base_url,
             model=self.ollama.embedding_model,
             api_key=self.ollama.api_key,
+            adapter=DEFAULT_ADAPTERS["embeddings"],
         )
+
+    def endpoint_for(self, capability: str) -> ProviderEndpoint | None:
+        """The resolved endpoint for `embeddings`, `chat` or `rerank`, adapter filled in."""
+        if capability == "embeddings":
+            return self.embeddings_endpoint()
+        configured: ProviderEndpoint | None = getattr(self.providers, capability)
+        if configured is None:
+            return None
+        return configured.model_copy(
+            update={"adapter": configured.adapter or DEFAULT_ADAPTERS[capability]}
+        )
+
+    @model_validator(mode="after")
+    def _routing_needs_its_settings(self) -> openCGConfig:
+        problems = self.routing.structured.problems(self.retrieval.coverage.enabled)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
     def model_post_init(self, _ctx: Any) -> None:
         # Back-compat: if `providers.embeddings` is unset, derive it from
@@ -294,15 +685,15 @@ class openCGConfig(BaseModel):
                 model=self.ollama.embedding_model,
                 api_key=self.ollama.api_key,
             )
+        # `providers.chat` is deliberately NOT defaulted: no chat model is
+        # guessed. Chat features are skipped until a block is configured.
+
+    def warn_if_chat_unset(self, logger: logging.Logger) -> None:
+        """Log the start-up warning for a config with no `providers.chat`."""
         if self.providers.chat is None:
-            # Backwards-compatible deployments that only have the legacy
-            # Ollama block remain local. The checked-in YAML explicitly opts
-            # new deployments into Ollama Cloud chat.
-            self.providers.chat = ProviderEndpoint(
-                provider="ollama",
-                base_url=self.ollama.base_url,
-                model="gemma3:4b",
-                api_key=None,
+            logger.warning(
+                "no `providers.chat` configured; graph extraction and document "
+                "understanding are off. Add a `providers.chat` block (see opencg.yaml)."
             )
 
 
@@ -323,8 +714,8 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
                 break
         else:
             leaf = path[-1]
-            # Comma-separated list support for roles[]/repos[].
-            if "," in value and leaf in ("roles", "repos"):
+            # Comma-separated list support for roles[].
+            if "," in value and leaf == "roles":
                 cur[leaf] = [v.strip() for v in value.split(",") if v.strip()]
             else:
                 cur[leaf] = value
