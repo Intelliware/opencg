@@ -291,11 +291,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### restrict-dynamic-client-registration
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** identity-access
-- **Depends on:** none
+- **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.9
+- **Owner:** `emphilip`
 
 **Problem:** the bundled Keycloak allows anonymous dynamic client registration in every environment, so anyone who can reach it can register an OAuth client.
 
@@ -353,6 +354,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
 
 ## Next
+
+### add-preregistered-mcp-clients
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** identity-access
+- **Depends on:** restrict-dynamic-client-registration
+- **Source:** restrict-dynamic-client-registration review (2026-12-02)
+
+**Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
+
+**Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
 
 ### add-connector-framework
 
