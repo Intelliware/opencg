@@ -49,9 +49,9 @@ const STATUS_STYLE: Record<
   SourceStatus["status"],
   { variant: "secondary" | "destructive" | "outline"; className: string }
 > = {
-  scheduled: { variant: "secondary", className: "text-emerald-600 dark:text-emerald-400" },
-  running: { variant: "secondary", className: "text-amber-600 dark:text-amber-400" },
-  retrying: { variant: "outline", className: "text-amber-600 dark:text-amber-400" },
+  scheduled: { variant: "secondary", className: "text-success-fg" },
+  running: { variant: "secondary", className: "text-warning-fg" },
+  retrying: { variant: "outline", className: "text-warning-fg" },
   failed: { variant: "destructive", className: "" },
   manual: { variant: "outline", className: "text-muted-foreground" },
 };
@@ -77,7 +77,7 @@ function SourceRow({ source }: { source: SourceStatus }) {
         </Badge>
         {errors > 0 ? (
           <span
-            className="text-red-600 dark:text-red-400"
+            className="text-danger-fg"
             title={source.last_error ?? undefined}
           >
             {plural(errors, "error")}
