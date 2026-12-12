@@ -33,7 +33,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
       await expectIdpLoginPage(page);
 
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
-      await expect(page).toHaveURL(`${ADMIN_URL}/graph`);
+      await page.waitForURL(`${ADMIN_URL}/graph`);
       await expect(page.getByRole("heading", { name: "Knowledge graph", exact: true })).toBeVisible();
       await expect(userMenuTrigger(page, "alice")).toHaveCount(1);
       await expect(userMenuTrigger(page, "alice")).toBeVisible();
@@ -52,7 +52,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
     test("sign-out ends the IdP session and the next visit asks to sign in again", async ({ page }) => {
       await page.goto("/ingestion");
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
-      await expect(page).toHaveURL(`${ADMIN_URL}/ingestion`);
+      await page.waitForURL(`${ADMIN_URL}/ingestion`);
 
       await openUserMenu(page, "alice");
       await page.getByRole("menuitem", { name: "Sign out" }).click();
