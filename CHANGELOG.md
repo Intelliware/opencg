@@ -22,6 +22,11 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Structured-data routing, off by default** (`add-structured-data-routing`). Configure one external MCP server, such as auto-ontology, under `OPENCG__ROUTING__STRUCTURED__*`. When coverage is `none` or `weak` and the question asks for a figure ("how many", "total" or a configured term), `/retrieve` and `retrieve_for_context` carry `routing`:
+  - in `hint` mode, the server's name and tool, with a note to ask it;
+  - in `forward` mode, the server's answer, asked with the caller's own OIDC token, sent only when the token names the server's audience; never an API key or a shared credential.
+
+  OPA decides a new action, `route.structured` (admin only by default), before any hint or forward. A forward writes its `access_audit_log` allow row before anything is sent, and the retrieval audit row records the outcome in `intent_plan.routing`. Startup refuses unsafe settings, such as forward mode in `none` auth mode, plain `http` outside dev and test, or a URL holding a user name or password. A forward goes straight to the server and ignores proxy settings in the environment. It makes no model call, adds a `pipeline.routing` span and `opencg_structured_routing_total{tenant,outcome}`, and leaves every response unchanged when off.
 - **Answerability coverage, off by default** (`add-answerability-check`). With `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true`, `/retrieve` and the text of `retrieve_for_context`'s result carry `coverage`:
   - which words of the question the returned fragments contain;
   - the best dense similarity;

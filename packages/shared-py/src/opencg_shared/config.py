@@ -8,7 +8,7 @@ import os
 import string
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -147,6 +147,98 @@ class RetrievalCfg(BaseModel):
     coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
 
 
+DEFAULT_ROUTING_CUES = (
+    "how many", "how much", "number of", "count", "total", "sum", "average", "median",
+    "percentage", "percent", "ratio", "proportion", "trend", "growth", "per month",
+    "per quarter", "per year", "monthly", "quarterly", "year over year", "top", "highest",
+    "lowest", "largest", "smallest", "maximum", "minimum",
+)  # fmt: skip
+ROUTING_LEVELS = ("none", "weak", "partial")
+
+
+def _http_url_with_host(url: str) -> bool:
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parsed = urlparse(url)
+        parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port
+    except ValueError:
+        return False
+    # No user information: httpx would send it as Basic auth in place of the caller's token.
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+class StructuredRoutingCfg(BaseModel):
+    """One external structured-data MCP server (add-structured-data-routing, design D2).
+
+    Off by default. `hint` points the agent at the server; `forward` asks it as the
+    caller. Requires `retrieval.coverage.enabled`, which supplies the trigger level.
+    """
+
+    enabled: bool = False
+    mode: Literal["hint", "forward"] = "hint"
+    name: str = ""
+    description: str = ""
+    tool: str = ""
+    argument: str = "question"
+    url: str = ""
+    audience: str = ""
+    levels: list[str] = Field(default_factory=lambda: ["none", "weak"])
+    cues: list[str] = Field(default_factory=lambda: list(DEFAULT_ROUTING_CUES))
+    terms: list[str] = Field(default_factory=list)
+    timeout_seconds: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+    max_result_chars: int = Field(default=8000, ge=1)
+
+    @field_validator("levels", "cues", "terms", mode="before")
+    @classmethod
+    def _split_csv(cls, value: Any) -> Any:
+        # Environment overrides are strings: a comma-separated list.
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("name", "description", "tool", "argument", "url", "audience", mode="before")
+    @classmethod
+    def _strip(cls, value: Any) -> Any:
+        # The audience test, the OPA resource and the URL checks compare these exactly.
+        return value.strip() if isinstance(value, str) else value
+
+    def problems(self, coverage_enabled: bool) -> list[str]:
+        """The shape checks that apply when routing is on (design D2), as messages."""
+        if not self.enabled:
+            return []
+        out: list[str] = []
+        if not coverage_enabled:
+            out.append("routing.structured.enabled needs retrieval.coverage.enabled")
+        for key in ("name", "tool", "argument"):
+            if not getattr(self, key):
+                out.append(f"routing.structured.{key} must be set when routing is enabled")
+        bad = [lv for lv in self.levels if lv not in ROUTING_LEVELS]
+        if not self.levels or bad:
+            out.append(
+                f"routing.structured.levels must name one or more of {', '.join(ROUTING_LEVELS)}"
+                + (f"; got {', '.join(bad)}" if bad else "")
+            )
+        if self.mode == "forward":
+            if not _http_url_with_host(self.url):
+                out.append(
+                    "routing.structured.url must be an http or https URL with a host and "
+                    "no user information"
+                )
+            if not self.audience:
+                out.append("routing.structured.audience must be set in forward mode")
+        return out
+
+
+class RoutingCfg(BaseModel):
+    structured: StructuredRoutingCfg = Field(default_factory=StructuredRoutingCfg)
+
+
 DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
 
 
@@ -257,6 +349,7 @@ class openCGConfig(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     providers: ProvidersCfg = Field(default_factory=ProvidersCfg)
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    routing: RoutingCfg = Field(default_factory=RoutingCfg)
     embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     audit: AuditCfg = Field(default_factory=AuditCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
@@ -278,6 +371,13 @@ class openCGConfig(BaseModel):
             model=self.ollama.embedding_model,
             api_key=self.ollama.api_key,
         )
+
+    @model_validator(mode="after")
+    def _routing_needs_its_settings(self) -> openCGConfig:
+        problems = self.routing.structured.problems(self.retrieval.coverage.enabled)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
     def model_post_init(self, _ctx: Any) -> None:
         # Back-compat: if `providers.embeddings` is unset, derive it from

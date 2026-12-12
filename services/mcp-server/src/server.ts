@@ -89,18 +89,24 @@ export function toolErrorCode(err: unknown): string {
 
 /**
  * The MCP result for a successful call. `retrieve_for_context` gives the model
- * only `correlation_id` and `fragments`, plus `coverage` when the pipeline
- * returns one (add-answerability-check D5); usage and the context hash go to
- * `_meta`, which clients don't show the model (improve-retrieval-basics D7).
+ * only `correlation_id` and `fragments`, plus `coverage` and `routing` when the
+ * pipeline returns them (add-answerability-check D5, add-structured-data-routing
+ * D11); usage and the context hash go to `_meta`, which clients don't show the
+ * model (improve-retrieval-basics D7).
  */
 export function toolResult(
   name: string,
   result: unknown,
 ): { content: { type: "text"; text: string }[]; _meta?: Record<string, unknown> } {
   if (name === "opencg/retrieve_for_context" && result && typeof result === "object") {
-    const { correlation_id, fragments, coverage, usage, final_context_hash } =
+    const { correlation_id, fragments, coverage, routing, usage, final_context_hash } =
       result as RetrievalResponse;
-    const forModel = coverage ? { correlation_id, fragments, coverage } : { correlation_id, fragments };
+    const forModel = {
+      correlation_id,
+      fragments,
+      ...(coverage ? { coverage } : {}),
+      ...(routing ? { routing } : {}),
+    };
     return {
       content: [{ type: "text", text: JSON.stringify(forModel, null, 2) }],
       _meta: { "opencg/usage": usage, "opencg/final_context_hash": final_context_hash },

@@ -127,6 +127,24 @@ class Coverage(BaseModel):
     note: str | None = None
 
 
+RoutingStatus = Literal["suggested", "forwarded", "failed"]
+
+
+class Routing(BaseModel):
+    """Where a data question may be answered (add-structured-data-routing)."""
+
+    # The configured structured-data server's name, its tool and its one-line description.
+    server: str
+    tool: str
+    description: str = ""
+    status: RoutingStatus
+    # Advice for the model; quotes only configured strings.
+    note: str
+    # The server's text answer after a forward, cut to max_result_chars; None otherwise.
+    result: str | None = None
+    truncated: bool = False
+
+
 class RetrievalResponse(BaseModel):
     correlation_id: str
     fragments: list[ContextFragment]
@@ -136,6 +154,8 @@ class RetrievalResponse(BaseModel):
     vector_snapshot_id: str | None = None
     # None unless retrieval.coverage.enabled.
     coverage: Coverage | None = None
+    # None unless routing.structured.enabled and routing triggered for an allowed caller.
+    routing: Routing | None = None
 
 
 class AuditRecord(BaseModel):

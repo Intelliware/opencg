@@ -43,7 +43,9 @@ class FakeOpa:
         return not self.unavailable
 
     async def decide(self, *, identity, auth_method, action, resource=None) -> AdminDecision:
-        self.decide_calls.append({"principal": identity.principal, "action": action})
+        self.decide_calls.append(
+            {"principal": identity.principal, "action": action, "resource": resource}
+        )
         if self.unavailable:
             raise PolicyUnavailable("down")
         allow = action not in self.deny_actions

@@ -75,6 +75,35 @@ Coverage looks only at the fragments you received, after access control and the 
   An operator can change the two thresholds.
 - `note`: one or two sentences of advice for the model, or `null` when the level is `strong`.
 
+### Routing: when a database may answer
+
+Some questions ask for figures held in a database, which documents don't contain. When an operator connects a structured-data server (see [`OPERATIONS.md`](./OPERATIONS.md#structured-data-routing)), a result whose coverage is weak or `none` for such a question can also carry a `routing` object. Only callers allowed to use that server see it. Without it, the result has no `routing` key.
+
+In hint mode, `routing` names the server and the tool to ask. In forward mode, openCG has already asked the server as you, and its answer is in `result`:
+
+```json
+{
+  "correlation_id": "4d1c…",
+  "fragments": [],
+  "coverage": { "level": "none", "note": "No fragments were returned for this question. …" },
+  "routing": {
+    "server": "auto-ontology",
+    "tool": "ask",
+    "description": "Deposits and lending data, queried with SQL",
+    "status": "forwarded",
+    "note": "openCG asked the structured-data server \"auto-ontology\" this question as you; its answer is in \"result\". …",
+    "result": "1,204 accounts were opened in Q3.",
+    "truncated": false
+  }
+}
+```
+
+- `status`: `suggested` (a hint: ask the server yourself), `forwarded` (its answer is in `result`), or `failed` (openCG couldn't get an answer; you may ask the server directly).
+- `note`: advice for the model. After a forward, it says to answer from `result` and cite the server, because the coverage note judges only the document fragments.
+- `result`: the server's text answer, or `null`. `truncated` is `true` when it was cut short.
+
+The forwarded answer is not a fragment: it doesn't count against the token budget.
+
 ## Local connection with Docker (stdio)
 
 The portable option runs the **already-built compose image** on openCG's Docker network, so you don't need a local Node install, a build or absolute paths. It works in `none` auth mode, the `.env.example` default.
