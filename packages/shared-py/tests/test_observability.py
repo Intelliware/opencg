@@ -186,6 +186,22 @@ def test_ingestion_run_and_audit_helpers():
     assert _sample("opencg_provider_errors_total", {"provider": "ollama-test", "error_code": "503"})
 
 
+def test_record_coverage_counts_by_tenant_and_level():
+    labels = {"tenant": "coverage-test", "level": "partial"}
+    before = _sample("opencg_retrieval_coverage_total", labels)
+    metrics.record_coverage("coverage-test", "partial")
+    assert _sample("opencg_retrieval_coverage_total", labels) == before + 1
+    assert b"opencg_retrieval_coverage_total" in metrics.render_latest()
+
+
+def test_record_structured_routing_counts_by_tenant_and_outcome():
+    labels = {"tenant": "routing-test", "outcome": "no_credential"}
+    before = _sample("opencg_structured_routing_total", labels)
+    metrics.record_structured_routing("routing-test", "no_credential")
+    assert _sample("opencg_structured_routing_total", labels) == before + 1
+    assert b"opencg_structured_routing_total" in metrics.render_latest()
+
+
 def test_ingestion_tombstoned_counter_counts_swept_entities():
     labels = {"connector": "git-tombstone-test"}
     before = _sample("opencg_ingestion_tombstoned_total", labels)
