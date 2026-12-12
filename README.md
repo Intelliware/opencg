@@ -222,6 +222,8 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 
 Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.
 
+When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
+
 ## Status and roadmap
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:

@@ -354,11 +354,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### surface-admin-write-errors
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** admin-ui
 - **Depends on:** none
 - **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
 **Problem:** the graph and vocabulary write controls treat any response other than 401 or 403 as success (`checkProxyAuth` in `src/lib/proxy-client.ts`), so a 409, 422, 500 or 503 on promote, demote, delete, merge or deprecate clears the busy state and refreshes the page with no error. Destructive actions (delete, tombstone, deprecate) run without confirmation, and merge asks for concept IDs in a browser prompt.
 

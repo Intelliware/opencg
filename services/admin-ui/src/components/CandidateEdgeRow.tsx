@@ -3,51 +3,53 @@
 import type { RelationshipEdge } from "@opencg/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { checkProxyAuth } from "@/lib/proxy-client";
+import { adminWrite } from "@/lib/admin-write";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { RelationshipTypeBadge } from "./RelationshipTypeBadge";
 
-async function call(url: string, init: RequestInit, action: string): Promise<boolean> {
-  const auth = await checkProxyAuth(await fetch(url, init), action);
-  if (auth.kind === "denied") toast.error(auth.message);
-  return auth.kind === "ok";
-}
+const JSON_HEADERS = { "content-type": "application/json" };
 
 export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: RelationshipEdge; evidenceEntityIds?: string[] }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  async function action(name: "promote" | "demote") {
+  const [confirming, setConfirming] = useState(false);
+  async function write(url: string, init: RequestInit, action: string, success: string): Promise<boolean> {
     setBusy(true);
-    const ok = await call(
-      `/api/proxy/graph/edges/${edge.edge_id}/${name}`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "admin review" }) },
-      `${name} this relationship`,
-    );
-    setBusy(false);
-    if (ok) router.refresh();
+    try {
+      const result = await adminWrite(url, init, { action, success });
+      if (result.ok) router.refresh();
+      return result.ok;
+    } finally {
+      setBusy(false);
+    }
   }
-  async function remove() {
-    setBusy(true);
-    const ok = await call(
-      `/api/proxy/graph/edges/${edge.edge_id}`,
-      { method: "DELETE", body: JSON.stringify({ reason: "admin review" }) },
-      "tombstone this relationship",
+  function transition(name: "promote" | "demote") {
+    return write(
+      `/api/proxy/graph/edges/${edge.edge_id}/${name}`,
+      { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ reason: "admin review" }) },
+      `${name} this relationship`,
+      name === "promote" ? "Relationship promoted" : "Relationship demoted",
     );
-    setBusy(false);
-    if (ok) router.refresh();
+  }
+  async function remove(reason = "admin review") {
+    await write(
+      `/api/proxy/graph/edges/${edge.edge_id}`,
+      { method: "DELETE", headers: JSON_HEADERS, body: JSON.stringify({ reason }) },
+      "tombstone this relationship",
+      "Relationship deleted",
+    );
+    setConfirming(false);
   }
   async function edit() {
     const type = window.prompt("Relationship type", edge.type);
     if (!type || type === edge.type) return;
-    setBusy(true);
-    const ok = await call(
+    await write(
       `/api/proxy/graph/edges/${edge.edge_id}`,
-      { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ type, reason: "admin edit" }) },
+      { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ type, reason: "admin edit" }) },
       "edit this relationship",
+      "Relationship type changed",
     );
-    setBusy(false);
-    if (ok) router.refresh();
   }
   return (
     <div className="grid grid-cols-[130px_1fr_80px_auto] items-center gap-3 border-b px-2 py-2.5 text-sm">
@@ -63,11 +65,21 @@ export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: Relat
       </span>
       <span className="text-muted-foreground">{edge.confidence.toFixed(2)}</span>
       <span className="flex gap-1.5">
-        <Button size="sm" disabled={busy} onClick={() => action("promote")}>Promote</Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => action("demote")}>Demote</Button>
+        <Button size="sm" disabled={busy} onClick={() => transition("promote")}>Promote</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => transition("demote")}>Demote</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={edit}>Edit</Button>
-        <Button size="sm" variant="destructive" disabled={busy} onClick={remove}>Delete</Button>
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirming(true)}>Delete</Button>
       </span>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Delete this relationship?"
+        description={`The ${edge.type} relationship ${edge.from_concept_id} → ${edge.to_concept_id} is tombstoned and leaves the candidate queue. You can't undo this from the admin UI.`}
+        confirmLabel="Delete"
+        reason={{ defaultValue: "admin review" }}
+        busy={busy}
+        onConfirm={(reason) => void remove(reason)}
+      />
     </div>
   );
 }
