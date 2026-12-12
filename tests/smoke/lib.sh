@@ -239,6 +239,7 @@ client_secret_var() {
     opencg-smoke) echo OPENCG__SMOKE__CLIENT_SECRET ;;
     opencg-smoke-reader) echo OPENCG__SMOKE_READER__CLIENT_SECRET ;;
     opencg-smoke-legal) echo OPENCG__SMOKE_LEGAL__CLIENT_SECRET ;;
+    opencg-smoke-prune) echo OPENCG__SMOKE_PRUNE__CLIENT_SECRET ;;
     *) return 1 ;;
   esac
 }
@@ -607,6 +608,7 @@ PRUNE_TENANT=""
 PRUNE_COLLECTION=""
 PRUNE_QDRANT_URL=""
 PRUNE_AUTH_MODE=""
+PRUNE_CLIENT=opencg-smoke
 
 # _prune_settings: tenant, Qdrant URL and collection prefix from the running
 # pipeline's load_config(), and its auth mode from OPENCG__AUTH__MODE (default
@@ -770,15 +772,39 @@ _prune_tombstone() {
 }
 
 _prune_tombstone_batch() {
-  local kind="$1" batch="$2" file
+  local kind="$1" batch="$2" file hidden="" count direct=0
   shift 2
-  local header=()
+  local header=() extra=()
   if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
-    file="$(auth_header_file opencg-smoke)" || return 1
+    file="$(auth_header_file "$PRUNE_CLIENT")" || return 1
     header=(--header-file "$file")
   fi
-  printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
-    ${header[@]+"${header[@]}"} "$@"
+  # A graph item the prune's identity may not see answers 404 (graph
+  # entitlement); those IDs are tombstoned directly (fix-legal-fixture-prune D4).
+  case "$kind" in
+    graph/*)
+      hidden="$(mktemp "${TMPDIR:-/tmp}/opencg-prune-hidden.XXXXXX")" || return 1
+      extra=(--not-found-file "$hidden")
+      ;;
+  esac
+  count="$(printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" \
+    --kind "$kind" ${header[@]+"${header[@]}"} ${extra[@]+"${extra[@]}"} "$@")" \
+    || { [ -z "$hidden" ] || rm -f "$hidden"; return 1; }
+  if [ -n "$hidden" ]; then
+    if [ -s "$hidden" ]; then
+      direct="$(_prune_graph_direct "$kind" <"$hidden")" || { rm -f "$hidden"; return 1; }
+    fi
+    rm -f "$hidden"
+  fi
+  printf '%s' "$((count + direct))"
+}
+
+# _prune_graph_direct KIND: tombstone the graph IDs on stdin through the
+# pipeline's GraphStore, in its container (prune.py graph-direct).
+_prune_graph_direct() {
+  "${COMPOSE[@]}" exec -T pipeline uv run --no-sync --package opencg-pipeline \
+    python -c "$(cat "$PRUNE_PY")" graph-direct --tag "$PRUNE_HELPER_TAG" --kind "$1" \
+    --tenant "$PRUNE_TENANT" --actor "opencg-smoke-prune (direct)"
 }
 
 # _prune_select [IDS...]: which copies (all, or only IDS) to prune now, oldest
@@ -907,6 +933,15 @@ fixture_prune() {
   }
   PRUNE_KEEP=" $* "
   _prune_settings || return 1
+  # Decided here, in the caller's shell, so every batch's subshell sees it.
+  PRUNE_CLIENT=opencg-smoke
+  if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
+    if auth_header_file opencg-smoke-prune >/dev/null 2>&1; then
+      PRUNE_CLIENT=opencg-smoke-prune
+    else
+      echo "prune: no token for opencg-smoke-prune; using opencg-smoke (graph items it may not see are tombstoned directly)" >&2
+    fi
+  fi
 
   registry="$(psql_value "-- prune: registry
     SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
