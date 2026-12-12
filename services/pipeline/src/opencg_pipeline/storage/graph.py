@@ -18,12 +18,13 @@ from opencg_pipeline.graph.age import (
 )
 from opencg_pipeline.graph.lineage import principal_agent, ref, write_provenance
 from opencg_pipeline.storage.ontology import OntologyStoreMixin
+from opencg_pipeline.storage.ossie import OssieStoreMixin
 
 _RELATION_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _AGE_SERVER_SETTINGS = {"search_path": 'ag_catalog, "$user", public'}
 
 
-class GraphStore(OntologyStoreMixin):
+class GraphStore(OntologyStoreMixin, OssieStoreMixin):
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
         self._pool: asyncpg.Pool | None = None

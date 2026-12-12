@@ -19,6 +19,7 @@ The standard metric set (see the `observability` capability):
   opencg_extractor_errors_total{reason}
   opencg_kind_induction_total{outcome}
   opencg_kind_assignments_total{mode,outcome}
+  opencg_ossie_imports_total{outcome}
   opencg_understanding_errors_total{reason}
   opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
@@ -212,6 +213,18 @@ def record_kind_induction(outcome: str) -> None:
 def record_kind_assignment(mode: str, outcome: str, count: int = 1) -> None:
     if count > 0:
         KIND_ASSIGNMENTS.labels(mode=mode, outcome=outcome).inc(count)
+
+
+OSSIE_IMPORTS = Counter(
+    "opencg_ossie_imports_total",
+    "Ossie semantic-model imports by outcome (imported, unchanged, rejected, error).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
+def record_ossie_import(outcome: str) -> None:
+    OSSIE_IMPORTS.labels(outcome=outcome).inc()
 
 
 PROFILE_MISMATCH = Counter(

@@ -216,7 +216,7 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted), `GET /entities/{id}` (a denied entity is a `404`, like a missing one) and every graph route. Graph concepts and edges are judged by the documents behind them, so a reader sees only what readable documents say; see [Who sees which graph items](./ARCHITECTURE.md#who-sees-which-graph-items). There is no bypass for `admin`: an admin without the `legal` role doesn't see a concept that only `confidential:legal` documents mention.
 
@@ -412,6 +412,38 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 **Reviewing.** Confirm, rename, merge or tombstone kinds through the `/graph/kinds` routes in [`API.md`](./API.md#knowledge-graph). Proposed aliases wait as candidates: publish one with `POST /graph/kinds/<kind-id>/aliases/<label-id>/promote`, or reject it with `DELETE`, and a rejected alias isn't proposed again. Only published aliases count when openCG matches code symbols to concepts.
 
 **Re-extracting after the upgrade.** The extraction prompt now lists kinds, so its version moved to `text-extractor/v2`. `re-extract` (above) treats every chunk extracted under the old version as due. Each chunk is one chat call: the chunk's own tokens plus about 330 prompt tokens in (170 before kinds), and typically 100 to 300 tokens out. Multiply by your chunk count and your model's price for an estimate, scope the run with `--source`, and watch `opencg_tokens_total{stage="graph_extract_text"}` as it goes.
+
+### Importing an Apache Ossie semantic model
+
+You can load business terms from an Apache Ossie semantic model (the format NVIDIA Auto Ontology and several BI tools export) straight into the graph. [`ARCHITECTURE.md`](./ARCHITECTURE.md#importing-a-semantic-model) says what each part of the model becomes. openCG reads Ossie versions `0.1.1` and `0.3.0.dev0`; the second is an unreleased draft, so treat its support as provisional.
+
+**Upgrading.** A volume created before the import existed needs one script, which is safe to run twice:
+
+```bash
+make db-apply SQL=120_ossie_import.sql
+```
+
+Until you apply it, the pipeline's and the ingestion service's `/readyz` return `503` and name `120_ossie_import.sql`. The script stops with an error if someone already created a relationship type called `references` with another inverse or direction through `POST /graph/vocab`; rename that type, then run the script again.
+
+**Importing.** You need the `graph.import` permission, which only `admin` has by default, and you must be able to read the classification you give the model.
+
+1. Pick the model's classification, `<classification>`: `public`, `internal` or `confidential:<domain>`. There is no default.
+2. Send the file `<model-file>` with a token for an admin, `<token>`:
+
+   ```bash
+   jq -Rs --arg classification "<classification>" '{document: ., classification: $classification}' <model-file> |
+     curl -sS -X POST http://localhost:8000/graph/import/ossie \
+       -H "Authorization: Bearer <token>" -H "Content-Type: application/json" --data @-
+   ```
+
+3. Check the answer: `"status": "imported"`, the model's `source_uri` (`ossie://<model name>`), and the dataset, field, metric and relationship counts. A `422` lists each problem in the document with its path.
+4. Run the same command again. It answers `"status": "unchanged"` and writes nothing.
+
+Add `"source_revision": "<commit>"` to the body to record where the file came from, for example the commit of the repository that holds it; otherwise openCG records a short hash of the text. Lineage shows that revision for every imported term.
+
+**Granting the import to another role.** Add the role to `graph.import` in `infra/opa/data/opencg.json`, then run `make opa-revision` and `make opa-test` and restart `opa`.
+
+**Removing terms.** Tombstone the concepts you don't want through `DELETE /graph/concepts/<concept-id>`; an import never brings a tombstoned concept back. Importing a version of the model that no longer declares a term removes the model as that term's source.
 
 ### Document links
 
@@ -1251,6 +1283,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
+| `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker, or the label you chose for another provider (see [Choosing model providers](#choosing-model-providers)). An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 

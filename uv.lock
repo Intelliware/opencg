@@ -784,6 +784,7 @@ dependencies = [
     { name = "httpx" },
     { name = "opencg-shared" },
     { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "qdrant-client" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -795,6 +796,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "opencg-shared", editable = "packages/shared-py" },
     { name = "pydantic", specifier = ">=2.9" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "qdrant-client", specifier = ">=1.12,<1.13" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

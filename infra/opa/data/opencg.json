@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "e464190647cd9e0c30d97b778a39b89867ccf86185bfc271bb6ffa140f5a8ac2"
+    "revision": "ce0e9104a175f83616b1e07f0f3279a1514ccc7337eb1c5f799beea98dbd1759"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -18,6 +18,7 @@
     "entity.edit": ["admin"],
     "entity.rate": ["reader", "admin"],
     "graph.write": ["admin"],
+    "graph.import": ["admin"],
     "vocab.write": ["admin"],
     "ingestion.run": ["admin"],
     "audit.search": ["admin"],

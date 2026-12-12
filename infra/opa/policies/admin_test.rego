@@ -5,7 +5,7 @@ import data.opencg.common
 
 read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
 
-write_actions := ["entity.tombstone", "entity.edit", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold"]
+write_actions := ["entity.tombstone", "entity.edit", "graph.write", "graph.import", "vocab.write", "ingestion.run", "audit.legal_hold"]
 
 # Reads that are not `*.read`, so readers don't get them.
 admin_read_actions := ["audit.search"]

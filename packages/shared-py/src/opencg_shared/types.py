@@ -561,7 +561,7 @@ class GraphAuditRow(BaseModel):
 
 # --- Domain ontology -------------------------------------------------------
 
-KindOrigin = Literal["induced", "code", "manual", "imported"]
+KindOrigin = Literal["induced", "code", "manual", "imported", "ossie"]
 LineageTargetKind = Literal["concept", "kind", "kind_label", "edge", "link"]
 LineageActivity = Literal[
     "extraction",
@@ -572,6 +572,7 @@ LineageActivity = Literal[
     "merge",
     "edit",
     "backfill",
+    "import",
 ]
 
 
@@ -611,7 +612,7 @@ class ConceptLink(BaseModel):
     entity_id: str | None = None
     target_iri: str | None = None
     label: str | None = None
-    origin: Literal["manual", "extraction"]
+    origin: Literal["manual", "extraction", "import"]
     state: EdgeState
     confidence: float | None = None
     evidence_entity_ids: list[str] = Field(default_factory=list)
@@ -663,3 +664,23 @@ class LineageResponse(BaseModel):
     items: list[LineageRow] = Field(default_factory=list)
     # Counts the returned rows only.
     total: int = 0
+
+
+class OssieImportResult(BaseModel):
+    """`POST /graph/import/ossie`; the counts describe the document, never the graph."""
+
+    status: Literal["imported", "unchanged"]
+    entity_id: str
+    source_uri: str
+    source_revision: str
+    content_hash: str
+    classification: str
+    model: str
+    ossie_version: Literal["0.1.1", "0.3.0.dev0"]
+    datasets: int
+    fields: int
+    metrics: int
+    relationships: int
+    removed_concepts: int = 0
+    removed_edges: int = 0
+    removed_links: int = 0

@@ -40,15 +40,33 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
 }
 
+# For scripts that add no table or column: (table, check constraint, a value it
+# must allow) -> the script that widens it. Checked only when the
+# table exists, so an older volume names the earlier script first.
+REQUIRED_CHECKS: dict[tuple[str, str, str], str] = {
+    ("graph_provenance", "graph_provenance_activity_check", "import"): "120_ossie_import.sql",
+}
+
 _PRESENT_SQL = """
 SELECT table_schema, table_name, column_name
 FROM information_schema.columns
 WHERE table_schema = 'opencg' AND table_name = ANY($1::text[])
 """
 
+_CHECKS_SQL = """
+SELECT rel.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS definition
+FROM pg_constraint con
+JOIN pg_class rel ON rel.oid = con.conrelid
+JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+WHERE ns.nspname = 'opencg' AND con.contype = 'c' AND con.conname = ANY($1::text[])
+"""
+
 
 async def missing_schema(conn: Any) -> dict[str, list[str]]:
-    """Script -> missing objects (`table` or `table.column`); empty when all present."""
+    """Script -> missing objects (`table`, `table.column` or `constraint[value]`).
+
+    Empty when all are present.
+    """
     tables = sorted({t for (_, t, _) in REQUIRED})
     rows = await conn.fetch(_PRESENT_SQL, tables)
     present_columns = {(r["table_schema"], r["table_name"], r["column_name"]) for r in rows}
@@ -64,6 +82,13 @@ async def missing_schema(conn: Any) -> dict[str, list[str]]:
             missing.setdefault(script, []).append(
                 f"{schema}.{table}" if column is None else f"{schema}.{table}.{column}"
             )
+    checks = {k: v for k, v in REQUIRED_CHECKS.items() if ("opencg", k[0]) in present_tables}
+    if checks:
+        rows = await conn.fetch(_CHECKS_SQL, sorted({name for (_, name, _) in checks}))
+        definitions = {(r["table_name"], r["conname"]): r["definition"] for r in rows}
+        for (table, name, value), script in checks.items():
+            if f"'{value}'" not in (definitions.get((table, name)) or ""):
+                missing.setdefault(script, []).append(f"opencg.{name}[{value}]")
     return missing
 
 

@@ -521,3 +521,120 @@ def test_text_matching_never_resolves_to_a_code_kind():
     )
     assert KindCatalogue([code]).match("Function") is None
     assert kinds_mod.is_generic("Function")
+
+
+# --- Ossie kinds (add-ossie-import, D7) ------------------------------------------
+
+
+def _ossie_kind() -> KindEntry:
+    return KindEntry(
+        kind_id="ossie-metric",
+        state="confirmed",
+        origin="ossie",
+        name="Semantic metric",
+        name_key="semantic metric",
+    )
+
+
+def test_ossie_kinds_stay_out_of_prompts_and_matching():
+    catalogue = KindCatalogue([_ossie_kind()])
+    extraction = ExtractionKinds(catalogue=catalogue, cfg=_cfg(), embedder=None)
+    assert extraction.subset(None, "public") == []
+    assert catalogue.match("Semantic metric") is None
+    assert catalogue.nearest([1.0, 0.0]) == (None, 0.0)
+
+
+def test_ossie_kind_names_are_reserved_but_not_listed_in_the_induction_prompt():
+    for name in ("Semantic model", "Semantic dataset", "Semantic field", "Semantic metric"):
+        assert kinds_mod.is_generic(name)
+    system, _ = build_induction_prompt([("Doc", [("Interac", None)])], [], 15)
+    assert "semantic" not in system.lower()
+
+
+@pytest.mark.asyncio
+async def test_annotate_extraction_rejects_an_ossie_kind_name():
+    extraction = ExtractionKinds(
+        catalogue=KindCatalogue([_ossie_kind()]), cfg=_cfg(), embedder=None
+    )
+    conn = _AssignConn()
+    assert not await extraction.assign(
+        conn,
+        tenant="t",
+        concept_id="c",
+        kind_name="Semantic metric",
+        chunk_id="ch",
+        agent="a",
+        activity_id="x",
+    )
+    assert conn.calls == []
+
+
+def test_induction_and_classification_skip_the_ossie_writers_entities():
+    assert "g.writer IN ('code', 'ossie')" in kinds_mod._CONTRIBUTIONS_SQL
+
+
+class _FallbackConn(_AssignConn):
+    """`create_kind` meets a live kind with the same name: the insert does nothing."""
+
+    def __init__(self, existing_id: str) -> None:
+        super().__init__()
+        self.existing_id = existing_id
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        if "INSERT INTO opencg.concept_kind" in sql:
+            self.calls.append((sql, args))
+            return None
+        if "SELECT kind_id::text FROM opencg.concept_kind" in sql:
+            self.calls.append((sql, args))
+            return self.existing_id
+        return await super().fetchval(sql, *args)
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_ossie_kind_is_not_reached_by_its_new_name():
+    # An owner renamed "Semantic field" to "Measure"; extraction proposes "Measure".
+    renamed = KindEntry(
+        kind_id="ossie-field",
+        state="confirmed",
+        origin="ossie",
+        name="Measure",
+        name_key="measure",
+    )
+    extraction = ExtractionKinds(catalogue=KindCatalogue([renamed]), cfg=_cfg(), embedder=None)
+    conn = _FallbackConn("ossie-field")
+    assigned = await extraction.assign(
+        conn,
+        tenant="t",
+        concept_id="c",
+        kind_name="Measure",
+        chunk_id="ch",
+        agent="a",
+        activity_id="x",
+    )
+    assert not assigned
+    assert conn.kinded == {}
+    # Refused before anything is written, lineage included.
+    assert conn.calls == []
+
+
+class _OriginConn(_FallbackConn):
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        if "SELECT origin FROM opencg.concept_kind" in sql:
+            return "ossie"
+        return await super().fetchval(sql, *args)
+
+
+@pytest.mark.asyncio
+async def test_the_name_fallback_never_answers_a_writer_kind_missing_from_the_catalogue():
+    # The renamed Ossie kind was created after this run loaded its catalogue.
+    conn = _OriginConn("ossie-field")
+    outcome = await kinds_mod.consolidate(
+        kinds_mod.KindTx(conn, "t"),
+        KindCatalogue([]),
+        name="Measure",
+        definition=None,
+        embedding=None,
+        similarity=0.9,
+        provenance_id=1,
+    )
+    assert outcome is None

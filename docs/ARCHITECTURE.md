@@ -133,7 +133,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `100_ontology`, `105_document_links`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `100_ontology`, `105_document_links`, `110_connector_state`, `115_audit_search`, `120_ossie_import`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -193,11 +193,12 @@ Common `metadata` keys:
 | `last_embed_errors` · `consecutive_failures` | `integer`, default 0 | Failed embeddings in the last run; failures in a row |
 | `updated_at` | `timestamptz` | |
 
-**`opencg.relationship_vocab`** holds the relationship types. Columns: `name` PK (`^[a-z][a-z0-9_]*$`), `description`, `inverse`, `directed`, `deprecated_at`, `created_at`. Ten are seeded:
+**`opencg.relationship_vocab`** holds the relationship types. Columns: `name` PK (`^[a-z][a-z0-9_]*$`), `description`, `inverse`, `directed`, `deprecated_at`, `created_at`. These are seeded:
 
 - semantic: `depends_on`, `defined_in`, `supersedes`, `mentions`, `related_to` (undirected), `causes`, `derived_from`;
 - code: `calls`, `imports`, `uses`;
-- domain to code: `implemented_by` and its inverse `implements`.
+- domain to code: `implemented_by` and its inverse `implements`;
+- semantic models: `references`, from a dataset to the dataset its key identifies.
 
 **`opencg.concept`** holds the graph nodes.
 
@@ -219,7 +220,7 @@ Common `metadata` keys:
 - **Columns:** `tenant`, `concept_id` (→ `concept`, on delete cascade), `entity_id` (→ `entity`), `name`, `description`, `aliases text[]`, `symbol_id`, `symbol_kind`, `extractor_version`, `entity_content_hash`, `entity_classification`, `first_seen_at`, `last_seen_at`.
 - **Keys:** primary key `(concept_id, entity_id)`; index on `entity_id`.
 
-**`opencg.entity_graph_state`** records the last graph extraction of each entity, even one that found nothing. Columns: `entity_id` PK (→ `entity`), `content_hash`, `classification`, `writer` (`text` or `code`), `extractor_version`, `recorded_at`. `re-extract` skips a chunk whose record matches its current text, classification and extractor version.
+**`opencg.entity_graph_state`** records the last graph extraction of each entity, even one that found nothing. Columns: `entity_id` PK (→ `entity`), `content_hash`, `classification`, `writer` (`text`, `code` or `ossie`), `extractor_version`, `recorded_at`. `re-extract` skips a chunk whose record matches its current text, classification and extractor version.
 
 **Revision binding.** `concept_source` and `relationship_evidence` rows store the entity's `content_hash` and `classification` when they were written. A row counts only while both still match the entity. Re-ingesting a document with new text or a new classification also deletes its rows and its `entity_graph_state` record, and extraction writes fresh ones.
 
@@ -239,8 +240,8 @@ The ontology tables follow. [The domain ontology](#the-domain-ontology) explains
 
 **`opencg.concept_kind`** holds the kinds concepts are sorted into.
 
-- **Columns:** `kind_id` PK, `tenant`, `dedupe_key` (unique per tenant), `parent_kind_id` (→ `concept_kind`), `iri`, `origin` (`induced`, `code`, `manual` or `imported`), `state` (`candidate`, `confirmed` or `tombstoned`), `kind_embedding real[]`, `created_at`, `updated_at`, `tombstoned_at`.
-- **Seeded:** the confirmed `Code` kind and its children `Module`, `Class`, `Function` and `Method`. Code concepts get these from their symbol kind.
+- **Columns:** `kind_id` PK, `tenant`, `dedupe_key` (unique per tenant), `parent_kind_id` (→ `concept_kind`), `iri`, `origin` (`induced`, `code`, `manual`, `imported` or `ossie`), `state` (`candidate`, `confirmed` or `tombstoned`), `kind_embedding real[]`, `created_at`, `updated_at`, `tombstoned_at`.
+- **Seeded:** the confirmed `Code` kind and its children `Module`, `Class`, `Function` and `Method`. Code concepts get these from their symbol kind. The first semantic-model import in a tenant creates `Semantic model` and its children `Semantic dataset`, `Semantic field` and `Semantic metric` (origin `ossie`).
 
 **`opencg.kind_label`** holds a kind's text, one row per value, so each value can carry its own origin and visibility.
 
@@ -249,7 +250,7 @@ The ontology tables follow. [The domain ontology](#the-domain-ontology) explains
 
 **`opencg.graph_provenance`** is the lineage log: one row per activity that created or changed a graph element.
 
-- **Columns:** `provenance_id` bigserial PK, `tenant`, `target_kind` (`concept`, `kind`, `kind_label`, `edge` or `link`), `target_id`, `activity` (`extraction`, `code_extraction`, `kind_induction`, `classification`, `name_match`, `merge`, `edit` or `backfill`), `activity_id`, `agent` (for example `model:ollama-cloud/gemma4:31b@text-extractor/v2` or `principal:alice`), `detail jsonb`, `at`.
+- **Columns:** `provenance_id` bigserial PK, `tenant`, `target_kind` (`concept`, `kind`, `kind_label`, `edge` or `link`), `target_id`, `activity` (`extraction`, `code_extraction`, `kind_induction`, `classification`, `name_match`, `merge`, `edit`, `backfill` or `import`), `activity_id`, `agent` (for example `model:ollama-cloud/gemma4:31b@text-extractor/v2` or `principal:alice`), `detail jsonb`, `at`.
 - **Immutability:** triggers reject every `UPDATE`, `DELETE` and `TRUNCATE`, here and on the inputs table.
 
 **`opencg.graph_provenance_input`** lists what each lineage row used: either a catalogue entity or another graph element.
@@ -261,7 +262,7 @@ The ontology tables follow. [The domain ontology](#the-domain-ontology) explains
 
 **`opencg.concept_link`** ties a concept to a catalogue entity or to an outside resource.
 
-- **Columns:** `link_id` PK, `tenant`, `concept_id` (→ `concept`), `link_type` (→ `concept_link_vocab`), `entity_id` (→ `entity`) or `target_iri` (exactly one), `label`, `origin` (`manual` or `extraction`), `state`, `confidence`, `created_at`, `updated_at`, `tombstoned_at`.
+- **Columns:** `link_id` PK, `tenant`, `concept_id` (→ `concept`), `link_type` (→ `concept_link_vocab`), `entity_id` (→ `entity`) or `target_iri` (exactly one), `label`, `origin` (`manual`, `extraction` or `import`), `state`, `confidence`, `created_at`, `updated_at`, `tombstoned_at`.
 - **Constraints:** one link per concept, type and target.
 
 **`opencg.concept_link_evidence`** records which chunks proposed an extracted link. Columns: `evidence_id` bigserial PK, `link_id` (→ `concept_link`, on delete cascade), `entity_id`, `entity_content_hash`, `entity_classification`, `created_at`; unique `(link_id, entity_id)`.
@@ -315,6 +316,25 @@ flowchart LR
 - **Lineage.** Every concept, kind, label, edge and link records which activity made or changed it, which agent did it, and the documents it read, as they stood at the time.
 
 The model follows common vocabularies, so you can export it later. A kind is an OWL class and a SKOS concept: `name` is `skos:prefLabel`, aliases are `skos:altLabel`, `definition` is `skos:definition`, and the parent is `rdfs:subClassOf`. A concept's kind is `rdf:type`. Lineage rows follow PROV-O: the element is a `prov:Entity`, the activity a `prov:Activity`, `agent` is `prov:wasAssociatedWith`, and each input is `prov:wasDerivedFrom` (or `prov:used` for a sample a model read).
+
+## Importing a semantic model
+
+If your organisation already describes its data in a semantic model, for example one exported by NVIDIA Auto Ontology, dbt or a BI tool in the Apache Ossie format, you can load it instead of waiting for extraction to rediscover the same terms. The import is deterministic: no model call, and the same document always gives the same graph.
+
+The model document itself becomes one catalogue entity, with source `ossie` and URI `ossie://<model name>`, holding the text exactly as imported. It has no chunks, so retrieval doesn't return it. Every concept, edge, link and lineage row the import writes cites that entity, so a term from the model is visible only to people who may read the model's classification.
+
+| In the model | In the graph |
+|---|---|
+| A dataset | A concept named after it, of kind `Semantic dataset` |
+| A field | A concept named `<dataset>.<field>`, of kind `Semantic field`, with a `defined_in` edge to its dataset |
+| A metric | A concept named `<dataset>.<metric>` (or just `<metric>` for one defined across datasets), of kind `Semantic metric`; a `defined_in` edge to its dataset, and a `uses` edge to each field its expression names |
+| A relationship | A `references` edge from the dataset that holds the key to the dataset it identifies |
+| Every concept | A `defined_in` link to the model's entity, and an `import` lineage row |
+
+- **Names and text.** A concept's description comes from the element's `description`; its display name and AI synonyms become aliases. A term whose name matches an existing concept joins that concept as one more source.
+- **States.** Imported concepts and edges are confirmed, and a matching candidate is promoted. A concept, edge or link someone tombstoned stays tombstoned, and a kind someone else set is kept.
+- **Re-importing.** The same document, classification and revision again changes nothing. A new version replaces the old one's contribution: terms it no longer declares lose the model as a source and their semantic-model kind, keep their state, and are named in the graph audit log.
+- **Kinds.** The four semantic-model kinds are assigned only by the import. Extraction, kind induction and classification never offer them, and never read the model's text.
 
 ## Who sees which graph items
 

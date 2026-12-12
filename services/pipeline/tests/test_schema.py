@@ -8,13 +8,30 @@ from opencg_pipeline.storage import schema
 pytestmark = pytest.mark.asyncio
 
 
+WIDENED = {
+    "graph_provenance_activity_check": (
+        "graph_provenance",
+        "CHECK ((activity = ANY (ARRAY['extraction'::text, 'backfill'::text, 'import'::text])))",
+    )
+}
+
+
 class _Conn:
-    def __init__(self, columns: set[tuple[str, str]]) -> None:
+    def __init__(
+        self, columns: set[tuple[str, str]], checks: dict[str, tuple[str, str]] | None = None
+    ) -> None:
         self._columns = columns
+        self._checks = WIDENED if checks is None else checks
         self.calls: list[tuple[str, tuple]] = []
 
     async def fetch(self, sql: str, *args):
         self.calls.append((sql, args))
+        if "pg_constraint" in sql:
+            return [
+                {"table_name": t, "conname": n, "definition": d}
+                for n, (t, d) in self._checks.items()
+                if n in args[0]
+            ]
         return [
             {"table_schema": "opencg", "table_name": t, "column_name": c}
             for (t, c) in sorted(self._columns)
@@ -126,6 +143,41 @@ async def test_missing_lineage_table_names_the_ontology_script():
     detail = schema.describe(missing)
     assert "opencg.graph_provenance" in detail
     assert "make db-apply SQL=100_ontology.sql" in detail
+
+
+async def test_an_unwidened_lineage_check_names_the_ossie_script():
+    narrow = {
+        "graph_provenance_activity_check": (
+            "graph_provenance",
+            "CHECK ((activity = ANY (ARRAY['extraction'::text, 'backfill'::text])))",
+        )
+    }
+    missing = await schema.missing_schema(_Conn(FULL, narrow))
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
+    assert "make db-apply SQL=120_ossie_import.sql" in schema.describe(missing)
+
+
+async def test_a_missing_lineage_check_names_the_ossie_script():
+    missing = await schema.missing_schema(_Conn(FULL, {}))
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
+
+
+async def test_the_ossie_check_waits_for_the_ontology_script():
+    conn = _Conn(FULL - {("graph_provenance", "provenance_id")}, {})
+    missing = await schema.missing_schema(conn)
+    assert set(missing) == {"100_ontology.sql"}
+    assert not any("pg_constraint" in sql for sql, _ in conn.calls)
+
+
+async def test_a_same_named_check_on_another_table_does_not_count():
+    elsewhere = {
+        "graph_provenance_activity_check": (
+            "some_other_table",
+            "CHECK ((activity = ANY (ARRAY['import'::text])))",
+        )
+    }
+    missing = await schema.missing_schema(_Conn(FULL, elsewhere))
+    assert missing == {"120_ossie_import.sql": ["opencg.graph_provenance_activity_check[import]"]}
 
 
 async def test_missing_description_column_names_096():

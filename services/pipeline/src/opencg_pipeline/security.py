@@ -43,6 +43,7 @@ STATE_CHANGING = frozenset(
         "entity.edit",
         "entity.rate",
         "graph.write",
+        "graph.import",
         "vocab.write",
         "ingestion.run",
         "audit.legal_hold",
@@ -106,6 +107,9 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/graph/lineage/{target_kind}/{target_id}"): "graph.read",
     ("GET", "/graph/link-vocab"): "graph.read",
     ("POST", "/graph/link-vocab"): "vocab.write",
+    # add-ossie-import (D11): its own action, because an import also creates a
+    # catalogue entity and sets its classification.
+    ("POST", "/graph/import/ossie"): "graph.import",
 }
 
 # The pending allow row for the current request's state-changing action.

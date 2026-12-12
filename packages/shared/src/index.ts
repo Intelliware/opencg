@@ -495,7 +495,7 @@ export interface GraphAuditRow {
 
 // --- Domain ontology -------------------------------------------------------
 
-export type KindOrigin = "induced" | "code" | "manual" | "imported";
+export type KindOrigin = "induced" | "code" | "manual" | "imported" | "ossie";
 
 export interface CandidateAlias {
   label_id: string;
@@ -533,7 +533,7 @@ export interface ConceptLink {
   entity_id?: string | null;
   target_iri?: string | null;
   label?: string | null;
-  origin: "manual" | "extraction";
+  origin: "manual" | "extraction" | "import";
   state: EdgeState;
   confidence?: number | null;
   evidence_entity_ids: readonly string[];
@@ -552,7 +552,8 @@ export type LineageActivity =
   | "name_match"
   | "merge"
   | "edit"
-  | "backfill";
+  | "backfill"
+  | "import";
 
 export interface LineageInput {
   role: "derived_from" | "used";
@@ -592,6 +593,27 @@ export interface LineageResponse {
   items: readonly LineageRow[];
   // Counts the returned rows only.
   total: number;
+}
+
+// --- Ossie import --------------------------------------------------------------
+
+// The counts describe the document, never what the graph already held.
+export interface OssieImportResult {
+  status: "imported" | "unchanged";
+  entity_id: string;
+  source_uri: string;
+  source_revision: string;
+  content_hash: string;
+  classification: string;
+  model: string;
+  ossie_version: "0.1.1" | "0.3.0.dev0";
+  datasets: number;
+  fields: number;
+  metrics: number;
+  relationships: number;
+  removed_concepts: number;
+  removed_edges: number;
+  removed_links: number;
 }
 
 export {

@@ -35,6 +35,7 @@ ACTIVITIES = frozenset(
         "merge",
         "edit",
         "backfill",
+        "import",
     }
 )
 
