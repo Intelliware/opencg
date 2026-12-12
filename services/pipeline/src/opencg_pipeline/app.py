@@ -518,7 +518,7 @@ async def retrieve_audited(
             routed = await routing.stage(
                 tracer=tracer,
                 correlation_id=cid,
-                cfg=cfg.routing.structured,
+                structured=cfg.routing.structured,
                 coverage=answerability,
                 query=req.query,
                 identity=ident,
