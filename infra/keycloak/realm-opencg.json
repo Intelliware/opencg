@@ -781,7 +781,7 @@
         "subType": "anonymous",
         "config": {
           "max-clients": [
-            "200"
+            "${OPENCG_KEYCLOAK_DCR_MAX_CLIENTS}"
           ]
         }
       },

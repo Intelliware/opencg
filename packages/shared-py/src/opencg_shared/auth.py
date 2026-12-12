@@ -46,10 +46,28 @@ JWKS_REFETCH_INTERVAL_SECONDS = 30.0
 API_KEY_PREFIX = "ock_"
 REMOVED_STOPGAP_VARIABLES = ("OPENCG__ADMIN_UI__PASSWORD", "OPENCG__MCP__OAUTH_PASSWORD")
 LOOPBACK_NAMES = {"localhost"}
-# Values `.env.example` ships; publicly known, so refused outside dev and test.
+# Values `.env.example` and `.env.keycloak.example` ship; publicly known, so
+# refused outside dev and test.
 DEV_ONLY_PREFIX = "dev-only-"
 DEV_ONLY_ENVIRONMENTS = ("dev", "test")
 MIGRATION_DOC = "docs/OPERATIONS.md, section 'Migrating from the shared-password gate'"
+# The bundled Keycloak's secrets (split-keycloak-env). They live in `.env.keycloak`,
+# which no openCG service receives; one in a service's environment means `.env`
+# still holds it. Must equal the names in `.env.keycloak.example` (a test checks).
+KEYCLOAK_ONLY_VARIABLES = (
+    "OPENCG__DEMO__PASSWORD",
+    "OPENCG__IDP__ALICE_PASSWORD",
+    "OPENCG__IDP__BOB_PASSWORD",
+    "OPENCG__IDP__CAROL_PASSWORD",
+    "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
+    "OPENCG__KEYCLOAK__DB_PASSWORD",
+    "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+    "OPENCG__SMOKE_READER__CLIENT_SECRET",
+    "OPENCG__SMOKE__CLIENT_SECRET",
+)
+KEYCLOAK_ENV_MIGRATION_DOC = (
+    "docs/OPERATIONS.md, section 'Moving Keycloak secrets to .env.keycloak'"
+)
 
 FailureCode = Literal[
     "token_missing", "token_expired", "token_invalid", "issuer_unreachable", "api_key_disabled"
@@ -105,6 +123,8 @@ class AuthenticatedIdentity:
     auth_method: AuthMethod
     # The Authorization header value to forward to other openCG services, if any.
     bearer: str | None = None
+    # The verified token's `aud` entries; empty for API keys and `none` mode.
+    audiences: tuple[str, ...] = ()
 
 
 # --- configuration --------------------------------------------------------------
@@ -202,12 +222,18 @@ def startup_checks(settings: AuthSettings, env: Mapping[str, str] | None = None)
                 f"{var} is set, but the shared-secret stopgap was removed. "
                 f"Configure OIDC instead; see {MIGRATION_DOC}."
             )
+    moved = keycloak_only_variables(env)
+    if moved:
+        if settings.environment not in DEV_ONLY_ENVIRONMENTS:
+            raise ConfigError(keycloak_only_message(moved, settings.environment))
+        log.warning(keycloak_only_message(moved, settings.environment))
     if settings.environment not in DEV_ONLY_ENVIRONMENTS:
         leaked = dev_only_variables(env)
         if leaked:
             raise ConfigError(
                 f"{', '.join(leaked)} still set to the publicly known `{DEV_ONLY_PREFIX}*` "
-                f"value from .env.example, but OPENCG__ENVIRONMENT={settings.environment!r}. "
+                "value from .env.example or .env.keycloak.example, but "
+                f"OPENCG__ENVIRONMENT={settings.environment!r}. "
                 "Set real secrets, or OPENCG__ENVIRONMENT=dev for local use."
             )
     if settings.mode == "none" and not is_loopback(settings.bind_address):
@@ -236,11 +262,38 @@ def startup_checks(settings: AuthSettings, env: Mapping[str, str] | None = None)
 
 
 def dev_only_variables(env: Mapping[str, str]) -> list[str]:
-    """openCG/Keycloak variables still holding a `dev-only-*` value from .env.example."""
+    """openCG/Keycloak variables still holding a published `dev-only-*` value.
+
+    The Keycloak-only variables are left to `keycloak_only_variables`, which
+    reports them with the migration message instead.
+    """
     return sorted(
         k
         for k, v in env.items()
-        if k.startswith(("OPENCG__", "KC_")) and (v or "").strip().startswith(DEV_ONLY_PREFIX)
+        if k.startswith(("OPENCG__", "KC_"))
+        and k not in KEYCLOAK_ONLY_VARIABLES
+        and (v or "").strip().startswith(DEV_ONLY_PREFIX)
+    )
+
+
+def keycloak_only_variables(env: Mapping[str, str]) -> list[str]:
+    """Bundled-Keycloak secrets set (non-empty) in this service's environment."""
+    return sorted(k for k in KEYCLOAK_ONLY_VARIABLES if (env.get(k) or "").strip())
+
+
+def keycloak_only_message(names: list[str], environment: str) -> str:
+    """Names only, never values."""
+    action = (
+        "Refusing to start"
+        if environment not in DEV_ONLY_ENVIRONMENTS
+        else "Allowed only because OPENCG__ENVIRONMENT is dev or test"
+    )
+    return (
+        f"{', '.join(names)} reached this service, which never uses them: they are the "
+        "bundled Keycloak's secrets and belong in .env.keycloak, which only Keycloak and "
+        "Postgres read, not in .env. Without the bundled Keycloak, delete these lines from .env; "
+        f"with it, move them to .env.keycloak. {action} "
+        f"(OPENCG__ENVIRONMENT={environment}). See {KEYCLOAK_ENV_MIGRATION_DOC}."
     )
 
 
@@ -343,6 +396,15 @@ def identity_from_claims(claims: Mapping[str, Any], settings: AuthSettings) -> I
 # --- authenticator ------------------------------------------------------------------------
 
 
+def _audiences(aud: Any) -> tuple[str, ...]:
+    """The `aud` claim, a string or a list, as a tuple of its string entries."""
+    if isinstance(aud, str):
+        return (aud,)
+    if isinstance(aud, list):
+        return tuple(a for a in aud if isinstance(a, str))
+    return ()
+
+
 class Authenticator:
     def __init__(self, settings: AuthSettings, jwks: JwksCache | None = None) -> None:
         self.settings = settings
@@ -424,6 +486,7 @@ class Authenticator:
             identity=identity_from_claims(claims, self.settings),
             auth_method="oidc",
             bearer=f"Bearer {raw}",
+            audiences=_audiences(claims.get("aud")),
         )
 
 

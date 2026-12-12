@@ -236,6 +236,48 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
   );
 });
 
+describe("retrieve_for_context include_superseded (add-supersession-aware-retrieval D7)", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("advertises a boolean that defaults to false", () => {
+    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const arg = (tool.inputSchema.properties as any).include_superseded;
+    expect([arg.type, arg.default]).toEqual(["boolean", false]);
+    expect(arg.description).toMatch(/earlier versions/);
+  });
+
+  it.each([true, false])("forwards %j", async (include_superseded) => {
+    const pipeline = new FakePipeline();
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q", include_superseded },
+      ctx(pipeline),
+    );
+    expect(pipeline.lastRequest.include_superseded).toBe(include_superseded);
+  });
+
+  it("sends no key when the caller leaves it out", async () => {
+    const pipeline = new FakePipeline();
+    await callTool("opencg/retrieve_for_context", { query: "q" }, ctx(pipeline));
+    expect(pipeline.lastRequest).not.toHaveProperty("include_superseded");
+  });
+
+  it.each(["yes", "true", 1, null])("rejects %j without calling the pipeline", async (value) => {
+    const pipeline = new FakePipeline();
+    await expect(
+      callTool(
+        "opencg/retrieve_for_context",
+        { query: "q", include_superseded: value },
+        ctx(pipeline),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(pipeline.lastRequest).toBeNull();
+  });
+});
+
 describe("lookup_graph (add-document-links D8)", () => {
   class LookupPipeline extends FakePipeline {
     public lookups: Array<{ req: any; correlationId: string | undefined; authorization: string | null | undefined }> = [];

@@ -186,6 +186,44 @@ def test_ingestion_run_and_audit_helpers():
     assert _sample("opencg_provider_errors_total", {"provider": "ollama-test", "error_code": "503"})
 
 
+def test_record_coverage_counts_by_tenant_and_level():
+    labels = {"tenant": "coverage-test", "level": "partial"}
+    before = _sample("opencg_retrieval_coverage_total", labels)
+    metrics.record_coverage("coverage-test", "partial")
+    assert _sample("opencg_retrieval_coverage_total", labels) == before + 1
+    assert b"opencg_retrieval_coverage_total" in metrics.render_latest()
+
+
+def test_record_structured_routing_counts_by_tenant_and_outcome():
+    labels = {"tenant": "routing-test", "outcome": "no_credential"}
+    before = _sample("opencg_structured_routing_total", labels)
+    metrics.record_structured_routing("routing-test", "no_credential")
+    assert _sample("opencg_structured_routing_total", labels) == before + 1
+    assert b"opencg_structured_routing_total" in metrics.render_latest()
+
+
+def test_ingestion_tombstoned_counter_counts_swept_entities():
+    labels = {"connector": "git-tombstone-test"}
+    before = _sample("opencg_ingestion_tombstoned_total", labels)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=7)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=0)
+    assert _sample("opencg_ingestion_tombstoned_total", labels) == before + 7
+
+
+def test_record_superseded_counts_by_action_and_skips_zero():
+    labels = {"tenant": "sup-test", "action": "excluded"}
+    before = _sample("opencg_retrieval_superseded_total", labels)
+    metrics.record_superseded("sup-test", "excluded", 2)
+    metrics.record_superseded("sup-test", "demoted", 0)
+    assert _sample("opencg_retrieval_superseded_total", labels) == before + 2
+    assert (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_retrieval_superseded_total", {"tenant": "sup-test", "action": "demoted"}
+        )
+        is None
+    )
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
@@ -257,6 +295,35 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def test_connector_counters(tmp_path, monkeypatch):
+    metrics.record_ingestion_run(connector="fixture-m", status="succeeded", tombstoned=3)
+    metrics.record_ingestion_skip(connector="fixture-m", reason="fetch_error")
+    metrics.record_ingestion_skip(connector="fixture-m", reason="unsupported", count=2)
+    metrics.record_ingestion_retry(connector="fixture-m")
+    assert _sample("opencg_ingestion_tombstoned_total", {"connector": "fixture-m"}) == 3
+    assert (
+        _sample(
+            "opencg_ingestion_skipped_total", {"connector": "fixture-m", "reason": "unsupported"}
+        )
+        == 2
+    )
+    assert _sample("opencg_ingestion_retries_total", {"connector": "fixture-m"}) == 1
+
+    env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
+    code = (
+        "from opencg_shared import metrics as m;"
+        "m.record_ingestion_skip(connector='git', reason='outside_prefix');"
+        "m.record_ingestion_retry(connector='git');"
+        "m.record_ingestion_run(connector='git', status='succeeded', tombstoned=2)"
+    )
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    body = metrics.render_latest().decode()
+    assert 'opencg_ingestion_skipped_total{connector="git",reason="outside_prefix"} 1.0' in body
+    assert 'opencg_ingestion_retries_total{connector="git"} 1.0' in body
+    assert 'opencg_ingestion_tombstoned_total{connector="git"} 2.0' in body
 
 
 def test_document_link_counters():

@@ -7,6 +7,8 @@ upsert paths) without standing up Postgres.
 
 from __future__ import annotations
 
+import importlib.metadata
+
 import pytest
 from opencg_ingestion.graph_writer import (
     _CONFIDENCE_MAP,
@@ -74,6 +76,9 @@ def _store_with(conn: _Conn) -> CatalogStore:
 
 # --- tests -----------------------------------------------------------------
 
+# graphifyy gives every node it defines a source file and line; stubs have neither.
+_LOC = {"source_file": "x.py", "source_location": "L1"}
+
 
 @pytest.mark.asyncio
 async def test_single_node_writes_one_concept():
@@ -112,8 +117,8 @@ async def test_extracted_edge_lands_confirmed():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast"},
-            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast"},
+            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [
             {
@@ -155,8 +160,8 @@ async def test_ambiguous_edge_lands_candidate():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast"},
-            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast"},
+            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [
             {
@@ -188,8 +193,8 @@ async def test_inferred_edge_confirmed_at_lower_confidence():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast"},
-            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast"},
+            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [{"source": "a", "target": "b", "relation": "uses", "confidence": "INFERRED"}],
     }
@@ -213,8 +218,8 @@ async def test_relations_map_to_vocabulary():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "f", "label": "F()", "file_type": "code", "_origin": "ast"},
-            {"id": "c", "label": "C", "file_type": "code", "_origin": "ast"},
+            {"id": "f", "label": "F()", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "c", "label": "C", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [
             {"source": "f", "target": "c", "relation": "contains", "confidence": "EXTRACTED"},
@@ -245,8 +250,8 @@ async def test_unknown_relation_dropped():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "a", "label": "A", "file_type": "code", "_origin": "ast"},
-            {"id": "b", "label": "B", "file_type": "code", "_origin": "ast"},
+            {"id": "a", "label": "A", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "b", "label": "B", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [
             {"source": "a", "target": "b", "relation": "smells_like", "confidence": "EXTRACTED"},
@@ -270,7 +275,7 @@ async def test_external_target_becomes_concept_on_the_fly():
     catalog = _store_with(conn)
     result = {
         "nodes": [
-            {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast"},
+            {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC},
         ],
         "edges": [
             {"source": "mod", "target": "os", "relation": "imports", "confidence": "EXTRACTED"},
@@ -315,7 +320,14 @@ async def test_replaces_the_files_contribution_with_symbols_and_external_targets
     conn = _Conn()
     result = {
         "nodes": [
-            {"id": "mod_alpha", "label": "alpha()", "file_type": "code", "_origin": "ast"},
+            {
+                "id": "mod_alpha",
+                "label": "alpha()",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "mod.py",
+                "source_location": "L3",
+            },
         ],
         "edges": [
             {"source": "mod_alpha", "target": "os", "relation": "imports"},
@@ -368,3 +380,145 @@ async def test_file_with_no_nodes_still_records_the_extraction():
     assert len(_args_of(conn, "DELETE FROM opencg.concept_source")) == 1
     assert not _args_of(conn, "INSERT INTO opencg.concept_source")
     assert len(_args_of(conn, "INSERT INTO opencg.entity_graph_state")) == 1
+
+
+# --- graphifyy 0.9 output (upgrade-graphifyy, design D7, D8) ---------------
+
+
+def _concept_names(conn: _Conn) -> list[str]:
+    return [args[2] for sql, args in conn.statements if "INSERT INTO opencg.concept (" in sql]
+
+
+def _stub(node_id: str, label: str) -> dict:
+    return {
+        "id": node_id,
+        "label": label,
+        "file_type": "code",
+        "_origin": "ast",
+        "source_file": "",
+        "source_location": "",
+    }
+
+
+async def _write(result: dict) -> tuple[_Conn, int, int]:
+    conn = _Conn()
+    concepts, edges = await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result=result,
+        **BINDING,
+    )
+    return conn, concepts, edges
+
+
+@pytest.mark.asyncio
+async def test_unreferenced_stub_is_not_stored():
+    conn, concepts, edges = await _write(
+        {
+            "nodes": [
+                {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC},
+                _stub("parametrize", "parametrize"),
+            ],
+            "edges": [{"source": "mod", "target": "parametrize", "relation": "references"}],
+        }
+    )
+    assert _concept_names(conn) == ["mod.py"]
+    assert (concepts, edges) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_stub_behind_a_mapped_edge_keeps_its_label():
+    conn, concepts, edges = await _write(
+        {
+            "nodes": [
+                {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC},
+                _stub("path", "Path"),
+            ],
+            "edges": [{"source": "mod", "target": "path", "relation": "imports_from"}],
+        }
+    )
+    assert _concept_names(conn) == ["mod.py", "Path"]
+    edge_args = [a for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s]
+    assert [a[2] for a in edge_args] == ["imports"]
+    assert (concepts, edges) == (2, 1)
+
+
+@pytest.mark.asyncio
+async def test_file_node_without_a_line_is_stored():
+    conn, _, edges = await _write(
+        {
+            "nodes": [
+                {
+                    "id": "schema",
+                    "label": "schema.sql",
+                    "file_type": "code",
+                    "_origin": "ast",
+                    "source_file": "schema.sql",
+                    "source_location": None,
+                },
+                {
+                    "id": "schema_users",
+                    "label": "users",
+                    "file_type": "code",
+                    "_origin": "ast",
+                    **_LOC,
+                },
+            ],
+            "edges": [{"source": "schema", "target": "schema_users", "relation": "contains"}],
+        }
+    )
+    assert _concept_names(conn) == ["schema.sql", "users"]
+    edge_args = [a for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s]
+    assert [a[2] for a in edge_args] == ["defined_in"]
+    assert edges == 1
+
+
+@pytest.mark.asyncio
+async def test_edge_from_a_node_that_is_not_stored_creates_nothing():
+    conn, concepts, edges = await _write(
+        {
+            "nodes": [
+                {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC}
+            ],
+            "edges": [{"source": "missing", "target": "os", "relation": "imports"}],
+        }
+    )
+    assert _concept_names(conn) == ["mod.py"]
+    assert (concepts, edges) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_edge_to_a_blank_target_creates_nothing():
+    conn, concepts, edges = await _write(
+        {
+            "nodes": [
+                {"id": "mod", "label": "mod.py", "file_type": "code", "_origin": "ast", **_LOC}
+            ],
+            "edges": [{"source": "mod", "target": "  ", "relation": "imports"}],
+        }
+    )
+    assert _concept_names(conn) == ["mod.py"]
+    assert (concepts, edges) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_rows_record_the_installed_graphifyy_release():
+    installed = f"graphifyy/{importlib.metadata.version('graphifyy')}"
+    conn, _, _ = await _write(
+        {
+            "nodes": [
+                {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast", **_LOC},
+                {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast", **_LOC},
+            ],
+            "edges": [{"source": "a", "target": "b", "relation": "calls"}],
+        }
+    )
+    versions = {
+        "concept": {a[7] for s, a in conn.statements if "INSERT INTO opencg.concept (" in s},
+        "edge": {a[7] for s, a in conn.statements if "INSERT INTO opencg.relationship_edge" in s},
+        "evidence": {
+            a[3] for s, a in conn.statements if "INSERT INTO opencg.relationship_evidence" in s
+        },
+    }
+    assert versions == {"concept": {installed}, "edge": {installed}, "evidence": {installed}}

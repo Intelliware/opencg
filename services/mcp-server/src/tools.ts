@@ -59,6 +59,12 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           },
           additionalProperties: false,
         },
+        include_superseded: {
+          type: "boolean",
+          default: false,
+          description:
+            "Also return superseded versions of documents, ranked after the current ones. Use it when the question asks about earlier versions or what changed.",
+        },
       },
       required: ["query"],
       additionalProperties: false,
@@ -178,6 +184,7 @@ export interface RetrieveContextArgs {
   top_k?: number;
   token_budget?: number;
   filters?: Record<string, unknown>;
+  include_superseded?: boolean;
 }
 
 export interface ToolCallContext {
@@ -289,6 +296,9 @@ async function retrieveForContext(
   }
   validateTopK(args.top_k);
   validateFilters(args.filters);
+  if (args.include_superseded !== undefined && typeof args.include_superseded !== "boolean") {
+    throw new ToolValidationError("include_superseded must be a boolean");
+  }
   const correlation_id = ctx.correlationId || randomUUID();
   const caller = callerOf(ctx);
   // In `none` mode this is the stub identity the pipeline uses; with a
@@ -301,6 +311,9 @@ async function retrieveForContext(
     ...(args.top_k !== undefined ? { top_k: args.top_k } : {}),
     ...(args.token_budget !== undefined ? { token_budget: args.token_budget } : {}),
     ...(args.filters !== undefined ? { filters: args.filters } : {}),
+    ...(args.include_superseded !== undefined
+      ? { include_superseded: args.include_superseded }
+      : {}),
   };
   return await ctx.pipeline.retrieve(req, caller.authorization);
 }

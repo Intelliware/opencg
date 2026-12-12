@@ -28,8 +28,8 @@ from urllib.parse import unquote
 
 from opencg_shared.metrics import record_audit_write, record_document_link_write
 
-from opencg_ingestion.connectors.git import _front_matter_fields, reference_string
-from opencg_ingestion.markdown import FenceTracker
+from opencg_ingestion.connectors.git import reference_string
+from opencg_ingestion.markdown import FenceTracker, front_matter, parse_front_matter
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +142,8 @@ def declared_links(
 ) -> list[DeclaredLink]:
     """Every link a Markdown document declares, deduplicated, without self-links."""
     # `body_start` is past a closed front-matter block even when its YAML is invalid.
-    meta, body_start = _front_matter_fields(text)
+    meta = parse_front_matter(text)
+    _, body_start = front_matter(text)
     own_id = reference_string(meta.get("id")) if meta is not None else None
     found: list[DeclaredLink] = []
     if meta is not None:
