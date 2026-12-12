@@ -18,10 +18,46 @@ from opentelemetry.trace import Status, StatusCode
 
 _tracer = trace.get_tracer("opencg.providers")
 log = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
+
+
+class ProviderError(Exception):
+    """Base class for provider failures the adapters classify themselves."""
+
+
+class ModelUnavailableError(ProviderError):
+    """The provider says the configured model does not exist (HTTP 404/410)."""
+
+    def __init__(self, model: str, provider: str, status: int) -> None:
+        self.model = model
+        self.provider = provider
+        self.status = status
+        super().__init__(
+            f"chat model {model!r} is unavailable on provider {provider!r} "
+            f"(HTTP {status}); set OPENCG__PROVIDERS__CHAT__MODEL to a model it serves"
+        )
+
+
+_model_unavailable: dict[str, str] = {}
+
+
+def model_unavailable_warning() -> str | None:
+    """Last model-unavailable message seen in this process, for `/readyz`."""
+    return _model_unavailable.get("message")
+
+
+def _note_model_unavailable(exc: ModelUnavailableError) -> None:
+    """Log the first occurrence per process at ERROR; later ones only count."""
+    first = "message" not in _model_unavailable
+    _model_unavailable["message"] = str(exc)
+    if first:
+        _log.error("%s", exc)
 
 
 def _error_code(exc: BaseException) -> str | None:
     """Provider error label: the HTTP status, `timeout`, or None (not a provider error)."""
+    if isinstance(exc, ModelUnavailableError):
+        return "model_unavailable"
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
     if isinstance(exc, httpx.HTTPStatusError):
@@ -343,6 +379,12 @@ class OllamaChat:
         try:
             with trace.use_span(span, end_on_exit=False):
                 resp = await self._client.post(f"{self._base}/api/chat", json=body)
+                if resp.status_code in (404, 410):
+                    unavailable = ModelUnavailableError(
+                        self._model, self._provider, resp.status_code
+                    )
+                    _note_model_unavailable(unavailable)
+                    raise unavailable
                 resp.raise_for_status()
                 data = resp.json()
             content = ((data.get("message") or {}).get("content") or "").strip()
