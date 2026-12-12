@@ -525,3 +525,14 @@ def test_never_opens_the_operator_env_files(root: Path) -> None:
     finally:
         for name in (".env", ".env.keycloak"):
             (root / name).chmod(0o600)
+
+
+def test_duplicate_keys_are_found(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "c.yml",
+        "x-a: &a\n  A_ONE: x\n"
+        "services:\n"
+        "  one:\n    environment:\n      <<: *a\n      OWN_KEY:\n      OTHER:\n      OWN_KEY:\n",
+    )
+    assert cse.duplicate_keys(path) == [("OWN_KEY", 9)]
