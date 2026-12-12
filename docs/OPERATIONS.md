@@ -56,7 +56,7 @@ openCG has two auth modes, set once for every service with `OPENCG__AUTH__MODE`:
 
 Policy runs in **both** modes: OPA decides what each identity may see and do, so turning on OIDC changes who you are, not which rules apply.
 
-`OPENCG__ENVIRONMENT` (`dev`, `test`, `staging` or `production`) names the deployment. An **unset value means `production`**, in every service and in the compose stack; `.env.example` sets `dev`. An `.env` written from scratch without this line therefore gets no dev users, no API keys and no dev-only secrets.
+`OPENCG__ENVIRONMENT` (`dev`, `test`, `staging` or `production`) names the deployment. An **unset value means `production`**, in every service and in the compose stack; `.env.example` sets `dev`. An `.env` written from scratch without this line therefore gets no dev users, no API keys, no dev-only secrets and, in the bundled Keycloak, no anonymous client registration.
 
 ### Using the bundled Keycloak
 
@@ -73,6 +73,7 @@ Then `make up-d` (it adds the `idp` profile itself). Keycloak is at <http://loca
 
 - **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts.
 - **Dev users** `alice` (admin, reader), `bob` (reader) and `carol` (reader, legal) are imported **only** when `OPENCG__ENVIRONMENT` is `dev` or `test`. In `staging`/`production` the realm has no users and the smoke clients are disabled.
+- **Client registration:** MCP clients such as Claude Code sign in by registering an OAuth client on the fly, with no credentials ("anonymous dynamic client registration"). The realm allows that **only** when it was imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, and only for clients whose URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal`. Imported for `staging` or `production` (or unset), it refuses every anonymous registration, and an administrator registers each MCP client type once; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand). Keycloak's log says which setting the import applies. A realm imported before this rule existed keeps its old policy; see [Turning off registration in an existing realm](#turning-off-registration-in-an-existing-realm).
 - **Secrets:** Keycloak's passwords and client secrets live in a second file, `.env.keycloak` (template: `.env.keycloak.example`, gitignored like `.env`). Compose reads it only to fill in variables: Keycloak gets its secrets by name, Postgres gets only `OPENCG__KEYCLOAK__DB_PASSWORD`, and no openCG service gets any of them. The admin UI's client secret, `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`, stays in `.env`, because the admin UI needs it. With `OPENCG__ENVIRONMENT=dev` or `test`, `make up-d`, `make smoke`, `make e2e` and `make demo-up` copy the example the first time they start Keycloak. In any other environment they stop and ask you to create it.
 - **Public values:** the `dev-only-…` values in both example files are public; change all of them before Keycloak is reachable from any network. Outside `OPENCG__ENVIRONMENT=dev` or `test` (an unset value means `production`), each process **refuses to start** while a variable in its own environment still starts with `dev-only-`, and the message names the variables. Keycloak checks every `OPENCG__*` and `KC_*` variable it gets, including those from `.env.keycloak`. Keycloak reads them at the first realm import, so changing them later needs `make down-v` or the Keycloak console.
 - **Production with the bundled Keycloak:** delete or replace the six smoke and dev-user lines in `.env.keycloak` (`OPENCG__SMOKE__*`, `OPENCG__SMOKE_READER__*`, `OPENCG__SMOKE_LEGAL__*` and `OPENCG__IDP__*`). Keycloak doesn't use them there, but it still refuses their public values.
@@ -89,6 +90,87 @@ docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .e
 A plain compose command skips the checks that `make` runs first. In `dev` or `test`, a Keycloak line still left in `.env` then keeps reaching every openCG service, which only logs a warning. Outside `dev` and `test` the services refuse to start; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 
 It also skips the Keycloak database step. If your stack has already run without the bundled Keycloak, its Postgres has neither the database password nor the `keycloak` role, so run `make db-apply SQL=015_keycloak_db.sh` once before your first two-file command. It gives Postgres the password and creates the role and database; Keycloak then starts against them.
+
+### Registering MCP clients by hand
+
+Read this if you run the bundled Keycloak in `staging` or `production`, or connect claude.ai to it. There, MCP clients can't register themselves, so you create one Keycloak client per kind of MCP client, once, and every user of that kind shares it. Each user still signs in as themselves, and their roles decide what they see. The kind decides two settings, client authentication and the redirect URI, which is where Keycloak sends the browser back after sign-in:
+
+| MCP client | Client authentication | Redirect URI |
+|---|---|---|
+| Claude Code | Off (a public client) | `http://localhost:<port>/callback`, with the port you pass as `--callback-port` |
+| Cursor (desktop app) | Off | `http://localhost:8787/callback`; releases before mid-2026 use `cursor://anysphere.cursor-mcp/oauth/callback` |
+| Claude Desktop, through a `claude_desktop_config.json` entry that runs `mcp-remote` | Off | `http://localhost:<port>/oauth/callback`, with the port you give `mcp-remote` |
+| claude.ai, and Claude Desktop's connectors (Settings → Connectors) | On (a confidential client, with a secret) | `https://claude.ai/api/mcp/auth_callback` |
+
+claude.ai's callback is not a local address, so with the bundled Keycloak it always needs a client created this way, in `dev` too. Clients change these URIs from time to time: if sign-in fails with a redirect URI mismatch, compare the `redirect_uri` in the browser's address bar with the client's list.
+
+Before you start, the realm needs users. A realm imported for `staging` or `production` has none: in the admin console, open realm `opencg` → **Users** → **Add user**, set a password on the **Credentials** tab, and on **Role mapping** assign `reader` (and `admin`, or a confidential domain role such as `legal`, where needed). You can connect a directory under **User federation** instead; see [Keycloak's user management guide](https://www.keycloak.org/docs/latest/server_admin/index.html#assembly-managing-users_server_administration_guide).
+
+Then, for each kind of MCP client:
+
+1. In the admin console (`OPENCG__KEYCLOAK__PUBLIC_URL`/admin, user `admin`), open realm `opencg` → **Clients** → **Create client**. Keep **OpenID Connect**, enter a **Client ID** such as `opencg-mcp-claude-code`, and click **Next**.
+2. Set **Client authentication** as the table says. Under **Authentication flow**, leave **Standard flow** as the only flow. In particular keep **Direct access grants** off: it would let anyone holding the client ID send a user's password straight to Keycloak, skipping the browser sign-in. Turn **Require PKCE** on and keep **PKCE Method** at `S256`. Click **Next**.
+3. Enter the client's **Valid redirect URIs** from the table, and click **Save**.
+4. On the **Client scopes** tab, open `<client-id>-dedicated` → **Scope**, and turn **Full scope allowed** off. Keycloak turns it on for every new client, and then the token's `roles` claim also carries built-in roles such as `offline_access` and `default-roles-opencg`.
+5. Leave the default client scopes as they are: they include `opencg`, which puts the `opencg` audience and the user's roles in the token.
+6. For claude.ai, copy the secret from the **Credentials** tab.
+7. Enter the client ID (and, for claude.ai, the secret) in the MCP client, as [`MCP.md`](./MCP.md#signed-in-mode-opencg__auth__modeoidc) shows for each one.
+
+Success looks like a user signing in through the client, the client listing openCG's tools, and a `retrieve_for_context` call returning results. The token's `roles` claim then holds only that user's openCG roles, for example `["reader"]`.
+
+The `opencg` client scope passes on only the roles it maps, which are `admin`, `reader` and `legal`. If you add a confidential domain role, also map it into that scope (**Client scopes** → `opencg` → **Scope** → **Assign role**), or tokens silently lack it and the user is denied that domain.
+
+### Turning off registration in an existing realm
+
+Read this if your bundled Keycloak runs in `staging` or `production` and its realm was imported by an openCG version that allowed anonymous registration everywhere. Keycloak imports the realm only once, so that realm still accepts self-registration from anyone who can reach it, and clients registered that way stay active. Do this once:
+
+1. With the stack running, run `make idp-restrict-registration`. It signs in as the bootstrap admin from the Keycloak container's environment, sets the realm's anonymous **Max Clients Limit** to 0, and prints `anonymous client registration is now off` (or `already off`). It never deletes anything. If you replaced the bootstrap admin, name your administrator instead and type their password at the silent prompt. The parentheses run it in a subshell, so the password doesn't stay in your shell afterwards:
+
+   ```bash
+   (printf 'Keycloak admin password: ' && IFS= read -rs IDP_ADMIN_PASSWORD && echo && export IDP_ADMIN_PASSWORD && IDP_ADMIN_USER=<admin-user> make idp-restrict-registration)
+   ```
+
+2. Check that registration is off. This must print `403`:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'content-type: application/json' \
+     -d '{"redirect_uris":["http://localhost:33418/callback"],"token_endpoint_auth_method":"none"}' \
+     "<keycloak-public-url>/realms/opencg/clients-registrations/openid-connect"
+   ```
+
+3. Review the clients the command listed as ones a fresh import doesn't create. A fresh import creates exactly these: `account`, `account-console`, `admin-cli`, `broker`, `opencg-admin-ui`, `opencg-smoke`, `opencg-smoke-legal`, `opencg-smoke-reader`, `realm-management` and `security-admin-console`. Self-registered clients usually have a random ID. Each listed client shows its name and its internal ID, the one in the client's admin console URL. A registrant chooses both, so the command prints them as Keycloak escapes them (`\n`, `\u001B`), with any other unusual byte shown as `\xHH` (so `é` prints as `\xC3\xA9`); use the internal ID to find the client. Delete every listed client you didn't create on purpose: **Clients** → the client → **Action** → **Delete**. Lowering the limit doesn't remove them, and they keep working until you do.
+
+In the admin console instead, open realm `opencg` → **Clients** → the **Client registration** tab. Under **Anonymous access polices** (Keycloak's spelling), open **Max Clients Limit**, set the limit to `0` and save, then do steps 2 and 3. **Don't delete the anonymous access policies** to turn registration off: with no anonymous policies, Keycloak applies none and accepts every registration.
+
+A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob` and `carol` at `example.com`) and the three smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
+
+The command counts a user as a dev user if its username is `alice`, `bob` or `carol`, or its email is one of theirs at `example.com`, because either may have been edited while the dev password stayed. If the error names only a real user of yours, such as your own `alice`, your realm wasn't imported in dev: registration is already off, and you can ignore the error.
+
+To keep the catalogue, recreate only Keycloak's database. First set `OPENCG__ENVIRONMENT` in `.env` to the environment the realm is for, and give `.env.keycloak` real values without the smoke and dev-user lines. Then, from the repository root:
+
+1. Stop Keycloak:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp stop keycloak
+   ```
+
+2. Drop its database:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev \
+     exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE keycloak"'
+   ```
+
+3. Create an empty one, with the password from `.env.keycloak`: `make db-apply SQL=015_keycloak_db.sh`.
+4. Start a new Keycloak container, which imports the realm:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --env-file .env.keycloak --profile dev --profile idp up -d --force-recreate keycloak
+   ```
+
+Don't use `make up-d` for steps 3 and 4. It starts the bundled Keycloak only when the issuer is unset or points at `localhost`, `127.0.0.1` or `keycloak`. With a public issuer, as in `staging` and `production`, it neither recreates the database nor starts Keycloak.
+
+Success is Keycloak's log (`docker compose … logs keycloak`) showing `realm import sets anonymous client registration off` and `Realm 'opencg' imported`, and the `curl` check earlier in this section printing `403`. Every Keycloak user, client and session is gone, so create users and MCP clients as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
 
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
@@ -111,7 +193,7 @@ Register with the IdP:
 
 1. **An API / resource with audience `opencg`.** Access tokens must carry it in `aud`, be signed with RS256 or ES256, and include the roles claim you configured. Role values must match the policy data (`admin`, `reader`, and one per confidential domain, e.g. `legal`).
 2. **The admin UI** as a confidential web client: authorization code with PKCE, redirect URI `${OPENCG__ADMIN_UI__PUBLIC_URL}/api/auth/callback`, post-logout redirect `${OPENCG__ADMIN_UI__PUBLIC_URL}/`, refresh tokens on.
-3. **MCP clients.** The MCP server publishes `/.well-known/oauth-protected-resource`, which points OAuth clients (claude.ai, Claude Code) at your issuer. With an IdP that supports dynamic client registration (Keycloak, Okta, Auth0), clients register themselves. **Entra ID does not**, so pre-register one app registration per MCP client and enter its client ID in the client:
+3. **MCP clients.** The MCP server publishes `/.well-known/oauth-protected-resource`, which points OAuth clients (claude.ai, Claude Code) at your issuer. For a shared deployment, pre-register one client per kind of MCP client and enter its client ID in the client, as in [Registering MCP clients by hand](#registering-mcp-clients-by-hand): public clients with PKCE for tools on the user's machine, a confidential client for claude.ai. Rely on your IdP's anonymous dynamic client registration (Keycloak, Okta and Auth0 offer it) only if you restrict who and what may register, for example to known redirect hosts; otherwise anyone who reaches the IdP can create clients. Blocking the registration endpoint at a proxy also blocks registration with an initial access token and clients updating themselves. **Entra ID has no dynamic registration**, so there you always pre-register an app registration per MCP client:
    - In Entra ID, create an app registration (public client for Claude Code / Cursor; web for claude.ai with its documented redirect URI), add the API permission for the `opencg` API, and assign app roles `reader`/`admin` to users or groups.
    - Set `OPENCG__AUTH__OIDC__ROLES_CLAIM=roles` (Entra puts app roles there).
    - In the client, add the MCP server URL `${OPENCG__MCP__PUBLIC_URL}/mcp` and supply the client ID when asked.
@@ -203,14 +285,26 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET` | `4000` | Assemble-stage hard cap. |
 | `OPENCG__RETRIEVAL__ENTITLE_OVERFETCH` | `3` | Hybrid retrieval fetches `top_k` times this many candidates (at most 200), so access control can replace the ones it removes. |
 | `OPENCG__RETRIEVAL__BASICS__<SWITCH>` | `true` | One switch per retrieval improvement, for benchmark comparisons: `LEXICAL_CHUNKS_ONLY`, `ENGLISH_FTS`, `QUERY_PREFIX`, `DOCUMENT_PROFILE` (read at ingest time) and `ENTITLE_BACKFILL`. Leave them on. |
+| `OPENCG__RETRIEVAL__COVERAGE__ENABLED` (and `__MIN_TERM_COVERAGE`, `__MIN_DENSE_SCORE`, `__MAX_TERMS`) | `false` (`0.5`, `0.5`, `32`) | Adds a coverage signal to every retrieval. See "Answerability coverage". |
+| `OPENCG__ROUTING__STRUCTURED__ENABLED` (and `__MODE`, `__NAME`, `__TOOL`, `__URL`, `__AUDIENCE` and others) | `false` | Points data questions at a structured-data MCP server, or asks it for the caller. See "Structured-data routing". |
 | `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
 
 ## Extraction model
 
 Two paths share the same chunk → embed → upsert orchestration but differ on what becomes a chunk:
 
-- **Code files** (`.py`, `.ts`, `.go`, `.rs`, `.kt`, ... — anything in graphifyy's tree-sitter dispatch except markdown/yaml/json/html) are processed by `chunk_code_by_symbols`. Each AST symbol (class / function / method) becomes one chunk. The same graphifyy call produces the **deterministic code graph** that lands in `opencg.concept` / `opencg.relationship_edge` as `confirmed` state. Powered by [graphifyy](https://github.com/safishamsi/graphify).
-- **Text files** (`.md`, `.yaml`, `.toml`, `.json`, ...) flow through `chunk_text` (paragraph splitter). A best-effort chat-model pass extracts candidate concepts and named relationships after the catalog and vector writes succeed.
+- **Code files** (`.py`, `.ts`, `.go`, `.rs`, `.kt`, ... — anything in graphifyy's tree-sitter dispatch except Markdown, reStructuredText, plain text, YAML, TOML, JSON, INI, HTML and stylesheets) are processed by `chunk_code_by_symbols`. Each AST symbol (class / function / method) becomes one chunk. The same graphifyy call produces the **deterministic code graph** that lands in `opencg.concept` / `opencg.relationship_edge` as `confirmed` state. Powered by [graphifyy](https://github.com/safishamsi/graphify).
+- **Text files** (`.md`, `.yaml`, `.toml`, `.json`, `.css`, ...) flow through `chunk_text` (paragraph splitter). A best-effort chat-model pass extracts candidate concepts and named relationships after the catalog and vector writes succeed.
+
+Each code file is extracted once, with an empty graphifyy cache in a temporary directory, so code extraction writes nothing outside the system temporary directory (`/tmp` in the image). Code extraction never runs the C preprocessor: capital-F Fortran files (`.F90`, ...) are parsed with their `#include` lines blanked and their macros unexpanded, so a repository can't use an include to read a file from the ingestion host.
+
+A symbol's ID comes from its file's name and its place in the file (`checks_greeter_greet`), never from where the repository was checked out, so re-ingesting a repository updates its chunks in place. The first re-ingest after an upgrade of graphifyy can add chunks beside the old ones: for symbols the new release recognises, and for any symbol whose ID changed (shell scripts, after the 0.9 upgrade). The old chunks stay in the catalogue.
+
+graphifyy ships inside the ingestion image. After upgrading it, or any other ingestion dependency, rebuild the image and then run `make up-d`, which on its own keeps the old image:
+
+```bash
+docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion
+```
 
 Code extraction emits `pipeline.graph_extract_code` with zero model tokens. Text extraction emits `pipeline.graph_extract_text`, token counts, latency, accepted-edge counters, and error counters. Provider errors, malformed output, and timeouts are logged and counted but never abort ingestion.
 
@@ -255,6 +349,34 @@ URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checke
 
 Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
 
+### What re-ingest does with removed files
+
+A complete re-ingest also removes what the repository no longer holds. Every file in openCG is stored under `git://<repo-name>/<path>`, where `<repo-name>` is the last segment of the repository URL. After a run has processed every file, it tombstones each live entity under that prefix that it did not write:
+
+- a file deleted or renamed upstream, and every chunk under it;
+- a chunk that a changed file no longer produces, such as a removed section or function;
+- a file the run now skips: larger than 1 MB, or no longer valid UTF-8;
+- a code file newly listed in `.graphifyignore`. Text files such as Markdown are discovered by extension and ignore entries don't apply to them, so they stay live.
+
+It then deletes the vector points of every tombstoned chunk under the prefix. The summary line ends with `tombstoned=<n>`, the number of entities tombstoned, and `GET /runs/recent` shows the same count as `tombstoned`.
+
+The sweep never runs when it can't trust the tree:
+
+- A run that fails, or whose file listing fails, tombstones nothing.
+- A CLI run stopped early by `--max-documents` or `--max-chunks` skips the sweep and prints `tombstoned=skipped`. In `GET /runs/recent`, `tombstoned` stays empty (`null`) until a run succeeds.
+- A file that is found but can't be read keeps its rows, in case the error is temporary.
+- A row another run wrote after this run started is kept.
+
+Give each repository a distinct last path segment. Two URLs ending in the same name, such as `https://<host>/a/docs` and `https://<host>/b/docs`, share one prefix, so ingesting one tombstones the other's files that it lacks. Re-ingesting the other restores them.
+
+Each tombstone is recorded in `opencg.access_audit_log` with the run ID as `correlation_id`, `service = 'ingestion'` and `reason = 'source_removed'`. The principal is the person who started the run over HTTP, or `opencg-ingest` with `auth_method = 'cli'` for the CLI. To list a run's tombstones:
+
+```bash
+tests/smoke/fixture.sh sql "SELECT created_at, principal, resource FROM opencg.access_audit_log WHERE service = 'ingestion' AND reason = 'source_removed' ORDER BY id DESC LIMIT 50"
+```
+
+To restore a file, put it back in the repository and ingest again: the upsert clears the tombstone and re-creates its vector points.
+
 Re-run text graph extraction without re-embedding:
 
 ```bash
@@ -294,6 +416,33 @@ terminates after 300 seconds by default.
 make smoke
 SMOKE_TIMEOUT_SECONDS=180 make smoke
 ```
+
+Each fixture copy carries a one-word run token in every chunk, and the smoke's queries include it, so a run finds its own copy among the identical copies earlier runs left. Before it builds its fixture, the smoke also prunes those earlier copies: it tombstones their entities, their two chat-stub concepts and those concepts' edges through the pipeline API (so each tombstone is audited), and deletes their points from Qdrant. A copy whose directory is still in the ingestion container is left alone for two hours, in case its run is still going. Pruning never touches anything outside `git://opencg-smoke-` sources.
+
+The prune stage has its own deadline, `SMOKE_PRUNE_TIMEOUT_SECONDS` (120 by default). On a stack that has run the smoke many times, clear the backlog once without a deadline, then run the smoke:
+
+```bash
+tests/smoke/fixture.sh prune
+make smoke
+```
+
+The prune is safe to rerun: each run picks up where the last stopped. Don't run `make smoke` and `make e2e` at the same time, because each recreates the ingestion container the other is using.
+
+The prune removes only copies that a smoke or e2e run recorded as its own: each run notes its fixture commits in a small table in the stack's Postgres. Copies that older versions of openCG left on your stack, before that record existed, are never pruned. To clear them, do this once:
+
+1. List them and confirm. The command shows each copy whose files and text match the smoke fixture exactly, then asks `Register these <n> copies, so that the prune can remove them? [y/N]`. Answer `y` only if every listed ID is a smoke or e2e run; in a script, pass `--yes` instead of answering.
+
+   ```bash
+   tests/smoke/fixture.sh adopt
+   ```
+
+2. Prune them. Success looks like `pruned <n> earlier fixture copies`.
+
+   ```bash
+   tests/smoke/fixture.sh prune
+   ```
+
+If a repository is ingested while the prune runs and rewrites a row the prune was about to tombstone, the prune stops and names that row. Ingest that repository again to restore it.
 
 The real-provider canary is explicit and bounded to one document and two
 chunks:
@@ -359,7 +508,7 @@ curl http://localhost:8000/entities/<entity_id>
 curl -X DELETE http://localhost:8000/entities/<entity_id>
 ```
 
-Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. Qdrant points are not deleted: every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
+Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. It does not cascade to the entity's chunks. Qdrant points are not deleted (re-ingest deletes them only for content removed from the source; see [What re-ingest does with removed files](#what-re-ingest-does-with-removed-files)): every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
 
 ## Changing the embedding profile
 
@@ -383,6 +532,98 @@ This zero check applies only with `retrieval.basics.document_profile` on. With i
 Until then, retrieval works but ranks worse. Each pipeline process logs one warning naming the current profile.
 
 **Upgrading an existing stack.** Keyword search uses a stored English text-search column. On a volume created before it existed, apply it with `make db-apply SQL=080_retrieval_fts.sql`; `/readyz` returns `503` naming that script until you do. Then re-ingest, as above, to pick up the `nomic-v1` profile.
+
+## Answerability coverage
+
+Coverage tells the AI tool how well the returned fragments support the question, so it can say it can't find an answer rather than answer from weak context. Each retrieval then reports which words of the question appear in the fragments it returns, and a level from `strong` to `none`. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) shows what the model reads.
+
+It is off by default while the benchmark measures it. It makes no model call: it costs one short Postgres text-search query per retrieval, which reads no table. It looks only at the fragments the caller receives, so it can't reveal documents they may not read.
+
+1. Add `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true` to `.env`.
+2. Restart the pipeline with `make up-d`.
+3. Ask a question through `retrieve_for_context`. Success is a `coverage` object next to `fragments` in the result, and a growing `opencg_retrieval_coverage_total` on the pipeline's `/metrics`.
+
+Two thresholds set the `weak` level. `MIN_TERM_COVERAGE` (default `0.5`) is the share of the question's words that must appear in some fragment. `MIN_DENSE_SCORE` (default `0.5`) is the closest fragment's cosine similarity. Set `MIN_DENSE_SCORE` to an empty value or `null` to turn that test off, which you must do if `qdrant.distance` is `dot`.
+
+Each retrieval adds a `pipeline.coverage` span and a `coverage` entry to the usage envelope. If the coverage query fails, the retrieval still succeeds without `coverage`, and the counter records `level="unavailable"`. To turn coverage off, remove the line from `.env` and run `make up-d` again.
+
+## Structured-data routing
+
+openCG answers from documents and code. A question about figures held in a database, such as "How many accounts were opened last quarter, by branch?", needs a text-to-SQL server instead, such as NVIDIA's auto-ontology. Structured-data routing connects openCG to one such server over MCP. Read this section if you run one and want AI tools to reach it from openCG.
+
+Routing acts only when two things are true. Coverage (see "Answerability coverage") says the returned fragments answer the question weakly or not at all, and the question asks for a figure: it contains a word such as "how many", "total" or "average", or one of the terms you list for your data. Nothing is sent anywhere, and nothing changes in any response, until you configure a server. It makes no model call.
+
+It has two modes:
+
+| Mode | What the AI tool gets | What leaves openCG |
+|---|---|---|
+| `hint` | A `routing` object naming the server and its tool, with a note that it may answer | Nothing |
+| `forward` | The server's own answer in `routing.result`, asked as the caller | The question and the caller's access token, sent to the server |
+
+[`MCP.md`](./MCP.md#routing-when-a-database-may-answer) shows what the model reads.
+
+### Who may use it
+
+Before any hint or forward, openCG asks OPA whether the caller may use the action `route.structured`. By default only `admin` holds it. To let other roles use it, add them to `route.structured` in `infra/opa/data/opencg.json`, then run `make opa-revision && make opa-test`. A caller without it sees no `routing` at all, the same as when routing doesn't apply.
+
+A hint never depends on documents the caller may not read. It comes from your settings and from coverage, which looks only at the fragments the caller received.
+
+### Turn on hint mode
+
+1. Turn on coverage: add `OPENCG__RETRIEVAL__COVERAGE__ENABLED=true` to `.env`. Routing refuses to start without it.
+2. Add the server's details to `.env`:
+
+   ```bash
+   OPENCG__ROUTING__STRUCTURED__ENABLED=true
+   OPENCG__ROUTING__STRUCTURED__NAME=auto-ontology
+   OPENCG__ROUTING__STRUCTURED__TOOL=<tool-name>
+   OPENCG__ROUTING__STRUCTURED__DESCRIPTION=Deposits and lending data, queried with SQL
+   OPENCG__ROUTING__STRUCTURED__TERMS=deposit,branch,loan
+   ```
+
+   Put the server's tool that takes a question in `<tool-name>`. Write terms in the singular: `deposit` also matches "deposits".
+3. Recreate the pipeline so it reads `.env`:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev up -d --no-deps --force-recreate pipeline
+   ```
+
+4. As an admin, ask a question about figures that your documents don't cover. Success is a `routing` object with `"status": "suggested"` next to `fragments`, and a growing `opencg_structured_routing_total` on the pipeline's `/metrics`.
+
+### Turn on forward mode
+
+In forward mode openCG asks the server itself, as the caller, and passes its answer back. It sends the caller's own OIDC access token, never an API key and never a credential of its own, so the server applies its access control to that person. The server must accept tokens from openCG's issuer.
+
+openCG forwards a token only if it names the server in its `aud` (audience) claim. A token issued only for openCG is never sent. In the bundled Keycloak, add an "Audience" mapper for the server's audience to the client your AI tools use.
+
+1. Set up hint mode as above, with `OPENCG__AUTH__MODE=oidc`. Forward mode refuses to start in `none` mode.
+2. Add to `.env`:
+
+   ```bash
+   OPENCG__ROUTING__STRUCTURED__MODE=forward
+   OPENCG__ROUTING__STRUCTURED__URL=https://<server-host>/mcp
+   OPENCG__ROUTING__STRUCTURED__AUDIENCE=<server-audience>
+   ```
+
+   The URL is the server's Streamable HTTP endpoint, and it must use `https` unless `OPENCG__ENVIRONMENT` is `dev` or `test`. It can't hold a user name or password, because those would replace the caller's token. The audience must differ from `OPENCG__AUTH__OIDC__AUDIENCE`.
+
+   openCG connects to the URL directly and ignores `HTTP_PROXY` and `HTTPS_PROXY`, so no proxy sees the caller's token. For a server behind a private certificate authority, set `SSL_CERT_FILE` on the pipeline.
+3. Recreate the pipeline as above.
+4. Ask the same question with a token that names the server's audience. Success is `"status": "forwarded"` with the server's answer in `result`. An `access_audit_log` row with `action = "route.structured"` and `decision = "allow"` records the forward, and the retrieval's audit row has `intent_plan.routing`.
+
+openCG writes the access row before it sends anything; if it can't, it sends nothing. If the server fails or times out, the retrieval still returns its fragments, with `"status": "failed"`. The server holds a token that openCG also accepts, so run it inside the same trust boundary as openCG.
+
+### Other settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `__ARGUMENT` | `question` | The tool's argument that takes the question. |
+| `__LEVELS` | `none,weak` | Coverage levels that may trigger routing. `partial` is also allowed. |
+| `__CUES` | a list of words such as `how many`, `total`, `average`, `top` | Words that mark a question as asking for a figure. Setting it replaces the whole list. |
+| `__TIMEOUT_SECONDS` | `20` | The longest a forward may take. |
+| `__MAX_RESULT_CHARS` | `8000` | Longer answers are cut, with `truncated: true`. |
+
+Each name starts with `OPENCG__ROUTING__STRUCTURED`. To turn routing off, remove `OPENCG__ROUTING__STRUCTURED__ENABLED` from `.env` and recreate the pipeline. Before a benchmark run, do that and check that a data question returns no `routing`, because the benchmark doesn't record these settings reliably.
 
 ## Swapping the embedding model
 
@@ -493,9 +734,12 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_audit_writes_total` | `log` (`retrieval`, `graph`), `outcome` | pipeline |
 | `opencg_ingestion_runs_total` | `connector`, `status` | ingestion |
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
+| `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
+| `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
+| `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 
 Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 
@@ -551,7 +795,7 @@ The admin UI's `/queries` page consumes these.
 - **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **Run history is in memory.** The ingestion run list clears when the service restarts.
-- **Moderate and low dependency advisories** remain, each needing a major-version upgrade. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
+- **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 
 ## Troubleshooting
@@ -565,7 +809,7 @@ The admin UI's `/queries` page consumes these.
 - **`make e2e` says Chromium is missing**: `make bootstrap` installs it, or run `pnpm --filter @opencg/admin-ui exec playwright install chromium`. On Linux add `--with-deps` for the system libraries.
 - **Images rebuild slowly or the build context is huge**: the repo-root `.dockerignore` keeps `node_modules`, `.venv` and build output out of the context. If you vendor something large, add it there.
 
-### Keycloak env file
+### Bundled Keycloak
 
 - **`keycloak-env: … still assigned in .env`**: `.env` holds Keycloak secrets that now belong in `.env.keycloak`. Delete them, or move them if you use the bundled Keycloak; see [Moving Keycloak secrets to .env.keycloak](#moving-keycloak-secrets-to-envkeycloak).
 - **A service stops with `… reached this service, which never uses them`**: the same lines reached a service through a compose command or orchestration that skipped `make`. Fix `.env` as above, then recreate the services.
@@ -576,6 +820,7 @@ The admin UI's `/queries` page consumes these.
 - **`keycloak-env: OPENCG__KEYCLOAK__DB_PASSWORD … still has a public dev-only- value`**: outside `dev` and `test`, set a real password in `.env.keycloak`, or unset a shell variable with that name. Postgres is left untouched until you do.
 - **`keycloak-env: Postgres did not accept TCP connections within …`**: Postgres is still starting, often the first start of a new volume. Check `make logs`, then run the command again, or set `KEYCLOAK_ENV_PG_WAIT` to a longer wait in seconds.
 - **Keycloak stops with `… must be set (see .env.keycloak.example)`**: compose ran without `--env-file .env.keycloak`. Use `make`, or the two-file command in [Using the bundled Keycloak](#using-the-bundled-keycloak).
+- **MCP sign-in fails with `403` from `/clients-registrations/`**: the realm refuses anonymous registration, as it does outside `dev` and `test`. Keycloak still advertises the registration endpoint, because administrators use it with initial access tokens, so clients without a client ID try it and get `403`. Create a client for that MCP client and give it the client ID; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand).
 
 ### Hydration stress check
 
@@ -591,6 +836,7 @@ The admin UI's `/queries` page consumes these.
 
 - **`make up-d` hangs on `ollama` health** — first start has to download the embedding model. Tail `docker compose logs ollama` to watch the pull. If it hangs longer than ~5 minutes, check the host's network access to `registry.ollama.ai`.
 - **`pipeline /readyz` returns 503** — typically Postgres or Qdrant is still starting; `make ps` shows healthcheck state. If the detail names a missing table or column, the volume predates an init script: run the `make db-apply SQL=…` it prints.
+- **Graph extraction or document understandings are missing** — ingest succeeds but no graph edges or understandings appear. Two causes. (1) The chat model does not exist: ingestion's `/readyz` stays `200` but lists a `warnings` entry, the ingestion log has one `ERROR` naming the model, and `opencg_provider_errors_total{error_code="model_unavailable"}` counts each failed call. Set `OPENCG__PROVIDERS__CHAT__MODEL` to a model your provider serves (Ollama Cloud retires models), then restart ingestion and run the ingestion CLI's `re-extract` command. (2) No `providers.chat` block is configured: the service logs one start-up warning and skips extraction. Add the block (see `opencg.yaml`).
 - **Observability overlay problems** — see [Observability troubleshooting](#observability-troubleshooting).
 - **Embedding errors after a model swap** — Qdrant collections retain the old vector dimension. Run `make down-v` and re-ingest.
 - **`Authorization: Bearer …` showing up in local Ollama logs** — fine. Local Ollama ignores the header. If you don't want it, leave `OPENCG__OLLAMA__API_KEY` unset.

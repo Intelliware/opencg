@@ -154,7 +154,10 @@ services:
   # stays in .env because the admin UI uses it too. Every compose command adds
   # `--env-file .env.keycloak` when the file exists (Compose v2.17.0+).
   keycloak:
-    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images").
+    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images"). When bumping it,
+    # run `make idp-prod-check`: production refuses anonymous client registration
+    # through the Max Clients Limit, whose semantics a new version could change
+    # (CI runs it on pull requests that touch this file).
     image: quay.io/keycloak/keycloak:26.8.1-1
     entrypoint: ["/bin/bash", "/opt/opencg/keycloak/entrypoint.sh"]
     environment:
@@ -341,6 +344,8 @@ services:
       OPENCG__ADMIN_UI__PUBLIC_URL: ${OPENCG__ADMIN_UI__PUBLIC_URL:-http://localhost:${OPENCG__ADMIN_UI__HOST_PORT:-3000}}
       # Server-side sign-in sessions live in Valkey.
       OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      # The help page shows `<this>/mcp`; the same expression as the MCP server's own.
+      OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
     depends_on:
       pipeline: { condition: service_healthy }
       valkey:   { condition: service_healthy }

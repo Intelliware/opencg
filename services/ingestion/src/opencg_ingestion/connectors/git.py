@@ -1,8 +1,8 @@
 """Git connector — clones a repo into a temp dir, walks files via graphifyy,
 emits documents.
 
-The discovery loop delegates to `graphify.collect_files`, which knows 80+
-file extensions across 28 tree-sitter-supported languages and honours a
+The discovery loop delegates to `graphify.collect_files`, which knows the
+file extensions of every language graphifyy parses and honours a
 `.graphifyignore` file in the cloned repo. Our responsibility is the clone,
 the stable-id derivation, and the GitDocument shape — those are unchanged.
 
@@ -63,6 +63,16 @@ class GitDocument:
     metadata: dict
 
 
+class DiscoveryError(RuntimeError):
+    """Listing the repository's files failed, so the run has no complete tree."""
+
+
+def repo_prefix(repo_url: str) -> str:
+    """`git://<repo-name>/`: the source URI prefix every file of this repository gets."""
+    repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    return f"git://{repo_name}/"
+
+
 def _stable_id(tenant: str, source_uri: str) -> str:
     """Deterministic UUID for (tenant, source_uri). Re-ingest keeps the same id."""
     ns = uuid.UUID("6e3a4d1e-0000-0000-0000-000000000001")
@@ -94,7 +104,7 @@ def _discover_files(repo_path: Path) -> list[Path]:
     """File discovery via graphifyy + our text-ext fallback.
 
     `collect_files` covers code (Python, TS, Go, Rust, Kotlin, Swift, Elixir,
-    Lua, Zig, Verilog, ...) including ~80 extensions we don't enumerate. The
+    Lua, Zig, Verilog, ...) including many extensions we don't enumerate. The
     `TEXT_EXTS` fallback catches Markdown, plain text, YAML, JSON, etc. that
     graphifyy doesn't parse but we still want to embed.
     """
@@ -149,20 +159,24 @@ def walk_repo(
     repo_path: Path,
     revision: str,
     content_titles: bool = True,
+    unreadable: set[str] | None = None,
 ) -> Iterator[GitDocument]:
     """Walk the cloned repo via graphifyy + text fallback, yield GitDocuments.
 
     Per-file errors (unreadable, non-utf8, oversize) skip the offending file
     with a structured log and continue the iteration — the ingest must not
-    fail on a single bad file. `content_titles` off (the
+    fail on a single bad file. The entity ID of a file that could not be read
+    is added to `unreadable`, so the removal sweep keeps its rows. A failure to
+    list the files at all raises `DiscoveryError`: an empty stream would look
+    like an empty tree. `content_titles` off (the
     `retrieval.basics.document_profile` switch) titles every file by its path.
     """
-    repo_name = repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    prefix = repo_prefix(repo_url)
     try:
         paths = _discover_files(repo_path)
     except Exception as exc:
         log.error("file discovery failed for %s: %s", repo_path, exc)
-        return
+        raise DiscoveryError(f"file discovery failed for {repo_url}: {exc}") from exc
 
     for path in paths:
         try:
@@ -171,6 +185,9 @@ def walk_repo(
             data = path.read_bytes()
         except OSError as exc:
             log.warning("skip %s: %s", path, exc)
+            if unreadable is not None:
+                rel = path.relative_to(repo_path).as_posix()
+                unreadable.add(_stable_id(tenant, f"{prefix}{rel}"))
             continue
         if len(data) > MAX_FILE_BYTES:
             log.info("skip large file %s (%d bytes)", path, len(data))
@@ -181,7 +198,7 @@ def walk_repo(
             log.info("skip non-utf8 %s", path)
             continue
         rel = path.relative_to(repo_path).as_posix()
-        source_uri = f"git://{repo_name}/{rel}"
+        source_uri = f"{prefix}{rel}"
         markdown = content_titles and path.suffix.lower() in MARKDOWN_EXTS
         yield GitDocument(
             entity_id=_stable_id(tenant, source_uri),
@@ -196,7 +213,11 @@ def walk_repo(
 
 
 def ingest_repo(
-    repo_url: str, tenant: str, *, content_titles: bool = True
+    repo_url: str,
+    tenant: str,
+    *,
+    content_titles: bool = True,
+    unreadable: set[str] | None = None,
 ) -> Iterator[GitDocument]:
     """High-level: clone into a temp dir and walk it."""
     with tempfile.TemporaryDirectory(prefix="opencg-git-") as tmp:
@@ -209,4 +230,5 @@ def ingest_repo(
             repo_path=dest,
             revision=sha,
             content_titles=content_titles,
+            unreadable=unreadable,
         )

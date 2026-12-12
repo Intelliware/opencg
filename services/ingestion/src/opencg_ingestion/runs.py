@@ -50,6 +50,7 @@ class RunStore:
         status: IngestionRunStatus | None = None,
         parents: int | None = None,
         chunks: int | None = None,
+        tombstoned: int | None = None,
         error: str | None = None,
         finished: bool = False,
     ) -> IngestionRun | None:
@@ -66,6 +67,8 @@ class RunStore:
                     updates["parents"] = parents
                 if chunks is not None:
                     updates["chunks"] = chunks
+                if tombstoned is not None:
+                    updates["tombstoned"] = tombstoned
                 if error is not None:
                     updates["error"] = error
                 if finished:

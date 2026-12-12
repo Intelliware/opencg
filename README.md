@@ -66,7 +66,7 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
 
-   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none tombstoned=0`.
 
 4. Ask the pipeline a question directly:
 
@@ -218,8 +218,11 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/entities` | Browse and filter entities; open one for its detail and lineage, or tombstone it |
 | `/ingestion` | Connectors, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
+| `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
 
-In `oidc` mode every page needs a sign-in, and actions your role may not take show a "permission denied" state. In `none` mode every page shows an "Unauthenticated mode" banner.
+Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.
+
+When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
 
 ## Status and roadmap
 
@@ -238,6 +241,7 @@ Not built yet: connectors beyond git, intent classification, reranking, backgrou
 |---|---|
 | Design, components, data model and business rules | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
 | Connecting AI tools over MCP | [`docs/MCP.md`](./docs/MCP.md) |
+| Using the admin UI: pages, command palette, keyboard shortcuts, themes and sign-in modes | [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) |
 | Every HTTP endpoint | [`docs/API.md`](./docs/API.md) |
 | Running the stack: ports, sign-in, policy, ingestion, observability, troubleshooting | [`docs/OPERATIONS.md`](./docs/OPERATIONS.md) |
 | The banking demo and its scripts | [`docs/DEMO.md`](./docs/DEMO.md) |
@@ -254,4 +258,4 @@ Contributions are welcome. Every feature starts as an [OpenSpec](https://github.
 
 ## License
 
-[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) for symbol extraction across 28 tree-sitter languages. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).
+[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) to find the symbols in source code. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).
