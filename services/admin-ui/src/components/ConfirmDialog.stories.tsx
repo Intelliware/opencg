@@ -27,6 +27,3 @@ export const WithReason: Story = {
   },
 };
 export const Busy: Story = { args: { ...WithReason.args, busy: true } };
-export const PlainDark: Story = { globals: { theme: "dark" } };
-export const WithReasonDark: Story = { args: WithReason.args, globals: { theme: "dark" } };
-export const BusyDark: Story = { args: Busy.args, globals: { theme: "dark" } };
