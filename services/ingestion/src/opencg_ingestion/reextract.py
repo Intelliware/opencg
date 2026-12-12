@@ -46,7 +46,7 @@ async def reextract_chunks(
     source: str | None = None,
     since: datetime | None = None,
 ) -> ReextractSummary:
-    chat = build_chat(cfg) if cfg.providers.extraction.enabled else None
+    chat = build_chat(cfg.endpoint_for("chat")) if cfg.providers.extraction.enabled else None
     if chat is None:
         return ReextractSummary()
     catalog = CatalogStore(cfg.postgres.url)

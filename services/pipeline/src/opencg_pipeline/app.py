@@ -87,7 +87,7 @@ async def lifespan(app: FastAPI):
         distance=cfg.qdrant.distance,
     )
     embeddings = build_embeddings(cfg)
-    reranker = build_reranker(cfg)
+    reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
@@ -465,7 +465,7 @@ async def _retrieve(
             routed = await routing.stage(
                 tracer=tracer,
                 correlation_id=cid,
-                cfg=cfg.routing.structured,
+                structured=cfg.routing.structured,
                 coverage=answerability,
                 query=req.query,
                 identity=ident,

@@ -148,8 +148,8 @@ export function keycloakOnlyMessage(names: string[], environment: string): strin
       : "Refusing to start";
   return (
     `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
-    `Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env into every ` +
-    `service). Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `Keycloak's secrets and belong in .env.keycloak, which only Keycloak and Postgres read, ` +
+    `not in .env. Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
     `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
     `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
   );

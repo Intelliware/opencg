@@ -145,7 +145,7 @@ async def ingest_documents(
     chat: ChatProvider | None = None
     vocabulary: list[str] = []
     if cfg.providers.extraction.enabled:
-        chat = build_chat(cfg)
+        chat = build_chat(cfg.endpoint_for("chat"))
     await catalog.connect()
     if chat is not None:
         try:

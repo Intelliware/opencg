@@ -57,10 +57,10 @@ def has_cue(question: str, cues: list[str], terms: list[str]) -> bool:
     return any(_entry_matches(_words(entry), words) for entry in [*cues, *terms])
 
 
-def note_for(status: str, cfg: StructuredRoutingCfg) -> str:
+def note_for(status: str, structured: StructuredRoutingCfg) -> str:
     """The sentence for the model. Quotes only configured strings, never the question."""
-    name, tool = cfg.name, cfg.tool
-    description = cfg.description.rstrip(" .")
+    name, tool = structured.name, structured.tool
+    description = structured.description.rstrip(" .")
     detail = f": {description}" if description else ""
     if status == "forwarded":
         return (
@@ -80,33 +80,33 @@ def note_for(status: str, cfg: StructuredRoutingCfg) -> str:
     )
 
 
-def _routing(cfg: StructuredRoutingCfg, status: str, **extra: Any) -> Routing:
+def _routing(structured: StructuredRoutingCfg, status: str, **extra: Any) -> Routing:
     return Routing(
-        server=cfg.name,
-        tool=cfg.tool,
-        description=cfg.description,
+        server=structured.name,
+        tool=structured.tool,
+        description=structured.description,
         status=status,
-        note=note_for(status, cfg),
+        note=note_for(status, structured),
         **extra,
     )
 
 
-def check_startup(cfg: StructuredRoutingCfg, settings: AuthSettings) -> None:
+def check_startup(structured: StructuredRoutingCfg, settings: AuthSettings) -> None:
     """Refuse forward mode where it would be unsafe (design D2). Hint mode always starts."""
-    if not (cfg.enabled and cfg.mode == "forward"):
+    if not (structured.enabled and structured.mode == "forward"):
         return
     if settings.mode == "none":
         raise ConfigError(
             "routing.structured.mode=forward needs OPENCG__AUTH__MODE=oidc: in none mode no "
             "caller has a token to forward. Use mode=hint, or turn on OIDC"
         )
-    if urlparse(cfg.url).scheme == "http" and settings.environment not in ("dev", "test"):
+    if urlparse(structured.url).scheme == "http" and settings.environment not in ("dev", "test"):
         raise ConfigError(
             "routing.structured.url uses plain http, which would send callers' tokens in clear; "
             f"use https (allowed only when OPENCG__ENVIRONMENT is dev or test, not "
             f"{settings.environment})"
         )
-    if cfg.audience == settings.audience:
+    if structured.audience == settings.audience:
         raise ConfigError(
             "routing.structured.audience equals OPENCG__AUTH__OIDC__AUDIENCE, so every token "
             "openCG accepts would pass the audience test; give the structured-data server its "
@@ -127,7 +127,7 @@ async def stage(
     *,
     tracer: trace.Tracer,
     correlation_id: str,
-    cfg: StructuredRoutingCfg,
+    structured: StructuredRoutingCfg,
     coverage: Coverage | None,
     query: str,
     identity: IdentityContext,
@@ -141,19 +141,19 @@ async def stage(
     usage or count. Triggered: always returns the retrieval's fragments untouched."""
     if (
         coverage is None
-        or coverage.level not in cfg.levels
-        or not has_cue(query, cfg.cues, cfg.terms)
+        or coverage.level not in structured.levels
+        or not has_cue(query, structured.cues, structured.terms)
     ):
         return RoutingOutcome()
     t0 = time.perf_counter()
     result_sha: str | None = None
     with stage_span(
-        tracer, "pipeline.routing", correlation_id, server=cfg.name, mode=cfg.mode
+        tracer, "pipeline.routing", correlation_id, server=structured.name, mode=structured.mode
     ) as span:
         outcome, routed, result_sha = await _route(
             span=span,
             correlation_id=correlation_id,
-            cfg=cfg,
+            structured=structured,
             query=query,
             identity=identity,
             auth=auth,
@@ -167,10 +167,10 @@ async def stage(
     elapsed = time.perf_counter() - t0
     observe_stage("routing", elapsed)
     record_structured_routing(identity.tenant, outcome)
-    audit: dict[str, Any] = {"mode": cfg.mode, "outcome": outcome}
+    audit: dict[str, Any] = {"mode": structured.mode, "outcome": outcome}
     # Readers can read audit rows, so a caller denied the server never learns its name there.
     if outcome not in ("denied", "policy_unavailable"):
-        audit["server"] = cfg.name
+        audit["server"] = structured.name
     if result_sha:
         audit["result_sha256"] = result_sha
     return RoutingOutcome(
@@ -184,7 +184,7 @@ async def _route(
     *,
     span: trace.Span,
     correlation_id: str,
-    cfg: StructuredRoutingCfg,
+    structured: StructuredRoutingCfg,
     query: str,
     identity: IdentityContext,
     auth: AuthenticatedIdentity,
@@ -195,7 +195,7 @@ async def _route(
 ) -> tuple[str, Routing | None, str | None]:
     try:
         decision = await opa.decide(
-            identity=identity, auth_method=auth.auth_method, action=ACTION, resource=cfg.name
+            identity=identity, auth_method=auth.auth_method, action=ACTION, resource=structured.name
         )
     except PolicyUnavailable:
         log.warning("structured routing skipped: policy unavailable")
@@ -207,7 +207,7 @@ async def _route(
         identity=identity,
         auth_method=auth.auth_method,
         action=ACTION,
-        resource=cfg.name,
+        resource=structured.name,
         decision=decision,
     )
     if not decision.allow:
@@ -217,23 +217,23 @@ async def _route(
             # Logged and counted by write_access_row; nothing left openCG.
             span.set_attribute("error.reason", "audit_write_failed")
         return "denied", None, None
-    if cfg.mode == "hint":
-        return "suggested", _routing(cfg, "suggested"), None
-    if not (auth.auth_method == "oidc" and auth.bearer and cfg.audience in auth.audiences):
-        return "no_credential", _routing(cfg, "suggested"), None
+    if structured.mode == "hint":
+        return "suggested", _routing(structured, "suggested"), None
+    if not (auth.auth_method == "oidc" and auth.bearer and structured.audience in auth.audiences):
+        return "no_credential", _routing(structured, "suggested"), None
     try:
         await security.write_access_row(audit_pool, row)
     except Exception:
         span.set_attribute("error.reason", "audit_write_failed")
-        return "failed", _routing(cfg, "failed"), None
+        return "failed", _routing(structured, "failed"), None
     try:
         text = await call_tool(
-            url=cfg.url,
-            tool=cfg.tool,
-            arguments={cfg.argument: query},
+            url=structured.url,
+            tool=structured.tool,
+            arguments={structured.argument: query},
             authorization=auth.bearer,
             correlation_id=correlation_id,
-            timeout=cfg.timeout_seconds,
+            timeout=structured.timeout_seconds,
             client_version=client_version,
             transport=transport,
         )
@@ -241,7 +241,7 @@ async def _route(
         # The reason only: never the question, the token or the server's response.
         log.warning("structured routing forward failed: %s", exc.reason)
         span.set_attribute("error.reason", exc.reason)
-        return "failed", _routing(cfg, "failed"), None
-    cut = text[: cfg.max_result_chars]
-    routed = _routing(cfg, "forwarded", result=cut, truncated=len(text) > len(cut))
+        return "failed", _routing(structured, "failed"), None
+    cut = text[: structured.max_result_chars]
+    routed = _routing(structured, "forwarded", result=cut, truncated=len(text) > len(cut))
     return "forwarded", routed, hashlib.sha256(text.encode()).hexdigest()
