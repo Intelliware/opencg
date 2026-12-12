@@ -5,7 +5,9 @@ The configuration hash names a stack independently of its commit:
 - the stack's effective environment from `docker compose config` (with every
   overlay the demo stack uses), secrets redacted before hashing;
 - the local embedding model's digest from the stack's Ollama;
-- the OPA policy revision.
+- the OPA policy revision;
+- each base arm's answer channel (`answer_channels`: the `submit_answer` tool or
+  structured output).
 None of the inputs is printed or stored; only the hash is.
 """
 
@@ -79,13 +81,24 @@ def redact_compose(config_text: str) -> str:
     return "\n".join(lines)
 
 
-def compose_config(cwd: Path = ROOT) -> str:
-    """The demo stack's effective compose configuration. Read-only: starts nothing."""
+def compose_config_command(cwd: Path = ROOT) -> list[str]:
+    """`docker compose config` with the env files the demo stack starts with, so the
+    rendered values (the retrieval switches among them) are the running stack's.
+    Each env file is passed only when it exists: Compose exits on a missing one."""
     cmd = ["docker", "compose"]
     for f in COMPOSE_FILES:
         cmd += ["-f", f]
-    cmd += ["--profile", "dev", "--profile", "idp", "config"]
-    out = subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True)
+    for env_file in (".env", ".env.keycloak"):
+        if (cwd / env_file).is_file():
+            cmd += ["--env-file", env_file]
+    return [*cmd, "--profile", "dev", "--profile", "idp", "config"]
+
+
+def compose_config(cwd: Path = ROOT) -> str:
+    """The demo stack's effective compose configuration. Read-only: starts nothing."""
+    out = subprocess.run(
+        compose_config_command(cwd), cwd=cwd, check=True, capture_output=True, text=True
+    )
     return redact_compose(out.stdout)
 
 
@@ -100,6 +113,7 @@ def configuration_hash(
     compose_redacted: str,
     embedding_digest: str,
     opa_rev: str,
+    answer_channels: dict[str, str],
 ) -> str:
     h = hashlib.sha256()
     for part in (
@@ -107,6 +121,7 @@ def configuration_hash(
         compose_redacted,
         embedding_digest,
         opa_rev,
+        json.dumps(answer_channels, sort_keys=True),
     ):
         h.update(part.encode())
         h.update(b"\0")
@@ -115,12 +130,15 @@ def configuration_hash(
 
 def stack_configuration_hash(
     embedding_digest: str,
+    answer_channels: dict[str, str],
     cwd: Path = ROOT,
     compose: Callable[[Path], str] = compose_config,
 ) -> str:
+    """The stack's configuration and each arm's answer channel (D4, D15)."""
     return configuration_hash(
         trees=tree_hashes(cwd),
         compose_redacted=compose(cwd),
         embedding_digest=embedding_digest,
         opa_rev=opa_revision(cwd),
+        answer_channels=answer_channels,
     )

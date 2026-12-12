@@ -22,6 +22,11 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "entity_graph_state", None): "085_concept_source.sql",
     ("opencg", "concept", "owner_name"): "085_concept_source.sql",
     ("opencg", "relationship_evidence", "entity_content_hash"): "085_concept_source.sql",
+    ("opencg", "entity", "description"): "096_entity_description.sql",
+    ("opencg", "entity_edit_log", None): "096_entity_description.sql",
+    ("opencg", "entity", "understanding"): "097_document_understanding.sql",
+    ("opencg", "understanding_rating", None): "097_document_understanding.sql",
+    ("opencg", "connector_state", None): "110_connector_state.sql",
 }
 
 _PRESENT_SQL = """

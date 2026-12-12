@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
+from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_ingestion.runs import RunStore
+from opencg_ingestion.source_state import SourceState
+from opencg_ingestion.sources import resolve_sources
 from opencg_shared import openCGConfig
 from opencg_shared.testing import install
 
@@ -25,7 +29,7 @@ def make_client(monkeypatch):
         app = srv.app
 
         async def default_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
-            return (1, 2)
+            return IngestionSummary(parents=1, chunks=2, tombstoned=3)
 
         async def chosen_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
             if ingest is None:
@@ -40,6 +44,9 @@ def make_client(monkeypatch):
             {"ingestion": {"git": {"allowed_hosts": ["example.com"]}}}
         )
         app.state.runs = RunStore(cap=10)
+        app.state.sources = {}
+        app.state.scheduler = None
+        app.state.state_store = None
         install(app)
         return TestClient(app)
 
@@ -53,13 +60,17 @@ def test_healthz(make_client):
     assert resp.json() == {"status": "ok"}
 
 
-def test_connectors_lists_git_supported_others_deferred(make_client):
+def test_connectors_lists_git_and_web_supported_others_deferred(make_client):
     client = make_client()
     resp = client.get("/connectors")
     assert resp.status_code == 200
     by_name = {c["name"]: c for c in resp.json()}
     assert by_name["git"]["supported"] is True
-    for n in ("confluence", "custom-api", "web"):
+    assert by_name["custom-api"]["supported"] is True
+    assert by_name["custom-api"]["sources"] == []
+    assert by_name["web"]["supported"] is True
+    assert by_name["web"]["sources"] == []
+    for n in ("confluence",):
         assert by_name[n]["supported"] is False
         assert by_name[n]["reason"].startswith("deferred:")
 
@@ -80,6 +91,7 @@ def test_run_git_then_runs_recent_reflects_success(make_client):
     assert listed[0]["status"] == "succeeded"
     assert listed[0]["parents"] == 1
     assert listed[0]["chunks"] == 2
+    assert listed[0]["tombstoned"] == 3
     assert listed[0]["finished_at"] is not None
 
 
@@ -153,7 +165,7 @@ def test_classified_run_records_classification_and_requester(make_client):
 
     async def ingest(repo_url, cfg, **kwargs):
         seen.update(kwargs)
-        return (1, 2)
+        return IngestionSummary(parents=1, chunks=2)
 
     client = make_client(ingest=None)
     from opencg_ingestion import server as srv
@@ -175,6 +187,11 @@ def test_classified_run_records_classification_and_requester(make_client):
     assert run["classification"] == "confidential:legal"
     assert run["requested_by"] == "local-dev"  # the stub principal in none mode
     assert seen["classification"] == "confidential:legal"
+    # The sweep's audit rows are attributed to the request's identity.
+    assert seen["actor"].principal == "local-dev"
+    assert set(seen["actor"].roles) == {"admin", "reader"}
+    assert seen["actor"].auth_method == "none"
+    assert run["status"] == "succeeded" and run["tombstoned"] is None
 
 
 def test_reader_cannot_start_a_run_directly(make_client):
@@ -206,3 +223,380 @@ def test_guard_runs_before_the_response():
     (dep,) = server.app.router.dependencies
     assert dep.dependency is server.guard
     assert dep.scope == "function"
+
+
+# --- configured sources (add-connector-framework) ---------------------------------
+
+
+class _States:
+    def __init__(self, states=None, error: Exception | None = None) -> None:
+        self.states = states or {}
+        self.error = error
+
+    async def load_all(self, tenant):
+        if self.error:
+            raise self.error
+        return self.states
+
+
+def _with_sources(client, *sources, states=None, error=None, scheduler=True):
+    cfg = openCGConfig.model_validate(
+        {"ingestion": {"git": {"allowed_hosts": ["example.com"]}, "sources": list(sources)}}
+    )
+    app = client.app
+    app.state.cfg = cfg
+    app.state.sources = resolve_sources(cfg)
+    app.state.state_store = _States(states, error)
+    if scheduler:
+        from opencg_ingestion.scheduler import Scheduler
+
+        app.state.scheduler = Scheduler(
+            [r.source for r in app.state.sources.values()],
+            tenant=cfg.tenant,
+            load_states=lambda: app.state.state_store.load_all(cfg.tenant),
+            run_one=srv.run_configured,
+        )
+    return cfg
+
+
+HANDBOOK = {
+    "name": "handbook",
+    "connector": "git",
+    "schedule": {"every_minutes": 60},
+    "options": {"repo_url": "https://git.internal.example/handbook"},
+}
+
+
+def test_connectors_list_configured_sources_with_status(make_client):
+    client = make_client()
+    finished = datetime.now(UTC) - timedelta(minutes=10)
+    state = SourceState(
+        source_name="handbook",
+        connector="git",
+        last_run_at=finished,
+        last_status="succeeded",
+        last_success_at=finished,
+        last_embed_errors=2,
+    )
+    _with_sources(client, HANDBOOK, states={"handbook": state})
+    body = client.get("/connectors").json()
+    by_name = {c["name"]: c for c in body}
+    (source,) = by_name["git"]["sources"]
+    assert source["name"] == "handbook"
+    assert (source["status"], source["last_status"], source["error_count"]) == (
+        "scheduled",
+        "succeeded",
+        0,
+    )
+    assert source["embed_errors"] == 2
+    next_run = datetime.fromisoformat(source["next_run_at"])
+    assert abs((next_run - (finished + timedelta(minutes=60))).total_seconds()) < 1
+    for name in ("custom-api", "confluence", "web"):
+        assert by_name[name]["sources"] == []
+    assert by_name["custom-api"]["supported"] is True
+    assert "git.internal.example" not in client.get("/connectors").text
+
+
+def test_web_sources_are_listed_without_their_urls(make_client):
+    client = make_client()
+    _with_sources(
+        client,
+        {
+            "name": "handbook-site",
+            "connector": "web",
+            "options": {
+                "start_urls": ["https://intranet.example.com/handbook/"],
+                "allowed_prefixes": ["https://intranet.example.com/"],
+            },
+        },
+    )
+    resp = client.get("/connectors")
+    by_name = {c["name"]: c for c in resp.json()}
+    assert by_name["web"]["supported"] is True
+    assert [s["name"] for s in by_name["web"]["sources"]] == ["handbook-site"]
+    assert "intranet.example.com" not in resp.text
+
+
+def test_retrying_source_shows_its_redacted_error(make_client):
+    client = make_client()
+    state = SourceState(
+        source_name="handbook",
+        connector="git",
+        last_run_at=datetime.now(UTC),
+        last_status="failed",
+        last_error="clone of <options.repo_url> failed",
+        consecutive_failures=1,
+    )
+    _with_sources(client, HANDBOOK, states={"handbook": state})
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert source["status"] == "retrying"
+    assert source["error_count"] == 1
+    assert source["last_error"] == "clone of <options.repo_url> failed"
+
+
+def test_source_without_a_schedule_is_manual(make_client):
+    client = make_client()
+    manual = {**HANDBOOK, "schedule": None}
+    _with_sources(client, manual)
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert (source["status"], source["next_run_at"]) == ("manual", None)
+
+
+def test_scheduler_disabled_reports_manual(make_client):
+    client = make_client()
+    _with_sources(client, HANDBOOK, scheduler=False)
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert (source["status"], source["next_run_at"]) == ("manual", None)
+
+
+def test_unreadable_state_still_lists_sources(make_client):
+    client = make_client()
+    _with_sources(client, HANDBOOK, error=RuntimeError("postgres down"))
+    resp = client.get("/connectors")
+    assert resp.status_code == 200
+    (source,) = resp.json()[0]["sources"]
+    assert source["name"] == "handbook"
+    for field in (
+        "last_run_at",
+        "last_status",
+        "last_error",
+        "next_run_at",
+        "error_count",
+        "embed_errors",
+    ):
+        assert source[field] is None
+
+
+def test_one_off_run_is_manual_with_no_source(make_client):
+    client = make_client()
+    client.post("/run/git", json={"repo_url": "https://example.com/x.git"})
+    run = client.get("/runs/recent").json()[0]
+    assert (run["source"], run["trigger"], run["repo"]) == (
+        None,
+        "manual",
+        "https://example.com/x.git",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_run_is_listed_without_its_url(make_client, monkeypatch):
+    client = make_client()
+    cfg = _with_sources(client, HANDBOOK)
+    seen = {}
+
+    async def run_source(source, cfg_, **kwargs):
+        seen.update(kwargs)
+        return IngestionSummary(parents=2, chunks=5, tombstoned=1, embed_errors=2)
+
+    monkeypatch.setattr(srv, "run_source", run_source)
+    await srv.run_configured(cfg.ingestion.sources[0], "schedule")
+    run = (await client.app.state.runs.list_recent())[0]
+    assert (run.source, run.trigger, run.repo) == ("handbook", "schedule", None)
+    assert (run.requested_by, run.connector, run.status) == ("opencg-scheduler", "git", "succeeded")
+    assert (run.parents, run.chunks, run.tombstoned, run.embed_errors) == (2, 5, 1, 2)
+    assert seen["actor"].principal == "opencg-scheduler"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scheduled_run_records_the_redacted_error(make_client, monkeypatch):
+    from opencg_ingestion.sync import SourceRunError
+
+    client = make_client()
+    cfg = _with_sources(client, HANDBOOK)
+
+    async def run_source(source, cfg_, **kwargs):
+        raise SourceRunError("clone of <options.repo_url> failed")
+
+    monkeypatch.setattr(srv, "run_source", run_source)
+    with pytest.raises(SourceRunError):
+        await srv.run_configured(cfg.ingestion.sources[0], "retry")
+    run = (await client.app.state.runs.list_recent())[0]
+    assert (run.status, run.trigger) == ("failed", "retry")
+    assert run.error == "clone of <options.repo_url> failed"
+
+
+# --- readiness names the description script (add-entity-descriptions) --------
+
+
+class _SchemaConn:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.columns = columns
+
+    async def execute(self, sql: str, *args) -> None:
+        return None
+
+    async def fetch(self, sql: str, *args):
+        return [
+            {"table_schema": "opencg", "table_name": t, "column_name": c}
+            for t, c in self.columns
+            if t in args[0]
+        ]
+
+
+class _SchemaAcquire:
+    def __init__(self, conn: _SchemaConn) -> None:
+        self.conn = conn
+
+    async def __aenter__(self) -> _SchemaConn:
+        return self.conn
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+class _SchemaCatalog:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.conn = _SchemaConn(columns)
+
+    def _require_pool(self):
+        return self
+
+    def acquire(self) -> _SchemaAcquire:
+        return _SchemaAcquire(self.conn)
+
+
+def test_readyz_names_the_description_script_when_the_column_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+            ("understanding_rating", "rating_id"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.entity.description" in detail
+    assert "096_entity_description.sql" in detail
+
+
+def test_readyz_names_the_understanding_script_when_the_rating_table_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity", "description"),
+            ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.understanding_rating" in detail
+    assert "097_document_understanding.sql" in detail
+
+
+# --- /readyz embedding probe (add-provider-adapters) ------------------------------
+
+
+class _ReadyConn:
+    async def execute(self, sql: str):
+        return None
+
+
+class _ReadyPool:
+    def acquire(self):
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def _cm():
+            yield _ReadyConn()
+
+        return _cm()
+
+
+class _Qdrant:
+    def __init__(self, url: str) -> None:
+        return None
+
+    async def get_collections(self):
+        return []
+
+    async def close(self) -> None:
+        return None
+
+
+class _ProbeEmbeddings:
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+        self.closed = False
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        if self.fail:
+            raise RuntimeError("connection refused")
+        return EmbeddingResult(vector=[0.1], tokens_in=2, model="probe-model", provider="probe")
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _probe_state(monkeypatch, embeddings: _ProbeEmbeddings) -> None:
+    from types import SimpleNamespace
+
+    async def no_missing(conn):
+        return {}
+
+    monkeypatch.setattr(srv.schema, "missing_schema", no_missing)
+    monkeypatch.setattr(srv, "AsyncQdrantClient", _Qdrant)
+    monkeypatch.setattr(srv, "build_embeddings", lambda cfg: embeddings)
+    monkeypatch.setattr(
+        srv.app,
+        "state",
+        SimpleNamespace(
+            cfg=openCGConfig(), catalog=SimpleNamespace(_require_pool=lambda: _ReadyPool())
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_tokens_are_counted(monkeypatch):
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "readyz_probe",
+        "model": "probe-model",
+        "provider": "probe",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    embeddings = _ProbeEmbeddings(fail=False)
+    _probe_state(monkeypatch, embeddings)
+    assert await srv.readyz() == {"status": "ready"}
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 2
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_failure_is_labelled_embeddings(monkeypatch):
+    from fastapi import HTTPException
+
+    embeddings = _ProbeEmbeddings(fail=True)
+    _probe_state(monkeypatch, embeddings)
+    with pytest.raises(HTTPException) as err:
+        await srv.readyz()
+    assert err.value.status_code == 503
+    assert err.value.detail == "embeddings: connection refused"
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    _probe_state(monkeypatch, _ProbeEmbeddings(fail=False))
+    monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
+    body = await srv.readyz()
+    assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})

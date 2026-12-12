@@ -14,6 +14,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { authMode, oidcSettings } from "@/lib/auth/config";
 import { SIGNIN_REQUIRED } from "@/lib/auth/errors";
 import { PATH_HEADER, SESSION_COOKIE, loadSession, signinPath } from "@/lib/auth/session";
+import { log } from "@/lib/log";
 
 export function isOpenPath(pathname: string): boolean {
   return pathname === "/api/healthz" || pathname === "/api/auth" || pathname.startsWith("/api/auth/");
@@ -62,7 +63,7 @@ export async function proxy(req: NextRequest) {
   try {
     session = await loadSession(req.cookies.get(SESSION_COOKIE)?.value);
   } catch (error) {
-    console.error(`[opencg/admin-ui] session store unavailable: ${(error as Error).message}`);
+    log("error", `session store unavailable: ${(error as Error).message}`);
     return isApi
       ? NextResponse.json({ error: "session_store_unavailable" }, { status: 503 })
       : new NextResponse("The admin UI session store (Valkey) is unavailable.\n", {
@@ -90,6 +91,7 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Everything except Next's static assets and files served from public/.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|opencg-logo.png).*)"],
+  // Everything except Next's static assets and files served from public/. The
+  // brand mark is exempt so the sidebar's logo loads on the sign-in page too.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|opencg-logo.png|brand/).*)"],
 };

@@ -53,6 +53,29 @@ def build_content(user_text: str) -> str:
     )
 
 
+def build_understanding(user_text: str) -> str:
+    """A fixed understanding for the document-understanding prompt (add-document-understanding)."""
+    match = re.search(r"Smoke run:\s*([A-Za-z0-9_-]+)", user_text)
+    run_id = match.group(1) if match else "unknown"
+    return json.dumps(
+        {
+            "understanding": (
+                f"A smoke fixture document for run {run_id} that describes the amber-context "
+                "protocol, how the openCG catalogue selects private knowledge for an AI tool, "
+                "and the bounded context windows it supplies. It is for the smoke suite and "
+                "relies on the openCG catalogue."
+            )
+        }
+    )
+
+
+def is_understanding_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system" and '{"understanding"' in (m.get("content") or "")
+        for m in messages
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, body: dict) -> None:
         payload = json.dumps(body).encode()
@@ -94,7 +117,12 @@ class Handler(BaseHTTPRequestHandler):
             200,
             {
                 "model": request.get("model", "smoke-chat"),
-                "message": {"role": "assistant", "content": build_content(user_text)},
+                "message": {
+                    "role": "assistant",
+                    "content": build_understanding(user_text)
+                    if is_understanding_request(messages)
+                    else build_content(user_text),
+                },
                 "done": True,
                 "prompt_eval_count": 17,
                 "eval_count": 11,

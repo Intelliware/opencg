@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from opencg_pipeline.graph.extract import extract_for_chunk
-from opencg_pipeline.providers import OllamaChat
+from opencg_pipeline.providers import ChatProvider
+from opencg_pipeline.registry import build_chat
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import openCGConfig
 
@@ -64,17 +65,11 @@ async def reextract_chunks(
     since: datetime | None = None,
     force: bool = False,
 ) -> ReextractSummary:
-    chat_cfg = cfg.providers.chat
-    if not cfg.providers.extraction.enabled or chat_cfg is None:
+    chat = build_chat(cfg.endpoint_for("chat")) if cfg.providers.extraction.enabled else None
+    if chat is None:
         return ReextractSummary()
     catalog = CatalogStore(cfg.postgres.url)
-    chat = OllamaChat(
-        base_url=chat_cfg.base_url,
-        model=chat_cfg.model,
-        api_key=chat_cfg.api_key,
-        provider=chat_cfg.provider,
-    )
-    version = current_extractor_version(chat_cfg.model)
+    version = current_extractor_version(chat.model)
     await catalog.connect()
     try:
         vocabulary = await load_vocabulary(catalog, cfg.tenant)
@@ -100,7 +95,7 @@ async def reextract_chunks(
 
 async def reextract_rows(
     catalog: CatalogStore,
-    chat: OllamaChat,
+    chat: ChatProvider,
     rows: list[dict],
     *,
     cfg: openCGConfig,
@@ -135,7 +130,7 @@ async def reextract_rows(
             summary.succeeded += 1
         except Exception as exc:
             summary.failed += 1
-            log.warning("re-extract failed for chunk %s: %s", row["entity_id"], exc)
+            log.warning("re-extract failed for chunk %s: %s", row["entity_id"], type(exc).__name__)
     return summary
 
 

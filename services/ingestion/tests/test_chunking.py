@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib.metadata
+
 from opencg_ingestion.chunking import (
     chunk_code_by_symbols,
     chunk_text,
@@ -126,10 +128,7 @@ def test_extractor_version_recorded_on_chunks(tmp_path):
     p.write_text(PYTHON_THREE_FUNCS)
     chunks = chunk_code_by_symbols(p, PYTHON_THREE_FUNCS)
     versions = {c.metadata.get("extractor_version") for c in chunks if c.metadata.get("symbol_id")}
-    # At least one symbol chunk records the version.
-    assert versions
-    for v in versions:
-        assert v and v.startswith("graphifyy/")
+    assert versions == {f"graphifyy/{importlib.metadata.version('graphifyy')}"}
 
 
 # --- heading paths (improve-retrieval-basics, design D4) ---------------------
@@ -239,14 +238,85 @@ def test_headings_off_gives_no_heading_path():
     )
 
 
-def test_code_fallback_chunks_get_no_heading_path(tmp_path, monkeypatch):
-    import opencg_ingestion.chunking as chunking
+def test_text_extensions_stay_on_the_paragraph_chunker(tmp_path):
+    for name in ("globals.css", "Site.CSS", "theme.scss", "layout.sass", "README.MD"):
+        assert is_code_path(tmp_path / name) is False, name
+    assert is_code_path(tmp_path / "solver.F90") is True
 
-    monkeypatch.setattr(chunking.gex, "extract", lambda paths, parallel: {"nodes": []})
+
+def test_a_passed_graph_is_not_extracted_again(tmp_path, monkeypatch):
+    import graphify.extract as gex
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("graphifyy extract called with a graph already passed")
+
+    from opencg_ingestion.graphifyy_adapter import extract_code_graph
+
+    p = tmp_path / "trio.py"
+    p.write_text(PYTHON_THREE_FUNCS)
+    graph = extract_code_graph(p)
+    monkeypatch.setattr(gex, "extract", refuse)
+    chunks = chunk_code_by_symbols(p, PYTHON_THREE_FUNCS, graph=graph)
+    node_ids = {n["id"] for n in graph["nodes"]}
+    assert {c.metadata["symbol_id"] for c in chunks} <= node_ids
+
+
+def test_graph_with_only_stub_nodes_falls_back_to_text(tmp_path):
+    p = tmp_path / "consts.py"
+    source = "from pathlib import Path\n\nROOT: Path = Path('/srv')\n"
+    p.write_text(source)
+    graph = {
+        "nodes": [
+            {
+                "id": "consts",
+                "label": "consts.py",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "consts.py",
+                "source_location": "L1",
+            },
+            {
+                "id": "path",
+                "label": "Path",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "",
+                "source_location": "",
+            },
+        ],
+        "edges": [],
+    }
+    chunks = chunk_code_by_symbols(p, source, graph=graph)
+    assert [c.text for c in chunks] == [source.strip()]
+    assert all(c.metadata.get("symbol_id") is None for c in chunks)
+
+
+def test_symbols_that_yield_no_text_fall_back_to_text(tmp_path):
+    p = tmp_path / "short.py"
+    source = "X = 1\nY = 2\n"
+    p.write_text(source)
+    graph = {
+        "nodes": [
+            {
+                "id": "short_gone",
+                "label": "gone()",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "short.py",
+                "source_location": "L99",
+            },
+        ],
+        "edges": [],
+    }
+    chunks = chunk_code_by_symbols(p, source, graph=graph)
+    assert [c.text for c in chunks] == [source.strip()]
+
+
+def test_code_fallback_chunks_get_no_heading_path(tmp_path):
     p = tmp_path / "script.py"
     source = "# Configure the thing\nX = 1\n"
     p.write_text(source)
-    assert [c.metadata for c in chunk_code_by_symbols(p, source)] == [{}]
+    assert [c.metadata for c in chunk_code_by_symbols(p, source, graph={"nodes": []})] == [{}]
 
 
 def test_no_headings_means_no_heading_path():

@@ -66,7 +66,7 @@ This runs openCG on your machine with Docker Compose, ingests a public repositor
    make ingest-git REPO=https://github.com/anthropics/anthropic-cookbook
    ```
 
-   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none`.
+   When it finishes, it prints a summary such as `Ingested <files> files / <chunks> chunks from https://github.com/anthropics/anthropic-cookbook truncated=none tombstoned=0`.
 
 4. Ask the pipeline a question directly:
 
@@ -127,7 +127,10 @@ Every request from an AI tool runs the same stages. Each one answers a single qu
 |---|---|---|
 | Identity | Who is asking? | Reads the caller's access token, or uses the local stub identity |
 | Hybrid retrieval | What is relevant? | Searches by meaning (Qdrant) and by keyword (Postgres full-text), then fuses the two rankings |
+| Supersession | Which version is current? | Leaves out document versions that a newer one replaces, unless the caller asks for history |
 | Entitle | What may they see? | Asks OPA about each candidate's classification against the caller's roles, and drops what is denied |
+| Rerank (optional) | Which passages answer best? | A local cross-encoder reads the question with each allowed passage and puts the best answers first |
+| Compress (optional) | How to fit more? | Drops repeats, then whole passages that don't fit, before cutting any text |
 | Assemble | What fits? | Keeps the best allowed fragments that fit the token budget |
 | Audit | What happened? | Writes one append-only row with every decision, the policy revision, tokens and cost |
 
@@ -215,23 +218,27 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/` | Overview: recent queries, entity and candidate-edge counts, connectors, top sources |
 | `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
 | `/vectors` | Search the catalogue by meaning, with score, source and snippet |
-| `/entities` | Browse and filter entities; open one for its detail and lineage, or tombstone it |
-| `/ingestion` | Connectors, recent runs, and a "Run now" form for git ingests |
+| `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
+| `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
+| `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
 
-In `oidc` mode every page needs a sign-in, and actions your role may not take show a "permission denied" state. In `none` mode every page shows an "Unauthenticated mode" banner.
+Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.
+
+When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
 
 ## Status and roadmap
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:
 
-- git ingestion with code and text knowledge-graph extraction;
+- git ingestion with code and text knowledge-graph extraction, run once or kept in sync on a schedule;
+- a short description and a rated, model-written understanding of every document, with a quality score from the ratings;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
 - knowledge-graph reads and edits under the same entitlement, so each person sees only concepts and edges backed by documents they may read (since 2026-12-10). This adds a database script, `085_concept_source.sql`, with two tables that record what each document said about each concept and when each document was last extracted. A stack created before then needs that script and a re-extraction; see [upgrading a stack that already has a graph](./docs/OPERATIONS.md#upgrading-a-stack-that-already-has-a-graph);
 - OIDC sign-in with any provider, and OPA policy;
-- the admin UI, and optional Prometheus, Tempo and Grafana dashboards (`make up-obs`).
+- the admin UI, structured JSON logs from every service, and optional Prometheus, Tempo, Loki and Grafana for metrics, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
 
-Not built yet: connectors beyond git, intent classification, reranking, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
+Reranking and compression are built and off by default while the benchmark measures them ([`docs/OPERATIONS.md`](./docs/OPERATIONS.md#reranking-and-compression)). Not built yet: connectors beyond git and JSON APIs, intent classification, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 
 ## Documentation
 
@@ -239,6 +246,7 @@ Not built yet: connectors beyond git, intent classification, reranking, backgrou
 |---|---|
 | Design, components, data model and business rules | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
 | Connecting AI tools over MCP | [`docs/MCP.md`](./docs/MCP.md) |
+| Using the admin UI: pages, command palette, keyboard shortcuts, themes and sign-in modes | [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) |
 | Every HTTP endpoint | [`docs/API.md`](./docs/API.md) |
 | Running the stack: ports, sign-in, policy, ingestion, observability, troubleshooting | [`docs/OPERATIONS.md`](./docs/OPERATIONS.md) |
 | The banking demo and its scripts | [`docs/DEMO.md`](./docs/DEMO.md) |
@@ -255,4 +263,4 @@ Contributions are welcome. Every feature starts as an [OpenSpec](https://github.
 
 ## License
 
-[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) for symbol extraction across 28 tree-sitter languages. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).
+[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) to find the symbols in source code. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).

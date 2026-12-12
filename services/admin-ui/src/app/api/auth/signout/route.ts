@@ -6,6 +6,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { authMode, oidcSettings } from "@/lib/auth/config";
 import { endSessionUrl } from "@/lib/auth/oidc";
 import { SESSION_COOKIE, destroySession, peekSession } from "@/lib/auth/session";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
       postLogoutRedirectUri: `${oidcSettings().publicUrl}/`,
     });
   } catch (error) {
-    console.warn(`[opencg/admin-ui] end-session URL unavailable: ${(error as Error).message}`);
+    log("warning", `end-session URL unavailable: ${(error as Error).message}`);
   }
   const res = target ? NextResponse.redirect(target, 303) : root;
   res.cookies.delete(SESSION_COOKIE);

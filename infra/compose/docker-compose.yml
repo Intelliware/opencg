@@ -6,15 +6,22 @@ name: opencg
 # Smoke/e2e-only wiring (chat stub, fixture mount) lives in
 # docker-compose.smoke.yml and is not part of the default stack.
 #
-# Identity and policy (add-identity-and-opa): every openCG service gets the same
-# auth variables from the anchor below, so they cannot disagree. Defaults keep
-# the open local mode (OPENCG__AUTH__MODE=none); .env.example sets
-# OPENCG__ENVIRONMENT=dev, and an unset value means production here too. The
-# bundled Keycloak is in the `idp` profile; the Makefile adds that profile when
-# OPENCG__AUTH__MODE=oidc points at it. OPA is in `dev` and always runs.
+# Settings (isolate-service-env): no service has an env_file. Each openCG
+# service lists exactly the settings its code reads, so a secret in .env reaches
+# only the services that use it; `make check-service-env` derives what each one
+# reads from its source and fails when a list gains or misses a setting. A key
+# with no value is passed through only when it is set in the shell, .env or
+# .env.keycloak; otherwise the service uses opencg.yaml or its code default.
+# The bundled Keycloak's secrets (.env.keycloak.example) never reach them.
+#
+# Identity and policy: the openCG services share the auth settings in the anchor
+# below, so they cannot disagree. Defaults keep the open local mode
+# (OPENCG__AUTH__MODE=none); .env.example sets OPENCG__ENVIRONMENT=dev, and an
+# unset value means production here too. The bundled Keycloak is in the `idp`
+# profile; the Makefile adds that profile when OPENCG__AUTH__MODE=oidc points at
+# it. OPA is in `dev` and always runs.
 
-# Auth + policy settings shared by pipeline, ingestion, mcp-server and admin-ui.
-# A key with no value is passed through only when set in the shell or .env.
+# Auth settings read by pipeline, ingestion, mcp-server and admin-ui.
 x-opencg-auth-env: &opencg-auth-env
   # Unset means production, as in every service: a forgotten line must fail
   # safe (no dev users, API keys or dev-only secrets). .env.example sets dev.
@@ -27,10 +34,47 @@ x-opencg-auth-env: &opencg-auth-env
   OPENCG__AUTH__OIDC__AUDIENCE: ${OPENCG__AUTH__OIDC__AUDIENCE:-opencg}
   OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM: ${OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM:-preferred_username}
   OPENCG__AUTH__OIDC__ROLES_CLAIM: ${OPENCG__AUTH__OIDC__ROLES_CLAIM:-roles}
+  # Removed stopgap: passed only so each service can refuse it at startup.
+  OPENCG__MCP__OAUTH_PASSWORD:
+
+# Read by the services that accept API keys and the stub identity, and export
+# traces: pipeline, ingestion and mcp-server.
+x-opencg-caller-env: &opencg-caller-env
+  OPENCG__TENANT:
+  OPENCG__IDENTITY__PRINCIPAL:
+  OPENCG__IDENTITY__ROLES:
   OPENCG__AUTH__OIDC__TENANT_CLAIM:
   OPENCG__AUTH__API_KEYS_FILE:
+  OPENCG__MCP__HTTP_TOKEN:
+  OTEL_EXPORTER_OTLP_ENDPOINT:
+  OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+  # Set to true by the observability overlay, which ships the logs to Loki.
+  OPENCG__TELEMETRY__EXPORT_LOGS:
+
+# Read by both Python services, pipeline and ingestion: OPA, storage, the
+# embedding model and the opencg.yaml overrides they share.
+x-opencg-python-env: &opencg-python-env
+  # Removed stopgap: passed only so each service can refuse it at startup.
+  OPENCG__ADMIN_UI__PASSWORD:
   OPENCG__OPA__URL: ${OPENCG__OPA__URL:-http://opa:8181}
   OPENCG__OPA__TIMEOUT_MS: ${OPENCG__OPA__TIMEOUT_MS:-2000}
+  # Derived from the Postgres credentials unless .env sets the URL itself
+  # (e.g. to point at an external database).
+  OPENCG__POSTGRES__URL: ${OPENCG__POSTGRES__URL:-postgresql://${OPENCG__POSTGRES__USER:-opencg}:${OPENCG__POSTGRES__PASSWORD:-opencg}@postgres:5432/${OPENCG__POSTGRES__DB:-opencg}}
+  OPENCG__QDRANT__URL:
+  OPENCG__QDRANT__COLLECTION_PREFIX:
+  OPENCG__QDRANT__VECTOR_SIZE:
+  OPENCG__QDRANT__DISTANCE:
+  OPENCG__OLLAMA__BASE_URL:
+  OPENCG__OLLAMA__EMBEDDING_MODEL:
+  OPENCG__OLLAMA__API_KEY:
+  OPENCG__PROVIDERS__EMBEDDINGS__PROVIDER:
+  OPENCG__EMBEDDINGS__PROFILE__NAME:
+  OPENCG__EMBEDDINGS__PROFILE__QUERY_PREFIX:
+  OPENCG__EMBEDDINGS__PROFILE__DOCUMENT_PREFIX:
+  OPENCG__EMBEDDINGS__PROFILE__DOCUMENT_TEMPLATE:
+  OPENCG__RETRIEVAL__BASICS__DOCUMENT_PROFILE:
+  OPENCG__TELEMETRY__OTLP_ENDPOINT:
 
 services:
   # -----------------------------------------------------------------------
@@ -46,7 +90,10 @@ services:
       POSTGRES_PASSWORD: ${OPENCG__POSTGRES__PASSWORD:-opencg}
       POSTGRES_DB: ${OPENCG__POSTGRES__DB:-opencg}
       # Read by init/015_keycloak_db.sh to create the bundled Keycloak's own
-      # database and role. Unset (the `none`-mode default) skips it.
+      # database and role. It comes from .env.keycloak (never .env), and is the
+      # only .env.keycloak value Postgres receives. Unset (the `none`-mode
+      # default) skips it; scripts/keycloak-env.sh sets it up whenever the
+      # tooling starts the bundled Keycloak.
       OPENCG__KEYCLOAK__DB_PASSWORD:
     ports:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__POSTGRES__HOST_PORT:-5432}:5432"
@@ -145,8 +192,16 @@ services:
   # stack's Postgres (init/015_keycloak_db.sh). infra/keycloak/entrypoint.sh
   # picks dev mode + dev users (OPENCG__ENVIRONMENT dev/test) or production
   # mode without users (staging/production).
+  # Its secrets come from .env.keycloak (template .env.keycloak.example), which
+  # compose reads only to fill in the variables below, by name: no openCG
+  # service receives them. The admin UI client secret is the one exception: it
+  # stays in .env because the admin UI uses it too. Every compose command adds
+  # `--env-file .env.keycloak` when the file exists (Compose v2.17.0+).
   keycloak:
-    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images").
+    # 26.8.1-1 pushed 2026-10-23 (design.md, "Pinned images"). When bumping it,
+    # run `make idp-prod-check`: production refuses anonymous client registration
+    # through the Max Clients Limit, whose semantics a new version could change
+    # (CI runs it on pull requests that touch this file).
     image: quay.io/keycloak/keycloak:26.8.1-1
     entrypoint: ["/bin/bash", "/opt/opencg/keycloak/entrypoint.sh"]
     environment:
@@ -226,6 +281,47 @@ services:
       start_period: 30s
     profiles: [dev]
 
+  # Optional cross-encoder for the pipeline's rerank stage (retrieval.rerank),
+  # in its own `rerank` profile so the default stack never downloads it:
+  # `make up-d RERANK=1` or `make demo-up RERANK=1`. Compose-internal only, with
+  # no host port: the pipeline reaches it at reranker:8080 and never sends
+  # `top_n` (unvalidated in llama.cpp, CVE-2026-52132; this build is later).
+  # The image and the model file are pinned, so a benchmark row names one model.
+  # Each (query, passage) pair gets 8192 / 4 = 2048 tokens and must fit one batch.
+  reranker:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13151
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --rerank
+      - --no-webui
+      - --alias
+      - bge-reranker-v2-m3
+      - --model-url
+      - https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/3093af03b1a635e67b084b1d8c03c5f5e020fd05/bge-reranker-v2-m3-Q8_0.gguf
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "4"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "2048"
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - reranker-models:/models
+    healthcheck:
+      # Healthy once the model is loaded; the first start downloads ~640 MB.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    profiles: [rerank]
+
   # -----------------------------------------------------------------------
   # Application services (built in Phase D/E/F/G)
   # -----------------------------------------------------------------------
@@ -234,12 +330,53 @@ services:
       context: ../..
       dockerfile: services/pipeline/Dockerfile
     image: opencg/pipeline:local
-    env_file: ../../.env
     environment:
-      # Derived from the Postgres credentials unless .env sets the URL itself
-      # (e.g. to point at an external database).
-      OPENCG__POSTGRES__URL: ${OPENCG__POSTGRES__URL:-postgresql://${OPENCG__POSTGRES__USER:-opencg}:${OPENCG__POSTGRES__PASSWORD:-opencg}@postgres:5432/${OPENCG__POSTGRES__DB:-opencg}}
-      <<: *opencg-auth-env
+      <<: [*opencg-auth-env, *opencg-caller-env, *opencg-python-env]
+      OPENCG__INGESTION__URL:
+      OPENCG__RETRIEVAL__DEFAULT_TOP_K:
+      OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET:
+      OPENCG__RETRIEVAL__TOKENS_PER_CHAR:
+      OPENCG__RETRIEVAL__ENTITLE_OVERFETCH:
+      OPENCG__RETRIEVAL__BASICS__LEXICAL_CHUNKS_ONLY:
+      OPENCG__RETRIEVAL__BASICS__ENGLISH_FTS:
+      OPENCG__RETRIEVAL__BASICS__QUERY_PREFIX:
+      OPENCG__RETRIEVAL__BASICS__ENTITLE_BACKFILL:
+      # Rerank and compression switches, named so the rendered configuration (and
+      # the benchmark's configuration hash) shows them when set in the shell or
+      # .env. No default here: any value would override opencg.yaml.
+      OPENCG__RETRIEVAL__RERANK__ENABLED:
+      OPENCG__RETRIEVAL__COMPRESSION__ENABLED:
+      OPENCG__RETRIEVAL__SUPERSESSION__ENABLED:
+      OPENCG__GRAPH__LIST_SCAN_LIMIT:
+      # Read only to warn at start-up when no chat model is configured.
+      OPENCG__PROVIDERS__CHAT__PROVIDER:
+      OPENCG__PROVIDERS__CHAT__BASE_URL:
+      OPENCG__PROVIDERS__CHAT__MODEL:
+      OPENCG__RETRIEVAL__RERANK__CANDIDATES:
+      OPENCG__RETRIEVAL__RERANK__MAX_CHARS:
+      OPENCG__RETRIEVAL__RERANK__TIMEOUT_SECONDS:
+      OPENCG__PROVIDERS__RERANK__PROVIDER:
+      OPENCG__PROVIDERS__RERANK__BASE_URL:
+      OPENCG__PROVIDERS__RERANK__MODEL:
+      OPENCG__PROVIDERS__RERANK__API_KEY:
+      OPENCG__PROVIDERS__RERANK__ADAPTER:
+      OPENCG__RETRIEVAL__COVERAGE__ENABLED:
+      OPENCG__RETRIEVAL__COVERAGE__MAX_TERMS:
+      OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE:
+      OPENCG__RETRIEVAL__COVERAGE__MIN_TERM_COVERAGE:
+      OPENCG__ROUTING__STRUCTURED__ENABLED:
+      OPENCG__ROUTING__STRUCTURED__MODE:
+      OPENCG__ROUTING__STRUCTURED__NAME:
+      OPENCG__ROUTING__STRUCTURED__TOOL:
+      OPENCG__ROUTING__STRUCTURED__DESCRIPTION:
+      OPENCG__ROUTING__STRUCTURED__URL:
+      OPENCG__ROUTING__STRUCTURED__AUDIENCE:
+      OPENCG__ROUTING__STRUCTURED__ARGUMENT:
+      OPENCG__ROUTING__STRUCTURED__LEVELS:
+      OPENCG__ROUTING__STRUCTURED__CUES:
+      OPENCG__ROUTING__STRUCTURED__TERMS:
+      OPENCG__ROUTING__STRUCTURED__TIMEOUT_SECONDS:
+      OPENCG__ROUTING__STRUCTURED__MAX_RESULT_CHARS:
     depends_on:
       postgres: { condition: service_healthy }
       qdrant:   { condition: service_healthy }
@@ -261,9 +398,10 @@ services:
       context: ../..
       dockerfile: services/mcp-server/Dockerfile
     image: opencg/mcp-server:local
-    env_file: ../../.env
     environment:
-      <<: *opencg-auth-env
+      <<: [*opencg-auth-env, *opencg-caller-env]
+      OPENCG__PIPELINE__URL:
+      OPENCG__MCP__PORT:
       # Base URL MCP clients use; the protected-resource metadata names it.
       OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
       # stdio transport in `oidc` mode only.
@@ -280,17 +418,29 @@ services:
       context: ../..
       dockerfile: services/ingestion/Dockerfile
     image: opencg/ingestion:local
-    env_file: ../../.env
     environment:
-      # Derived from the Postgres credentials unless .env sets the URL itself
-      # (e.g. to point at an external database).
-      OPENCG__POSTGRES__URL: ${OPENCG__POSTGRES__URL:-postgresql://${OPENCG__POSTGRES__USER:-opencg}:${OPENCG__POSTGRES__PASSWORD:-opencg}@postgres:5432/${OPENCG__POSTGRES__DB:-opencg}}
+      <<: [*opencg-auth-env, *opencg-caller-env, *opencg-python-env]
+      # Only ingestion's text extractor calls the chat model.
+      OPENCG__PROVIDERS__CHAT__PROVIDER:
+      OPENCG__PROVIDERS__CHAT__BASE_URL:
+      OPENCG__PROVIDERS__CHAT__MODEL:
+      OPENCG__PROVIDERS__CHAT__API_KEY:
+      OPENCG__PROVIDERS__CHAT__ADAPTER:
+      OPENCG__INGESTION__UNDERSTANDING__ENABLED:
+      OPENCG__INGESTION__UNDERSTANDING__MAX_INPUT_TOKENS:
+      OPENCG__INGESTION__UNDERSTANDING__TIMEOUT_SECONDS:
+      OPENCG__INGESTION__UNDERSTANDING__MAX_WORDS:
+      OPENCG__PROVIDERS__EXTRACTION__ENABLED:
+      OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE:
+      OPENCG__PROVIDERS__EXTRACTION__TIMEOUT_SECONDS:
+      OPENCG__INGESTION__GIT__ALLOWED_HOSTS:
+      OPENCG__INGESTION__GIT__LOCAL_ROOTS:
+      OPENCG__INGESTION__SCHEDULER__ENABLED:
       # Prometheus multiprocess mode: the server and every CLI process started
       # with `docker compose exec` (make ingest-git, the smoke) write their
       # counters here, and the server's /metrics sums them. Container env is
       # inherited by exec'd processes, so CLI runs pick it up too.
       PROMETHEUS_MULTIPROC_DIR: /run/opencg-metrics
-      <<: *opencg-auth-env
     # The multiprocess directory must start empty, or files from an earlier run
     # would be counted. A tmpfs is recreated empty on every container start;
     # the command below also clears it explicitly before starting the server
@@ -324,15 +474,24 @@ services:
       context: ../..
       dockerfile: services/admin-ui/Dockerfile
     image: opencg/admin-ui:local
-    env_file: ../../.env
     environment:
       <<: *opencg-auth-env
+      OPENCG__ADMIN_UI__PASSWORD:
+      OPENCG__PIPELINE__URL:
       OPENCG__ADMIN_UI__OIDC__CLIENT_ID: ${OPENCG__ADMIN_UI__OIDC__CLIENT_ID:-opencg-admin-ui}
       OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET:
       # Browser-facing base URL: OIDC redirect and post-logout URIs derive from it.
       OPENCG__ADMIN_UI__PUBLIC_URL: ${OPENCG__ADMIN_UI__PUBLIC_URL:-http://localhost:${OPENCG__ADMIN_UI__HOST_PORT:-3000}}
       # Server-side sign-in sessions live in Valkey.
       OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      # The help page shows `<this>/mcp`; the same expression as the MCP server's own.
+      OPENCG__MCP__PUBLIC_URL: ${OPENCG__MCP__PUBLIC_URL:-http://localhost:${OPENCG__MCP__HOST_PORT:-8181}}
+      # Test-only /e2e-fault route; docker-compose.e2e.yml sets it to "1".
+      OPENCG__ADMIN_UI__TEST_ROUTES:
+      # Log export, which the observability overlay switches on.
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+      OPENCG__TELEMETRY__EXPORT_LOGS:
     depends_on:
       pipeline: { condition: service_healthy }
       valkey:   { condition: service_healthy }
@@ -345,3 +504,4 @@ volumes:
   qdrant-data:
   valkey-data:
   ollama-data:
+  reranker-models:

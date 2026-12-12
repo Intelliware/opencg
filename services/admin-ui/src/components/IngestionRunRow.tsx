@@ -14,14 +14,14 @@ function statusBadge(status: IngestionRun["status"]): {
     case "succeeded":
       return {
         variant: "secondary",
-        className: "text-emerald-600 dark:text-emerald-400",
+        className: "text-success-fg",
       };
     case "failed":
       return { variant: "destructive", className: "" };
     case "running":
       return {
         variant: "secondary",
-        className: "text-amber-600 dark:text-amber-400",
+        className: "text-warning-fg",
       };
     default:
       return { variant: "outline", className: "text-muted-foreground" };
@@ -53,12 +53,12 @@ export function IngestionRunRow({ run }: IngestionRunRowProps) {
       <span className="min-w-0">
         <span
           className="block truncate font-mono text-xs"
-          title={run.repo ?? run.run_id}
+          title={run.repo ?? run.source ?? run.run_id}
         >
-          {run.repo ?? run.run_id}
+          {run.repo ?? run.source ?? run.run_id}
         </span>
         {run.error ? (
-          <span className="block text-[11px] text-red-600 dark:text-red-400">
+          <span className="block text-[11px] text-danger-fg">
             {run.error}
           </span>
         ) : null}
