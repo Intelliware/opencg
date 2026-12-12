@@ -292,8 +292,18 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 
 Two paths share the same chunk → embed → upsert orchestration but differ on what becomes a chunk:
 
-- **Code files** (`.py`, `.ts`, `.go`, `.rs`, `.kt`, ... — anything in graphifyy's tree-sitter dispatch except markdown/yaml/json/html) are processed by `chunk_code_by_symbols`. Each AST symbol (class / function / method) becomes one chunk. The same graphifyy call produces the **deterministic code graph** that lands in `opencg.concept` / `opencg.relationship_edge` as `confirmed` state. Powered by [graphifyy](https://github.com/safishamsi/graphify).
-- **Text files** (`.md`, `.yaml`, `.toml`, `.json`, ...) flow through `chunk_text` (paragraph splitter). A best-effort chat-model pass extracts candidate concepts and named relationships after the catalog and vector writes succeed.
+- **Code files** (`.py`, `.ts`, `.go`, `.rs`, `.kt`, ... — anything in graphifyy's tree-sitter dispatch except Markdown, reStructuredText, plain text, YAML, TOML, JSON, INI, HTML and stylesheets) are processed by `chunk_code_by_symbols`. Each AST symbol (class / function / method) becomes one chunk. The same graphifyy call produces the **deterministic code graph** that lands in `opencg.concept` / `opencg.relationship_edge` as `confirmed` state. Powered by [graphifyy](https://github.com/safishamsi/graphify).
+- **Text files** (`.md`, `.yaml`, `.toml`, `.json`, `.css`, ...) flow through `chunk_text` (paragraph splitter). A best-effort chat-model pass extracts candidate concepts and named relationships after the catalog and vector writes succeed.
+
+Each code file is extracted once, with an empty graphifyy cache in a temporary directory, so code extraction writes nothing outside the system temporary directory (`/tmp` in the image). Code extraction never runs the C preprocessor: capital-F Fortran files (`.F90`, ...) are parsed with their `#include` lines blanked and their macros unexpanded, so a repository can't use an include to read a file from the ingestion host.
+
+A symbol's ID comes from its file's name and its place in the file (`checks_greeter_greet`), never from where the repository was checked out, so re-ingesting a repository updates its chunks in place. The first re-ingest after an upgrade of graphifyy can add chunks beside the old ones: for symbols the new release recognises, and for any symbol whose ID changed (shell scripts, after the 0.9 upgrade). The old chunks stay in the catalogue.
+
+graphifyy ships inside the ingestion image. After upgrading it, or any other ingestion dependency, rebuild the image and then run `make up-d`, which on its own keeps the old image:
+
+```bash
+docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion
+```
 
 Code extraction emits `pipeline.graph_extract_code` with zero model tokens. Text extraction emits `pipeline.graph_extract_text`, token counts, latency, accepted-edge counters, and error counters. Provider errors, malformed output, and timeouts are logged and counted but never abort ingestion.
 
@@ -676,7 +686,7 @@ The admin UI's `/queries` page consumes these.
 - **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **Run history is in memory.** The ingestion run list clears when the service restarts.
-- **Moderate and low dependency advisories** remain, each needing a major-version upgrade. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
+- **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 
 ## Troubleshooting

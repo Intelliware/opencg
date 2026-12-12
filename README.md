@@ -258,4 +258,4 @@ Contributions are welcome. Every feature starts as an [OpenSpec](https://github.
 
 ## License
 
-[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) for symbol extraction across 28 tree-sitter languages. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).
+[MIT](./LICENSE), copyright Electric Mind. Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). Code ingestion uses [graphifyy](https://github.com/safishamsi/graphify) (MIT) to find the symbols in source code. Report vulnerabilities as described in [`SECURITY.md`](./SECURITY.md).

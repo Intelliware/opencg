@@ -68,6 +68,13 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - The default chat model (used by knowledge-graph text extraction) is now Ollama Cloud `gemma4:31b` instead of `gemma3:4b`, which has no published per-token price. Set `OPENCG__PROVIDERS__CHAT__MODEL` to keep the old model.
 - **Provider label for Ollama Cloud chat is now `ollama-cloud`** (was `ollama`) on tokens, cost, provider errors and spans; `providers.chat.provider` defaults to `ollama-cloud`, and an older `provider: ollama` block with an `ollama.com` base URL is relabelled at start-up. Queries or dashboards that filter chat on `provider="ollama"` need updating.
 - Embedding tokens spent during ingestion are now counted (`opencg_tokens_total{stage="ingest_embed"}`).
+- **Code ingestion on graphifyy 0.9** (`upgrade-graphifyy`):
+  - more languages are recognised (COBOL, OCaml, R, Solidity, Lisp and CommonJS among them), so repositories containing them yield more documents, and some files yield more symbols;
+  - names a file only references (`Path`, decorators, base classes) are no longer stored as concepts, unless a stored code-graph edge points at them;
+  - stylesheets keep the paragraph chunker;
+  - capital-F Fortran is parsed without the C preprocessor, so its `#ifdef` branches and `#define` macros are no longer expanded.
+
+  Symbols both releases find keep their IDs. On the first re-ingest after the upgrade, chunks whose symbol ID changed (shell scripts) stay in the catalogue beside the new ones.
 - `make down` and `make down-v` also remove the observability overlay's containers (and, for `down-v`, its volumes) and orphaned overlay services.
 - **The README is rewritten for first-time readers**, following the structure of NVIDIA's auto-ontology README: what openCG is and why, a numbered Quickstart with expected output, how it works, and connecting AI tools. Reference material moved to the new `docs/ARCHITECTURE.md`, `docs/API.md` and `docs/MCP.md`. The documentation rules are in `docs/STYLE.md`, enforced by the new `make check-docs` (CI `static` job), and carried in the agent guides, which now include `.github/copilot-instructions.md` for GitHub Copilot.
 
@@ -77,6 +84,12 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - **`make smoke` and `make e2e` no longer fail intermittently on long-lived stacks** (`isolate-smoke-fixtures`). Fixture copies left by earlier runs, with identical text, pushed the current run's documents out of retrieval and its 0.9 candidate edge off the admin UI's candidate tab; on a stack with about 120 leftover copies, 3 of 5 smokes and the e2e graph test failed. Each copy now carries a one-word run token in every chunk, and the smoke's queries include it. Before it builds its fixture, the smoke (and the e2e setup) prunes earlier copies whose run has finished: their entities, chat-stub concepts and edges are tombstoned through the pipeline API (audited like any other tombstone) and their points deleted from Qdrant. Only what a copy provably owns is touched: entities at a fixture commit the harness recorded in `opencg_smoke.fixture_copy`, and stub concepts and edges with no evidence from elsewhere, each checked again where the change is made. Copies from before that record existed are pruned only after `tests/smoke/fixture.sh adopt` lists them and you confirm. The prune stage has its own deadline (`SMOKE_PRUNE_TIMEOUT_SECONDS`, 120 s); `tests/smoke/fixture.sh prune` clears a large backlog without one. A copy whose directory is still present is kept for `SMOKE_PRUNE_MAX_AGE_SECONDS` (2 hours). Smoke stages now run in their own process groups and stop with everything they started. See `docs/OPERATIONS.md` § Full smoke and cloud canary.
 - The Makefile reads `.env` the way Compose does: `export`, spaces around `=`, one layer of quotes and inline ` #` comments now give the value the containers get. Before, `OPENCG__AUTH__MODE=oidc # bundled` left the bundled Keycloak out of `make up-d` while the services started in `oidc` mode, and quotes inside a value were deleted.
 - Intermittent React hydration error #418 in the admin UI under load (#2): 0 in 1,680 stressed loads on Next 16 vs 34 in 560 on 15.5.29. The e2e reload workaround is removed.
+- Code-graph rows and code chunks record the installed graphifyy release in `extractor_version`; they said `graphifyy/0.0.0` (`upgrade-graphifyy`). Each code file is now extracted once per ingest, not twice.
+- Shell-script symbol IDs no longer contain the temporary checkout path, so re-ingesting a shell script updates its chunks instead of adding new ones (`upgrade-graphifyy`).
+
+### Security
+
+- **graphifyy 0.9.129 fixes GHSA-pcc4-rvhr-2pr8** (`upgrade-graphifyy`). Before, a repository with capital-F Fortran sources (`.F`, `.F90`, ...) could make ingestion read a file from the ingestion host through an `#include` line, and store its content in the code graph. Because graphifyy's own filter doesn't cover every form the C preprocessor accepts, ingestion also never runs the preprocessor on repository content. Rebuild the ingestion image to take the fix: `docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev build ingestion`, then `make up-d`. `make up-d` on its own keeps the old image.
 
 ## [0.1.0] - 2026-11-10
 
