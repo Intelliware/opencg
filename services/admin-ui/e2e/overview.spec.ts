@@ -64,11 +64,10 @@ test("the Entities page's matching count equals the rows it pages through", asyn
   for (let offset = 0; offset < total; offset += limit) {
     await page.goto(`/entities?${filter}&limit=${limit}&offset=${offset}`);
     await expect(page.getByText(/ matching · showing /)).toContainText(`${total} matching`);
-    const hrefs = await page.locator('main a[href^="/entities/"]').evaluateAll((links) =>
-      links.map((a) => a.getAttribute("href")!),
-    );
-    // Each page is full until the last one, and no row appears twice.
-    expect(hrefs.length, `page at offset ${offset}`).toBe(Math.min(limit, total - offset));
+    const rows = page.locator('main a[href^="/entities/"]');
+    // Wait for the streamed rows before checking for duplicates.
+    await expect(rows, `page at offset ${offset}`).toHaveCount(Math.min(limit, total - offset));
+    const hrefs = await rows.evaluateAll((links) => links.map((a) => a.getAttribute("href")!));
     for (const href of hrefs) {
       expect(seen.has(href), `${href} on two pages`).toBe(false);
       seen.add(href);
