@@ -1,0 +1,12 @@
+import { PageHeader } from "@/components/PageHeader";
+import { PageSkeleton } from "@/components/PageSkeleton";
+import { PAGES } from "@/lib/pages";
+
+export default function Loading() {
+  return (
+    <>
+      <PageHeader {...PAGES.graph} />
+      <PageSkeleton variant="canvas" />
+    </>
+  );
+}

@@ -101,6 +101,12 @@ class _Span:
         return None
 
 
+def _cfg_with_chat() -> openCGConfig:
+    return openCGConfig.model_validate(
+        {"providers": {"chat": {"provider": "ollama", "base_url": "http://x", "model": "m"}}}
+    )
+
+
 class _Tracer:
     def start_as_current_span(self, name: str, **_kwargs) -> _Span:
         return _Span()
@@ -143,7 +149,7 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
     )
     parents, chunks = await pipeline_runner.ingest_documents(
         [doc],
-        cfg=openCGConfig(),
+        cfg=_cfg_with_chat(),
     )
 
     assert (parents, chunks) == (1, 2)
@@ -239,7 +245,7 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
 
     summary = await pipeline_runner.ingest_documents(
         [doc],
-        cfg=openCGConfig(),
+        cfg=_cfg_with_chat(),
         max_chunks=2,
     )
 

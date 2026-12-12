@@ -1,0 +1,67 @@
+import { AlertTriangle, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { TITLE_CLASS } from "@/components/PageHeader";
+import { cn } from "@/lib/utils";
+
+export interface ErrorStateProps {
+  title: string;
+  description?: ReactNode;
+  /**
+   * The ID to quote when reporting it: the server's error digest, or one the
+   * error boundary generated. `null` holds its place until it exists;
+   * leave it out where there is nothing to quote, as on the not-found page.
+   */
+  reference?: string | null;
+  icon?: LucideIcon;
+  /** `neutral` where nothing failed, such as an address that does not exist. */
+  tone?: "danger" | "neutral";
+  /** The way out: Retry, and links that stay inside the admin UI. */
+  children?: ReactNode;
+  /**
+   * `page` replaces the page, so its title is the `h1`. The overview's card
+   * variant arrives with `redesign-admin-overview`.
+   */
+  variant?: "page";
+  className?: string;
+}
+
+/** What a route shows when it cannot render, inside the shell (design D7). */
+export function ErrorState({
+  title,
+  description,
+  reference,
+  icon: Icon = AlertTriangle,
+  tone = "danger",
+  children,
+  className,
+}: ErrorStateProps) {
+  return (
+    <div className={cn("flex max-w-xl flex-col items-start gap-4 py-8", className)}>
+      <span
+        className={cn(
+          "flex h-10 w-10 items-center justify-center rounded-full",
+          tone === "danger" ? "bg-danger-subtle text-danger-fg" : "bg-muted text-fg-muted",
+        )}
+      >
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      <div className="space-y-1">
+        <h1 className={TITLE_CLASS}>{title}</h1>
+        {description ? <div className="text-sm text-fg-muted">{description}</div> : null}
+      </div>
+      {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
+      {reference === undefined ? null : (
+        <p className="text-xs text-fg-muted">
+          Reference{" "}
+          {reference === null ? (
+            // A fixed-width placeholder until the effect generates the ID.
+            <span className="inline-block h-4 w-[10ch] translate-y-0.5 rounded bg-muted align-baseline" aria-hidden />
+          ) : (
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{reference}</code>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
