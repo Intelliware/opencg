@@ -29,7 +29,7 @@ export function FilterChipBar({ options, selected, onToggle, label }: FilterChip
             type="button"
             onClick={() => onToggle(option.value)}
             aria-pressed={active}
-            className="focus-visible:outline-none"
+            className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             <Badge
               variant={active ? "default" : "outline"}
