@@ -6,6 +6,7 @@ import {
   ADMIN_URL,
   ALICE_STATE,
   BOB_STATE,
+  CAROL_STATE,
   OIDC_ISSUER,
   PIPELINE_URL,
   TEST_AUTH_MODE,
@@ -53,10 +54,13 @@ export default async function globalSetup() {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   const runId = `e2e-${stamp}-${process.pid}`;
   const uiRunId = `${runId}-ui`;
+  // A confidential:legal copy for the graph entitlement checks (oidc mode only).
+  const legalRunId = `${runId}-legal`;
 
   const teardown = async () => {
     fixture("remove", runId);
     fixture("remove", uiRunId);
+    if (TEST_AUTH_MODE === "oidc") fixture("remove", legalRunId);
     if (process.env.E2E_KEEP_OVERLAY !== "1") fixture("restore");
   };
 
@@ -68,9 +72,10 @@ export default async function globalSetup() {
     await Promise.all(ready);
 
     if (TEST_AUTH_MODE === "oidc") {
-      console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin) and bob (reader)`);
+      console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin), bob (reader) and carol (reader, legal)`);
       await saveSignedInState("alice", ALICE_STATE);
       await saveSignedInState("bob", BOB_STATE);
+      await saveSignedInState("carol", CAROL_STATE);
     }
 
     // Prune what earlier smoke and e2e runs left, so their identical copies don't
@@ -85,6 +90,15 @@ export default async function globalSetup() {
     // A second copy for ingestion.spec.ts to ingest through the UI, so that run
     // never touches the entities the other specs assert on.
     fixture("create", uiRunId);
+
+    if (TEST_AUTH_MODE === "oidc") {
+      fixture("create", legalRunId);
+      const legal = fixture("ingest", legalRunId, "stub", "confidential:legal");
+      if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(legal)) {
+        throw new Error(`confidential:legal fixture ingest produced no chunks:\n${legal}`);
+      }
+      process.env.E2E_LEGAL_RUN_ID = legalRunId;
+    }
   } catch (error) {
     // Playwright runs no teardown when global setup throws, so a failed setup
     // would otherwise leave the stack on the test overlays.

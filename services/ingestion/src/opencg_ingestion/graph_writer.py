@@ -19,6 +19,11 @@ Auto-confirm policy (D2 in design.md):
     EXTRACTED  → state="confirmed",  confidence=1.0
     INFERRED   → state="confirmed",  confidence=0.85
     AMBIGUOUS  → state="candidate",  confidence=0.5
+
+Each call replaces the file entity's whole contribution (`concept_source`,
+evidence and `entity_graph_state`, see graph_sources.py). Auto-confirmation
+says nothing about who may see a symbol: graph reads show it only to callers
+entitled to a current source.
 """
 
 from __future__ import annotations
@@ -32,6 +37,12 @@ from typing import Any
 from opencg_pipeline.graph.age import reflect_concept, reflect_edge
 from opencg_pipeline.storage.catalog import CatalogStore
 
+from opencg_ingestion.graph_sources import (
+    clear_contribution,
+    insert_evidence,
+    record_concept_source,
+    record_graph_state,
+)
 from opencg_ingestion.graphifyy_adapter import extractor_version
 
 log = logging.getLogger(__name__)
@@ -92,11 +103,14 @@ async def write_code_graph(
     tenant: str,
     file_entity_id: str,
     graphify_result: dict[str, Any],
+    content_hash: str,
+    classification: str,
 ) -> tuple[int, int]:
     """Persist nodes + edges into Postgres. Returns (concepts_written, edges_written).
 
     All writes happen in a single transaction obtained from the catalog's
-    pool, so a partial failure rolls back cleanly.
+    pool, so a partial failure rolls back cleanly. `content_hash` and
+    `classification` are the file revision graphifyy read.
     """
     code_nodes = [
         n
@@ -114,9 +128,12 @@ async def write_code_graph(
     pool = catalog._require_pool()
     concepts_written = 0
     edges_written = 0
+    version = extractor_version()
+    evidenced: set[str] = set()
 
     async with pool.acquire() as conn:
         async with conn.transaction():
+            await clear_contribution(conn, file_entity_id)
             for node in nodes:
                 label = node.get("label") or node.get("id") or ""
                 if not label:
@@ -162,6 +179,18 @@ async def write_code_graph(
                     tenant=tenant,
                     name=label,
                     state="confirmed",
+                )
+                await record_concept_source(
+                    conn,
+                    tenant=tenant,
+                    concept_id=concept_id,
+                    entity_id=file_entity_id,
+                    name=label,
+                    symbol_id=node["id"],
+                    symbol_kind=kind,
+                    extractor_version=version,
+                    content_hash=content_hash,
+                    classification=classification,
                 )
                 concepts_written += 1
 
@@ -210,6 +239,16 @@ async def write_code_graph(
                         name=target_label,
                         state="confirmed",
                     )
+                    await record_concept_source(
+                        conn,
+                        tenant=tenant,
+                        concept_id=target_concept_id,
+                        entity_id=file_entity_id,
+                        name=target_label,
+                        extractor_version=version,
+                        content_hash=content_hash,
+                        classification=classification,
+                    )
                     to_node = (target_concept_id, target_label)
                     id_to_concept[edge["target"]] = to_node
                     concepts_written += 1
@@ -251,18 +290,26 @@ async def write_code_graph(
                     state=state,
                     confidence=conf_value,
                 )
-                await conn.execute(
-                    """
-                    INSERT INTO opencg.relationship_evidence (
-                      edge_id, entity_id, span, extractor_version, confidence
-                    ) VALUES ($1, $2, $3, $4, $5)
-                    """,
-                    edge_id,
-                    file_entity_id,
-                    edge.get("source_location"),
-                    extractor_version(),
-                    conf_value,
-                )
+                if edge_id not in evidenced:
+                    evidenced.add(edge_id)
+                    await insert_evidence(
+                        conn,
+                        edge_id=edge_id,
+                        entity_id=file_entity_id,
+                        span=edge.get("source_location"),
+                        extractor_version=version,
+                        confidence=conf_value,
+                        content_hash=content_hash,
+                        classification=classification,
+                    )
                 edges_written += 1
+            await record_graph_state(
+                conn,
+                entity_id=file_entity_id,
+                content_hash=content_hash,
+                classification=classification,
+                writer="code",
+                extractor_version=version,
+            )
 
     return concepts_written, edges_written

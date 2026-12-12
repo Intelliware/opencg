@@ -225,7 +225,12 @@ async def test_smoke_fixture_yields_a_code_graph():
     catalog = CatalogStore("postgresql://unused")
     catalog._pool = _Pool(conn)  # type: ignore[assignment]
     concepts, edges = await write_code_graph(
-        catalog=catalog, tenant="t", file_entity_id="parent", graphify_result=graph
+        catalog=catalog,
+        tenant="t",
+        file_entity_id="parent",
+        graphify_result=graph,
+        content_hash="h",
+        classification="internal",
     )
     assert concepts >= 2
     assert edges >= 1

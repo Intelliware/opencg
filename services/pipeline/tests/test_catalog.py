@@ -536,6 +536,76 @@ def test_lexical_sql_filters_bind_as_text_arrays():
     assert "classification = ANY($5::text[])" in sql
 
 
+def _entity_row(**overrides: Any) -> dict[str, Any]:
+    row = {
+        "entity_id": "new-id",
+        "source": "git",
+        "source_uri": "git://x/doc.md#chunk=0",
+        "body": "text",
+        "content_hash": "h2",
+        "classification": "public",
+    }
+    row.update(overrides)
+    return row
+
+
+def _graph_deletes(conn: _Conn) -> list[tuple[str, tuple[Any, ...]]]:
+    return [(sql, args) for kind, sql, args in conn.calls if sql.lstrip().startswith("DELETE")]
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_content_change_deletes_graph_contributions():
+    previous = {"entity_id": "kept-id", "content_hash": "h1", "classification": "public"}
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is True
+    deletes = _graph_deletes(conn)
+    assert [sql for sql, _ in deletes] == [
+        "DELETE FROM opencg.concept_source WHERE entity_id = $1",
+        "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1",
+        "DELETE FROM opencg.entity_graph_state WHERE entity_id = $1",
+    ]
+    # The upsert keeps the stored entity id, so the deletes use it.
+    assert all(args == ("kept-id",) for _, args in deletes)
+    assert "FOR UPDATE" in conn.calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_classification_change_deletes_graph_contributions():
+    previous = {
+        "entity_id": "kept-id",
+        "content_hash": "h2",
+        "classification": "confidential:legal",
+    }
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is True
+    assert len(_graph_deletes(conn)) == 3
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_unchanged_reingest_keeps_graph_contributions():
+    previous = {"entity_id": "kept-id", "content_hash": "h2", "classification": "public"}
+    conn = _Conn(fetchrow_rows=[previous])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is False
+    assert _graph_deletes(conn) == []
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_new_row_deletes_nothing():
+    conn = _Conn(fetchrow_rows=[None])
+    changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
+
+    assert changed is False
+    assert _graph_deletes(conn) == []
+    upsert = next(args for kind, sql, args in conn.calls if "INSERT INTO opencg.entity" in sql)
+    assert upsert[9] == "public"
+
+
 @pytest.mark.asyncio
 async def test_live_child_ids_reads_live_chunks_of_one_parent():
     conn = _Conn(fetch_rows=[[{"entity_id": "c1"}, {"entity_id": "c2"}]])
@@ -550,6 +620,10 @@ async def test_live_child_ids_reads_live_chunks_of_one_parent():
 
 
 # --- descriptions (add-entity-descriptions) -----------------------------------
+
+
+def _upsert(conn: _Conn) -> tuple[str, str, tuple[Any, ...]]:
+    return next(c for c in conn.calls if c[0] == "execute" and "INSERT INTO opencg.entity" in c[1])
 
 
 @pytest.mark.asyncio
@@ -567,7 +641,7 @@ async def test_insert_entity_binds_description_and_owner():
         description="How employees report suspected wrongdoing.",
         metadata={"description_source": "front_matter", "front_matter": {"doc_type": "policy"}},
     )
-    kind, sql, args = conn.calls[0]
+    kind, sql, args = _upsert(conn)
     assert kind == "execute"
     assert "owner, metadata, description" in sql
     assert args[10] == "Chief Human Resources Officer"
@@ -581,7 +655,7 @@ async def test_insert_entity_upsert_keeps_an_edited_description():
     await _store_with(conn).insert_entity(
         tenant="default", entity_id="e1", source="git", source_uri="u", body="b", content_hash="h"
     )
-    sql = conn.calls[0][1]
+    sql = _upsert(conn)[1]
     edited = "opencg.entity.metadata->>'description_source' = 'edited'"
     assert f"description = CASE WHEN {edited}" in sql
     assert "THEN opencg.entity.description" in sql
@@ -590,7 +664,7 @@ async def test_insert_entity_upsert_keeps_an_edited_description():
     assert "'description_derived_source', EXCLUDED.metadata->'description_source'" in sql
     assert "'description_edited_by', opencg.entity.metadata->'description_edited_by'" in sql
     assert "owner = EXCLUDED.owner" in sql
-    assert conn.calls[0][2][12] is None  # no description given
+    assert _upsert(conn)[2][12] is None  # no description given
 
 
 @pytest.mark.asyncio

@@ -29,6 +29,10 @@ FULL = {
     ("audit_log", "auth_method"),
     ("access_audit_log", "id"),
     ("entity", "search_tsv"),
+    ("concept_source", "concept_id"),
+    ("entity_graph_state", "entity_id"),
+    ("concept", "owner_name"),
+    ("relationship_evidence", "entity_content_hash"),
     ("entity", "description"),
     ("entity_edit_log", "edit_id"),
     ("entity", "understanding"),
@@ -69,6 +73,7 @@ async def test_pre_060_volume_names_both_scripts():
         "060_audit_cost.sql",
         "070_access_audit.sql",
         "080_retrieval_fts.sql",
+        "085_concept_source.sql",
         "096_entity_description.sql",
         "097_document_understanding.sql",
         "110_connector_state.sql",
@@ -81,6 +86,25 @@ async def test_missing_search_column_names_080():
     missing = await schema.missing_schema(_Conn(FULL - {("entity", "search_tsv")}))
     assert missing == {"080_retrieval_fts.sql": ["opencg.entity.search_tsv"]}
     assert "make db-apply SQL=080_retrieval_fts.sql" in schema.describe(missing)
+
+
+async def test_pre_085_volume_names_the_graph_entitlement_script():
+    graph = {
+        ("concept_source", "concept_id"),
+        ("entity_graph_state", "entity_id"),
+        ("concept", "owner_name"),
+        ("relationship_evidence", "entity_content_hash"),
+    }
+    missing = await schema.missing_schema(_Conn(FULL - graph))
+    assert missing == {
+        "085_concept_source.sql": [
+            "opencg.concept_source",
+            "opencg.entity_graph_state",
+            "opencg.concept.owner_name",
+            "opencg.relationship_evidence.entity_content_hash",
+        ]
+    }
+    assert "make db-apply SQL=085_concept_source.sql" in schema.describe(missing)
 
 
 async def test_missing_description_column_names_096():

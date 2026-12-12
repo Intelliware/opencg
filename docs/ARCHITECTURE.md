@@ -133,7 +133,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -200,7 +200,8 @@ Common `metadata` keys:
 
 **`opencg.concept`** holds the graph nodes.
 
-- **Columns:** `concept_id` PK, `tenant`, `name`, `dedupe_key` (unique per tenant), `description`, `aliases text[]`, `state`, `confidence`, `extractor_version`, `symbol_id`, `symbol_kind`, `source_entity_id`, `created_at`, `updated_at`, `tombstoned_at`.
+- **Columns:** `concept_id` PK, `tenant`, `name`, `dedupe_key` (unique per tenant), `description`, `aliases text[]`, `state`, `confidence`, `extractor_version`, `symbol_id`, `symbol_kind`, `source_entity_id`, `owner_name`, `owner_description`, `owner_aliases text[]`, `created_at`, `updated_at`, `tombstoned_at`.
+- **Merged and owner fields:** `name`, `description` and `aliases` merge what every document said, so the API never returns them directly (see [Who sees which graph items](#who-sees-which-graph-items)). The `owner_*` columns hold values a reviewer set by hand, which every caller who can see the concept gets.
 - **States:** `candidate`, `confirmed` or `tombstoned`.
 - **Indexes:** `(tenant, state)`; `(tenant, symbol_id)` where set.
 
@@ -210,7 +211,16 @@ Common `metadata` keys:
 - **Constraints:** `(tenant, from, type, to)` is unique.
 - **Indexes:** `(state, confidence desc)`, `from_concept_id`, `to_concept_id`.
 
-**`opencg.relationship_evidence`** records which chunks support an edge. Columns: `evidence_id` bigserial PK, `edge_id` (→ `relationship_edge`, on delete cascade), `entity_id` (→ `entity`), `span`, `extractor_version`, `confidence`, `created_at`. Indexes: `edge_id`, `entity_id`.
+**`opencg.relationship_evidence`** records which chunks support an edge. Columns: `evidence_id` bigserial PK, `edge_id` (→ `relationship_edge`, on delete cascade), `entity_id` (→ `entity`), `span`, `extractor_version`, `confidence`, `entity_content_hash`, `entity_classification`, `created_at`. Indexes: `edge_id`, `entity_id`.
+
+**`opencg.concept_source`** records what each document said about a concept: one row per concept and entity.
+
+- **Columns:** `tenant`, `concept_id` (→ `concept`, on delete cascade), `entity_id` (→ `entity`), `name`, `description`, `aliases text[]`, `symbol_id`, `symbol_kind`, `extractor_version`, `entity_content_hash`, `entity_classification`, `first_seen_at`, `last_seen_at`.
+- **Keys:** primary key `(concept_id, entity_id)`; index on `entity_id`.
+
+**`opencg.entity_graph_state`** records the last graph extraction of each entity, even one that found nothing. Columns: `entity_id` PK (→ `entity`), `content_hash`, `classification`, `writer` (`text` or `code`), `extractor_version`, `recorded_at`. `re-extract` skips a chunk whose record matches its current text, classification and extractor version.
+
+**Revision binding.** `concept_source` and `relationship_evidence` rows store the entity's `content_hash` and `classification` when they were written. A row counts only while both still match the entity. Re-ingesting a document with new text or a new classification also deletes its rows and its `entity_graph_state` record, and extraction writes fresh ones.
 
 **`opencg.graph_audit_log`** records every graph state change.
 
@@ -237,7 +247,20 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 - **Removed source content is tombstoned.** After a complete git run (every file processed, no limit reached), each live entity under the repository's `git://<repo-name>/` prefix that the run did not write is tombstoned, chunks first, with one access audit row each, and its chunks' vector points are deleted. Failed or truncated runs, unreadable files and rows written after the run started are never tombstoned.
 - **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.
 - **Graph states.** Code relationships from graphifyy are written `confirmed`. Relationships extracted from text stay `candidate` until an operator promotes them. Those below `OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE` (0.6) or with an unknown type are dropped.
+- **Graph entitlement.** Graph routes show each caller only concepts and edges backed by documents that caller may read; see the next section.
 - **Extraction is best-effort.** Extractor failures are logged and counted, and never fail an ingest.
 - **Audit logs are append-only.** Database triggers enforce it; corrections are new rows.
 - **Token accounting.** Every model call records its tokens on its OTel span and in `opencg_tokens_total`.
 - **"Run now" URL guard.** URLs must be `https`, `ssh`, `git` or `user@host:path`, and must resolve to public addresses unless listed in `OPENCG__INGESTION__GIT__ALLOWED_HOSTS`. They may not embed a password, start with `-`, or use `ext::` or `file://`. Local paths are allowed only under `OPENCG__INGESTION__GIT__LOCAL_ROOTS`.
+
+## Who sees which graph items
+
+A concept such as "Payments API" can be mentioned by a public runbook and by a confidential legal memo. openCG keeps what each document said about it (`concept_source`) and which documents support each edge (`relationship_evidence`), and builds every graph response from the documents the caller may read. The rule is the same as for retrieval: one OPA `opencg.entitlement` call per request decides every document involved.
+
+- **Concepts.** A concept is visible when at least one current document behind it is readable. Its name, description, aliases and code symbol come only from those documents, plus any value a reviewer set by hand. A reader who only sees the runbook never sees the memo's description or a name that came only from the memo.
+- **Edges.** An edge is visible when both its concepts are visible and at least one readable document supports it. Its evidence list and confidence use only those documents.
+- **Hidden means missing.** A hidden concept or edge gets the same response as one that doesn't exist, on reads and on writes. Traversal walks only visible items, so a hidden concept never joins two visible ones.
+- **Current rows only.** A row written for an older version or classification of its document doesn't count, so a document reclassified to `confidential:legal` stops contributing to readers straight away.
+- **No admin bypass.** `admin` reviews the graph but sees confidential concepts only with the matching domain role.
+
+Lists read a bounded window of matching rows (`OPENCG__GRAPH__LIST_SCAN_LIMIT`) and count only the visible ones, so a search for a confidential codename answers exactly as a search for a word nobody used. The `pipeline.graph_entitle` span records how many documents each decision covered and how long it took.

@@ -234,6 +234,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - git ingestion with code and text knowledge-graph extraction, run once or kept in sync on a schedule;
 - a short description and a rated, model-written understanding of every document, with a quality score from the ratings;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
+- knowledge-graph reads and edits under the same entitlement, so each person sees only concepts and edges backed by documents they may read (since 2026-12-10). This adds a database script, `085_concept_source.sql`, with two tables that record what each document said about each concept and when each document was last extracted. A stack created before then needs that script and a re-extraction; see [upgrading a stack that already has a graph](./docs/OPERATIONS.md#upgrading-a-stack-that-already-has-a-graph);
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, structured JSON logs from every service, and optional Prometheus, Tempo, Loki and Grafana for metrics, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
 

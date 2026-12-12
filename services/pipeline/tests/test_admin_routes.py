@@ -496,6 +496,25 @@ def test_entity_reads_fail_closed_with_the_generic_body():
             assert "secret" not in resp.text
 
 
+class _UndecidedOpa(FakeOpa):
+    """The real client's failure when OPA leaves a candidate without a decision."""
+
+    async def entitle(self, *, identity, auth_method, request, candidates):
+        cands = list(candidates)
+        self.entitle_calls.append({"candidates": cands})
+        raise PolicyUnavailable(f"OPA gave no decision for candidate {cands[0]['entity_id']}")
+
+
+def test_undecided_candidate_id_is_not_in_the_503_body():
+    client = _mount(
+        catalog=FakeCatalog(get_result=_legal_row("5f0c2c1e-undecided")), opa=_UndecidedOpa()
+    )
+    resp = client.get("/entities/5f0c2c1e-undecided")
+    assert resp.status_code == 503
+    assert "5f0c2c1e-undecided" not in resp.text
+    assert resp.json()["detail"]["message"] == "access policy unavailable"
+
+
 def test_entity_sources_counts_and_sort_order():
     catalog = _catalogue(visible=0, hidden_newest=50)
     catalog.rows += [_row(f"w{i}", "internal", source="wiki") for i in range(3)]

@@ -1,4 +1,11 @@
-"""Re-run text graph extraction over existing catalog chunks."""
+"""Re-run text graph extraction over existing catalog chunks.
+
+A chunk is skipped only when `opencg.entity_graph_state` holds a record for its
+current `content_hash` and `classification` at the current or a newer extractor
+version, so chunks extracted before those records existed (including ones that
+yielded concepts but no edges) are processed. `force` re-extracts every
+selected chunk.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from opencg_pipeline.graph.extract import extract_for_chunk
+from opencg_pipeline.providers import ChatProvider
 from opencg_pipeline.registry import build_chat
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import openCGConfig
@@ -40,11 +48,22 @@ def version_is_current_or_newer(existing: str | None, current: str) -> bool:
     return existing == current
 
 
+def is_current(row: dict, version: str) -> bool:
+    """True when the chunk's graph record matches its revision at `version` or newer."""
+    return (
+        row.get("state_content_hash") is not None
+        and row.get("state_content_hash") == row.get("content_hash")
+        and row.get("state_classification") == row.get("classification")
+        and version_is_current_or_newer(row.get("state_extractor_version"), version)
+    )
+
+
 async def reextract_chunks(
     cfg: openCGConfig,
     *,
     source: str | None = None,
     since: datetime | None = None,
+    force: bool = False,
 ) -> ReextractSummary:
     chat = build_chat(cfg.endpoint_for("chat")) if cfg.providers.extraction.enabled else None
     if chat is None:
@@ -60,38 +79,59 @@ async def reextract_chunks(
             source=source,
             since=since,
         )
-        summary = ReextractSummary()
-        for row in rows:
-            if version_is_current_or_newer(row.get("extractor_version"), version):
-                summary.skipped += 1
-                continue
-            try:
-                result, _ = await extract_for_chunk(
-                    chunk_text=row["body"],
-                    chunk_entity_id=row["entity_id"],
-                    vocabulary=vocabulary,
-                    chat=chat,
-                    tenant=cfg.tenant,
-                    min_confidence=cfg.providers.extraction.min_confidence,
-                    timeout_seconds=cfg.providers.extraction.timeout_seconds,
-                )
-                await write_text_graph(
-                    catalog=catalog,
-                    tenant=cfg.tenant,
-                    chunk_entity_id=row["entity_id"],
-                    result=result,
-                    extractor_version=version,
-                )
-                summary.succeeded += 1
-            except Exception as exc:
-                summary.failed += 1
-                log.warning(
-                    "re-extract failed for chunk %s: %s", row["entity_id"], type(exc).__name__
-                )
-        return summary
+        return await reextract_rows(
+            catalog,
+            chat,
+            rows,
+            cfg=cfg,
+            vocabulary=vocabulary,
+            version=version,
+            force=force,
+        )
     finally:
         await chat.close()
         await catalog.close()
+
+
+async def reextract_rows(
+    catalog: CatalogStore,
+    chat: ChatProvider,
+    rows: list[dict],
+    *,
+    cfg: openCGConfig,
+    vocabulary: list[str],
+    version: str,
+    force: bool,
+) -> ReextractSummary:
+    summary = ReextractSummary()
+    for row in rows:
+        if not force and is_current(row, version):
+            summary.skipped += 1
+            continue
+        try:
+            result, _ = await extract_for_chunk(
+                chunk_text=row["body"],
+                chunk_entity_id=row["entity_id"],
+                vocabulary=vocabulary,
+                chat=chat,
+                tenant=cfg.tenant,
+                min_confidence=cfg.providers.extraction.min_confidence,
+                timeout_seconds=cfg.providers.extraction.timeout_seconds,
+            )
+            await write_text_graph(
+                catalog=catalog,
+                tenant=cfg.tenant,
+                chunk_entity_id=row["entity_id"],
+                result=result,
+                extractor_version=version,
+                content_hash=row["content_hash"],
+                classification=row["classification"],
+            )
+            summary.succeeded += 1
+        except Exception as exc:
+            summary.failed += 1
+            log.warning("re-extract failed for chunk %s: %s", row["entity_id"], type(exc).__name__)
+    return summary
 
 
 def reextract_sync(
@@ -99,8 +139,9 @@ def reextract_sync(
     *,
     source: str | None = None,
     since: datetime | None = None,
+    force: bool = False,
 ) -> ReextractSummary:
-    return asyncio.run(reextract_chunks(cfg, source=source, since=since))
+    return asyncio.run(reextract_chunks(cfg, source=source, since=since, force=force))
 
 
 async def _list_chunks(
@@ -126,15 +167,13 @@ async def _list_chunks(
         rows = await conn.fetch(
             f"""
             SELECT entity.entity_id::text, entity.body,
-                   latest.extractor_version
+                   entity.content_hash, entity.classification,
+                   state.content_hash AS state_content_hash,
+                   state.classification AS state_classification,
+                   state.extractor_version AS state_extractor_version
             FROM opencg.entity entity
-            LEFT JOIN LATERAL (
-              SELECT evidence.extractor_version
-              FROM opencg.relationship_evidence evidence
-              WHERE evidence.entity_id = entity.entity_id
-              ORDER BY evidence.created_at DESC, evidence.evidence_id DESC
-              LIMIT 1
-            ) latest ON TRUE
+            LEFT JOIN opencg.entity_graph_state state
+              ON state.entity_id = entity.entity_id
             WHERE {' AND '.join(clauses)}
             ORDER BY entity.updated_at, entity.entity_id
             """,

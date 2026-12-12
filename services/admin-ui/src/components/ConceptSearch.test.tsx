@@ -35,4 +35,14 @@ describe("ConceptSearch", () => {
     fireEvent.change(screen.getByLabelText("Search concepts"), { target: { value: "zzz" } });
     expect(await screen.findByText("No matches")).toBeInTheDocument();
   });
+
+  it("reports a policy outage instead of no matches", async () => {
+    global.fetch = vi.fn(async () =>
+      Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 }),
+    ) as unknown as typeof fetch;
+    render(<ConceptSearch onSelect={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Search concepts"), { target: { value: "falcon" } });
+    expect(await screen.findByText("Access policy unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("No matches")).not.toBeInTheDocument();
+  });
 });

@@ -22,7 +22,17 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth/oidc", () => ({ refreshTokens: vi.fn() }));
 
-const { listEntities, listEntitySources, topSources, tombstoneEntity, runGit } = await import("./api");
+const {
+  listEntities,
+  listEntitySources,
+  topSources,
+  tombstoneEntity,
+  runGit,
+  listGraphConcepts,
+  traverseGraph,
+  getGraphConcept,
+} = await import("./api");
+const { PolicyUnavailableError } = await import("./policy");
 const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
@@ -187,6 +197,33 @@ describe("pipeline calls in oidc mode", () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("graph reads during a policy outage", () => {
+  const outage = () =>
+    Response.json(
+      { detail: { code: "policy_unavailable", message: "access policy unavailable" } },
+      { status: 503 },
+    );
+
+  it("throw PolicyUnavailableError instead of returning an empty graph", async () => {
+    fetchMock.mockImplementation(async () => outage());
+    await expect(listGraphConcepts({ search: "falcon" })).rejects.toBeInstanceOf(PolicyUnavailableError);
+    await expect(traverseGraph({ conceptId: "c1" })).rejects.toBeInstanceOf(PolicyUnavailableError);
+    await expect(getGraphConcept("c1")).rejects.toBeInstanceOf(PolicyUnavailableError);
+  });
+
+  it("keep other failures as an empty result", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ detail: "boom" }, { status: 503 }));
+    await expect(listGraphConcepts()).resolves.toEqual({ items: [], total: 0 });
+    fetchMock.mockImplementation(async () => Response.json({ detail: "concept not found" }, { status: 404 }));
+    await expect(getGraphConcept("hidden")).resolves.toBeNull();
+  });
+
+  it("pass has_more through on a list", async () => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0, has_more: false, limit: 50, offset: 0 }));
+    await expect(listGraphConcepts()).resolves.toMatchObject({ total: 0, has_more: false });
   });
 });
 

@@ -408,6 +408,12 @@ class TelemetryCfg(BaseModel):
         return value
 
 
+class GraphCfg(BaseModel):
+    # Graph lists filter by entitlement in a bounded window of matching rows
+    # (add-graph-entitlement, design D7); `total` counts visible rows in it.
+    list_scan_limit: int = Field(default=1000, ge=1)
+
+
 class IngestionGitCfg(BaseModel):
     # Guards for URLs submitted over the HTTP API (admin UI "Run now") and for
     # every run of a configured git source.
@@ -567,6 +573,7 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+    graph: GraphCfg = Field(default_factory=GraphCfg)
 
     @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:

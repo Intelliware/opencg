@@ -8,6 +8,9 @@ Differences from the code writer:
 - The mapping pass is trivial: relation names are already in-vocabulary
   thanks to `filter_result` in the extractor.
 - All writes use a single Postgres transaction; partial failure rolls back.
+- Each call replaces the chunk's whole contribution: its `concept_source`
+  and evidence rows, bound to the chunk revision the extractor read, and its
+  `entity_graph_state` record, also for an empty result (graph_sources.py).
 """
 
 from __future__ import annotations
@@ -21,6 +24,13 @@ from typing import Any
 from opencg_pipeline.graph.age import reflect_concept, reflect_edge
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import ExtractionResult
+
+from opencg_ingestion.graph_sources import (
+    clear_contribution,
+    insert_evidence,
+    record_concept_source,
+    record_graph_state,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,20 +59,26 @@ async def write_text_graph(
     chunk_entity_id: str,
     result: ExtractionResult,
     extractor_version: str,
+    content_hash: str,
+    classification: str,
 ) -> tuple[int, int]:
-    """Persist the LLM-extracted concepts + edges. Returns (concepts, edges)."""
-    if not result.concepts and not result.relations:
-        return 0, 0
+    """Replace the chunk's contribution with this result. Returns (concepts, edges).
 
+    `content_hash` and `classification` are the chunk revision the extractor
+    read; every row written is bound to them.
+    """
     pool = catalog._require_pool()
     concepts_written = 0
     edges_written = 0
     # Track which concept names we've inserted in this batch so subsequent
     # relation endpoint inserts can resolve without a SELECT round-trip.
     name_to_id: dict[str, str] = {}
+    evidenced: set[str] = set()
+    binding = {"content_hash": content_hash, "classification": classification}
 
     async with pool.acquire() as conn:
         async with conn.transaction():
+            await clear_contribution(conn, chunk_entity_id)
             for c in result.concepts:
                 dedupe = _normalize(c.name)
                 if not dedupe:
@@ -108,6 +124,17 @@ async def write_text_graph(
                     name=c.name.strip(),
                     state=str(stored_concept["state"]),
                 )
+                await record_concept_source(
+                    conn,
+                    tenant=tenant,
+                    concept_id=concept_id,
+                    entity_id=chunk_entity_id,
+                    name=c.name.strip(),
+                    description=c.description,
+                    aliases=list(c.aliases),
+                    extractor_version=extractor_version,
+                    **binding,
+                )
                 concepts_written += 1
 
             for r in result.relations:
@@ -124,6 +151,7 @@ async def write_text_graph(
                     dedupe=from_dedupe,
                     extractor_version=extractor_version,
                     chunk_entity_id=chunk_entity_id,
+                    **binding,
                 )
                 name_to_id.setdefault(from_dedupe, from_id)
                 to_id = name_to_id.get(to_dedupe) or await _ensure_concept(
@@ -133,6 +161,7 @@ async def write_text_graph(
                     dedupe=to_dedupe,
                     extractor_version=extractor_version,
                     chunk_entity_id=chunk_entity_id,
+                    **binding,
                 )
                 name_to_id.setdefault(to_dedupe, to_id)
                 edge_id = _edge_uuid(tenant, from_id, r.relation, to_id)
@@ -168,19 +197,25 @@ async def write_text_graph(
                     state=str(stored_edge["state"]),
                     confidence=float(stored_edge["confidence"]),
                 )
-                await conn.execute(
-                    """
-                    INSERT INTO opencg.relationship_evidence (
-                      edge_id, entity_id, span, extractor_version, confidence
-                    ) VALUES ($1, $2, $3, $4, $5)
-                    """,
-                    edge_id,
-                    chunk_entity_id,
-                    r.evidence_span,
-                    extractor_version,
-                    float(r.confidence),
-                )
+                if edge_id not in evidenced:
+                    evidenced.add(edge_id)
+                    await insert_evidence(
+                        conn,
+                        edge_id=edge_id,
+                        entity_id=chunk_entity_id,
+                        span=r.evidence_span,
+                        extractor_version=extractor_version,
+                        confidence=float(r.confidence),
+                        **binding,
+                    )
                 edges_written += 1
+            await record_graph_state(
+                conn,
+                entity_id=chunk_entity_id,
+                writer="text",
+                extractor_version=extractor_version,
+                **binding,
+            )
     return concepts_written, edges_written
 
 
@@ -192,7 +227,10 @@ async def _ensure_concept(
     dedupe: str,
     extractor_version: str,
     chunk_entity_id: str,
+    content_hash: str,
+    classification: str,
 ) -> str:
+    """A concept the chunk mentions only as a relation endpoint: a name-only source."""
     concept_id = _concept_uuid(tenant, dedupe)
     stored_concept = await conn.fetchrow(
         """
@@ -227,6 +265,16 @@ async def _ensure_concept(
         tenant=tenant,
         name=name.strip(),
         state=str(stored_concept["state"]),
+    )
+    await record_concept_source(
+        conn,
+        tenant=tenant,
+        concept_id=concept_id,
+        entity_id=chunk_entity_id,
+        name=name.strip(),
+        extractor_version=extractor_version,
+        content_hash=content_hash,
+        classification=classification,
     )
     return concept_id
 

@@ -73,6 +73,9 @@ class _Pool:
         return _Acquire(self._conn)
 
 
+BINDING = {"content_hash": "hash-1", "classification": "confidential:legal"}
+
+
 def _catalog(conn: _Conn) -> CatalogStore:
     catalog = CatalogStore("postgresql://unused")
     catalog._pool = _Pool(conn)  # type: ignore[assignment]
@@ -112,6 +115,7 @@ async def test_writes_normalized_concepts_edge_evidence_and_age():
         chunk_entity_id="chunk-1",
         result=_result(),
         extractor_version="text-extractor/gemma3:4b",
+        **BINDING,
     )
 
     assert (concepts, edges) == (2, 1)
@@ -146,6 +150,7 @@ async def test_uses_authoritative_concept_ids_after_dedupe_conflict():
         chunk_entity_id="chunk-1",
         result=_result(),
         extractor_version="text-extractor/test",
+        **BINDING,
     )
 
     edge_insert = next(
@@ -179,6 +184,7 @@ async def test_invalid_vocabulary_name_rolls_back_transaction():
             chunk_entity_id="chunk-1",
             result=result,
             extractor_version="text-extractor/test",
+            **BINDING,
         )
 
     assert conn.rolled_back
@@ -200,6 +206,121 @@ async def test_age_failure_rolls_back_transaction(monkeypatch):
             chunk_entity_id="chunk-1",
             result=_result(),
             extractor_version="text-extractor/test",
+            **BINDING,
         )
 
     assert conn.rolled_back
+
+
+def _sql_index(conn: _Conn, needle: str) -> int:
+    return next(i for i, (sql, _) in enumerate(conn.statements) if needle in sql)
+
+
+def _args_of(conn: _Conn, needle: str) -> list[tuple[object, ...]]:
+    return [args for sql, args in conn.statements if needle in sql]
+
+
+@pytest.mark.asyncio
+async def test_replaces_the_chunks_contribution_bound_to_its_revision():
+    conn = _Conn()
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=_result(),
+        extractor_version="text-extractor/v1/test",
+        **BINDING,
+    )
+
+    # The chunk's earlier rows go first, in the same transaction.
+    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("chunk-1",)]
+    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("chunk-1",)]
+    first_insert = _sql_index(conn, "INSERT INTO opencg.concept (")
+    assert _sql_index(conn, "DELETE FROM opencg.relationship_evidence") < first_insert
+
+    sources = _args_of(conn, "INSERT INTO opencg.concept_source")
+    # (tenant, concept_id, entity_id, name, description, aliases, symbol_id,
+    #  symbol_kind, extractor_version, entity_content_hash, entity_classification)
+    assert [(a[2], a[3], a[4], a[5]) for a in sources] == [
+        ("chunk-1", "Prompt   Caching", "Caches model prompts.", ["prompt cache"]),
+        ("chunk-1", "Token Store", None, []),
+    ]
+    assert all(a[9:] == ("hash-1", "confidential:legal") for a in sources)
+
+    evidence = _args_of(conn, "INSERT INTO opencg.relationship_evidence")
+    assert len(evidence) == 1
+    assert evidence[0][1] == "chunk-1"
+    assert evidence[0][5:] == ("hash-1", "confidential:legal")
+
+    state = _args_of(conn, "INSERT INTO opencg.entity_graph_state")
+    assert state == [("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test")]
+    assert conn.tx_started and conn.tx_finished and not conn.rolled_back
+
+
+@pytest.mark.asyncio
+async def test_empty_result_still_clears_and_records_the_extraction():
+    conn = _Conn()
+    counts = await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=ExtractionResult(),
+        extractor_version="text-extractor/v1/test",
+        **BINDING,
+    )
+
+    assert counts == (0, 0)
+    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("chunk-1",)]
+    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("chunk-1",)]
+    assert not _args_of(conn, "INSERT INTO opencg.concept_source")
+    assert _args_of(conn, "INSERT INTO opencg.entity_graph_state") == [
+        ("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_relation_only_endpoint_gets_a_name_only_source():
+    conn = _Conn()
+    result = ExtractionResult.model_validate(
+        {
+            "concepts": [{"name": "Payments API", "description": "Public API"}],
+            "relations": [
+                {
+                    "from": "Payments API",
+                    "relation": "depends_on",
+                    "to": "Ledger",
+                    "confidence": 0.8,
+                }
+            ],
+        }
+    )
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=result,
+        extractor_version="text-extractor/v1/test",
+        **BINDING,
+    )
+
+    sources = _args_of(conn, "INSERT INTO opencg.concept_source")
+    ledger = next(a for a in sources if a[3] == "Ledger")
+    assert ledger[4] is None and ledger[5] == []
+    assert ledger[9:] == ("hash-1", "confidential:legal")
+
+
+@pytest.mark.asyncio
+async def test_repeated_relation_in_one_chunk_writes_one_evidence_row():
+    conn = _Conn()
+    result = _result()
+    result.relations.append(result.relations[0].model_copy())
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=result,
+        extractor_version="text-extractor/v1/test",
+        **BINDING,
+    )
+
+    assert len(_args_of(conn, "INSERT INTO opencg.relationship_evidence")) == 1

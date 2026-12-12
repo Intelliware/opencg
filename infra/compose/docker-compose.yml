@@ -347,6 +347,7 @@ services:
       OPENCG__RETRIEVAL__RERANK__ENABLED:
       OPENCG__RETRIEVAL__COMPRESSION__ENABLED:
       OPENCG__RETRIEVAL__SUPERSESSION__ENABLED:
+      OPENCG__GRAPH__LIST_SCAN_LIMIT:
       # Read only to warn at start-up when no chat model is configured.
       OPENCG__PROVIDERS__CHAT__PROVIDER:
       OPENCG__PROVIDERS__CHAT__BASE_URL:

@@ -1061,6 +1061,87 @@ else
   skip_auth "graph_audit_log actor is the service account"
 fi
 
+if oidc; then
+  say "Graph entitlement: opencg-smoke does not see the confidential:legal run's graph"
+  LEGAL_CONCEPTS="$(psql_value "
+    SELECT string_agg(concept_id::text, ' ' ORDER BY name)
+    FROM opencg.concept
+    WHERE name IN ('Smoke catalogue $LEGAL_RUN_ID', 'Context windows $LEGAL_RUN_ID')
+  ")"
+  read -r LEGAL_CONCEPT _ <<<"$LEGAL_CONCEPTS"
+  [ -n "$LEGAL_CONCEPT" ] || fail "the confidential:legal copy produced no text concepts for $LEGAL_RUN_ID"
+  # An edge evidenced only by the legal copy: hidden from opencg-smoke.
+  LEGAL_EDGE="$(psql_value "
+    SELECT e.edge_id
+    FROM opencg.relationship_edge e
+    WHERE e.from_concept_id::text = ANY(string_to_array('$LEGAL_CONCEPTS', ' '))
+      AND NOT EXISTS (
+        SELECT 1 FROM opencg.relationship_evidence ev
+        WHERE ev.edge_id = e.edge_id
+          AND NOT (ev.entity_id::text = ANY(string_to_array('$LEGAL_IDS', ' ')))
+      )
+    LIMIT 1
+  ")"
+  [ -n "$LEGAL_EDGE" ] || fail "no edge evidenced only by the confidential:legal copy"
+
+  graph_status() { acurl_as "$1" -s -o /dev/null -w '%{http_code}' "$PIPELINE_URL$2"; }
+  # Same body shape as for a run ID nobody ingested.
+  acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/concepts?search=$LEGAL_RUN_ID&limit=200" | python3 -c '
+import json, sys
+body = json.load(sys.stdin)
+assert body["items"] == [] and body["total"] == 0 and body["has_more"] is False, body
+' || fail "opencg-smoke's concept search for $LEGAL_RUN_ID returned concepts"
+  [ "$(graph_status opencg-smoke "/graph/concepts/$LEGAL_CONCEPT")" = 404 ] \
+    || fail "opencg-smoke got the legal concept $LEGAL_CONCEPT by ID (want 404)"
+  [ "$(graph_status opencg-smoke "/graph/traverse?concept_id=$LEGAL_CONCEPT&depth=2&include_candidates=true")" = 404 ] \
+    || fail "opencg-smoke traversed from the legal concept $LEGAL_CONCEPT (want 404)"
+  for state in candidate confirmed; do
+    acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/edges?state=$state&limit=200" | python3 -c '
+import json, sys
+legal = set(sys.argv[1].split())
+cited = [e["edge_id"] for e in json.load(sys.stdin)["items"] if legal & set(e.get("evidence_entity_ids") or [])]
+assert not cited, f"edges citing confidential:legal entities: {cited}"
+' "$LEGAL_IDS" || fail "opencg-smoke saw $state edges citing the confidential:legal copy"
+  done
+
+  PROMOTE_CODE="$(acurl_as opencg-smoke -s -o /dev/null -w '%{http_code}' \
+    -X POST "$PIPELINE_URL/graph/edges/$LEGAL_EDGE/promote" -H 'content-type: application/json' -d '{}')"
+  [ "$PROMOTE_CODE" = 404 ] || fail "opencg-smoke promoting the legal-only edge $LEGAL_EDGE returned $PROMOTE_CODE (want 404)"
+  LEGAL_EDGE_STATE="$(psql_value "SELECT state FROM opencg.relationship_edge WHERE edge_id = '$LEGAL_EDGE'")"
+  [ "$LEGAL_EDGE_STATE" = candidate ] || fail "the refused promote changed $LEGAL_EDGE to $LEGAL_EDGE_STATE"
+  ITEM_DENY="$(psql_value "
+    SELECT count(*)
+    FROM opencg.access_audit_log
+    WHERE principal = '$SMOKE_PRINCIPAL'
+      AND action = 'graph.write'
+      AND resource = '$LEGAL_EDGE'
+      AND decision = 'deny'
+      AND reason = 'item_not_entitled'
+      AND policy_package = 'opencg.entitlement'
+      AND coalesce(policy_revision, '') <> ''
+  ")"
+  [ "${ITEM_DENY:-0}" -ge 1 ] || fail "no item_not_entitled deny row for $SMOKE_PRINCIPAL on $LEGAL_EDGE"
+  pass "legal run hidden from opencg-smoke: search empty, detail and traversal 404, no edge cites it; promote 404 with an item_not_entitled deny row"
+
+  say "Graph entitlement: opencg-smoke-legal sees the confidential:legal run's graph"
+  acurl_as opencg-smoke-legal -fsS "$PIPELINE_URL/graph/concepts?search=$LEGAL_RUN_ID&limit=200" | python3 -c '
+import json, sys
+names = {c["name"] for c in json.load(sys.stdin)["items"]}
+run = sys.argv[1]
+missing = {f"Smoke catalogue {run}", f"Context windows {run}"} - names
+assert not missing, f"missing legal concepts: {missing}"
+' "$LEGAL_RUN_ID" || fail "opencg-smoke-legal's concept search did not list the legal run's concepts"
+  acurl_as opencg-smoke-legal -fsS "$PIPELINE_URL/graph/concepts/$LEGAL_CONCEPT" | python3 -c '
+import json, sys
+body = json.load(sys.stdin)
+assert body["concept_id"] == sys.argv[1], body
+assert body["neighbours_confirmed"] or body["neighbours_candidate"], body
+' "$LEGAL_CONCEPT" || fail "opencg-smoke-legal could not open $LEGAL_CONCEPT with its edges"
+  pass "legal run's concepts and edges returned to opencg-smoke-legal"
+else
+  skip_auth "graph entitlement: legal run hidden from opencg-smoke and returned to opencg-smoke-legal"
+fi
+
 say "Call retrieve_for_context through the MCP server (HTTP transport)"
 MCP_CORRELATION_ID="$(mcp_retrieve "$MCP_URL/mcp" "amber-context protocol $RUN_TOKEN")" \
   || fail "MCP retrieve_for_context call failed"

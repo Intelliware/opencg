@@ -11,7 +11,8 @@
    the handler succeeds is written on its own. Register the guard with
    `Depends(guard, scope="function")` so that write happens before the response
    is sent: a failed write is then a 500, never a 200 with no audit row.
-OPA failures fail closed with 503 `policy_unavailable`, except on `/retrieve`,
+OPA failures fail closed with 503 `policy_unavailable` and a generic message (the
+detail goes to the log), except on `/retrieve`,
 which must still write an `outcome = "error"` audit row: there the guard flags
 `request.state.policy_unavailable` and the handler responds.
 """
@@ -29,6 +30,8 @@ from opencg_shared import IdentityContext
 from opencg_shared.auth import AuthenticatedIdentity, AuthError, unauthorized
 from opencg_shared.authz import OpaClient, PolicyUnavailable, access_audit_row
 from opencg_shared.metrics import record_audit_write, record_auth_failure
+
+from opencg_pipeline.policy import policy_unavailable
 
 log = logging.getLogger(__name__)
 
@@ -206,9 +209,7 @@ def make_guard(
                 request.state.policy_unavailable = True
                 yield
                 return
-            raise HTTPException(
-                status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
-            ) from None
+            raise policy_unavailable() from None
 
         row = access_audit_row(
             correlation_id=_correlation_id(request),

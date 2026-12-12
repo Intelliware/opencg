@@ -151,13 +151,19 @@ def _source_summary(name: str, summary: IngestionSummary) -> str:
     default=None,
     help="Only re-extract chunks updated on or after this timestamp.",
 )
-def re_extract(source: str | None, since: datetime | None) -> None:
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Re-extract every selected chunk, even ones with a current extraction record.",
+)
+def re_extract(source: str | None, since: datetime | None, force: bool) -> None:
     """Re-run graph extraction over existing text chunks."""
     cfg = load_config()
     _telemetry(cfg)
     started = time.perf_counter()
     with correlation_scope(f"reextract-{uuid.uuid4()}"):
-        summary = reextract_sync(cfg, source=source, since=since)
+        summary = reextract_sync(cfg, source=source, since=since, force=force)
         log.info(
             "re-extract finished",
             extra={
