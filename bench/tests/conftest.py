@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 
 import pytest
+from publicfixtures import prepared  # noqa: F401  (the prepared public sets, add-public-benchmarks)
 
 
 @pytest.fixture(autouse=True)

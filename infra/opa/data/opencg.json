@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "2a7d695b819c2fa44a85eeb144fc0615a2e5bbd438ecb217eac5ce7c30911e38"
+    "revision": "0591a5276a8b1ce69c81b0b5276d4f97b7f16b019b9eef07bac80d5e9f1250d2"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -19,6 +19,7 @@
     "entity.rate": ["reader", "admin"],
     "graph.write": ["admin"],
     "vocab.write": ["admin"],
-    "ingestion.run": ["admin"]
+    "ingestion.run": ["admin"],
+    "route.structured": ["admin"]
   }
 }

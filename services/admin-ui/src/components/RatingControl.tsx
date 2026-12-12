@@ -105,7 +105,7 @@ export function RatingControl({
                     className={cn(
                       "h-5 w-5",
                       filled
-                        ? "fill-amber-400 text-amber-500 dark:fill-amber-300 dark:text-amber-300"
+                        ? "fill-warning text-warning"
                         : "text-muted-foreground",
                     )}
                   />
@@ -146,7 +146,7 @@ export function RatingControl({
             <span
               className={cn(
                 "text-xs",
-                tooLong ? "text-red-600 dark:text-red-400" : "text-muted-foreground",
+                tooLong ? "text-danger-fg" : "text-muted-foreground",
               )}
             >
               {trimmed.length} / {RATING_COMMENT_MAX_CHARS}
@@ -161,7 +161,7 @@ export function RatingControl({
       {error ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/50 p-2 text-sm text-red-600 dark:text-red-400"
+          className="rounded-md border border-destructive/50 p-2 text-sm text-danger-fg"
         >
           {error}
         </div>

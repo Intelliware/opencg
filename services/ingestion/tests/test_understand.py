@@ -69,7 +69,7 @@ GOOD = (
 async def _run(chat, *, body="# Policy\n\nBody text.", cfg=None, **kwargs):
     return await understand_document(
         chat=chat,
-        cfg=cfg or UnderstandingCfg(),
+        understanding_cfg=cfg or UnderstandingCfg(),
         tenant="default",
         entity_id="e1",
         source_uri="git://repo/policy.md",

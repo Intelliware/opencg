@@ -189,7 +189,7 @@ def _fail(span: trace.Span, reason: str, source_uri: str, detail: object) -> Non
 async def understand_document(
     *,
     chat: Any,
-    cfg: UnderstandingCfg,
+    understanding_cfg: UnderstandingCfg,
     tenant: str,
     entity_id: str,
     source_uri: str,
@@ -205,9 +205,9 @@ async def understand_document(
     the outcome carries them.
     """
     user, truncated = build_user_message(
-        title=title, body=body, fields=fields, max_input_tokens=cfg.max_input_tokens
+        title=title, body=body, fields=fields, max_input_tokens=understanding_cfg.max_input_tokens
     )
-    system = SYSTEM_PROMPT.replace("{max_words}", str(cfg.max_words))
+    system = SYSTEM_PROMPT.replace("{max_words}", str(understanding_cfg.max_words))
     started = time.perf_counter()
     with tracer.start_as_current_span("ingestion.understand") as span:
         correlation_id = current_correlation_id()
@@ -223,10 +223,12 @@ async def understand_document(
         try:
             result = await asyncio.wait_for(
                 chat.chat(system=system, user=user, response_schema=RESPONSE_SCHEMA),
-                timeout=cfg.timeout_seconds,
+                timeout=understanding_cfg.timeout_seconds,
             )
         except TimeoutError:
-            _fail(span, "timeout", source_uri, f"no reply in {cfg.timeout_seconds:.0f}s")
+            _fail(
+                span, "timeout", source_uri, f"no reply in {understanding_cfg.timeout_seconds:.0f}s"
+            )
             return Outcome(reason="timeout")
         except Exception as exc:  # best-effort: never fail the ingest
             _fail(span, "provider", source_uri, exc)
@@ -251,7 +253,7 @@ async def understand_document(
         span.set_attribute("cost_priced", cost is not None)
 
         usage = {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "cost_usd": cost}
-        parsed = parse_reply(result.content, cfg.max_words)
+        parsed = parse_reply(result.content, understanding_cfg.max_words)
         if parsed is None:
             _fail(span, "parse", source_uri, f"unusable reply ({len(result.content)} chars)")
             return Outcome(reason="parse", **usage)

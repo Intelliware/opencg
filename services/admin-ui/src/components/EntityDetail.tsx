@@ -34,6 +34,7 @@ export interface EntityDetailProps {
   onToggleFullBody?: () => void;
   onTombstone?: () => void;
   /** Admins may edit the description (the pipeline checks `entity.edit` again). */
+  showTitle?: boolean;
   canEditDescription?: boolean;
   /** Save (text) or reset (null) the description; resolve to an error message on failure. */
   onSaveDescription?: (text: string | null) => Promise<string | null | void>;
@@ -66,6 +67,7 @@ export function EntityDetail({
   canEditDescription = false,
   onSaveDescription,
   onRateUnderstanding,
+  showTitle = true,
 }: EntityDetailProps) {
   const tombstoned = entity.tombstoned_at != null;
   // Only documents have an understanding; chunks are read in their document's context.
@@ -75,16 +77,18 @@ export function EntityDetail({
 
   return (
     <article className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-baseline gap-3">
-        <h2 className="m-0 font-mono text-xl font-semibold">
-          {entity.title ?? entity.source_uri}
-        </h2>
-        {tombstoned ? (
-          <Badge variant="destructive" suppressHydrationWarning>
-            Tombstoned at {new Date(entity.tombstoned_at as string).toLocaleString()}
-          </Badge>
-        ) : null}
-      </header>
+      {showTitle ? (
+        <header className="flex flex-wrap items-baseline gap-3">
+          <h2 className="m-0 break-words font-mono text-xl font-semibold">
+            {entity.title ?? entity.source_uri}
+          </h2>
+          {tombstoned ? (
+            <Badge variant="destructive" suppressHydrationWarning>
+              Tombstoned at {new Date(entity.tombstoned_at as string).toLocaleString()}
+            </Badge>
+          ) : null}
+        </header>
+      ) : null}
 
       <Card>
         <CardContent className="flex flex-col gap-3 p-4">
@@ -150,7 +154,7 @@ export function EntityDetail({
       </Card>
 
       <section>
-        <h3 className="mb-2 mt-0 text-base font-semibold">Lineage</h3>
+        <h2 className="mb-2 mt-0 text-base font-semibold">Lineage</h2>
         <Card>
           <CardContent className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
             <div>
@@ -179,9 +183,10 @@ export function EntityDetail({
                 <ul className="m-0 max-h-[200px] list-disc overflow-auto pl-5">
                   {entity.lineage.children.map((c) => (
                     <li key={c.entity_id} className="font-mono text-xs">
+                      {/* Stacked links: each needs a 24 px target (WCAG 2.5.8). */}
                       <Link
                         href={`/entities/${c.entity_id}`}
-                        className="text-primary underline-offset-4 hover:underline"
+                        className="inline-block py-1 text-primary underline-offset-4 hover:underline"
                       >
                         {c.title ?? c.source_uri}
                       </Link>
@@ -197,30 +202,41 @@ export function EntityDetail({
 
       <section>
         <header className="flex items-baseline justify-between">
-          <h3 className="m-0 text-base font-semibold">Body</h3>
+          <h2 className="m-0 text-base font-semibold">Body</h2>
           {bodyTooLong ? (
             <Button type="button" variant="outline" size="sm" onClick={onToggleFullBody}>
               {showFullBody ? "Collapse" : `Show full body (${entity.body.length} chars)`}
             </Button>
           ) : null}
         </header>
-        <pre className="mt-2 max-h-[400px] overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 text-sm">
+        {/* Scrolls on its own, so it takes focus: a keyboard user scrolls it with the arrow keys. */}
+        <pre
+          tabIndex={0}
+          role="region"
+          aria-label="Entity body"
+          className="mt-2 max-h-[400px] overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           {bodyShown}
           {!showFullBody && bodyTooLong ? "\n\n… (truncated)" : ""}
         </pre>
       </section>
 
       <section>
-        <h3 className="mb-2 mt-0 text-base font-semibold">Metadata</h3>
-        <pre className="m-0 max-h-[200px] overflow-auto rounded-md border bg-muted p-3 text-xs">
+        <h2 className="mb-2 mt-0 text-base font-semibold">Metadata</h2>
+        <pre
+          tabIndex={0}
+          role="region"
+          aria-label="Entity metadata"
+          className="m-0 max-h-[200px] overflow-auto rounded-md border bg-muted p-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           {JSON.stringify(entity.metadata, null, 2)}
         </pre>
       </section>
 
       <section>
-        <h3 className="mb-2 mt-0 text-base font-semibold">
+        <h2 className="mb-2 mt-0 text-base font-semibold">
           Recent audit appearances ({entity.audit_appearances.length})
-        </h3>
+        </h2>
         {entity.audit_appearances.length === 0 ? (
           <p className="m-0 text-sm text-muted-foreground">
             This entity has not appeared in recently assembled context.
@@ -229,9 +245,10 @@ export function EntityDetail({
           <ul className="m-0 list-disc pl-5">
             {entity.audit_appearances.map((appearance) => (
               <li key={appearance.id} className="mb-1.5">
+                {/* Underlined: next to the date text, colour alone doesn't mark it as a link. */}
                 <a
                   href={`/queries/${appearance.id}`}
-                  className="text-primary underline-offset-4 hover:underline"
+                  className="text-primary underline underline-offset-4"
                 >
                   {appearance.query || appearance.tool}
                 </a>{" "}
@@ -248,7 +265,7 @@ export function EntityDetail({
       {!tombstoned && onTombstone ? (
         <Card className="border-destructive/50">
           <CardHeader className="p-4 pb-0">
-            <CardTitle className="text-red-600 dark:text-red-400">
+            <CardTitle className="text-danger-fg">
               Tombstone entity
             </CardTitle>
           </CardHeader>

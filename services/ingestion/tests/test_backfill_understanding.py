@@ -161,7 +161,7 @@ async def _run(db: _Db, chat: _Chat | None, **kwargs):
     summary = await backfill_understanding(
         _Pool(db),
         chat=chat,
-        cfg=UnderstandingCfg(),
+        understanding_cfg=UnderstandingCfg(),
         tenant="default",
         model=MODEL,
         echo=lines.append,

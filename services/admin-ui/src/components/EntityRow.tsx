@@ -9,8 +9,8 @@ export interface EntityRowProps {
 }
 
 function freshnessClass(state: string): string {
-  if (state === "fresh") return "text-emerald-600 dark:text-emerald-400";
-  if (state === "stale") return "text-amber-600 dark:text-amber-400";
+  if (state === "fresh") return "text-success-fg";
+  if (state === "stale") return "text-warning-fg";
   return "text-muted-foreground";
 }
 
@@ -21,7 +21,7 @@ export function EntityRow({ entity }: EntityRowProps) {
       href={`/entities/${entity.entity_id}`}
       className={cn(
         "grid grid-cols-[1fr_80px_90px_90px_140px_50px] items-center gap-3 border-b px-3 py-2 text-sm text-foreground no-underline transition-colors last:border-b-0 hover:bg-accent",
-        tombstoned && "opacity-55",
+        tombstoned && "text-fg-dimmed",
       )}
     >
       <span className="flex min-w-0 flex-col">

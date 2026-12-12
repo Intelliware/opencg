@@ -31,9 +31,9 @@ export function QualityBadge({ score, count, className }: QualityBadgeProps) {
         provisional
           ? "border-dashed text-muted-foreground"
           : score >= 4
-            ? "border-emerald-600/40 text-emerald-700 dark:text-emerald-300"
+            ? "border-success/40 text-success-fg"
             : score < 2.5
-              ? "border-red-600/40 text-red-700 dark:text-red-300"
+              ? "border-danger/40 text-danger-fg"
               : "text-foreground",
         className,
       )}

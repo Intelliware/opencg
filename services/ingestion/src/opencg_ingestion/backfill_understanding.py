@@ -83,7 +83,7 @@ async def backfill_understanding(
     pool: Any,
     *,
     chat: Any | None,
-    cfg: UnderstandingCfg,
+    understanding_cfg: UnderstandingCfg,
     tenant: str,
     model: str,
     limit: int | None = None,
@@ -124,7 +124,7 @@ async def backfill_understanding(
                 summary.to_call += 1
                 if dry_run:
                     summary.estimated_tokens_in += estimate_input_tokens(
-                        row.get("body") or "", cfg.max_input_tokens
+                        row.get("body") or "", understanding_cfg.max_input_tokens
                     )
                     continue
                 fields = _json(row.get("front_matter")) or {}
@@ -132,7 +132,7 @@ async def backfill_understanding(
                     fields["owner"] = row["owner"]
                 outcome = await understand_document(
                     chat=chat,
-                    cfg=cfg,
+                    understanding_cfg=understanding_cfg,
                     tenant=tenant,
                     entity_id=row["entity_id"],
                     source_uri=row.get("source_uri") or row["entity_id"],

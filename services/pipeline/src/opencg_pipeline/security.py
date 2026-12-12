@@ -52,6 +52,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
     ("GET", "/entities"): "entity.read",
+    ("GET", "/entities/sources"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",
     ("PATCH", "/entities/{entity_id}"): "entity.edit",

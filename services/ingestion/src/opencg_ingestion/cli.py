@@ -76,6 +76,9 @@ def git(
         truncation.append("chunks")
     suffix = f" limits={','.join(limits)}" if limits else ""
     suffix += f" truncated={','.join(truncation)}" if truncation else " truncated=none"
+    suffix += (
+        " tombstoned=skipped" if summary.tombstoned is None else f" tombstoned={summary.tombstoned}"
+    )
     click.echo(
         f"Ingested {summary.parents} files / {summary.chunks} chunks from {repo_url}{suffix}"
     )
@@ -193,7 +196,7 @@ async def _backfill_understanding(
         return await backfill_understanding(
             catalog._require_pool(),
             chat=chat,
-            cfg=cfg.ingestion.understanding,
+            understanding_cfg=cfg.ingestion.understanding,
             tenant=cfg.tenant,
             model=chat_cfg.model,
             limit=limit,
