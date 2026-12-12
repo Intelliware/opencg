@@ -11,18 +11,26 @@ See openspec/changes/adopt-graphifyy/specs/ingestion/spec.md for the contract.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import subprocess
 import tempfile
-import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from graphify import collect_files
+from pydantic import BaseModel, ConfigDict, Field
 
+from opencg_ingestion.connectors.base import (
+    ChangeSet,
+    Connector,
+    Document,
+    ItemRef,
+    Source,
+    content_hash,
+    stable_entity_id,
+)
 from opencg_ingestion.describe import document_fields
 from opencg_ingestion.markdown import (
     MARKDOWN_EXTS,
@@ -30,6 +38,7 @@ from opencg_ingestion.markdown import (
     front_matter,
     parse_front_matter,
 )
+from opencg_ingestion.repo_url import SCP_LIKE, RepoUrlError, validate_repo_url
 
 log = logging.getLogger(__name__)
 
@@ -56,23 +65,9 @@ TEXT_EXTS = {
 MAX_FILE_BYTES = 1_000_000  # 1 MB cap per file
 
 
-@dataclass
-class GitDocument:
-    entity_id: str
-    title: str
-    body: str
-    source: str
-    source_uri: str
-    source_revision: str
-    content_hash: str
-    metadata: dict
-    # add-entity-descriptions: derived from the text, never from a model.
-    description: str | None = None
-    owner: str | None = None
-
-
-class DiscoveryError(RuntimeError):
-    """Listing the repository's files failed, so the run has no complete tree."""
+GitDocument = Document
+_stable_id = stable_entity_id
+_content_hash = content_hash
 
 
 def repo_prefix(repo_url: str) -> str:
@@ -81,14 +76,8 @@ def repo_prefix(repo_url: str) -> str:
     return f"git://{repo_name}/"
 
 
-def _stable_id(tenant: str, source_uri: str) -> str:
-    """Deterministic UUID for (tenant, source_uri). Re-ingest keeps the same id."""
-    ns = uuid.UUID("6e3a4d1e-0000-0000-0000-000000000001")
-    return str(uuid.uuid5(ns, f"{tenant}:{source_uri}"))
-
-
-def _content_hash(body: bytes) -> str:
-    return hashlib.sha256(body).hexdigest()
+class DiscoveryError(RuntimeError):
+    """Listing the repository's files failed, so the run has no complete tree."""
 
 
 def clone(repo_url: str, dest: Path) -> str:
@@ -169,7 +158,8 @@ def walk_repo(
     fail on a single bad file. The entity ID of a file that could not be read
     is added to `unreadable`, so the removal sweep keeps its rows. A failure to
     list the files at all raises `DiscoveryError`: an empty stream would look
-    like an empty tree. `content_titles` off (the
+    like an empty tree, and a configured source would save that commit as done.
+    `content_titles` off (the
     `retrieval.basics.document_profile` switch) titles every file by its path.
     """
     prefix = repo_prefix(repo_url)
@@ -243,3 +233,131 @@ def ingest_repo(
             content_titles=content_titles,
             unreadable=unreadable,
         )
+
+
+def _repo_name(repo_url: str) -> str:
+    return repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+
+def _repo_hosts(repo_url: str) -> set[str]:
+    """The URL's host as written, and lowercased as the URL guard's errors print it."""
+    if "://" in repo_url:
+        host = urlsplit(repo_url).netloc.rsplit("@", 1)[-1].split(":", 1)[0]
+    else:
+        match = SCP_LIKE.match(repo_url)
+        host = match.group("host") if match else ""
+    return {host, host.lower()} - {""}
+
+
+def remote_head(repo_url: str) -> str:
+    """The SHA `HEAD` points at on the remote, without cloning."""
+    out = subprocess.run(
+        ["git", "ls-remote", "--", repo_url, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    if not out:
+        raise RuntimeError("git ls-remote returned no HEAD")
+    return out[0]
+
+
+class GitOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo_url: str = Field(min_length=1)
+
+
+class GitConnector(Connector):
+    """A git repository on the connector framework (add-connector-framework, D11).
+
+    One-off runs clone and walk exactly as `ingest_repo` always has. A configured
+    source first passes its URL through the HTTP route's guard, then compares the
+    remote `HEAD` with its cursor and skips the clone when nothing moved.
+    """
+
+    name = "git"
+    options_model = GitOptions
+    sweeps_removed = True
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._docs: dict[str, Document] | None = None
+        self._head: str | None = None
+        self._unreadable: set[str] = set()
+
+    @classmethod
+    def uri_prefix_for(cls, source: Source) -> str:
+        return f"git://{_repo_name(str(source.options.get('repo_url', '')))}/"
+
+    @classmethod
+    def validate_source(cls, source: Source) -> None:
+        repo_url = GitOptions.model_validate(source.options).repo_url
+        if "://" in repo_url and urlsplit(repo_url).password:
+            raise ValueError("options.repo_url: contains a password; put credentials in secrets")
+        if not _repo_name(repo_url):
+            raise ValueError("options.repo_url: gives an empty repository name")
+
+    @classmethod
+    def sensitive_strings(cls, source: Source) -> dict[str, str]:
+        strings = super().sensitive_strings(source)
+        repo_url = str(source.options.get("repo_url", ""))
+        # The URL guard's errors name only the host.
+        for host in _repo_hosts(repo_url):
+            if len(host) >= 4:
+                strings.setdefault(host, "<options.repo_url host>")
+        name = _repo_name(repo_url)
+        if len(name) >= 4:
+            strings.setdefault(name, "<repo>")
+        return strings
+
+    def _guard(self) -> None:
+        if self.transient:
+            return
+        git_cfg = self.cfg.ingestion.git
+        try:
+            validate_repo_url(
+                self.options.repo_url,
+                allowed_hosts=git_cfg.allowed_hosts,
+                local_roots=git_cfg.local_roots,
+            )
+        except RepoUrlError as exc:
+            # This error is stored and shown on /connectors: drop the resolved address.
+            raise RepoUrlError(re.sub(r"\s*\([^)]*\)", "", str(exc))) from None
+
+    def _walk(self) -> dict[str, Document]:
+        if self._docs is None:
+            self._guard()
+            docs = ingest_repo(
+                self.options.repo_url,
+                self.tenant,
+                content_titles=self.cfg.retrieval.basics.document_profile,
+                unreadable=self._unreadable,
+            )
+            self._docs = {doc.source_uri: doc for doc in docs}
+        return self._docs
+
+    def list_changes(self, cursor: str | None) -> ChangeSet:
+        if not self.transient:
+            self._guard()
+            self._head = remote_head(self.options.repo_url)
+            if cursor is not None and self._head == cursor:
+                return ChangeSet(changed=[], cursor=cursor, complete=False)
+        docs = self._walk()
+        revision = next(iter(docs.values())).source_revision if docs else self._head
+        refs = [ItemRef(uri=uri, revision=doc.source_revision) for uri, doc in docs.items()]
+        return ChangeSet(
+            changed=refs,
+            cursor=revision,
+            complete=True,
+            unreadable=frozenset(self._unreadable),
+        )
+
+    def discover(self) -> list[ItemRef]:
+        return [ItemRef(uri=uri, revision=d.source_revision) for uri, d in self._walk().items()]
+
+    def fetch(self, ref: ItemRef) -> Document | None:
+        return self._walk().get(ref.uri)
+
+    def close(self) -> None:
+        self._docs = None

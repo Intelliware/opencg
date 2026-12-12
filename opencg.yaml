@@ -313,3 +313,13 @@ ingestion:
     max_input_tokens: 6000
     timeout_seconds: 60
     max_words: 100  # capped at 100
+  scheduler:
+    enabled: true
+  # Configured sources, each with its connector, classification and optional
+  # schedule. See docs/OPERATIONS.md (Configured sources). For example:
+  #   - name: handbook
+  #     connector: git
+  #     classification: internal
+  #     schedule: {every_minutes: 60}
+  #     options: {repo_url: https://github.com/<org>/<repo>}
+  sources: []

@@ -33,6 +33,7 @@ FULL = {
     ("entity_edit_log", "edit_id"),
     ("entity", "understanding"),
     ("understanding_rating", "rating_id"),
+    ("connector_state", "tenant"),
 }
 
 
@@ -70,6 +71,7 @@ async def test_pre_060_volume_names_both_scripts():
         "080_retrieval_fts.sql",
         "096_entity_description.sql",
         "097_document_understanding.sql",
+        "110_connector_state.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -138,3 +140,9 @@ def test_097_script_is_rerunnable_and_ratings_append_only():
     assert "BEFORE TRUNCATE ON opencg.understanding_rating" in sql
     assert "CREATE INDEX IF NOT EXISTS entity_quality_ix" in sql
     assert "IF NOT EXISTS" in sql.split("CREATE TRIGGER understanding_rating_no_modify")[0]
+
+
+async def test_missing_connector_state_table_names_110():
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "connector_state"}))
+    assert missing == {"110_connector_state.sql": ["opencg.connector_state"]}
+    assert "make db-apply SQL=110_connector_state.sql" in schema.describe(missing)

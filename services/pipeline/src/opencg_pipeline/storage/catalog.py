@@ -454,6 +454,19 @@ class CatalogStore:
                 await on_conn(conn)
         return dict(row) if row else None
 
+    async def live_child_ids(self, *, tenant: str, parent_entity_id: str) -> list[str]:
+        """The live (not tombstoned) chunks under one parent entity."""
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text
+        FROM opencg.entity
+        WHERE tenant = $1 AND parent_entity_id = $2::uuid AND tombstoned_at IS NULL
+        ORDER BY entity_id
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, parent_entity_id)
+        return [row["entity_id"] for row in rows]
+
     async def edit_description(
         self,
         *,

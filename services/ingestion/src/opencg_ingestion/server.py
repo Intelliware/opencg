@@ -3,18 +3,23 @@
 Exposes a small HTTP surface used by the admin UI (via the pipeline proxy):
   GET  /healthz      — liveness
   GET  /readyz       — readiness (storage backends reachable)
-  GET  /connectors   — supported + deferred connectors
+  GET  /connectors   — supported + deferred connectors, with each configured
+                       source's status
   POST /run/git      — start a git ingest in the background
   GET  /runs/recent  — in-memory history of recent runs
 
 The `opencg-ingest` Click CLI still works via `docker compose exec`; both
-share the same `pipeline_runner.run_sync` code path.
+share the same `pipeline_runner.run_sync` code path. When configured sources
+have schedules, the lifespan also runs the scheduler (`scheduler.py`).
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from opencg_pipeline.providers import model_unavailable_warning
@@ -38,21 +43,19 @@ from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
 from starlette.routing import Route
 
+from opencg_ingestion.connectors.registry import CONNECTORS, DEFERRED
 from opencg_ingestion.pipeline_runner import RunActor
 from opencg_ingestion.pipeline_runner import run as ingest_run
 from opencg_ingestion.repo_url import RepoUrlError, validate_repo_url
 from opencg_ingestion.runs import RunStore
+from opencg_ingestion.scheduler import Scheduler, status_of
+from opencg_ingestion.source_state import SourceStateStore
+from opencg_ingestion.sources import ResolvedSource, resolve_sources
+from opencg_ingestion.sync import SCHEDULER_ACTOR, run_source
 
 # JSON lines on stderr from import on, so uvicorn's start-up lines are JSON too.
 configure_logging("opencg-ingestion")
 log = logging.getLogger(__name__)
-
-
-_DEFERRED_REASONS = {
-    "confluence": "deferred: ships with add-confluence-connector",
-    "custom-api": "deferred: ships with add-custom-api-connector",
-    "web": "deferred: ships with add-web-indexer",
-}
 
 
 @asynccontextmanager
@@ -68,6 +71,8 @@ async def lifespan(app: FastAPI):
         config_endpoint=cfg.telemetry.otlp_endpoint,
         export_logs=cfg.telemetry.export_logs,
     )
+    # An invalid source stops startup, naming the source and the field.
+    sources = resolve_sources(cfg)
     cfg.warn_if_chat_unset(log)
     runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
@@ -75,12 +80,29 @@ async def lifespan(app: FastAPI):
     app.state.cfg = cfg
     app.state.runs = runs
     app.state.catalog = catalog
+    app.state.sources = sources
+    app.state.state_store = SourceStateStore(catalog._require_pool())
     app.state.authenticator = Authenticator(auth_settings)
     app.state.opa = OpaClient()
     app.state.audit_pool = catalog._require_pool()
+    app.state.scheduler = None
+    scheduler_task = None
+    if cfg.ingestion.scheduler.enabled and any(r.source.schedule for r in sources.values()):
+        scheduler = Scheduler(
+            [r.source for r in sources.values()],
+            tenant=cfg.tenant,
+            load_states=lambda: app.state.state_store.load_all(cfg.tenant),
+            run_one=run_configured,
+        )
+        app.state.scheduler = scheduler
+        scheduler_task = asyncio.create_task(scheduler.run_forever())
     try:
         yield
     finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler_task
         await catalog.close()
         await app.state.authenticator.close()
         await app.state.opa.close()
@@ -156,12 +178,73 @@ async def readyz() -> dict:
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
 async def connectors() -> list[ConnectorStatus]:
-    return [
-        ConnectorStatus(name="git", supported=True),
-        ConnectorStatus(name="confluence", supported=False, reason=_DEFERRED_REASONS["confluence"]),
-        ConnectorStatus(name="custom-api", supported=False, reason=_DEFERRED_REASONS["custom-api"]),
-        ConnectorStatus(name="web", supported=False, reason=_DEFERRED_REASONS["web"]),
+    cfg: openCGConfig = app.state.cfg
+    sources: dict[str, ResolvedSource] = getattr(app.state, "sources", {})
+    scheduler: Scheduler | None = getattr(app.state, "scheduler", None)
+    running = scheduler.running if scheduler else set()
+    states: dict | None = {}
+    if sources:
+        try:
+            states = await app.state.state_store.load_all(cfg.tenant)
+        except Exception as exc:
+            log.warning("could not read connector_state for /connectors: %s", exc)
+            states = None
+    now = datetime.now(UTC)
+    enabled = scheduler is not None
+
+    def statuses(connector: str) -> list:
+        return [
+            status_of(
+                r.source,
+                (states or {}).get(name),
+                tenant=cfg.tenant,
+                running=name in running,
+                enabled=enabled,
+                state_known=states is not None,
+                now=now,
+            )
+            for name, r in sources.items()
+            if r.source.connector == connector
+        ]
+
+    listed = [
+        ConnectorStatus(name=name, supported=True, sources=statuses(name)) for name in CONNECTORS
     ]
+    listed += [
+        ConnectorStatus(name=name, supported=False, reason=reason)
+        for name, reason in DEFERRED.items()
+    ]
+    return listed
+
+
+async def run_configured(source, trigger: str) -> None:
+    """One scheduled run of a configured source, recorded in the run history."""
+    cfg: openCGConfig = app.state.cfg
+    runs: RunStore = app.state.runs
+    # `repo` stays empty: a configured URL is not exposed (design D10).
+    run = await runs.add(
+        connector=source.connector,
+        repo=None,
+        source=source.name,
+        trigger=trigger,
+        classification=source.classification,
+        requested_by=SCHEDULER_ACTOR.principal,
+    )
+    await runs.update(run.run_id, status="running")
+    try:
+        summary = await run_source(source, cfg, run_id=run.run_id, actor=SCHEDULER_ACTOR)
+    except Exception as exc:
+        await runs.update(run.run_id, status="failed", error=str(exc), finished=True)
+        raise
+    await runs.update(
+        run.run_id,
+        status="succeeded",
+        parents=summary.parents,
+        chunks=summary.chunks,
+        tombstoned=summary.tombstoned,
+        embed_errors=summary.embed_errors,
+        finished=True,
+    )
 
 
 class GitRunRequest(BaseModel):
@@ -222,6 +305,7 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                     parents=summary.parents,
                     chunks=summary.chunks,
                     tombstoned=summary.tombstoned,
+                    embed_errors=summary.embed_errors,
                     finished=True,
                 )
             except Exception as exc:

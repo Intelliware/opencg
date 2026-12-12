@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from opencg_ingestion import pipeline_runner
+from opencg_ingestion import pipeline_runner, sync
 from opencg_ingestion.chunking import Chunk
 from opencg_ingestion.connectors import git as git_connector
 from opencg_ingestion.connectors.git import GitDocument, _stable_id
@@ -199,6 +199,7 @@ def env(monkeypatch):
     vector = _Vector()
     tracer = _Tracer()
     monkeypatch.setattr(pipeline_runner, "CatalogStore", lambda dsn: store)
+    monkeypatch.setattr(sync, "CatalogStore", lambda dsn: store)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", lambda **kwargs: vector)
     monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: tracer)
@@ -600,3 +601,18 @@ async def test_run_passes_unreadable_ids_and_the_actor_and_counts_the_metric(env
         assert (args[0], args[2], args[3], args[5]) == ("run-9", "alice", ["admin"], "oidc")
     after = metrics.REGISTRY.get_sample_value("opencg_ingestion_tombstoned_total", labels)
     assert after == before + 2
+
+
+@pytest.mark.asyncio
+async def test_a_tree_with_every_file_removed_is_swept(env, monkeypatch):
+    store, _, _, cfg = env
+    _patch_repo(monkeypatch, store, [_doc("a.md"), _doc("b.md")])
+    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    assert store.live(PREFIX)
+
+    _patch_repo(monkeypatch, store, [])
+    summary = await pipeline_runner.run("https://example.com/repo.git", cfg)
+
+    assert summary.parents == 0
+    assert store.live(PREFIX) == set()
+    assert summary.tombstoned == len(store.dead(PREFIX))

@@ -102,6 +102,20 @@ Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPE
 
 ## Ingestion
 
+A **connector** is the code that reads one kind of source, such as git. Every connector implements the same small interface, and one shared runner drives it, so a new connector doesn't reimplement chunking, embedding, scheduling or status. The runner asks the connector what changed since its saved position, fetches each changed item, chooses a chunker for it, writes it to the catalogue and Qdrant, tombstones what the source reports deleted, and saves the new position.
+
+```mermaid
+flowchart LR
+    S[Scheduler or CLI] --> R[Runner]
+    R -->|list_changes, fetch| C[Connector]
+    C --> R
+    R --> I[Chunk, embed, write]
+    R --> T[Tombstone reported deletions]
+    R --> P[(connector_state)]
+```
+
+A **configured source** is a named source in `opencg.yaml` with its connector, classification and optional schedule; its position lives in `opencg.connector_state`. A one-off run (the admin UI's "Run now", `make ingest-git`) uses the same runner and keeps no position. How to configure sources is in [`OPERATIONS.md`](./OPERATIONS.md#configured-sources-and-schedules).
+
 The `git` connector is the only one so far. It clones a repository and splits it two ways:
 
 - **Code files** become one chunk per AST symbol (class, function or method), using [graphifyy](https://github.com/safishamsi/graphify). The same pass writes a deterministic code graph (`calls`, `imports`, `uses`) as confirmed edges.
@@ -110,13 +124,13 @@ The `git` connector is the only one so far. It clones a repository and splits it
 - **Graph extraction.** After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
 - **Understanding.** Once a document and its chunks are written, the same chat model reads the whole document (up to about 6,000 tokens) and writes its understanding: at most 100 words on what it is, what it covers, who it is for and what it relies on. It is skipped when the stored one was written for the same content, model and prompt, and a failure never fails the ingest. Its tokens are counted under the stage `understand`. People rate the understanding on the entity page, which gives the document its quality score.
 
-Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`.
+Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`. A configured source can instead map labels its connector reports to classifications, and then skips any document whose label isn't mapped.
 
 ## Data model
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `096_entity_description`, `097_document_understanding`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -162,6 +176,19 @@ Common `metadata` keys:
 
 **`opencg.access_audit_log`** records every denied request and every allowed state-changing action. See [`OPERATIONS.md`](./OPERATIONS.md#access-audit-log).
 
+**`opencg.connector_state`** holds one row per tenant and configured source, updated after each of its runs. It is mutable state, not an audit record, and never holds a secret.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant` · `source_name` | `text` | Primary key together |
+| `connector` | `text` not null | For example `git` |
+| `cursor` | `text` | The connector's saved position, for example the last commit ingested |
+| `settings_fingerprint` | `text` | A hash of the source's settings; a change forces a full run |
+| `last_run_at` · `last_success_at` | `timestamptz` | When the last run, and the last successful run, finished |
+| `last_status` · `last_error` | `text` | `succeeded` or `failed`, and the error with secrets and options redacted |
+| `last_embed_errors` · `consecutive_failures` | `integer`, default 0 | Failed embeddings in the last run; failures in a row |
+| `updated_at` | `timestamptz` | |
+
 **`opencg.relationship_vocab`** holds the relationship types. Columns: `name` PK (`^[a-z][a-z0-9_]*$`), `description`, `inverse`, `directed`, `deprecated_at`, `created_at`. Ten are seeded:
 
 - semantic: `depends_on`, `defined_in`, `supersedes`, `mentions`, `related_to` (undirected), `causes`, `derived_from`;
@@ -189,7 +216,7 @@ Common `metadata` keys:
 
 ### Qdrant
 
-There is one collection per source, named `<collection_prefix><source>` (default `default__git`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
+There is one collection per connector, named `<collection_prefix><connector>` (default `default__git`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
 
 The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time. A tombstone from the admin API leaves its point in place; a re-ingest deletes the points of chunks whose content left the source.
 

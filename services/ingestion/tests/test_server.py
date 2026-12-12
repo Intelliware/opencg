@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
 from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_ingestion.runs import RunStore
+from opencg_ingestion.source_state import SourceState
+from opencg_ingestion.sources import resolve_sources
 from opencg_shared import openCGConfig
 from opencg_shared.testing import install
 
@@ -41,6 +44,9 @@ def make_client(monkeypatch):
             {"ingestion": {"git": {"allowed_hosts": ["example.com"]}}}
         )
         app.state.runs = RunStore(cap=10)
+        app.state.sources = {}
+        app.state.scheduler = None
+        app.state.state_store = None
         install(app)
         return TestClient(app)
 
@@ -213,6 +219,175 @@ def test_guard_runs_before_the_response():
     (dep,) = server.app.router.dependencies
     assert dep.dependency is server.guard
     assert dep.scope == "function"
+
+
+# --- configured sources (add-connector-framework) ---------------------------------
+
+
+class _States:
+    def __init__(self, states=None, error: Exception | None = None) -> None:
+        self.states = states or {}
+        self.error = error
+
+    async def load_all(self, tenant):
+        if self.error:
+            raise self.error
+        return self.states
+
+
+def _with_sources(client, *sources, states=None, error=None, scheduler=True):
+    cfg = openCGConfig.model_validate(
+        {"ingestion": {"git": {"allowed_hosts": ["example.com"]}, "sources": list(sources)}}
+    )
+    app = client.app
+    app.state.cfg = cfg
+    app.state.sources = resolve_sources(cfg)
+    app.state.state_store = _States(states, error)
+    if scheduler:
+        from opencg_ingestion.scheduler import Scheduler
+
+        app.state.scheduler = Scheduler(
+            [r.source for r in app.state.sources.values()],
+            tenant=cfg.tenant,
+            load_states=lambda: app.state.state_store.load_all(cfg.tenant),
+            run_one=srv.run_configured,
+        )
+    return cfg
+
+
+HANDBOOK = {
+    "name": "handbook",
+    "connector": "git",
+    "schedule": {"every_minutes": 60},
+    "options": {"repo_url": "https://git.internal.example/handbook"},
+}
+
+
+def test_connectors_list_configured_sources_with_status(make_client):
+    client = make_client()
+    finished = datetime.now(UTC) - timedelta(minutes=10)
+    state = SourceState(
+        source_name="handbook",
+        connector="git",
+        last_run_at=finished,
+        last_status="succeeded",
+        last_success_at=finished,
+        last_embed_errors=2,
+    )
+    _with_sources(client, HANDBOOK, states={"handbook": state})
+    body = client.get("/connectors").json()
+    by_name = {c["name"]: c for c in body}
+    (source,) = by_name["git"]["sources"]
+    assert source["name"] == "handbook"
+    assert (source["status"], source["last_status"], source["error_count"]) == (
+        "scheduled",
+        "succeeded",
+        0,
+    )
+    assert source["embed_errors"] == 2
+    next_run = datetime.fromisoformat(source["next_run_at"])
+    assert abs((next_run - (finished + timedelta(minutes=60))).total_seconds()) < 1
+    for name in ("confluence", "custom-api", "web"):
+        assert by_name[name]["sources"] == []
+    assert "git.internal.example" not in client.get("/connectors").text
+
+
+def test_retrying_source_shows_its_redacted_error(make_client):
+    client = make_client()
+    state = SourceState(
+        source_name="handbook",
+        connector="git",
+        last_run_at=datetime.now(UTC),
+        last_status="failed",
+        last_error="clone of <options.repo_url> failed",
+        consecutive_failures=1,
+    )
+    _with_sources(client, HANDBOOK, states={"handbook": state})
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert source["status"] == "retrying"
+    assert source["error_count"] == 1
+    assert source["last_error"] == "clone of <options.repo_url> failed"
+
+
+def test_source_without_a_schedule_is_manual(make_client):
+    client = make_client()
+    manual = {**HANDBOOK, "schedule": None}
+    _with_sources(client, manual)
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert (source["status"], source["next_run_at"]) == ("manual", None)
+
+
+def test_scheduler_disabled_reports_manual(make_client):
+    client = make_client()
+    _with_sources(client, HANDBOOK, scheduler=False)
+    (source,) = client.get("/connectors").json()[0]["sources"]
+    assert (source["status"], source["next_run_at"]) == ("manual", None)
+
+
+def test_unreadable_state_still_lists_sources(make_client):
+    client = make_client()
+    _with_sources(client, HANDBOOK, error=RuntimeError("postgres down"))
+    resp = client.get("/connectors")
+    assert resp.status_code == 200
+    (source,) = resp.json()[0]["sources"]
+    assert source["name"] == "handbook"
+    for field in (
+        "last_run_at",
+        "last_status",
+        "last_error",
+        "next_run_at",
+        "error_count",
+        "embed_errors",
+    ):
+        assert source[field] is None
+
+
+def test_one_off_run_is_manual_with_no_source(make_client):
+    client = make_client()
+    client.post("/run/git", json={"repo_url": "https://example.com/x.git"})
+    run = client.get("/runs/recent").json()[0]
+    assert (run["source"], run["trigger"], run["repo"]) == (
+        None,
+        "manual",
+        "https://example.com/x.git",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_run_is_listed_without_its_url(make_client, monkeypatch):
+    client = make_client()
+    cfg = _with_sources(client, HANDBOOK)
+    seen = {}
+
+    async def run_source(source, cfg_, **kwargs):
+        seen.update(kwargs)
+        return IngestionSummary(parents=2, chunks=5, tombstoned=1, embed_errors=2)
+
+    monkeypatch.setattr(srv, "run_source", run_source)
+    await srv.run_configured(cfg.ingestion.sources[0], "schedule")
+    run = (await client.app.state.runs.list_recent())[0]
+    assert (run.source, run.trigger, run.repo) == ("handbook", "schedule", None)
+    assert (run.requested_by, run.connector, run.status) == ("opencg-scheduler", "git", "succeeded")
+    assert (run.parents, run.chunks, run.tombstoned, run.embed_errors) == (2, 5, 1, 2)
+    assert seen["actor"].principal == "opencg-scheduler"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scheduled_run_records_the_redacted_error(make_client, monkeypatch):
+    from opencg_ingestion.sync import SourceRunError
+
+    client = make_client()
+    cfg = _with_sources(client, HANDBOOK)
+
+    async def run_source(source, cfg_, **kwargs):
+        raise SourceRunError("clone of <options.repo_url> failed")
+
+    monkeypatch.setattr(srv, "run_source", run_source)
+    with pytest.raises(SourceRunError):
+        await srv.run_configured(cfg.ingestion.sources[0], "retry")
+    run = (await client.app.state.runs.list_recent())[0]
+    assert (run.status, run.trigger) == ("failed", "retry")
+    assert run.error == "clone of <options.repo_url> failed"
 
 
 # --- readiness names the description script (add-entity-descriptions) --------

@@ -218,7 +218,7 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
 | `/vectors` | Search the catalogue by meaning, with score, source and snippet |
 | `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
-| `/ingestion` | Connectors, recent runs, and a "Run now" form for git ingests |
+| `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
 | `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
 
@@ -230,7 +230,7 @@ When an action fails, the admin UI tells you why and leaves the page as it was. 
 
 openCG is early. Version 0.1.0 was its first public release, and `main` has moved on since; the [`CHANGELOG.md`](./CHANGELOG.md) lists what has been added since then. On `main`, openCG works end to end on Docker Compose:
 
-- git ingestion with code and text knowledge-graph extraction;
+- git ingestion with code and text knowledge-graph extraction, run once or kept in sync on a schedule;
 - a short description and a rated, model-written understanding of every document, with a quality score from the ratings;
 - hybrid retrieval with per-request entitlement and an immutable audit log;
 - OIDC sign-in with any provider, and OPA policy;

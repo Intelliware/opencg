@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 import pytest
-from opencg_ingestion import pipeline_runner
+from opencg_ingestion import pipeline_runner, sync
 from opencg_ingestion.chunking import Chunk
-from opencg_ingestion.connectors.git import GitDocument
+from opencg_ingestion.connectors.git import GitDocument, _stable_id
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_shared import openCGConfig
 from opencg_shared.config import EmbeddingProfileCfg
@@ -193,6 +193,7 @@ async def test_document_limit_stops_before_second_parent(monkeypatch):
         return []
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
+    monkeypatch.setattr(sync, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
     monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
@@ -300,6 +301,7 @@ def _text_only(monkeypatch):
         return []
 
     monkeypatch.setattr(pipeline_runner, "CatalogStore", _Catalog)
+    monkeypatch.setattr(sync, "CatalogStore", _Catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", _Vector)
     monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *args, **kwargs: _Tracer())
@@ -311,8 +313,9 @@ def _text_only(monkeypatch):
 
 
 def _doc(index: int) -> GitDocument:
+    # A stable ID, as the connector framework checks it on every fetched document.
     return GitDocument(
-        entity_id=f"obs-parent-{index}",
+        entity_id=_stable_id("default", f"git://repo/{index}.md"),
         title=f"{index}.md",
         body=f"document {index}",
         source="git",

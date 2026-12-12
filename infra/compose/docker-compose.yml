@@ -433,6 +433,7 @@ services:
       OPENCG__PROVIDERS__EXTRACTION__TIMEOUT_SECONDS:
       OPENCG__INGESTION__GIT__ALLOWED_HOSTS:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS:
+      OPENCG__INGESTION__SCHEDULER__ENABLED:
       # Prometheus multiprocess mode: the server and every CLI process started
       # with `docker compose exec` (make ingest-git, the smoke) write their
       # counters here, and the server's /metrics sums them. Container env is

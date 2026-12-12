@@ -383,15 +383,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-connector-framework
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** none
 - **Source:** add-foundation 10.1, 10.7; split from add-confluence-connector
+- **Owner:** `emphilip`
 
 **Problem:** git is hard-wired as the only source, so every new connector would reinvent fetching, change detection, scheduling and status.
 
-**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification, connector status for `/connectors` and the admin UI, and the git connector moved onto it. Fixture-based tests every connector reuses.
+**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification (including a map from a source's own labels), connector status for `/connectors` and the admin UI, and the git connector moved onto it. What the later connectors all need from it: secrets read from the environment or files, an incremental sync cursor saved across restarts, audited tombstones for deletions a source reports, and a CLI command to run one configured source. Fixture-based tests every connector reuses.
 
 ### tombstone-deleted-git-files
 

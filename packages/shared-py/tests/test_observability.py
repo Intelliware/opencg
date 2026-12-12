@@ -281,3 +281,32 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def test_connector_counters(tmp_path, monkeypatch):
+    metrics.record_ingestion_run(connector="fixture-m", status="succeeded", tombstoned=3)
+    metrics.record_ingestion_skip(connector="fixture-m", reason="fetch_error")
+    metrics.record_ingestion_skip(connector="fixture-m", reason="unsupported", count=2)
+    metrics.record_ingestion_retry(connector="fixture-m")
+    assert _sample("opencg_ingestion_tombstoned_total", {"connector": "fixture-m"}) == 3
+    assert (
+        _sample(
+            "opencg_ingestion_skipped_total", {"connector": "fixture-m", "reason": "unsupported"}
+        )
+        == 2
+    )
+    assert _sample("opencg_ingestion_retries_total", {"connector": "fixture-m"}) == 1
+
+    env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
+    code = (
+        "from opencg_shared import metrics as m;"
+        "m.record_ingestion_skip(connector='git', reason='outside_prefix');"
+        "m.record_ingestion_retry(connector='git');"
+        "m.record_ingestion_run(connector='git', status='succeeded', tombstoned=2)"
+    )
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    body = metrics.render_latest().decode()
+    assert 'opencg_ingestion_skipped_total{connector="git",reason="outside_prefix"} 1.0' in body
+    assert 'opencg_ingestion_retries_total{connector="git"} 1.0' in body
+    assert 'opencg_ingestion_tombstoned_total{connector="git"} 2.0' in body

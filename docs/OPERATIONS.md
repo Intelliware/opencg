@@ -349,7 +349,7 @@ The active prompt and JSON response contract are documented in [`EXTRACTOR_PROMP
 
 ## Ingestion
 
-A single connector ships today: `git`. Trigger an ingest from any of:
+A single connector ships today: `git`. You can ingest a repository once, as below, or configure it as a source that ingestion keeps in sync on a schedule (see [Configured sources and schedules](#configured-sources-and-schedules)). Trigger a one-off ingest from any of:
 
 ```bash
 # 1. From the host
@@ -369,7 +369,7 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
   python -m opencg_ingestion.cli git <repo-url>
 ```
 
-URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checked before cloning. They must be `https://`, `ssh://`, `git://` or `user@host:path`, must not embed a password or start with `-`, and must resolve to a public address. Local paths are refused unless they sit under a directory in `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. `OPENCG__INGESTION__GIT__ALLOWED_HOSTS` lists internal git hosts that may resolve to private addresses. The CLI (options 1 and 4) is operator-driven and not restricted.
+URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checked before cloning. They must be `https://`, `ssh://`, `git://` or `user@host:path`, must not embed a password or start with `-`, and must resolve to a public address. Local paths are refused unless they sit under a directory in `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. `OPENCG__INGESTION__GIT__ALLOWED_HOSTS` lists internal git hosts that may resolve to private addresses. The CLI (options 1 and 4) is operator-driven and not restricted. Configured git sources go through the same checks before every run, because the scheduler runs them with nobody watching.
 
 Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
 
@@ -415,6 +415,85 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 ```
 
 Chunks already processed by the current extractor version are skipped. Failures are counted and the command continues with later chunks.
+
+### Configured sources and schedules
+
+A configured source is a named source in `opencg.yaml` that ingestion keeps in sync. Each one has a connector, a classification for everything it ingests, and optionally a schedule. Ingestion saves each source's position (for git, the last commit it ingested), so a scheduled run of an unchanged repository costs one `git ls-remote` and nothing else.
+
+To add a source:
+
+1. Add it under `ingestion.sources` in `opencg.yaml`:
+
+   ```yaml
+   ingestion:
+     sources:
+       - name: handbook                 # lowercase letters, digits and hyphens
+         connector: git
+         classification: internal       # public, internal or confidential:<domain>
+         schedule: {every_minutes: 60}  # leave out for a source you run by hand
+         options:
+           repo_url: https://github.com/<org>/<repo>
+   ```
+
+2. Rebuild and restart the ingestion service. `opencg.yaml` is baked into the image, so a restart alone doesn't pick up the change; alternatively mount your own file and point `OPENCG_CONFIG` at it.
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml up -d --build ingestion
+   ```
+
+3. Check the source on the admin UI's `/ingestion` page, or on the API. It shows `scheduled` with a next run time:
+
+   ```bash
+   curl -s http://localhost:8000/ingestion/connectors
+   ```
+
+The ingestion service refuses to start if a source is invalid: an unknown connector, missing or extra options, a classification that isn't `public`, `internal` or `confidential:<domain>`, a schedule under 5 minutes, or a repository URL with a password in it. Two git sources whose URLs end in the same repository name are refused too, because they would overwrite each other. The error names the source and the setting.
+
+**Run a source by hand.** This runs it once from its saved position and saves the new one. Add `--full` to ignore the saved position and list everything again:
+
+```bash
+docker compose -f infra/compose/docker-compose.yml exec ingestion \
+  uv run --package opencg-ingestion \
+  python -m opencg_ingestion.cli source <name>
+```
+
+It prints `unchanged` when nothing changed since the last run. A full run happens on its own when you change a source's options or classification, or the embedding model or profile. After changing chunking or extraction settings, run each source once with `--full`.
+
+**Retries.** When a scheduled run fails, ingestion retries it after a backoff that doubles each time and is shortened at random by up to half. With the default `retry` settings (`max_attempts: 3`, `initial_backoff_seconds: 60`, `max_backoff_seconds: 3600`) that is a retry within 60 seconds, then one within 2 minutes. After the last attempt the source shows `failed` and waits for its next interval. A success resets the count. Errors shown for a configured source have its options, such as the repository URL, replaced with `<options.repo_url>`.
+
+**Source statuses** on `/connectors` and the `/ingestion` page:
+
+| Status | Meaning |
+|---|---|
+| `scheduled` | Waiting for its next run; the last one succeeded, or it hasn't run yet |
+| `running` | A scheduled run is in progress |
+| `retrying` | The last run failed and a retry is pending |
+| `failed` | Every retry failed; it tries again at its next interval |
+| `manual` | No schedule, or the scheduler is off (`OPENCG__INGESTION__SCHEDULER__ENABLED=false`) |
+
+**Secrets.** A connector that needs credentials reads them from an environment variable or a file, never from `opencg.yaml` or the database. Reference them by name; ingestion refuses a literal value:
+
+```yaml
+secrets:
+  api_key: {env: OPENCG_SOURCE_HR_API_KEY}
+  client_secret: {file: /run/secrets/hr-client-secret}
+```
+
+Secrets are read at the start of every run, so a rotated file is picked up without a restart. Their values never appear in logs, run records, metrics or API responses. The git connector needs none.
+
+Compose gives the ingestion service only the settings its `environment:` list names (see [Configuration](#configuration)), so a variable named in `secrets` doesn't reach it from `.env` on its own. Add it to the `ingestion` service in a compose override file, or use a `file:` reference with a mounted secret.
+
+**Classification maps.** A connector that reports a label per document (such as a space or a sensitivity label) can map labels to classifications with `classification_map`. A document whose label isn't in the map is skipped and counted in `opencg_ingestion_skipped_total{reason="unmapped_classification"}`, never ingested under a weaker label; a copy ingested before the map existed is tombstoned. The git connector reports no labels, so a git source uses its `classification`.
+
+**Deletions.** When a connector reports that an item was deleted at the source, ingestion tombstones its document and chunks, writing one `access_audit_log` row per entity with `reason = source_deleted`. The git connector doesn't report deletions. Instead, after a complete listing it tombstones what the repository no longer holds, as described in [What re-ingest does with removed files](#what-re-ingest-does-with-removed-files).
+
+The position and last-run state live in `opencg.connector_state`. On an existing volume, create the table once:
+
+```bash
+make db-apply SQL=110_connector_state.sql
+```
+
+Until you do, `/readyz` on the pipeline and ingestion services reports the missing table.
 
 ### Bounded ingestion
 
@@ -924,6 +1003,9 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
 | `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
+| `opencg_ingestion_retries_total` | `connector` | ingestion |
+| `opencg_ingestion_skipped_total` | `connector`, `reason` (`unsupported`, `fetch_error`, `unmapped_classification`, `outside_prefix`) | ingestion |
+| `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_understanding_errors_total` | `reason` (`timeout`, `provider`, `parse`) | ingestion |
 | `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
@@ -1017,7 +1099,8 @@ Each hold writes an `access_audit_log` row with your principal, `action = "audit
 
 - **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
-- **Run history is in memory.** The ingestion run list clears when the service restarts.
+- **Run history is in memory.** The ingestion run list clears when the service restarts. Each configured source's position and last-run state are kept in Postgres.
+- **One scheduler per deployment.** Each ingestion service runs its own scheduler. If you run more than one ingestion replica, set `OPENCG__INGESTION__SCHEDULER__ENABLED=false` on all but one.
 - **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 

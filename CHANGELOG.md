@@ -18,10 +18,21 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 - The admin UI refuses cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests to `/api/**` (`403 cross_origin`).
 - The pipeline's and ingestion service's `/readyz` return `503` until `060_audit_cost.sql` and `070_access_audit.sql` are applied to an existing volume.
 - `retrieve_for_context`'s text content holds only `correlation_id` and `fragments`; per-stage usage and the context hash moved to the result's `_meta` (`improve-retrieval-basics`). `/retrieve` and `retrieve_for_context` reject `filters` keys other than `source` and `classification` with `invalid_arguments`, where they were ignored. The pipeline's and ingestion service's `/readyz` return `503` until `080_retrieval_fts.sql` is applied.
+- The pipeline's and ingestion service's `/readyz` return `503` until `110_connector_state.sql` is applied to an existing volume (`add-connector-framework`). The unused `ingestion.git.repos` setting is gone; configured sources replace it.
 - Retrieval entitlement moved from a role map in the pipeline to OPA. `confidential:<domain>` content now needs the `<domain>` role, and unknown classifications are denied.
 
 ### Added
 
+- **Connector framework and scheduled sources** (`add-connector-framework`):
+  - one connector interface (`discover`, `list_changes`, `fetch`, `chunk`, `metadata`) and one runner, which git now uses; one-off git runs produce the same entities as before;
+  - configured sources in `opencg.yaml` (`ingestion.sources`), each with its own classification, an optional map from source labels to classifications, an optional schedule, retry settings and secret references (environment variables or files only), checked at startup;
+  - scheduled runs, one at a time, with exponential backoff and jitter on failure; each source's position and last-run state are kept in `opencg.connector_state`, so an unchanged git repository costs one `git ls-remote`;
+  - deletions a connector reports are tombstoned, with one access-audit row per entity, and each scheduled or `source` CLI run writes an `ingestion.run` audit row;
+  - `GET /connectors` lists each connector's sources with their status, and the admin UI's connector cards show them; `GET /runs/recent` entries gain `source`, `trigger`, `tombstoned` and `embed_errors`;
+  - `opencg-ingest source <name> [--full]`, and the counters `opencg_ingestion_retries_total`, `opencg_ingestion_skipped_total` and `opencg_ingestion_tombstoned_total`;
+  - `opencg_ingestion.connectors.testing`, a fixture connector and the contract check every connector's tests call.
+
+  An existing stack applies `110_connector_state.sql`. See `docs/OPERATIONS.md` "Configured sources and schedules".
 - **Structured logs and Loki** (`add-log-aggregation`):
   - every service (pipeline, ingestion server and CLI, MCP server, admin UI server) writes one JSON line per log record to stderr, with `trace_id`, `span_id` and `correlation_id` when they are in scope;
   - one summary line per unit of work: a `request` line in the pipeline and ingestion service (route template, never the path or query string), a `tool call` line in the MCP server, a `pipeline call` line in the admin UI, and an `ingestion run finished` line under the run ID;

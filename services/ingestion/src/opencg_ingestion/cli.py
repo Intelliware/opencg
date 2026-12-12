@@ -18,8 +18,9 @@ from opencg_ingestion.backfill_understanding import (
     MissingUnderstandingColumn,
     backfill_understanding,
 )
-from opencg_ingestion.pipeline_runner import run_sync
+from opencg_ingestion.pipeline_runner import IngestionSummary, run_sync
 from opencg_ingestion.reextract import reextract_sync
+from opencg_ingestion.sources import SourceError, resolve_sources
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +103,43 @@ def git(
     click.echo(
         f"Understandings: generated={summary.understandings_generated} "
         f"skipped={summary.understandings_skipped} failed={summary.understandings_failed}"
+    )
+
+
+@main.command("source")
+@click.argument("name")
+@click.option("--full", is_flag=True, help="Ignore the saved cursor and list the whole source.")
+def source(name: str, full: bool) -> None:
+    """Run one configured source once, with its saved cursor, and save its state."""
+    from opencg_ingestion.sync import CLI_ACTOR, run_source
+
+    cfg = load_config()
+    try:
+        resolved = resolve_sources(cfg)
+    except SourceError as exc:
+        raise click.ClickException(str(exc)) from None
+    if name not in resolved:
+        known = ", ".join(sorted(resolved)) or "none"
+        raise click.ClickException(f"unknown source {name!r} (configured: {known})")
+    setup_otel(
+        "opencg-ingestion",
+        cfg.telemetry.service_namespace,
+        config_endpoint=cfg.telemetry.otlp_endpoint,
+    )
+    summary = asyncio.run(
+        run_source(resolved[name].source, cfg, actor=CLI_ACTOR, use_cursor=not full)
+    )
+    click.echo(_source_summary(name, summary))
+
+
+def _source_summary(name: str, summary: IngestionSummary) -> str:
+    if summary.unchanged:
+        return f"Source {name}: unchanged source={name}"
+    tombstoned = summary.tombstoned or 0
+    return (
+        f"Ingested {summary.parents} files / {summary.chunks} chunks from source {name} "
+        f"source={name} tombstoned={tombstoned} skipped={summary.skipped} "
+        f"embed_errors={summary.embed_errors}"
     )
 
 
