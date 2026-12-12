@@ -105,10 +105,16 @@ To lock it down in `dev`, create an API key with `make api-key NAME=claude-code`
 claude mcp add --transport http opencg http://localhost:8181/mcp
 ```
 
-In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor and Claude Desktop use the `url` form:
+In Claude Code, run `/mcp`, choose **opencg → Authenticate**, and sign in. Cursor uses the `url` form:
 
 ```json
 { "mcpServers": { "opencg": { "url": "http://localhost:8181/mcp" } } }
+```
+
+Claude Desktop reaches a server by URL through the `mcp-remote` bridge, which needs Node.js. A browser opens for you to sign in the first time it connects:
+
+```json
+{ "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "http://localhost:8181/mcp"] } } }
 ```
 
 With the bundled Keycloak in `dev` or `test`, clients on `localhost` register themselves, so that is all you need. Everywhere else they need a client ID: the bundled Keycloak refuses self-registration in `staging` and `production`, Entra ID has none, and other IdPs should restrict it. An administrator creates one client per kind of MCP client, as [`OPERATIONS.md`](./OPERATIONS.md#registering-mcp-clients-by-hand) describes, and gives you its client ID. A `403` from Keycloak's `/clients-registrations/` endpoint during sign-in means you need one.
