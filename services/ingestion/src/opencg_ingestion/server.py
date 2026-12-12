@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -43,6 +44,7 @@ from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
 from starlette.routing import Route
 
+from opencg_ingestion import ontology
 from opencg_ingestion.connectors.registry import CONNECTORS, DEFERRED
 from opencg_ingestion.pipeline_runner import RunActor
 from opencg_ingestion.pipeline_runner import run as ingest_run
@@ -114,6 +116,7 @@ ROUTE_ACTIONS = {
     ("GET", "/connectors"): "ingestion.read",
     ("GET", "/runs/recent"): "ingestion.read",
     ("POST", "/run/git"): "ingestion.run",
+    ("POST", "/ontology/induce"): "graph.write",
 }
 guard = make_guard("ingestion", ROUTE_ACTIONS)
 
@@ -306,6 +309,9 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                     chunks=summary.chunks,
                     tombstoned=summary.tombstoned,
                     embed_errors=summary.embed_errors,
+                    kinds_created=summary.kinds_created,
+                    kinds_reused=summary.kinds_reused,
+                    concepts_kinded=summary.concepts_kinded,
                     finished=True,
                 )
             except Exception as exc:
@@ -322,6 +328,34 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
 
     bg.add_task(task)
     return run
+
+
+class KindInduceRequest(BaseModel):
+    source: str = Field(min_length=1)
+
+
+@app.post("/ontology/induce", status_code=202)
+async def induce_kinds(req: KindInduceRequest, bg: BackgroundTasks) -> dict:
+    """Kind induction for one source, in the background (add-domain-ontology, I16)."""
+    cfg = app.state.cfg
+    if not cfg.providers.extraction.enabled or cfg.endpoint_for("chat") is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "extraction_disabled", "message": "kind induction needs a chat model"},
+        )
+    prefix = ontology.source_prefix(req.source)
+
+    async def task() -> None:
+        with correlation_scope(f"induce-{uuid.uuid4()}"):
+            try:
+                summary = await ontology.induce(cfg, prefix)
+            except Exception as exc:
+                log.warning("kind induction failed for %s: %s", prefix, type(exc).__name__)
+                return
+            log.info("kind induction for %s: %s", prefix, ontology.describe(summary))
+
+    bg.add_task(task)
+    return {"status": "accepted", "source": prefix}
 
 
 @app.get("/runs/recent", response_model=list[IngestionRun])

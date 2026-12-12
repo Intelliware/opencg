@@ -345,6 +345,9 @@ export interface IngestionRun {
   source?: string | null;
   trigger?: IngestionRunTrigger;
   embed_errors?: number | null;
+  kinds_created?: number | null;
+  kinds_reused?: number | null;
+  concepts_kinded?: number | null;
 }
 
 // --- Knowledge graph -------------------------------------------------------
@@ -368,6 +371,8 @@ export interface ConceptListItem {
   aliases: readonly string[];
   symbol_id?: string | null;
   symbol_kind?: string | null;
+  // The concept's kind as this caller may see it; null when unkinded or hidden.
+  kind_id?: string | null;
   updated_at: string;
   tombstoned_at?: string | null;
 }
@@ -458,6 +463,7 @@ export interface ExtractedConcept {
   name: string;
   description?: string | null;
   aliases?: readonly string[];
+  kind?: string | null;
 }
 
 export interface ExtractedRelation {
@@ -485,6 +491,107 @@ export interface GraphAuditRow {
   reason?: string | null;
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
+}
+
+// --- Domain ontology -------------------------------------------------------
+
+export type KindOrigin = "induced" | "code" | "manual" | "imported";
+
+export interface CandidateAlias {
+  label_id: string;
+  value: string;
+}
+
+export interface ConceptKind {
+  kind_id: string;
+  tenant: string;
+  name: string;
+  definition?: string | null;
+  aliases: readonly string[];
+  // Only for callers with graph.write, filtered like every other label.
+  candidate_aliases?: readonly CandidateAlias[] | null;
+  parent_kind_id?: string | null;
+  origin: KindOrigin;
+  state: EdgeState;
+  iri?: string | null;
+  created_at: string;
+  updated_at: string;
+  tombstoned_at?: string | null;
+}
+
+export interface LinkType {
+  name: string;
+  description: string;
+  deprecated_at?: string | null;
+}
+
+export interface ConceptLink {
+  link_id: string;
+  tenant: string;
+  concept_id: string;
+  link_type: string;
+  entity_id?: string | null;
+  target_iri?: string | null;
+  label?: string | null;
+  origin: "manual" | "extraction";
+  state: EdgeState;
+  confidence?: number | null;
+  evidence_entity_ids: readonly string[];
+  created_at: string;
+  updated_at: string;
+  tombstoned_at?: string | null;
+}
+
+export type LineageTargetKind = "concept" | "kind" | "kind_label" | "edge" | "link";
+
+export type LineageActivity =
+  | "extraction"
+  | "code_extraction"
+  | "kind_induction"
+  | "classification"
+  | "name_match"
+  | "merge"
+  | "edit"
+  | "backfill";
+
+export interface LineageInput {
+  role: "derived_from" | "used";
+  // A catalogue entity, as it stood when the row was written...
+  entity_id?: string | null;
+  source?: string | null;
+  source_uri?: string | null;
+  source_revision?: string | null;
+  content_hash?: string | null;
+  classification?: string | null;
+  title?: string | null;
+  parent_entity_id?: string | null;
+  // ...or another graph element.
+  element_kind?: LineageTargetKind | null;
+  element_id?: string | null;
+}
+
+export interface LineageRow {
+  provenance_id: number;
+  target_kind: LineageTargetKind;
+  target_id: string;
+  activity: LineageActivity;
+  activity_id: string;
+  agent: string;
+  detail: Record<string, unknown>;
+  at: string;
+  // Written by the migration from the state at that time, not when it happened.
+  backfilled: boolean;
+  // The merged element this row was reached through, when not the target itself.
+  via?: { element_kind: LineageTargetKind; element_id: string } | null;
+  inputs: readonly LineageInput[];
+}
+
+export interface LineageResponse {
+  target_kind: LineageTargetKind;
+  target_id: string;
+  items: readonly LineageRow[];
+  // Counts the returned rows only.
+  total: number;
 }
 
 export {

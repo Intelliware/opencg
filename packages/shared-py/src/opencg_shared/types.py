@@ -409,6 +409,10 @@ class IngestionRun(BaseModel):
     source: str | None = None
     trigger: IngestionRunTrigger = "manual"
     embed_errors: int | None = None
+    # Kind induction after the run (add-domain-ontology); None until it finishes.
+    kinds_created: int | None = None
+    kinds_reused: int | None = None
+    concepts_kinded: int | None = None
 
 
 # --- Knowledge graph ------------------------------------------------------
@@ -434,6 +438,8 @@ class ConceptListItem(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     symbol_id: str | None = None
     symbol_kind: str | None = None
+    # The concept's kind as this caller may see it; None when unkinded or hidden.
+    kind_id: str | None = None
     updated_at: datetime
     tombstoned_at: datetime | None = None
 
@@ -521,6 +527,7 @@ class ExtractedConcept(BaseModel):
     name: str
     description: str | None = None
     aliases: list[str] = Field(default_factory=list)
+    kind: str | None = None
 
 
 class ExtractedRelation(BaseModel):
@@ -550,3 +557,109 @@ class GraphAuditRow(BaseModel):
     reason: str | None = None
     before: dict[str, object] | None = None
     after: dict[str, object] | None = None
+
+
+# --- Domain ontology -------------------------------------------------------
+
+KindOrigin = Literal["induced", "code", "manual", "imported"]
+LineageTargetKind = Literal["concept", "kind", "kind_label", "edge", "link"]
+LineageActivity = Literal[
+    "extraction",
+    "code_extraction",
+    "kind_induction",
+    "classification",
+    "name_match",
+    "merge",
+    "edit",
+    "backfill",
+]
+
+
+class CandidateAlias(BaseModel):
+    label_id: str
+    value: str
+
+
+class ConceptKind(BaseModel):
+    kind_id: str
+    tenant: str
+    name: str
+    definition: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+    # Only for callers with graph.write, filtered like every other label.
+    candidate_aliases: list[CandidateAlias] | None = None
+    parent_kind_id: str | None = None
+    origin: KindOrigin
+    state: EdgeState
+    iri: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    tombstoned_at: datetime | None = None
+
+
+class LinkType(BaseModel):
+    name: str
+    description: str
+    deprecated_at: datetime | None = None
+
+
+class ConceptLink(BaseModel):
+    link_id: str
+    tenant: str
+    concept_id: str
+    link_type: str
+    entity_id: str | None = None
+    target_iri: str | None = None
+    label: str | None = None
+    origin: Literal["manual", "extraction"]
+    state: EdgeState
+    confidence: float | None = None
+    evidence_entity_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    tombstoned_at: datetime | None = None
+
+
+class LineageInput(BaseModel):
+    role: Literal["derived_from", "used"] = "derived_from"
+    # A catalogue entity, as it stood when the row was written...
+    entity_id: str | None = None
+    source: str | None = None
+    source_uri: str | None = None
+    source_revision: str | None = None
+    content_hash: str | None = None
+    classification: str | None = None
+    title: str | None = None
+    parent_entity_id: str | None = None
+    # ...or another graph element.
+    element_kind: LineageTargetKind | None = None
+    element_id: str | None = None
+
+
+class LineageVia(BaseModel):
+    element_kind: LineageTargetKind
+    element_id: str
+
+
+class LineageRow(BaseModel):
+    provenance_id: int
+    target_kind: LineageTargetKind
+    target_id: str
+    activity: LineageActivity
+    activity_id: str
+    agent: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    at: datetime
+    # Written by the migration from the state at that time, not when it happened.
+    backfilled: bool = False
+    # The merged element this row was reached through, when not the target itself.
+    via: LineageVia | None = None
+    inputs: list[LineageInput] = Field(default_factory=list)
+
+
+class LineageResponse(BaseModel):
+    target_kind: LineageTargetKind
+    target_id: str
+    items: list[LineageRow] = Field(default_factory=list)
+    # Counts the returned rows only.
+    total: int = 0

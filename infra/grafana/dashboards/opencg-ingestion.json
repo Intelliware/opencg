@@ -475,6 +475,138 @@
       ],
       "title": "Extractor errors by reason",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opencg-prometheus"
+      },
+      "description": "Kind induction passes after ingestion runs and from induce-kinds: ok, skipped (too few new concepts) or error.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opencg-prometheus"
+          },
+          "expr": "sum by (outcome) (increase(opencg_kind_induction_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Kind induction passes by outcome",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opencg-prometheus"
+      },
+      "description": "Concept kind assignments from extraction, induction and classification; rejected means strict grounding refused a candidate or unknown kind.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opencg-prometheus"
+          },
+          "expr": "sum by (mode, outcome) (increase(opencg_kind_assignments_total[$__rate_interval]))",
+          "legendFormat": "{{mode}} {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Kind assignments by mode and outcome",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opencg-prometheus"
+      },
+      "description": "Chat-model tokens for kind induction and concept classification.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 39
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opencg-prometheus"
+          },
+          "expr": "sum by (stage, direction) (increase(opencg_tokens_total{tenant=~\"$tenant\",stage=~\"kind_induction|concept_classify\"}[$__rate_interval]))",
+          "legendFormat": "{{stage}} {{direction}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Ontology tokens by stage",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

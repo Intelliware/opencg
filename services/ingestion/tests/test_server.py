@@ -600,3 +600,62 @@ async def test_readyz_warnings_only_when_present(monkeypatch, warning):
     monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
     body = await srv.readyz()
     assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})
+
+
+# --- on-demand kind induction (add-domain-ontology, design I16) -------------------
+
+_CHAT = {"provider": "ollama", "base_url": "http://chat:11434", "model": "m"}
+
+
+def _with_cfg(client, **providers):
+    client.app.state.cfg = openCGConfig.model_validate({"providers": providers})
+
+
+def test_induce_runs_in_the_background_for_the_source(make_client, monkeypatch):
+    client = make_client()
+    _with_cfg(client, chat=_CHAT)
+    seen: list[str] = []
+
+    async def induce(cfg, source):
+        from opencg_pipeline.graph.kinds import OntologySummary
+
+        seen.append(source)
+        return OntologySummary()
+
+    monkeypatch.setattr(srv.ontology, "induce", induce)
+    resp = client.post("/ontology/induce", json={"source": "handbook"})
+    assert resp.status_code == 202
+    assert resp.json() == {"status": "accepted", "source": "git://handbook/"}
+    assert seen == ["git://handbook/"]
+
+
+@pytest.mark.parametrize(
+    "providers",
+    [{}, {"chat": _CHAT, "extraction": {"enabled": False}}],
+    ids=["no chat model", "extraction off"],
+)
+def test_induce_without_a_chat_model_is_refused(make_client, monkeypatch, providers):
+    client = make_client()
+    _with_cfg(client, **providers)
+
+    async def induce(cfg, source):
+        raise AssertionError("induction started")
+
+    monkeypatch.setattr(srv.ontology, "induce", induce)
+    resp = client.post("/ontology/induce", json={"source": "handbook"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "extraction_disabled"
+
+
+def test_induce_needs_graph_write(make_client, monkeypatch):
+    from opencg_shared.testing import FakeOpa
+
+    client = make_client()
+    _with_cfg(client, chat=_CHAT)
+    install(client.app, opa=FakeOpa(deny_actions={"graph.write"}))
+
+    async def induce(cfg, source):
+        raise AssertionError("induction started")
+
+    monkeypatch.setattr(srv.ontology, "induce", induce)
+    assert client.post("/ontology/induce", json={"source": "handbook"}).status_code == 403

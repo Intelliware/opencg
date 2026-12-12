@@ -39,6 +39,16 @@ FULL = {
     ("understanding_rating", "rating_id"),
     ("connector_state", "tenant"),
     ("document_link", "link_id"),
+    ("concept_kind", "kind_id"),
+    ("kind_label", "label_id"),
+    ("graph_provenance", "provenance_id"),
+    ("graph_provenance_input", "input_id"),
+    ("concept_link", "link_id"),
+    ("concept_link_vocab", "name"),
+    ("concept_link_evidence", "evidence_id"),
+    ("concept", "kind_id"),
+    ("concept", "kind_provenance_id"),
+    ("relationship_evidence", "role"),
 }
 
 
@@ -79,6 +89,7 @@ async def test_pre_060_volume_names_both_scripts():
         "097_document_understanding.sql",
         "110_connector_state.sql",
         "105_document_links.sql",
+        "100_ontology.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -107,6 +118,14 @@ async def test_pre_085_volume_names_the_graph_entitlement_script():
         ]
     }
     assert "make db-apply SQL=085_concept_source.sql" in schema.describe(missing)
+
+
+async def test_missing_lineage_table_names_the_ontology_script():
+    missing = await schema.missing_schema(_Conn(FULL - {("graph_provenance", "provenance_id")}))
+    assert missing == {"100_ontology.sql": ["opencg.graph_provenance"]}
+    detail = schema.describe(missing)
+    assert "opencg.graph_provenance" in detail
+    assert "make db-apply SQL=100_ontology.sql" in detail
 
 
 async def test_missing_description_column_names_096():

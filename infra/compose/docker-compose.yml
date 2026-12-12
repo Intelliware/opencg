@@ -441,6 +441,15 @@ services:
       OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED:
       OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS:
       OPENCG__GRAPH__DOCUMENT_LINKS__FRONT_MATTER_KEYS:
+      OPENCG__GRAPH__ONTOLOGY__INDUCTION_ENABLED:
+      OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS:
+      OPENCG__GRAPH__ONTOLOGY__SAMPLE_CHUNKS:
+      OPENCG__GRAPH__ONTOLOGY__SAMPLE_TOKENS:
+      OPENCG__GRAPH__ONTOLOGY__MAX_KINDS_PER_RUN:
+      OPENCG__GRAPH__ONTOLOGY__KIND_SIMILARITY:
+      OPENCG__GRAPH__ONTOLOGY__KINDS_PER_CHUNK:
+      OPENCG__GRAPH__ONTOLOGY__GROUNDING:
+      OPENCG__RETRIEVAL__BASICS__QUERY_PREFIX:
       # Prometheus multiprocess mode: the server and every CLI process started
       # with `docker compose exec` (make ingest-git, the smoke) write their
       # counters here, and the server's /metrics sums them. Container env is

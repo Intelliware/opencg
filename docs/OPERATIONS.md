@@ -372,6 +372,47 @@ openCG records which document contributed each concept name, description, alias 
 
 Success looks like concepts in `/graph` showing their descriptions again. Re-extraction calls the chat model once per chunk; scope it with `--source` and `--since` on a large catalogue. A concept learned from a document that has changed since it was extracted stays hidden until that document is extracted again.
 
+### Concept kinds, links and lineage
+
+openCG sorts concepts into kinds (for example "Payment rail"), links them to the documents and code that describe or implement them, and records where every graph fact came from. [`ARCHITECTURE.md`](./ARCHITECTURE.md#the-domain-ontology) explains the model and who sees what.
+
+**Upgrading.** A volume created before kinds existed needs one script. It is safe to run twice, and it backfills a lineage row for every existing concept and edge and kinds existing code concepts:
+
+```bash
+make db-apply SQL=100_ontology.sql
+```
+
+Until you apply it, the pipeline's and the ingestion service's `/readyz` return `503` and name `100_ontology.sql`.
+
+**How kinds appear.** After a run creates at least `MIN_NEW_CONCEPTS` new concepts from one classification, a chat model reads a sample of them and proposes kinds. Each classification gets its own call, so text from a confidential document never reaches a prompt about public ones. The run summary reports `kinds_created`, `kinds_reused` and `concepts_kinded`. New kinds are candidates until you confirm them.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__GRAPH__ONTOLOGY__INDUCTION_ENABLED` | `true` | Proposes kinds after a run. Also needs text extraction on. |
+| `OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS` | `20` | New concepts per classification before a run proposes kinds. |
+| `OPENCG__GRAPH__ONTOLOGY__SAMPLE_CHUNKS` · `__SAMPLE_TOKENS` | `40` · `8000` | How much the model reads per proposal. |
+| `OPENCG__GRAPH__ONTOLOGY__MAX_KINDS_PER_RUN` | `15` | Most kinds one proposal may add. |
+| `OPENCG__GRAPH__ONTOLOGY__KIND_SIMILARITY` | `0.85` | How close in meaning a proposed kind must be to reuse an existing one. A reuse adds the proposed name as a candidate alias. |
+| `OPENCG__GRAPH__ONTOLOGY__KINDS_PER_CHUNK` | `8` | Nearest kinds listed in each chunk's extraction prompt. |
+| `OPENCG__GRAPH__ONTOLOGY__GROUNDING` | `annotate` | `annotate` lets extraction name a new kind; `strict` allows only confirmed kinds. |
+
+**Running it by hand.** Two commands work on what is already in the catalogue. Each prints the kinds created, reused, the concepts kinded, and any skipped groups or errors:
+
+```bash
+docker compose -f infra/compose/docker-compose.yml exec ingestion \
+  uv run --package opencg-ingestion \
+  python -m opencg_ingestion.cli induce-kinds --source <repo-name>
+docker compose -f infra/compose/docker-compose.yml exec ingestion \
+  uv run --package opencg-ingestion \
+  python -m opencg_ingestion.cli classify-concepts --source <repo-name> --limit 500
+```
+
+`POST /graph/kinds/induce` starts the same proposal from the API. The pipeline passes it to the ingestion service, because only ingestion holds the chat model's key.
+
+**Reviewing.** Confirm, rename, merge or tombstone kinds through the `/graph/kinds` routes in [`API.md`](./API.md#knowledge-graph). Proposed aliases wait as candidates: publish one with `POST /graph/kinds/<kind-id>/aliases/<label-id>/promote`, or reject it with `DELETE`, and a rejected alias isn't proposed again. Only published aliases count when openCG matches code symbols to concepts.
+
+**Re-extracting after the upgrade.** The extraction prompt now lists kinds, so its version moved to `text-extractor/v2`. `re-extract` (above) treats every chunk extracted under the old version as due. Each chunk is one chat call: the chunk's own tokens plus about 330 prompt tokens in (170 before kinds), and typically 100 to 300 tokens out. Multiply by your chunk count and your model's price for an estimate, scope the run with `--source`, and watch `opencg_tokens_total{stage="graph_extract_text"}` as it goes.
+
 ### Document links
 
 Ingestion records the links Markdown documents declare, with no model call, so it works with text extraction off. A front-matter `id` becomes the document's `doc_id`; `refers_to` and `related` name other documents by that `id`; and relative Markdown links name files in the same repository. Agents follow them with the MCP tool `opencg/lookup_graph`, and each caller sees only links between documents they may read.

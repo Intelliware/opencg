@@ -233,6 +233,17 @@ class _Conn:
     async def execute(self, sql: str, *args: object) -> None:
         self.statements.append((sql, args))
 
+    async def fetch(self, sql: str, *args: object) -> list:
+        self.statements.append((sql, args))
+        return []
+
+    async def fetchrow(self, sql: str, *args: object) -> None:
+        self.statements.append((sql, args))
+
+    async def fetchval(self, sql: str, *args: object) -> int:
+        self.statements.append((sql, args))
+        return 1  # a lineage row's provenance_id
+
     def transaction(self) -> _Conn:
         return self
 

@@ -1234,3 +1234,39 @@ def test_proxy_forwards_4xx_as_is():
     resp = client.post("/ingestion/git/run", json={"repo_url": "not-a-url"})
     assert resp.status_code == 400
     assert resp.json()["detail"] == {"error": "bad repo url"}
+
+
+def _mount_ontology(ingestion_client: httpx.AsyncClient) -> TestClient:
+    from opencg_pipeline.graph import ontology_routes
+
+    app = guarded_app()
+    app.include_router(ontology_routes.router)
+    app.state.cfg = openCGConfig()
+    app.state.ingestion_client = ingestion_client
+    return TestClient(app)
+
+
+def test_kind_induction_is_forwarded_to_ingestion():
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["path"] = request.url.path
+        captured["body"] = request.content
+        return httpx.Response(202, json={"status": "accepted", "source": "git://handbook/"})
+
+    client = _mount_ontology(_ingestion_client_with(handler))
+    resp = client.post("/graph/kinds/induce", json={"source": "handbook"})
+    assert resp.status_code == 202
+    assert resp.json() == {"status": "accepted", "source": "git://handbook/"}
+    assert captured["path"] == "/ontology/induce"
+    assert captured["body"] == b'{"source":"handbook"}'
+
+
+def test_kind_induction_relays_ingestions_409():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": {"code": "extraction_disabled"}})
+
+    client = _mount_ontology(_ingestion_client_with(handler))
+    resp = client.post("/graph/kinds/induce", json={"source": "handbook"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["detail"]["code"] == "extraction_disabled"

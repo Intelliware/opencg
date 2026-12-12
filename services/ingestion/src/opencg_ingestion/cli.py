@@ -181,6 +181,37 @@ def re_extract(source: str | None, since: datetime | None, force: bool) -> None:
     )
 
 
+@main.command("induce-kinds")
+@click.option(
+    "--source",
+    required=True,
+    help="The source to induce kinds from: a repository name or git://<repo>/.",
+)
+def induce_kinds(source: str) -> None:
+    """Propose concept kinds from a source's concepts (one pass per classification)."""
+    from opencg_ingestion.ontology import ChatNotConfigured, describe, induce_sync
+
+    try:
+        summary = induce_sync(load_config(), source)
+    except ChatNotConfigured as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Kind induction complete: {describe(summary)}")
+
+
+@main.command("classify-concepts")
+@click.option("--source", default=None, help="Only concepts from this source.")
+@click.option("--limit", type=click.IntRange(min=1), default=None, help="At most N concepts.")
+def classify_concepts(source: str | None, limit: int | None) -> None:
+    """Assign kinds to unkinded concepts with the chat model."""
+    from opencg_ingestion.ontology import ChatNotConfigured, classify_sync, describe
+
+    try:
+        summary = classify_sync(load_config(), source, limit)
+    except ChatNotConfigured as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Classification complete: {describe(summary)}")
+
+
 @main.command("backfill-descriptions")
 @click.option("--dry-run", is_flag=True, help="Print the counts and write nothing.")
 @click.option(
@@ -252,20 +283,13 @@ def backfill_understanding_cmd(
 async def _backfill_understanding(
     cfg, *, limit: int | None, force: bool, dry_run: bool, batch_size: int
 ):
-    from opencg_pipeline.providers import OllamaChat
+    from opencg_pipeline.registry import build_chat
     from opencg_pipeline.storage.catalog import CatalogStore
 
-    chat_cfg = cfg.providers.chat
-    if chat_cfg is None or not chat_cfg.base_url:
+    endpoint = cfg.endpoint_for("chat")
+    if endpoint is None or not endpoint.base_url:
         raise click.ClickException("no chat endpoint configured (providers.chat)")
-    chat = None
-    if not dry_run:
-        chat = OllamaChat(
-            base_url=chat_cfg.base_url,
-            model=chat_cfg.model,
-            api_key=chat_cfg.api_key,
-            provider=chat_cfg.provider,
-        )
+    chat = None if dry_run else build_chat(endpoint)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
     try:
@@ -274,7 +298,7 @@ async def _backfill_understanding(
             chat=chat,
             understanding_cfg=cfg.ingestion.understanding,
             tenant=cfg.tenant,
-            model=chat_cfg.model,
+            model=endpoint.model,
             limit=limit,
             force=force,
             dry_run=dry_run,

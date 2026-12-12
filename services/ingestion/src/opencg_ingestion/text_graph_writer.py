@@ -8,9 +8,14 @@ Differences from the code writer:
 - The mapping pass is trivial: relation names are already in-vocabulary
   thanks to `filter_result` in the extractor.
 - All writes use a single Postgres transaction; partial failure rolls back.
-- Each call replaces the chunk's whole contribution: its `concept_source`
-  and evidence rows, bound to the chunk revision the extractor read, and its
-  `entity_graph_state` record, also for an empty result (graph_sources.py).
+- Each call replaces the chunk's whole contribution: its `concept_source`,
+  evidence and link-evidence rows, bound to the chunk revision the extractor
+  read, and its `entity_graph_state` record, also for an empty result
+  (graph_sources.py).
+- In the same transaction it appends lineage: an `extraction` row per concept
+  and edge the chunk yields, citing the chunk; proposes a candidate
+  `mentioned_in` link from each concept to the chunk's document; and kinds the
+  concepts whose extracted `kind` the grounding mode accepts (add-domain-ontology).
 """
 
 from __future__ import annotations
@@ -22,12 +27,16 @@ import uuid
 from typing import Any
 
 from opencg_pipeline.graph.age import reflect_concept, reflect_edge
+from opencg_pipeline.graph.extract import PROMPT_VERSION
+from opencg_pipeline.graph.kinds import ExtractionKinds
+from opencg_pipeline.graph.lineage import model_agent, write_provenance
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import ExtractionResult
 
 from opencg_ingestion.graph_sources import (
     clear_contribution,
     insert_evidence,
+    propose_mentioned_in,
     record_concept_source,
     record_graph_state,
 )
@@ -61,13 +70,20 @@ async def write_text_graph(
     extractor_version: str,
     content_hash: str,
     classification: str,
+    agent: str | None = None,
+    kinds: ExtractionKinds | None = None,
 ) -> tuple[int, int]:
     """Replace the chunk's contribution with this result. Returns (concepts, edges).
 
     `content_hash` and `classification` are the chunk revision the extractor
-    read; every row written is bound to them.
+    read; every row written is bound to them. `agent` names the model in the
+    lineage rows; `kinds` resolves each concept's extracted kind (none when
+    omitted).
     """
     pool = catalog._require_pool()
+    agent = agent or model_agent(None, None, PROMPT_VERSION)
+    activity_id = str(uuid.uuid4())
+    seen: set[tuple[str, str]] = set()
     concepts_written = 0
     edges_written = 0
     # Track which concept names we've inserted in this batch so subsequent
@@ -79,6 +95,35 @@ async def write_text_graph(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await clear_contribution(conn, chunk_entity_id)
+            document_id = await conn.fetchval(
+                "SELECT parent_entity_id::text FROM opencg.entity WHERE entity_id = $1",
+                chunk_entity_id,
+            )
+
+            async def lineage(target_kind: str, target_id: str) -> None:
+                if (target_kind, target_id) in seen:
+                    return
+                seen.add((target_kind, target_id))
+                await write_provenance(
+                    conn,
+                    tenant=tenant,
+                    target_kind=target_kind,
+                    target_id=target_id,
+                    activity="extraction",
+                    agent=agent,
+                    activity_id=activity_id,
+                    entity_ids=[chunk_entity_id],
+                )
+                if target_kind == "concept" and document_id:
+                    await propose_mentioned_in(
+                        conn,
+                        tenant=tenant,
+                        concept_id=target_id,
+                        document_id=document_id,
+                        chunk_id=chunk_entity_id,
+                        **binding,
+                    )
+
             for c in result.concepts:
                 dedupe = _normalize(c.name)
                 if not dedupe:
@@ -135,6 +180,17 @@ async def write_text_graph(
                     extractor_version=extractor_version,
                     **binding,
                 )
+                await lineage("concept", concept_id)
+                if kinds is not None and c.kind and c.kind.strip():
+                    await kinds.assign(
+                        conn,
+                        tenant=tenant,
+                        concept_id=concept_id,
+                        kind_name=c.kind.strip(),
+                        chunk_id=chunk_entity_id,
+                        agent=agent,
+                        activity_id=activity_id,
+                    )
                 concepts_written += 1
 
             for r in result.relations:
@@ -154,6 +210,7 @@ async def write_text_graph(
                     **binding,
                 )
                 name_to_id.setdefault(from_dedupe, from_id)
+                await lineage("concept", from_id)
                 to_id = name_to_id.get(to_dedupe) or await _ensure_concept(
                     conn,
                     tenant=tenant,
@@ -164,6 +221,7 @@ async def write_text_graph(
                     **binding,
                 )
                 name_to_id.setdefault(to_dedupe, to_id)
+                await lineage("concept", to_id)
                 edge_id = _edge_uuid(tenant, from_id, r.relation, to_id)
                 stored_edge = await conn.fetchrow(
                     """
@@ -208,6 +266,7 @@ async def write_text_graph(
                         confidence=float(r.confidence),
                         **binding,
                     )
+                    await lineage("edge", edge_id)
                 edges_written += 1
             await record_graph_state(
                 conn,

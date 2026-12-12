@@ -120,6 +120,16 @@ class _Conn:
             return {"edge_id": str(args[0]), "state": "candidate", "confidence": args[6]}
         return {"concept_id": str(args[0]), "state": "candidate"}
 
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        self.statements.append((sql, args))
+        if "parent_entity_id" in sql:
+            return "doc"
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        if "INSERT INTO opencg.concept_link " in sql:
+            return str(args[0])
+        return None
+
     def transaction(self) -> _Tx:
         return _Tx()
 
@@ -246,6 +256,9 @@ class _ReextractCatalog:
     def __init__(self, dsn: str) -> None:
         return None
 
+    def _require_pool(self) -> None:
+        return None
+
     async def connect(self) -> None:
         return None
 
@@ -296,7 +309,11 @@ async def test_reextract_builds_chat_through_the_registry(monkeypatch):
     async def write(**kwargs):
         seen["version"] = kwargs["extractor_version"]
 
+    async def no_kinds(pool, cfg, embeddings):
+        return None
+
     monkeypatch.setattr(reextract, "CatalogStore", _ReextractCatalog)
+    monkeypatch.setattr(reextract, "load_extraction_kinds", no_kinds)
     monkeypatch.setattr(reextract, "_list_chunks", chunks)
     monkeypatch.setattr(reextract, "load_vocabulary", vocab)
     monkeypatch.setattr(reextract, "extract_for_chunk", extract)
@@ -324,3 +341,62 @@ async def test_reextract_does_nothing_with_extraction_off(monkeypatch):
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
     assert await reextract.reextract_chunks(cfg) == ReextractSummary()
+
+
+def test_the_kind_prompt_moves_the_extractor_version():
+    assert reextract.current_extractor_version("gemma4:31b") == "text-extractor/v2/gemma4:31b"
+
+
+class _Vectors:
+    def __init__(self, stored: list[float] | None) -> None:
+        self.stored = stored
+        self.calls: list[tuple[str, str]] = []
+
+    async def vector_of(self, *, source: str, entity_id: str):
+        self.calls.append((source, entity_id))
+        return self.stored
+
+
+class _Embedder:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        self.texts.append(text)
+        return EmbeddingResult(
+            vector=[0.5, 0.5], tokens_in=4, model="nomic-embed-text", provider="ollama"
+        )
+
+
+@pytest.mark.asyncio
+async def test_re_extract_reads_the_chunks_stored_vector():
+    vectors, embedder = _Vectors([0.1, 0.2]), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.1, 0.2]
+    assert vectors.calls == [("git", "chunk-1")] and embedder.texts == []
+
+
+@pytest.mark.asyncio
+async def test_re_extract_embeds_a_chunk_whose_vector_is_missing():
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "ingest_embed",
+        "model": "nomic-embed-text",
+        "provider": "ollama",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    vectors, embedder = _Vectors(None), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.5, 0.5] and embedder.texts == ["text"]
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 4

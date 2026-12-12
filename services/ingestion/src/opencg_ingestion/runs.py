@@ -58,6 +58,9 @@ class RunStore:
         error: str | None = None,
         embed_errors: int | None = None,
         finished: bool = False,
+        kinds_created: int | None = None,
+        kinds_reused: int | None = None,
+        concepts_kinded: int | None = None,
     ) -> IngestionRun | None:
         async with self._lock:
             for i, r in enumerate(self._runs):
@@ -78,6 +81,13 @@ class RunStore:
                     updates["error"] = error
                 if embed_errors is not None:
                     updates["embed_errors"] = embed_errors
+                for key, value in (
+                    ("kinds_created", kinds_created),
+                    ("kinds_reused", kinds_reused),
+                    ("concepts_kinded", concepts_kinded),
+                ):
+                    if value is not None:
+                        updates[key] = value
                 if finished:
                     updates["finished_at"] = datetime.now(tz=UTC)
                 new = r.model_copy(update=updates)

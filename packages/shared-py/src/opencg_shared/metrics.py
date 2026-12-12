@@ -17,6 +17,8 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_skipped_total{connector,reason}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
+  opencg_kind_induction_total{outcome}
+  opencg_kind_assignments_total{mode,outcome}
   opencg_understanding_errors_total{reason}
   opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
@@ -187,6 +189,29 @@ UNDERSTANDING_RATINGS = Counter(
     labelnames=("tenant", "score"),
     registry=REGISTRY,
 )
+
+
+KIND_INDUCTION = Counter(
+    "opencg_kind_induction_total",
+    "Kind induction passes by outcome (ok, skipped, error).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+KIND_ASSIGNMENTS = Counter(
+    "opencg_kind_assignments_total",
+    "Concept kind assignments by grounding mode and outcome (assigned, rejected).",
+    labelnames=("mode", "outcome"),
+    registry=REGISTRY,
+)
+
+
+def record_kind_induction(outcome: str) -> None:
+    KIND_INDUCTION.labels(outcome=outcome).inc()
+
+
+def record_kind_assignment(mode: str, outcome: str, count: int = 1) -> None:
+    if count > 0:
+        KIND_ASSIGNMENTS.labels(mode=mode, outcome=outcome).inc(count)
 
 
 PROFILE_MISMATCH = Counter(

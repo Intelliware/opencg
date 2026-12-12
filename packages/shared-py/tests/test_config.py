@@ -178,6 +178,39 @@ def test_repo_config_matches_the_defaults():
     assert repo_cfg.ingestion.understanding == openCGConfig().ingestion.understanding
 
 
+def test_ontology_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    onto = load_config().graph.ontology
+    assert onto.induction_enabled is True
+    assert (onto.min_new_concepts, onto.sample_chunks, onto.sample_tokens) == (20, 40, 8000)
+    assert (onto.max_kinds_per_run, onto.kinds_per_chunk) == (15, 8)
+    assert onto.kind_similarity == 0.85
+    assert onto.grounding == "annotate"
+
+
+def test_ontology_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    monkeypatch.setenv("OPENCG__GRAPH__ONTOLOGY__GROUNDING", "strict")
+    monkeypatch.setenv("OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS", "5")
+    monkeypatch.setenv("OPENCG__GRAPH__ONTOLOGY__KIND_SIMILARITY", "0.9")
+    monkeypatch.setenv("OPENCG__GRAPH__ONTOLOGY__INDUCTION_ENABLED", "false")
+    onto = load_config().graph.ontology
+    assert onto.grounding == "strict"
+    assert onto.min_new_concepts == 5
+    assert onto.kind_similarity == 0.9
+    assert onto.induction_enabled is False
+
+
+def test_ontology_rejects_unknown_grounding(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    monkeypatch.setenv("OPENCG__GRAPH__ONTOLOGY__GROUNDING", "loose")
+    with pytest.raises(ValidationError):
+        load_config()
+
+
 # --- graph.document_links (add-document-links, design D11) ---------------------
 
 

@@ -52,6 +52,10 @@ class _Store:
     fail_audit: bool = False
     fail_cleanup_query: bool = False
     clock: datetime = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+
+    def _require_pool(self) -> None:
+        return None  # only the name-match pass asks, and the env fixture stubs it
+
     # Called just before each guarded tombstone, and before the cleanup query:
     # lets a test play a concurrent writer.
     before_tombstone: Any = None
@@ -199,6 +203,11 @@ def env(monkeypatch):
     vector = _Vector()
     tracer = _Tracer()
     monkeypatch.setattr(pipeline_runner, "CatalogStore", lambda dsn: store)
+
+    async def no_name_match(pool, tenant):
+        return 0
+
+    monkeypatch.setattr(pipeline_runner, "run_name_match", no_name_match)
     monkeypatch.setattr(sync, "CatalogStore", lambda dsn: store)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", lambda **kwargs: vector)
     monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _Embeddings())

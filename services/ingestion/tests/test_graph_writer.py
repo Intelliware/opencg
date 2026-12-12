@@ -19,6 +19,8 @@ from opencg_pipeline.storage.catalog import CatalogStore
 
 # --- fakes -----------------------------------------------------------------
 
+CODE_KEYS = ("code", "module", "class", "function", "method")
+
 
 class _Tx:
     def __init__(self, conn: _Conn) -> None:
@@ -41,6 +43,18 @@ class _Conn:
 
     async def execute(self, sql: str, *args: object) -> None:
         self.statements.append((sql, args))
+
+    async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
+        self.statements.append((sql, args))
+        if "origin = 'code'" in sql:
+            return [{"dedupe_key": k, "kind_id": f"kind-{k}"} for k in CODE_KEYS]
+        return []
+
+    async def fetchval(self, sql: str, *args: object) -> object:
+        self.statements.append((sql, args))
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        return None
 
     def transaction(self) -> _Tx:
         return _Tx(self)
@@ -380,6 +394,73 @@ async def test_file_with_no_nodes_still_records_the_extraction():
     assert len(_args_of(conn, "DELETE FROM opencg.concept_source")) == 1
     assert not _args_of(conn, "INSERT INTO opencg.concept_source")
     assert len(_args_of(conn, "INSERT INTO opencg.entity_graph_state")) == 1
+
+
+@pytest.mark.asyncio
+async def test_code_concepts_get_their_code_kind_and_a_code_extraction_row():
+    conn = _Conn()
+    result = {
+        "nodes": [
+            {
+                "id": "f",
+                "label": "settle()",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "pay.py",
+                "source_location": "L1",
+            },
+            {
+                "id": "m",
+                "label": ".refund()",
+                "file_type": "code",
+                "_origin": "ast",
+                "source_file": "pay.py",
+                "source_location": "L1",
+            },
+        ],
+        "edges": [{"source": "f", "target": "m", "relation": "calls", "confidence": "EXTRACTED"}],
+    }
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result=result,
+        **BINDING,
+    )
+    kinds = [args[1] for sql, args in conn.statements if "SET kind_id = $2" in sql]
+    assert kinds == ["kind-function", "kind-method"]
+    rows = [args for sql, args in conn.statements if "INSERT INTO opencg.graph_provenance (" in sql]
+    assert sorted(r[1] for r in rows) == ["concept", "concept", "edge"]
+    assert {r[3] for r in rows} == {"code_extraction"}
+    assert all(str(r[5]).startswith("extractor:graphifyy/") for r in rows)
+    snapshots = [args for sql, args in conn.statements if "FROM opencg.entity e" in sql]
+    assert snapshots and all(args[2] == ["file-uuid"] for args in snapshots)
+
+
+@pytest.mark.asyncio
+async def test_a_domain_kind_set_by_an_owner_is_not_overwritten():
+    conn = _Conn()
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result={
+            "nodes": [
+                {
+                    "id": "f",
+                    "label": "settle()",
+                    "file_type": "code",
+                    "_origin": "ast",
+                    "source_file": "pay.py",
+                    "source_location": "L1",
+                }
+            ],
+            "edges": [],
+        },
+        **BINDING,
+    )
+    [update] = [sql for sql, _ in conn.statements if "SET kind_id = $2" in sql]
+    assert "kind_id IS NULL" in update and "kind_id = ANY(" in update
 
 
 # --- graphifyy 0.9 output (upgrade-graphifyy, design D7, D8) ---------------

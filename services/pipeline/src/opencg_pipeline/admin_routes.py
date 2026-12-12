@@ -426,7 +426,7 @@ async def _visible_hits(
 # --- Ingestion proxies -----------------------------------------------------
 
 
-async def _proxy(request: Request, method: str, path: str, json: Any | None = None) -> Any:
+async def proxy_ingestion(request: Request, method: str, path: str, json: Any | None = None) -> Any:
     client: httpx.AsyncClient = request.app.state.ingestion_client
     try:
         # Forward the caller's credentials: ingestion authorizes on its own (D9).
@@ -450,14 +450,14 @@ async def _proxy(request: Request, method: str, path: str, json: Any | None = No
 
 @router.get("/ingestion/connectors")
 async def proxy_connectors(request: Request) -> Any:
-    return await _proxy(request, "GET", "/connectors")
+    return await proxy_ingestion(request, "GET", "/connectors")
 
 
 @router.post("/ingestion/git/run")
 async def proxy_run_git(request: Request, body: dict[str, Any]) -> Any:
-    return await _proxy(request, "POST", "/run/git", json=body)
+    return await proxy_ingestion(request, "POST", "/run/git", json=body)
 
 
 @router.get("/ingestion/runs/recent")
 async def proxy_runs_recent(request: Request) -> Any:
-    return await _proxy(request, "GET", "/runs/recent")
+    return await proxy_ingestion(request, "GET", "/runs/recent")
