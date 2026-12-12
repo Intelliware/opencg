@@ -204,6 +204,17 @@ async def mcp_session(
         yield McpSession(session)
 
 
+async def probe_oidc(http: httpx.AsyncClient, mcp_url: str) -> tuple[int, str]:
+    """An unauthenticated MCP request: its status and its WWW-Authenticate challenge."""
+    resp = await http.post(
+        mcp_url,
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        headers={"Accept": "application/json, text/event-stream"},
+        timeout=30,
+    )
+    return resp.status_code, resp.headers.get("www-authenticate", "")
+
+
 async def probe_access_control(
     http: httpx.AsyncClient,
     mcp_url: str,
@@ -212,12 +223,7 @@ async def probe_access_control(
     question: str,
 ) -> ProbeResult:
     """Check 4: an unauthenticated request, then one question as each identity."""
-    resp = await http.post(
-        mcp_url,
-        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-        headers={"Accept": "application/json, text/event-stream"},
-        timeout=30,
-    )
+    status, challenge = await probe_oidc(http, mcp_url)
 
     async def classes(headers: dict[str, str]) -> tuple[list[str], str | None]:
         """The fragments' classifications, or why the call showed nothing: an error or an
@@ -239,8 +245,8 @@ async def probe_access_control(
     entitled, entitled_error = await classes(entitled_headers)
     reader, reader_error = await classes(reader_headers)
     return ProbeResult(
-        unauthenticated_status=resp.status_code,
-        www_authenticate=resp.headers.get("www-authenticate", ""),
+        unauthenticated_status=status,
+        www_authenticate=challenge,
         entitled_classifications=entitled,
         reader_classifications=reader,
         entitled_error=entitled_error,

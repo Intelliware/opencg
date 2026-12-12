@@ -528,8 +528,10 @@ def safe_get(
                         raise ResponseTooLarge()
                 chunks: list[bytes] = []
                 total = 0
+                # A test transport may hand back a body it has already read.
+                body = [response.content] if response.is_stream_consumed else response.iter_raw()
                 try:
-                    for chunk in response.iter_raw():
+                    for chunk in body:
                         total += len(chunk)
                         if total > policy.max_bytes:
                             raise ResponseTooLarge()

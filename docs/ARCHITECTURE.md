@@ -11,10 +11,14 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
+| Rerank (optional) | Which passages answer best? | A local cross-encoder scores the question against up to `top_k` or 20 allowed candidates, whichever is larger, and keeps the best `top_k`. If it fails, the original order stands |
+| Compress (optional) | How to fit more? | Drops candidates that repeat a higher-ranked one, then whole candidates that don't fit the budget; it shortens text only when nothing whole fits |
 | Assemble | What fits? | The highest-ranked allowed fragments that fit the token budget |
+| Coverage | Do they answer it? | Off by default. Which words of the question the returned fragments contain, and how close the best one is, with advice for the model. No model call |
+| Routing | Would a database answer it? | Off by default. When coverage is weak and the question asks for a figure, and OPA allows it, names a configured structured-data MCP server or asks it as the caller. No model call |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
-Intent classification, reranking and token-budget compression are planned stages; see [`ROADMAP.md`](../ROADMAP.md).
+Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification is a planned stage; see [`ROADMAP.md`](../ROADMAP.md).
 
 ## Services and stores
 
@@ -38,7 +42,7 @@ flowchart LR
     opa["OPA: policy"]
   end
   idp["OIDC issuer: bundled Keycloak or your own"]
-  chat["Chat model: Ollama Cloud (graph extraction)"]
+  chat["Chat model: Ollama Cloud (graph extraction, understandings)"]
   src[("Git repositories")]
   ai --> mcp
   browser --> ui
@@ -88,8 +92,8 @@ Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPE
 | Catalogue, audit, graph | PostgreSQL 16 + Apache AGE |
 | Cache, admin UI sessions | Valkey |
 | Identity, policy | Any OIDC provider (bundled Keycloak `26.8.1` for local use); OPA `1.21.4` for entitlement and action decisions |
-| Embeddings | Ollama (`nomic-embed-text`, compose-internal) |
-| Chat, extraction | Ollama Cloud (`gemma4:31b` default) |
+| Embeddings | Ollama (`nomic-embed-text`, compose-internal), or any OpenAI-compatible server |
+| Chat, extraction, understandings | Ollama Cloud (`gemma4:31b` default), or any OpenAI-compatible server |
 | Admin UI | Next.js 16 (App Router, React 19) + Storybook |
 | Observability | OpenTelemetry → Collector → Tempo, Prometheus, Grafana (opt-in: `make up-obs`); `/metrics` on every service |
 | Tests | pytest, vitest, Playwright (admin UI end-to-end), a deterministic smoke script |
@@ -112,7 +116,7 @@ flowchart LR
 
 A **configured source** is a named source in `opencg.yaml` with its connector, classification and optional schedule; its position lives in `opencg.connector_state`. A one-off run (the admin UI's "Run now", `make ingest-git`) uses the same runner and keeps no position. How to configure sources is in [`OPERATIONS.md`](./OPERATIONS.md#configured-sources-and-schedules).
 
-There are two connectors so far. The `web` connector crawls an allow-listed part of a website: it obeys robots.txt, `nofollow` and `noindex`, identifies each page by its canonical URL, fetches only through a guard that refuses internal and cloud metadata addresses, and sends every page to the paragraph chunker. How to set one up is in [`OPERATIONS.md`](./OPERATIONS.md#crawling-web-pages).
+Three connectors ship. The `custom-api` connector reads one JSON response from a configured URL, picks out records with JSONPath and turns each into a text document. The `web` connector crawls an allow-listed part of a website: it obeys robots.txt, `nofollow` and `noindex`, identifies each page by its canonical URL and sends every page to the paragraph chunker. Both fetch through one guard that refuses loopback, link-local, metadata and (unless allow-listed) private addresses, pins each connection to the address it checked, and caps time and size. How to set them up is in [`OPERATIONS.md`](./OPERATIONS.md#custom-api-sources) and [`OPERATIONS.md`](./OPERATIONS.md#crawling-web-pages).
 
 The `git` connector clones a repository and splits it two ways:
 
@@ -120,6 +124,7 @@ The `git` connector clones a repository and splits it two ways:
 - **Text files** become paragraph chunks. Each chunk records the Markdown headings it sits under. A Markdown document's title comes from its front-matter `title` or its first `# ` heading.
 - **Embedding.** Each chunk is embedded with its document title and heading path in front, and with the embedding model's document prefix (`search_document: ` for `nomic-embed-text`); queries get the query prefix. The stored text is the chunk alone. The wrapping is the **embedding profile** (`embeddings.profile` in `opencg.yaml`), and each vector records the profile's name and a fingerprint of its document prefix and template.
 - **Graph extraction.** After the catalogue and vector writes succeed, a chat model extracts candidate concepts and relationships. The prompt is in [`EXTRACTOR_PROMPT.md`](./EXTRACTOR_PROMPT.md).
+- **Understanding.** Once a document and its chunks are written, the same chat model reads the whole document (up to about 6,000 tokens) and writes its understanding: at most 100 words on what it is, what it covers, who it is for and what it relies on. It is skipped when the stored one was written for the same content, model and prompt, and a failure never fails the ingest. Its tokens are counted under the stage `understand`. People rate the understanding on the entity page, which gives the document its quality score.
 
 Each run stamps one classification on everything it ingests: `public`, `internal` (the default) or `confidential:<domain>`. A configured source can instead map labels its connector reports to classifications, and then skips any document whose label isn't mapped.
 
@@ -127,7 +132,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `110_connector_state`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `090_grants`, `096_entity_description`, `097_document_understanding`, `110_connector_state`, `115_audit_search`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -142,19 +147,34 @@ Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `openc
 | `title` · `body` | `text` (`body` not null) | Raw text, kept for replay and the admin UI |
 | `content_hash` | `text` not null | |
 | `classification` | `text`, default `internal` | Checked by OPA at retrieval |
-| `owner` | `text` | |
-| `metadata` | `jsonb`, default `{}` | For example `chunk_index`, `symbol_id` |
+| `owner` | `text` | The `owner` the document declares in its front matter, on the document and its chunks; null without one |
+| `description` | `text` | One plain line, at most 300 characters: the document's front-matter `summary`, its first prose paragraph, or a code file's docstring or leading comment (a chunk's comes from its own text), or an admin's edit. No index; not searched or embedded |
+| `understanding` | `text` | Documents only: a model's reading of the document in at most 100 words, written at ingest; null on chunks and before generation |
+| `understanding_meta` | `jsonb` | How it was written: `model`, `provider`, `prompt_version`, `content_hash`, `understanding_hash` (SHA-256 of the text), `generated_at`, `tokens_in`, `tokens_out`, `input_truncated`, `clipped`, and `last_error` after a failed attempt |
+| `quality_score` · `quality_rating_count` | `numeric(3,2)` · `integer` default 0 | The mean of each rater's latest score on the current understanding, and their number; null and 0 until rated |
+| `metadata` | `jsonb`, default `{}` | See the keys below |
 | `freshness_state` | `text`, default `fresh` | `fresh`, `stale` or `unknown` |
 | `created_at` · `updated_at` · `ingested_at` · `last_verified_at` | `timestamptz` | |
 | `tombstoned_at` | `timestamptz` | Soft delete; cleared by re-ingest |
 
 Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on `body` and `title`, and full-text GIN on `title || body` (the lexical retrieval leg).
 
+Common `metadata` keys:
+
+- `path`, `ext`, `size`: the file the row came from; chunks also carry `chunk_index`, `heading_path` or `symbol_id`.
+- `description_source`: where the description came from (`front_matter`, `first_paragraph`, `docstring`, `comment`, or `edited` after an admin's edit); absent when there is none.
+- `description_derived`: the document's own text, kept beside an edited description so a reset needs no re-ingest. While a description is edited, `description_derived_source`, `description_edited_by` and `description_edited_at` are set too.
+- `front_matter` (documents only): the declared `id`, `doc_type`, `division`, `version`, `effective`, `review`, `related`, `refers_to`, `supersedes`, `superseded_by`, `policies`, `systems`, `products` and `committees`. Each value is a short string or a flat list of them, and the whole object is at most 4 KB. A front-matter `classification` is never stored: the run's classification is the only one.
+
+**`opencg.entity_edit_log`** records every description edit and reset: `edit_id`, `tenant`, `entity_id`, `field`, `old_value`, `new_value`, `principal_id`, `correlation_id`, `created_at`. It is written in the same transaction as the entity update, and the trigger `entity_edit_log_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too).
+
+**`opencg.understanding_rating`** keeps every rating of a document's understanding: `rating_id`, `tenant`, `entity_id`, `understanding_hash` (the SHA-256 of the exact text rated), `principal_id`, `score` (1 to 5), `comment` (at most 500 characters), `correlation_id`, `created_at`. A rating and the recomputed `quality_score` share one transaction, under a lock on the entity row. When the understanding is regenerated with different text, the score restarts from ratings of the new text; older rows stay. The trigger `understanding_rating_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too). An index on `(tenant, quality_score DESC NULLS LAST)` over documents serves the quality sort.
+
 **`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
 
 - **Columns:** `correlation_id`, `tenant`, `principal`, `roles text[]`, `tool`, `query`, `intent_plan`, `retriever_versions`, `model_versions` (`jsonb`), `vector_collection`, `vector_snapshot_id`, `candidate_ids uuid[]`, `candidate_decisions jsonb`, `final_entity_ids uuid[]`, `final_context_hash`, `tokens_in`, `tokens_out`, `latency_ms`, `outcome` (`ok` or `error`), `error_code`, `legal_hold boolean`, `auth_method`, and the cost columns.
-- **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set.
-- **Indexes:** `correlation_id`; `(principal, created_at desc)`; `(tenant, created_at desc)`.
+- **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set. `POST /audit/{id}/legal-hold` is the only code that sets it.
+- **Indexes:** `correlation_id`; `(principal, created_at desc)`; `(tenant, created_at desc)`; GIN on `candidate_ids` (`115_audit_search`, for the audit search entity filter).
 
 **`opencg.access_audit_log`** records every denied request and every allowed state-changing action. See [`OPERATIONS.md`](./OPERATIONS.md#access-audit-log).
 
@@ -200,7 +220,7 @@ Indexes: `(tenant, classification)`, `(tenant, freshness_state)`, trigram GIN on
 
 There is one collection per connector, named `<collection_prefix><connector>` (default `default__git` and `default__web`), with `vector_size` 768 and cosine distance (set in `opencg.yaml`). Point IDs are chunk `entity_id`s.
 
-The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time, not written to Qdrant.
+The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_uri` (the parent document's URI), `title`, `text`, `classification`, `chunk_index`, and `symbol_id` for code chunks. Postgres remains the source of truth: tombstones are applied at query time. A tombstone from the admin API leaves its point in place; a re-ingest deletes the points of chunks whose content left the source.
 
 ### Valkey
 
@@ -210,7 +230,8 @@ Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
 - **Audit on every retrieval.** Each retrieval writes one audit row recording every candidate's decision and the policy revision.
-- **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search, while its Qdrant point stays. Re-ingesting the source clears the tombstone. Tombstoning does not cascade to chunks.
+- **Tombstones** are soft and idempotent, and the original timestamp is kept. A tombstoned entity is excluded from both retrieval legs and from vector search. Re-ingesting the source clears the tombstone. An admin tombstone does not cascade to chunks and keeps the Qdrant point.
+- **Removed source content is tombstoned.** After a complete git run (every file processed, no limit reached), each live entity under the repository's `git://<repo-name>/` prefix that the run did not write is tombstoned, chunks first, with one access audit row each, and its chunks' vector points are deleted. Failed or truncated runs, unreadable files and rows written after the run started are never tombstoned.
 - **Ingestion is idempotent.** Stable `uuid5` IDs mean re-ingesting unchanged content updates rows in place instead of duplicating them.
 - **Graph states.** Code relationships from graphifyy are written `confirmed`. Relationships extracted from text stay `candidate` until an operator promotes them. Those below `OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE` (0.6) or with an unknown type are dropped.
 - **Extraction is best-effort.** Extractor failures are logged and counted, and never fail an ingest.

@@ -398,11 +398,12 @@ wheels = [
 
 [[package]]
 name = "graphifyy"
-version = "0.8.38"
+version = "0.9.129"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "networkx" },
     { name = "numpy" },
+    { name = "pyyaml" },
     { name = "rapidfuzz" },
     { name = "tree-sitter" },
     { name = "tree-sitter-bash" },
@@ -431,9 +432,9 @@ dependencies = [
     { name = "tree-sitter-verilog" },
     { name = "tree-sitter-zig" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/ad/aae767af991128cf3b580f3ea4543b407843345d5a2de397636d108636fe/graphifyy-0.8.38.tar.gz", hash = "sha256:8782728ac52b145aa2c80971d6e5825b0f28af87ac117e90b2d08d16b42dd60a", size = 945091, upload-time = "2026-06-11T22:48:46.663Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/74/0557a31e7dbbc88d33b228eda5a1c58a8cd07dc9eb5aabf4b921bc19b284/graphifyy-0.9.129.tar.gz", hash = "sha256:4fb3789197f0d003f0b9d5c3f4c6921d300de11a78ee80c0a8087ab94de90d84", size = 3988012, upload-time = "2026-12-09T01:27:48.597Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/8a/b188e53686171006cc370becd1a0518b4afd17084042cb9ff797ad9641f4/graphifyy-0.8.38-py3-none-any.whl", hash = "sha256:9c93fcdf48216893088f46746eade1767e016fd2790b80ace04d770af7d158ef", size = 768801, upload-time = "2026-06-11T22:48:44.218Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/81/b7a11334e19193d83019094a647394bdff56743203552fdc5f0d73905945/graphifyy-0.9.129-py3-none-any.whl", hash = "sha256:b69f013759072f0d74b3465e414e73bfbb7513cc6977e98e3dcd98612736bfc6", size = 2221751, upload-time = "2026-12-09T01:27:46.918Z" },
 ]
 
 [[package]]
@@ -750,10 +751,12 @@ dependencies = [
     { name = "asyncpg" },
     { name = "click" },
     { name = "graphifyy" },
+    { name = "httpcore" },
     { name = "httpx" },
     { name = "opencg-pipeline" },
     { name = "opencg-shared" },
     { name = "protego" },
+    { name = "python-jsonpath" },
     { name = "qdrant-client" },
 ]
 
@@ -761,11 +764,13 @@ dependencies = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "click", specifier = ">=8.1" },
-    { name = "graphifyy", specifier = ">=0.8,<0.9" },
-    { name = "httpx", specifier = ">=0.27" },
+    { name = "graphifyy", specifier = ">=0.9.70,<0.10" },
+    { name = "httpcore", specifier = ">=1.0,<2" },
+    { name = "httpx", specifier = ">=0.28,<0.29" },
     { name = "opencg-pipeline", editable = "services/pipeline" },
     { name = "opencg-shared", editable = "packages/shared-py" },
     { name = "protego", specifier = ">=0.7,<0.8" },
+    { name = "python-jsonpath", specifier = ">=2.3,<2.4" },
     { name = "qdrant-client", specifier = ">=1.12,<1.13" },
 ]
 
@@ -1256,6 +1261,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", hash = "sha256:2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3", size = 50135, upload-time = "2026-03-01T16:00:26.196Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", hash = "sha256:1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a", size = 22101, upload-time = "2026-03-01T16:00:25.09Z" },
+]
+
+[[package]]
+name = "python-jsonpath"
+version = "2.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/29/c9e0c39ed2d4b85695f6caa1e05e36db125478fe70a83409d32d57407769/python_jsonpath-2.3.0.tar.gz", hash = "sha256:d141741899950da3183415e66d4d5037d5423e307845cbd0a814605d324749f7", size = 54500, upload-time = "2026-11-22T07:11:48.21Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/ff/4ca86e5785f98f8d4d5dfbe72a674a36243f18c758754504f9f3252205bb/python_jsonpath-2.3.0-py3-none-any.whl", hash = "sha256:df4dad45cda24635d4a3e683bd29dc6396dea1b3b82fc8ae5cf1ceedc02652ce", size = 68527, upload-time = "2026-11-22T07:11:47.039Z" },
 ]
 
 [[package]]

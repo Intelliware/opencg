@@ -1,7 +1,7 @@
 [project]
 name = "opencg-ingestion"
 version = "0.0.0"
-description = "openCG ingestion connectors (thin MVP: git only)."
+description = "openCG ingestion connectors (git and custom API)."
 requires-python = ">=3.12"
 dependencies = [
   "opencg-shared",
@@ -9,12 +9,17 @@ dependencies = [
   "opencg-pipeline",
   "asyncpg>=0.30",
   "qdrant-client>=1.12,<1.13",
-  "httpx>=0.27",
+  # safe_http pins connections through httpcore's network backend and sets
+  # HTTPTransport._pool, so both are bounded (add-custom-api-connector, D3).
+  "httpx>=0.28,<0.29",
+  "httpcore>=1.0,<2",
+  # JSONPath for the custom API connector: pure Python, RFC 9535, no eval (D5).
+  "python-jsonpath>=2.3,<2.4",
   "click>=8.1",
   # Code-side ingestion: graphifyy provides language-aware file discovery
   # (collect_files) + tree-sitter symbol extraction (extract). See
   # openspec/changes/adopt-graphifyy/ for the contract.
-  "graphifyy>=0.8,<0.9",
+  "graphifyy>=0.9.70,<0.10",
   # robots.txt for the web connector: RFC 9309 longest-match rules and wildcards
   # (add-web-indexer, design D6). BSD-3-Clause, pure Python, no dependencies.
   "protego>=0.7,<0.8",

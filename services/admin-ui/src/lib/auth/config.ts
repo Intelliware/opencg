@@ -42,8 +42,8 @@ function keycloakOnlyMessage(names: string[], environment: string): string {
     : "Refusing to start";
   return (
     `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
-    `Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env into every ` +
-    `service). Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `Keycloak's secrets and belong in .env.keycloak, which only Keycloak and Postgres read, ` +
+    `not in .env. Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
     `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
     `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
   );
@@ -65,6 +65,19 @@ function value(env: Env, key: string): string | undefined {
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * `OPENCG__ENVIRONMENT`, where unset means `production`: a forgotten line fails
+ * safe. Dev-only features are allowed in named environments, never denied in one.
+ */
+export function deploymentEnvironment(env: Env = process.env): string {
+  return value(env, "OPENCG__ENVIRONMENT") ?? "production";
+}
+
+/** True in the environments where dev-only features and secrets are allowed. */
+export function isDevEnvironment(env: Env = process.env): boolean {
+  return DEV_ONLY_ENVIRONMENTS.has(deploymentEnvironment(env));
 }
 
 /** `OPENCG__AUTH__MODE`, default `none`. Throws on an unknown value. */
@@ -133,8 +146,8 @@ export function startupProblems(env: Env = process.env): string[] {
       );
     }
   }
-  const environment = value(env, "OPENCG__ENVIRONMENT") ?? "production";
-  if (!DEV_ONLY_ENVIRONMENTS.has(environment)) {
+  const environment = deploymentEnvironment(env);
+  if (!isDevEnvironment(env)) {
     // split-keycloak-env: Keycloak-only secrets get the migration message, and only it.
     const moved = keycloakOnlyVariables(env);
     if (moved.length > 0) problems.push(keycloakOnlyMessage(moved, environment));

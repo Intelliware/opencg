@@ -58,6 +58,14 @@ providers:
     base_url: https://ollama.com
     model: gemma4:31b
     api_key: null
+  # The cross-encoder for the rerank stage (retrieval.rerank). The `reranker`
+  # compose service serves it on the compose network only, under the `rerank`
+  # profile (`make up-d RERANK=1`). `llama-cpp` is the label for metrics and pricing.
+  rerank:
+    provider: llama-cpp
+    base_url: http://reranker:8080
+    model: bge-reranker-v2-m3
+    api_key: null
   extraction:
     enabled: true
     min_confidence: 0.6
@@ -79,6 +87,43 @@ retrieval:
     query_prefix: true
     document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
     entitle_backfill: true
+  # Stage 5, off until the benchmark keeps it. Turn on per stack in .env with
+  # OPENCG__RETRIEVAL__RERANK__ENABLED / OPENCG__RETRIEVAL__COMPRESSION__ENABLED;
+  # rerank also needs the reranker service (make up-d RERANK=1). docs/OPERATIONS.md.
+  rerank:
+    enabled: false
+    candidates: 20        # the reranker scores max(top_k, candidates) allowed candidates
+    max_chars: 2000       # each candidate's text is cut to this for scoring only
+    timeout_seconds: 30   # past this, retrieval falls back to fused order
+  compression:
+    enabled: false
+  # Answerability coverage: which query terms the returned fragments contain, and
+  # how strongly they match, in the response and the MCP result the model reads.
+  # No model call. Off until its benchmark row is kept.
+  coverage:
+    enabled: false
+    min_term_coverage: 0.5   # below this share of supported terms, the level is weak
+    min_dense_score: 0.5     # cosine; below this best dense score, weak (null turns it off)
+    max_terms: 32
+
+# Structured-data routing: when coverage is weak and the question asks for figures,
+# point the agent at an external MCP server (hint) or ask it as the caller (forward).
+# Needs retrieval.coverage.enabled. Nothing leaves openCG unless this is configured.
+# Set it through OPENCG__ROUTING__STRUCTURED__* in .env, not here (docs/OPERATIONS.md).
+routing:
+  structured:
+    enabled: false
+    mode: hint                 # hint | forward
+    name: ""                   # shown to the agent and used as the OPA resource
+    description: ""            # one line on what data the server holds
+    tool: ""                   # the server's tool that takes a question
+    argument: question         # that tool's argument for the question text
+    url: ""                    # forward: the server's Streamable HTTP endpoint
+    audience: ""               # forward: the caller's token must name this audience
+    levels: [none, weak]       # coverage levels that may trigger routing
+    terms: []                  # singular words naming the server's data, e.g. deposit
+    timeout_seconds: 20
+    max_result_chars: 8000
 
 embeddings:
   # How text is wrapped before embedding. Vectors record the profile name and a
@@ -108,6 +153,12 @@ observability:
       output_usd_per_1k: 0
       source: compose-local Ollama container; no per-token charge
       as_of: 2026-11-12
+    - provider: llama-cpp
+      model: bge-reranker-v2-m3
+      input_usd_per_1k: 0
+      output_usd_per_1k: 0
+      source: compose-local llama.cpp reranker container; no per-token charge
+      as_of: 2026-12-10
     # Ollama Cloud publishes per-token rates (USD per million; divided by 1,000
     # here). Standard (peak) input and output rates; cached-input and off-peak
     # discounts are not modelled. The price list names Gemma 4 `gemma4`; Ollama
@@ -249,8 +300,19 @@ observability:
 telemetry:
   otlp_endpoint: http://otel-collector:4318
   service_namespace: opencg
+  export_logs: false  # the observability overlay turns it on (Loki)
 
 ingestion:
+  git:
+    repos: []  # populated at runtime via the ingestion CLI or admin UI
+  # A model-written understanding of each document, at most 100 words, sent to
+  # providers.chat (the whole body up to max_input_tokens). Regenerated only when
+  # the document, the model or the prompt changes. `enabled: false` turns it off.
+  understanding:
+    enabled: true
+    max_input_tokens: 6000
+    timeout_seconds: 60
+    max_words: 100  # capped at 100
   scheduler:
     enabled: true
   # Configured sources, each with its connector, classification and optional
@@ -260,6 +322,14 @@ ingestion:
   #     classification: internal
   #     schedule: {every_minutes: 60}
   #     options: {repo_url: https://github.com/<org>/<repo>}
+  #   - name: policy-register
+  #     connector: custom-api
+  #     secrets: {api_token: {env: OPENCG_SOURCE_POLICY_TOKEN}}
+  #     options:
+  #       url: https://<host>/api/v1/policies
+  #       auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
+  #       records: "$.items[*]"
+  #       fields: {id: "$.id", title: "$.title", body: "$.content"}
   #   - name: handbook-site
   #     connector: web
   #     classification: internal

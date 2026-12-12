@@ -46,6 +46,36 @@ test("the map's detail panel follows concept search", async ({ page, pipeline, r
   await expect(page).toHaveURL(new RegExp(`focus=${context.concept_id}`));
 });
 
+test("a failed promote shows the policy-outage message", async ({ page, pipeline, run }) => {
+  const candidates = await pipeline.runCandidates(run.id);
+  // Runs before the promote/reject test below, which consumes this run's candidates.
+  const [edge] = candidates;
+  expect(edge, "a candidate from this run").toBeTruthy();
+  const row = page
+    .locator("div.grid")
+    .filter({ hasText: `${edge.from_concept_id} → ${edge.to_concept_id}` })
+    .filter({ hasText: edge.type });
+  const promote = "**/api/proxy/graph/edges/*/promote";
+  await page.route(promote, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: { code: "policy_unavailable", message: "ConnectError: opa:8181" } }),
+    }),
+  );
+  try {
+    await page.goto("/graph?tab=candidates");
+    await row.getByRole("button", { name: "Promote" }).click();
+    await expect(page.getByText(/policy service is unavailable/)).toBeVisible();
+    await expect(page.getByText("opa:8181")).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole("button", { name: "Promote" })).toBeEnabled();
+    expect((await pipeline.edges("candidate")).map((item) => item.edge_id)).toContain(edge.edge_id);
+  } finally {
+    await page.unroute(promote);
+  }
+});
+
 test("promote one run candidate and reject the other", async ({ page, pipeline, run }) => {
   const candidates = await pipeline.runCandidates(run.id);
   const promote = candidates.find((edge) => edge.type === "related_to");
@@ -63,6 +93,7 @@ test("promote one run candidate and reject the other", async ({ page, pipeline, 
   await rowFor(promote).getByRole("button", { name: "Promote" }).click();
   await expect(rowFor(promote)).toHaveCount(0);
   await rowFor(reject).getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(rowFor(reject)).toHaveCount(0);
 
   await page.reload();
@@ -113,6 +144,7 @@ test("add and edit a vocabulary entry", async ({ page, pipeline, run }) => {
   await page.locator("div.grid").filter({ has: page.getByLabel(`${name} description`) })
     .getByRole("button", { name: "Deprecate" })
     .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Deprecate" }).click();
   await expect
     .poll(async () => (await pipeline.vocabulary()).find((item) => item.name === name)?.deprecated_at)
     .toBeTruthy();

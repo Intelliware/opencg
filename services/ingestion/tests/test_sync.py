@@ -530,3 +530,15 @@ async def test_an_unmapped_document_ingested_earlier_is_withdrawn(world, quiet_c
     assert all(world.entities[eid]["tombstoned"] for eid in ids)
     reasons = {row["reason"] for row in world.audit if row["action"] == "entity.tombstone"}
     assert reasons == {"unmapped_classification"}
+
+
+async def test_a_connector_that_does_not_sweep_keeps_unlisted_rows(world, quiet_cfg, fixture_plan):
+    _items(fixture_plan, "a.md")
+    fixture_plan.deltas = {None: (["a.md"], [], "c1")}
+    source = _source()
+    prefix = sync.connector_class("fixture").uri_prefix_for(source)
+    world.entities["old"] = {"source_uri": f"{prefix}old.md", "tombstoned": False}
+    summary = await _run(source, quiet_cfg)
+    assert summary.parents == 1
+    assert world.entities["old"]["tombstoned"] is False
+    assert summary.tombstoned is None

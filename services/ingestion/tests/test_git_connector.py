@@ -4,9 +4,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from opencg_ingestion.connectors import git as git_connector
 from opencg_ingestion.connectors.git import (
+    DiscoveryError,
     GitDocument,
     _stable_id,
+    repo_prefix,
     walk_repo,
 )
 
@@ -196,3 +199,160 @@ def test_non_markdown_keeps_the_path_as_title(tmp_path: Path):
     assert docs["notes.txt"].title == "notes.txt"
     assert docs["guide.md"].title == "The Guide"
     assert docs["guide.md"].source_uri == "git://x/guide.md"
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+import hashlib  # noqa: E402
+
+from opencg_ingestion import describe  # noqa: E402
+
+_FRONT = (
+    "---\ntitle: Whistleblower\nsummary: How employees report suspected wrongdoing.\n"
+    "owner: Chief Human Resources Officer\nclassification: confidential:hr\n"
+    "doc_type: policy\nrelated: [a, b]\n---\n# Whistleblower\n\nBody text.\n"
+)
+
+
+def test_walk_repo_sets_description_owner_and_front_matter(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    (repo / "data.json").write_text('{"a": 1}')
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    policy = docs["policy.md"]
+    assert policy.description == "How employees report suspected wrongdoing."
+    assert policy.owner == "Chief Human Resources Officer"
+    assert policy.metadata["description_source"] == "front_matter"
+    assert policy.metadata["description_derived"] == policy.description
+    assert policy.metadata["front_matter"] == {"doc_type": "policy", "related": ["a", "b"]}
+    # content_hash stays the SHA-256 of the file's bytes (design D10).
+    assert policy.content_hash == hashlib.sha256(_FRONT.encode()).hexdigest()
+    assert policy.body == _FRONT
+    data = docs["data.json"]
+    assert data.description is None
+    assert "description_source" not in data.metadata
+
+
+def test_descriptions_do_not_depend_on_the_document_profile_switch(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    [doc] = walk_repo(
+        tenant="t",
+        repo_url="https://example.com/x.git",
+        repo_path=repo,
+        revision="r",
+        content_titles=False,
+    )
+    assert doc.description == "How employees report suspected wrongdoing."
+
+
+def test_a_description_error_does_not_stop_the_walk(tmp_path: Path, monkeypatch, caplog):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for i in range(10):
+        (repo / f"doc{i}.md").write_text(
+            f"# Doc {i}\n\nA paragraph long enough to be the description of doc {i}.\n"
+        )
+    real = describe.describe
+
+    def flaky(text, path, *, front_matter):
+        if path == "doc3.md":
+            raise RuntimeError("bad rule")
+        return real(text, path, front_matter=front_matter)
+
+    monkeypatch.setattr(describe, "describe", flaky)
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    assert len(docs) == 10
+    assert docs["doc3.md"].description is None
+    assert "front_matter" not in docs["doc3.md"].metadata
+    assert docs["doc4.md"].description.startswith("A paragraph long enough")
+    assert "git://x/doc3.md" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "prefix"),
+    [
+        ("https://example.com/org/docs.git", "git://docs/"),
+        ("https://example.com/org/docs/", "git://docs/"),
+        ("/tmp/opencg-demo-wealth-public", "git://opencg-demo-wealth-public/"),
+        ("git@example.com:org/my_repo.git", "git://my_repo/"),
+    ],
+)
+def test_repo_prefix_matches_the_walks_source_uris(tmp_path: Path, url, prefix):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("# A\n")
+    [doc] = walk_repo(tenant="t", repo_url=url, repo_path=repo, revision="r")
+    assert repo_prefix(url) == prefix
+    assert doc.source_uri == f"{prefix}a.md"
+
+
+def test_discovery_failure_raises_instead_of_yielding_nothing(tmp_path: Path, monkeypatch):
+    def broken(path):
+        raise RuntimeError("tree-sitter exploded")
+
+    monkeypatch.setattr(git_connector, "collect_files", broken)
+    with pytest.raises(DiscoveryError, match="file discovery failed"):
+        list(
+            walk_repo(
+                tenant="t", repo_url="https://example.com/x.git", repo_path=tmp_path, revision="r"
+            )
+        )
+
+
+def test_unreadable_file_is_reported_and_the_walk_continues(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ok.md").write_text("# OK\n")
+    (repo / "locked.md").write_text("# Locked\n")
+    real_read = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "locked.md":
+            raise PermissionError("denied")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    assert [d.metadata["path"] for d in docs] == ["ok.md"]
+    assert unreadable == {_stable_id("t", "git://x/locked.md")}
+
+
+def test_oversize_and_non_utf8_files_are_skipped_not_reported_unreadable(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "big.md").write_text("x" * (git_connector.MAX_FILE_BYTES + 1))
+    (repo / "latin1.md").write_bytes("caf\xe9\n".encode("latin-1"))
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    # Their content changed, so the removal sweep must treat them as gone.
+    assert docs == [] and unreadable == set()

@@ -103,6 +103,48 @@ def summarise_by_provider(stages: list[StageUsage]) -> tuple[list[ProviderUsage]
     return by_provider, total, not unpriced
 
 
+CoverageLevel = Literal["strong", "partial", "weak", "none"]
+
+
+class CoverageTerm(BaseModel):
+    # A content word of the query as the caller typed it, and how many returned
+    # fragments contain it (title or text).
+    term: str
+    fragments: int
+
+
+class Coverage(BaseModel):
+    """How well the returned fragments support the query (add-answerability-check)."""
+
+    level: CoverageLevel
+    terms: list[CoverageTerm] = Field(default_factory=list)
+    # Share of terms with at least one fragment; None with no terms.
+    term_coverage: float | None = None
+    # Best dense (cosine) similarity among the returned fragments; None when none came
+    # from dense search.
+    top_dense_score: float | None = None
+    # Advice for the model; None when the level is strong.
+    note: str | None = None
+
+
+RoutingStatus = Literal["suggested", "forwarded", "failed"]
+
+
+class Routing(BaseModel):
+    """Where a data question may be answered (add-structured-data-routing)."""
+
+    # The configured structured-data server's name, its tool and its one-line description.
+    server: str
+    tool: str
+    description: str = ""
+    status: RoutingStatus
+    # Advice for the model; quotes only configured strings.
+    note: str
+    # The server's text answer after a forward, cut to max_result_chars; None otherwise.
+    result: str | None = None
+    truncated: bool = False
+
+
 class RetrievalResponse(BaseModel):
     correlation_id: str
     fragments: list[ContextFragment]
@@ -110,6 +152,10 @@ class RetrievalResponse(BaseModel):
     final_context_hash: str
     vector_collection: str | None = None
     vector_snapshot_id: str | None = None
+    # None unless retrieval.coverage.enabled.
+    coverage: Coverage | None = None
+    # None unless routing.structured.enabled and routing triggered for an allowed caller.
+    routing: Routing | None = None
 
 
 class AuditRecord(BaseModel):
@@ -158,12 +204,22 @@ class EntityListItem(BaseModel):
     freshness_state: str
     updated_at: datetime
     tombstoned_at: datetime | None = None
+    # add-entity-descriptions: one plain line (at most 300 characters) from the
+    # entity's own text or an admin's edit; the front-matter owner and doc_type.
+    description: str | None = None
+    owner: str | None = None
+    doc_type: str | None = None
+    # add-document-understanding: the mean of each rater's latest score on the
+    # current understanding (1.00-5.00), null until the first rating.
+    quality_score: float | None = None
+    quality_rating_count: int = 0
 
 
 class EntityRef(BaseModel):
     entity_id: str
     title: str | None = None
     source_uri: str
+    description: str | None = None
 
 
 class EntityLineage(BaseModel):
@@ -180,6 +236,39 @@ class EntityAuditAppearance(BaseModel):
     outcome: Literal["ok", "error"]
 
 
+class UnderstandingMeta(BaseModel):
+    """How an understanding was written. Tokens and hashes stay off the wire (D8)."""
+
+    model: str | None = None
+    prompt_version: str | None = None
+    generated_at: datetime | None = None
+    input_truncated: bool = False
+    clipped: bool = False
+    # The reason the last attempt failed (`timeout`, `provider`, `parse`), if it did.
+    last_error: str | None = None
+
+
+class UnderstandingRating(BaseModel):
+    score: int
+    comment: str | None = None
+    created_at: datetime
+
+
+class UnderstandingRatingRequest(BaseModel):
+    """`POST /entities/{id}/understanding/rating` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class UnderstandingRatingResponse(BaseModel):
+    quality_score: float | None = None
+    quality_rating_count: int = 0
+    my_rating: UnderstandingRating | None = None
+
+
 class Entity(EntityListItem):
     body: str
     content_hash: str
@@ -191,6 +280,10 @@ class Entity(EntityListItem):
     last_verified_at: datetime
     lineage: EntityLineage = Field(default_factory=EntityLineage)
     audit_appearances: list[EntityAuditAppearance] = Field(default_factory=list)
+    # add-document-understanding: documents only; null on chunks.
+    understanding: str | None = None
+    understanding_meta: UnderstandingMeta | None = None
+    my_rating: UnderstandingRating | None = None
 
 
 class EntityListResponse(BaseModel):
@@ -198,6 +291,18 @@ class EntityListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class EntitySourceCount(BaseModel):
+    source: str
+    count: int
+
+
+class EntitySourceCountsResponse(BaseModel):
+    """Visible entity counts per source, count desc then source; `total` is the sum."""
+
+    items: list[EntitySourceCount]
+    total: int
 
 
 # --- Admin: vector search --------------------------------------------------
@@ -269,6 +374,9 @@ class IngestionRun(BaseModel):
     status: IngestionRunStatus
     parents: int | None = None
     chunks: int | None = None
+    # Entities the run tombstoned (removal sweep and reported deletions); None
+    # until success, or when neither ran.
+    tombstoned: int | None = None
     error: str | None = None
     classification: str = "internal"
     # The authenticated principal (the stub principal in `none` mode).
@@ -276,7 +384,6 @@ class IngestionRun(BaseModel):
     # The configured source's name; None for a one-off run.
     source: str | None = None
     trigger: IngestionRunTrigger = "manual"
-    tombstoned: int | None = None
     embed_errors: int | None = None
 
 
