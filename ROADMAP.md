@@ -24,10 +24,10 @@ Each item has:
 
 **Current programme: prove that openCG beats closed book, long context and plain RAG on the same open model, gemma4:31b; the comparison with a frontier model follows.** The items below build a public, reproducible benchmark on gemma4:31b, then raise openCG's score on it, in this order. The frontier-model comparison is `add-frontier-model-benchmark` (Later), which adds a frontier model as a second answering model with its own pre-registration. Every item from `improve-retrieval-basics` on is measured as a benchmark row and kept only if it beats run-to-run noise without raising leaks. An OpenSpec proposal for any of them starts from its item here and from this summary.
 
-- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no tools); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
+- **Arms**, each with the same answering model, prompt and agent loop: A0 closed book (no retrieval tool); A1 long context (the documents the persona may read from the question's divisions, corpus and packs; oracle routing); A2 plain RAG (dense top-k over the same chunks, no access control); A2b plain RAG with a classification filter; A3 openCG today; A4 onward, openCG with each improvement.
 - **Models:** gemma4:31b, an open model, so the result holds for banks that self-host. A frontier model (Claude Opus 5.5 or its successor) joins in `add-frontier-model-benchmark`.
 - **Scored without an LLM judge:** answer accuracy, calculations, confidential leaks, abstention on unanswerable questions, current versus superseded values, citations, and tokens and cost per correct answer.
-- **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a no-tools control, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
+- **Method**, after NVIDIA's auto-ontology-eval: the same model in every arm, a closed-book control with no retrieval tool, deterministic scoring, the list of flipped questions, and no headline when more than 5% of outputs are missing. Plus three runs, bootstrap intervals and McNemar's test.
 - **Targets**, committed before the first run and revisited after the baseline: at least 15 points over plain RAG overall and 25 on calculations, zero leaks, at least 90% abstention, and at most a quarter of the long-context arm's tokens per correct answer.
 
 ### add-showcase-seed-packs
@@ -144,24 +144,25 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, knowledge-graph
-- **Depends on:** add-graph-entitlement, add-document-links
+- **Depends on:** add-graph-entitlement, add-document-links, add-answerability-check
 - **Source:** add-foundation 5.5
 
 **Problem:** retrieval does not use the knowledge graph, so related concepts never reach the agent unless their text matches.
 
-**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions.
+**Scope:** enrich candidates with catalogue metadata and one hop of confirmed graph context, within the token budget and subject to entitlement. This is what lets a calculation question reach both the methodology and its parameter schedule; measured on the benchmark's calculation and multi-hop questions. It also adds confirmed graph matches (concept names and aliases, subject to entitlement) to the answerability coverage signal, so a question that uses a codename or synonym isn't reported as unsupported.
 
 ### add-answerability-check
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, mcp-server
-- **Depends on:** add-benchmark-harness
+- **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
 
-**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and graph matches, with no extra model call by default. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
+**Scope:** a coverage signal on `retrieve_for_context` (and possibly a separate `check_answerable` tool) that reports which parts of the question have support and how strong it is. The signal comes from retrieval scores and the question's terms in the returned fragments, with no extra model call by default. Graph matches join it in `add-graph-enriched-retrieval`: concept aliases merge across documents of every classification, so they wait for `add-graph-entitlement`. Measured on the benchmark's unanswerable questions: the target is at least 90% abstention, with no drop in accuracy on answerable ones.
 
 ### add-supersession-aware-retrieval
 
@@ -201,11 +202,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-structured-data-routing
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** mcp-server, retrieval-pipeline
+- **Capabilities:** mcp-server, retrieval-pipeline, entitlement-audit
 - **Depends on:** add-answerability-check
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
 
@@ -291,11 +293,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### restrict-dynamic-client-registration
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** identity-access
-- **Depends on:** none
+- **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.9
+- **Owner:** `emphilip`
 
 **Problem:** the bundled Keycloak allows anonymous dynamic client registration in every environment, so anyone who can reach it can register an OAuth client.
 
@@ -352,6 +355,31 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** a short, deterministic `description` on every entity, written at ingest with no model call: the front-matter `summary` or `description`, else the first prose paragraph, else a code file's docstring or leading comment, clipped at a sentence. A whitelisted, size-capped set of front-matter keys stored in `metadata`, and the front-matter owner in the existing `owner` column. A new idempotent init script, a one-off backfill from stored bodies with no re-ingest, the fields on `GET /entities` and `GET /entities/{id}` under the entity's own entitlement, and one line of description in today's entity list and detail page. Admins can edit a description, or reset it to the derived text, on the entity page and in the concept panel; edits survive re-ingest and are logged. Retrieval, embeddings, fragments and MCP tools are unchanged.
 
+### fix-entitled-list-paging
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+
+**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
+
+**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
+
+### surface-admin-write-errors
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** the graph and vocabulary write controls treat any response other than 401 or 403 as success (`checkProxyAuth` in `src/lib/proxy-client.ts`), so a 409, 422, 500 or 503 on promote, demote, delete, merge or deprecate clears the busy state and refreshes the page with no error. Destructive actions (delete, tombstone, deprecate) run without confirmation, and merge asks for concept IDs in a browser prompt.
+
+**Scope:** a shared write helper that checks `res.ok`, shows the pipeline's error message (and a policy-outage message for 503 `policy_unavailable`), and toasts success; confirmation dialogs for destructive actions. The merge concept picker stays with `redesign-admin-graph-and-vectors`, which #19 adds. Vitest for each status, and an e2e test that a failed promote shows an error.
+
 ### fix-chat-fallback-model
 
 - **Status:** in-progress
@@ -366,6 +394,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
 
 ## Next
+
+### add-preregistered-mcp-clients
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** identity-access
+- **Depends on:** restrict-dynamic-client-registration
+- **Source:** restrict-dynamic-client-registration review (2026-12-02)
+
+**Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
+
+**Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
 
 ### add-connector-framework
 
@@ -408,15 +448,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### upgrade-graphifyy
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** ingestion, knowledge-graph
 - **Depends on:** none
 - **Source:** Dependabot alert 109 (GHSA-pcc4-rvhr-2pr8), PR #22 (2026-12-09)
+- **Owner:** `emphilip`
 
-**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, duplicating entities and orphaning confirmed graph concepts (`test_extract_code_symbol_ids_are_stable` fails).
+**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, adding duplicate chunk entities that keep being served (`test_extract_code_symbol_ids_are_stable` fails).
 
-**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from repository-relative paths. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
+**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from the file's name, never the temporary checkout, keeping today's IDs. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
 
 ### add-provider-adapters
 

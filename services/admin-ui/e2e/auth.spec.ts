@@ -83,8 +83,8 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
 
       await page.goto(`/entities/${entityId}`);
       await expect(userMenuTrigger(page, "bob")).toHaveCount(1);
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByRole("button", { name: "Tombstone", exact: true }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Tombstone", exact: true }).click();
       await expect(
         page.getByRole("alert").filter({ hasText: "You don't have permission to tombstone this entity." }),
       ).toBeVisible();
@@ -121,6 +121,7 @@ test.describe("OIDC sign-in against the bundled Keycloak", () => {
 
     // Deprecate it again, so the extractor's vocabulary keeps no e2e names.
     await page.locator("div.grid").filter({ has: description }).getByRole("button", { name: "Deprecate" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Deprecate" }).click();
     await expect
       .poll(async () => (await pipeline.vocabulary()).find((item) => item.name === name)?.deprecated_at)
       .toBeTruthy();

@@ -1,7 +1,7 @@
 {
   "demo": {
     "meta": {
-      "revision": "9ae53b109ca9466aa8fd85167040691d482526ca9ce79a1653cb3c2813712aeb"
+      "revision": "9ad31bf47b2bf8e082283f51fdab61fc80bfe228f593498a3a8d7216abae69b0"
     },
     "confidential_domains": [
       "wealth", "payments", "retail",

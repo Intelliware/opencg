@@ -142,6 +142,31 @@ describe("pipeline calls in oidc mode", () => {
     expect((await res.json()).action).toBe("edit this entity's description");
   });
 
+  it("pass a pipeline 503 policy_unavailable on tombstone through with its status and body", async () => {
+    await signIn();
+    const body = { detail: { code: "policy_unavailable", message: "ConnectError: opa:8181" } };
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 503 }));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(body);
+  });
+
+  it("pass a pipeline 404 on tombstone through with its status and body", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ detail: "entity not found" }), { status: 404 }));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "missing" }) });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ detail: "entity not found" });
+  });
+
+  it("answer 502 on tombstone when the pipeline can't be reached", async () => {
+    await signIn();
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "Pipeline is unreachable." });
+  });
+
   it("names graph actions in a 403 from the graph proxy", async () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));

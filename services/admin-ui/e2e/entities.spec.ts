@@ -47,8 +47,8 @@ test("browse, paginate, open detail and lineage, then tombstone a run chunk", as
   });
 
   await test.step("tombstone it", async () => {
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Tombstone", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Tombstone", exact: true }).click();
     await expect(page.getByText(/^Tombstoned at /)).toBeVisible();
     await expect(page.getByRole("button", { name: "Tombstone", exact: true })).toHaveCount(0);
     expect((await pipeline.entity(chunk!.entity_id)).tombstoned_at).toBeTruthy();
@@ -72,8 +72,8 @@ test("a tombstoned chunk no longer appears in vector search", async ({ page, pip
     // Prove it is searchable first, then tombstone it through the UI.
     expect(await search()).toContain(victim.entity_id);
     await page.goto(`/entities/${victim.entity_id}`);
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Tombstone", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Tombstone", exact: true }).click();
     await expect(page.getByText(/^Tombstoned at /)).toBeVisible();
   }
 
