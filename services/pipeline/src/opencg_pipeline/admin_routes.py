@@ -22,6 +22,8 @@ from opencg_shared import (
     EntityListItem,
     EntityListResponse,
     EntityRef,
+    EntitySourceCount,
+    EntitySourceCountsResponse,
     StageUsage,
     UsageEnvelope,
     VectorSearchHit,
@@ -30,16 +32,19 @@ from opencg_shared import (
     record_stage_tokens,
     summarise_by_provider,
 )
-from opencg_shared.authz import PolicyUnavailable
 from opencg_shared.metrics import observe_stage
 from pydantic import BaseModel, Field
 
 from opencg_pipeline import security
-from opencg_pipeline.stages.hybrid_retrieval import drop_tombstoned, overfetch_limit
+from opencg_pipeline.policy import entitle_entities, entitled_classifications
+from opencg_pipeline.stages.hybrid_retrieval import keep_visible_live, overfetch_limit
 
 router = APIRouter()
 
 _VECTOR_TOP_K_CAP = 100
+# The most points one vector search scans while refilling after tombstones
+# (fix-entitled-list-paging, design D4): ten times the largest top_k.
+_VECTOR_SCAN_LIMIT = 1000
 _SNIPPET_CHARS = 280
 
 
@@ -66,21 +71,41 @@ async def list_entities(
     offset: int = Query(default=0, ge=0),
 ) -> EntityListResponse:
     cfg = request.app.state.cfg
+    # Entitlement: a row the caller may not retrieve is not listed either.
+    # OPA names the caller's classifications once and Postgres filters on
+    # them, so every page is full and `total` counts visible rows only
+    # (fix-entitled-list-paging, design D3).
+    entitled = await entitled_classifications(request, tool="entity.list")
+    if not entitled.classifications:
+        return EntityListResponse(items=[], total=0, limit=limit, offset=offset)
     rows, total = await request.app.state.catalog.list_entities(
         tenant=cfg.tenant,
         source=source,
         classification=classification,
         freshness_state=freshness_state,
+        classifications=entitled.classifications,
         limit=limit,
         offset=offset,
     )
-    # Entitlement: a row the caller may not retrieve is not listed either.
-    # `total` drops the hidden rows on this page; hidden rows on other pages
-    # still count (OPA decides per row, so it cannot be pushed into SQL).
-    allowed = await _allowed_ids(request, rows, tool="entity.list")
-    items = [EntityListItem.model_validate(r) for r in rows if str(r["entity_id"]) in allowed]
-    total -= len(rows) - len(items)
+    items = [EntityListItem.model_validate(r) for r in rows]
     return EntityListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+# Registered before `/entities/{entity_id}` so "sources" is not read as an id.
+@router.get("/entities/sources", response_model=EntitySourceCountsResponse)
+async def list_entity_sources(request: Request) -> EntitySourceCountsResponse:
+    """Visible entity counts per source; the same rows as an unfiltered list (design D5)."""
+    cfg = request.app.state.cfg
+    entitled = await entitled_classifications(request, tool="entity.sources")
+    if not entitled.classifications:
+        return EntitySourceCountsResponse(items=[], total=0)
+    rows = await request.app.state.catalog.count_entities_by_source(
+        tenant=cfg.tenant, classifications=entitled.classifications
+    )
+    items = sorted(
+        (EntitySourceCount.model_validate(r) for r in rows), key=lambda r: (-r.count, r.source)
+    )
+    return EntitySourceCountsResponse(items=items, total=sum(r.count for r in items))
 
 
 @router.get("/entities/{entity_id}", response_model=Entity)
@@ -90,8 +115,10 @@ async def get_entity(request: Request, entity_id: str) -> Entity:
         tenant=cfg.tenant, entity_id=entity_id
     )
     # An entity the caller may not retrieve is "not found", like a missing one.
-    if row is None or str(row["entity_id"]) not in await _allowed_ids(
-        request, [row], tool="entity.get"
+    if (
+        row is None
+        or str(row["entity_id"])
+        not in (await entitle_entities(request, [row], tool="entity.get")).allowed
     ):
         raise HTTPException(status_code=404, detail="entity not found")
     # Normalise lineage children into EntityRef-shaped dicts the Pydantic model
@@ -152,8 +179,10 @@ async def edit_entity_description(
     catalog = request.app.state.catalog
     text = _description_text(body)
     row = await catalog.get_entity_with_lineage(tenant=cfg.tenant, entity_id=entity_id)
-    if row is None or str(row["entity_id"]) not in await _allowed_ids(
-        request, [row], tool="entity.edit"
+    if (
+        row is None
+        or str(row["entity_id"])
+        not in (await entitle_entities(request, [row], tool="entity.edit")).allowed
     ):
         raise HTTPException(status_code=404, detail="entity not found")
     if row.get("tombstoned_at") is not None:
@@ -185,60 +214,9 @@ async def tombstone_entity(request: Request, entity_id: str) -> EntityListItem:
     return EntityListItem.model_validate(row)
 
 
-async def _allowed_ids(
-    request: Request, candidates: list[dict], tool: str, correlation_id: str | None = None
-) -> set[str]:
-    """Entity ids the caller may see (one OPA call); 503 when policy is unavailable.
-
-    Every route that returns catalog content goes through this, not only
-    `/retrieve`: `/search/vector`, `GET /entities` and `GET /entities/{id}`.
-    """
-    if not candidates:
-        return set()
-    auth = security.auth_of(request)
-    try:
-        result = await request.app.state.opa.entitle(
-            identity=auth.identity,
-            auth_method=auth.auth_method,
-            request={
-                "tool": tool,
-                "correlation_id": correlation_id
-                or request.headers.get("x-correlation-id")
-                or f"req-{uuid.uuid4()}",
-            },
-            candidates=[
-                {
-                    "entity_id": str(c["entity_id"]),
-                    "classification": str(c.get("classification") or "internal"),
-                    "source": str(c.get("source") or ""),
-                    "source_uri": str(c.get("source_uri") or ""),
-                }
-                for c in candidates
-            ],
-        )
-    except PolicyUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail={"code": "policy_unavailable", "message": str(exc)}
-        ) from None
-    return {eid for eid, d in result.decisions.items() if d.allow}
-
-
-async def _entitled_hits(request: Request, hits: list, correlation_id: str) -> tuple[list, int]:
-    """Drop vector hits the caller may not retrieve."""
-    allowed = await _allowed_ids(
-        request,
-        [{**h.payload, "entity_id": h.entity_id} for h in hits],
-        tool="search.vector",
-        correlation_id=correlation_id,
-    )
-    kept = [h for h in hits if h.entity_id in allowed]
-    return kept, len(hits) - len(kept)
-
-
 @router.post("/search/vector", response_model=VectorSearchResponse)
 async def vector_search(request: Request, payload: VectorSearchRequest) -> VectorSearchResponse:
     embeddings = request.app.state.embeddings
-    vector_index = request.app.state.vector
     tracer = request.app.state.tracer
     cfg = request.app.state.cfg
     correlation_id = request.headers.get("x-correlation-id") or f"vector-{uuid.uuid4()}"
@@ -248,41 +226,58 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
     ) as span:
         span.set_attribute("correlation_id", correlation_id)
         t0 = time.perf_counter()
-        # Same query embedding profile as /retrieve, so both search the same space.
-        prefix = cfg.embeddings.profile.query_prefix if cfg.retrieval.basics.query_prefix else ""
-        emb = await embeddings.embed(f"{prefix}{payload.query}")
-        hits = await vector_index.search_all(
-            vector=emb.vector, limit=overfetch_limit(payload.top_k), filters=payload.filters
+        # The caller's classifications first, so an outage or an empty set
+        # costs no embedding call (fix-entitled-list-paging, design D4).
+        entitled = await entitled_classifications(
+            request, tool="search.vector", correlation_id=correlation_id
         )
-        hits, tombstoned_filtered = await drop_tombstoned(
-            hits, catalog=request.app.state.catalog, tenant=cfg.tenant, limit=payload.top_k
-        )
-        hits, entitlement_filtered = await _entitled_hits(request, hits, correlation_id)
+        span.set_attribute("policy_revision", entitled.revision)
+        span.set_attribute("entitled_classifications", len(entitled.classifications))
+        hits: list = []
+        tombstoned_filtered = entitlement_filtered = scan_rounds = 0
+        emb = None
+        if entitled.classifications:
+            # Same query embedding profile as /retrieve, so both search the same space.
+            prefix = (
+                cfg.embeddings.profile.query_prefix if cfg.retrieval.basics.query_prefix else ""
+            )
+            emb = await embeddings.embed(f"{prefix}{payload.query}")
+            hits, tombstoned_filtered, entitlement_filtered, scan_rounds = await _visible_hits(
+                request, emb.vector, payload, entitled.classifications
+            )
+        span.set_attribute("scan_rounds", scan_rounds)
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        span.set_attribute("model", emb.model)
-        span.set_attribute("provider", emb.provider)
-        span.set_attribute("tokens_in", emb.tokens_in)
+        model = emb.model if emb else embeddings.model
+        provider = emb.provider if emb else embeddings.provider
+        tokens_in = emb.tokens_in if emb else 0
+        span.set_attribute("model", model)
+        span.set_attribute("provider", provider)
+        span.set_attribute("tokens_in", tokens_in)
         span.set_attribute("latency_ms", latency_ms)
         span.set_attribute("hits", len(hits))
         span.set_attribute("tombstoned_filtered", tombstoned_filtered)
         span.set_attribute("entitlement_filtered", entitlement_filtered)
     observe_stage("vector_search", time.perf_counter() - t0)
 
-    cost = record_stage_tokens(
-        stage="vector_search",
-        tenant=cfg.tenant,
-        tokens_in=emb.tokens_in,
-        tokens_out=0,
-        model=emb.model,
-        provider=emb.provider,
+    cost = (
+        record_stage_tokens(
+            stage="vector_search",
+            tenant=cfg.tenant,
+            tokens_in=emb.tokens_in,
+            tokens_out=0,
+            model=emb.model,
+            provider=emb.provider,
+        )
+        if emb
+        else 0.0
     )
 
     stages = [
         StageUsage(
             stage="vector_search",
-            model=emb.model,
-            provider=emb.provider,
-            tokens_in=emb.tokens_in,
+            model=model,
+            provider=provider,
+            tokens_in=tokens_in,
             latency_ms=latency_ms,
             cost_usd=cost,
         )
@@ -303,12 +298,12 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
             )
             for h in hits
         ],
-        model=emb.model,
-        provider=emb.provider,
-        tokens_in=emb.tokens_in,
+        model=model,
+        provider=provider,
+        tokens_in=tokens_in,
         cost_usd=cost,
         usage=UsageEnvelope(
-            total_tokens_in=emb.tokens_in,
+            total_tokens_in=tokens_in,
             total_latency_ms=latency_ms,
             by_stage=stages,
             by_provider=by_provider,
@@ -316,6 +311,41 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
             cost_complete=complete,
         ),
     )
+
+
+async def _visible_hits(
+    request: Request,
+    vector: list[float],
+    payload: VectorSearchRequest,
+    classifications: frozenset[str],
+) -> tuple[list, int, int, int]:
+    """Up to `top_k` live, visible hits in fused-score order (design D4).
+
+    Qdrant filters on the entitled classifications, so hidden points never
+    take a slot. Tombstoned hits (and stale payloads the catalogue catches)
+    are dropped afterwards; while that leaves fewer than `top_k` and Qdrant
+    returned a full batch, ask again for twice as many points, up to
+    `_VECTOR_SCAN_LIMIT`. Returns (hits, tombstoned_filtered,
+    entitlement_filtered, scan_rounds) for the last round.
+    """
+    cfg = request.app.state.cfg
+    limit = min(overfetch_limit(payload.top_k), _VECTOR_SCAN_LIMIT)
+    rounds = 0
+    while True:
+        rounds += 1
+        raw = await request.app.state.vector.search_all(
+            vector=vector, limit=limit, filters=payload.filters, classifications=classifications
+        )
+        hits, tombstoned, hidden = await keep_visible_live(
+            raw,
+            catalog=request.app.state.catalog,
+            tenant=cfg.tenant,
+            classifications=classifications,
+            limit=payload.top_k,
+        )
+        if len(hits) >= payload.top_k or len(raw) < limit or limit >= _VECTOR_SCAN_LIMIT:
+            return hits, tombstoned, hidden, rounds
+        limit = min(limit * 2, _VECTOR_SCAN_LIMIT)
 
 
 # --- Ingestion proxies -----------------------------------------------------

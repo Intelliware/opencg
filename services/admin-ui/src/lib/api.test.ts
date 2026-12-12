@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth/oidc", () => ({ refreshTokens: vi.fn() }));
 
-const { listEntities, tombstoneEntity, runGit } = await import("./api");
+const { listEntities, listEntitySources, topSources, tombstoneEntity, runGit } = await import("./api");
 const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
@@ -181,5 +181,33 @@ describe("pipeline calls in oidc mode", () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("entity source counts", () => {
+  it("read GET /entities/sources and map the top five to ranked rows", async () => {
+    const items = [
+      { source: "git", count: 5600 },
+      { source: "confluence", count: 40 },
+      { source: "a b", count: 9 },
+      { source: "d", count: 3 },
+      { source: "e", count: 2 },
+      { source: "f", count: 1 },
+    ];
+    fetchMock.mockResolvedValue(Response.json({ items, total: 5655 }));
+    const sources = await listEntitySources();
+    expect(fetchMock.mock.calls[0][0]).toBe("http://pipeline:8000/entities/sources");
+    expect(sources?.total).toBe(5655);
+    const rows = topSources(sources);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toEqual({ label: "git", value: 5600, href: "/entities?source=git" });
+    expect(rows[2].href).toBe("/entities?source=a%20b");
+  });
+
+  it("return null on a failed read, which maps to no rows", async () => {
+    fetchMock.mockResolvedValue(Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 }));
+    const sources = await listEntitySources();
+    expect(sources).toBeNull();
+    expect(topSources(sources)).toEqual([]);
   });
 });

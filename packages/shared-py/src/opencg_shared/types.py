@@ -252,6 +252,18 @@ class EntityListResponse(BaseModel):
     offset: int
 
 
+class EntitySourceCount(BaseModel):
+    source: str
+    count: int
+
+
+class EntitySourceCountsResponse(BaseModel):
+    """Visible entity counts per source, count desc then source; `total` is the sum."""
+
+    items: list[EntitySourceCount]
+    total: int
+
+
 # --- Admin: vector search --------------------------------------------------
 
 
@@ -297,6 +309,8 @@ class IngestionRun(BaseModel):
     status: IngestionRunStatus
     parents: int | None = None
     chunks: int | None = None
+    # Entities the run's removal sweep tombstoned; None until success or when skipped.
+    tombstoned: int | None = None
     error: str | None = None
     classification: str = "internal"
     # The authenticated principal (the stub principal in `none` mode).

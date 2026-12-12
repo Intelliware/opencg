@@ -80,6 +80,9 @@ class Question:
     support_docs: tuple[str, ...] = ()
     near_doc: str | None = None
     fictional: bool = False
+    # A1's divisions when the question names them itself: a public null question, which
+    # has no evidence to route by (add-public-benchmarks D4). Empty for Juniper Bay.
+    a1_divisions: tuple[str, ...] = ()
 
     @property
     def answerable(self) -> bool:

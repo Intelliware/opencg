@@ -202,6 +202,14 @@ def test_record_structured_routing_counts_by_tenant_and_outcome():
     assert b"opencg_structured_routing_total" in metrics.render_latest()
 
 
+def test_ingestion_tombstoned_counter_counts_swept_entities():
+    labels = {"connector": "git-tombstone-test"}
+    before = _sample("opencg_ingestion_tombstoned_total", labels)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=7)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=0)
+    assert _sample("opencg_ingestion_tombstoned_total", labels) == before + 7
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}

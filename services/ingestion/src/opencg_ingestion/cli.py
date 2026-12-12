@@ -72,6 +72,9 @@ def git(
         truncation.append("chunks")
     suffix = f" limits={','.join(limits)}" if limits else ""
     suffix += f" truncated={','.join(truncation)}" if truncation else " truncated=none"
+    suffix += (
+        " tombstoned=skipped" if summary.tombstoned is None else f" tombstoned={summary.tombstoned}"
+    )
     click.echo(
         f"Ingested {summary.parents} files / {summary.chunks} chunks from {repo_url}{suffix}"
     )

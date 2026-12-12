@@ -52,11 +52,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-rerank-and-compression
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
 - **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** add-foundation 5.6
+- **Owner:** `emphilip`
 
 **Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
 
@@ -125,11 +126,12 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-public-benchmarks
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** new: benchmark
+- **Capabilities:** benchmark
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** results on our own synthetic corpus alone invite the criticism that we chose the ground. Open-source credibility needs public datasets others already trust.
 
@@ -314,11 +316,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### fix-entitled-list-paging
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, retrieval-pipeline, admin-ui
 - **Depends on:** none
 - **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
 **Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
 
@@ -378,15 +381,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### tombstone-deleted-git-files
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, observability
 - **Depends on:** none
 - **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
+- **Owner:** `emphilip`
 
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, every chunk a still-present file no longer produces, and every file the run no longer yields (skipped as too large or not UTF-8, or newly ignored), deleting the vector points of tombstoned chunks; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### fix-concept-tombstone-consistency
 
@@ -402,6 +406,30 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - Re-ingest: decide whether re-ingesting brings a tombstoned code concept back or leaves it tombstoned, and make the Postgres row and the graph store agree either way, along with its edges.
 - Concept tombstone: tombstone the concept's live edges with it (audited, like any other), or have the edge lists and traversal skip edges with a tombstoned endpoint.
 - Tests for both, through the code and text writers and the review API.
+
+### entitle-entity-tombstone
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** entitlement-audit, catalog-store
+- **Depends on:** none
+- **Source:** code review of `add-ossie-import` (PR #53, 2026-12-11)
+
+**Problem:** `DELETE /entities/{id}` checks only the `entity.tombstone` action (admin). It never asks the entitlement policy whether the caller may read the entity, so an admin without the `legal` role can tombstone a `confidential:legal` document and read its title and classification in the response.
+
+**Scope:** run the entity through the entitlement decision before tombstoning, answer 404 when it is denied (the same answer as a missing entity), audit the decision, and test it with an admin who lacks the classification's role.
+
+### redact-trace-attributes
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** observability
+- **Depends on:** none
+- **Source:** code review of `add-log-aggregation` (PR #54, 2026-12-11)
+
+**Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
+
+**Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
 
 ### upgrade-graphifyy
 

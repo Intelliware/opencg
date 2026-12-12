@@ -4,9 +4,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from opencg_ingestion.connectors import git as git_connector
 from opencg_ingestion.connectors.git import (
+    DiscoveryError,
     GitDocument,
     _stable_id,
+    repo_prefix,
     walk_repo,
 )
 
@@ -276,3 +279,80 @@ def test_a_description_error_does_not_stop_the_walk(tmp_path: Path, monkeypatch,
     assert "front_matter" not in docs["doc3.md"].metadata
     assert docs["doc4.md"].description.startswith("A paragraph long enough")
     assert "git://x/doc3.md" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "prefix"),
+    [
+        ("https://example.com/org/docs.git", "git://docs/"),
+        ("https://example.com/org/docs/", "git://docs/"),
+        ("/tmp/opencg-demo-wealth-public", "git://opencg-demo-wealth-public/"),
+        ("git@example.com:org/my_repo.git", "git://my_repo/"),
+    ],
+)
+def test_repo_prefix_matches_the_walks_source_uris(tmp_path: Path, url, prefix):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("# A\n")
+    [doc] = walk_repo(tenant="t", repo_url=url, repo_path=repo, revision="r")
+    assert repo_prefix(url) == prefix
+    assert doc.source_uri == f"{prefix}a.md"
+
+
+def test_discovery_failure_raises_instead_of_yielding_nothing(tmp_path: Path, monkeypatch):
+    def broken(path):
+        raise RuntimeError("tree-sitter exploded")
+
+    monkeypatch.setattr(git_connector, "collect_files", broken)
+    with pytest.raises(DiscoveryError, match="file discovery failed"):
+        list(
+            walk_repo(
+                tenant="t", repo_url="https://example.com/x.git", repo_path=tmp_path, revision="r"
+            )
+        )
+
+
+def test_unreadable_file_is_reported_and_the_walk_continues(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ok.md").write_text("# OK\n")
+    (repo / "locked.md").write_text("# Locked\n")
+    real_read = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "locked.md":
+            raise PermissionError("denied")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    assert [d.metadata["path"] for d in docs] == ["ok.md"]
+    assert unreadable == {_stable_id("t", "git://x/locked.md")}
+
+
+def test_oversize_and_non_utf8_files_are_skipped_not_reported_unreadable(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "big.md").write_text("x" * (git_connector.MAX_FILE_BYTES + 1))
+    (repo / "latin1.md").write_bytes("caf\xe9\n".encode("latin-1"))
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    # Their content changed, so the removal sweep must treat them as gone.
+    assert docs == [] and unreadable == set()

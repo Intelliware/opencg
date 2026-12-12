@@ -11,6 +11,7 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
+  opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
@@ -108,6 +109,12 @@ INGESTION_DOCUMENTS = Counter(
 INGESTION_CHUNKS = Counter(
     "opencg_ingestion_chunks_total",
     "Chunks written by ingestion runs.",
+    labelnames=("connector",),
+    registry=REGISTRY,
+)
+INGESTION_TOMBSTONED = Counter(
+    "opencg_ingestion_tombstoned_total",
+    "Entities tombstoned by ingestion runs because their source content was removed.",
     labelnames=("connector",),
     registry=REGISTRY,
 )
@@ -212,6 +219,7 @@ def record_ingestion_run(
     status: str,
     documents: int = 0,
     chunks: int = 0,
+    tombstoned: int = 0,
     duration_seconds: float | None = None,
 ) -> None:
     INGESTION_RUNS.labels(connector=connector, status=status).inc()
@@ -219,6 +227,8 @@ def record_ingestion_run(
         INGESTION_DOCUMENTS.labels(connector=connector).inc(documents)
     if chunks:
         INGESTION_CHUNKS.labels(connector=connector).inc(chunks)
+    if tombstoned:
+        INGESTION_TOMBSTONED.labels(connector=connector).inc(tombstoned)
     if duration_seconds is not None:
         INGESTION_RUN_DURATION.labels(connector=connector).observe(duration_seconds)
 

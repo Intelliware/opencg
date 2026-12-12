@@ -218,11 +218,15 @@ The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
 - `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.edit`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector` and every `*.read`; `admin` gets everything; unknown actions are denied.
 
-Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` (denied rows are not listed) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
+Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted) and `GET /entities/{id}` (a denied entity is a `404`, like a missing one).
+
+The entity list, the source counts and vector search don't send each row to OPA. They ask the `classification_filter` rule in `opencg.entitlement` once per request for the classifications the caller may see, and filter in Postgres and Qdrant. The rule is built from the same rules as the per-candidate decision, so the two always agree, as long as one condition holds:
+
+- **Entitlement depends only on a row's classification and the caller's roles.** No rule may read an entity's id, source or URI. `make opa-test` checks this: it fails if `classification_filter` and the per-candidate decision disagree, or if two candidates that differ only in id, source or URI get different decisions. A policy that needs other attributes needs its own change, because these routes would then have to decide row by row again.
 
 OPA's own REST API is locked down: OPA runs with `--authorization=basic` and `infra/opa/policies/system_authz.rego` allows only `POST /v1/data/opencg/...` decision queries and `GET /health`. Any attempt to change policy or data through the API (`PUT /v1/data/...`, `PUT /v1/policies/...`) gets `401`. The debugging port (`OPENCG__OPA__HOST_PORT`, default 8281) is always bound to `127.0.0.1`, whatever `OPENCG__BIND_ADDRESS` is.
 
-To change the rules, edit `infra/opa/policies/*.rego` or `infra/opa/data/opencg.json`, run `make opa-revision` (the revision is a hash of the policy and data files and is written into every audit decision), then `make opa-test`, and restart `opa`. If OPA is down, slow (`OPENCG__OPA__TIMEOUT_MS`, default 2000) or returns a partial answer, requests are **denied**: `/retrieve` returns `503 policy_unavailable` and still writes an `outcome = "error"` audit row.
+To change the rules, edit `infra/opa/policies/*.rego` or `infra/opa/data/opencg.json`, run `make opa-revision` (the revision is a hash of the policy and data files and is written into every audit decision), then `make opa-test`, and restart `opa`. If OPA is down, slow (`OPENCG__OPA__TIMEOUT_MS`, default 2000) or returns a partial answer, requests are **denied**: `/retrieve` returns `503 policy_unavailable` and still writes an `outcome = "error"` audit row, and the entity and vector-search routes return `503` with a generic `policy_unavailable` body.
 
 To label content, ingest with a classification: `opencg-ingest git <url> --classification confidential:legal` (CLI) or `{"repo_url": …, "classification": "confidential:legal"}` on `POST /run/git` (admin UI "Run now").
 
@@ -288,6 +292,12 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__RETRIEVAL__COVERAGE__ENABLED` (and `__MIN_TERM_COVERAGE`, `__MIN_DENSE_SCORE`, `__MAX_TERMS`) | `false` (`0.5`, `0.5`, `32`) | Adds a coverage signal to every retrieval. See "Answerability coverage". |
 | `OPENCG__ROUTING__STRUCTURED__ENABLED` (and `__MODE`, `__NAME`, `__TOOL`, `__URL`, `__AUDIENCE` and others) | `false` | Points data questions at a structured-data MCP server, or asks it for the caller. See "Structured-data routing". |
 | `OPENCG__EMBEDDINGS__PROFILE__NAME` (and `__QUERY_PREFIX`, `__DOCUMENT_PREFIX`, `__DOCUMENT_TEMPLATE`) | `nomic-v1` | How text is wrapped before embedding. See "Changing the embedding profile". |
+| `OPENCG__RETRIEVAL__RERANK__ENABLED` | `false` | Turns reranking on. Needs the reranker service; see "Reranking and compression". |
+| `OPENCG__RETRIEVAL__RERANK__CANDIDATES` | `20` | The reranker scores up to `top_k` or this many allowed passages, whichever is larger (1 to 200). |
+| `OPENCG__RETRIEVAL__RERANK__MAX_CHARS` | `2000` | Each passage is cut to this many characters for scoring only; the text you get back is whole. |
+| `OPENCG__RETRIEVAL__RERANK__TIMEOUT_SECONDS` | `30` | Past this, retrieval goes on in its original order. |
+| `OPENCG__RETRIEVAL__COMPRESSION__ENABLED` | `false` | Turns compression on. See "Reranking and compression". |
+| `OPENCG__PROVIDERS__RERANK__BASE_URL` (and `__MODEL`, `__PROVIDER`, `__API_KEY`) | `http://reranker:8080` | Where the reranker runs. Any server that implements the `/v1/rerank` API works. |
 
 ## Extraction model
 
@@ -348,6 +358,34 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checked before cloning. They must be `https://`, `ssh://`, `git://` or `user@host:path`, must not embed a password or start with `-`, and must resolve to a public address. Local paths are refused unless they sit under a directory in `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. `OPENCG__INGESTION__GIT__ALLOWED_HOSTS` lists internal git hosts that may resolve to private addresses. The CLI (options 1 and 4) is operator-driven and not restricted.
 
 Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
+
+### What re-ingest does with removed files
+
+A complete re-ingest also removes what the repository no longer holds. Every file in openCG is stored under `git://<repo-name>/<path>`, where `<repo-name>` is the last segment of the repository URL. After a run has processed every file, it tombstones each live entity under that prefix that it did not write:
+
+- a file deleted or renamed upstream, and every chunk under it;
+- a chunk that a changed file no longer produces, such as a removed section or function;
+- a file the run now skips: larger than 1 MB, or no longer valid UTF-8;
+- a code file newly listed in `.graphifyignore`. Text files such as Markdown are discovered by extension and ignore entries don't apply to them, so they stay live.
+
+It then deletes the vector points of every tombstoned chunk under the prefix. The summary line ends with `tombstoned=<n>`, the number of entities tombstoned, and `GET /runs/recent` shows the same count as `tombstoned`.
+
+The sweep never runs when it can't trust the tree:
+
+- A run that fails, or whose file listing fails, tombstones nothing.
+- A CLI run stopped early by `--max-documents` or `--max-chunks` skips the sweep and prints `tombstoned=skipped`. In `GET /runs/recent`, `tombstoned` stays empty (`null`) until a run succeeds.
+- A file that is found but can't be read keeps its rows, in case the error is temporary.
+- A row another run wrote after this run started is kept.
+
+Give each repository a distinct last path segment. Two URLs ending in the same name, such as `https://<host>/a/docs` and `https://<host>/b/docs`, share one prefix, so ingesting one tombstones the other's files that it lacks. Re-ingesting the other restores them.
+
+Each tombstone is recorded in `opencg.access_audit_log` with the run ID as `correlation_id`, `service = 'ingestion'` and `reason = 'source_removed'`. The principal is the person who started the run over HTTP, or `opencg-ingest` with `auth_method = 'cli'` for the CLI. To list a run's tombstones:
+
+```bash
+tests/smoke/fixture.sh sql "SELECT created_at, principal, resource FROM opencg.access_audit_log WHERE service = 'ingestion' AND reason = 'source_removed' ORDER BY id DESC LIMIT 50"
+```
+
+To restore a file, put it back in the repository and ingest again: the upsert clears the tombstone and re-creates its vector points.
 
 Re-run text graph extraction without re-embedding:
 
@@ -480,7 +518,41 @@ curl http://localhost:8000/entities/<entity_id>
 curl -X DELETE http://localhost:8000/entities/<entity_id>
 ```
 
-Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. Qdrant points are not deleted: every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
+Tombstoning sets `tombstoned_at` on the catalog row, and from then on the entity is excluded from both retrieval legs (`/retrieve`, and so MCP) and from `/search/vector`. It does not cascade to the entity's chunks. Qdrant points are not deleted (re-ingest deletes them only for content removed from the source; see [What re-ingest does with removed files](#what-re-ingest-does-with-removed-files)): every vector hit is checked against the catalogue at query time, and the number dropped is recorded as the `tombstoned_filtered` span attribute. Re-ingesting the source clears the tombstone.
+
+## Reranking and compression
+
+Two optional retrieval steps run after access control and before the token budget. Both are off by default. Turn them on to put the passages that best answer a question into the budget, instead of the ones the first search ranked highest.
+
+- **Reranking** reads the question and each allowed passage together with a cross-encoder model, `bge-reranker-v2-m3`, and puts the best answers first. It scores up to `top_k` or 20 allowed passages, whichever is larger, and keeps the best `top_k`. The model runs on your machine, in the optional `reranker` container, so no text leaves your stack, and it only ever sees passages the caller may read.
+- **Compression** fits the token budget without cutting text where it can. It drops a passage that repeats a higher-ranked one, then drops whole passages that don't fit. Only when no whole passage fits does it shorten the best one, at a paragraph, line or sentence break, and end it with ` […]`.
+
+To turn them on:
+
+1. Add both switches to `.env`:
+
+   ```bash
+   OPENCG__RETRIEVAL__RERANK__ENABLED=true
+   OPENCG__RETRIEVAL__COMPRESSION__ENABLED=true
+   ```
+
+2. Start the stack with the reranker: `make up-d RERANK=1`, or `make demo-up RERANK=1` for the demo stack. The first start downloads about 640 MB into the `reranker-models` volume.
+3. Wait until the reranker is healthy (`make up-d` doesn't wait for it):
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml --env-file .env --profile rerank ps reranker
+   ```
+
+   Success is `healthy` in the status column.
+4. Run any retrieval. Its response's `usage.by_stage` now has a `rerank` entry with `tokens_in` above zero and a `compress` entry, and its audit row has `model_versions.reranker`.
+
+To turn them off, set both switches to `false` (or remove them) and run `make up-d`. A reranker started earlier keeps running until `make down`.
+
+**If the reranker is down or slow**, retrieval doesn't fail: it keeps the allowed passages in their original order. You can tell, because the `pipeline.rerank` span has `fallback = true` and a `fallback_reason`, `opencg_provider_errors_total{provider="llama-cpp"}` grows (`invalid_response` means the reranker answered with something other than one score per passage), and the audit row has no `model_versions.reranker`.
+
+**Speed.** Reranking 20 passages takes about 6 seconds on a laptop CPU. Watch `opencg_stage_latency_seconds{stage="rerank"}`, and lower `OPENCG__RETRIEVAL__RERANK__CANDIDATES` or `__MAX_CHARS` if it is too slow.
+
+**In the audit row**, each candidate keeps one decision. Reranking adds `rerank_score` to every candidate it scored, and drops the ones below the cut as `rerank_cut`. Compression drops repeats as `duplicate` and passages over the budget as `budget_exhausted`, and marks a shortened passage `truncated` with its `original_tokens`. A compressed retrieval also has `retriever_versions.compress`.
 
 ### Entity descriptions
 
@@ -644,7 +716,7 @@ In-place swap (preserves catalog rows but rebuilds vector points) is not yet sup
 
 Every service is instrumented whether or not the backends run:
 
-- **Traces.** The MCP server, the pipeline and the ingestion service export OpenTelemetry spans over OTLP/HTTP to the bundled collector, which prints them to its log (`docker compose -f infra/compose/docker-compose.yml logs otel-collector`). An MCP tool call and the pipeline work it triggers share one trace (`mcp.<tool>` → `pipeline.retrieve` → `pipeline.identity` / `pipeline.hybrid_retrieval` / `pipeline.assemble` → `model.embed` / `model.chat`), and every span carries `correlation_id`.
+- **Traces.** The MCP server, the pipeline and the ingestion service export OpenTelemetry spans over OTLP/HTTP to the bundled collector, which prints them to its log (`docker compose -f infra/compose/docker-compose.yml logs otel-collector`). An MCP tool call and the pipeline work it triggers share one trace (`mcp.<tool>` → `pipeline.retrieve` → `pipeline.identity` / `pipeline.hybrid_retrieval` / `pipeline.entitle` / `pipeline.rerank` / `pipeline.compress` / `pipeline.assemble` → `model.embed` / `model.chat` / `model.rerank`; the rerank and compress spans appear only when those steps are on), and every span carries `correlation_id`.
 - **Metrics.** The pipeline (`:8000/metrics`), the ingestion service (`:8100/metrics`) and the MCP server (`:8181/metrics`) serve Prometheus text without authentication. `/metrics` on the MCP server works even when `OPENCG__MCP__HTTP_TOKEN` gates `/mcp`.
 - **Usage and cost.** Every `/retrieve` and `/search/vector` response carries a `usage` envelope with per-stage tokens, `by_provider`, `estimated_cost_usd` and `cost_complete`. The retrieval audit row stores the same cost, and the admin UI shows it beside every token count.
 
@@ -692,7 +764,7 @@ The dashboards are code: JSON in [`infra/grafana/dashboards/`](../infra/grafana/
 | Dashboard | Shows |
 |---|---|
 | openCG / Requests | Request volume, outcomes (`ok`, `error`, `rejected`), MCP latency, links to recent traces in Tempo |
-| openCG / Pipeline stages | p50/p95/p99 and throughput for every stage (`identity`, `hybrid_retrieval`, `assemble`, `vector_search`, `mcp`, …) |
+| openCG / Pipeline stages | p50/p95/p99 and throughput for every stage (`identity`, `hybrid_retrieval`, `entitle`, `rerank`, `compress`, `assemble`, `vector_search`, `mcp`, …) |
 | openCG / Tokens and cost | Tokens and estimated cost by tenant, provider and model; unpriced tokens |
 | openCG / Ingestion | Runs, documents, chunks and duration per connector; ingest embedding tokens; extractor edges and errors |
 | openCG / Audit | Retrieval and graph audit writes, failures, and audit coverage of retrievals |
@@ -721,13 +793,14 @@ or query Tempo directly: `curl -G http://localhost:3200/api/search --data-urlenc
 | `opencg_audit_writes_total` | `log` (`retrieval`, `graph`), `outcome` | pipeline |
 | `opencg_ingestion_runs_total` | `connector`, `status` | ingestion |
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
+| `opencg_ingestion_tombstoned_total` | `connector` | ingestion |
 | `opencg_ingestion_run_duration_seconds` (histogram) | `connector` | ingestion |
 | `opencg_extractor_edges_total`, `opencg_extractor_errors_total` | `relation`, `state` / `reason` | ingestion |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 
-Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
+Labels never carry query text, principals, entity IDs or correlation IDs. The `provider` label comes from the `provider` field of the `providers.<role>` block that served the call: `ollama` for the compose-local embeddings, `ollama-cloud` for Ollama Cloud chat, `llama-cpp` for the local reranker. An older config that says `provider: ollama` with an `ollama.com` base URL is relabelled `ollama-cloud` at start-up, with one log line.
 
 **Ingestion multiprocess metrics.** The ingestion server and the CLI runs started with `docker compose exec` (`make ingest-git`, the smoke) share one container. `PROMETHEUS_MULTIPROC_DIR=/run/opencg-metrics` (a tmpfs) makes every process write its counters there, and the server's `/metrics` sums them, so CLI runs are counted after the process exits. The directory is emptied at every container start (a fresh tmpfs, and the compose `command` clears it before starting the server), so counters reset when the container restarts; Prometheus `rate()` and `increase()` handle that. A multiprocess registry only lists families some process has written to, so a family appears after its first event.
 
@@ -735,7 +808,7 @@ Labels never carry query text, principals, entity IDs or correlation IDs. The `p
 
 Cost is an estimate from the `observability.pricing` table in `opencg.yaml`: USD per 1,000 tokens, one row per `(provider, model)`, each with a required `source` and `as_of`. A missing `source` or `as_of` stops the service from starting.
 
-- Local Ollama (`ollama` / `nomic-embed-text`) is priced at zero.
+- Local Ollama (`ollama` / `nomic-embed-text`) and the local reranker (`llama-cpp` / `bge-reranker-v2-m3`) are priced at zero.
 - Ollama Cloud rows use the per-token rates published at <https://ollama.com/pricing>. The default chat model `gemma4:31b` is priced at the published `gemma4` rate ($0.14 input / $0.40 output per million tokens on 2026-11-12). A model missing from the list shows as **unpriced**, never as $0.
 - A pair with no row is never counted as free: its tokens go to `opencg_cost_unpriced_tokens_total`, its `cost_usd` is `null`, `cost_complete` is `false`, the admin UI shows "unpriced", and each process logs one warning per pair.
 
