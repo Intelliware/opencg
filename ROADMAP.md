@@ -340,6 +340,30 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### fix-entitled-list-paging
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+
+**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
+
+**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
+
+### surface-admin-write-errors
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** admin-ui
+- **Depends on:** none
+- **Source:** admin UI usability audit (2026-12-10)
+
+**Problem:** the graph and vocabulary write controls treat any response other than 401 or 403 as success (`checkProxyAuth` in `src/lib/proxy-client.ts`), so a 409, 422, 500 or 503 on promote, demote, delete, merge or deprecate clears the busy state and refreshes the page with no error. Destructive actions (delete, tombstone, deprecate) run without confirmation, and merge asks for concept IDs in a browser prompt.
+
+**Scope:** a shared write helper that checks `res.ok`, shows the pipeline's error message (and a policy-outage message for 503 `policy_unavailable`), and toasts success; confirmation dialogs for destructive actions. The merge concept picker stays with `redesign-admin-graph-and-vectors`, which #19 adds. Vitest for each status, and an e2e test that a failed promote shows an error.
+
 ### fix-chat-fallback-model
 
 - **Status:** in-progress
