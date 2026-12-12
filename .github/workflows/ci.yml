@@ -83,6 +83,7 @@ jobs:
       - run: make check-agent-guides
       - run: make check-docs
       - run: make check-dashboards
+      - run: make check-service-env
       - run: make check-roadmap
       - run: make openspec-validate
       - run: make secrets-scan
@@ -160,8 +161,8 @@ jobs:
       - name: Build images (layer cache per image)
         uses: docker/bake-action@v7
         with:
-          # Bake resolves env_file and build contexts from its working directory,
-          # so run it where the compose file's ../../ paths make sense.
+          # Bake resolves build contexts from its working directory, so run it
+          # where the compose file's ../../ paths make sense.
           source: ./infra/compose
           files: docker-compose.yml
           allow: fs.read=../..

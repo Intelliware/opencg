@@ -12,6 +12,7 @@ from collections.abc import Callable
 import pytest
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
+from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_ingestion.runs import RunStore
 from opencg_shared import openCGConfig
 from opencg_shared.testing import install
@@ -25,7 +26,7 @@ def make_client(monkeypatch):
         app = srv.app
 
         async def default_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
-            return (1, 2)
+            return IngestionSummary(parents=1, chunks=2, tombstoned=3)
 
         async def chosen_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
             if ingest is None:
@@ -80,6 +81,7 @@ def test_run_git_then_runs_recent_reflects_success(make_client):
     assert listed[0]["status"] == "succeeded"
     assert listed[0]["parents"] == 1
     assert listed[0]["chunks"] == 2
+    assert listed[0]["tombstoned"] == 3
     assert listed[0]["finished_at"] is not None
 
 
@@ -153,7 +155,7 @@ def test_classified_run_records_classification_and_requester(make_client):
 
     async def ingest(repo_url, cfg, **kwargs):
         seen.update(kwargs)
-        return (1, 2)
+        return IngestionSummary(parents=1, chunks=2)
 
     client = make_client(ingest=None)
     from opencg_ingestion import server as srv
@@ -175,6 +177,11 @@ def test_classified_run_records_classification_and_requester(make_client):
     assert run["classification"] == "confidential:legal"
     assert run["requested_by"] == "local-dev"  # the stub principal in none mode
     assert seen["classification"] == "confidential:legal"
+    # The sweep's audit rows are attributed to the request's identity.
+    assert seen["actor"].principal == "local-dev"
+    assert set(seen["actor"].roles) == {"admin", "reader"}
+    assert seen["actor"].auth_method == "none"
+    assert run["status"] == "succeeded" and run["tombstoned"] is None
 
 
 def test_reader_cannot_start_a_run_directly(make_client):
@@ -208,59 +215,188 @@ def test_guard_runs_before_the_response():
     assert dep.scope == "function"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("warning", [None, "chat model 'x' is unavailable"])
-async def test_readyz_warnings_only_when_present(monkeypatch, warning):
-    class _Conn:
-        async def execute(self, *_a):
-            return None
+# --- readiness names the description script (add-entity-descriptions) --------
 
-    class _Acquire:
-        async def __aenter__(self):
-            return _Conn()
 
-        async def __aexit__(self, *_a):
-            return False
+class _SchemaConn:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.columns = columns
 
-    class _Pool:
-        def acquire(self):
-            return _Acquire()
+    async def execute(self, sql: str, *args) -> None:
+        return None
 
-    class _Catalog:
-        def _require_pool(self):
-            return _Pool()
+    async def fetch(self, sql: str, *args):
+        return [
+            {"table_schema": "opencg", "table_name": t, "column_name": c}
+            for t, c in self.columns
+            if t in args[0]
+        ]
 
-    class _Qdrant:
-        def __init__(self, **_k):
-            pass
 
-        async def get_collections(self):
-            return None
+class _SchemaAcquire:
+    def __init__(self, conn: _SchemaConn) -> None:
+        self.conn = conn
 
-        async def close(self):
-            return None
+    async def __aenter__(self) -> _SchemaConn:
+        return self.conn
 
-    class _Emb:
-        def __init__(self, **_k):
-            pass
+    async def __aexit__(self, *exc) -> None:
+        return None
 
-        async def embed(self, _t):
-            return None
 
-        async def close(self):
-            return None
+class _SchemaCatalog:
+    def __init__(self, columns: list[tuple[str, str]]) -> None:
+        self.conn = _SchemaConn(columns)
 
-    async def _no_missing(_conn):
+    def _require_pool(self):
+        return self
+
+    def acquire(self) -> _SchemaAcquire:
+        return _SchemaAcquire(self.conn)
+
+
+def test_readyz_names_the_description_script_when_the_column_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+            ("understanding_rating", "rating_id"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.entity.description" in detail
+    assert "096_entity_description.sql" in detail
+
+
+def test_readyz_names_the_understanding_script_when_the_rating_table_is_missing(make_client):
+    client = make_client()
+    srv.app.state.catalog = _SchemaCatalog(
+        [
+            ("audit_log", "estimated_cost_usd"),
+            ("audit_log", "usage_by_provider"),
+            ("audit_log", "auth_method"),
+            ("access_audit_log", "id"),
+            ("entity", "search_tsv"),
+            ("entity", "description"),
+            ("entity_edit_log", "edit_id"),
+            ("entity", "understanding"),
+        ]
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.understanding_rating" in detail
+    assert "097_document_understanding.sql" in detail
+
+
+# --- /readyz embedding probe (add-provider-adapters) ------------------------------
+
+
+class _ReadyConn:
+    async def execute(self, sql: str):
+        return None
+
+
+class _ReadyPool:
+    def acquire(self):
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def _cm():
+            yield _ReadyConn()
+
+        return _cm()
+
+
+class _Qdrant:
+    def __init__(self, url: str) -> None:
+        return None
+
+    async def get_collections(self):
         return []
 
-    monkeypatch.setattr(srv.schema, "missing_schema", _no_missing)
+    async def close(self) -> None:
+        return None
+
+
+class _ProbeEmbeddings:
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+        self.closed = False
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        if self.fail:
+            raise RuntimeError("connection refused")
+        return EmbeddingResult(vector=[0.1], tokens_in=2, model="probe-model", provider="probe")
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _probe_state(monkeypatch, embeddings: _ProbeEmbeddings) -> None:
+    from types import SimpleNamespace
+
+    async def no_missing(conn):
+        return {}
+
+    monkeypatch.setattr(srv.schema, "missing_schema", no_missing)
     monkeypatch.setattr(srv, "AsyncQdrantClient", _Qdrant)
-    monkeypatch.setattr(srv, "OllamaEmbeddings", _Emb)
+    monkeypatch.setattr(srv, "build_embeddings", lambda cfg: embeddings)
+    monkeypatch.setattr(
+        srv.app,
+        "state",
+        SimpleNamespace(
+            cfg=openCGConfig(), catalog=SimpleNamespace(_require_pool=lambda: _ReadyPool())
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_tokens_are_counted(monkeypatch):
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "readyz_probe",
+        "model": "probe-model",
+        "provider": "probe",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    embeddings = _ProbeEmbeddings(fail=False)
+    _probe_state(monkeypatch, embeddings)
+    assert await srv.readyz() == {"status": "ready"}
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 2
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+async def test_readyz_probe_failure_is_labelled_embeddings(monkeypatch):
+    from fastapi import HTTPException
+
+    embeddings = _ProbeEmbeddings(fail=True)
+    _probe_state(monkeypatch, embeddings)
+    with pytest.raises(HTTPException) as err:
+        await srv.readyz()
+    assert err.value.status_code == 503
+    assert err.value.detail == "embeddings: connection refused"
+    assert embeddings.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [None, "chat model unavailable"])
+async def test_readyz_warnings_only_when_present(monkeypatch, warning):
+    _probe_state(monkeypatch, _ProbeEmbeddings(fail=False))
     monkeypatch.setattr(srv, "model_unavailable_warning", lambda: warning)
-    srv.app.state.cfg = openCGConfig.model_validate({})
-    srv.app.state.catalog = _Catalog()
     body = await srv.readyz()
-    if warning:
-        assert body == {"status": "ready", "warnings": [warning]}
-    else:
-        assert body == {"status": "ready"}
+    assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})

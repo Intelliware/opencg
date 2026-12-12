@@ -56,6 +56,8 @@ def test_cli_keeps_stdout_for_the_summary(monkeypatch, restore_root):
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines() == [
         "Ingested 1 files / 2 chunks from https://example.com/repo.git truncated=none"
+        " tombstoned=skipped",
+        "Understandings: generated=0 skipped=0 failed=0",
     ]
     (line,) = [json.loads(x) for x in result.stderr.splitlines() if x.startswith("{")]
     assert line["service"] == "opencg-ingestion"
@@ -79,6 +81,16 @@ def _cfg():
     from opencg_shared import openCGConfig
 
     return openCGConfig()
+
+
+@pytest.fixture(autouse=True)
+def _no_database_clock(monkeypatch):
+    from datetime import UTC, datetime
+
+    async def now(cfg):
+        return datetime(2026, 12, 10, tzinfo=UTC)
+
+    monkeypatch.setattr(pipeline_runner, "_database_now", now)
 
 
 @pytest.mark.asyncio

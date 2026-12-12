@@ -2,8 +2,9 @@
 # Preflight for the bundled Keycloak's secrets (split-keycloak-env, design D4-D6).
 #
 # The bundled Keycloak's secrets live in `.env.keycloak` (template:
-# `.env.keycloak.example`), never in `.env`: compose loads `.env` into every
-# openCG service, so a secret there reaches containers that never use it.
+# `.env.keycloak.example`), never in `.env`, which holds openCG's own settings.
+# Compose substitutes `.env.keycloak` only into Keycloak and (the database
+# password) Postgres; no openCG service receives any of it.
 #
 #   scripts/keycloak-env.sh             before starting the stack WITHOUT the
 #                                       bundled Keycloak: steps 1-2 only
@@ -695,7 +696,7 @@ check_syntax "$ENV_FILE"
 # 2. Leftover Keycloak secrets in .env (names only).
 leftover="$(LC_ALL=C comm -12 <(kenv_names "$ENV_FILE") <(printf '%s\n' "$moved"))"
 if [ -n "$leftover" ]; then
-	die "$(printf '%s' "$leftover" | tr '\n' ' ') still assigned in .env. These Keycloak secrets now live in .env.keycloak, because compose loads .env into every openCG service. Without the bundled Keycloak, delete these lines from .env; with it, move them to .env.keycloak, keeping their values (\`scripts/keycloak-env.sh --move\` does that). See $MIGRATION."
+	die "$(printf '%s' "$leftover" | tr '\n' ' ') still assigned in .env. These Keycloak secrets now live in .env.keycloak, which only Keycloak and Postgres read. Without the bundled Keycloak, delete these lines from .env; with it, move them to .env.keycloak, keeping their values (\`scripts/keycloak-env.sh --move\` does that). See $MIGRATION."
 fi
 
 # The environment the stack runs as: the shell wins over .env; unset means production.

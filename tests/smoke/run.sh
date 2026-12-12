@@ -182,6 +182,7 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
     stop_timer "$OVERALL_TIMER"
@@ -346,6 +347,10 @@ if oidc; then
   pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
 fi
 
+say "Each container holds only the settings compose gives it (names only)"
+check_service_env || fail "a container's environment doesn't match the compose configuration (see above)"
+pass "every running service holds exactly its compose settings and its image's"
+
 if oidc; then
   run_timed "token: client credentials for opencg-smoke, -reader, -legal" \
     "$SMOKE_TOKEN_TIMEOUT_SECONDS" fetch_tokens
@@ -407,9 +412,33 @@ assert meta.get("resource", "").endswith("/mcp"), meta
 print("resource=%s authorization_servers=%s" % (meta["resource"], meta["authorization_servers"]))
 ' "$OIDC_ISSUER" || fail "MCP protected-resource metadata does not name $OIDC_ISSUER"
   pass "protected-resource metadata names $OIDC_ISSUER"
+
+  # The smoke stack runs with OPENCG__ENVIRONMENT=dev, where MCP clients on the
+  # developer's machine register themselves. `up -d keycloak` leaves a running
+  # container alone, so one started before the entrypoint logged the setting
+  # has no line to check: skip that part locally rather than fail (never in CI).
+  say "Dynamic client registration (dev): local clients register themselves, others are refused"
+  DCR_SETTING="$(idp_registration_setting)"
+  case "$(idp_registration_verdict "$DCR_SETTING")" in
+    pass) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
+    skip) printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
+    *) fail "entrypoint logged anonymous client registration '${DCR_SETTING:-<no line>}' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
+  esac
+  DCR_CODE="$(dcr_register local http://localhost:33418/callback)"
+  [ "$DCR_CODE" = 201 ] && [ -n "$(dcr_client_id local)" ] \
+    || fail "anonymous registration with a localhost redirect URI returned $DCR_CODE (want 201 with a client_id)"
+  DCR_DELETE_CODE="$(dcr_delete local)"
+  [ "$DCR_DELETE_CODE" = 204 ] \
+    || fail "deleting the registered client with its registration access token returned $DCR_DELETE_CODE (want 204)"
+  pass "localhost redirect URI: 201, then deleted with its registration access token (204)"
+  DCR_CODE="$(dcr_register remote https://registration-check.invalid/cb)"
+  [ "$DCR_CODE" = 403 ] && [ -z "$(dcr_client_id remote)" ] \
+    || fail "anonymous registration with a non-local redirect URI returned $DCR_CODE (want 403 with no client_id)"
+  pass "non-local redirect URI: 403, no client created"
 else
   skip_auth "401 without a token"
   skip_auth "MCP protected-resource metadata"
+  skip_auth "dynamic client registration"
 fi
 
 say "Verify Qdrant client/server compatibility"
@@ -529,6 +558,62 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
+SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+items = payload["items"]
+assert items, f"audit search found no row for {sys.argv[1]}"
+row = items[0]
+assert all(i["correlation_id"] == sys.argv[1] for i in items), items
+assert row["query"] == sys.argv[2], row
+assert row["final_entity_ids"] and row["legal_hold"] is False, row
+# Audit columns only: no document text, title or snippet.
+fields = {
+    "id", "created_at", "correlation_id", "tenant", "principal", "roles", "tool", "query",
+    "candidate_ids", "final_entity_ids", "final_context_hash", "tokens_in", "tokens_out",
+    "latency_ms", "outcome", "error_code", "estimated_cost_usd", "usage_by_provider",
+    "auth_method", "legal_hold",
+}
+assert all(set(i) == fields for i in items), sorted(set(row) ^ fields)
+print(row["id"])
+' "smoke-$RUN_ID" "amber-context protocol $RUN_TOKEN")" || fail "audit search did not return the current-run row with its query"
+# The smoke row stays held for good: the trigger refuses to clear a hold.
+hold_changed() {
+  acurl -fsS -X POST "$PIPELINE_URL/audit/$SEARCH_ID/legal-hold" \
+    | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["legal_hold"] is True, r; print(r["changed"])'
+}
+[ "$(hold_changed)" = True ] || fail "first legal hold on audit row $SEARCH_ID did not report changed"
+[ "$(hold_changed)" = False ] || fail "second legal hold on audit row $SEARCH_ID reported a change"
+[ "$(psql_value "SELECT legal_hold FROM opencg.audit_log WHERE id = $SEARCH_ID")" = t ] \
+  || fail "audit row $SEARCH_ID is not held in Postgres"
+HOLD_ROWS="$(psql_value "
+  SELECT count(*) FROM opencg.access_audit_log
+  WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+")"
+[ "${HOLD_ROWS:-0}" -eq 2 ] || fail "want 2 access_audit_log allow rows for the holds on $SEARCH_ID, got ${HOLD_ROWS:-0}"
+if OUT="$(psql_value "BEGIN; UPDATE opencg.audit_log SET legal_hold = FALSE WHERE id = $SEARCH_ID; ROLLBACK;" 2>&1)"; then
+  fail "audit_log let legal_hold be cleared on $SEARCH_ID"
+fi
+grep -q 'cannot clear legal_hold' <<<"$OUT" || fail "unexpected error clearing legal_hold: $OUT"
+if oidc; then
+  HOLD_BY_SMOKE="$(psql_value "
+    SELECT count(*) FROM opencg.access_audit_log
+    WHERE action = 'audit.legal_hold' AND resource = '$SEARCH_ID' AND decision = 'allow'
+      AND principal = '$SMOKE_PRINCIPAL'
+  ")"
+  [ "${HOLD_BY_SMOKE:-0}" -eq 2 ] \
+    || fail "want 2 legal hold allow rows for $SEARCH_ID by $SMOKE_PRINCIPAL, got ${HOLD_BY_SMOKE:-0}"
+  for route in "GET /audit/search" "POST /audit/$SEARCH_ID/legal-hold"; do
+    CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X "${route%% *}" "$PIPELINE_URL${route#* }")"
+    [ "$CODE" = 403 ] || fail "reader $route returned $CODE (want 403)"
+  done
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused; reader got 403 on both routes"
+else
+  pass "audit search found row $SEARCH_ID; hold placed once and recorded twice; clearing refused"
+  skip_auth "reader 403 on audit search and legal hold"
+fi
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
@@ -644,8 +729,90 @@ import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal got no confidential:legal hit from /search/vector"
   pass "legal copy returned to opencg-smoke-legal by /retrieve and /search/vector"
+
+  # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
+  # rows, so a per-page filter would leave opencg-smoke short pages. The list
+  # filters in Postgres instead: full pages, and a total of visible rows only.
+  say "Entitled paging: GET /entities pages and counts visible rows only"
+  # $1 client, $2 SQL list of the classifications it may see, $3 1 if it holds legal.
+  check_entitled_list() {
+    local client="$1" visible_sql="$2" sees_legal="$3" visible page sources hidden_filter
+    visible="$(psql_value "
+      SELECT count(*) FROM opencg.entity
+      WHERE tenant = 'default' AND classification IN ($visible_sql)
+    ")"
+    page="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?limit=50")" \
+      || fail "GET /entities as $client failed"
+    sources="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities/sources")" \
+      || fail "GET /entities/sources as $client failed"
+    hidden_filter="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?classification=confidential:legal&limit=50")" \
+      || fail "GET /entities?classification=confidential:legal as $client failed"
+    python3 -c '
+import json, sys
+client, visible, sees_legal = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
+page, sources, hidden = (json.loads(a) for a in sys.argv[4:7])
+items, total, sources_total = page["items"], page["total"], sources["total"]
+assert total == visible, f"{client}: total {total} != visible count {visible} in Postgres"
+assert len(items) == min(50, visible), f"{client}: short first page ({len(items)} of {min(50, visible)})"
+legal = [i["entity_id"] for i in items if i["classification"] == "confidential:legal"]
+if sees_legal:
+    assert legal, f"{client}: no confidential:legal row on the first page"
+    assert hidden["total"] > 0, f"{client}: classification=confidential:legal gave total 0"
+else:
+    assert not legal, f"{client}: confidential:legal rows listed: {legal}"
+    assert hidden == {"items": [], "total": 0, "limit": 50, "offset": 0}, f"{client}: {hidden}"
+assert sources_total == total, f"{client}: sources total {sources_total} != list total {total}"
+assert sources_total == sum(r["count"] for r in sources["items"]), sources
+' "$client" "$visible" "$sees_legal" "$page" "$sources" "$hidden_filter" \
+      || fail "entitled paging check failed for $client"
+    printf '%s' "$visible"
+  }
+  SMOKE_VISIBLE="$(check_entitled_list opencg-smoke "'public','internal'" 0)" || exit 1
+  LEGAL_VISIBLE="$(check_entitled_list opencg-smoke-legal "'public','internal','confidential:legal'" 1)" || exit 1
+  [ "$LEGAL_VISIBLE" -gt "$SMOKE_VISIBLE" ] \
+    || fail "opencg-smoke-legal's total ($LEGAL_VISIBLE) is not larger than opencg-smoke's ($SMOKE_VISIBLE)"
+  pass "entitled paging: opencg-smoke sees $SMOKE_VISIBLE rows, opencg-smoke-legal $LEGAL_VISIBLE; full pages, sources agree"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "entitled paging: GET /entities and /entities/sources count visible rows per caller"
+fi
+
+say "Entity descriptions: the Markdown and Python fixtures get one (add-entity-descriptions)"
+for name in README.md context_tools.py; do
+  DESC_ID="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${SOURCE_PREFIX}${name}' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$DESC_ID" ] || fail "no current-run parent entity for $name"
+  [ "$name" = README.md ] && DESC_README_ID="$DESC_ID"
+  acurl -fsS "$PIPELINE_URL/entities/$DESC_ID" | python3 -c '
+import json, sys
+desc = json.load(sys.stdin).get("description")
+assert isinstance(desc, str) and desc.strip(), f"{sys.argv[1]}: description is {desc!r}"
+assert len(desc) <= 300 and "\n" not in desc, f"{sys.argv[1]}: description breaks the 300-character, one-line rule: {desc!r}"
+' "$name" || fail "GET /entities/$DESC_ID ($name) has no description"
+done
+pass "README.md and context_tools.py each have a description through GET /entities/{id}"
+
+if oidc; then
+  say "Entity descriptions: a reader gets a 404 for the confidential copy's detail"
+  LEGAL_PARENT="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri = '${LEGAL_PREFIX}README.md' AND parent_entity_id IS NULL
+  ")"
+  [ -n "$LEGAL_PARENT" ] || fail "no confidential:legal parent entity for README.md"
+  LEGAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$LEGAL_PARENT")"
+  [ "$LEGAL_DETAIL_CODE" = 404 ] \
+    || fail "reader GET /entities/$LEGAL_PARENT (confidential:legal) returned $LEGAL_DETAIL_CODE, expected 404"
+  # Control: the same reader can read the internal copy of the same file.
+  INTERNAL_DETAIL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    "$PIPELINE_URL/entities/$DESC_README_ID")"
+  [ "$INTERNAL_DETAIL_CODE" = 200 ] \
+    || fail "reader GET /entities/$DESC_README_ID (internal) returned $INTERNAL_DETAIL_CODE, expected 200"
+  pass "reader gets 404 for the confidential:legal entity's detail (200 for the internal copy), so its description isn't returned"
+else
+  skip_auth "reader gets 404 for the confidential:legal entity's detail"
 fi
 
 say "Tombstone a current-run chunk"
@@ -881,6 +1048,121 @@ ROWS_AFTER="$(psql_value "SELECT count(*) FROM opencg.access_audit_log")"
 UNCHANGED="$(psql_value "SELECT reason IS DISTINCT FROM 'tampered' FROM opencg.access_audit_log WHERE id = $AUDIT_ROW_ID")"
 [ "$UNCHANGED" = t ] || fail "access_audit_log row $AUDIT_ROW_ID changed"
 pass "UPDATE, DELETE and TRUNCATE rejected; 070_access_audit.sql re-applied with rows intact"
+
+say "Entity edit log is append-only (add-entity-descriptions)"
+# Each statement runs after an INSERT in a transaction that is rolled back, so
+# the row triggers have a row to fire on and nothing is left behind.
+EDIT_LOG_INSERT="INSERT INTO opencg.entity_edit_log (tenant, entity_id, field, old_value, new_value, principal_id) VALUES ('smoke', '$ENTITY_ID', 'description', 'a', 'b', 'smoke')"
+for statement in \
+  "UPDATE opencg.entity_edit_log SET new_value = 'tampered'" \
+  "DELETE FROM opencg.entity_edit_log WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.entity_edit_log"; do
+  if OUT="$(psql_value "BEGIN; $EDIT_LOG_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "entity_edit_log accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+pass "entity_edit_log rejects UPDATE, DELETE and TRUNCATE"
+
+say "Document understandings (add-document-understanding)"
+# Every live current-run document has one from the stub (plain prose, at most
+# 100 words, no newline, prompt understanding-v1); no chunk has one.
+UNDERSTOOD="$(psql_value "
+  SELECT count(*) FILTER (WHERE parent_entity_id IS NULL)
+         || ' ' || count(*) FILTER (
+              WHERE parent_entity_id IS NULL
+                AND understanding IS NOT NULL
+                AND understanding_meta->>'prompt_version' = 'understanding-v1'
+                AND understanding_meta->>'content_hash' = content_hash
+                AND strpos(understanding, chr(10)) = 0
+                AND array_length(regexp_split_to_array(trim(understanding), '\s+'), 1) <= 100)
+         || ' ' || count(*) FILTER (WHERE parent_entity_id IS NOT NULL AND understanding IS NOT NULL)
+  FROM opencg.entity
+  WHERE source_uri LIKE '${SOURCE_PREFIX}%' AND tombstoned_at IS NULL
+")"
+read -r DOCS_TOTAL DOCS_UNDERSTOOD CHUNKS_UNDERSTOOD <<<"$UNDERSTOOD"
+[ "${DOCS_TOTAL:-0}" -ge 1 ] || fail "no live current-run documents to check understandings on"
+[ "$DOCS_UNDERSTOOD" = "$DOCS_TOTAL" ] \
+  || fail "$DOCS_UNDERSTOOD of $DOCS_TOTAL current-run documents have a valid understanding"
+[ "$CHUNKS_UNDERSTOOD" = 0 ] || fail "$CHUNKS_UNDERSTOOD current-run chunks have an understanding"
+UNDERSTAND_TOKENS="$(curl -fsS "$INGESTION_URL/metrics" | metrics_sum opencg_tokens_total 'stage="understand"')"
+[ "$(python3 -c 'import sys; print(float(sys.argv[1]) > 0)' "$UNDERSTAND_TOKENS")" = True ] \
+  || fail "ingestion /metrics has no opencg_tokens_total{stage=\"understand\"}"
+pass "understandings on $DOCS_UNDERSTOOD/$DOCS_TOTAL documents, none on chunks; understand tokens=$UNDERSTAND_TOKENS"
+
+say "Understanding ratings are append-only, scores are 1-5, and 097 re-applies"
+DOC_ID="$(psql_value "
+  SELECT entity_id FROM opencg.entity
+  WHERE source_uri LIKE '${SOURCE_PREFIX}%' AND parent_entity_id IS NULL AND tombstoned_at IS NULL
+    AND understanding IS NOT NULL
+  ORDER BY source_uri LIMIT 1
+")"
+[ -n "$DOC_ID" ] || fail "no current-run document with an understanding"
+RATING_INSERT="INSERT INTO opencg.understanding_rating (tenant, entity_id, understanding_hash, principal_id, score) VALUES ('smoke', '$DOC_ID', 'smoke', 'smoke', 3)"
+for statement in \
+  "UPDATE opencg.understanding_rating SET score = 1" \
+  "DELETE FROM opencg.understanding_rating WHERE tenant = 'smoke'" \
+  "TRUNCATE opencg.understanding_rating"; do
+  if OUT="$(psql_value "BEGIN; $RATING_INSERT; $statement; ROLLBACK;" 2>&1)"; then
+    fail "understanding_rating accepted: $statement"
+  fi
+  grep -q 'forbidden' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+RATING_SIX="INSERT INTO opencg.understanding_rating (tenant, entity_id, understanding_hash, principal_id, score) VALUES ('smoke', '$DOC_ID', 'smoke', 'smoke', 6)"
+if OUT="$(psql_value "BEGIN; $RATING_SIX; ROLLBACK;" 2>&1)"; then
+  fail "understanding_rating accepted a score of 6"
+fi
+grep -q 'check constraint' <<<"$OUT" || fail "unexpected error for a score of 6: $OUT"
+for _ in 1 2; do
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    <"$ROOT/infra/postgres/init/097_document_understanding.sql" >/dev/null \
+    || fail "re-applying 097_document_understanding.sql failed"
+done
+COLUMNS_ONCE="$(psql_value "
+  SELECT count(*) FROM information_schema.columns
+  WHERE table_schema = 'opencg' AND table_name = 'entity'
+    AND column_name IN ('understanding', 'understanding_meta', 'quality_score', 'quality_rating_count')
+")"
+[ "$COLUMNS_ONCE" = 4 ] || fail "after re-applying 097 the entity has $COLUMNS_ONCE of 4 understanding columns"
+pass "understanding_rating rejects UPDATE, DELETE, TRUNCATE and score 6; 097 applied twice"
+
+if oidc; then
+  say "Ratings: a reader rates an internal document; the confidential copy is a 404"
+  RATE_BODY="$(mktemp)"
+  RATE_CODE="$(acurl_as opencg-smoke-reader -s -o "$RATE_BODY" -w '%{http_code}' \
+    -X POST "$PIPELINE_URL/entities/$DOC_ID/understanding/rating" \
+    -H 'content-type: application/json' -d '{"score": 4, "comment": "smoke rating"}')"
+  [ "$RATE_CODE" = 200 ] || fail "reader rating of $DOC_ID returned $RATE_CODE: $(cat "$RATE_BODY")"
+  python3 -c '
+import json, sys
+body = json.load(open(sys.argv[1]))
+assert body["my_rating"]["score"] == 4, body
+assert body["quality_rating_count"] >= 1 and body["quality_score"] is not None, body
+' "$RATE_BODY" || fail "reader rating response is wrong: $(cat "$RATE_BODY")"
+  rm -f "$RATE_BODY"
+  RATED="$(psql_value "
+    SELECT count(*) FROM opencg.understanding_rating
+    WHERE entity_id = '$DOC_ID' AND principal_id = '$READER_PRINCIPAL' AND score = 4
+  ")"
+  [ "${RATED:-0}" -ge 1 ] || fail "no understanding_rating row for $READER_PRINCIPAL on $DOC_ID"
+  LEGAL_DOC="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LEGAL_PREFIX}%' AND parent_entity_id IS NULL
+      AND classification = 'confidential:legal'
+    ORDER BY source_uri LIMIT 1
+  ")"
+  [ -n "$LEGAL_DOC" ] || fail "no confidential:legal document to check the rating route on"
+  LEGAL_CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' \
+    -X POST "$PIPELINE_URL/entities/$LEGAL_DOC/understanding/rating" \
+    -H 'content-type: application/json' -d '{"score": 1}')"
+  [ "$LEGAL_CODE" = 404 ] || fail "reader rating of the confidential:legal $LEGAL_DOC returned $LEGAL_CODE (want 404)"
+  LEGAL_RATED="$(psql_value "SELECT count(*) FROM opencg.understanding_rating WHERE entity_id = '$LEGAL_DOC'")"
+  [ "$LEGAL_RATED" = 0 ] || fail "a rating was stored for the hidden $LEGAL_DOC"
+  pass "reader rated $DOC_ID 4; the confidential:legal $LEGAL_DOC is a 404 with nothing stored"
+else
+  skip_auth "reader rating + confidential rating 404"
+fi
 
 # Required families per service (observability spec). These need no
 # Prometheus, Tempo or Grafana, and run even with OTLP export disabled.

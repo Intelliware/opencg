@@ -22,8 +22,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth/oidc", () => ({ refreshTokens: vi.fn() }));
 
-const { listEntities, tombstoneEntity, runGit } = await import("./api");
-const { DELETE } = await import("@/app/api/proxy/entities/[id]/route");
+const { listEntities, listEntitySources, topSources, tombstoneEntity, runGit } = await import("./api");
+const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -123,6 +123,56 @@ describe("pipeline calls in oidc mode", () => {
     });
   });
 
+  it("forwards a description edit with the token and passes the pipeline's answer through", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(
+      Response.json({ detail: { code: "invalid_arguments", message: "too long" } }, { status: 422 }),
+    );
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: "New." }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(422);
+    expect((await res.json()).detail.code).toBe("invalid_arguments");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/entities\/e1$/);
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe('{"description":"New."}');
+    expect(sentAuthorization()).toBe("Bearer alice-token");
+  });
+
+  it("names the description edit in a 403 from the entity proxy", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: null }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(403);
+    expect((await res.json()).action).toBe("edit this entity's description");
+  });
+
+  it("pass a pipeline 503 policy_unavailable on tombstone through with its status and body", async () => {
+    await signIn();
+    const body = { detail: { code: "policy_unavailable", message: "ConnectError: opa:8181" } };
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 503 }));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(body);
+  });
+
+  it("pass a pipeline 404 on tombstone through with its status and body", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ detail: "entity not found" }), { status: 404 }));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "missing" }) });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ detail: "entity not found" });
+  });
+
+  it("answer 502 on tombstone when the pipeline can't be reached", async () => {
+    await signIn();
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    const res = await DELETE(new Request("http://x"), { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "Pipeline is unreachable." });
+  });
+
   it("names graph actions in a 403 from the graph proxy", async () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
@@ -137,6 +187,34 @@ describe("pipeline calls in oidc mode", () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("entity source counts", () => {
+  it("read GET /entities/sources and map the top five to ranked rows", async () => {
+    const items = [
+      { source: "git", count: 5600 },
+      { source: "confluence", count: 40 },
+      { source: "a b", count: 9 },
+      { source: "d", count: 3 },
+      { source: "e", count: 2 },
+      { source: "f", count: 1 },
+    ];
+    fetchMock.mockResolvedValue(Response.json({ items, total: 5655 }));
+    const sources = await listEntitySources();
+    expect(fetchMock.mock.calls[0][0]).toBe("http://pipeline:8000/entities/sources");
+    expect(sources?.total).toBe(5655);
+    const rows = topSources(sources);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toEqual({ label: "git", value: 5600, href: "/entities?source=git" });
+    expect(rows[2].href).toBe("/entities?source=a%20b");
+  });
+
+  it("return null on a failed read, which maps to no rows", async () => {
+    fetchMock.mockResolvedValue(Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 }));
+    const sources = await listEntitySources();
+    expect(sources).toBeNull();
+    expect(topSources(sources)).toEqual([]);
   });
 });
 
@@ -174,9 +252,9 @@ describe("pipeline-call log line", () => {
     expect(lines.join("\n")).not.toContain("/entities");
   });
 
-  it("logs a failed fetch at error and re-throws", async () => {
+  it("logs a failed fetch at error", async () => {
     fetchMock.mockRejectedValue(new TypeError("fetch failed"));
-    await expect(tombstoneEntity("git:repo:secret-plan.md")).rejects.toThrow("fetch failed");
+    await expect(tombstoneEntity("git:repo:secret-plan.md")).resolves.toMatchObject({ status: 502 });
     const [line] = callLines();
     expect(line).toMatchObject({ level: "error", action: "tombstone this entity", method: "DELETE", error_type: "TypeError" });
     expect(line).not.toHaveProperty("status");
