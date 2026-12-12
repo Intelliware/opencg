@@ -266,6 +266,7 @@ def test_readyz_names_the_description_script_when_the_column_is_missing(make_cli
     assert "opencg.entity.description" in detail
     assert "096_entity_description.sql" in detail
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("warning", [None, "chat model 'x' is unavailable"])
 async def test_readyz_warnings_only_when_present(monkeypatch, warning):
