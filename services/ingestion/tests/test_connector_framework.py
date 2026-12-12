@@ -92,8 +92,12 @@ def test_secrets_never_print_their_values():
 
 
 def test_registry_has_git_and_the_deferred_connectors():
+    from opencg_ingestion.connectors.custom_api import CustomApiConnector
+
+    assert list(registry.CONNECTORS) == ["git", "custom-api"]
     assert registry.CONNECTORS["git"] is GitConnector
-    assert set(registry.DEFERRED) == {"confluence", "custom-api", "web"}
+    assert registry.CONNECTORS["custom-api"] is CustomApiConnector
+    assert set(registry.DEFERRED) == {"confluence", "web"}
     with pytest.raises(KeyError, match="unknown connector 'gopher'"):
         registry.connector_class("gopher")
 

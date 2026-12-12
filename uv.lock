@@ -751,9 +751,11 @@ dependencies = [
     { name = "asyncpg" },
     { name = "click" },
     { name = "graphifyy" },
+    { name = "httpcore" },
     { name = "httpx" },
     { name = "opencg-pipeline" },
     { name = "opencg-shared" },
+    { name = "python-jsonpath" },
     { name = "qdrant-client" },
 ]
 
@@ -762,9 +764,11 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "click", specifier = ">=8.1" },
     { name = "graphifyy", specifier = ">=0.9.70,<0.10" },
-    { name = "httpx", specifier = ">=0.27" },
+    { name = "httpcore", specifier = ">=1.0,<2" },
+    { name = "httpx", specifier = ">=0.28,<0.29" },
     { name = "opencg-pipeline", editable = "services/pipeline" },
     { name = "opencg-shared", editable = "packages/shared-py" },
+    { name = "python-jsonpath", specifier = ">=2.3,<2.4" },
     { name = "qdrant-client", specifier = ">=1.12,<1.13" },
 ]
 
@@ -1246,6 +1250,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", hash = "sha256:2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3", size = 50135, upload-time = "2026-03-01T16:00:26.196Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", hash = "sha256:1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a", size = 22101, upload-time = "2026-03-01T16:00:25.09Z" },
+]
+
+[[package]]
+name = "python-jsonpath"
+version = "2.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/29/c9e0c39ed2d4b85695f6caa1e05e36db125478fe70a83409d32d57407769/python_jsonpath-2.3.0.tar.gz", hash = "sha256:d141741899950da3183415e66d4d5037d5423e307845cbd0a814605d324749f7", size = 54500, upload-time = "2026-11-22T07:11:48.21Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/ff/4ca86e5785f98f8d4d5dfbe72a674a36243f18c758754504f9f3252205bb/python_jsonpath-2.3.0-py3-none-any.whl", hash = "sha256:df4dad45cda24635d4a3e683bd29dc6396dea1b3b82fc8ae5cf1ceedc02652ce", size = 68527, upload-time = "2026-11-22T07:11:47.039Z" },
 ]
 
 [[package]]

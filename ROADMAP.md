@@ -536,11 +536,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-custom-api-connector
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.4
+- **Owner:** `emphilip`
 
 **Problem:** internal systems that expose JSON APIs can't be ingested.
 

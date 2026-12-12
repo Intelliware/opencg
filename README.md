@@ -236,7 +236,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - OIDC sign-in with any provider, and OPA policy;
 - the admin UI, structured JSON logs from every service, and optional Prometheus, Tempo, Loki and Grafana for metrics, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
 
-Reranking and compression are built and off by default while the benchmark measures them ([`docs/OPERATIONS.md`](./docs/OPERATIONS.md#reranking-and-compression)). Not built yet: connectors beyond git, intent classification, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
+Reranking and compression are built and off by default while the benchmark measures them ([`docs/OPERATIONS.md`](./docs/OPERATIONS.md#reranking-and-compression)). Not built yet: connectors beyond git and JSON APIs, intent classification, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 
 ## Documentation
 
