@@ -8,7 +8,7 @@ import os
 import string
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -97,6 +97,8 @@ class ExtractionCfg(BaseModel):
 class ProvidersCfg(BaseModel):
     embeddings: ProviderEndpoint | None = None
     chat: ProviderEndpoint | None = None
+    # The cross-encoder behind the rerank stage (add-rerank-and-compression).
+    rerank: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
 
@@ -115,6 +117,44 @@ class RetrievalBasicsCfg(BaseModel):
     entitle_backfill: bool = True
 
 
+class RetrievalRerankCfg(BaseModel):
+    """The rerank stage (add-rerank-and-compression, design D2-D5). Off until kept."""
+
+    enabled: bool = False
+    # The rerank pool is max(top_k, candidates), capped at 200.
+    candidates: int = Field(default=20, ge=1, le=200)
+    # Each candidate's text is cut to this many characters for scoring only.
+    max_chars: int = Field(default=2000, ge=1)
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
+class RetrievalCompressionCfg(BaseModel):
+    """The compression stage (add-rerank-and-compression, design D7). Off until kept."""
+
+    enabled: bool = False
+
+
+class RetrievalCoverageCfg(BaseModel):
+    """The answerability coverage signal (add-answerability-check, design D4).
+
+    Off by default until its benchmark row is kept. `min_dense_score` assumes
+    cosine similarity; null turns the dense test off (for `qdrant.distance: dot`).
+    """
+
+    enabled: bool = False
+    min_term_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_dense_score: float | None = Field(default=0.5, ge=-1.0, le=1.0)
+    max_terms: int = Field(default=32, ge=1, le=64)
+
+    @field_validator("min_dense_score", mode="before")
+    @classmethod
+    def _null_from_env(cls, value: Any) -> Any:
+        # Environment overrides are strings; these spell "turn the dense test off".
+        if isinstance(value, str) and value.strip().lower() in ("", "null", "none"):
+            return None
+        return value
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -123,6 +163,102 @@ class RetrievalCfg(BaseModel):
     # stage can backfill denied ones (capped at 200).
     entitle_overfetch: int = Field(default=3, ge=1)
     basics: RetrievalBasicsCfg = Field(default_factory=RetrievalBasicsCfg)
+    rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
+    compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
+
+    coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
+
+
+DEFAULT_ROUTING_CUES = (
+    "how many", "how much", "number of", "count", "total", "sum", "average", "median",
+    "percentage", "percent", "ratio", "proportion", "trend", "growth", "per month",
+    "per quarter", "per year", "monthly", "quarterly", "year over year", "top", "highest",
+    "lowest", "largest", "smallest", "maximum", "minimum",
+)  # fmt: skip
+ROUTING_LEVELS = ("none", "weak", "partial")
+
+
+def _http_url_with_host(url: str) -> bool:
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parsed = urlparse(url)
+        parsed.port  # noqa: B018 - raises ValueError on a malformed or out-of-range port
+    except ValueError:
+        return False
+    # No user information: httpx would send it as Basic auth in place of the caller's token.
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+class StructuredRoutingCfg(BaseModel):
+    """One external structured-data MCP server (add-structured-data-routing, design D2).
+
+    Off by default. `hint` points the agent at the server; `forward` asks it as the
+    caller. Requires `retrieval.coverage.enabled`, which supplies the trigger level.
+    """
+
+    enabled: bool = False
+    mode: Literal["hint", "forward"] = "hint"
+    name: str = ""
+    description: str = ""
+    tool: str = ""
+    argument: str = "question"
+    url: str = ""
+    audience: str = ""
+    levels: list[str] = Field(default_factory=lambda: ["none", "weak"])
+    cues: list[str] = Field(default_factory=lambda: list(DEFAULT_ROUTING_CUES))
+    terms: list[str] = Field(default_factory=list)
+    timeout_seconds: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+    max_result_chars: int = Field(default=8000, ge=1)
+
+    @field_validator("levels", "cues", "terms", mode="before")
+    @classmethod
+    def _split_csv(cls, value: Any) -> Any:
+        # Environment overrides are strings: a comma-separated list.
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("name", "description", "tool", "argument", "url", "audience", mode="before")
+    @classmethod
+    def _strip(cls, value: Any) -> Any:
+        # The audience test, the OPA resource and the URL checks compare these exactly.
+        return value.strip() if isinstance(value, str) else value
+
+    def problems(self, coverage_enabled: bool) -> list[str]:
+        """The shape checks that apply when routing is on (design D2), as messages."""
+        if not self.enabled:
+            return []
+        out: list[str] = []
+        if not coverage_enabled:
+            out.append("routing.structured.enabled needs retrieval.coverage.enabled")
+        for key in ("name", "tool", "argument"):
+            if not getattr(self, key):
+                out.append(f"routing.structured.{key} must be set when routing is enabled")
+        bad = [lv for lv in self.levels if lv not in ROUTING_LEVELS]
+        if not self.levels or bad:
+            out.append(
+                f"routing.structured.levels must name one or more of {', '.join(ROUTING_LEVELS)}"
+                + (f"; got {', '.join(bad)}" if bad else "")
+            )
+        if self.mode == "forward":
+            if not _http_url_with_host(self.url):
+                out.append(
+                    "routing.structured.url must be an http or https URL with a host and "
+                    "no user information"
+                )
+            if not self.audience:
+                out.append("routing.structured.audience must be set in forward mode")
+        return out
+
+
+class RoutingCfg(BaseModel):
+    structured: StructuredRoutingCfg = Field(default_factory=StructuredRoutingCfg)
 
 
 DOCUMENT_TEMPLATE_FIELDS = ("title", "heading_path", "text")
@@ -235,11 +371,18 @@ class openCGConfig(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     providers: ProvidersCfg = Field(default_factory=ProvidersCfg)
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    routing: RoutingCfg = Field(default_factory=RoutingCfg)
     embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     audit: AuditCfg = Field(default_factory=AuditCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+
+    @model_validator(mode="after")
+    def _rerank_needs_an_endpoint(self) -> openCGConfig:
+        if self.retrieval.rerank.enabled and self.providers.rerank is None:
+            raise ValueError("retrieval.rerank.enabled is true but providers.rerank is not set")
+        return self
 
     def embeddings_endpoint(self) -> ProviderEndpoint:
         """The endpoint embedding clients use.
@@ -256,6 +399,13 @@ class openCGConfig(BaseModel):
             model=self.ollama.embedding_model,
             api_key=self.ollama.api_key,
         )
+
+    @model_validator(mode="after")
+    def _routing_needs_its_settings(self) -> openCGConfig:
+        problems = self.routing.structured.problems(self.retrieval.coverage.enabled)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
     def model_post_init(self, _ctx: Any) -> None:
         # Back-compat: if `providers.embeddings` is unset, derive it from

@@ -71,11 +71,23 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
 | Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
+| Keycloak production check | `make idp-prod-check` | no (Docker only; starts its own throwaway Postgres and Keycloak) | The bundled Keycloak refuses anonymous client registration when its realm is imported for production or with `OPENCG__ENVIRONMENT` unset, and administrators can still register clients |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
+| Compose settings | `make check-service-env` | no | Each openCG service in the compose files gets exactly the settings its code reads, and every `.env.example` line reaches something |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
 
-In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly.
+In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly. The `idp-prod-check` workflow runs `make idp-prod-check` only on pull requests that change `infra/keycloak/`, `infra/compose/docker-compose.yml`, Keycloak's database script or the check itself.
+
+### Bumping the Keycloak image
+
+Dependabot opens a pull request each week when a new Keycloak image is out. The bundled Keycloak turns anonymous client registration off in production through a realm policy, and a new version could change how that policy behaves. Check it before you merge:
+
+1. Change the `keycloak` image tag in `infra/compose/docker-compose.yml`, or check out Dependabot's branch.
+2. Run `make idp-prod-check`. It needs Docker but not the dev stack, and it leaves nothing behind.
+3. Run `make smoke` against a stack with `keycloak` recreated, which checks that local MCP clients still register themselves in `dev`.
+
+Success looks like `✓ idp-prod-check: anonymous client registration is off for production unset` and a green smoke. The `idp-prod-check` workflow runs the same check on the pull request.
 
 ### Running the e2e suite
 

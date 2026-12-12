@@ -10,7 +10,10 @@ write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.r
 # Reads that are not `*.read`, so readers don't get them.
 admin_read_actions := ["audit.search"]
 
-all_actions := array.concat(array.concat(read_actions, write_actions), admin_read_actions)
+# Decided by /retrieve before it hints at or forwards to the structured-data server.
+routing_actions := ["route.structured"]
+
+all_actions := array.concat(array.concat(read_actions, write_actions), array.concat(admin_read_actions, routing_actions))
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
@@ -71,6 +74,17 @@ test_admin_gets_everything if {
 	every action in all_actions {
 		decide(["admin"], action).allow == true
 	}
+}
+
+test_structured_routing_is_admin_only if {
+	decide(["reader"], "route.structured") == {
+		"allow": false,
+		"reason": "insufficient_role",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["reader", "legal"], "route.structured").allow == false
+	decide(["admin"], "route.structured").allow == true
 }
 
 test_every_configured_action_is_tested if {

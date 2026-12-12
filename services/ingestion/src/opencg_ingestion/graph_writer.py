@@ -29,9 +29,10 @@ import unicodedata
 import uuid
 from typing import Any
 
-import graphify
 from opencg_pipeline.graph.age import reflect_concept, reflect_edge
 from opencg_pipeline.storage.catalog import CatalogStore
+
+from opencg_ingestion.graphifyy_adapter import extractor_version
 
 log = logging.getLogger(__name__)
 
@@ -72,8 +73,9 @@ def _edge_uuid(tenant: str, from_id: str, etype: str, to_id: str) -> str:
     return str(uuid.uuid5(_EDGE_NS, f"{tenant}:{from_id}:{etype}:{to_id}"))
 
 
-def _extractor_version() -> str:
-    return f"graphifyy/{getattr(graphify, '__version__', '0.0.0')}"
+def _is_stub(node: dict[str, Any]) -> bool:
+    """A name the file references but doesn't define (upgrade-graphifyy, D7)."""
+    return not node.get("source_file") and not node.get("source_location")
 
 
 def _kind_from_label(label: str | None) -> str | None:
@@ -96,11 +98,13 @@ async def write_code_graph(
     All writes happen in a single transaction obtained from the catalog's
     pool, so a partial failure rolls back cleanly.
     """
-    nodes = [
+    code_nodes = [
         n
         for n in graphify_result.get("nodes", [])
         if n.get("_origin") == "ast" and n.get("file_type") == "code"
     ]
+    nodes = [n for n in code_nodes if not _is_stub(n)]
+    stub_labels = {n["id"]: n.get("label") or n["id"] for n in code_nodes if _is_stub(n)}
     edges = list(graphify_result.get("edges", []))
 
     # Build a graphify-id → (concept_uuid, label) map so edges can resolve
@@ -147,7 +151,7 @@ async def write_code_graph(
                     None,
                     "confirmed",
                     1.0,
-                    _extractor_version(),
+                    extractor_version(),
                     node["id"],
                     kind,
                     file_entity_id,
@@ -169,13 +173,17 @@ async def write_code_graph(
                     log.debug("unknown graphify relation %r — skipping", relation)
                     continue
                 from_node = id_to_concept.get(edge.get("source"))
+                if from_node is None:
+                    continue
                 # graphify can emit edges whose target is an external module
-                # name (e.g., `imports os`). Create a concept on the fly for
-                # that target if it isn't in our node lookup.
+                # name (e.g., `imports os`) or a stub node. Create a concept on
+                # the fly for that target if it isn't in our node lookup.
                 to_node = id_to_concept.get(edge.get("target"))
                 if to_node is None and edge.get("target"):
-                    target_label = edge["target"]
+                    target_label = stub_labels.get(edge["target"], edge["target"])
                     target_dedupe = _normalize(target_label)
+                    if not target_dedupe:
+                        continue
                     target_concept_id = _concept_uuid(tenant, target_dedupe)
                     await conn.execute(
                         """
@@ -192,7 +200,7 @@ async def write_code_graph(
                         target_dedupe,
                         "confirmed",
                         1.0,
-                        _extractor_version(),
+                        extractor_version(),
                         file_entity_id,
                     )
                     await reflect_concept(
@@ -205,7 +213,7 @@ async def write_code_graph(
                     to_node = (target_concept_id, target_label)
                     id_to_concept[edge["target"]] = to_node
                     concepts_written += 1
-                if from_node is None or to_node is None:
+                if to_node is None:
                     continue
                 conf_label = edge.get("confidence", "EXTRACTED")
                 state, conf_value = _CONFIDENCE_MAP.get(conf_label, ("confirmed", 1.0))
@@ -231,7 +239,7 @@ async def write_code_graph(
                     to_node[0],
                     state,
                     conf_value,
-                    _extractor_version(),
+                    extractor_version(),
                 )
                 await reflect_edge(
                     conn,
@@ -252,7 +260,7 @@ async def write_code_graph(
                     edge_id,
                     file_entity_id,
                     edge.get("source_location"),
-                    _extractor_version(),
+                    extractor_version(),
                     conf_value,
                 )
                 edges_written += 1

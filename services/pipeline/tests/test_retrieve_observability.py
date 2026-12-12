@@ -304,6 +304,6 @@ def test_no_hard_coded_provider_labels():
             if path.name == "providers.py":
                 continue  # adapter defaults, overridden from config by every caller
             text = path.read_text()
-            for match in re.finditer(r'provider\s*=\s*"(ollama|ollama-cloud)"', text):
+            for match in re.finditer(r'provider\s*=\s*"(ollama|ollama-cloud|llama-cpp)"', text):
                 offenders.append(f"{path}:{match.group(0)}")
     assert offenders == []

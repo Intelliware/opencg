@@ -20,15 +20,40 @@ def test_redact_compose_hides_secret_values() -> None:
 
 
 def test_configuration_hash_changes_with_each_input() -> None:
-    base = dict(trees={"services": "a"}, compose_redacted="c", embedding_digest="d", opa_rev="o")
+    base = dict(
+        trees={"services": "a"},
+        compose_redacted="c",
+        embedding_digest="d",
+        opa_rev="o",
+        answer_channels={"A0": "submit_answer", "A3": "submit_answer"},
+    )
     h = manifest.configuration_hash(**base)
     for key, value in [
         ("trees", {"services": "b"}),
         ("compose_redacted", "x"),
         ("embedding_digest", "y"),
         ("opa_rev", "z"),
+        ("answer_channels", {"A0": "structured output", "A3": "submit_answer"}),
     ]:
         assert manifest.configuration_hash(**{**base, key: value}) != h
+
+
+def test_compose_config_passes_the_env_files_that_exist(tmp_path: Path) -> None:
+    def env_files(cmd: list[str]) -> list[str]:
+        return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--env-file"]
+
+    cmd = manifest.compose_config_command(tmp_path)
+    assert env_files(cmd) == []
+    assert cmd[-5:] == ["--profile", "dev", "--profile", "idp", "config"]
+
+    (tmp_path / ".env.keycloak").write_text("")
+    assert env_files(manifest.compose_config_command(tmp_path)) == [".env.keycloak"]
+
+    (tmp_path / ".env").write_text("")
+    cmd = manifest.compose_config_command(tmp_path)
+    assert env_files(cmd) == [".env", ".env.keycloak"]
+    # The env files come after every -f, as in the Makefile's demo command.
+    assert cmd.index("--env-file") > max(i for i, a in enumerate(cmd) if a == "-f")
 
 
 def _repo(tmp_path: Path) -> Path:

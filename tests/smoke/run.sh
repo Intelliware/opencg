@@ -179,6 +179,7 @@ cleanup() {
   kill_ingestion_children
   fixture_remove "$RUN_ID"
   fixture_remove "$LEGAL_RUN_ID"
+  dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
     stop_timer "$OVERALL_TIMER"
@@ -343,6 +344,10 @@ if oidc; then
   pass "no openCG service holds a Keycloak-only variable; postgres holds only the database password"
 fi
 
+say "Each container holds only the settings compose gives it (names only)"
+check_service_env || fail "a container's environment doesn't match the compose configuration (see above)"
+pass "every running service holds exactly its compose settings and its image's"
+
 if oidc; then
   run_timed "token: client credentials for opencg-smoke, -reader, -legal" \
     "$SMOKE_TOKEN_TIMEOUT_SECONDS" fetch_tokens
@@ -404,9 +409,33 @@ assert meta.get("resource", "").endswith("/mcp"), meta
 print("resource=%s authorization_servers=%s" % (meta["resource"], meta["authorization_servers"]))
 ' "$OIDC_ISSUER" || fail "MCP protected-resource metadata does not name $OIDC_ISSUER"
   pass "protected-resource metadata names $OIDC_ISSUER"
+
+  # The smoke stack runs with OPENCG__ENVIRONMENT=dev, where MCP clients on the
+  # developer's machine register themselves. `up -d keycloak` leaves a running
+  # container alone, so one started before the entrypoint logged the setting
+  # has no line to check: skip that part locally rather than fail (never in CI).
+  say "Dynamic client registration (dev): local clients register themselves, others are refused"
+  DCR_SETTING="$(idp_registration_setting)"
+  case "$(idp_registration_verdict "$DCR_SETTING")" in
+    pass) pass "entrypoint logged: realm import sets anonymous client registration $DCR_SETTING" ;;
+    skip) printf '\e[33m○ skipped: the keycloak container predates the registration log line; recreate it (docker compose ... up -d --force-recreate keycloak) to check it\e[0m\n' ;;
+    *) fail "entrypoint logged anonymous client registration '${DCR_SETTING:-<no line>}' (want 'on for local URIs' with OPENCG__ENVIRONMENT=dev)" ;;
+  esac
+  DCR_CODE="$(dcr_register local http://localhost:33418/callback)"
+  [ "$DCR_CODE" = 201 ] && [ -n "$(dcr_client_id local)" ] \
+    || fail "anonymous registration with a localhost redirect URI returned $DCR_CODE (want 201 with a client_id)"
+  DCR_DELETE_CODE="$(dcr_delete local)"
+  [ "$DCR_DELETE_CODE" = 204 ] \
+    || fail "deleting the registered client with its registration access token returned $DCR_DELETE_CODE (want 204)"
+  pass "localhost redirect URI: 201, then deleted with its registration access token (204)"
+  DCR_CODE="$(dcr_register remote https://registration-check.invalid/cb)"
+  [ "$DCR_CODE" = 403 ] && [ -z "$(dcr_client_id remote)" ] \
+    || fail "anonymous registration with a non-local redirect URI returned $DCR_CODE (want 403 with no client_id)"
+  pass "non-local redirect URI: 403, no client created"
 else
   skip_auth "401 without a token"
   skip_auth "MCP protected-resource metadata"
+  skip_auth "dynamic client registration"
 fi
 
 say "Verify Qdrant client/server compatibility"
@@ -697,8 +726,52 @@ import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal got no confidential:legal hit from /search/vector"
   pass "legal copy returned to opencg-smoke-legal by /retrieve and /search/vector"
+
+  # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
+  # rows, so a per-page filter would leave opencg-smoke short pages. The list
+  # filters in Postgres instead: full pages, and a total of visible rows only.
+  say "Entitled paging: GET /entities pages and counts visible rows only"
+  # $1 client, $2 SQL list of the classifications it may see, $3 1 if it holds legal.
+  check_entitled_list() {
+    local client="$1" visible_sql="$2" sees_legal="$3" visible page sources hidden_filter
+    visible="$(psql_value "
+      SELECT count(*) FROM opencg.entity
+      WHERE tenant = 'default' AND classification IN ($visible_sql)
+    ")"
+    page="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?limit=50")" \
+      || fail "GET /entities as $client failed"
+    sources="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities/sources")" \
+      || fail "GET /entities/sources as $client failed"
+    hidden_filter="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?classification=confidential:legal&limit=50")" \
+      || fail "GET /entities?classification=confidential:legal as $client failed"
+    python3 -c '
+import json, sys
+client, visible, sees_legal = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
+page, sources, hidden = (json.loads(a) for a in sys.argv[4:7])
+items, total, sources_total = page["items"], page["total"], sources["total"]
+assert total == visible, f"{client}: total {total} != visible count {visible} in Postgres"
+assert len(items) == min(50, visible), f"{client}: short first page ({len(items)} of {min(50, visible)})"
+legal = [i["entity_id"] for i in items if i["classification"] == "confidential:legal"]
+if sees_legal:
+    assert legal, f"{client}: no confidential:legal row on the first page"
+    assert hidden["total"] > 0, f"{client}: classification=confidential:legal gave total 0"
+else:
+    assert not legal, f"{client}: confidential:legal rows listed: {legal}"
+    assert hidden == {"items": [], "total": 0, "limit": 50, "offset": 0}, f"{client}: {hidden}"
+assert sources_total == total, f"{client}: sources total {sources_total} != list total {total}"
+assert sources_total == sum(r["count"] for r in sources["items"]), sources
+' "$client" "$visible" "$sees_legal" "$page" "$sources" "$hidden_filter" \
+      || fail "entitled paging check failed for $client"
+    printf '%s' "$visible"
+  }
+  SMOKE_VISIBLE="$(check_entitled_list opencg-smoke "'public','internal'" 0)" || exit 1
+  LEGAL_VISIBLE="$(check_entitled_list opencg-smoke-legal "'public','internal','confidential:legal'" 1)" || exit 1
+  [ "$LEGAL_VISIBLE" -gt "$SMOKE_VISIBLE" ] \
+    || fail "opencg-smoke-legal's total ($LEGAL_VISIBLE) is not larger than opencg-smoke's ($SMOKE_VISIBLE)"
+  pass "entitled paging: opencg-smoke sees $SMOKE_VISIBLE rows, opencg-smoke-legal $LEGAL_VISIBLE; full pages, sources agree"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "entitled paging: GET /entities and /entities/sources count visible rows per caller"
 fi
 
 say "Tombstone a current-run chunk"
