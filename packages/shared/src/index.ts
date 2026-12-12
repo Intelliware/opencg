@@ -238,6 +238,7 @@ export interface IngestionRun {
   status: IngestionRunStatus;
   parents?: number;
   chunks?: number;
+  tombstoned?: number | null;
   error?: string | null;
 }
 

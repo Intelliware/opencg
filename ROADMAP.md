@@ -365,15 +365,16 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### tombstone-deleted-git-files
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, observability
 - **Depends on:** none
 - **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
+- **Owner:** `emphilip`
 
 **Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
 
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
+**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, every chunk a still-present file no longer produces, and every file the run no longer yields (skipped as too large or not UTF-8, or newly ignored), deleting the vector points of tombstoned chunks; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### fix-concept-tombstone-consistency
 

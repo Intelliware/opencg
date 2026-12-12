@@ -57,7 +57,7 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
 | `GET /connectors` | Available connectors (`git` supported; Confluence, custom API and web deferred) |
 | `POST /run/git` | Start a git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart) |
+| `GET /runs/recent` | In-memory run history (cleared on restart), with `parents`, `chunks` and `tombstoned` counts |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
