@@ -5,19 +5,30 @@
 # production, like every other openCG service):
 #
 #   dev, test            start-dev --import-realm; imports the realm AND the dev
-#                        users (alice, bob, carol); smoke service accounts enabled
+#                        users (alice, bob, carol); smoke service accounts enabled;
+#                        anonymous client registration on for local URIs
 #   staging, production  start --import-realm (production mode, plain HTTP behind
 #                        the operator's TLS proxy, X-Forwarded-* trusted); realm
-#                        only: no users, smoke service accounts disabled
+#                        only: no users, smoke service accounts disabled,
+#                        anonymous client registration off
 #
 # Keycloak's directory import reads <realm>-realm.json plus <realm>-users-N.json,
 # so the committed files are copied into the import directory under those names,
 # and the users file only in dev/test. Placeholders like ${OPENCG__...} in both
 # files are resolved by Keycloak from this container's environment at import.
+# The OPENCG_KEYCLOAK_* ones (one underscore) are set here, never by compose.
+#
+# Anonymous registration is switched by the realm's anonymous Max Clients Limit
+# (OPENCG_KEYCLOAK_DCR_MAX_CLIENTS). Keycloak counts every client in the realm,
+# so 0 refuses every anonymous request; administrators and initial access
+# tokens are not subject to it. Never delete the anonymous policies instead:
+# with none, Keycloak applies none.
 #
 # Import happens once, when the realm does not exist yet in Keycloak's database
 # (strategy IGNORE_EXISTING). Changing OPENCG__ENVIRONMENT later does not add or
-# remove users: recreate the `keycloak` database for that (docs/OPERATIONS.md).
+# remove users or change the registration policy: recreate the `keycloak`
+# database for that, or for registration run `make idp-restrict-registration`
+# (docs/OPERATIONS.md).
 set -euo pipefail
 
 src=/opt/opencg/keycloak
@@ -59,6 +70,8 @@ dev | test)
 		OPENCG__IDP__ALICE_PASSWORD OPENCG__IDP__BOB_PASSWORD OPENCG__IDP__CAROL_PASSWORD
 	cp "$src/realm-opencg-dev-users.json" "$import_dir/opencg-users-0.json"
 	export OPENCG_KEYCLOAK_TEST_CLIENTS_ENABLED=true
+	export OPENCG_KEYCLOAK_DCR_MAX_CLIENTS=200
+	registration="on for local URIs, max $OPENCG_KEYCLOAK_DCR_MAX_CLIENTS clients"
 	echo "keycloak-entrypoint: OPENCG__ENVIRONMENT=$env: dev mode, importing the opencg realm with dev users"
 	mode=(start-dev)
 	;;
@@ -77,6 +90,8 @@ staging | production)
 	# The smoke clients exist but are disabled; give them unguessable secrets
 	# so an unset placeholder never becomes a known one.
 	export OPENCG_KEYCLOAK_TEST_CLIENTS_ENABLED=false
+	export OPENCG_KEYCLOAK_DCR_MAX_CLIENTS=0
+	registration="off"
 	export OPENCG__SMOKE__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	export OPENCG__SMOKE_READER__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	export OPENCG__SMOKE_LEGAL__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
@@ -85,5 +100,6 @@ staging | production)
 	mode=(start)
 	;;
 esac
+echo "keycloak-entrypoint: realm import sets anonymous client registration $registration (applies on first import only; an existing realm keeps its stored policy, see docs/OPERATIONS.md)"
 
 exec /opt/keycloak/bin/kc.sh "${mode[@]}" --import-realm "$@"
