@@ -666,8 +666,52 @@ import json, sys
 assert any(h["source_uri"].startswith(sys.argv[1]) for h in json.load(sys.stdin)["hits"]), "no legal hit"
 ' "$LEGAL_PREFIX" || fail "opencg-smoke-legal got no confidential:legal hit from /search/vector"
   pass "legal copy returned to opencg-smoke-legal by /retrieve and /search/vector"
+
+  # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
+  # rows, so a per-page filter would leave opencg-smoke short pages. The list
+  # filters in Postgres instead: full pages, and a total of visible rows only.
+  say "Entitled paging: GET /entities pages and counts visible rows only"
+  # $1 client, $2 SQL list of the classifications it may see, $3 1 if it holds legal.
+  check_entitled_list() {
+    local client="$1" visible_sql="$2" sees_legal="$3" visible page sources hidden_filter
+    visible="$(psql_value "
+      SELECT count(*) FROM opencg.entity
+      WHERE tenant = 'default' AND classification IN ($visible_sql)
+    ")"
+    page="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?limit=50")" \
+      || fail "GET /entities as $client failed"
+    sources="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities/sources")" \
+      || fail "GET /entities/sources as $client failed"
+    hidden_filter="$(acurl_as "$client" -fsS "$PIPELINE_URL/entities?classification=confidential:legal&limit=50")" \
+      || fail "GET /entities?classification=confidential:legal as $client failed"
+    python3 -c '
+import json, sys
+client, visible, sees_legal = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
+page, sources, hidden = (json.loads(a) for a in sys.argv[4:7])
+items, total, sources_total = page["items"], page["total"], sources["total"]
+assert total == visible, f"{client}: total {total} != visible count {visible} in Postgres"
+assert len(items) == min(50, visible), f"{client}: short first page ({len(items)} of {min(50, visible)})"
+legal = [i["entity_id"] for i in items if i["classification"] == "confidential:legal"]
+if sees_legal:
+    assert legal, f"{client}: no confidential:legal row on the first page"
+    assert hidden["total"] > 0, f"{client}: classification=confidential:legal gave total 0"
+else:
+    assert not legal, f"{client}: confidential:legal rows listed: {legal}"
+    assert hidden == {"items": [], "total": 0, "limit": 50, "offset": 0}, f"{client}: {hidden}"
+assert sources_total == total, f"{client}: sources total {sources_total} != list total {total}"
+assert sources_total == sum(r["count"] for r in sources["items"]), sources
+' "$client" "$visible" "$sees_legal" "$page" "$sources" "$hidden_filter" \
+      || fail "entitled paging check failed for $client"
+    printf '%s' "$visible"
+  }
+  SMOKE_VISIBLE="$(check_entitled_list opencg-smoke "'public','internal'" 0)" || exit 1
+  LEGAL_VISIBLE="$(check_entitled_list opencg-smoke-legal "'public','internal','confidential:legal'" 1)" || exit 1
+  [ "$LEGAL_VISIBLE" -gt "$SMOKE_VISIBLE" ] \
+    || fail "opencg-smoke-legal's total ($LEGAL_VISIBLE) is not larger than opencg-smoke's ($SMOKE_VISIBLE)"
+  pass "entitled paging: opencg-smoke sees $SMOKE_VISIBLE rows, opencg-smoke-legal $LEGAL_VISIBLE; full pages, sources agree"
 else
   skip_auth "confidential:legal copy denied to opencg-smoke and returned to opencg-smoke-legal"
+  skip_auth "entitled paging: GET /entities and /entities/sources count visible rows per caller"
 fi
 
 say "Tombstone a current-run chunk"

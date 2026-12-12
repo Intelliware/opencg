@@ -302,11 +302,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### fix-entitled-list-paging
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
+- **Capabilities:** catalog-store, entitlement-audit, vector-index, retrieval-pipeline, admin-ui
 - **Depends on:** none
 - **Source:** admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
 **Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
 

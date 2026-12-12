@@ -8,7 +8,13 @@ from __future__ import annotations
 from typing import Any
 
 from opencg_shared.auth import Authenticator, settings_from_env
-from opencg_shared.authz import AdminDecision, Decision, EntitlementResult, PolicyUnavailable
+from opencg_shared.authz import (
+    AdminDecision,
+    ClassificationFilter,
+    Decision,
+    EntitlementResult,
+    PolicyUnavailable,
+)
 
 
 def authenticator(**env: str) -> Authenticator:
@@ -31,13 +37,22 @@ class FakeOpa:
         deny_classifications: set[str] | None = None,
         unavailable: bool = False,
         entitle_unavailable: bool = False,
+        known_classifications: set[str] | None = None,
     ) -> None:
         self.deny_actions = deny_actions or set()
         self.deny_classifications = deny_classifications or set()
         self.unavailable = unavailable
         self.entitle_unavailable = entitle_unavailable
+        # What `entitled_classifications` answers from: the known set minus
+        # `deny_classifications`, as the real policy derives it from `decide`.
+        self.known_classifications = (
+            known_classifications
+            if known_classifications is not None
+            else {"public", "internal", "confidential:legal"}
+        )
         self.entitle_calls: list[dict[str, Any]] = []
         self.decide_calls: list[dict[str, Any]] = []
+        self.classification_calls: list[dict[str, Any]] = []
 
     async def ready(self) -> bool:
         return not self.unavailable
@@ -70,6 +85,25 @@ class FakeOpa:
         return EntitlementResult(
             decisions=decisions, package="opencg.entitlement", revision="rev-test"
         )
+
+    async def entitled_classifications(
+        self, *, identity, auth_method, request
+    ) -> ClassificationFilter:
+        self.classification_calls.append(
+            {"principal": identity.principal, "request": dict(request)}
+        )
+        if self.unavailable or self.entitle_unavailable:
+            raise PolicyUnavailable("down")
+        return ClassificationFilter(
+            classifications=frozenset(self.known_classifications - self.deny_classifications),
+            package="opencg.entitlement",
+            revision="rev-test",
+        )
+
+    @property
+    def entitlement_calls(self) -> int:
+        """Requests to OPA's entitlement package, of either kind."""
+        return len(self.entitle_calls) + len(self.classification_calls)
 
 
 class _Conn:

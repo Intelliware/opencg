@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from qdrant_client import AsyncQdrantClient, models
@@ -9,6 +11,11 @@ from qdrant_client import AsyncQdrantClient, models
 from opencg_pipeline.util import reciprocal_rank_fusion
 
 _DELETE_BATCH = 500
+
+log = logging.getLogger(__name__)
+
+# The payload field entitlement filters on (fix-entitled-list-paging, design D4).
+CLASSIFICATION_FIELD = "classification"
 
 
 @dataclass
@@ -29,17 +36,52 @@ class VectorIndex:
         self._distance = (
             models.Distance.COSINE if distance.lower() == "cosine" else models.Distance.DOT
         )
+        # Collections already known to carry the classification index, so the
+        # ingest path's per-upsert `ensure_collection` costs no extra round trip.
+        self._indexed: set[str] = set()
 
     def _collection(self, source: str) -> str:
         return f"{self._prefix}{source}"
 
     async def ensure_collection(self, source: str) -> None:
         coll = self._collection(source)
+        if coll in self._indexed:
+            return
         if not await self._client.collection_exists(coll):
             await self._client.create_collection(
                 collection_name=coll,
                 vectors_config=models.VectorParams(size=self._vector_size, distance=self._distance),
             )
+        await self._ensure_classification_index(coll)
+
+    async def _ensure_classification_index(self, coll: str) -> None:
+        """A keyword payload index on `classification`, created when missing.
+
+        Idempotent; existing points are unchanged.
+        """
+        info = await self._client.get_collection(collection_name=coll)
+        if CLASSIFICATION_FIELD not in (info.payload_schema or {}):
+            await self._client.create_payload_index(
+                collection_name=coll,
+                field_name=CLASSIFICATION_FIELD,
+                field_schema=models.PayloadSchemaType.KEYWORD,
+            )
+        self._indexed.add(coll)
+
+    async def ensure_classification_indexes(self) -> list[str]:
+        """Index `classification` on every existing collection under the prefix.
+
+        Run at pipeline startup so collections created before the index
+        existed gain it. Returns the collections checked.
+        """
+        names = [
+            c.name
+            for c in (await self._client.get_collections()).collections
+            if not self._prefix or c.name.startswith(self._prefix)
+        ]
+        for coll in names:
+            await self._ensure_classification_index(coll)
+        return names
 
     async def upsert(
         self, *, source: str, entity_id: str, vector: list[float], payload: dict
@@ -110,6 +152,7 @@ class VectorIndex:
         vector: list[float],
         limit: int,
         filters: dict | None = None,
+        classifications: Iterable[str] | None = None,
     ) -> list[VectorHit]:
         """Cross-collection search with RRF fusion.
 
@@ -117,13 +160,20 @@ class VectorIndex:
         collection matching the configured prefix (or every collection if no
         prefix), gathers per-collection rankings, fuses with Reciprocal Rank
         Fusion, then attaches the fused score and returns the top `limit`.
+
+        `classifications`, the caller's entitled set, is ANDed with `filters`
+        as a payload filter, so points outside it never take a result slot.
+        An empty set matches nothing; `None` applies no entitlement filter.
         """
+        entitled = None if classifications is None else sorted(classifications)
+        if entitled is not None and not entitled:
+            return []
         all_collections = (await self._client.get_collections()).collections
         target_names = [
             c.name for c in all_collections if not self._prefix or c.name.startswith(self._prefix)
         ]
 
-        qfilter = self._build_filter(filters)
+        qfilter = self._build_filter(filters, classifications=entitled)
         rankings: list[list[str]] = []
         # Keep a hit lookup so we can rebuild the merged payload/collection at
         # the end without a second round-trip.
@@ -159,15 +209,25 @@ class VectorIndex:
             merged.append(hit)
         return merged[:limit]
 
-    def _build_filter(self, filters: dict | None) -> models.Filter | None:
-        if not filters:
-            return None
+    def _build_filter(
+        self, filters: dict | None, *, classifications: list[str] | None = None
+    ) -> models.Filter | None:
         must: list[models.Condition] = []
-        for k, v in filters.items():
+        for k, v in (filters or {}).items():
             if isinstance(v, list):
                 must.append(models.FieldCondition(key=k, match=models.MatchAny(any=list(v))))
             else:
                 must.append(models.FieldCondition(key=k, match=models.MatchValue(value=v)))
+        if classifications is not None:
+            # ANDed with the caller's own filters: a caller filter on a hidden
+            # classification therefore matches nothing.
+            must.append(
+                models.FieldCondition(
+                    key=CLASSIFICATION_FIELD, match=models.MatchAny(any=list(classifications))
+                )
+            )
+        if not must:
+            return None
         return models.Filter(must=must)
 
     async def collection_snapshot_id(self, source: str) -> str | None:
