@@ -180,7 +180,7 @@ test.describe("the command palette", () => {
     test("Sign out from the palette ends the session at the IdP", async ({ page }) => {
       await page.goto("/");
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
-      await expect(page).toHaveURL(`${ADMIN_URL}/`);
+      await page.waitForURL(`${ADMIN_URL}/`);
       await sidebarSearch(page).click();
       await expect(paletteInput(page)).toBeFocused();
       await paletteInput(page).fill("sign out");
