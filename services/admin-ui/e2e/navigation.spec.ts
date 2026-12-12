@@ -1,5 +1,6 @@
 import { ADMIN_URL } from "./env";
 import { expect, test, watchPage } from "./fixtures";
+import { openUserMenu, userMenuTrigger } from "./shell";
 
 const SIDEBAR = [
   { name: "Overview", path: "/", heading: "Overview" },
@@ -30,6 +31,7 @@ test.describe("every route renders against live services", () => {
     { path: `/entities/${entityId}`, heading: null },
     { path: "/ingestion", heading: "Ingestion" },
     { path: "/graph", heading: "Knowledge graph" },
+    { path: "/help", heading: "Help and status" },
   ];
 
   test("each page loads with no error boundary, console error or failed request", async ({ page }) => {
@@ -39,13 +41,14 @@ test.describe("every route renders against live services", () => {
         const res = await page.goto(route.path);
         expect(res?.status(), route.path).toBe(200);
         await page.waitForLoadState("networkidle");
-        if (route.heading) {
-          await expect(page.getByRole("heading", { name: route.heading, exact: true })).toBeVisible();
-        } else {
-          await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
-        }
+        // Every route has exactly one h1, its page header's title.
+        const h1 = page.locator("main h1");
+        await expect(h1).toHaveCount(1);
+        if (route.heading) await expect(h1).toHaveText(route.heading);
         await expect(
-          page.getByText(/Application error|Internal Server Error|This page could not be found/),
+          page.getByText(
+            /Application error|Internal Server Error|This page could not be found|Couldn't load this page|We couldn't find that page/,
+          ),
         ).toHaveCount(0);
         expect(problems.console, `console errors on ${route.path}`).toEqual([]);
         expect(problems.requests, `failed requests on ${route.path}`).toEqual([]);
@@ -65,18 +68,29 @@ test("sidebar navigation reaches each page", async ({ page }) => {
   }
 });
 
-test("the theme toggle persists across reloads", async ({ page }) => {
+test("the theme choice persists across reloads and can be handed back to the system", async ({ page }) => {
   await page.goto("/");
   const html = page.locator("html");
-  const toggle = page.getByRole("button", { name: "Toggle theme" }).filter({ visible: true });
-  await expect(toggle).toBeEnabled();
-  const wasDark = ((await html.getAttribute("class")) ?? "").includes("dark");
+  const choose = async (name: string) => {
+    await openUserMenu(page);
+    await page.getByRole("menuitemradio", { name }).click();
+  };
 
-  await toggle.click();
-  if (wasDark) await expect(html).not.toHaveClass(/\bdark\b/);
-  else await expect(html).toHaveClass(/\bdark\b/);
-
+  await choose("Dark");
+  await expect(html).toHaveClass(/\bdark\b/);
   await page.reload();
-  if (wasDark) await expect(html).not.toHaveClass(/\bdark\b/);
-  else await expect(html).toHaveClass(/\bdark\b/);
+  await expect(html).toHaveClass(/\bdark\b/);
+
+  await choose("Light");
+  await expect(html).not.toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(html).not.toHaveClass(/\bdark\b/);
+
+  // System is a choice, not the absence of one: it must survive a reload too.
+  await choose("System");
+  await page.reload();
+  await expect(userMenuTrigger(page)).toBeEnabled();
+  await openUserMenu(page);
+  await expect(page.getByRole("menuitemradio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
 });

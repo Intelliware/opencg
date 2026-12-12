@@ -1,0 +1,57 @@
+## MODIFIED Requirements
+
+### Requirement: ProviderConfig block
+
+The `opencg.yaml` config SHALL gain a `providers` section with sub-blocks `embeddings` and `chat`. Each sub-block carries `provider`, `model`, `base_url`, and optional `api_key`. The existing `ollama` block stays for backwards compatibility (its values populate `providers.embeddings` if `providers.embeddings` is absent). Environment overrides MUST work via `OPENCG__PROVIDERS__CHAT__MODEL` etc.
+
+`provider` is the label under which the endpoint's calls are counted, priced and traced. `ollama` and `ollama-cloud` both use the Ollama adapter. When `provider` is `ollama` and the `base_url` host is `ollama.com` or one of its subdomains, the endpoint MUST resolve to `provider=ollama-cloud`, and the service MUST log the resolution once at start-up.
+
+When `providers.chat` is absent, the config SHALL NOT invent a chat model: `providers.chat` stays unset, every chat-model feature is skipped, and the service MUST log one start-up warning naming the block to add.
+
+#### Scenario: Defaults wire Cloud chat and local embeddings
+
+- **WHEN** the project is cloned and only `.env.example` is copied to `.env`
+- **THEN** `providers.embeddings` resolves to `provider=ollama, base_url=http://ollama:11434, model=nomic-embed-text, api_key=null`
+- **AND** `providers.chat` resolves to `provider=ollama-cloud, base_url=https://ollama.com, model=gemma4:31b, api_key=<env-or-null>`
+
+#### Scenario: Backwards compatibility with `ollama` block
+
+- **WHEN** a deployment's `opencg.yaml` still has only the old `ollama:` block (no `providers:` section)
+- **THEN** `providers.embeddings` is populated from `ollama.*`
+- **AND** `providers.chat` is unset, so graph extraction and document understanding are skipped
+- **AND** the service logs one warning at start-up saying a `providers.chat` block is needed to turn them on
+
+#### Scenario: Legacy Cloud label resolved
+
+- **WHEN** a deployment's `providers.chat` has `provider: ollama` and `base_url: https://ollama.com`
+- **THEN** the chat endpoint resolves to `provider=ollama-cloud`
+- **AND** the service logs the resolution once
+
+#### Scenario: Env override for chat model
+
+- **WHEN** `OPENCG__PROVIDERS__CHAT__MODEL` is set to `kimi-k2`
+- **THEN** the chat client uses `kimi-k2` regardless of the YAML value
+
+## ADDED Requirements
+
+### Requirement: Unavailable chat model is reported
+
+When the chat provider answers that the configured model does not exist (HTTP `404` or `410` from an Ollama endpoint), the adapter SHALL raise a model-unavailable error that existing best-effort callers still catch. The service MUST log one error per process naming the model, the provider and the `OPENCG__PROVIDERS__CHAT__MODEL` setting, MUST count every occurrence in `opencg_provider_errors_total` with `error_code="model_unavailable"`, and ingestion's `/readyz` MUST return `200` with a `warnings` list carrying the same message. Ingest MUST NOT fail because of it.
+
+#### Scenario: Retired Cloud model
+
+- **WHEN** `providers.chat.model` names a model Ollama Cloud has retired and ingestion runs
+- **THEN** each chat call fails with a model-unavailable error and the document is ingested without extraction or understanding
+- **AND** exactly one `ERROR` log line names the model and `OPENCG__PROVIDERS__CHAT__MODEL`
+- **AND** `opencg_provider_errors_total{error_code="model_unavailable"}` equals the number of failed calls
+- **AND** `GET /readyz` returns `200` with `status: ready` and a `warnings` entry naming the model
+
+#### Scenario: No warning when the model works
+
+- **WHEN** every chat call succeeds
+- **THEN** `GET /readyz` returns `{"status": "ready"}` with no `warnings` field
+
+#### Scenario: Other provider errors unchanged
+
+- **WHEN** the chat provider times out or answers `500`
+- **THEN** the error is handled as before and is not reported as model-unavailable
