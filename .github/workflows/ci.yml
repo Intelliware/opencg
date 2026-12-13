@@ -52,6 +52,16 @@ jobs:
       - run: make test-bench
       - run: make check-bench-workflows
       - run: make opa-test # Rego tests + policy revision check, via the pinned OPA image
+      - run: make check-chart # Helm lint, template and kubeconform in pinned images; no cluster
+      - name: Package the Helm chart
+        if: github.ref == 'refs/heads/main'
+        run: make chart-package
+      - name: Upload the Helm chart
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: opencg-helm-chart
+          path: dist/*.tgz
 
       # Chromium for the Storybook accessibility gate, cached as in the stack job.
       - name: Playwright browser cache key
