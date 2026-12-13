@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-multi-tenancy` (Later band, size L). It is outside the Now band's benchmark programme; the owner asked for it on 2026-12-11 because several proposals in flight already scope by the caller's tenant (`add-chat-model-selection` #47, `add-audit-search` #51) and assume the rest of the stack does too. It does not.

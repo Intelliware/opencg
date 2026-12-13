@@ -772,7 +772,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-multi-tenancy
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Owner:** `emphilip`
 - **Size:** L
 - **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, smoke-testing, admin-ui
