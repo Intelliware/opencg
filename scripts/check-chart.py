@@ -18,7 +18,8 @@ Checks on the rendered chart (`check_manifests`):
   OPENCG__POSTGRES__URL; OPA gets no OPENCG__ name;
 - with `--minimal`, every OPENCG__ name the templates set is in the managed list;
 - secret-looking names come from a secretKeyRef, never a literal;
-- hardening fields on every pod; Services are ClusterIP; an Ingress has TLS;
+- hardening fields on every pod, resource requests and limits on every container,
+  probes and an emptyDir /tmp on every Deployment; Services are ClusterIP; an Ingress has TLS;
 - the local-prod preflight passes on each app service (`--target kubernetes`).
 """
 
@@ -63,7 +64,7 @@ FORBIDDEN = (
 FORBIDDEN_RE = re.compile(r"^(OPENCG__IDENTITY__|KC_|KEYCLOAK_)|KEYCLOAK")
 # Runtime variables (not openCG settings) the chart sets for read-only root filesystems.
 RUNTIME_ENV = {"HOME", "UV_CACHE_DIR"}
-SECRET_RE = re.compile(r"(PASSWORD|SECRET|TOKEN|API_KEY)|^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$")
+SECRET_RE = re.compile(r"(^|_)(PASSWORD|SECRET|TOKEN|API_KEY)$|^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$")
 
 
 def _load(file: str, name: str):
@@ -186,7 +187,19 @@ def _hardening(doc: dict) -> list[str]:
         out.append(f"{label}: pod runAsNonRoot must be true")
     if (psc.get("seccompProfile") or {}).get("type") != "RuntimeDefault":
         out.append(f"{label}: pod seccompProfile must be RuntimeDefault")
+    volumes = {v["name"]: v for v in spec.get("volumes") or []}
     for c in spec.get("containers") or []:
+        res = c.get("resources") or {}
+        if not (res.get("requests") and res.get("limits")):
+            out.append(f"{label}: container {c['name']} must set resources requests and limits")
+        if doc.get("kind") == "Deployment":
+            for probe in ("livenessProbe", "readinessProbe"):
+                if not c.get(probe):
+                    out.append(f"{label}: container {c['name']} must set {probe}")
+            tmp = volumes.get("tmp") or {}
+            mounted = any(m.get("name") == "tmp" for m in c.get("volumeMounts") or [])
+            if "emptyDir" not in tmp or not mounted:
+                out.append(f"{label}: container {c['name']} must mount an emptyDir at /tmp")
         sc = c.get("securityContext") or {}
         for field, want in (("allowPrivilegeEscalation", False), ("readOnlyRootFilesystem", True)):
             if sc.get(field) is not want:

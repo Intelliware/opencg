@@ -83,9 +83,14 @@ def container(name, env, *, extra=None):
             "readOnlyRootFilesystem": True,
             "capabilities": {"drop": ["ALL"]},
         },
+        "resources": {"requests": {"cpu": "10m"}, "limits": {"memory": "64Mi"}},
+        "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
     }
     c.update(extra or {})
     return c
+
+
+PROBE = {"httpGet": {"path": "/health", "port": "http"}}
 
 
 def pod(containers):
@@ -93,10 +98,12 @@ def pod(containers):
         "automountServiceAccountToken": False,
         "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
         "containers": containers,
+        "volumes": [{"name": "tmp", "emptyDir": {}}],
     }
 
 
 def deployment(component, env, **extra):
+    extra = {"livenessProbe": PROBE, "readinessProbe": PROBE, **extra}
     return {
         "kind": "Deployment",
         "metadata": {"name": f"r-{component}"},
@@ -223,6 +230,58 @@ def test_hardening_fields_required():
     docs[1]["spec"]["template"]["spec"]["automountServiceAccountToken"] = True
     out = "\n".join(run(docs))
     assert "readOnlyRootFilesystem must be true" in out and "automountServiceAccountToken" in out
+
+
+def _first(docs, kind="Deployment"):
+    return next(d for d in docs if d["kind"] == kind)["spec"]["template"]["spec"]
+
+
+def test_resources_required_on_deployments_and_job():
+    docs = good_docs()
+    del _first(docs)["containers"][0]["resources"]["limits"]
+    del _first(docs, "Job")["containers"][0]["resources"]
+    out = [p for p in run(docs) if "requests and limits" in p]
+    assert len(out) == 2
+
+
+def test_probes_required_on_deployments_not_on_job():
+    docs = good_docs()
+    del _first(docs)["containers"][0]["readinessProbe"]
+    out = "\n".join(run(docs))
+    assert "must set readinessProbe" in out and out.count("Probe") == 1
+
+
+def test_tmp_emptydir_required_on_deployments():
+    docs = good_docs()
+    _first(docs)["volumes"] = []
+    assert any("emptyDir at /tmp" in p for p in run(docs))
+
+
+def test_test_pod_resources_checked():
+    docs = good_docs()
+    docs.append(
+        {
+            "kind": "Pod",
+            "metadata": {"name": "t"},
+            "spec": pod([container("test", {})]),
+        }
+    )
+    assert run(docs) == []
+    docs[-1]["spec"]["containers"][0].pop("resources")
+    assert any("Pod t: container test must set resources" in p for p in run(docs))
+
+
+@pytest.mark.parametrize(
+    "name,secret_like",
+    [
+        ("OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET", False),
+        ("OPENCG__MCP__HTTP_TOKEN", True),
+        ("OPENCG__PROVIDERS__CHAT__API_KEY", True),
+        ("OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET", True),
+    ],
+)
+def test_secret_name_matches_final_segment_only(name, secret_like):
+    assert bool(cc.SECRET_RE.search(name)) is secret_like
 
 
 def test_service_type_and_ingress_tls():

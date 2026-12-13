@@ -93,6 +93,8 @@ networkPolicy:
   enabled: true
   # Extra namespaceSelector/podSelector peers allowed to reach the MCP server and admin UI. Empty means any pod in the cluster.
   ingressFrom: []
+  # Peers (for example your Prometheus pods) allowed to scrape /metrics on the pipeline, ingestion and MCP server. Used only when metrics.scrapeAnnotations is true.
+  metricsFrom: []
 
 telemetry:
   # Empty turns OTLP export off on the pipeline, ingestion and MCP server.

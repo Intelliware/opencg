@@ -8,6 +8,7 @@ metadata:
 data:
 {{ (.Files.Glob "files/opa/policies/*").AsConfig | indent 2 }}
 {{- if not .Values.opa.dataConfigMap }}
+{{- if not (.Files.Glob "files/opa/data/*") }}{{- fail "files/opa/data/ is empty: run `make chart-sync` (OPA would deny every decision)" }}{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -22,7 +23,7 @@ data:
   "root" .
   "component" "opa"
   "image" (printf "%s:%s" .Values.opa.image.repository .Values.opa.image.tag)
-  "uid" 1000
+  "uid" 65532
   "port" 8181
   "replicas" 1
   "resources" .Values.opa.resources

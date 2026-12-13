@@ -1,0 +1,3 @@
+# expect: pipeline.resources must set both requests and limits
+pipeline:
+  resources: {}

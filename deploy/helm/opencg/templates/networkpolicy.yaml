@@ -17,6 +17,11 @@ spec:
         {{- range $f := $c.from }}
         {{- include "opencg.peer" (dict "root" $ "component" $f) | nindent 8 }}
         {{- end }}
+        {{- if and $.Values.metrics.scrapeAnnotations (has $c.to (list "pipeline" "ingestion")) }}
+        {{- with $.Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
       ports:
         - { port: {{ $c.port }}, protocol: TCP }
 {{- end }}
@@ -35,6 +40,11 @@ spec:
     - {{- if $.Values.networkPolicy.ingressFrom }}
       from:
         {{- toYaml $.Values.networkPolicy.ingressFrom | nindent 8 }}
+        {{- if and (eq $c.to "mcp-server") $.Values.metrics.scrapeAnnotations }}
+        {{- with $.Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
         {{- if eq $c.to "mcp-server" }}
         {{- include "opencg.peer" (dict "root" $ "component" "registration-test") | nindent 8 }}
         {{- end }}

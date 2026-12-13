@@ -80,7 +80,7 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
 {{- if has $k $forced -}}{{- fail (printf "%s: %s is forced by the chart and cannot be set" $w $k) -}}{{- end -}}
 {{- if or (has $k $forbidden) (hasPrefix "OPENCG__IDENTITY__" $k) (contains "KEYCLOAK" $k) (hasPrefix "OPENCG__KC_" $k) -}}{{- fail (printf "%s: %s must never be set on Kubernetes (API keys, stopgap logins and caller identity are refused)" $w $k) -}}{{- end -}}
 {{- if hasKey $managed $k -}}{{- fail (printf "%s: %s is managed by %s; set that instead" $w $k (get $managed $k)) -}}{{- end -}}
-{{- if or (regexMatch "(PASSWORD|SECRET|TOKEN|API_KEY)" $k) (regexMatch "^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$" $k) -}}{{- fail (printf "%s: %s looks like a secret; the chart takes secrets only from existing Secrets" $w $k) -}}{{- end -}}
+{{- if or (regexMatch "(^|_)(PASSWORD|SECRET|TOKEN|API_KEY)$" $k) (regexMatch "^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$" $k) -}}{{- fail (printf "%s: %s looks like a secret; the chart takes secrets only from existing Secrets" $w $k) -}}{{- end -}}
 {{- if not (has $k $allow) -}}{{- fail (printf "%s: %s is not read by the %s service" $w $k $svc) -}}{{- end -}}
 {{- if hasPrefix "dev-only-" (toString $v) -}}{{- fail (printf "%s: a public dev-only-* value is not allowed" $w) -}}{{- end }}
 - name: {{ $k }}
@@ -128,6 +128,9 @@ seccompProfile:
 {{- $_ := required "valkey.urlSecret.existingSecret is required" $v.valkey.urlSecret.existingSecret -}}
 {{- $_ := required "adminUi.oidc.clientSecret.existingSecret is required" $v.adminUi.oidc.clientSecret.existingSecret -}}
 {{- if $v.ingress.enabled -}}{{- $_ := required "ingress.tls.secretName is required when ingress.enabled is true" $v.ingress.tls.secretName -}}{{- end -}}
+{{- range $k, $r := dict "pipeline" $v.pipeline.resources "ingestion" $v.ingestion.resources "mcpServer" $v.mcpServer.resources "adminUi" $v.adminUi.resources "opa" $v.opa.resources "schema" $v.schema.resources -}}
+{{- if not (and $r.requests $r.limits) -}}{{- fail (printf "%s.resources must set both requests and limits" $k) -}}{{- end -}}
+{{- end -}}
 {{- range $svc := list "pipeline" "ingestion" "mcpServer" "adminUi" -}}
 {{- $_ := include "opencg.settingsEnv" (dict "root" $ "svc" $svc) -}}
 {{- end -}}
