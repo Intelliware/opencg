@@ -15,9 +15,9 @@
 
 ## 3. Events from ingestion
 
-- [ ] 3.1 `enrichment/events.py`: `EventPublisher.publish(IngestEvent)` with a 2-second timeout, `MAXLEN ~100000`, best-effort logging and `opencg_enrichment_events_total`
-- [ ] 3.2 `pipeline_runner.py`: after a parent document and its chunks are written, publish `document_created` or `document_updated` from the previous hash; nothing when unchanged or for chunks
-- [ ] 3.3 Tests: new, changed and unchanged documents; Valkey down leaves the ingest result unchanged
+- [x] 3.1 `enrichment/events.py`: `EventPublisher.publish(IngestEvent)` with a 2-second timeout, `MAXLEN ~100000`, best-effort logging and `opencg_enrichment_events_total`
+- [x] 3.2 `pipeline_runner.py`: after a parent document and its chunks are written, publish `document_created` or `document_updated` from the previous hash; nothing when unchanged or for chunks
+- [x] 3.3 Tests: new, changed and unchanged documents; Valkey down leaves the ingest result unchanged
 
 ## 4. Freshness sweep and the worker entry point
 
