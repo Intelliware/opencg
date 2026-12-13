@@ -84,6 +84,7 @@ jobs:
       - run: make check-docs
       - run: make check-dashboards
       - run: make check-service-env
+      - run: make check-local-prod
       - run: make check-roadmap
       - run: make openspec-validate
       - run: make secrets-scan

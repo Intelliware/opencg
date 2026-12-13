@@ -18,9 +18,9 @@
 
 ## 3. Static check
 
-- [ ] 3.1 `scripts/check-local-prod.py`: render with `docker compose config --format json` and the templates; assert design D8; one line per problem.
-- [ ] 3.2 `scripts/tests/test_check_local_prod.py` on canned rendered JSON (good, published data store, `env_file`, source mount, observability service, wrong forced value).
-- [ ] 3.3 `make check-local-prod`, added to `ci-static`; one step in `.github/workflows/ci.yml` `static`.
+- [x] 3.1 `scripts/check-local-prod.py`: render with `docker compose config --format json` and the templates; assert design D8; one line per problem.
+- [x] 3.2 `scripts/tests/test_check_local_prod.py` on canned rendered JSON (good, published data store, `env_file`, source mount, observability service, wrong forced value).
+- [x] 3.3 `make check-local-prod`, added to `ci-static`; one step in `.github/workflows/ci.yml` `static`.
 
 ## 4. Live check
 
