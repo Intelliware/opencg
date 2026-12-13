@@ -536,3 +536,22 @@ def test_duplicate_keys_are_found(tmp_path: Path) -> None:
         "  one:\n    environment:\n      <<: *a\n      OWN_KEY:\n      OTHER:\n      OWN_KEY:\n",
     )
     assert cse.duplicate_keys(path) == [("OWN_KEY", 9)]
+
+
+def test_hot_reload_overlay_may_set_only_the_watcher_variables(root: Path) -> None:
+    assert cse.check(root) == []
+    path = root / "infra" / "compose" / "docker-compose.hot-reload.yml"
+    path.write_text(
+        path.read_text().replace(
+            'WATCHPACK_POLLING: "true"', 'WATCHPACK_POLLING: "true"\n      OPENCG__OPA__URL: x'
+        )
+    )
+    assert cse.check(root) == [
+        "infra/compose/docker-compose.hot-reload.yml: `admin-ui` is given OPENCG__OPA__URL, which "
+        "its code doesn't read; remove it from the service's environment:"
+    ]
+
+
+def test_local_prod_overlay_is_read_with_its_reset_tags(root: Path) -> None:
+    assert (root / "infra" / "compose" / "docker-compose.local-prod.yml").is_file()
+    assert cse.check(root) == []

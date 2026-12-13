@@ -29,9 +29,9 @@
 
 ## 5. Hot reload overlay
 
-- [ ] 5.1 `infra/compose/docker-compose.hot-reload.yml`: pipeline and ingestion source mounts and `uvicorn --reload --reload-dir` (ingestion keeps its multiprocess cleanup); MCP server and admin UI built from the `build` stage, mounting only `services/mcp-server/src` and `services/admin-ui/src` (not `packages/shared`, whose `dist/` the mount would shadow), with `tsx watch` and `next dev -H 0.0.0.0 -p 3000`; polling variables (design D7).
-- [ ] 5.2 `make up-hot`; allow the three watcher variables for this overlay only in `scripts/check-service-env.py`, with a test.
-- [ ] 5.3 By hand: save a change in each service and see it served without a rebuild.
+- [x] 5.1 `infra/compose/docker-compose.hot-reload.yml`: pipeline and ingestion source mounts and `uvicorn --reload --reload-dir` (ingestion keeps its multiprocess cleanup); MCP server and admin UI built from the `build` stage, mounting only `services/mcp-server/src` and `services/admin-ui/src` (not `packages/shared`, whose `dist/` the mount would shadow), with `tsx watch` and `next dev -H 0.0.0.0 -p 3000`; polling variables (design D7).
+- [x] 5.2 `make up-hot`; allow the three watcher variables for this overlay only in `scripts/check-service-env.py`, with a test.
+- [ ] 5.3 (live; owner: `make up-hot`, then) by hand: save a change in each service and see it served without a rebuild.
 
 ## 6. Docs
 
