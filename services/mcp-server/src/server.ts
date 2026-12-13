@@ -16,7 +16,12 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { RetrievalResponse } from "@opencg/shared";
-import type { AuthFailureReason, AuthResult, Authenticator, Caller } from "./auth.js";
+import type {
+  AuthFailureReason,
+  AuthResult,
+  Authenticator,
+  Caller,
+} from "./auth.js";
 import { type Outcome, recordToolCall } from "./metrics.js";
 import { log } from "./logger.js";
 import { PipelineRequestError } from "./pipeline-client.js";
@@ -59,7 +64,11 @@ export function classifyError(err: unknown): Outcome {
   ) {
     return "rejected";
   }
-  if (err instanceof PipelineRequestError && err.statusCode >= 400 && err.statusCode < 500) {
+  if (
+    err instanceof PipelineRequestError &&
+    err.statusCode >= 400 &&
+    err.statusCode < 500
+  ) {
     return "rejected";
   }
   return "error";
@@ -80,10 +89,17 @@ export function toolErrorCode(err: unknown): string {
     return err.code;
   }
   if (err instanceof PipelineRequestError) {
-    if (err.statusCode === 422 && err.errorCode === "invalid_arguments") return "invalid_arguments";
+    if (err.statusCode === 422 && err.errorCode === "invalid_arguments")
+      return "invalid_arguments";
+    if (err.statusCode === 404 && err.errorCode === "retrieval_not_found")
+      return "retrieval_not_found";
+    if (err.statusCode === 422 && err.errorCode === "entity_not_in_retrieval") {
+      return "entity_not_in_retrieval";
+    }
     if (err.statusCode === 401) return "unauthenticated";
     if (err.statusCode === 403) return "forbidden";
-    if (err.statusCode === 503 && err.errorCode === "policy_unavailable") return "policy_unavailable";
+    if (err.statusCode === 503 && err.errorCode === "policy_unavailable")
+      return "policy_unavailable";
   }
   return "error";
 }
@@ -98,10 +114,23 @@ export function toolErrorCode(err: unknown): string {
 export function toolResult(
   name: string,
   result: unknown,
-): { content: { type: "text"; text: string }[]; _meta?: Record<string, unknown> } {
-  if (name === "opencg/retrieve_for_context" && result && typeof result === "object") {
-    const { correlation_id, fragments, coverage, routing, usage, final_context_hash } =
-      result as RetrievalResponse;
+): {
+  content: { type: "text"; text: string }[];
+  _meta?: Record<string, unknown>;
+} {
+  if (
+    name === "opencg/retrieve_for_context" &&
+    result &&
+    typeof result === "object"
+  ) {
+    const {
+      correlation_id,
+      fragments,
+      coverage,
+      routing,
+      usage,
+      final_context_hash,
+    } = result as RetrievalResponse;
     const forModel = {
       correlation_id,
       fragments,
@@ -110,7 +139,10 @@ export function toolResult(
     };
     return {
       content: [{ type: "text", text: JSON.stringify(forModel, null, 2) }],
-      _meta: { "opencg/usage": usage, "opencg/final_context_hash": final_context_hash },
+      _meta: {
+        "opencg/usage": usage,
+        "opencg/final_context_hash": final_context_hash,
+      },
     };
   }
   return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
@@ -144,7 +176,8 @@ export async function instrumentedCallTool(
   const started = process.hrtime.bigint();
   let outcome: Outcome = "ok";
   const caller = ctx.caller;
-  const authMethod = caller?.authMethod ?? (authFailure ? "unauthenticated" : "none");
+  const authMethod =
+    caller?.authMethod ?? (authFailure ? "unauthenticated" : "none");
   try {
     return await withSpan(
       `mcp.${tool}`,
@@ -152,13 +185,18 @@ export async function instrumentedCallTool(
         correlation_id: correlationId,
         tool,
         tenant: caller?.tenant ?? ctx.config.tenant,
-        principal: caller?.principal ?? (authFailure ? "" : ctx.config.identity.principal),
+        principal:
+          caller?.principal ??
+          (authFailure ? "" : ctx.config.identity.principal),
         auth_method: authMethod,
       },
       async (span) => {
         let code: string | undefined;
         try {
-          if (authFailure) throw new UnauthenticatedError(`authentication failed: ${authFailure}`);
+          if (authFailure)
+            throw new UnauthenticatedError(
+              `authentication failed: ${authFailure}`,
+            );
           return await callTool(name, args, { ...ctx, correlationId });
         } catch (err) {
           outcome = classifyError(err);
@@ -175,7 +213,9 @@ export async function instrumentedCallTool(
               outcome,
               ...(code ? { code } : {}),
               auth_method: authMethod,
-              duration_ms: Math.round(Number(process.hrtime.bigint() - started) / 1e6),
+              duration_ms: Math.round(
+                Number(process.hrtime.bigint() - started) / 1e6,
+              ),
             },
             { correlationId },
           );
@@ -186,7 +226,11 @@ export async function instrumentedCallTool(
     if (outcome === "ok") outcome = classifyError(err);
     throw err;
   } finally {
-    recordToolCall(tool, outcome, Number(process.hrtime.bigint() - started) / 1e9);
+    recordToolCall(
+      tool,
+      outcome,
+      Number(process.hrtime.bigint() - started) / 1e9,
+    );
   }
 }
 
@@ -213,7 +257,8 @@ export function buildMcpServer(ctx: McpServerContext): Server {
         if (resolved.ok) caller = resolved.caller;
         else authFailure = resolved.reason;
       }
-      const correlationId = callerCorrelationId(extra.requestInfo?.headers) ?? ctx.correlationId;
+      const correlationId =
+        callerCorrelationId(extra.requestInfo?.headers) ?? ctx.correlationId;
       const callCtx: ToolCallContext = {
         config: ctx.config,
         pipeline: ctx.pipeline,
@@ -257,10 +302,15 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 const transports = new Map<string, StreamableHTTPServerTransport>();
 
 /** `WWW-Authenticate` for a `/mcp` 401 (RFC 6750 + RFC 9728 `resource_metadata`). */
-export function wwwAuthenticate(ctx: ToolCallContext, tokenPresent: boolean): string {
+export function wwwAuthenticate(
+  ctx: ToolCallContext,
+  tokenPresent: boolean,
+): string {
   const params =
     ctx.config.authMode === "oidc"
-      ? [`resource_metadata="${ctx.config.publicUrl}/.well-known/oauth-protected-resource"`]
+      ? [
+          `resource_metadata="${ctx.config.publicUrl}/.well-known/oauth-protected-resource"`,
+        ]
       : ['realm="opencg"'];
   if (tokenPresent) params.push('error="invalid_token"');
   return `Bearer ${params.join(", ")}`;
@@ -272,7 +322,9 @@ export async function handleMcpHttp(
   res: ServerResponse,
   ctx: HttpContext,
 ): Promise<void> {
-  const result = await ctx.authenticator.authenticate(req.headers.authorization);
+  const result = await ctx.authenticator.authenticate(
+    req.headers.authorization,
+  );
   if (!result.ok) {
     res.writeHead(401, {
       "content-type": "application/json",
@@ -281,7 +333,11 @@ export async function handleMcpHttp(
     res.end(
       JSON.stringify({
         jsonrpc: "2.0",
-        error: { code: -32001, message: "unauthorized", data: { code: result.reason } },
+        error: {
+          code: -32001,
+          message: "unauthorized",
+          data: { code: result.reason },
+        },
         id: null,
       }),
     );
@@ -325,12 +381,19 @@ export async function dispatchMcp(
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (sid: string) => transports.set(sid, transport),
-      } as unknown as ConstructorParameters<typeof StreamableHTTPServerTransport>[0]);
+      } as unknown as ConstructorParameters<
+        typeof StreamableHTTPServerTransport
+      >[0]);
       transport.onclose = () => {
         if (transport.sessionId) transports.delete(transport.sessionId);
       };
-      const server = buildMcpServer({ config: ctx.config, pipeline: ctx.pipeline });
-      await server.connect(transport as unknown as Parameters<typeof server.connect>[0]);
+      const server = buildMcpServer({
+        config: ctx.config,
+        pipeline: ctx.pipeline,
+      });
+      await server.connect(
+        transport as unknown as Parameters<typeof server.connect>[0],
+      );
       await transport.handleRequest(req, res, body);
       return;
     }

@@ -15,8 +15,8 @@
 
 ## 3. MCP server
 
-- [ ] 3.1 `services/mcp-server/src/tools.ts`: the tool's schema (`entity_ids`, `notes` max 1,000) and description; argument validation; forward through a new `submitFeedback` in the pipeline client with the caller's authorization; map pipeline error codes.
-- [ ] 3.2 `tools.test.ts`, `server.test.ts`: the tool is functional; `search` and `get_entity` still `not_implemented_in_mvp`; invalid arguments rejected without a pipeline call; `retrieval_not_found` passed through.
+- [x] 3.1 `services/mcp-server/src/tools.ts`: the tool's schema (`entity_ids`, `notes` max 1,000) and description; argument validation; forward through a new `submitFeedback` in the pipeline client with the caller's authorization; map pipeline error codes.
+- [x] 3.2 `tools.test.ts`, `server.test.ts`: the tool is functional; `search` and `get_entity` still `not_implemented_in_mvp`; invalid arguments rejected without a pipeline call; `retrieval_not_found` passed through.
 
 ## 4. Worker: the usage score
 
