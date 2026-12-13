@@ -24,8 +24,8 @@
 
 ## 4. Live check
 
-- [ ] 4.1 `tests/smoke/local-prod.sh`, self-contained: its own `docker compose -p opencg-local-prod -f … -f …local-prod.yml --env-file .env.local-prod --env-file .env.local-prod.keycloak` array (not `lib.sh`'s `cfg`/`COMPOSE`, which read the dev files) and `scripts/keycloak-env.sh` `kenv_get` to read settings from `.env.local-prod` and `.env.local-prod.keycloak`. Checks: forced settings per container (named values only), `docker compose port` reports no published port for the eight unpublished services, `401` without a token and with an API key, dev users absent from the realm (admin API user lookup), anonymous registration refused, temporary client created, MCP `retrieve` succeeds, client deleted in a `trap`.
-- [ ] 4.2 `make smoke-local-prod`; a stub-`docker` unit test for the script's trap and output in `scripts/tests/`.
+- [x] 4.1 `tests/smoke/local-prod.sh`, self-contained: its own `docker compose -p opencg-local-prod -f … -f …local-prod.yml --env-file .env.local-prod --env-file .env.local-prod.keycloak` array (not `lib.sh`'s `cfg`/`COMPOSE`, which read the dev files) and `scripts/keycloak-env.sh` `kenv_get` to read settings from `.env.local-prod` and `.env.local-prod.keycloak`. Checks: forced settings per container (named values only), `docker compose port` reports no published port for the eight unpublished services, `401` without a token and with an API key, dev users absent from the realm (admin API user lookup), anonymous registration refused, temporary client created, MCP `retrieve` succeeds, client deleted in a `trap`.
+- [x] 4.2 `make smoke-local-prod`; a stub-`docker` unit test for the script's trap and output in `scripts/tests/`.
 
 ## 5. Hot reload overlay
 

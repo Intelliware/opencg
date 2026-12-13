@@ -51,7 +51,7 @@ COMPOSE_LOCAL_PROD := docker compose -p opencg-local-prod \
 	-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.local-prod.yml \
 	--env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp
 
-.PHONY: help local-prod-init up-local-prod down-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
+.PHONY: help local-prod-init up-local-prod down-local-prod smoke-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -75,6 +75,9 @@ local-prod-init: ## Write .env.local-prod and .env.local-prod.keycloak with fres
 up-local-prod: ## Start the production-shaped local stack (preflight first; needs `make local-prod-init`)
 	python3 scripts/check-production-env.py --compose .env.local-prod .env.local-prod.keycloak
 	$(COMPOSE_LOCAL_PROD) up -d --wait
+
+smoke-local-prod: ## Check a running local-prod stack (forced settings, ports, no dev users, 401s, registration, MCP retrieve)
+	./tests/smoke/local-prod.sh
 
 down-local-prod: ## Stop the local-prod stack; V=1 also deletes its volumes
 	$(COMPOSE_LOCAL_PROD) down --remove-orphans $(if $(filter 1,$(V)),-v)
