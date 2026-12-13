@@ -51,7 +51,7 @@ COMPOSE_LOCAL_PROD := docker compose -p opencg-local-prod \
 	-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.local-prod.yml \
 	--env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp
 
-.PHONY: help local-prod-init up-local-prod down-local-prod smoke-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-hot up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
+.PHONY: help chart-sync local-prod-init up-local-prod down-local-prod smoke-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-hot up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -313,6 +313,9 @@ check-bench-workflows: ## Fail if any CI workflow runs the benchmark or seeds or
 
 check-dashboards: ## Lint the Grafana dashboards (and promtool-check prometheus.yml when Docker is up)
 	uv run --package opencg-shared python scripts/check-dashboards.py
+
+chart-sync: ## Write the OPA files and env allow-list the Helm chart carries (CHECK=1 fails if stale)
+	uv run --package opencg-shared python scripts/sync-chart-files.py $(if $(CHECK),--check,)
 
 check-service-env: ## Fail if compose gives an openCG service a setting its code doesn't read, or misses one it does
 	uv run --package opencg-shared python scripts/check-service-env.py

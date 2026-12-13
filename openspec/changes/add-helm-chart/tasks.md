@@ -11,10 +11,10 @@
 
 ## 2. Chart skeleton and sync
 
-- [ ] 2.1 `deploy/helm/opencg/Chart.yaml` (`apiVersion: v2`, chart version `0.1.0`, `appVersion` from the repo version), `.helmignore`, `README.md` linking to `docs/KUBERNETES.md`.
-- [ ] 2.2 `values.yaml` and `values.schema.json` (`additionalProperties: false` throughout; `https` patterns; `{existingSecret, key}` objects; `ingestion.replicas` const 1; no secret-valued field).
-- [ ] 2.3 `scripts/sync-chart-files.py` and `make chart-sync` (`--check` mode): copy `infra/opa/policies` and `infra/opa/data` to `files/opa/`, write `files/env-allow.yaml` from the rendered compose `environment:` lists (design D6, D12). Commit the generated files.
-- [ ] 2.4 `templates/_helpers.tpl`: names, labels, image reference (fails without `global.imageRegistry`), the forced env block, the `settings` validator (design D3), the secret-ref helper.
+- [x] 2.1 `deploy/helm/opencg/Chart.yaml` (`apiVersion: v2`, chart version `0.1.0`, `appVersion` from the repo version), `.helmignore`, `README.md` linking to `docs/KUBERNETES.md`.
+- [x] 2.2 `values.yaml` and `values.schema.json` (`additionalProperties: false` throughout; `https` patterns; `{existingSecret, key}` objects; `ingestion.replicas` const 1; no secret-valued field).
+- [x] 2.3 `scripts/sync-chart-files.py` and `make chart-sync` (`--check` mode): copy `infra/opa/policies` and `infra/opa/data` to `files/opa/`, write `files/env-allow.yaml` from the rendered compose `environment:` lists (design D6, D12). Commit the generated files.
+- [ ] 2.4 (written, not yet rendered: needs `helm lint` by the owner) `templates/_helpers.tpl`: names, labels, image reference (fails without `global.imageRegistry`), the forced env block, the `settings` validator (design D3), the secret-ref helper.
 
 ## 3. Workloads
 
