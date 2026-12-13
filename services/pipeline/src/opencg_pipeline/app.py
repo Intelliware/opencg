@@ -99,14 +99,14 @@ async def lifespan(app: FastAPI):
     await catalog.connect()
     await audit.connect()
     await graph.connect()
-    # Existing collections gain the `classification` payload index that the
-    # entitled vector search filters on (fix-entitled-list-paging, design D4).
-    # Best-effort: search still works without it, only slower, and ingest
-    # creates it on the next upsert.
+    # Existing collections gain the `classification` and `tenant` payload
+    # indexes that vector search filters on (fix-entitled-list-paging D4;
+    # add-multi-tenancy D4). Best-effort: search still works without them,
+    # only slower, and ingest creates them on the next upsert.
     try:
-        await vector.ensure_classification_indexes()
+        await vector.ensure_payload_indexes()
     except Exception as exc:  # startup must not fail on Qdrant
-        log.warning("could not ensure the Qdrant classification index: %s", exc)
+        log.warning("could not ensure the Qdrant payload indexes: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
@@ -326,6 +326,7 @@ async def _retrieve(
             span.set_attribute("lexical_count", retr_tel["lexical_count"])
             span.set_attribute("fused_count", retr_tel["fused_count"])
             span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
+            span.set_attribute("wrong_tenant", retr_tel["wrong_tenant"])
             span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
             span.set_attribute("model", retr_tel["embed_model"])
             span.set_attribute("provider", retr_tel["embed_provider"])

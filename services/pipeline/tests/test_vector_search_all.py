@@ -69,7 +69,7 @@ async def test_search_all_only_queries_prefixed_collections():
             "other__noise": [_Point(id="x1", score=1.0, payload={})],
         },
     )
-    hits = await _vi_with(fake).search_all(vector=[0.1] * 4, limit=5)
+    hits = await _vi_with(fake).search_all(vector=[0.1] * 4, limit=5, tenant="default")
 
     queried = [name for name, _ in fake.queries]
     assert "default__git" in queried and "default__confluence" in queried
@@ -95,7 +95,7 @@ async def test_search_all_rrf_fuses_across_collections():
             ],
         },
     )
-    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5)
+    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, tenant="default")
     # A and B both rank 1 in one list and rank 2 in the other → equal fused scores;
     # both should beat anything from one list only.
     ids = [h.entity_id for h in hits]
@@ -110,7 +110,7 @@ async def test_search_all_attaches_collection_and_payload():
             "default__git": [_Point(id="g1", score=0.9, payload={"title": "t", "text": "x"})],
         },
     )
-    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5)
+    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, tenant="default")
     assert hits[0].collection == "default__git"
     assert hits[0].payload["title"] == "t"
 
@@ -125,7 +125,7 @@ async def test_search_all_top_k_truncation():
             ],
         },
     )
-    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5)
+    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, tenant="default")
     assert len(hits) == 5
 
 
@@ -135,7 +135,9 @@ async def test_search_all_with_filter_pushes_down():
         collections=["default__git"],
         per_collection={"default__git": [_Point(id="g1", score=0.9, payload={})]},
     )
-    await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, filters={"source": "git"})
+    await _vi_with(fake).search_all(
+        vector=[0.0] * 4, limit=5, tenant="default", filters={"source": "git"}
+    )
     _, kwargs = fake.queries[0]
     assert kwargs["filter"] is not None
 
@@ -205,7 +207,7 @@ class _FilteringQdrant(_FakeQdrant):
 
 def _ranked(classes: list[str]) -> list[_Point]:
     return [
-        _Point(id=f"p{i}", score=1.0 - i / 100, payload={"classification": c})
+        _Point(id=f"p{i}", score=1.0 - i / 100, payload={"classification": c, "tenant": "default"})
         for i, c in enumerate(classes)
     ]
 
@@ -218,14 +220,13 @@ async def test_hidden_points_do_not_take_result_slots():
         collections=["default__git"], per_collection={"default__git": _ranked(classes)}
     )
     hits = await _vi_with(fake).search_all(
-        vector=[0.0] * 4, limit=20, classifications={"public", "internal"}
+        vector=[0.0] * 4, limit=20, tenant="default", classifications={"public", "internal"}
     )
 
     assert len(hits) == 20
     assert {h.payload["classification"] for h in hits} == {"public", "internal"}
     _, kwargs = fake.queries[0]
-    cond = kwargs["filter"].must[-1]
-    assert cond.key == "classification"
+    cond = next(c for c in kwargs["filter"].must if c.key == "classification")
     assert sorted(cond.match.any) == ["internal", "public"]
 
 
@@ -238,13 +239,14 @@ async def test_caller_filter_on_a_hidden_classification_returns_nothing():
     hits = await _vi_with(fake).search_all(
         vector=[0.0] * 4,
         limit=5,
+        tenant="default",
         filters={"classification": "confidential:legal"},
         classifications={"public", "internal"},
     )
 
     assert hits == []
     must = fake.queries[0][1]["filter"].must
-    assert len(must) == 2  # the caller's filter AND the entitled set
+    assert len(must) == 3  # the caller's filter, the entitled set AND the tenant
 
 
 @pytest.mark.asyncio
@@ -252,7 +254,9 @@ async def test_empty_classification_set_queries_nothing():
     fake = _FilteringQdrant(
         collections=["default__git"], per_collection={"default__git": _ranked(["public"])}
     )
-    hits = await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, classifications=set())
+    hits = await _vi_with(fake).search_all(
+        vector=[0.0] * 4, limit=5, tenant="default", classifications=set()
+    )
 
     assert hits == []
     assert fake.queries == []
@@ -263,8 +267,10 @@ async def test_no_classifications_means_no_entitlement_filter():
     fake = _FilteringQdrant(
         collections=["default__git"], per_collection={"default__git": _ranked(["public"])}
     )
-    await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5)
-    assert fake.queries[0][1]["filter"] is None
+    await _vi_with(fake).search_all(vector=[0.0] * 4, limit=5, tenant="default")
+    # No entitlement filter, but the tenant condition is always there.
+    must = fake.queries[0][1]["filter"].must
+    assert [c.key for c in must] == ["tenant"]
 
 
 @pytest.mark.asyncio
@@ -275,12 +281,14 @@ async def test_existing_collections_gain_the_classification_index():
         per_collection={"default__git": points},
     )
     fake.payload_schema["default__wiki"] = {"classification": "keyword"}
-    checked = await _vi_with(fake).ensure_classification_indexes()
+    checked = await _vi_with(fake).ensure_payload_indexes()
 
     assert checked == ["default__git", "default__wiki"]
-    # Only the collection without the index gets one; points are unchanged.
-    assert fake.index_calls == [
-        ("default__git", "classification", models.PayloadSchemaType.KEYWORD)
+    # Only a missing index is created; points are unchanged.
+    assert [c[:2] for c in fake.index_calls] == [
+        ("default__git", "classification"),
+        ("default__git", "tenant"),
+        ("default__wiki", "tenant"),
     ]
     assert fake._per_collection["default__git"] == points
 
@@ -293,6 +301,50 @@ async def test_ensure_collection_creates_the_index_once():
     await vi.ensure_collection("git")
 
     assert fake.created == ["default__git"]
-    assert fake.index_calls == [
-        ("default__git", "classification", models.PayloadSchemaType.KEYWORD)
+    assert [c[:2] for c in fake.index_calls] == [
+        ("default__git", "classification"),
+        ("default__git", "tenant"),
     ]
+    # The tenant index is Qdrant's tenant-aware keyword index.
+    assert fake.index_calls[1][2].is_tenant is True
+
+
+# --- tenant scope (add-multi-tenancy, design D4) -----------------------------
+
+
+def _tenant_points() -> list[_Point]:
+    return [
+        _Point(id="a1", score=0.9, payload={"tenant": "acme"}),
+        _Point(id="d1", score=0.8, payload={"tenant": "default"}),
+        _Point(id="a2", score=0.7, payload={"tenant": "acme"}),
+        _Point(id="untagged", score=0.6, payload={}),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["search_all", "search"])
+async def test_a_search_returns_only_the_callers_tenant(method: str):
+    fake = _FilteringQdrant(
+        collections=["default__git"], per_collection={"default__git": _tenant_points()}
+    )
+    vi = _vi_with(fake)
+    extra = {"sources": ["git"]} if method == "search" else {}
+    hits = await getattr(vi, method)(vector=[0.0] * 4, limit=10, tenant="acme", **extra)
+
+    assert [h.entity_id for h in hits] == ["a1", "a2"]
+    cond = fake.queries[0][1]["filter"].must[-1]
+    assert (cond.key, cond.match.value) == ("tenant", "acme")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["search_all", "search"])
+async def test_a_caller_filter_cannot_name_a_tenant(method: str):
+    fake = _FilteringQdrant(
+        collections=["default__git"], per_collection={"default__git": _tenant_points()}
+    )
+    extra = {"sources": ["git"]} if method == "search" else {}
+    with pytest.raises(ValueError, match="tenant"):
+        await getattr(_vi_with(fake), method)(
+            vector=[0.0] * 4, limit=10, tenant="acme", filters={"tenant": "default"}, **extra
+        )
+    assert fake.queries == []

@@ -190,6 +190,12 @@ UNDERSTANDING_RATINGS = Counter(
     labelnames=("tenant", "score"),
     registry=REGISTRY,
 )
+WRONG_TENANT_HITS = Counter(
+    "opencg_wrong_tenant_hits_total",
+    "Vector hits whose catalogue row belongs to another tenant than the caller (expected 0).",
+    labelnames=("stage",),
+    registry=REGISTRY,
+)
 
 
 KIND_INDUCTION = Counter(

@@ -8,7 +8,7 @@ parameter binding, error handling, and response shape.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -17,6 +17,7 @@ from authfakes import FakeOpa, guarded_app
 from fastapi.testclient import TestClient
 from opencg_pipeline import admin_routes
 from opencg_pipeline.providers import EmbeddingResult
+from opencg_pipeline.storage.catalog import EntityState
 from opencg_pipeline.storage.vector import VectorHit
 from opencg_shared import openCGConfig
 from opencg_shared.authz import PolicyUnavailable
@@ -118,16 +119,16 @@ class FakeCatalog:
             "description": text if text is not None else "derived text",
         }
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return {eid for eid in entity_ids if eid not in self.tombstoned}
+    tenant_of: dict[str, str] = field(default_factory=dict)  # entity id -> its row's tenant
 
-    async def live_entity_classifications(
-        self, *, tenant: str, entity_ids: list[str]
-    ) -> dict[str, str]:
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
         return {
-            eid: self.classification_of.get(eid, "internal")
+            eid: EntityState(
+                self.tenant_of.get(eid, "default"),
+                datetime.now(UTC) if eid in self.tombstoned else None,
+                self.classification_of.get(eid, "internal"),
+            )
             for eid in entity_ids
-            if eid not in self.tombstoned
         }
 
     # add-document-understanding
@@ -166,13 +167,15 @@ class FakeVector:
 
     hits: list[VectorHit]
     limits: list[int] = field(default_factory=list)
+    tenants: list[str] = field(default_factory=list)
     last_classifications: frozenset[str] | None = None
 
     @property
     def last_limit(self) -> int | None:
         return self.limits[-1] if self.limits else None
 
-    async def search_all(self, *, vector, limit, filters=None, classifications=None):
+    async def search_all(self, *, vector, limit, tenant, filters=None, classifications=None):
+        self.tenants.append(tenant)
         self.limits.append(limit)
         self.last_classifications = None if classifications is None else frozenset(classifications)
         hits = [

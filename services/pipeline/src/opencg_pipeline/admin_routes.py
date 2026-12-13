@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field, ValidationError
 from opencg_pipeline import security
 from opencg_pipeline.policy import entitle_entities, entitled_classifications
 from opencg_pipeline.stages.hybrid_retrieval import (
+    count_wrong_tenant,
     keep_visible_live,
     overfetch_limit,
 )
@@ -78,7 +79,7 @@ async def list_entities(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> EntityListResponse:
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     # Entitlement: a row the caller may not retrieve is not listed either.
     # OPA names the caller's classifications once and Postgres filters on
     # them, so every page is full and `total` counts visible rows only
@@ -87,7 +88,7 @@ async def list_entities(
     if not entitled.classifications:
         return EntityListResponse(items=[], total=0, limit=limit, offset=offset)
     rows, total = await request.app.state.catalog.list_entities(
-        tenant=cfg.tenant,
+        tenant=tenant,
         source=source,
         classification=classification,
         freshness_state=freshness_state,
@@ -105,12 +106,12 @@ async def list_entities(
 @router.get("/entities/sources", response_model=EntitySourceCountsResponse)
 async def list_entity_sources(request: Request) -> EntitySourceCountsResponse:
     """Visible entity counts per source; the same rows as an unfiltered list (design D5)."""
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     entitled = await entitled_classifications(request, tool="entity.sources")
     if not entitled.classifications:
         return EntitySourceCountsResponse(items=[], total=0)
     rows = await request.app.state.catalog.count_entities_by_source(
-        tenant=cfg.tenant, classifications=entitled.classifications
+        tenant=tenant, classifications=entitled.classifications
     )
     items = sorted(
         (EntitySourceCount.model_validate(r) for r in rows), key=lambda r: (-r.count, r.source)
@@ -120,9 +121,9 @@ async def list_entity_sources(request: Request) -> EntitySourceCountsResponse:
 
 @router.get("/entities/{entity_id}", response_model=Entity)
 async def get_entity(request: Request, entity_id: str) -> Entity:
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     row = await request.app.state.catalog.get_entity_with_lineage(
-        tenant=cfg.tenant, entity_id=entity_id
+        tenant=tenant, entity_id=entity_id
     )
     # An entity the caller may not retrieve is "not found", like a missing one.
     if (
@@ -140,14 +141,14 @@ async def get_entity(request: Request, entity_id: str) -> Entity:
     )
     row["lineage"] = lineage.model_dump()
     appearances = await request.app.state.audit.list_for_entity(
-        tenant=cfg.tenant, entity_id=entity_id, limit=20
+        tenant=tenant, entity_id=entity_id, limit=20
     )
     row["audit_appearances"] = [
         EntityAuditAppearance.model_validate(item).model_dump() for item in appearances
     ]
     # Only the caller's own rating of the current text; never other people's.
     row["my_rating"] = await request.app.state.catalog.my_rating(
-        tenant=cfg.tenant,
+        tenant=tenant,
         entity_id=entity_id,
         understanding=row.get("understanding"),
         principal=security.principal_of(request),
@@ -192,10 +193,10 @@ async def edit_entity_description(
     The `entity.edit` action is checked by the guard; the entity must also pass
     the caller's entitlement, so a hidden entity is a 404, as on reads.
     """
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     catalog = request.app.state.catalog
     text = _description_text(body)
-    row = await catalog.get_entity_with_lineage(tenant=cfg.tenant, entity_id=entity_id)
+    row = await catalog.get_entity_with_lineage(tenant=tenant, entity_id=entity_id)
     if (
         row is None
         or str(row["entity_id"])
@@ -208,7 +209,7 @@ async def edit_entity_description(
             detail={"code": "tombstoned", "message": "a tombstoned entity can't be edited"},
         )
     updated = await catalog.edit_description(
-        tenant=cfg.tenant,
+        tenant=tenant,
         entity_id=entity_id,
         text=text,
         principal=security.principal_of(request),
@@ -247,11 +248,11 @@ async def rate_understanding(
     The `entity.rate` action is checked by the guard; the entity must also pass
     the caller's entitlement, so a hidden document is a 404, as on reads.
     """
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     catalog = request.app.state.catalog
     rating = _rating_request(body)
     comment = (rating.comment or "").strip() or None
-    row = await catalog.get_entity_with_lineage(tenant=cfg.tenant, entity_id=entity_id)
+    row = await catalog.get_entity_with_lineage(tenant=tenant, entity_id=entity_id)
     if (
         row is None
         or str(row["entity_id"])
@@ -260,7 +261,7 @@ async def rate_understanding(
         raise HTTPException(status_code=404, detail="entity not found")
     try:
         result = await catalog.rate_understanding(
-            tenant=cfg.tenant,
+            tenant=tenant,
             entity_id=entity_id,
             principal=security.principal_of(request),
             score=rating.score,
@@ -274,15 +275,15 @@ async def rate_understanding(
         ) from None
     if result is None:
         raise HTTPException(status_code=404, detail="entity not found")
-    UNDERSTANDING_RATINGS.labels(tenant=cfg.tenant, score=str(rating.score)).inc()
+    UNDERSTANDING_RATINGS.labels(tenant=tenant, score=str(rating.score)).inc()
     return UnderstandingRatingResponse.model_validate(result)
 
 
 @router.delete("/entities/{entity_id}", response_model=EntityListItem)
 async def tombstone_entity(request: Request, entity_id: str) -> EntityListItem:
-    cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
     row = await request.app.state.catalog.tombstone(
-        tenant=cfg.tenant, entity_id=entity_id, on_conn=security.insert_pending_access_row
+        tenant=tenant, entity_id=entity_id, on_conn=security.insert_pending_access_row
     )
     if row is None:
         raise HTTPException(status_code=404, detail="entity not found")
@@ -294,6 +295,16 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
     embeddings = request.app.state.embeddings
     tracer = request.app.state.tracer
     cfg = request.app.state.cfg
+    tenant = security.tenant_of(request)
+    if "tenant" in (payload.filters or {}):
+        # The caller's tenant is the only scope; a filter cannot name another.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_arguments",
+                "message": "filters cannot name a tenant; the search is scoped to yours",
+            },
+        )
     correlation_id = request.headers.get("x-correlation-id") or f"vector-{uuid.uuid4()}"
 
     with tracer.start_as_current_span(
@@ -309,7 +320,7 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
         span.set_attribute("policy_revision", entitled.revision)
         span.set_attribute("entitled_classifications", len(entitled.classifications))
         hits: list = []
-        tombstoned_filtered = entitlement_filtered = scan_rounds = 0
+        tombstoned_filtered = entitlement_filtered = wrong_tenant = scan_rounds = 0
         emb = None
         if entitled.classifications:
             # Same query embedding profile as /retrieve, so both search the same space.
@@ -317,9 +328,14 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
                 cfg.embeddings.profile.query_prefix if cfg.retrieval.basics.query_prefix else ""
             )
             emb = await embeddings.embed(f"{prefix}{payload.query}")
-            hits, tombstoned_filtered, entitlement_filtered, scan_rounds = await _visible_hits(
-                request, emb.vector, payload, entitled.classifications
-            )
+            (
+                hits,
+                tombstoned_filtered,
+                entitlement_filtered,
+                wrong_tenant,
+                scan_rounds,
+            ) = await _visible_hits(request, emb.vector, payload, entitled.classifications, tenant)
+            count_wrong_tenant("vector_search", wrong_tenant)
         span.set_attribute("scan_rounds", scan_rounds)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         model = emb.model if emb else embeddings.model
@@ -332,12 +348,13 @@ async def vector_search(request: Request, payload: VectorSearchRequest) -> Vecto
         span.set_attribute("hits", len(hits))
         span.set_attribute("tombstoned_filtered", tombstoned_filtered)
         span.set_attribute("entitlement_filtered", entitlement_filtered)
+        span.set_attribute("wrong_tenant", wrong_tenant)
     observe_stage("vector_search", time.perf_counter() - t0)
 
     cost = (
         record_stage_tokens(
             stage="vector_search",
-            tenant=cfg.tenant,
+            tenant=tenant,
             tokens_in=emb.tokens_in,
             tokens_out=0,
             model=emb.model,
@@ -393,7 +410,8 @@ async def _visible_hits(
     vector: list[float],
     payload: VectorSearchRequest,
     classifications: frozenset[str],
-) -> tuple[list, int, int, int]:
+    tenant: str,
+) -> tuple[list, int, int, int, int]:
     """Up to `top_k` live, visible hits in fused-score order (design D4).
 
     Qdrant filters on the entitled classifications, so hidden points never
@@ -401,25 +419,28 @@ async def _visible_hits(
     are dropped afterwards; while that leaves fewer than `top_k` and Qdrant
     returned a full batch, ask again for twice as many points, up to
     `_VECTOR_SCAN_LIMIT`. Returns (hits, tombstoned_filtered,
-    entitlement_filtered, scan_rounds) for the last round.
+    entitlement_filtered, wrong_tenant, scan_rounds) for the last round.
     """
-    cfg = request.app.state.cfg
     limit = min(overfetch_limit(payload.top_k), _VECTOR_SCAN_LIMIT)
     rounds = 0
     while True:
         rounds += 1
         raw = await request.app.state.vector.search_all(
-            vector=vector, limit=limit, filters=payload.filters, classifications=classifications
+            vector=vector,
+            limit=limit,
+            tenant=tenant,
+            filters=payload.filters,
+            classifications=classifications,
         )
-        hits, tombstoned, hidden = await keep_visible_live(
+        hits, tombstoned, hidden, wrong_tenant = await keep_visible_live(
             raw,
             catalog=request.app.state.catalog,
-            tenant=cfg.tenant,
+            tenant=tenant,
             classifications=classifications,
             limit=payload.top_k,
         )
         if len(hits) >= payload.top_k or len(raw) < limit or limit >= _VECTOR_SCAN_LIMIT:
-            return hits, tombstoned, hidden, rounds
+            return hits, tombstoned, hidden, wrong_tenant, rounds
         limit = min(limit * 2, _VECTOR_SCAN_LIMIT)
 
 

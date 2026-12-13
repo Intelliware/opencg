@@ -15,7 +15,7 @@ from opencg_pipeline import app as app_module
 from opencg_pipeline import security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import EmbeddingResult
-from opencg_pipeline.storage.catalog import CatalogHit
+from opencg_pipeline.storage.catalog import CatalogHit, EntityState
 from opencg_shared import openCGConfig
 from opencg_shared.auth import hash_api_key
 from opentelemetry.sdk.trace import TracerProvider
@@ -80,14 +80,9 @@ class _Catalog:
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return self.hits
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return set(entity_ids)
-
-    async def live_entity_classifications(
-        self, *, tenant: str, entity_ids: list[str]
-    ) -> dict[str, str]:
-        known = {h.entity_id: h.classification for h in self.hits}
-        return {eid: known[eid] for eid in entity_ids if eid in known}
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        by_id = {h.entity_id: h.classification for h in self.hits}
+        return {eid: EntityState("default", None, by_id.get(eid, "internal")) for eid in entity_ids}
 
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return {}, {}
@@ -400,7 +395,7 @@ def test_vector_search_drops_unentitled_hits():
     seen: dict = {}
 
     class Vector:
-        async def search_all(self, *, vector, limit, filters=None, classifications=None):
+        async def search_all(self, *, vector, limit, tenant, filters=None, classifications=None):
             seen["classifications"] = classifications
             points = [
                 VectorHit(

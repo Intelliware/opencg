@@ -29,14 +29,6 @@ EXEMPT_PATHS = {"/readyz"}
 
 # (module file name, function) pairs not yet converted; phases 2, 3 and 6 empty it.
 PENDING: set[tuple[str, str]] = {
-    # phase 2: catalogue and Qdrant
-    ("admin_routes.py", "edit_entity_description"),
-    ("admin_routes.py", "get_entity"),
-    ("admin_routes.py", "list_entities"),
-    ("admin_routes.py", "list_entity_sources"),
-    ("admin_routes.py", "rate_understanding"),
-    ("admin_routes.py", "tombstone_entity"),
-    ("admin_routes.py", "vector_search"),
     # phase 3: graph
     ("entitlement.py", "entitle_graph"),
     ("routes.py", "create_vocabulary"),

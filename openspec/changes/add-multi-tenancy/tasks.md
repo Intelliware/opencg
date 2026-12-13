@@ -8,10 +8,10 @@
 
 ## 2. Catalogue and Qdrant
 
-- [ ] 2.1 `admin_routes.py`: entity list, detail, chunks, tombstone and `/search/vector` use `tenant_of`; another tenant's ID answers today's `404 entity not found` with no audit row; `/search/vector` answers a `tenant` filter with `422 invalid_arguments`, resolves candidate tenants from `entity_states` (not the Qdrant payload), and counts any wrong-tenant hits in `opencg_wrong_tenant_hits_total` (tests included)
-- [ ] 2.2 `storage/vector.py`: required `tenant` on `search` and `search_all`, the `must` tenant condition, rejection of a caller `tenant` filter, the `tenant` keyword payload index in `ensure_collection` and at pipeline start-up
-- [ ] 2.3 `storage/catalog.py`: `entity_states` (tenant, tombstoned_at per ID) replaces `live_entity_ids`; `CatalogHit` and the lexical query carry `e.tenant`. `stages/hybrid_retrieval.py`: tenant to the dense leg; `Candidate.tenant` from the row; `drop_tombstoned` splits `wrong_tenant` from tombstoned drops (span attribute, `opencg_wrong_tenant_hits_total` in `metrics.py`, error log when non-zero)
-- [ ] 2.4 Unit tests: fake pool binds the caller's tenant on each catalogue statement; Qdrant fake asserts the filter and the rejection
+- [x] 2.1 `admin_routes.py`: entity list, detail, chunks, tombstone and `/search/vector` use `tenant_of`; another tenant's ID answers today's `404 entity not found` with no audit row; `/search/vector` answers a `tenant` filter with `422 invalid_arguments`, resolves candidate tenants from `entity_states` (not the Qdrant payload), and counts any wrong-tenant hits in `opencg_wrong_tenant_hits_total` (tests included)
+- [x] 2.2 `storage/vector.py`: required `tenant` on `search` and `search_all`, the `must` tenant condition, rejection of a caller `tenant` filter, the `tenant` keyword payload index in `ensure_collection` and at pipeline start-up
+- [x] 2.3 `storage/catalog.py`: `entity_states` (tenant, tombstoned_at, classification per ID) replaces `live_entity_classifications` (`live_entity_ids` stays for ingestion's parent check in `sync.py`); `CatalogHit` and the lexical query carry `e.tenant`. `stages/hybrid_retrieval.py`: tenant to the dense leg; `Candidate.tenant` from the row; `drop_tombstoned` splits `wrong_tenant` from tombstoned drops (span attribute, `opencg_wrong_tenant_hits_total` in `metrics.py`, error log when non-zero)
+- [x] 2.4 Unit tests: fake pool binds the caller's tenant on each catalogue statement; Qdrant fake asserts the filter and the rejection
 
 ## 3. Graph
 

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from opencg_pipeline.stages import hybrid_retrieval
-from opencg_pipeline.storage.catalog import CatalogHit
+from opencg_pipeline.storage.catalog import CatalogHit, EntityState
 from opencg_pipeline.storage.vector import VectorHit
 
 
@@ -32,10 +33,12 @@ class _Vector:
         self._hits = hits
         self.limits: list[int] = []
         self.filters: list[Any] = []
+        self.tenants: list[str] = []
 
     async def search(
-        self, *, sources: Any, vector: list[float], limit: int, filters: Any = None
+        self, *, sources: Any, vector: list[float], limit: int, tenant: str, filters: Any = None
     ) -> list[VectorHit]:
+        self.tenants.append(tenant)
         self.limits.append(limit)
         self.filters.append(filters)
         return self._hits[:limit]
@@ -47,8 +50,13 @@ class _Catalog:
         self._lexical = lexical or []
         self.lexical_calls: list[dict[str, Any]] = []
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return {eid for eid in entity_ids if eid not in self._tombstoned}
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        return {
+            eid: EntityState(
+                "default", datetime.now(UTC) if eid in self._tombstoned else None, "internal"
+            )
+            for eid in entity_ids
+        }
 
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **kwargs: Any):
         self.lexical_calls.append({"query": query, "limit": limit, **kwargs})

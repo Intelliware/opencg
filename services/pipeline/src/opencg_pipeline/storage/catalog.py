@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import asyncpg
 
@@ -44,6 +44,15 @@ class CatalogHit:
     title: str | None
     text: str
     score: float
+    classification: str
+    tenant: str = ""
+
+
+class EntityState(NamedTuple):
+    """One catalogue row's tenant, tombstone and classification (no content)."""
+
+    tenant: str
+    tombstoned_at: datetime | None
     classification: str
 
 
@@ -731,26 +740,31 @@ class CatalogStore:
             rows = await conn.fetch(TERM_SUPPORT_SQL, query, texts, max_terms)
         return [(r["token"], int(r["fragments"])) for r in rows]
 
-    async def live_entity_classifications(
-        self, *, tenant: str, entity_ids: list[str]
-    ) -> dict[str, str]:
-        """`entity_id -> classification` for the subset of `entity_ids` that is live.
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        """`entity_id -> EntityState` for the IDs that exist, in any tenant.
 
-        Like `live_entity_ids`, plus the catalogue classification, so a hit
-        from the vector index can be checked against the catalogue (the source
-        of truth) rather than its Qdrant payload.
+        Deliberately not tenant-filtered: it is how a vector hit is checked
+        against the catalogue, the source of truth, so a hit from another
+        tenant is seen as such (add-multi-tenancy, design D4). It returns IDs
+        and states only, never content, and callers must drop other tenants'
+        rows before using a hit.
         """
         if not entity_ids:
             return {}
         pool = self._require_pool()
         sql = """
-        SELECT entity_id::text, classification
+        SELECT entity_id::text, tenant, tombstoned_at, classification
         FROM opencg.entity
-        WHERE tenant = $1 AND entity_id = ANY($2::uuid[]) AND tombstoned_at IS NULL
+        WHERE entity_id = ANY($1::uuid[])
         """
         async with pool.acquire() as conn:
-            rows = await conn.fetch(sql, tenant, entity_ids)
-        return {row["entity_id"]: row["classification"] for row in rows}
+            rows = await conn.fetch(sql, entity_ids)
+        return {
+            row["entity_id"]: EntityState(
+                row["tenant"], row["tombstoned_at"], row["classification"]
+            )
+            for row in rows
+        }
 
     async def supersession_links(
         self, *, tenant: str, entity_ids: list[str]
@@ -844,6 +858,7 @@ class CatalogStore:
                 text=r["body"],
                 score=float(r["rank"] or 0.0),
                 classification=r["classification"],
+                tenant=r["tenant"],
             )
             for r in rows
         ]
@@ -910,7 +925,7 @@ def lexical_search_sql(
     where.append(f"({vector} @@ (SELECT tsq FROM q) OR body % $2 OR title % $2)")
     sql = (
         f"WITH q(lexemes, tsq) AS ({tsq.strip()})\n"
-        "SELECT entity_id::text, source, source_uri, title, body, classification,\n"
+        "SELECT entity_id::text, tenant, source, source_uri, title, body, classification,\n"
         f"       ts_rank_cd({vector}, (SELECT tsq FROM q)) AS rank\n"
         "FROM opencg.entity\n"
         "WHERE " + "\n  AND ".join(where) + "\n"

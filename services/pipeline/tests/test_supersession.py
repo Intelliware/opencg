@@ -11,7 +11,7 @@ from opencg_pipeline import app as app_module
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_pipeline.stages import supersession
 from opencg_pipeline.stages.hybrid_retrieval import Candidate
-from opencg_pipeline.storage.catalog import CatalogHit
+from opencg_pipeline.storage.catalog import CatalogHit, EntityState
 from opencg_shared import metrics, openCGConfig
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -208,8 +208,8 @@ class _Catalog(_Links):
     async def lexical_search(self, **_kwargs):
         return self.hits
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return set(entity_ids)
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        return {eid: EntityState("default", None, "internal") for eid in entity_ids}
 
 
 class _Vector:
