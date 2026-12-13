@@ -30,6 +30,10 @@ export const PAGES = {
     description:
       "Connectors configured in this deploy. Run history is in-memory and will clear on service restart (durable history lands with a follow-up change).",
   },
+  connect: {
+    title: "Connect an AI tool",
+    description: "Add openCG to Claude, ChatGPT, VS Code, Cursor or any MCP client, with this deployment's address filled in.",
+  },
   help: {
     title: "Help and status",
     description: "Whether the services are answering, how to connect an AI tool, and every keyboard shortcut.",

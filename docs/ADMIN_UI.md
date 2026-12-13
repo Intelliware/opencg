@@ -6,7 +6,7 @@ This page explains how to find your way around openCG's admin UI, the web app at
 
 Every page has the same frame, so you always know where to look:
 
-- **The sidebar** on the left lists the six pages in three groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion). The current page is highlighted.
+- **The sidebar** on the left lists the seven pages in three groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect). The current page is highlighted.
 - **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
 - **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
 - **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
@@ -23,9 +23,18 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
 | Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
 | Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
-| Help and status (`/help`) | Check that the services are answering, connect an AI tool, and look up a shortcut |
+| Connect (`/connect`) | Add openCG to your AI tool: one-click installs for Claude, VS Code and Cursor, and step-by-step instructions for every client |
+| Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
+
+## Connecting an AI tool
+
+The Connect page shows this deployment's MCP endpoint, the address AI tools use to reach openCG, and a tab for each AI tool: Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients. Each tab's configuration already has your endpoint in it, with a copy button.
+
+Where a tool has an install link, its tab starts with a button: **Add to Claude** opens claude.ai's Add custom connector dialog with openCG filled in, **Install in VS Code** and **Add to Cursor** open those editors' install screens. You confirm in the tool before anything is added. ChatGPT has no install link, so its button opens ChatGPT's plugins page, with the name and address to paste. claude.ai and ChatGPT connect from their own servers, so their buttons stay off until the endpoint is a public HTTPS address.
+
+If your identity provider doesn't let tools register themselves, open "My administrator gave me a client ID" and enter the client ID and callback port you were given; every configuration updates, and the values stay in your browser. Send a colleague straight to their tool with a link such as `/connect?client=vscode`.
 
 ## The command palette
 
@@ -58,6 +67,7 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `G` then `E` | Go to Entities |
 | `G` then `Q` | Go to Queries |
 | `G` then `I` | Go to Ingestion |
+| `G` then `C` | Go to Connect |
 | `G` then `H` | Go to Help and status |
 | `/` | Focus the page's search field |
 | `[` | Collapse or expand the sidebar |
