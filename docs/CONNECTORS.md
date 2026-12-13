@@ -29,7 +29,7 @@ The cursor is any string that means "I have seen everything up to here", such as
 
 ## What a connector provides
 
-A connector is a subclass of `Connector` in `services/ingestion/src/opencg_ingestion/connectors/base.py`. It sets three class attributes and implements the methods below.
+A connector is a subclass of `Connector` in `services/ingestion/src/opencg_ingestion/connectors/base.py`. It sets class attributes (`name` and `options_model` are required) and implements the methods below.
 
 | Member | Required | What it does |
 |---|---|---|
@@ -79,7 +79,7 @@ Do these in order. Each step says how to tell it worked.
 1. **Propose it.** A new connector is a feature, so it goes through the OpenSpec workflow in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and gets a roadmap item first. You are done when `openspec validate <change-name> --strict` passes.
 2. **Create the module** at `services/ingestion/src/opencg_ingestion/connectors/<name>.py` with an options model and a `Connector` subclass. Read [`git.py`](../services/ingestion/src/opencg_ingestion/connectors/git.py) first: it is the worked example, and it shows a cursor, deletions and secrets handling together.
 3. **Choose the URI prefix.** Every item's URI is `<name>://` followed by something that identifies the source, ending in `/`. Return it from `uri_prefix_for`. Every `ItemRef` and every `Document` URI must start with it.
-4. **Implement `discover`, `fetch` and `metadata`.** Give each `Document` a `source_uri` equal to its `ItemRef` URI, an `entity_id` from `stable_entity_id(self.tenant, uri)`, and a `content_hash` from `content_hash(bytes)`. Set the `classification_key` in `metadata` to whatever the source calls the item's sensitivity, or `None`.
+4. **Implement `discover`, `fetch` and `metadata`.** Give each `Document` a `source` equal to `self.name`, a `source_uri` equal to its `ItemRef` URI, an `entity_id` from `stable_entity_id(self.tenant, uri)`, and a `content_hash` from `content_hash(bytes)`. Set the `classification_key` in `metadata` to whatever the source calls the item's sensitivity, or `None`.
 5. **Add `list_changes`** if the source can tell you what changed. Return the new cursor, the URIs deleted since the old one, and `complete=True` only when the listing covers the whole source.
 6. **Register it** in `CONNECTORS` in [`connectors/registry.py`](../services/ingestion/src/opencg_ingestion/connectors/registry.py). If the name is in `DEFERRED`, remove that entry. You are done when `GET /connectors` on the ingestion service lists it.
 7. **Test it** with `check_connector_contract` (see below), plus tests for your own parsing. You are done when `uv run --package opencg-ingestion pytest services/ingestion/tests -q -k <name>` passes.

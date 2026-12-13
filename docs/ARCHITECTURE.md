@@ -34,12 +34,12 @@ flowchart TB
 
 | Layer | What it is for | In openCG | State |
 |---|---|---|---|
-| Sources and ingestion | Pull documents from where they live and cut them into chunks with metadata | The ingestion service and its connectors; Git is built, more are on the roadmap | Built: Git. Planned: [`ROADMAP.md`](../ROADMAP.md#add-custom-api-connector) |
+| Sources and ingestion | Pull documents from where they live and cut them into chunks with metadata | The ingestion service and its connectors; Git, custom API and web are built, more are on the roadmap | Built: Git, custom API, web. Planned: [`ROADMAP.md`](../ROADMAP.md#add-sharepoint-connector) |
 | Catalogue, vectors and graph | Store what was ingested so it can be searched and reasoned over | Postgres (catalogue and full text), Apache AGE (graph) and Qdrant (vectors) | Built |
 | Identity | Say who is asking | OIDC access tokens, or a stub identity in `none` mode | Built |
 | Retrieval, entitlement and assembly | Find relevant passages, remove what the caller may not see, fit the rest to a token budget | The pipeline service's stages, with OPA deciding entitlement; the intent stage is not built | Built. Planned: [`ROADMAP.md`](../ROADMAP.md#add-intent-classifier) |
 | Audit | Record what was returned and why | The append-only audit log in Postgres | Built |
-| Model providers | Supply embeddings, chat and reranking from interchangeable servers | Ollama and an OpenAI-compatible server; see [`MODEL_PROVIDERS.md`](./MODEL_PROVIDERS.md) | Built |
+| Model providers | Supply embeddings, chat and reranking from interchangeable servers | Ollama, an OpenAI-compatible server and a rerank API; see [`MODEL_PROVIDERS.md`](./MODEL_PROVIDERS.md) | Built |
 | Observability | Show what each stage did, how long it took and what it cost | OpenTelemetry in every service; Prometheus, Tempo and Grafana in an opt-in overlay | Built |
 | MCP surface | Give any AI tool one standard way in | The MCP server | Built |
 | Background enrichment | Keep the graph and metadata fresh without a new ingest | Ingest-time extraction exists; the continuous worker is not built | Planned: [`ROADMAP.md`](../ROADMAP.md#add-background-enrichment) |
