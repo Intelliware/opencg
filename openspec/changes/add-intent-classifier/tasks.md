@@ -4,10 +4,10 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 1. Configuration and the intent endpoint
 
-- [ ] 1.1 `packages/shared-py/src/opencg_shared/config.py`: `RetrievalIntentPlanCfg` (dense, keyword, graph_depth with bounds), `RetrievalIntentRuleCfg` (pattern compiled at load, intent), `RetrievalIntentCfg` (`enabled=False`, `timeout_seconds=5`, `max_query_chars=2000`, `rules=[]`, `sources={}`, `source_boost=1.5`, `plans` with the D1 table); validators for the five labels, both-zero weights and invalid rules (design D1, D6).
-- [ ] 1.2 Same file: `ProvidersCfg.intent: ProviderEndpoint | None`; add `"intent": "ollama"` to `DEFAULT_ADAPTERS` and `intent` to the `ollama` and `openai-compatible` sets in `ADAPTER_CAPABILITIES` (both tables, or the `_adapters_serve_their_capability` validator refuses every intent endpoint), so `endpoint_for("intent")` and the validator work unchanged (design D5).
-- [ ] 1.3 `opencg.yaml`: the `retrieval.intent` block (off) and a commented `providers.intent` example; `.env.example`: commented `OPENCG__RETRIEVAL__INTENT__ENABLED` and `OPENCG__PROVIDERS__INTENT__*` lines with `<API_KEY>` placeholders.
-- [ ] 1.4 `packages/shared-py/tests/`: config tests for every scenario under "Intent labels and the plan table", "Intent skip rules" (invalid rule) and "Intent endpoint".
+- [x] 1.1 `packages/shared-py/src/opencg_shared/config.py`: `RetrievalIntentPlanCfg` (dense, keyword, graph_depth with bounds), `RetrievalIntentRuleCfg` (pattern compiled at load, intent), `RetrievalIntentCfg` (`enabled=False`, `timeout_seconds=5`, `max_query_chars=2000`, `rules=[]`, `sources={}`, `source_boost=1.5`, `plans` with the D1 table); validators for the five labels, both-zero weights and invalid rules (design D1, D6).
+- [x] 1.2 Same file: `ProvidersCfg.intent: ProviderEndpoint | None`; add `"intent": "ollama"` to `DEFAULT_ADAPTERS` and `intent` to the `ollama` and `openai-compatible` sets in `ADAPTER_CAPABILITIES` (both tables, or the `_adapters_serve_their_capability` validator refuses every intent endpoint), so `endpoint_for("intent")` and the validator work unchanged (design D5).
+- [x] 1.3 `opencg.yaml`: the `retrieval.intent` block (off) and a commented `providers.intent` example; `.env.example`: commented `OPENCG__RETRIEVAL__INTENT__ENABLED` and `OPENCG__PROVIDERS__INTENT__*` lines with `<API_KEY>` placeholders.
+- [x] 1.4 `packages/shared-py/tests/`: config tests for every scenario under "Intent labels and the plan table", "Intent skip rules" (invalid rule) and "Intent endpoint".
 
 ## 2. Registry and weighted fusion
 

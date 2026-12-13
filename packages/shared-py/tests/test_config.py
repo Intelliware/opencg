@@ -887,3 +887,100 @@ def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
                 },
             }
         )
+
+
+def _intent_cfg(tmp_path, body: str):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(body)
+    return load_config(cfg_file)
+
+
+def test_intent_defaults_off_with_the_shipped_plan_table(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config()
+    intent = cfg.retrieval.intent
+    assert intent.enabled is False
+    assert intent.timeout_seconds == 5 and intent.max_query_chars == 2000
+    assert intent.rules == [] and intent.sources == {} and intent.source_boost == 1.5
+    assert set(intent.plans) == {"lookup", "conceptual", "code", "relational", "general"}
+    assert (intent.plans["lookup"].dense, intent.plans["lookup"].keyword) == (0.7, 1.3)
+    assert intent.plans["relational"].graph_depth == 1
+    assert cfg.providers.intent is None
+
+
+def test_repo_config_intent_block_matches_the_defaults():
+    repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    from opencg_shared.config import openCGConfig
+
+    assert repo_cfg.retrieval.intent == openCGConfig().retrieval.intent
+
+
+def test_intent_env_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__TIMEOUT_SECONDS", "2")
+    cfg = _intent_cfg(tmp_path, "tenant: acme\n")
+    assert cfg.retrieval.intent.enabled is True
+    assert cfg.retrieval.intent.timeout_seconds == 2
+
+
+@pytest.mark.parametrize(
+    "plans, needle",
+    [
+        ("  plans:\n    lookup: {dense: 1, keyword: 1}\n", "missing"),
+        (
+            "  plans:\n    lookup: {dense: 5, keyword: 1}\n    conceptual: {}\n    code: {}\n"
+            "    relational: {}\n    general: {}\n",
+            "dense",
+        ),
+        (
+            "  plans:\n    lookup: {}\n    conceptual: {}\n    code: {dense: 0, keyword: 0}\n"
+            "    relational: {}\n    general: {}\n",
+            "can't both be 0",
+        ),
+        (
+            "  plans:\n    lookup: {}\n    conceptual: {}\n    code: {}\n"
+            "    relational: {graph_depth: 3}\n    general: {}\n",
+            "graph_depth",
+        ),
+    ],
+)
+def test_invalid_plan_table_is_refused(tmp_path, plans, needle):
+    with pytest.raises(ValidationError) as err:
+        _intent_cfg(tmp_path, "retrieval:\n  intent:\n" + "".join("  " + ln + "\n" for ln in plans.splitlines()))
+    assert needle in str(err.value)
+    if needle == "can't both be 0":
+        assert "plans.code" in str(err.value)
+
+
+def test_intent_rules_validate_at_load(tmp_path):
+    cfg = _intent_cfg(
+        tmp_path,
+        "retrieval:\n  intent:\n    rules:\n      - {pattern: '::', intent: code}\n",
+    )
+    assert cfg.retrieval.intent.rules[0].intent == "code"
+    with pytest.raises(ValidationError, match="invalid pattern"):
+        _intent_cfg(tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: '([', intent: code}\n")
+    with pytest.raises(ValidationError, match="unknown intent"):
+        _intent_cfg(tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: x, intent: data}\n")
+
+
+def test_intent_endpoint_defaults_to_ollama_and_validates(tmp_path):
+    cfg = _intent_cfg(
+        tmp_path,
+        "providers:\n  intent: {provider: ollama, base_url: 'http://ollama:11434', model: 'gemma3:4b'}\n",
+    )
+    endpoint = cfg.endpoint_for("intent")
+    assert endpoint.adapter == "ollama" and endpoint.model == "gemma3:4b"
+    other = _intent_cfg(
+        tmp_path,
+        "providers:\n  intent: {provider: vllm, adapter: openai-compatible,"
+        " base_url: 'http://vllm:8000/v1', model: qwen3-8b}\n",
+    )
+    assert other.endpoint_for("intent").adapter == "openai-compatible"
+    assert _intent_cfg(tmp_path, "tenant: x\n").endpoint_for("intent") is None
+    with pytest.raises(ValidationError) as err:
+        _intent_cfg(
+            tmp_path,
+            "providers:\n  intent: {adapter: rerank-api, base_url: 'http://r', model: m}\n",
+        )
+    assert "intent" in str(err.value) and "ollama, openai-compatible" in str(err.value)

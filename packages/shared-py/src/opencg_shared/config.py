@@ -56,13 +56,14 @@ _LOGGED_LABEL_RESOLUTIONS: set[str] = set()
 # The adapters and the capabilities each serves. The pipeline's registry maps every
 # pair to a client class; a test keeps the two in step.
 ADAPTER_CAPABILITIES: dict[str, frozenset[str]] = {
-    "ollama": frozenset({"embeddings", "chat"}),
-    "openai-compatible": frozenset({"embeddings", "chat"}),
+    "ollama": frozenset({"embeddings", "chat", "intent"}),
+    "openai-compatible": frozenset({"embeddings", "chat", "intent"}),
     "rerank-api": frozenset({"rerank"}),
 }
 DEFAULT_ADAPTERS: dict[str, str] = {
     "embeddings": "ollama",
     "chat": "ollama",
+    "intent": "ollama",
     "rerank": "rerank-api",
 }
 
@@ -123,6 +124,9 @@ class ProvidersCfg(BaseModel):
     chat: ProviderEndpoint | None = None
     # The cross-encoder behind the rerank stage (add-rerank-and-compression).
     rerank: ProviderEndpoint | None = None
+    # The chat model behind intent classification (add-intent-classifier). It never
+    # falls back to `chat`: turning the classifier on sends every query here.
+    intent: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
     @model_validator(mode="after")
@@ -204,6 +208,80 @@ class RetrievalSupersessionCfg(BaseModel):
     enabled: bool = True
 
 
+INTENT_LABELS = ("lookup", "conceptual", "code", "relational", "general")
+
+
+class RetrievalIntentPlanCfg(BaseModel):
+    """What one intent label does to retrieval (add-intent-classifier, design D1)."""
+
+    dense: float = Field(default=1.0, ge=0, le=4)
+    keyword: float = Field(default=1.0, ge=0, le=4)
+    graph_depth: int = Field(default=0, ge=0, le=2)
+
+    @model_validator(mode="after")
+    def _a_leg_must_run(self) -> RetrievalIntentPlanCfg:
+        if self.dense == 0 and self.keyword == 0:
+            raise ValueError("dense and keyword weights can't both be 0")
+        return self
+
+
+class RetrievalIntentRuleCfg(BaseModel):
+    """A skip rule: a query matching `pattern` gets `intent` with no model call (D6)."""
+
+    pattern: str
+    intent: str
+
+    @field_validator("pattern")
+    @classmethod
+    def _pattern_compiles(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"invalid pattern {value!r}: {exc}") from exc
+        return value
+
+    @field_validator("intent")
+    @classmethod
+    def _known_intent(cls, value: str) -> str:
+        if value not in INTENT_LABELS:
+            raise ValueError(f"unknown intent {value!r}; use one of: {', '.join(INTENT_LABELS)}")
+        return value
+
+
+def _default_intent_plans() -> dict[str, RetrievalIntentPlanCfg]:
+    return {
+        "lookup": RetrievalIntentPlanCfg(dense=0.7, keyword=1.3),
+        "conceptual": RetrievalIntentPlanCfg(dense=1.3, keyword=0.7),
+        "code": RetrievalIntentPlanCfg(dense=0.8, keyword=1.2),
+        "relational": RetrievalIntentPlanCfg(dense=1.0, keyword=1.0, graph_depth=1),
+        "general": RetrievalIntentPlanCfg(dense=1.0, keyword=1.0),
+    }
+
+
+class RetrievalIntentCfg(BaseModel):
+    """Stage 2, intent classification (add-intent-classifier). Off until its benchmark row is kept."""
+
+    enabled: bool = False
+    timeout_seconds: float = Field(default=5.0, gt=0)
+    max_query_chars: int = Field(default=2000, ge=1)
+    rules: list[RetrievalIntentRuleCfg] = Field(default_factory=list)
+    # Source label -> one-line description shown to the classifier (a soft boost, D4).
+    sources: dict[str, str] = Field(default_factory=dict)
+    source_boost: float = Field(default=1.5, ge=1, le=4)
+    plans: dict[str, RetrievalIntentPlanCfg] = Field(default_factory=_default_intent_plans)
+
+    @model_validator(mode="after")
+    def _plans_cover_every_label(self) -> RetrievalIntentCfg:
+        missing = [label for label in INTENT_LABELS if label not in self.plans]
+        extra = [label for label in self.plans if label not in INTENT_LABELS]
+        if missing or extra:
+            raise ValueError(
+                "retrieval.intent.plans needs exactly the labels "
+                f"{', '.join(INTENT_LABELS)} (missing: {missing or 'none'}; unknown: {extra or 'none'})"
+            )
+        return self
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -217,6 +295,7 @@ class RetrievalCfg(BaseModel):
     compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
 
     coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
+    intent: RetrievalIntentCfg = Field(default_factory=RetrievalIntentCfg)
 
 
 DEFAULT_ROUTING_CUES = (
@@ -656,7 +735,7 @@ class openCGConfig(BaseModel):
         )
 
     def endpoint_for(self, capability: str) -> ProviderEndpoint | None:
-        """The resolved endpoint for `embeddings`, `chat` or `rerank`, adapter filled in."""
+        """The resolved endpoint for `embeddings`, `chat`, `intent` or `rerank`, adapter filled in."""
         if capability == "embeddings":
             return self.embeddings_endpoint()
         configured: ProviderEndpoint | None = getattr(self.providers, capability)
