@@ -699,7 +699,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-local-prod-profile
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: deployment
 - **Depends on:** isolate-service-env, restrict-dynamic-client-registration
