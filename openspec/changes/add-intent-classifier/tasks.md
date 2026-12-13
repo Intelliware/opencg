@@ -39,10 +39,10 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 6. Live-stack checks and the benchmark row
 
-- [ ] 6.1 With the switch off: `make smoke` and `make e2e` pass unchanged.
-- [ ] 6.2 With the switch on and `providers.intent` set: a smoke check that `/retrieve` returns an `intent` usage entry, the audit row carries `intent_plan.outcome`, and the counter moves; then point `providers.intent` at an unreachable URL and check `/retrieve` still returns 200 with `fallback_error`.
-- [ ] 6.3 Development-slice rows for `A4-intent` to tune the plan table (design D10); record the chosen table in `opencg.yaml` and the design.
-- [ ] 6.4 Evaluation run (three runs) against the ledger's reference row; record the keep decision in the ledger. Keep the default off unless the row is kept; a kept row's default flip is its own pull request (design D10, open question 3).
+- [ ] 6.1 With the switch off: `make smoke` and `make e2e` pass unchanged. (Owner, live stack: `make up-d && make smoke && make e2e`.)
+- [ ] 6.2 (Owner, live stack: set `OPENCG__RETRIEVAL__INTENT__ENABLED=true` and `OPENCG__PROVIDERS__INTENT__*` in `.env`, then `make up-d`, extend `tests/smoke/run.sh` and run `make smoke`; this smoke check isn't written yet.) With the switch on and `providers.intent` set: a smoke check that `/retrieve` returns an `intent` usage entry, the audit row carries `intent_plan.outcome`, and the counter moves; then point `providers.intent` at an unreachable URL and check `/retrieve` still returns 200 with `fallback_error`.
+- [ ] 6.3 (Owner, paid: `make bench` with the `A4-intent` configuration.) Development-slice rows for `A4-intent` to tune the plan table (design D10); record the chosen table in `opencg.yaml` and the design.
+- [ ] 6.4 (Owner, paid: `make bench` three times, then `make bench-report`.) Evaluation run (three runs) against the ledger's reference row; record the keep decision in the ledger. Keep the default off unless the row is kept; a kept row's default flip is its own pull request (design D10, open question 3).
 
 ## 7. Archive
 
