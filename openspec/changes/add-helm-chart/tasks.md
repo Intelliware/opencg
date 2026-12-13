@@ -27,9 +27,9 @@
 
 ## 4. Schema Job and registration test
 
-- [ ] 4.1 `templates/schema-job.yaml` and its script ConfigMap: hook annotations, advisory lock, `opencg_meta.schema_files`, apply-once with checksum check, skip `*.sh` (design D8); `schema.enabled` toggle.
-- [ ] 4.2 `templates/tests/registration-test.yaml`: discovery, anonymous registration refused (delete any client created), MCP protected-resource metadata (design D9); names and status codes only.
-- [ ] 4.3 Unit-test the schema script's decision logic and the test script's output with stubs in `scripts/tests/` (no database, no network).
+- [ ] 4.1 (template written; unrendered, `helm lint`/`helm template` is an owner step; its script is unit-tested) `templates/schema-job.yaml` and its script ConfigMap: hook annotations, advisory lock, `opencg_meta.schema_files`, apply-once with checksum check, skip `*.sh` (design D8); `schema.enabled` toggle.
+- [ ] 4.2 (template written; unrendered, `helm lint`/`helm template` is an owner step; its script is unit-tested) `templates/tests/registration-test.yaml`: discovery, anonymous registration refused (delete any client created), MCP protected-resource metadata (design D9); names and status codes only.
+- [x] 4.3 Unit-test the schema script's decision logic and the test script's output with stubs in `scripts/tests/` (no database, no network).
 
 ## 5. Offline checks and CI
 

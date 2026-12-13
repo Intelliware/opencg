@@ -63,7 +63,12 @@ def expected() -> dict[Path, bytes]:
 
 
 def existing() -> set[Path]:
-    return {p for p in FILES.rglob("*") if p.is_file()} if FILES.exists() else set()
+    # files/scripts/ holds hand-written scripts, not copies.
+    if not FILES.exists():
+        return set()
+    return {
+        p for p in FILES.rglob("*") if p.is_file() and "scripts" not in p.relative_to(FILES).parts
+    }
 
 
 def main(argv: list[str]) -> int:
