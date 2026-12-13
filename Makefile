@@ -1,9 +1,14 @@
 SHELL := /bin/bash
-COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env
-# OPTIONAL observability overlay (Prometheus, Tempo, Grafana): only `make up-obs`
+# The bundled Keycloak's secrets live in .env.keycloak (split-keycloak-env).
+# Compose reads it, when it exists, only to fill in variables. The test runs in
+# the recipe's shell, not at parse time, so a run that has just created the file
+# (scripts/keycloak-env.sh) passes it on.
+KC_ENV_FILE := $$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')
+COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env $(KC_ENV_FILE)
+# OPTIONAL observability overlay (Prometheus, Tempo, Loki, Grafana): only `make up-obs`
 # and `make smoke-obs` apply it. See docs/OPERATIONS.md § Observability.
 COMPOSE_OBS := docker compose -f infra/compose/docker-compose.yml \
-	-f infra/compose/docker-compose.observability.yml --env-file .env
+	-f infra/compose/docker-compose.observability.yml --env-file .env $(KC_ENV_FILE)
 # Pinned so local runs and CI validate with the same OpenSpec and gitleaks.
 OPENSPEC := npx -y @fission-ai/openspec@1.4.1
 GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
@@ -14,18 +19,33 @@ OPA_RUN := docker run --rm -v "$(CURDIR)/infra/opa:/policy:ro" -w /policy $(OPA_
 # The bundled Keycloak (compose profile `idp`) starts only when
 # OPENCG__AUTH__MODE=oidc and the issuer is unset or points at it (localhost /
 # 127.0.0.1 on the Keycloak host port, or the `keycloak` service). The shell
-# environment wins over .env, as it does for docker compose itself.
-env_value = $(or $($(1)),$(shell sed -n 's/^[[:space:]]*$(1)=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'"))
+# environment wins over .env, even when empty, as it does for docker compose
+# itself. .env is read the way Compose reads it (kenv_get in
+# scripts/keycloak-env.sh: `export`, spaces around `=`, one layer of quotes, CRLF,
+# inline ` #` comments, last one wins). Use the result only in Make functions:
+# a value can hold quotes or `$(...)`, so never paste it into a recipe's shell.
+env_value = $(if $(filter undefined,$(origin $(1))),$(shell . ./scripts/keycloak-env.sh && kenv_get .env '$(1)' 2>/dev/null),$(value $(1)))
 AUTH_MODE := $(call env_value,OPENCG__AUTH__MODE)
 OIDC_ISSUER := $(call env_value,OPENCG__AUTH__OIDC__ISSUER)
 KEYCLOAK_HOST_PORT := $(or $(call env_value,OPENCG__KEYCLOAK__HOST_PORT),8380)
 BUNDLED_ISSUER := $(strip $(findstring //localhost:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //127.0.0.1:$(KEYCLOAK_HOST_PORT)/,$(OIDC_ISSUER))$(findstring //keycloak:,$(OIDC_ISSUER)))
 BUNDLED_IDP := $(if $(filter oidc,$(AUTH_MODE)),$(if $(OIDC_ISSUER),$(BUNDLED_ISSUER),yes))
-PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp)
-# down/down-v always name `idp` so a Keycloak started earlier is removed too.
-PROFILES_ALL := --profile dev --profile idp
+# RERANK=1 adds the optional `reranker` service (compose profile `rerank`) that the
+# pipeline's rerank stage calls when OPENCG__RETRIEVAL__RERANK__ENABLED=true.
+RERANK_PROFILE := $(if $(filter 1,$(RERANK)),--profile rerank)
+PROFILES := --profile dev $(if $(BUNDLED_IDP),--profile idp) $(RERANK_PROFILE)
+# Preflight before anything starts the stack: refuses Keycloak secrets left in
+# .env and, with --keycloak, creates .env.keycloak (dev/test) and Keycloak's
+# database. See scripts/keycloak-env.sh.
+KEYCLOAK_ENV := ./scripts/keycloak-env.sh
+KEYCLOAK_FLAG := $(if $(BUNDLED_IDP),--keycloak)
+# e2e and e2e-ui start Keycloak themselves unless OPENCG_TEST_AUTH_MODE=none.
+E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TEST_AUTH_MODE),oidc))),--keycloak)
+# down/down-v always name `idp` and `rerank` so a Keycloak or reranker started
+# earlier is removed too.
+PROFILES_ALL := --profile dev --profile idp --profile rerank
 
-.PHONY: help bootstrap up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook check-agent-guides check-docs check-dashboards check-roadmap openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target
+.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -36,13 +56,16 @@ bootstrap: ## Install JS + Python deps (incl. dev tools: pytest, ruff, Playwrigh
 	pnpm --filter @opencg/admin-ui exec playwright install chromium
 
 up: ## Start the dev stack (foreground)
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up
 
-up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode)
+up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode; RERANK=1 adds the reranker)
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
-up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~700 MB more RAM)
+up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
 	@./scripts/check-grafana-exposure.sh
+	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE_OBS) $(PROFILES) up -d --wait
 
 # The observability overlay's files are passed too, so its containers and
@@ -51,7 +74,7 @@ up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~70
 down: ## Stop the stack (and any overlay, incl. observability) and remove containers
 	$(COMPOSE_OBS) $(PROFILES_ALL) down --remove-orphans
 
-down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Grafana data
+down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Loki/Grafana data
 	$(COMPOSE_OBS) $(PROFILES_ALL) down -v --remove-orphans
 
 logs: ## Tail logs
@@ -63,11 +86,14 @@ ps: ## List services
 # Init scripts run only when the Postgres volume is first created. This applies
 # one of them (all are re-runnable) to an existing volume, as the superuser the
 # image created. .sh scripts run in the container's shell with its environment.
+# 015_keycloak_db.sh goes through scripts/keycloak-env.sh, which first gives
+# Postgres the Keycloak database password from .env.keycloak.
 db-apply: ## Apply an init script to an existing Postgres volume: `make db-apply SQL=070_access_audit.sql`
 	@test -n "$(SQL)" || { echo "usage: make db-apply SQL=<file in infra/postgres/init>" >&2; exit 2; }
 	@f="infra/postgres/init/$(notdir $(SQL))"; test -f "$$f" || { echo "no such init script: $$f" >&2; exit 2; }; \
 	echo "applying $$f"; \
 	case "$$f" in \
+	  */015_keycloak_db.sh) $(KEYCLOAK_ENV) --keycloak ;; \
 	  *.sql) $(COMPOSE) --profile dev exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < "$$f" ;; \
 	  *.sh)  $(COMPOSE) --profile dev exec -T postgres bash -s < "$$f" ;; \
 	  *) echo "unsupported init script type: $$f" >&2; exit 2 ;; \
@@ -117,37 +143,65 @@ format:
 ingest-git: ## Ingest a git repo: `make ingest-git REPO=https://github.com/...`
 	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli git "$(REPO)"
 
+backfill-descriptions: ## Recompute entity descriptions from stored bodies (`DRY_RUN=1` writes nothing)
+	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-descriptions $(if $(DRY_RUN),--dry-run,)
+
+backfill-understanding: ## Generate document understandings with the chat model (`LIMIT=`, `FORCE=1`, `DRY_RUN=1`)
+	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-understanding $(if $(LIMIT),--limit $(LIMIT),) $(if $(FORCE),--force,) $(if $(DRY_RUN),--dry-run,)
+
 smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_MODE=oidc (default) or none)
 	./tests/smoke/run.sh
+
+# Throwaway Postgres + Keycloak in their own compose projects and ports, from a
+# generated env file: never reads .env or touches the dev stack. (Make itself
+# still reads the three auth and port settings above from .env, as for every
+# target; nothing here exports them, and the script drops OPENCG__* anyway.)
+idp-prod-check: ## Prove the bundled Keycloak refuses anonymous client registration in production and with OPENCG__ENVIRONMENT unset
+	./tests/smoke/idp-prod-check.sh
+
+# One-time step for a staging/production realm imported before anonymous
+# registration was turned off there (docs/OPERATIONS.md). Runs against the running
+# stack's keycloak; deletes nothing. IDP_ADMIN_USER / IDP_ADMIN_PASSWORD replace
+# the bootstrap admin; they are passed by name, never on a command line, and
+# whenever either is set, so the script can refuse one without the other.
+# $(value ...) tests them without expanding them: a `$(...)` in a password
+# would otherwise run when make reads this line.
+idp-restrict-registration: ## Turn anonymous client registration off in an existing bundled-Keycloak realm, then list unexpected clients
+	$(COMPOSE) $(PROFILES_ALL) exec -T $(if $(or $(value IDP_ADMIN_USER),$(value IDP_ADMIN_PASSWORD)),-e IDP_ADMIN_USER -e IDP_ADMIN_PASSWORD) keycloak \
+		sh -s < infra/keycloak/restrict-registration.sh
 
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
 
-smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Grafana)
+smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Loki, Grafana)
 	SMOKE_OBS=1 ./tests/smoke/run.sh
 
 e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST_AUTH_MODE=oidc (default) or none
+	@$(KEYCLOAK_ENV) $(E2E_KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d --wait --no-recreate
 	pnpm --filter @opencg/admin-ui e2e
 
 # Demo (add-showcase-seed-packs; docs/DEMO.md): the stack in oidc mode with the
 # bundled Keycloak and the demo overlay, which mounts demo/packs into ingestion.
-# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo.
+# OBS=1 adds the observability overlay (Prometheus, Tempo, Loki, Grafana) to the demo,
+# and RERANK=1 the reranker.
 DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \
 	$(if $(OBS),-f infra/compose/docker-compose.observability.yml) \
-	--env-file .env --profile dev --profile idp
+	--env-file .env $(KC_ENV_FILE) --profile dev --profile idp $(RERANK_PROFILE)
 PACK ?= all
 
-demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana)
-	@test "$(call env_value,OPENCG__ENVIRONMENT)" = dev || { echo "✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got '$(or $(call env_value,OPENCG__ENVIRONMENT),production)')" >&2; exit 1; }
+demo-up: ## Start the demo stack (oidc mode, bundled Keycloak, demo overlay; OBS=1 adds Grafana, RERANK=1 the reranker)
+	@env="$${OPENCG__ENVIRONMENT-$$(. ./scripts/keycloak-env.sh && kenv_get .env OPENCG__ENVIRONMENT 2>/dev/null)}"; \
+	[ "$$env" = dev ] || { printf '✗ demo tooling runs only with OPENCG__ENVIRONMENT=dev (got %s)\n' "'$${env:-production}'" >&2; exit 1; }
 	$(if $(OBS),@./scripts/check-grafana-exposure.sh)
+	@$(KEYCLOAK_ENV) --keycloak
 	@test -f demo/.api-keys.json || echo '[]' > demo/.api-keys.json
 	@mkdir -p demo/.corpus
 	$(DEMO_COMPOSE) up -d --wait
 
-demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus
-	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" ./demo/scripts/seed.sh $(PACK)
+demo-seed: ## Seed demo personas and packs (PACK=wealth|payments|retail|all); CORPUS=juniper-bay[@<version>] adds the bulk corpus; PUBLIC_SET=<name> seeds a public benchmark set alone
+	CORPUS="$(CORPUS)" CORPUS_DIR="$(CORPUS_DIR)" CORPUS_EXTRACT="$(CORPUS_EXTRACT)" PUBLIC_SET="$(PUBLIC_SET)" ./demo/scripts/seed.sh $(PACK)
 
 demo-reset: ## Tombstone a demo pack's entities and concepts: make demo-reset PACK=...
 	./demo/scripts/reset.sh $(PACK)
@@ -174,6 +228,20 @@ bench-report: ## Score a run offline: make bench-report RUN=<id> [BASELINE=<id>]
 	  $(if $(filter 1,$(REFRESH_REFERENCE)),--refresh-reference) \
 	  $(if $(CORPUS_DIR),--corpus-dir $(CORPUS_DIR))
 
+# Public benchmark sets (add-public-benchmarks; docs/BENCHMARK.md), by hand, never in CI.
+BENCH_PUBLIC_ARGS = $(if $(SET),--set $(SET)) $(if $(ARMS),--arms $(ARMS)) \
+	$(if $(MODELS),--models $(MODELS)) $(if $(RUNS),--runs $(RUNS)) $(if $(SAMPLE),--sample $(SAMPLE)) \
+	$(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME)) \
+	$(if $(filter 1,$(RETRY_MISSING)),--retry-missing) $(if $(CONCURRENCY),--concurrency $(CONCURRENCY))
+bench-public: ## Run a public set by hand: make bench-public SET=multihop-rag|fiqa [ARMS=...] [SAMPLE=...] (see docs/BENCHMARK.md)
+	@test -n "$(SET)$(RESUME)" || { echo "usage: make bench-public SET=<name>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-run $(BENCH_PUBLIC_ARGS)
+
+bench-public-report: ## Score a public run offline: make bench-public-report RUN=<id> [BASELINE=<id>]
+	@test -n "$(RUN)" || { echo "usage: make bench-public-report RUN=<run-id>" >&2; exit 2; }
+	uv run --project bench --frozen python -m opencg_bench public-report --run $(RUN) \
+	  $(if $(BASELINE),--baseline $(BASELINE))
+
 bench-target: ## Fix a change's target metric before its scored run: make bench-target ARM=A4-<name> TARGET=<metric>
 	@test -n "$(ARM)" && test -n "$(TARGET)" || { echo "usage: make bench-target ARM=<A4 arm> TARGET=<metric>" >&2; exit 2; }
 	uv run --project bench --frozen python -m opencg_bench target --arm $(ARM) --target $(TARGET)
@@ -186,11 +254,15 @@ hydration-stress: ## Admin UI hydration stress check (needs a seeded stack; BROW
 		pnpm --filter @opencg/admin-ui exec node scripts/hydration-stress.cjs
 
 e2e-ui: ## Playwright UI mode; leaves the e2e overlay applied between runs
+	@$(KEYCLOAK_ENV) $(E2E_KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d --wait --no-recreate
 	E2E_KEEP_OVERLAY=1 pnpm --filter @opencg/admin-ui e2e:ui
 
 storybook: ## Build the admin UI Storybook (static output is gitignored)
 	pnpm --filter @opencg/admin-ui build-storybook
+
+storybook-a11y: storybook ## Axe on every admin UI story in both themes; accepted findings are in services/admin-ui/e2e/a11y-exceptions.ts
+	pnpm --filter @opencg/admin-ui storybook-a11y
 
 opa-test: ## OPA policy tests (`opa test`, base data plus the demo overlay), format + strict check, and the revision staleness check
 	$(OPA_RUN) check --strict policies data demo
@@ -219,6 +291,9 @@ check-bench-workflows: ## Fail if any CI workflow runs the benchmark or seeds or
 check-dashboards: ## Lint the Grafana dashboards (and promtool-check prometheus.yml when Docker is up)
 	uv run --package opencg-shared python scripts/check-dashboards.py
 
+check-service-env: ## Fail if compose gives an openCG service a setting its code doesn't read, or misses one it does
+	uv run --package opencg-shared python scripts/check-service-env.py
+
 openspec-validate: ## Strictly validate every OpenSpec change and spec
 	$(OPENSPEC) validate --all --strict
 
@@ -228,9 +303,10 @@ secrets-scan: ## Scan the full git history of branches and tags for secrets (git
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) detect --source /repo --redact --no-banner \
 		--log-opts="--branches --tags"
 
-ci-static: lint typecheck test test-bench opa-test storybook check-agent-guides check-docs check-dashboards check-roadmap check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
+ci-static: lint typecheck test test-bench opa-test storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env check-bench-workflows openspec-validate secrets-scan ## CI's static job, locally
 
 ci-stack: ## CI's stack job, locally: start the stack, then smoke, e2e and demo-smoke (needs .env)
+	@$(KEYCLOAK_ENV) --keycloak
 	$(COMPOSE) $(PROFILES) up -d --wait
 	$(MAKE) smoke
 	$(MAKE) e2e

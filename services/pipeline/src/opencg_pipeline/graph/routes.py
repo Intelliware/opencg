@@ -45,6 +45,8 @@ class ConceptPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     description: str | None = None
     aliases: list[str] | None = None
+    # An explicit null clears the concept's kind (add-domain-ontology).
+    kind_id: str | None = None
     reason: str | None = None
 
 
@@ -114,6 +116,8 @@ async def list_concepts(
     state: str = "confirmed,candidate",
     search: str | None = None,
     include_tombstoned: bool = False,
+    kind_id: str | None = None,
+    unkinded: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -133,8 +137,14 @@ async def list_concepts(
     visible = []
     for row in rows:
         projected = view.project_concept(row)
-        if projected is not None and _matches(search, projected):
-            visible.append(ConceptListItem.model_validate(projected))
+        if projected is None or not _matches(search, projected):
+            continue
+        # Filtered on the kind this caller sees, so a hidden assignment is unkinded.
+        if kind_id is not None and projected.get("kind_id") != kind_id:
+            continue
+        if unkinded and projected.get("kind_id") is not None:
+            continue
+        visible.append(ConceptListItem.model_validate(projected))
     return _page(visible, limit, offset)
 
 
@@ -389,11 +399,19 @@ async def tombstone_concept(
 @router.patch("/concepts/{concept_id}")
 async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -> dict:
     cfg = request.app.state.cfg
-    changes = body.model_dump(exclude_none=True, exclude={"reason"})
+    changes = body.model_dump(exclude_none=True, exclude={"reason", "kind_id"})
+    if "kind_id" in body.model_fields_set:
+        changes["kind_id"] = body.kind_id
     if not changes:
         raise HTTPException(status_code=400, detail="no editable concept fields supplied")
     missing = HTTPException(status_code=404, detail="concept not found")
     view = await _visible_concept(request, concept_id, missing=missing)
+    if changes.get("kind_id"):
+        kind_view = await entitle_graph(request, tool="graph.write", kind_ids=[changes["kind_id"]])
+        if not kind_view.kind_visible(changes["kind_id"]):
+            if kind_view.kind_exists(changes["kind_id"]):
+                await _deny_hidden(request, kind_view, [changes["kind_id"]])
+            raise HTTPException(status_code=400, detail="kind not found")
     try:
         row = await request.app.state.graph.patch_concept(
             tenant=cfg.tenant,
@@ -406,6 +424,8 @@ async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
         raise missing
+    if "kind_id" in changes:
+        view = await entitle_graph(request, tool="graph.write", concept_ids=[concept_id])
     return _concept_response(view, row)
 
 

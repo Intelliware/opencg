@@ -49,6 +49,8 @@ class _Conn:
 
     async def fetchval(self, sql: str, *args: Any):
         self.calls.append((sql, args))
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.calls)
         return self.fetchval_rows.pop(0) if self.fetchval_rows else None
 
     def transaction(self) -> _Tx:
@@ -396,7 +398,8 @@ async def test_merge_moves_and_combines_sources():
     source = _concept_row(concept_id=C2, name="Payments")
     conn = _Conn(
         [into, into, source],
-        fetch_rows=[[source], [], moving],
+        # Sources, edges, the absorbed concepts' current sources, the rows to move.
+        fetch_rows=[[source], [], [{"concept_id": C2, "entity_id": "pub"}], moving],
     )
     await _store(conn).merge_concepts(
         tenant="default", into_id=C1, from_ids=[C2], actor="alice", reason=None
@@ -414,6 +417,18 @@ async def test_merge_moves_and_combines_sources():
     row = inserts[0]
     assert row[1] == C1 and row[2] == "pub"
     assert row[4] == "newer" and sorted(row[5]) == ["x", "y"]
+    merges = [args for sql, args in conn.calls if "INSERT INTO opencg.graph_provenance " in sql]
+    # One merge row on the target and one on the absorbed concept.
+    assert [(a[1], a[2], a[3]) for a in merges] == [
+        ("concept", C1, "merge"),
+        ("concept", C2, "merge"),
+    ]
+    snapshots = [
+        args
+        for sql, args in conn.calls
+        if "INSERT INTO opencg.graph_provenance_input" in sql and "FROM opencg.entity" in sql
+    ]
+    assert all(a[2] == ["pub"] for a in snapshots)
 
 
 def test_combine_sources_drops_rows_bound_to_another_revision():

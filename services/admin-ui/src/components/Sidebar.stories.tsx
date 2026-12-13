@@ -1,29 +1,50 @@
 import type { Meta, StoryObj } from "@storybook/react";
+
 import { Sidebar } from "./Sidebar";
+import { ThemeProvider } from "@/components/ThemeProvider";
 
 const meta: Meta<typeof Sidebar> = {
   title: "Admin/Sidebar",
   component: Sidebar,
   parameters: { layout: "fullscreen" },
+  decorators: [
+    (Story) => (
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+        {/* The desktop sidebar is fixed, so give it a viewport to pin to. */}
+        <div className="relative h-[560px]">
+          <Story />
+        </div>
+      </ThemeProvider>
+    ),
+  ],
 };
 export default meta;
 
 type Story = StoryObj<typeof Sidebar>;
 
-/** `none` mode: no user, no Sign out. */
+/** `none` mode at full width: no principal, and the user menu offers no sign-out. */
 export const Default: Story = {
-  render: () => (
-    <div className="h-[480px]">
-      <Sidebar />
-    </div>
-  ),
+  args: { onToggleCollapse: () => {} },
 };
 
-/** `oidc` mode: the signed-in principal and Sign out. */
+/** `oidc` mode: the signed-in principal names the user menu. */
 export const SignedIn: Story = {
-  render: () => (
-    <div className="h-[480px]">
-      <Sidebar user={{ principal: "alice", roles: ["admin", "reader"] }} />
-    </div>
-  ),
+  args: { user: { principal: "alice", roles: ["admin", "reader"] }, onToggleCollapse: () => {} },
+};
+
+/** The 52 px rail. Every name survives, in the tooltips. */
+export const Collapsed: Story = {
+  args: { collapsed: true, user: { principal: "alice", roles: ["admin"] }, onToggleCollapse: () => {} },
+};
+
+/** Inside the phone drawer: in the flow, always labelled, no collapse control. */
+export const Drawer: Story = {
+  args: { variant: "drawer", user: { principal: "alice", roles: ["admin"] } },
+  decorators: [
+    (Story) => (
+      <div className="h-[560px] w-64 border-r">
+        <Story />
+      </div>
+    ),
+  ],
 };

@@ -30,7 +30,9 @@ test("a retrieval issued through the pipeline appears in /queries with tokens an
 
   await row.click();
   await expect(page).toHaveURL(new RegExp(`/queries/${audit.id}$`));
-  await expect(page.getByRole("heading", { name: `Audit #${audit.id}` })).toBeVisible();
+  // One heading with the record's name, and it is the page's h1.
+  await expect(page.getByRole("heading", { name: `Audit #${audit.id}` })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1, name: `Audit #${audit.id}`, exact: true })).toBeVisible();
   await expect(page.getByText(correlationId, { exact: true })).toBeVisible();
   await expect(page.getByText(`↑ ${audit.tokens_in}`, { exact: true })).toBeVisible();
   await expect(page.getByText(`↓ ${audit.tokens_out}`, { exact: true })).toBeVisible();
@@ -67,7 +69,7 @@ test("a live retrieval shows its estimated cost on /queries and a per-provider b
   if (summary.kind === "partial") await expect(row).toContainText("unpriced");
 
   await row.click();
-  await expect(page.getByRole("heading", { name: `Audit #${audit.id}` })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: `Audit #${audit.id}`, exact: true })).toBeVisible();
   await expect(page.getByTestId("cost-total")).toContainText(total);
   if (summary.kind === "partial") {
     await expect(page.getByTestId("cost-total")).toContainText("excludes unpriced usage");

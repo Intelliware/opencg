@@ -18,12 +18,12 @@ from opencg_pipeline.stages.hybrid_retrieval import Candidate
 
 @dataclass(frozen=True)
 class EntitleOutcome:
-    allowed: list[Candidate]  # at most top_k, in fused order
+    allowed: list[Candidate]  # at most top_k (the rerank pool when rerank is on), in fused order
     denied: list[dict]  # candidate_decisions entries for denied candidates
     result: EntitlementResult
     overflow: list[dict] = field(default_factory=list)  # allowed beyond top_k
     requested: int = 0  # candidates sent to OPA
-    short: int = 0  # top_k minus allowed kept, floored at zero
+    short: int = 0  # short_of (default top_k) minus allowed kept, floored at zero
 
 
 async def run(
@@ -35,18 +35,27 @@ async def run(
     correlation_id: str,
     candidates: list[Candidate],
     top_k: int | None = None,
+    short_of: int | None = None,
 ) -> EntitleOutcome:
     """Decide every candidate in one OPA call; keep the first `top_k` allowed.
 
-    `top_k=None` keeps every allowed candidate (no backfill cut).
+    `top_k=None` keeps every allowed candidate (no backfill cut). `short_of` is the
+    count `short` is measured against when it differs from `top_k`: with rerank on,
+    this stage keeps the rerank pool, or every allowed candidate with backfill off,
+    and the caller asked for `short_of`. Without it, `short` is 0 when `top_k` is None.
     """
+
+    def short(kept: int) -> int:
+        target = short_of if short_of is not None else top_k
+        return max(0, target - kept) if target is not None else 0
+
     if not candidates:
         # Nothing to decide: no OPA call, so an empty search still answers while OPA is down.
         return EntitleOutcome(
             allowed=[],
             denied=[],
             result=EntitlementResult({}, "opencg.entitlement", ""),
-            short=top_k or 0,
+            short=short(0),
         )
     result = await opa.entitle(
         identity=identity,
@@ -94,5 +103,5 @@ async def run(
         result=result,
         overflow=overflow,
         requested=len(candidates),
-        short=max(0, top_k - len(allowed)) if top_k is not None else 0,
+        short=short(len(allowed)),
     )

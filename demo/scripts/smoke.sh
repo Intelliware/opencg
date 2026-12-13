@@ -10,6 +10,7 @@ export DEMO_STUB=1
 source "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
 require_dev
+demo_preflight
 say "Applying the demo overlay"
 "${COMPOSE[@]}" up -d --wait smoke-chat ingestion pipeline keycloak >/dev/null
 

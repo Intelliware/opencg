@@ -113,3 +113,62 @@ async def test_chat_falls_back_token_counts_when_missing():
         await client.close()
     assert result.tokens_in >= 1
     assert result.tokens_out >= 1
+
+
+@pytest.fixture
+def _reset_model_unavailable():
+    from opencg_pipeline import providers
+
+    providers._model_unavailable.clear()
+    yield
+    providers._model_unavailable.clear()
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("status", [404, 410])
+async def test_chat_maps_missing_model_to_model_unavailable(
+    status, caplog, _reset_model_unavailable
+):
+    import logging
+
+    from opencg_pipeline.providers import ModelUnavailableError, model_unavailable_warning
+    from opencg_shared import metrics
+
+    labels = {"provider": "ollama-cloud", "error_code": "model_unavailable"}
+    before = metrics.REGISTRY.get_sample_value("opencg_provider_errors_total", labels) or 0.0
+    respx.post("https://ollama.com/api/chat").mock(return_value=Response(status))
+    client = OllamaChat(base_url="https://ollama.com", model="gone:1b", provider="ollama-cloud")
+    try:
+        with caplog.at_level(logging.ERROR):
+            for _ in range(3):
+                with pytest.raises(ModelUnavailableError) as ei:
+                    await client.chat(system=None, user="hi")
+    finally:
+        await client.close()
+    assert "OPENCG__PROVIDERS__CHAT__MODEL" in str(ei.value)
+    assert "gone:1b" in model_unavailable_warning()
+    # one ERROR per process, every call counted
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    after = metrics.REGISTRY.get_sample_value("opencg_provider_errors_total", labels)
+    assert after == before + 3
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_chat_500_and_timeout_are_not_model_unavailable(_reset_model_unavailable):
+    from opencg_pipeline.providers import ModelUnavailableError, model_unavailable_warning
+
+    client = OllamaChat(base_url="https://ollama.com", model="m")
+    try:
+        respx.post("https://ollama.com/api/chat").mock(return_value=Response(500))
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.chat(system=None, user="hi")
+        respx.post("https://ollama.com/api/chat").mock(side_effect=httpx.ReadTimeout("t"))
+        with pytest.raises(httpx.ReadTimeout) as ei:
+            await client.chat(system=None, user="hi")
+        assert not isinstance(ei.value, ModelUnavailableError)
+    finally:
+        await client.close()
+    assert model_unavailable_warning() is None

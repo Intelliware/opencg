@@ -60,6 +60,7 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
     <div className="relative">
       <Input
         aria-label="Search concepts"
+        data-page-search
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onFocus={() => results.length && setOpen(true)}

@@ -18,12 +18,13 @@ import {
 import type { RetrievalResponse } from "@opencg/shared";
 import type { AuthFailureReason, AuthResult, Authenticator, Caller } from "./auth.js";
 import { type Outcome, recordToolCall } from "./metrics.js";
+import { log } from "./logger.js";
 import { PipelineRequestError } from "./pipeline-client.js";
 import { withSpan } from "./telemetry.js";
 import {
   ConceptNotFoundError,
   NotImplementedInMvpError,
-  TOOL_DEFINITIONS,
+  listTools,
   type ToolCallContext,
   ToolValidationError,
   UnauthenticatedError,
@@ -89,17 +90,26 @@ export function toolErrorCode(err: unknown): string {
 
 /**
  * The MCP result for a successful call. `retrieve_for_context` gives the model
- * only `correlation_id` and `fragments`; usage and the context hash go to
- * `_meta`, which clients don't show the model (improve-retrieval-basics D7).
+ * only `correlation_id` and `fragments`, plus `coverage` and `routing` when the
+ * pipeline returns them (add-answerability-check D5, add-structured-data-routing
+ * D11); usage and the context hash go to `_meta`, which clients don't show the
+ * model (improve-retrieval-basics D7).
  */
 export function toolResult(
   name: string,
   result: unknown,
 ): { content: { type: "text"; text: string }[]; _meta?: Record<string, unknown> } {
   if (name === "opencg/retrieve_for_context" && result && typeof result === "object") {
-    const { correlation_id, fragments, usage, final_context_hash } = result as RetrievalResponse;
+    const { correlation_id, fragments, coverage, routing, usage, final_context_hash } =
+      result as RetrievalResponse;
+    const forModel = {
+      correlation_id,
+      fragments,
+      ...(coverage ? { coverage } : {}),
+      ...(routing ? { routing } : {}),
+    };
     return {
-      content: [{ type: "text", text: JSON.stringify({ correlation_id, fragments }, null, 2) }],
+      content: [{ type: "text", text: JSON.stringify(forModel, null, 2) }],
       _meta: { "opencg/usage": usage, "opencg/final_context_hash": final_context_hash },
     };
   }
@@ -129,11 +139,12 @@ export async function instrumentedCallTool(
   ctx: ToolCallContext,
   authFailure: AuthFailureReason | null = null,
 ): Promise<Awaited<ReturnType<typeof callTool>>> {
-  const tool = toolLabel(name);
+  const tool = toolLabel(name, ctx.config);
   const correlationId = ctx.correlationId || randomUUID();
   const started = process.hrtime.bigint();
   let outcome: Outcome = "ok";
   const caller = ctx.caller;
+  const authMethod = caller?.authMethod ?? (authFailure ? "unauthenticated" : "none");
   try {
     return await withSpan(
       `mcp.${tool}`,
@@ -142,16 +153,32 @@ export async function instrumentedCallTool(
         tool,
         tenant: caller?.tenant ?? ctx.config.tenant,
         principal: caller?.principal ?? (authFailure ? "" : ctx.config.identity.principal),
-        auth_method: caller?.authMethod ?? (authFailure ? "unauthenticated" : "none"),
+        auth_method: authMethod,
       },
       async (span) => {
+        let code: string | undefined;
         try {
           if (authFailure) throw new UnauthenticatedError(`authentication failed: ${authFailure}`);
           return await callTool(name, args, { ...ctx, correlationId });
         } catch (err) {
           outcome = classifyError(err);
+          code = toolErrorCode(err);
           span.setAttribute("outcome", outcome);
           throw err;
+        } finally {
+          // One line per call, inside the span: never the arguments or the error message.
+          log(
+            outcome === "error" ? "warning" : "info",
+            "tool call",
+            {
+              tool,
+              outcome,
+              ...(code ? { code } : {}),
+              auth_method: authMethod,
+              duration_ms: Math.round(Number(process.hrtime.bigint() - started) / 1e6),
+            },
+            { correlationId },
+          );
         }
       },
     );
@@ -170,7 +197,7 @@ export function buildMcpServer(ctx: McpServerContext): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOL_DEFINITIONS.map((t) => ({
+    tools: listTools(ctx.config).map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,

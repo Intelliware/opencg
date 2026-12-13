@@ -383,3 +383,360 @@ class FakeGraphStore:
             for name, _ in self.calls
             if name not in {"list_concepts", "load_entitlement_inputs"}
         ]
+
+
+class OntologyFakeStore(FakeGraphStore):
+    """FakeGraphStore plus kinds, labels, lineage and links (add-domain-ontology).
+
+    Lineage inputs snapshot the entity when written, so a later
+    `reclassify` leaves the snapshot alone, as in Postgres.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.kinds: dict[str, dict[str, Any]] = {}
+        self.labels: list[dict[str, Any]] = []
+        self.provenance: list[dict[str, Any]] = []
+        self.inputs: list[dict[str, Any]] = []
+        self.links: dict[str, dict[str, Any]] = {}
+        self.link_evidence: list[dict[str, Any]] = []
+        self.link_vocab = {"implemented_by", "documented_in", "mentioned_in"}
+
+    # --- builders ---------------------------------------------------------
+
+    def reclassify(self, entity_id: str, classification: str) -> None:
+        self.entities[entity_id]["classification"] = classification
+
+    def add_provenance(
+        self,
+        target_kind: str,
+        target_id: str,
+        activity: str = "extraction",
+        *,
+        entity_ids: list[str] = (),  # type: ignore[assignment]
+        detail: dict[str, Any] | None = None,
+        agent: str = "model:ollama/m@text-extractor/v2",
+    ) -> int:
+        pid = len(self.provenance) + 1
+        self.provenance.append(
+            {
+                "provenance_id": pid,
+                "tenant": "default",
+                "target_kind": target_kind,
+                "target_id": target_id,
+                "activity": activity,
+                "activity_id": f"00000000-0000-0000-0000-{pid:012d}",
+                "agent": agent,
+                "detail": dict(detail or {}),
+                "at": self._next(),
+            }
+        )
+        for entity_id in entity_ids:
+            entity = self.entities[entity_id]
+            self.inputs.append(
+                {
+                    "provenance_id": pid,
+                    "role": "derived_from",
+                    "entity_id": entity_id,
+                    "source": entity["source"],
+                    "source_uri": entity["source_uri"],
+                    "source_revision": "r1",
+                    "content_hash": entity["content_hash"],
+                    "classification": entity["classification"],
+                    "title": entity_id,
+                    "parent_entity_id": None,
+                    "element_kind": None,
+                    "element_id": None,
+                }
+            )
+        return pid
+
+    def add_kind(
+        self,
+        kind_id: str,
+        name: str,
+        *,
+        state: str = "candidate",
+        origin: str = "induced",
+        inputs: list[str] | None = None,
+        definition: str | None = None,
+        parent: str | None = None,
+    ) -> int | None:
+        """A kind whose name (and definition) cite `inputs`; None inputs = owner-written."""
+        now = self._next()
+        self.kinds[kind_id] = {
+            "kind_id": kind_id,
+            "tenant": "default",
+            "dedupe_key": name.lower(),
+            "parent_kind_id": parent,
+            "iri": None,
+            "origin": origin,
+            "state": state,
+            "created_at": now,
+            "updated_at": now,
+            "tombstoned_at": None,
+        }
+        pid = None
+        if inputs is not None:
+            pid = self.add_provenance("kind", kind_id, "kind_induction", entity_ids=inputs)
+        label_state = "confirmed" if state == "confirmed" else "candidate"
+        self.add_label(kind_id, "name", name, state=label_state, provenance_id=pid)
+        if definition:
+            self.add_label(kind_id, "definition", definition, state=label_state, provenance_id=pid)
+        return pid
+
+    def add_label(
+        self,
+        kind_id: str,
+        field: str,
+        value: str,
+        *,
+        state: str = "candidate",
+        provenance_id: int | None = None,
+        inputs: list[str] | None = None,
+    ) -> str:
+        if inputs is not None:
+            provenance_id = self.add_provenance(
+                "kind", kind_id, "kind_induction", entity_ids=inputs
+            )
+        label_id = f"{kind_id}-{field}-{len(self.labels)}"
+        self.labels.append(
+            {
+                "label_id": label_id,
+                "kind_id": kind_id,
+                "field": field,
+                "value": value,
+                "dedupe_key": value.lower(),
+                "state": state,
+                "origin": "induced" if provenance_id else "manual",
+                "provenance_id": provenance_id,
+                "created_at": self._next(),
+            }
+        )
+        return label_id
+
+    def assign_kind(self, concept_id: str, kind_id: str, *, inputs: list[str] | None) -> None:
+        pid = None
+        if inputs is not None:
+            pid = self.add_provenance(
+                "concept",
+                concept_id,
+                "classification",
+                entity_ids=inputs,
+                detail={"kind_id": kind_id},
+            )
+        self.concepts[concept_id]["kind_id"] = kind_id
+        self.concepts[concept_id]["kind_provenance_id"] = pid
+
+    def add_link(
+        self,
+        link_id: str,
+        concept_id: str,
+        *,
+        entity_id: str | None = None,
+        target_iri: str | None = None,
+        origin: str = "manual",
+        evidence: list[str] = (),  # type: ignore[assignment]
+        link_type: str = "mentioned_in",
+    ) -> None:
+        now = self._next()
+        self.links[link_id] = {
+            "link_id": link_id,
+            "tenant": "default",
+            "concept_id": concept_id,
+            "link_type": link_type,
+            "entity_id": entity_id,
+            "target_iri": target_iri,
+            "label": None,
+            "origin": origin,
+            "state": "candidate",
+            "confidence": None,
+            "created_at": now,
+            "updated_at": now,
+            "tombstoned_at": None,
+        }
+        for eid in evidence:
+            entity = self.entities[eid]
+            self.link_evidence.append(
+                {
+                    "link_id": link_id,
+                    "entity_id": eid,
+                    "entity_content_hash": entity["content_hash"],
+                    "entity_classification": entity["classification"],
+                    "created_at": now,
+                }
+            )
+
+    # --- reads ------------------------------------------------------------
+
+    def _list_row(self, concept: dict[str, Any]) -> dict[str, Any]:
+        return {**super()._list_row(concept), "kind_id": concept.get("kind_id")}
+
+    async def load_entitlement_inputs(self, *, tenant, concept_ids, edge_ids):
+        heads, sources, evidence = await super().load_entitlement_inputs(
+            tenant=tenant, concept_ids=concept_ids, edge_ids=edge_ids
+        )
+        for concept_id, head in heads.items():
+            concept = self.concepts[concept_id]
+            head["state"] = concept["state"]
+            head["kind_id"] = concept.get("kind_id")
+            head["kind_provenance_id"] = concept.get("kind_provenance_id")
+        return heads, sources, evidence
+
+    async def load_ontology_inputs(
+        self, *, tenant, kind_ids, link_ids, provenance_ids, entity_ids, merged_concept_ids
+    ):
+        self.calls.append(("load_ontology_inputs", {"kind_ids": list(kind_ids)}))
+        out: dict[str, Any] = {
+            "kinds": {},
+            "labels": {},
+            "links": {},
+            "link_evidence": [],
+            "inputs": {},
+            "entities": {},
+            "merges": {},
+        }
+        pids = {int(p) for p in provenance_ids}
+        wanted = set(kind_ids)
+        wanted |= {self.kinds[k]["parent_kind_id"] for k in wanted if k in self.kinds} - {None}
+        for kind_id in wanted:
+            if kind_id in self.kinds:
+                out["kinds"][kind_id] = dict(self.kinds[kind_id])
+                out["labels"][kind_id] = [
+                    dict(lb) for lb in self.labels if lb["kind_id"] == kind_id
+                ]
+                pids |= {
+                    lb["provenance_id"] for lb in out["labels"][kind_id] if lb["provenance_id"]
+                }
+        for link_id in link_ids:
+            if link_id in self.links:
+                out["links"][link_id] = dict(self.links[link_id])
+                if self.links[link_id]["entity_id"]:
+                    entity_ids = [*entity_ids, self.links[link_id]["entity_id"]]
+        out["link_evidence"] = [
+            {**row, **self._entity_columns(row["entity_id"])}
+            for row in self.link_evidence
+            if row["link_id"] in link_ids
+        ]
+        for row in self.provenance:
+            if (
+                row["activity"] == "merge"
+                and row["target_kind"] == "concept"
+                and row["target_id"] in merged_concept_ids
+            ):
+                out["merges"].setdefault(row["target_id"], []).append(row["provenance_id"])
+                pids.add(row["provenance_id"])
+        for pid in pids:
+            out["inputs"][pid] = []
+        for row in self.inputs:
+            if row["provenance_id"] in pids:
+                current = self.entities.get(row["entity_id"])
+                out["inputs"][row["provenance_id"]].append(
+                    {
+                        **row,
+                        "entity_exists": current is not None,
+                        "current_classification": current and current["classification"],
+                        "current_source": current and current["source"],
+                        "current_source_uri": current and current["source_uri"],
+                    }
+                )
+        for eid in entity_ids:
+            if eid in self.entities:
+                out["entities"][eid] = {**self.entities[eid], "entity_id": eid}
+        return out
+
+    async def list_kinds(self, *, tenant, states, scan_limit):
+        return [dict(k) for k in self.kinds.values() if k["state"] in states][:scan_limit]
+
+    async def get_kind_row(self, *, tenant, kind_id):
+        kind = self.kinds.get(kind_id)
+        return dict(kind) if kind else None
+
+    async def get_label_kind(self, *, tenant, label_id):
+        return next((lb["kind_id"] for lb in self.labels if lb["label_id"] == label_id), None)
+
+    async def transition_kind(self, *, tenant, kind_id, state, actor, reason):
+        self.calls.append(("transition_kind", {"kind_id": kind_id, "state": state}))
+        kind = self.kinds.get(kind_id)
+        if kind is None:
+            return None
+        kind["state"] = state
+        if state == "confirmed":
+            for label in self.labels:
+                if label["kind_id"] == kind_id and label["field"] != "alias":
+                    label["state"] = "confirmed"
+        self.audit.append(("kind", kind_id))
+        return dict(kind)
+
+    async def patch_kind(self, *, tenant, kind_id, actor, reason, changes):
+        self.calls.append(("patch_kind", {"kind_id": kind_id, "changes": changes}))
+        self.audit.append(("kind", kind_id))
+        return dict(self.kinds[kind_id])
+
+    async def review_alias(self, *, tenant, kind_id, label_id, state, actor, reason):
+        self.calls.append(("review_alias", {"label_id": label_id, "state": state}))
+        for label in self.labels:
+            if label["label_id"] == label_id:
+                label["state"] = state
+                self.audit.append(("kind", kind_id))
+                return dict(label)
+        return None
+
+    async def list_concept_links(self, *, tenant, concept_id, include_tombstoned=False):
+        return [dict(r) for r in self.links.values() if r["concept_id"] == concept_id]
+
+    async def get_link_row(self, *, tenant, link_id):
+        link = self.links.get(link_id)
+        return dict(link) if link else None
+
+    async def create_link(
+        self, *, tenant, concept_id, actor, link_type, entity_id, target_iri, label, state
+    ):
+        self.calls.append(("create_link", {"concept_id": concept_id}))
+        if link_type not in self.link_vocab:
+            raise ValueError("link_type_deprecated_or_unknown")
+        for link in self.links.values():
+            if (link["concept_id"], link["link_type"], link["entity_id"] or link["target_iri"]) == (
+                concept_id,
+                link_type,
+                entity_id or target_iri,
+            ):
+                raise ValueError("link_exists")
+        link_id = f"link-{len(self.links) + 1}"
+        self.add_link(
+            link_id, concept_id, entity_id=entity_id, target_iri=target_iri, link_type=link_type
+        )
+        self.links[link_id].update({"state": state, "label": label})
+        self.audit.append(("link", link_id))
+        return dict(self.links[link_id])
+
+    async def transition_link(self, *, tenant, link_id, state, actor, reason):
+        self.calls.append(("transition_link", {"link_id": link_id}))
+        link = self.links.get(link_id)
+        if link is None:
+            return None
+        link["state"] = state
+        self.audit.append(("link", link_id))
+        return dict(link)
+
+    async def list_link_vocab(self):
+        return [
+            {"name": n, "description": "", "deprecated_at": None} for n in sorted(self.link_vocab)
+        ]
+
+    async def lineage_rows(self, *, tenant, target_kind, target_id, limit):
+        out, frontier, seen = [], [(target_kind, target_id, None)], set()
+        while frontier:
+            kind, element_id, via = frontier.pop(0)
+            for row in sorted(self.provenance, key=lambda r: r["at"], reverse=True):
+                if (row["target_kind"], row["target_id"]) != (kind, element_id):
+                    continue
+                if row["provenance_id"] in seen:
+                    continue
+                seen.add(row["provenance_id"])
+                out.append({**row, "detail": dict(row["detail"]), "via": via})
+                for absorbed in row["detail"].get("merged_ids") or []:
+                    frontier.append(
+                        (kind, absorbed, {"element_kind": kind, "element_id": absorbed})
+                    )
+        return out[:limit]

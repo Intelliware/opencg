@@ -1,0 +1,722 @@
+{
+  "compose": "5.7.0",
+  "cases": [
+    {
+      "name": "plain",
+      "files": [
+        "A=plain"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "plain"
+    },
+    {
+      "name": "export",
+      "files": [
+        "export A=exported"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "exported"
+    },
+    {
+      "name": "leading-whitespace",
+      "files": [
+        "   A=indented"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "indented"
+    },
+    {
+      "name": "spaces-around-equals",
+      "files": [
+        "export  A = spaced eq"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "spaced eq"
+    },
+    {
+      "name": "crlf",
+      "files": [
+        "A=crlf\r"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "crlf"
+    },
+    {
+      "name": "equals-in-value",
+      "files": [
+        "A=a=b"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a=b"
+    },
+    {
+      "name": "last-wins",
+      "files": [
+        "A=first\n# A=commented\nA=second"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "second"
+    },
+    {
+      "name": "unquoted-comment",
+      "files": [
+        "A=  v  # c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v"
+    },
+    {
+      "name": "unquoted-hash-no-space",
+      "files": [
+        "A=x#y"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x#y"
+    },
+    {
+      "name": "unquoted-backslash",
+      "files": [
+        "A=a\\b"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\\b"
+    },
+    {
+      "name": "empty",
+      "files": [
+        "A="
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "colon",
+      "files": [
+        "A: v1"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v1"
+    },
+    {
+      "name": "export-colon",
+      "files": [
+        "export A: v2"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v2"
+    },
+    {
+      "name": "colon-no-space",
+      "files": [
+        "A:v3"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v3"
+    },
+    {
+      "name": "colon-single-quoted",
+      "files": [
+        "A: 'sq # c'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "sq # c"
+    },
+    {
+      "name": "dq",
+      "files": [
+        "A=\"dq value\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "dq value"
+    },
+    {
+      "name": "dq-empty",
+      "files": [
+        "A=\"\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "dq-escaped-quote",
+      "files": [
+        "A=\"a\\\"b\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\"b"
+    },
+    {
+      "name": "dq-escaped-backslash",
+      "files": [
+        "A=\"a\\\\b\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\\b"
+    },
+    {
+      "name": "dq-backslash-before-end",
+      "files": [
+        "A=\"a\\\\\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\\"
+    },
+    {
+      "name": "dq-escapes",
+      "files": [
+        "A=\"n\\nt\\tr\\rq\\q\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "n\nt\tr\rq\\q"
+    },
+    {
+      "name": "dq-dollar-escape",
+      "files": [
+        "A=\"x\\$y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x$y"
+    },
+    {
+      "name": "dq-then-text",
+      "files": [
+        "A=\"v\"tail"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v"
+    },
+    {
+      "name": "dq-then-comment",
+      "files": [
+        "A=\"v\" # c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v"
+    },
+    {
+      "name": "dq-multiline",
+      "files": [
+        "A=\"l1\nl2 \\\" still\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "l1\nl2 \" still"
+    },
+    {
+      "name": "sq",
+      "files": [
+        "A='sq value'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "sq value"
+    },
+    {
+      "name": "sq-empty",
+      "files": [
+        "A=''"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "sq-escaped-quote",
+      "files": [
+        "A='it\\'s'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "it's"
+    },
+    {
+      "name": "sq-backslash-n",
+      "files": [
+        "A='a\\nb'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\\nb"
+    },
+    {
+      "name": "sq-double-backslash",
+      "files": [
+        "A='q\\\\'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "q\\\\"
+    },
+    {
+      "name": "sq-no-interpolation",
+      "files": [
+        "A='x${NOPE:-d}$NOPE'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x${NOPE:-d}$NOPE"
+    },
+    {
+      "name": "sq-multiline",
+      "files": [
+        "A='l1\nl2'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "l1\nl2"
+    },
+    {
+      "name": "sq-multiline-escaped-quote",
+      "files": [
+        "A='it\\'s\nnext'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "it's\nnext"
+    },
+    {
+      "name": "dollar-dollar",
+      "files": [
+        "A=x$$y"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x$y"
+    },
+    {
+      "name": "dq-dollar-dollar",
+      "files": [
+        "A=\"x$$y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x$y"
+    },
+    {
+      "name": "default-unset-empty",
+      "files": [
+        "A=${NOPE:-}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "default-unset",
+      "files": [
+        "A=${NOPE:-d}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "d"
+    },
+    {
+      "name": "dq-default-unset-empty",
+      "files": [
+        "A=\"${NOPE:-}\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "dash-default",
+      "files": [
+        "A=${NOPE-d}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "d"
+    },
+    {
+      "name": "set-but-empty",
+      "files": [
+        "E=\nA=${E-d}|${E:-c}|${E+p}|${E:+q}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "|c|p|"
+    },
+    {
+      "name": "plus-set",
+      "files": [
+        "S=x\nA=${S:+set}${S+also}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "setalso"
+    },
+    {
+      "name": "nested-default",
+      "files": [
+        "A=${NOPE:-${ALSO:-deep}}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "deep"
+    },
+    {
+      "name": "bare-reference",
+      "files": [
+        "B=one\nA=$B-${B}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "one-one"
+    },
+    {
+      "name": "bare-unset",
+      "files": [
+        "A=x$NOPE.y"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x.y"
+    },
+    {
+      "name": "lone-dollar",
+      "files": [
+        "A=cost $ 5"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "cost $ 5"
+    },
+    {
+      "name": "shell-reference",
+      "files": [
+        "A=${SHELLVAR:-no}"
+      ],
+      "shell": {
+        "SHELLVAR": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "shell-beats-earlier-line",
+      "files": [
+        "SHELLVAR=file\nA=$SHELLVAR"
+      ],
+      "shell": {
+        "SHELLVAR": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "later-line-not-visible",
+      "files": [
+        "A=${G:-fallback}\nG=real"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "fallback"
+    },
+    {
+      "name": "second-file-sees-first",
+      "files": [
+        "X=one",
+        "A=${X:-fb}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "one"
+    },
+    {
+      "name": "first-file-not-visible-backwards",
+      "files": [
+        "X=one\nA=$X",
+        "X=two\nB=b"
+      ],
+      "shell": {},
+      "variable": "X",
+      "expected": "two"
+    },
+    {
+      "name": "unterminated-dq",
+      "files": [
+        "A=\"dummy-secret"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "unterminated-sq",
+      "files": [
+        "A='dummy-secret"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "unterminated-dq-escaped-end",
+      "files": [
+        "A=\"dummy \\\" secret"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "unterminated-template",
+      "files": [
+        "A=${dummy-secret"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "required-missing",
+      "files": [
+        "A=${NOPE:?dummy-secret}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "key-with-space",
+      "files": [
+        "foo dummy-secret=x\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "bom",
+      "files": [
+        "\ufeffA=bom"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "bom"
+    },
+    {
+      "name": "bom-before-comment",
+      "files": [
+        "\ufeff# c\nA=after"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "after"
+    },
+    {
+      "name": "unquoted-tab-hash",
+      "files": [
+        "A=v\t# c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v\t# c"
+    },
+    {
+      "name": "unquoted-space-tab-hash",
+      "files": [
+        "A=v \t# c"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v \t# c"
+    },
+    {
+      "name": "unquoted-trailing-vertical-tab",
+      "files": [
+        "A=v\u000b"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "v"
+    },
+    {
+      "name": "dq-go-escapes",
+      "files": [
+        "A=\"a\\ab\\bf\\fv\\v\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "a\u0007b\bf\fv\u000b"
+    },
+    {
+      "name": "dq-octal",
+      "files": [
+        "A=\"\\0101\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "A"
+    },
+    {
+      "name": "dq-octal-not-three-digits",
+      "files": [
+        "A=\"x\\01y\\0z\\08\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x\\1y\\z\\8"
+    },
+    {
+      "name": "dq-octal-too-big",
+      "files": [
+        "A=\"x\\0777y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "x\\777y"
+    },
+    {
+      "name": "dq-octal-without-zero",
+      "files": [
+        "A=\"\\101\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "\\101"
+    },
+    {
+      "name": "dq-octal-then-digit",
+      "files": [
+        "A=\"x\\01011y\""
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "xA1y"
+    },
+    {
+      "name": "sq-octal",
+      "files": [
+        "A='\\0101'"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "\\0101"
+    },
+    {
+      "name": "bare-name-from-shell",
+      "files": [
+        "A"
+      ],
+      "shell": {
+        "A": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "bare-name-unset",
+      "files": [
+        "A"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null,
+      "unset": true
+    },
+    {
+      "name": "bare-name-shell-empty",
+      "files": [
+        "A"
+      ],
+      "shell": {
+        "A": ""
+      },
+      "variable": "A",
+      "expected": ""
+    },
+    {
+      "name": "bare-name-export",
+      "files": [
+        "  export A  "
+      ],
+      "shell": {
+        "A": "fromshell"
+      },
+      "variable": "A",
+      "expected": "fromshell"
+    },
+    {
+      "name": "bare-name-earlier-file",
+      "files": [
+        "A=one",
+        "A"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "one"
+    },
+    {
+      "name": "bare-name-with-space",
+      "files": [
+        "foo dummy-secret\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "name-punctuation",
+      "files": [
+        "dummy/secret=x\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": null
+    },
+    {
+      "name": "name-brackets",
+      "files": [
+        "B[0]=x\nA=ok"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "ok"
+    },
+    {
+      "name": "prototype-names",
+      "files": [
+        "A=${constructor:-fallback}${toString-}${__proto__:+set}"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "fallback"
+    },
+    {
+      "name": "second-file-empty-default",
+      "files": [
+        "DB_BASE=base",
+        "A=${DB_BASE:-}-kc"
+      ],
+      "shell": {},
+      "variable": "A",
+      "expected": "base-kc"
+    }
+  ]
+}

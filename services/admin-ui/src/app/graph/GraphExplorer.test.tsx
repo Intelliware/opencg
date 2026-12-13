@@ -1,57 +1,79 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("react-force-graph-2d", () => ({
-  default: ({ graphData }: { graphData: { nodes: { id: string; name: string }[] } }) => (
-    <ul data-testid="force-graph">
-      {graphData.nodes.map((node) => (
-        <li key={node.id}>{node.name}</li>
-      ))}
-    </ul>
-  ),
+// The canvas library touches window on import; the detail column is what is under test.
+vi.mock("react-force-graph-2d", () => ({ default: () => null }));
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
-const { GraphExplorer } = await import("./GraphExplorer");
+import { GraphExplorer } from "./GraphExplorer";
 
-beforeEach(() => {
+const concept = {
+  concept_id: "c1",
+  tenant: "acme",
+  name: "Catalogue",
+  state: "confirmed",
+  confidence: 0.9,
+  aliases: [],
+  updated_at: "2026-12-01T00:00:00Z",
+};
+
+/** The traverse succeeds; the detail card's request answers with `detailStatus`. */
+function stubPipeline(detailStatus: number) {
   vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.startsWith("/api/proxy/graph/traverse")) return Response.json({ nodes: [concept], edges: [] });
+      if (detailStatus >= 400) return new Response("{}", { status: detailStatus });
+      return Response.json({ ...concept, dedupe_key: "catalogue", created_at: concept.updated_at, neighbours_confirmed: [], neighbours_candidate: [] });
+    }),
   );
+}
+
+const show = () =>
+  render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+
+const placeholder = () => document.querySelector("aside[aria-hidden]");
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
-afterEach(() => vi.unstubAllGlobals());
 
-describe("GraphExplorer", () => {
-  it("shows the policy outage and no nodes when traversal returns 503 policy_unavailable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 })),
-    );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Access policy unavailable.");
-    expect(screen.queryByTestId("force-graph")).not.toBeInTheDocument();
-    expect(screen.queryByText("Could not load the graph.")).not.toBeInTheDocument();
+describe("GraphExplorer's detail column", () => {
+  it("is held from the first render when the URL has a focus", () => {
+    stubPipeline(200);
+    show();
+    expect(placeholder()).not.toBeNull();
   });
 
-  it("draws the traversal when the policy answers", async () => {
+  it("is replaced by the card once it arrives", async () => {
+    stubPipeline(200);
+    show();
+    await waitFor(() => expect(screen.getByText("Catalogue")).toBeInTheDocument());
+    expect(placeholder()).toBeNull();
+  });
+
+  it.each([
+    ["missing", 404],
+    ["forbidden", 403],
+  ])("stops waiting when the concept is %s, rather than shimmering forever", async (_, status) => {
+    stubPipeline(status);
+    show();
+    await waitFor(() => expect(placeholder()).toBeNull());
+  });
+
+  it("stops waiting when the request fails outright", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) =>
-        url.includes("/traverse")
-          ? Response.json({
-              nodes: [{ concept_id: "c1", name: "Payments API", state: "confirmed" }],
-              edges: [],
-            })
-          : Response.json({ detail: "concept not found" }, { status: 404 }),
-      ),
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/proxy/graph/traverse")) return Response.json({ nodes: [concept], edges: [] });
+        throw new TypeError("Failed to fetch");
+      }),
     );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
-
-    expect(await screen.findByText("Payments API")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    show();
+    await waitFor(() => expect(placeholder()).toBeNull());
   });
 });

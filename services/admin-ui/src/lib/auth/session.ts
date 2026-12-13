@@ -11,6 +11,7 @@ import { identityFromClaims, decodeJwtPayload, type Identity } from "./claims";
 import { oidcSettings } from "./config";
 import { refreshTokens, type TokenResult } from "./oidc";
 import { sessionStore } from "./store";
+import { log } from "@/lib/log";
 
 export const SESSION_COOKIE = "opencg_session";
 export const SIGNIN_COOKIE = "opencg_signin";
@@ -108,13 +109,13 @@ async function refresh(session: Session, now: number): Promise<Session | null> {
     const current = await peekSession(session.id).catch(() => null);
     if (current && current.refreshToken !== session.refreshToken) return current;
     if (isInvalidGrant(error)) {
-      console.warn("[opencg/admin-ui] refresh token rejected by the IdP; ending the session");
+      log("warning", "refresh token rejected by the IdP; ending the session");
       await destroySession(session.id);
       return null;
     }
     // The IdP is unreachable or failing: not the user's fault. Keep the session
     // while its access token still works; after that, fail the request (503).
-    console.warn(`[opencg/admin-ui] token refresh failed: ${(error as Error).message}`);
+    log("warning", `token refresh failed: ${(error as Error).message}`);
     if (session.accessTokenExpiresAt > now) return session;
     throw error;
   }

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
+from pathlib import Path
 
 import httpx
 import jwt
@@ -12,9 +14,11 @@ import respx
 from cryptography.hazmat.primitives.asymmetric import rsa
 from opencg_shared import auth
 from opencg_shared.auth import (
+    KEYCLOAK_ONLY_VARIABLES,
     Authenticator,
     AuthError,
     ConfigError,
+    dev_only_variables,
     hash_api_key,
     settings_from_env,
     startup_checks,
@@ -106,6 +110,19 @@ async def test_valid_token_maps_identity(issuer):
     assert result.identity.principal == "alice"
     assert result.identity.roles == ("admin", "reader")
     assert result.identity.tenant == "default"
+    assert result.audiences == ("opencg", "account")
+
+
+async def test_single_string_audience(issuer):
+    _mock_issuer(issuer, [JWK1])
+    result = await _auth(_settings(), f"Bearer {_token(aud='opencg')}")
+    assert result.audiences == ("opencg",)
+
+
+async def test_none_mode_has_no_audiences():
+    s = _settings(OPENCG__AUTH__MODE="none", OPENCG__ENVIRONMENT="dev")
+    result = await _auth(s, None)
+    assert (result.auth_method, result.bearer, result.audiences) == ("none", None, ())
 
 
 @pytest.mark.parametrize(
@@ -275,6 +292,7 @@ async def test_api_key_accepted_in_dev_in_oidc_mode(tmp_path):
     assert result.identity.principal == "svc-ci"
     assert result.identity.roles == ("reader",)
     assert result.bearer == f"Bearer {raw}"
+    assert result.audiences == ()
 
 
 async def test_unknown_api_key_rejected(tmp_path):
@@ -384,3 +402,74 @@ def test_dev_only_values_refused_when_environment_unset():
 @pytest.mark.parametrize("environment", ["dev", "test"])
 def test_dev_only_values_allowed_in_dev_and_test(environment):
     _check({"OPENCG__ENVIRONMENT": environment, "KC_DB_PASSWORD": "dev-only-keycloak-db"})
+
+
+# --- Keycloak-only secrets (split-keycloak-env) ----------------------------------------------
+
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def _example_names() -> list[str]:
+    names = set()
+    for raw in (_REPO / ".env.keycloak.example").read_text().splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            names.add(line.removeprefix("export ").split("=", 1)[0].strip())
+    return sorted(names)
+
+
+def test_keycloak_only_list_matches_the_example():
+    assert sorted(KEYCLOAK_ONLY_VARIABLES) == _example_names()
+
+
+@pytest.mark.parametrize("environment", [None, "staging", "production"])
+def test_keycloak_secret_refused_outside_dev_and_test(environment):
+    env = {"OPENCG__KEYCLOAK__DB_PASSWORD": "real-looking-secret-123"}
+    if environment:
+        env["OPENCG__ENVIRONMENT"] = environment
+    with pytest.raises(ConfigError) as exc:
+        _check(env)
+    msg = str(exc.value)
+    assert "OPENCG__KEYCLOAK__DB_PASSWORD" in msg
+    assert "Moving Keycloak secrets to .env.keycloak" in msg
+    assert "real-looking-secret-123" not in msg
+
+
+def test_keycloak_secret_holding_dev_only_value_gets_only_the_migration_message():
+    with pytest.raises(ConfigError) as exc:
+        _check(
+            {
+                "OPENCG__ENVIRONMENT": "production",
+                "OPENCG__KEYCLOAK__DB_PASSWORD": "dev-only-keycloak-db",
+            }
+        )
+    msg = str(exc.value)
+    assert "Moving Keycloak secrets to .env.keycloak" in msg
+    assert "publicly known" not in msg
+    assert dev_only_variables({"OPENCG__KEYCLOAK__DB_PASSWORD": "dev-only-x"}) == []
+
+
+def test_empty_keycloak_secret_is_not_a_leftover():
+    _check({"OPENCG__ENVIRONMENT": "production", "OPENCG__KEYCLOAK__ADMIN_PASSWORD": ""})
+
+
+@pytest.mark.parametrize("environment", ["dev", "test"])
+def test_keycloak_secret_warned_in_dev_and_test(environment, caplog):
+    with caplog.at_level(logging.WARNING, logger="opencg_shared.auth"):
+        _check({"OPENCG__ENVIRONMENT": environment, "OPENCG__SMOKE__CLIENT_SECRET": "dev-only-s"})
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    hits = [w for w in warnings if "OPENCG__SMOKE__CLIENT_SECRET" in w]
+    assert len(hits) == 1
+    assert "dev-only-s" not in hits[0]
+
+
+def test_dev_only_message_names_both_example_files():
+    with pytest.raises(ConfigError) as exc:
+        _check(
+            {
+                "OPENCG__ENVIRONMENT": "production",
+                "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET": "dev-only-admin-ui-secret",
+            }
+        )
+    msg = str(exc.value)
+    assert ".env.example" in msg and ".env.keycloak.example" in msg
