@@ -185,6 +185,23 @@ test_batch_decides_each_candidate_and_echoes_package_and_revision if {
 	}
 }
 
+# Graph lineage joins each cited entity twice: as it stands now and as a
+# snapshot under a synthetic `snapshot:<hash>` id with the classification it had
+# when the row was written. Both are decided on classification alone, so a chunk
+# reclassified to public after extraction still withholds the row.
+test_graph_lineage_snapshot_is_decided_on_its_own_classification if {
+	result := entitlement.decisions with input as {
+		"principal": principal(["reader"]),
+		"request": {"tool": "graph.lineage", "correlation_id": "c-1"},
+		"candidates": [
+			candidate("e1", "public"),
+			candidate("snapshot:0123456789abcdef0123456789abcdef", "confidential:legal"),
+		],
+	}
+	result.decisions.e1 == {"allow": true, "reason": "allowed"}
+	result.decisions["snapshot:0123456789abcdef0123456789abcdef"] == {"allow": false, "reason": "classification_restricted"}
+}
+
 test_revision_is_the_base_one_without_the_demo_overlay if {
 	result := entitlement.decisions with input as {"principal": principal(["reader"]), "candidates": []}
 		with data.demo as {}
@@ -222,4 +239,130 @@ test_mapping_comes_from_data if {
 		"public": ["reader", "admin"],
 		"internal": ["reader", "admin", "auditor"],
 	}
+}
+
+# --- classification_filter (fix-entitled-list-paging, design D1 and D2) ---
+
+filter_for(roles) := result if {
+	result := entitlement.classification_filter with input as {
+		"principal": principal(roles),
+		"request": {"tool": "entity.list", "correlation_id": "c-1"},
+	}
+}
+
+base_filter_for(roles) := result if {
+	result := filter_for(roles) with data.demo as {}
+}
+
+test_filter_reader_gets_public_and_internal if {
+	result := base_filter_for(["reader"])
+	result == {
+		"classifications": ["internal", "public"],
+		"package": "opencg.entitlement",
+		"revision": data.meta.revision,
+	}
+}
+
+test_filter_reader_and_legal_adds_legal if {
+	base_filter_for(["reader", "legal"]).classifications == ["confidential:legal", "internal", "public"]
+}
+
+test_filter_admin_gets_public_and_internal if {
+	base_filter_for(["admin"]).classifications == ["internal", "public"]
+}
+
+test_filter_no_known_role_is_empty if {
+	filter_for([]).classifications == []
+	filter_for(["nobody"]).classifications == []
+	filter_for(["viewer", "marketing"]).classifications == []
+}
+
+test_filter_missing_roles_is_empty if {
+	result := entitlement.classification_filter with input as {"principal": {"id": "tester"}}
+	result.classifications == []
+}
+
+test_filter_demo_overlay_domains if {
+	filter_for(["reader", "compliance"]).classifications == ["confidential:compliance", "internal", "public"]
+	filter_for(["reader", "wealth", "retail"]).classifications == [
+		"confidential:retail", "confidential:wealth", "internal", "public",
+	]
+	not "confidential:compliance" in base_filter_for(["reader", "compliance"]).classifications
+}
+
+test_filter_echoes_package_and_demo_revision if {
+	result := filter_for(["reader"])
+	result.package == "opencg.entitlement"
+	result.revision == data.demo.meta.revision
+}
+
+test_filter_comes_from_data if {
+	base_filter_for(["auditor"]).classifications == ["internal"] with data.classifications as {
+		"public": ["reader", "admin"],
+		"internal": ["reader", "admin", "auditor"],
+	}
+}
+
+# The classifications the agreement checks cover: every known one, plus an
+# unknown one and malformed confidential ones.
+agreement_classifications := {c |
+	some c in entitlement.known_classifications
+} | {"secret", "confidential:marketing", "confidential:"}
+
+agreement_role_sets := [[], ["reader"], ["admin"], ["legal"], ["reader", "legal"], ["nobody"]]
+
+# A classification is in classification_filter exactly when decide allows it.
+test_filter_agrees_with_decisions if {
+	every roles in agreement_role_sets {
+		every c in agreement_classifications {
+			filter_agrees(roles, c)
+		}
+	}
+}
+
+test_filter_agrees_with_decisions_on_base_data if {
+	every roles in agreement_role_sets {
+		every c in agreement_classifications {
+			filter_agrees(roles, c) with data.demo as {}
+		}
+	}
+}
+
+test_filter_agrees_for_reader_legal_on_legal if {
+	"confidential:legal" in filter_for(["reader", "legal"]).classifications
+	decide_one(["reader", "legal"], "confidential:legal").allow
+}
+
+filter_agrees(roles, c) if {
+	c in filter_for(roles).classifications
+	decide_one(roles, c).allow
+}
+
+filter_agrees(roles, c) if {
+	not c in filter_for(roles).classifications
+	not decide_one(roles, c).allow
+}
+
+# Candidates that differ only in entity_id, source and source_uri get the
+# same decision: entitlement depends only on classification and roles.
+test_decision_ignores_entity_id_source_and_source_uri if {
+	every roles in agreement_role_sets {
+		every c in agreement_classifications {
+			source_independent(roles, c)
+		}
+	}
+}
+
+source_independent(roles, c) if {
+	result := entitlement.decisions with input as {
+		"principal": principal(roles),
+		"request": {"tool": "retrieve_for_context", "correlation_id": "c-1"},
+		"candidates": [
+			{"entity_id": "a", "classification": c, "source": "git", "source_uri": "https://example.test/a"},
+			{"entity_id": "b", "classification": c, "source": "wiki", "source_uri": "https://wiki.test/b"},
+			{"entity_id": "c", "classification": c, "source": "", "source_uri": ""},
+		],
+	}
+	result.decisions.a == result.decisions.b
+	result.decisions.b == result.decisions.c
 }

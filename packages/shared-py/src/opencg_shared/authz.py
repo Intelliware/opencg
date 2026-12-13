@@ -2,6 +2,8 @@
 
 - `entitle()`: one batched call per retrieval, a decision per candidate.
 - `decide()`: one call per admin action.
+- `entitled_classifications()`: the caller's entitled classifications, one call
+  per list or search request (fix-entitled-list-paging, design D1).
 Both fail closed: OPA unreachable, slow (`OPENCG__OPA__TIMEOUT_MS`, default 2 s),
 non-2xx, or a malformed/partial answer raises `PolicyUnavailable`.
 """
@@ -23,6 +25,7 @@ log = logging.getLogger(__name__)
 
 ENTITLEMENT_PATH = "/v1/data/opencg/entitlement/decisions"
 ADMIN_PATH = "/v1/data/opencg/admin/decision"
+CLASSIFICATION_FILTER_PATH = "/v1/data/opencg/entitlement/classification_filter"
 
 
 # Classifications the default policy understands (design D7).
@@ -46,6 +49,15 @@ class Decision:
 @dataclass(frozen=True)
 class EntitlementResult:
     decisions: dict[str, Decision]
+    package: str
+    revision: str
+
+
+@dataclass(frozen=True)
+class ClassificationFilter:
+    """The classifications a principal may see; empty means nothing."""
+
+    classifications: frozenset[str]
     package: str
     revision: str
 
@@ -90,9 +102,12 @@ class OpaClient:
         if resp.status_code != 200:
             raise PolicyUnavailable(f"OPA returned HTTP {resp.status_code}")
         try:
-            result = resp.json().get("result")
+            body = resp.json()
         except ValueError as exc:
             raise PolicyUnavailable("OPA returned invalid JSON") from exc
+        if not isinstance(body, Mapping):
+            raise PolicyUnavailable("OPA returned a non-object body")
+        result = body.get("result")
         if not isinstance(result, Mapping):
             raise PolicyUnavailable("OPA returned no result (policy not loaded?)")
         return result
@@ -133,6 +148,31 @@ class OpaClient:
             decisions[entity_id] = Decision(allow=d["allow"], reason=str(d.get("reason", "")))
         return EntitlementResult(
             decisions=decisions,
+            package=str(result.get("package", "opencg.entitlement")),
+            revision=str(result.get("revision", "")),
+        )
+
+    async def entitled_classifications(
+        self,
+        *,
+        identity: IdentityContext,
+        auth_method: str,
+        request: Mapping[str, Any],
+    ) -> ClassificationFilter:
+        result = await self._query(
+            CLASSIFICATION_FILTER_PATH,
+            {
+                "principal": principal_input(identity, auth_method),
+                "request": dict(request),
+            },
+        )
+        raw = result.get("classifications")
+        if not isinstance(raw, list):
+            raise PolicyUnavailable("OPA classification filter has no classifications list")
+        if not all(isinstance(c, str) for c in raw):
+            raise PolicyUnavailable("OPA classification filter holds a non-string entry")
+        return ClassificationFilter(
+            classifications=frozenset(raw),
             package=str(result.get("package", "opencg.entitlement")),
             revision=str(result.get("revision", "")),
         )

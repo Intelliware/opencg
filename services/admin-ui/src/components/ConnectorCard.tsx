@@ -11,16 +11,14 @@ export interface ConnectorCardProps {
 export function ConnectorCard({ connector, lastRunSummary }: ConnectorCardProps) {
   const sources = connector.sources ?? [];
   return (
-    <Card className={cn(!connector.supported && "bg-muted/50 opacity-70")}>
+    <Card className={cn(!connector.supported && "bg-muted/50 text-fg-dimmed")}>
       <CardHeader className="flex-row items-baseline gap-2 space-y-0 p-4 pb-0">
         <CardTitle className="text-sm">{connector.name}</CardTitle>
         <Badge
           variant={connector.supported ? "secondary" : "outline"}
           className={cn(
             "px-1.5 py-0 text-[11px]",
-            connector.supported
-              ? "text-emerald-600 dark:text-emerald-400"
-              : "text-amber-600 dark:text-amber-400",
+            connector.supported ? "text-success-fg" : "text-warning-fg",
           )}
         >
           {connector.supported ? "supported" : "deferred"}
@@ -51,9 +49,9 @@ const STATUS_STYLE: Record<
   SourceStatus["status"],
   { variant: "secondary" | "destructive" | "outline"; className: string }
 > = {
-  scheduled: { variant: "secondary", className: "text-emerald-600 dark:text-emerald-400" },
-  running: { variant: "secondary", className: "text-amber-600 dark:text-amber-400" },
-  retrying: { variant: "outline", className: "text-amber-600 dark:text-amber-400" },
+  scheduled: { variant: "secondary", className: "text-success-fg" },
+  running: { variant: "secondary", className: "text-warning-fg" },
+  retrying: { variant: "outline", className: "text-warning-fg" },
   failed: { variant: "destructive", className: "" },
   manual: { variant: "outline", className: "text-muted-foreground" },
 };
@@ -79,7 +77,7 @@ function SourceRow({ source }: { source: SourceStatus }) {
         </Badge>
         {errors > 0 ? (
           <span
-            className="text-red-600 dark:text-red-400"
+            className="text-danger-fg"
             title={source.last_error ?? undefined}
           >
             {plural(errors, "error")}

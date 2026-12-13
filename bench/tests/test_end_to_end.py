@@ -136,8 +136,8 @@ class FakeStack:
     async def embedding_digest(self):
         return "sha256:fake"
 
-    def configuration_hash(self, digest):
-        return "cfg-" + digest
+    def configuration_hash(self, digest, answer_channels):
+        return "cfg-" + digest + "-" + json.dumps(answer_channels, sort_keys=True)
 
     def dirty(self):
         return []

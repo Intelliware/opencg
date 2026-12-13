@@ -9,6 +9,7 @@ it was asked to do, so tests assert on behaviour, not on mocks of the run.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -18,6 +19,8 @@ from opencg_ingestion.connectors import registry
 from opencg_ingestion.connectors.testing import FixturePlan, fixture_connector
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_shared import openCGConfig
+
+_LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
 
 # Column order of opencg_pipeline.security.INSERT_SQL.
 _AUDIT_COLUMNS = (
@@ -98,7 +101,32 @@ def make_catalog(world: World):
             return self.pool
 
         async def insert_entity(self, *, tenant: str, **row: Any) -> None:
-            world.entities[row["entity_id"]] = {**row, "tenant": tenant, "tombstoned": False}
+            world.entities[row["entity_id"]] = {
+                **row,
+                "tenant": tenant,
+                "tombstoned": False,
+                "updated_at": datetime.now(UTC),
+            }
+
+        async def now(self) -> datetime:
+            return datetime.now(UTC)
+
+        async def stale_entities(
+            self, *, tenant: str, source: str, uri_prefix: str, written_before: datetime
+        ) -> list[tuple[str, str | None]]:
+            rows = [
+                (eid, row.get("parent_entity_id"))
+                for eid, row in world.entities.items()
+                if str(row.get("source_uri", "")).startswith(uri_prefix)
+                and not row["tombstoned"]
+                and row.get("updated_at", _LONG_AGO) < written_before
+            ]
+            return sorted(rows, key=lambda r: (r[1] is None, r[0]))
+
+        async def tombstoned_chunk_ids(
+            self, *, tenant: str, source: str, uri_prefix: str
+        ) -> list[str]:
+            return []
 
         async def live_child_ids(self, *, tenant: str, parent_entity_id: str) -> list[str]:
             return sorted(
@@ -114,9 +142,13 @@ def make_catalog(world: World):
                 if eid in world.entities and not world.entities[eid]["tombstoned"]
             }
 
-        async def tombstone(self, *, tenant: str, entity_id: str, on_conn=None):
+        async def tombstone(
+            self, *, tenant: str, entity_id: str, on_conn=None, written_before=None
+        ):
             row = world.entities.get(entity_id)
             if row is None:
+                return None
+            if written_before is not None and row.get("updated_at", _LONG_AGO) >= written_before:
                 return None
             if on_conn is not None:
                 await on_conn(_AuditConn(world))  # raises before the row changes
@@ -157,6 +189,9 @@ def make_vector(world: World):
 
         async def upsert(self, *, source: str, entity_id: str, vector, payload) -> None:
             world.upserts.append({"source": source, "entity_id": entity_id, **payload})
+
+        async def delete(self, *, source: str, entity_ids: list[str]) -> None:
+            return None
 
         async def close(self) -> None:
             return None
@@ -208,7 +243,7 @@ def world(monkeypatch) -> World:
     monkeypatch.setattr(sync, "SourceStateStore", make_state_store(world))
     monkeypatch.setattr(pipeline_runner, "CatalogStore", catalog)
     monkeypatch.setattr(pipeline_runner, "VectorIndex", make_vector(world))
-    monkeypatch.setattr(pipeline_runner, "OllamaEmbeddings", make_embeddings(world))
+    monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: make_embeddings(world)())
     monkeypatch.setattr(pipeline_runner, "setup_otel", lambda *a, **k: _Tracer())
     return world
 

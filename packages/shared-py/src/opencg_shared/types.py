@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 
 class IdentityContext(BaseModel):
@@ -24,6 +24,20 @@ class RetrievalRequest(BaseModel):
     top_k: int = Field(default=20, ge=1, le=200)
     token_budget: int = 4000
     filters: dict[str, Any] = Field(default_factory=dict)
+    # Keep superseded document versions, ranked after current ones.
+    include_superseded: bool = Field(default=False, strict=True)
+
+
+class FragmentVersion(BaseModel):
+    """Which version of its document a fragment comes from. Every field but `status`
+    is the document's own front matter; `status` is what the catalogue holds."""
+
+    document_id: str | None = None
+    version: str | None = None
+    effective: str | None = None
+    status: Literal["current", "superseded"]
+    supersedes: list[str] = Field(default_factory=list)
+    superseded_by: list[str] = Field(default_factory=list)
 
 
 class ContextFragment(BaseModel):
@@ -35,6 +49,16 @@ class ContextFragment(BaseModel):
     score: float
     tokens: int
     classification: str = "internal"
+    version: FragmentVersion | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_version(self, handler):
+        """Only fragments from versioned documents carry a `version` key, so every
+        other fragment, and the tokens the model reads, stay as they were."""
+        data = handler(self)
+        if self.version is None and isinstance(data, dict):
+            data.pop("version", None)
+        return data
 
 
 class StageUsage(BaseModel):
@@ -103,6 +127,48 @@ def summarise_by_provider(stages: list[StageUsage]) -> tuple[list[ProviderUsage]
     return by_provider, total, not unpriced
 
 
+CoverageLevel = Literal["strong", "partial", "weak", "none"]
+
+
+class CoverageTerm(BaseModel):
+    # A content word of the query as the caller typed it, and how many returned
+    # fragments contain it (title or text).
+    term: str
+    fragments: int
+
+
+class Coverage(BaseModel):
+    """How well the returned fragments support the query (add-answerability-check)."""
+
+    level: CoverageLevel
+    terms: list[CoverageTerm] = Field(default_factory=list)
+    # Share of terms with at least one fragment; None with no terms.
+    term_coverage: float | None = None
+    # Best dense (cosine) similarity among the returned fragments; None when none came
+    # from dense search.
+    top_dense_score: float | None = None
+    # Advice for the model; None when the level is strong.
+    note: str | None = None
+
+
+RoutingStatus = Literal["suggested", "forwarded", "failed"]
+
+
+class Routing(BaseModel):
+    """Where a data question may be answered (add-structured-data-routing)."""
+
+    # The configured structured-data server's name, its tool and its one-line description.
+    server: str
+    tool: str
+    description: str = ""
+    status: RoutingStatus
+    # Advice for the model; quotes only configured strings.
+    note: str
+    # The server's text answer after a forward, cut to max_result_chars; None otherwise.
+    result: str | None = None
+    truncated: bool = False
+
+
 class RetrievalResponse(BaseModel):
     correlation_id: str
     fragments: list[ContextFragment]
@@ -110,6 +176,10 @@ class RetrievalResponse(BaseModel):
     final_context_hash: str
     vector_collection: str | None = None
     vector_snapshot_id: str | None = None
+    # None unless retrieval.coverage.enabled.
+    coverage: Coverage | None = None
+    # None unless routing.structured.enabled and routing triggered for an allowed caller.
+    routing: Routing | None = None
 
 
 class AuditRecord(BaseModel):
@@ -158,12 +228,22 @@ class EntityListItem(BaseModel):
     freshness_state: str
     updated_at: datetime
     tombstoned_at: datetime | None = None
+    # add-entity-descriptions: one plain line (at most 300 characters) from the
+    # entity's own text or an admin's edit; the front-matter owner and doc_type.
+    description: str | None = None
+    owner: str | None = None
+    doc_type: str | None = None
+    # add-document-understanding: the mean of each rater's latest score on the
+    # current understanding (1.00-5.00), null until the first rating.
+    quality_score: float | None = None
+    quality_rating_count: int = 0
 
 
 class EntityRef(BaseModel):
     entity_id: str
     title: str | None = None
     source_uri: str
+    description: str | None = None
 
 
 class EntityLineage(BaseModel):
@@ -180,6 +260,39 @@ class EntityAuditAppearance(BaseModel):
     outcome: Literal["ok", "error"]
 
 
+class UnderstandingMeta(BaseModel):
+    """How an understanding was written. Tokens and hashes stay off the wire (D8)."""
+
+    model: str | None = None
+    prompt_version: str | None = None
+    generated_at: datetime | None = None
+    input_truncated: bool = False
+    clipped: bool = False
+    # The reason the last attempt failed (`timeout`, `provider`, `parse`), if it did.
+    last_error: str | None = None
+
+
+class UnderstandingRating(BaseModel):
+    score: int
+    comment: str | None = None
+    created_at: datetime
+
+
+class UnderstandingRatingRequest(BaseModel):
+    """`POST /entities/{id}/understanding/rating` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class UnderstandingRatingResponse(BaseModel):
+    quality_score: float | None = None
+    quality_rating_count: int = 0
+    my_rating: UnderstandingRating | None = None
+
+
 class Entity(EntityListItem):
     body: str
     content_hash: str
@@ -191,6 +304,10 @@ class Entity(EntityListItem):
     last_verified_at: datetime
     lineage: EntityLineage = Field(default_factory=EntityLineage)
     audit_appearances: list[EntityAuditAppearance] = Field(default_factory=list)
+    # add-document-understanding: documents only; null on chunks.
+    understanding: str | None = None
+    understanding_meta: UnderstandingMeta | None = None
+    my_rating: UnderstandingRating | None = None
 
 
 class EntityListResponse(BaseModel):
@@ -198,6 +315,18 @@ class EntityListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class EntitySourceCount(BaseModel):
+    source: str
+    count: int
+
+
+class EntitySourceCountsResponse(BaseModel):
+    """Visible entity counts per source, count desc then source; `total` is the sum."""
+
+    items: list[EntitySourceCount]
+    total: int
 
 
 # --- Admin: vector search --------------------------------------------------
@@ -269,6 +398,9 @@ class IngestionRun(BaseModel):
     status: IngestionRunStatus
     parents: int | None = None
     chunks: int | None = None
+    # Entities the run tombstoned (removal sweep and reported deletions); None
+    # until success, or when neither ran.
+    tombstoned: int | None = None
     error: str | None = None
     classification: str = "internal"
     # The authenticated principal (the stub principal in `none` mode).
@@ -276,8 +408,11 @@ class IngestionRun(BaseModel):
     # The configured source's name; None for a one-off run.
     source: str | None = None
     trigger: IngestionRunTrigger = "manual"
-    tombstoned: int | None = None
     embed_errors: int | None = None
+    # Kind induction after the run (add-domain-ontology); None until it finishes.
+    kinds_created: int | None = None
+    kinds_reused: int | None = None
+    concepts_kinded: int | None = None
 
 
 # --- Knowledge graph ------------------------------------------------------
@@ -303,6 +438,8 @@ class ConceptListItem(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     symbol_id: str | None = None
     symbol_kind: str | None = None
+    # The concept's kind as this caller may see it; None when unkinded or hidden.
+    kind_id: str | None = None
     updated_at: datetime
     tombstoned_at: datetime | None = None
 
@@ -353,10 +490,44 @@ class TraverseResponse(BaseModel):
     edges: list[RelationshipEdge] = Field(default_factory=list)
 
 
+class LookupDocumentRef(BaseModel):
+    """A document as a graph lookup shows it (add-document-links, design D7)."""
+
+    entity_id: str
+    source_uri: str
+    title: str | None = None
+    doc_id: str | None = None
+
+
+class LookupConceptRef(BaseModel):
+    concept_id: str
+    name: str
+
+
+class LookupLink(BaseModel):
+    direction: Literal["outgoing", "incoming"]
+    type: Literal["refers_to", "related_to", "links_to"]
+    declared_in: str
+    document: LookupDocumentRef
+
+
+class LookupDocument(LookupDocumentRef):
+    concepts: list[LookupConceptRef] = Field(default_factory=list)
+    links: list[LookupLink] = Field(default_factory=list)
+
+
+class LookupResponse(BaseModel):
+    """`GET /graph/lookup`: visible concepts and documents a query names."""
+
+    concepts: list[ConceptListItem] = Field(default_factory=list)
+    documents: list[LookupDocument] = Field(default_factory=list)
+
+
 class ExtractedConcept(BaseModel):
     name: str
     description: str | None = None
     aliases: list[str] = Field(default_factory=list)
+    kind: str | None = None
 
 
 class ExtractedRelation(BaseModel):
@@ -379,10 +550,137 @@ class GraphAuditRow(BaseModel):
     created_at: datetime
     actor: str
     tenant: str
-    target_kind: Literal["concept", "edge", "vocab"]
+    target_kind: Literal["concept", "edge", "vocab", "kind", "link", "document_link"]
     target_id: str
     from_state: str | None = None
     to_state: str | None = None
     reason: str | None = None
     before: dict[str, object] | None = None
     after: dict[str, object] | None = None
+
+
+# --- Domain ontology -------------------------------------------------------
+
+KindOrigin = Literal["induced", "code", "manual", "imported", "ossie"]
+LineageTargetKind = Literal["concept", "kind", "kind_label", "edge", "link"]
+LineageActivity = Literal[
+    "extraction",
+    "code_extraction",
+    "kind_induction",
+    "classification",
+    "name_match",
+    "merge",
+    "edit",
+    "backfill",
+    "import",
+]
+
+
+class CandidateAlias(BaseModel):
+    label_id: str
+    value: str
+
+
+class ConceptKind(BaseModel):
+    kind_id: str
+    tenant: str
+    name: str
+    definition: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+    # Only for callers with graph.write, filtered like every other label.
+    candidate_aliases: list[CandidateAlias] | None = None
+    parent_kind_id: str | None = None
+    origin: KindOrigin
+    state: EdgeState
+    iri: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    tombstoned_at: datetime | None = None
+
+
+class LinkType(BaseModel):
+    name: str
+    description: str
+    deprecated_at: datetime | None = None
+
+
+class ConceptLink(BaseModel):
+    link_id: str
+    tenant: str
+    concept_id: str
+    link_type: str
+    entity_id: str | None = None
+    target_iri: str | None = None
+    label: str | None = None
+    origin: Literal["manual", "extraction", "import"]
+    state: EdgeState
+    confidence: float | None = None
+    evidence_entity_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    tombstoned_at: datetime | None = None
+
+
+class LineageInput(BaseModel):
+    role: Literal["derived_from", "used"] = "derived_from"
+    # A catalogue entity, as it stood when the row was written...
+    entity_id: str | None = None
+    source: str | None = None
+    source_uri: str | None = None
+    source_revision: str | None = None
+    content_hash: str | None = None
+    classification: str | None = None
+    title: str | None = None
+    parent_entity_id: str | None = None
+    # ...or another graph element.
+    element_kind: LineageTargetKind | None = None
+    element_id: str | None = None
+
+
+class LineageVia(BaseModel):
+    element_kind: LineageTargetKind
+    element_id: str
+
+
+class LineageRow(BaseModel):
+    provenance_id: int
+    target_kind: LineageTargetKind
+    target_id: str
+    activity: LineageActivity
+    activity_id: str
+    agent: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    at: datetime
+    # Written by the migration from the state at that time, not when it happened.
+    backfilled: bool = False
+    # The merged element this row was reached through, when not the target itself.
+    via: LineageVia | None = None
+    inputs: list[LineageInput] = Field(default_factory=list)
+
+
+class LineageResponse(BaseModel):
+    target_kind: LineageTargetKind
+    target_id: str
+    items: list[LineageRow] = Field(default_factory=list)
+    # Counts the returned rows only.
+    total: int = 0
+
+
+class OssieImportResult(BaseModel):
+    """`POST /graph/import/ossie`; the counts describe the document, never the graph."""
+
+    status: Literal["imported", "unchanged"]
+    entity_id: str
+    source_uri: str
+    source_revision: str
+    content_hash: str
+    classification: str
+    model: str
+    ossie_version: Literal["0.1.1", "0.3.0.dev0"]
+    datasets: int
+    fields: int
+    metrics: int
+    relationships: int
+    removed_concepts: int = 0
+    removed_edges: int = 0
+    removed_links: int = 0
