@@ -147,8 +147,8 @@ class _Conn:
             return [
                 {"concept_id": s["concept_id"]} for s in db["sources"] if s["entity_id"] == args[0]
             ]
-        if "FROM opencg.relationship_evidence WHERE entity_id" in sql:
-            assert args[1] == "ossie-import/%"
+        if "FROM opencg.relationship_evidence ev JOIN opencg.entity e" in sql:
+            assert "e.tenant = $3" in sql and args[1:] == ("ossie-import/%", "default")
             ids = {
                 e["edge_id"]
                 for e in db["evidence"]
@@ -303,7 +303,8 @@ class _Conn:
             assert "tenant = $2" in sql and args[1] == "default"
             db["sources"] = [s for s in db["sources"] if s["entity_id"] != args[0]]
         elif "DELETE FROM opencg.relationship_evidence" in sql:
-            assert args[1] == "ossie-import/%"
+            assert "USING opencg.entity e" in sql and "e.tenant = $3" in sql
+            assert args[1:] == ("ossie-import/%", "default")
             db["evidence"] = [
                 e
                 for e in db["evidence"]

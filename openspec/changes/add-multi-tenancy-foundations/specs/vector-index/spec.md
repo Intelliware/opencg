@@ -34,7 +34,7 @@ Every collection the pipeline or ingestion creates SHALL have a `keyword` payloa
 
 ### Requirement: Cross-tenant vector hits are counted
 
-After the dense leg and in `POST /search/vector`, the catalogue check (`entity_states`) SHALL look up each hit's database tenant and tombstone state, set OPA candidates' `tenant` from the database row rather than the Qdrant payload, drop wrong-tenant hits, count them as a `wrong_tenant` span attribute and in `opencg_wrong_tenant_hits_total{stage}`, and log an error when non-zero.
+After the dense leg, the catalogue check (`entity_states`) SHALL look up each hit's database tenant and tombstone state, set OPA candidates' `tenant` from the database row rather than the Qdrant payload, drop wrong-tenant hits, count them as a `wrong_tenant` span attribute and in `opencg_wrong_tenant_hits_total{stage}`, and log an error when non-zero. `POST /search/vector` SHALL do the same through `_visible_hits` (see the last scenario).
 
 #### Scenario: No wrong-tenant hits in normal operation
 
@@ -44,4 +44,4 @@ After the dense leg and in `POST /search/vector`, the catalogue check (`entity_s
 #### Scenario: Vector search uses the database tenant for OPA
 
 - **WHEN** a Qdrant hit carries a tampered `tenant` payload on `/search/vector`
-- **THEN** `admin_routes._entitled_hits` takes the candidate's tenant from `entity_states` rather than the payload
+- **THEN** `_visible_hits` first filters Qdrant by the caller's entitled classifications (`entitled_classifications` -> `classification_filter`), then `keep_visible_live` drops the hit when the catalogue row's tenant is not the caller's and counts it as `wrong_tenant`, and kept hits carry the catalogue row's tenant rather than the payload's

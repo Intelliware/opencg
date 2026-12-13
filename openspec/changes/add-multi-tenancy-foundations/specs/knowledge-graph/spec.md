@@ -10,7 +10,7 @@ Edges in `opencg.relationship_edge` SHALL carry a `type TEXT` column with a FK t
 
 The vocabulary table MUST be editable through an admin API: add a row, edit `description` / `inverse` / `directed`, mark a row deprecated. Marking a row deprecated MUST NOT delete it nor cascade to existing edges.
 
-The vocabulary SHALL remain shared across all tenants and readable by every tenant (`GET /graph/vocab`). Vocabulary writes (`POST /graph/vocab`, `PATCH /graph/vocab/{name}`, `POST /graph/vocab/{name}/deprecate`) MUST be allowed only for a deployment-tenant admin; any other tenant MUST receive `403` with `code = "vocab_deployment_only"` before OPA with an `access_audit_log` deny row.
+The vocabulary SHALL remain shared across all tenants and readable by every tenant (`GET /graph/vocab`). Vocabulary writes (`POST /graph/vocab`, `PATCH /graph/vocab/{name}`, `POST /graph/vocab/{name}/deprecate`, `POST /graph/link-vocab`) MUST be allowed only for a deployment-tenant admin; any other tenant MUST receive `403` with `code = "vocab_deployment_only"` before OPA with an `access_audit_log` deny row.
 
 #### Scenario: Vocabulary FK rejects unknown names
 

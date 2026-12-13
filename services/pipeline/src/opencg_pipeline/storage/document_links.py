@@ -88,6 +88,7 @@ WITH cand AS (
   JOIN opencg.document_link l
     ON l.source_entity_id = d.entity_id AND l.source_content_hash = d.content_hash
   WHERE d.tenant = $1
+    AND l.tenant = $1
     AND d.entity_id = ANY($2::uuid[])
     AND d.parent_entity_id IS NULL
     AND d.tombstoned_at IS NULL
@@ -211,7 +212,7 @@ SELECT {DOCUMENT_COLUMNS}, c.entity_id::text AS via_chunk_id,
        c.source_uri AS chunk_source_uri, c.tenant AS chunk_tenant
 FROM opencg.entity c
 JOIN opencg.entity e ON e.entity_id = c.parent_entity_id
-WHERE c.tenant = $1 AND c.entity_id = $2::uuid
+WHERE c.tenant = $1 AND e.tenant = $1 AND c.entity_id = $2::uuid
   AND c.tombstoned_at IS NULL
   AND c.content_hash = e.content_hash
   AND c.classification = e.classification
@@ -276,7 +277,7 @@ WITH contributors AS (
          c.tenant
   FROM opencg.entity d
   JOIN opencg.entity c ON c.parent_entity_id = d.entity_id
-  WHERE d.tenant = $1 AND d.entity_id = ANY($2::uuid[])
+  WHERE d.tenant = $1 AND c.tenant = $1 AND d.entity_id = ANY($2::uuid[])
     AND d.parent_entity_id IS NULL AND d.tombstoned_at IS NULL
     AND c.tombstoned_at IS NULL
     AND c.content_hash = d.content_hash
@@ -293,6 +294,7 @@ ranked AS (
     ON cs.entity_id = k.entity_id
    AND cs.entity_content_hash = k.content_hash
    AND cs.entity_classification = k.classification
+   AND cs.tenant = $1
   JOIN opencg.concept c ON c.concept_id = cs.concept_id
   WHERE c.tenant = $1 AND c.state <> 'tombstoned'
 )
@@ -339,6 +341,7 @@ WHERE c.tenant = $1
     OR EXISTS (
       SELECT 1 FROM opencg.concept_source cs
       WHERE cs.concept_id = c.concept_id
+        AND cs.tenant = c.tenant
         AND (cs.name ILIKE $2 ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM unnest(cs.aliases) a WHERE a ILIKE $2 ESCAPE '\\'))
     )

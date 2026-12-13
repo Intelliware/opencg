@@ -3,7 +3,7 @@
 A request's tenant is the caller's (`security.tenant_of`). `cfg.tenant` is for
 start-up, the stub identity, vocabulary writes and `/readyz` only. This parses
 the route modules and fails on a `cfg.tenant` / `app.state.cfg.tenant` read
-inside a route handler (except `/readyz`) and anywhere in `graph/entitlement.py`.
+inside any function of a route module (except `/readyz`, `lifespan`, `run_configured`) and anywhere in `graph/entitlement.py`.
 It also fails on a route handler that hands the deployment config itself
 (`cfg = app.state.cfg`, not `.for_tenant(...)`) to a call, where the callee would
 read `cfg.tenant` out of sight of this walker.
@@ -27,11 +27,14 @@ ROUTE_MODULES = [
     PIPELINE / "graph" / "ontology_routes.py",
     PIPELINE / "graph" / "ossie_routes.py",
     PIPELINE / "app.py",
+    PIPELINE / "audit_routes.py",
     INGESTION / "server.py",
 ]
 WHOLE_MODULES = [PIPELINE / "graph" / "entitlement.py"]
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 EXEMPT_PATHS = {"/readyz"}
+# Non-route functions that legitimately hold the deployment config.
+EXEMPT_FUNCTIONS = {"lifespan", "run_configured"}
 
 # (module file name, function) pairs not yet converted; empty since phase 6.
 PENDING: set[tuple[str, str]] = set()
@@ -92,12 +95,12 @@ def _violations() -> set[tuple[str, str]]:
     for path in ROUTE_MODULES:
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
-            is_route, route_path = _is_route(node)
-            if (
-                is_route
-                and route_path not in EXEMPT_PATHS
-                and (_reads_cfg_tenant(node) or _passes_deployment_cfg(node))
-            ):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            _, route_path = _is_route(node)
+            if route_path in EXEMPT_PATHS or node.name in EXEMPT_FUNCTIONS:
+                continue
+            if _reads_cfg_tenant(node) or _passes_deployment_cfg(node):
                 found.add((path.name, node.name))
     for path in WHOLE_MODULES:
         tree = ast.parse(path.read_text())

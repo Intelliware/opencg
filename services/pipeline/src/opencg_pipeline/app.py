@@ -656,14 +656,14 @@ async def _write_error_audit(
 @app.get("/audit/recent")
 async def audit_recent(request: Request, limit: int = 50) -> dict:
     # Scoped to the caller's tenant (from the token's tenant claim when configured).
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     rows = await app.state.audit.list_recent(tenant, limit=limit)
     return {"items": rows}
 
 
 @app.get("/audit/{audit_id}")
 async def audit_detail(audit_id: int, request: Request) -> dict:
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     row = await app.state.audit.get(audit_id, tenant=tenant)
     if not row:
         raise HTTPException(status_code=404, detail="not found")

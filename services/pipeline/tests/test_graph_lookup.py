@@ -470,3 +470,12 @@ async def test_store_loads_entitlement_inputs_on_the_callers_connection():
     )
     assert (heads, sources, evidence) == ({}, [], [])
     assert conn.queries == 2
+
+
+def test_lookup_sql_scopes_every_joined_table_to_the_tenant():
+    assert "l.tenant = $1" in storage.OUTGOING_SQL
+    assert "l.tenant = $1" in storage.INCOMING_SQL
+    assert "e.tenant = $1 AND c.entity_id" in storage.FIND_BY_ID_SQL
+    assert "c.tenant = $1 AND d.entity_id" in storage.DOCUMENT_CONCEPTS_SQL
+    assert "cs.tenant = $1" in storage.DOCUMENT_CONCEPTS_SQL
+    assert "cs.tenant = c.tenant" in storage.CONCEPT_CANDIDATES_SQL

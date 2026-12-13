@@ -629,6 +629,42 @@ def test_listed_identity_tenant_passes():
     assert app.state.audit_pool.rows == []
 
 
+def _retrieve_unlisted(tenant: str):
+    client, audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=FakeOpa())
+    app = client.app
+    app.state.cfg = openCGConfig.model_validate(
+        {"tenant": "default", "tenancy": {"tenants": ["default"]}}
+    )
+    calls: list[str] = []
+
+    async def _spy(*_a, **_k):
+        calls.append("store")
+        return []
+
+    app.state.catalog.lexical_search = _spy
+    app.state.vector.search = _spy
+    body = _body()
+    body["identity"]["tenant"] = tenant
+    return client, audit, calls, client.post("/retrieve", json=body)
+
+
+def test_retrieve_in_none_mode_refuses_an_unlisted_body_tenant():
+    client, audit, calls, resp = _retrieve_unlisted("globex")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "tenant_unknown"}
+    assert calls == [] and audit.rows == []
+    pool = client.app.state.audit_pool
+    assert pool.actions() == [("alice", "authenticate", "deny")]
+
+
+def test_unlisted_tenant_is_truncated_to_64_chars_in_the_deny_row():
+    client, _audit, calls, resp = _retrieve_unlisted("t" * 200)
+    assert resp.status_code == 403 and calls == []
+    row = client.app.state.audit_pool.rows[0]
+    assert "t" * 64 in row
+    assert not any(isinstance(v, str) and "t" * 65 in v for v in row)
+
+
 def test_vocab_write_outside_the_deployment_tenant_is_refused_before_opa():
     app = _tenant_app(deployment="acme", tenants=["default", "acme"])
     resp = TestClient(app).post("/vocab")

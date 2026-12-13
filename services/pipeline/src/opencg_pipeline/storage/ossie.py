@@ -262,10 +262,12 @@ class OssieStoreMixin:
                 tenant,
             )
             await conn.execute(
-                "DELETE FROM opencg.relationship_evidence "
-                "WHERE entity_id = $1 AND extractor_version LIKE $2",
+                "DELETE FROM opencg.relationship_evidence ev USING opencg.entity e "
+                "WHERE e.entity_id = ev.entity_id AND e.tenant = $3 "
+                "AND ev.entity_id = $1 AND ev.extractor_version LIKE $2",
                 entity_id,
                 _OWN_EVIDENCE,
+                tenant,
             )
             await conn.execute(
                 "DELETE FROM opencg.concept_link_evidence ev USING opencg.entity e "
@@ -391,10 +393,12 @@ async def _contribution(conn: Any, tenant: str, entity_id: str) -> dict[str, set
     # Only the importer's own evidence: the name matcher also cites the model's
     # entity, for `implemented_by` edges this import must neither drop nor count.
     edges = await conn.fetch(
-        "SELECT DISTINCT edge_id::text FROM opencg.relationship_evidence "
-        "WHERE entity_id = $1 AND extractor_version LIKE $2",
+        "SELECT DISTINCT ev.edge_id::text FROM opencg.relationship_evidence ev "
+        "JOIN opencg.entity e ON e.entity_id = ev.entity_id "
+        "WHERE e.tenant = $3 AND ev.entity_id = $1 AND ev.extractor_version LIKE $2",
         entity_id,
         _OWN_EVIDENCE,
+        tenant,
     )
     links = await conn.fetch(
         "SELECT ev.link_id::text FROM opencg.concept_link_evidence ev "
