@@ -319,6 +319,24 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - Unit tests for each format, a smoke check that uploads a fixture and retrieves it, an e2e test that uploads through the admin UI, and a section in `docs/` on uploading.
 - Not in scope: keeping the original file. Only the extracted text is stored, as for every other connector; storing originals for later download is `store-uploaded-originals`.
 
+### add-test-chat
+
+- **Status:** proposed
+- **Size:** M
+- **Capabilities:** answer-sandbox, retrieval-pipeline, admin-ui
+- **Depends on:** redesign-admin-ui
+- **Source:** owner request (2026-12-13): "view the benefits of opencg right in the tool"
+- **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-test-chat/proposal.md)
+
+**Problem:** nothing in the admin UI shows what openCG adds to an answer. `add-answer-sandbox` (PR #29) lets a user ask a question and see the tool calls, context window and cited sources, but it sits among the Explore pages, shows graph use only as raw tool output, and gives each source one score with no reason. A new user can't see which parts of the knowledge graph were involved, or why each source was chosen. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
+
+**Scope:** on top of `add-answer-sandbox` (implementation waits for it to merge):
+- a **Test** section in the sidebar with a **Chat** page at `/chat` (the sandbox page, moved and renamed; `/sandbox` redirects);
+- a Graph tab drawing the nodes and edges involved in an answer, in three labelled roles: used by the model through `traverse_graph`, added by retrieval (empty until `add-graph-enriched-retrieval`), and linked to the answer's sources;
+- selection reasons computed by retrieval, never by a model: each source's ranks by meaning and by keywords, fused score and budget, and a funnel of how the context was built;
+- every count, rank and node limited to what the caller may read; no extra model calls.
+
 ## Next
 
 ### store-uploaded-originals
