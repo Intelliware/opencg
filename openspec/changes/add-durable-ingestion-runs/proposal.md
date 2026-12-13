@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-durable-ingestion-runs` (Next band, size S). The ingestion service keeps its run history in an in-memory `RunStore` capped at 100 entries (`services/ingestion/src/opencg_ingestion/runs.py`). A restart, a redeploy or a crash empties it, and a run that was queued or running when the process died simply disappears. The admin UI says so on `/ingestion` ("Run history is in-memory and will clear on service restart").
