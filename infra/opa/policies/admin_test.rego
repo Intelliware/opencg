@@ -11,7 +11,7 @@ write_actions := ["entity.tombstone", "entity.edit", "graph.write", "graph.impor
 admin_read_actions := ["audit.search"]
 
 # Writes every role that can read may make (add-document-understanding).
-reader_write_actions := ["entity.rate"]
+reader_write_actions := ["entity.rate", "feedback.submit"]
 
 # Decided by /retrieve before it hints at or forwards to the structured-data server.
 routing_actions := ["route.structured"]
@@ -76,6 +76,19 @@ test_reader_and_admin_rate_understandings if {
 	}
 	decide(["admin"], "entity.rate").allow == true
 	d := decide(["auditor"], "entity.rate")
+	d.allow == false
+	d.reason == "no_role"
+}
+
+test_reader_and_admin_submit_feedback if {
+	decide(["reader"], "feedback.submit") == {
+		"allow": true,
+		"reason": "allowed",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "feedback.submit").allow == true
+	d := decide(["auditor"], "feedback.submit")
 	d.allow == false
 	d.reason == "no_role"
 }

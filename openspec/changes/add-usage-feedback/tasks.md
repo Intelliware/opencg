@@ -8,10 +8,10 @@
 
 ## 2. Pipeline: `POST /feedback`
 
-- [ ] 2.1 `services/pipeline/src/opencg_pipeline/storage/feedback.py`: the audit-row lookup (design D1), the content-hash read, and the insert of one row per entity in one transaction. Fake `_Pool`/`_Conn` tests recording SQL and args.
-- [ ] 2.2 `app.py`: `POST /feedback` with the `404 retrieval_not_found` and `422 entity_not_in_retrieval` paths (design D2), the metric, and caller identity from `security.auth_of`.
-- [ ] 2.3 `security.py`: `ROUTE_ACTIONS[("POST", "/feedback")] = "feedback.submit"`; `infra/opa/data/opencg.json` grants it to `reader` and `admin`; a policy test; `make opa-revision && make opa-test`.
-- [ ] 2.4 Tests: own retrieval accepted; another principal's, another tenant's, expired and unknown IDs all `404`; a dropped candidate `422`; nothing written on error; `GET /audit/{id}` unchanged.
+- [x] 2.1 `services/pipeline/src/opencg_pipeline/storage/feedback.py`: the audit-row lookup (design D1), the content-hash read, and the insert of one row per entity in one transaction. Fake `_Pool`/`_Conn` tests recording SQL and args.
+- [x] 2.2 `app.py`: `POST /feedback` with the `404 retrieval_not_found` and `422 entity_not_in_retrieval` paths (design D2), the metric, and caller identity from `security.auth_of`.
+- [x] 2.3 `security.py`: `ROUTE_ACTIONS[("POST", "/feedback")] = "feedback.submit"`; `infra/opa/data/opencg.json` grants it to `reader` and `admin`; a policy test; `make opa-revision && make opa-test`.
+- [x] 2.4 Tests: own retrieval accepted; another principal's, another tenant's, expired and unknown IDs all `404`; a dropped candidate `422`; nothing written on error; `GET /audit/{id}` unchanged.
 
 ## 3. MCP server
 
@@ -26,8 +26,8 @@
 
 ## 5. Pipeline: the usage boost
 
-- [ ] 5.1 `services/pipeline/src/opencg_pipeline/stages/usage_boost.py` and its call in `app.py` after entitlement and rerank (if present), before compress (if present) and `assemble` (design D7); span attributes and counter.
-- [ ] 5.2 Tests: off by default gives identical order; the reorder scenario (0.925 vs about 1.021); a denied candidate's score is never queried; a query error leaves the order unchanged.
+- [x] 5.1 `services/pipeline/src/opencg_pipeline/stages/usage_boost.py` and its call in `app.py` after entitlement and rerank (if present), before compress (if present) and `assemble` (design D7); span attributes and counter.
+- [x] 5.2 Tests: off by default gives identical order; the reorder scenario (0.925 vs about 1.021); a denied candidate's score is never queried; a query error leaves the order unchanged.
 
 ## 6. Docs
 
