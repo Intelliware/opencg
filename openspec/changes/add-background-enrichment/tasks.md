@@ -8,10 +8,10 @@
 
 ## 2. Worker runtime
 
-- [ ] 2.1 `services/ingestion/pyproject.toml`: add `redis` (redis-py); `uv lock`
-- [ ] 2.2 `services/ingestion/src/opencg_ingestion/enrichment/state.py`: job-state read/upsert, `record_failure` (writes `failed` and increments `opencg_enrichment_errors_total` once, the only place that counts it) and schedule start/finish helpers (asyncpg)
-- [ ] 2.3 `enrichment/runtime.py`: `Runtime.consume(stream, group, handler, on_dead_letter)` and `Runtime.every(name, interval, handler)`; `XREADGROUP`, ack, `XAUTOCLAIM` reclaim, attempt counting and the dead-letter callback (the runtime writes no job state); Valkey `SET NX PX` lock with renewal; per-job duration and outcome metrics; clean shutdown on SIGTERM
-- [ ] 2.4 Tests with a fake Valkey client: ack on success, redelivery on failure, `on_dead_letter` called once after `max_attempts`, reclaim after visibility timeout, one schedule run across two runtimes, no early re-run after restart
+- [x] 2.1 `services/ingestion/pyproject.toml`: add `redis` (redis-py); `uv lock`
+- [x] 2.2 `services/ingestion/src/opencg_ingestion/enrichment/state.py`: job-state read/upsert, `record_failure` (writes `failed` and increments `opencg_enrichment_errors_total` once, the only place that counts it) and schedule start/finish helpers (asyncpg)
+- [x] 2.3 `enrichment/runtime.py`: `Runtime.consume(stream, group, handler, on_dead_letter)` and `Runtime.every(name, interval, handler)`; `XREADGROUP`, ack, `XAUTOCLAIM` reclaim, attempt counting and the dead-letter callback (the runtime writes no job state); Valkey `SET NX PX` lock with renewal; per-job duration and outcome metrics; clean shutdown on SIGTERM
+- [x] 2.4 Tests with a fake Valkey client: ack on success, redelivery on failure, `on_dead_letter` called once after `max_attempts`, reclaim after visibility timeout, one schedule run across two runtimes, no early re-run after restart
 
 ## 3. Events from ingestion
 

@@ -205,7 +205,7 @@ ENRICHMENT_EVENTS = Counter(
 )
 ENRICHMENT_JOBS = Counter(
     "opencg_enrichment_jobs_total",
-    "Enrichment job deliveries by job and outcome (ok, skipped, retry, dead_letter).",
+    "Enrichment job deliveries by job and outcome (ok, skipped, retry, dead_letter; error for a failed schedule run).",
     labelnames=("job", "outcome"),
     registry=REGISTRY,
 )
