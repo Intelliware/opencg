@@ -1,9 +1,10 @@
 """Stage 3 (thin MVP): hybrid retrieval = dense (Qdrant) + lexical (Postgres FTS),
 fused with Reciprocal Rank Fusion.
 
-There is no intent classification or rerank yet. With entitlement backfill
-(improve-retrieval-basics, design D5) this stage returns more than top_k fused
-candidates and the entitle stage keeps the first top_k allowed ones.
+The intent stage's plan sets the dense and keyword leg weights and boosts fragments
+from its preferred sources; the default plan is plain RRF. Rerank runs later. With
+entitlement backfill (improve-retrieval-basics, design D5) this stage returns more
+than top_k fused candidates and the entitle stage keeps the first top_k allowed ones.
 """
 
 from __future__ import annotations

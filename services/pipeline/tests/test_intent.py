@@ -240,3 +240,32 @@ async def test_stage_fallback_error_is_counted_without_tokens():
     assert out.outcome == "fallback_error" and usage.tokens_in == 0
     assert (usage.model, usage.provider) == ("gemma3:4b", "ollama")
     assert _count(t, "none", "fallback_error") == 1
+
+
+@pytest.mark.asyncio
+async def test_httpx_timeout_is_a_timeout_not_an_error():
+    import httpx
+
+    out = await _classify(_Chat(error=httpx.ReadTimeout("slow")))
+    assert out.outcome == "fallback_timeout" and out.called
+
+
+@pytest.mark.asyncio
+async def test_stage_sets_cost_usd_to_minus_one_for_an_unpriced_model():
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    await intent.stage(
+        tracer=provider.get_tracer("t"),
+        correlation_id="c",
+        tenant="intent-cost",
+        client=_Chat('{"intent": "lookup"}'),
+        settings=_settings(),
+        query="what is the EFT cut-off time",
+    )
+    span = next(s for s in exporter.get_finished_spans() if s.name == "pipeline.intent")
+    assert span.attributes["cost_usd"] == -1.0

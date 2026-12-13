@@ -83,15 +83,19 @@ def build_chat(endpoint: ProviderEndpoint | None) -> ChatProvider | None:
     return _build("chat", endpoint, _TIMEOUTS["chat"])
 
 
-def build_intent(endpoint: ProviderEndpoint | None) -> ChatProvider | None:
+def build_intent(
+    endpoint: ProviderEndpoint | None, timeout_seconds: float = 0.0
+) -> ChatProvider | None:
     """The intent classifier's chat client, or None when `providers.intent` is unset.
 
     Built under its own capability so its start-up log line appears even when it
     names the same model as `providers.chat`. It never falls back to the chat endpoint.
+    The HTTP timeout stays above the classifier's own `timeout_seconds`, so the stage's
+    `asyncio.wait_for` is what ends a slow call.
     """
     if endpoint is None:
         return None
-    return _build("intent", endpoint, _TIMEOUTS["intent"])
+    return _build("intent", endpoint, max(_TIMEOUTS["intent"], timeout_seconds + 1.0))
 
 
 def build_reranker(

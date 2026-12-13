@@ -315,3 +315,13 @@ async def test_readyz_reports_a_self_contained_embeddings_client(monkeypatch):
     )
     text = repr(body)
     assert "http://" not in text and KEY not in text
+
+
+@pytest.mark.asyncio
+async def test_intent_client_timeout_outlasts_the_classifier_timeout(monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__TIMEOUT_SECONDS", "90")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "gemma3:4b")
+    client = await _closed(app_module.build_intent_for(load_config(SHIPPED)))
+    assert client._client.timeout.read >= 90

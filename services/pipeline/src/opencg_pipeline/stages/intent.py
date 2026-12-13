@@ -16,6 +16,7 @@ import re
 import time
 from dataclasses import dataclass
 
+import httpx
 from opencg_shared import RetrievalPlan, StageUsage, stage_span
 from opencg_shared.config import INTENT_LABELS, RetrievalIntentCfg
 from opencg_shared.metrics import observe_stage, record_intent_classification, record_stage_tokens
@@ -164,7 +165,7 @@ async def classify(
             client.chat(system=system, user=user, response_schema=schema),
             timeout=settings.timeout_seconds,
         )
-    except TimeoutError:
+    except (TimeoutError, httpx.TimeoutException):
         outcome = "fallback_timeout"
         log.warning(
             "intent classification fallback: outcome=%s endpoint=%s", outcome, _endpoint(client)
@@ -241,8 +242,7 @@ async def stage(
                 model=model,
                 provider=provider,
             )
-            if cost is not None:
-                span.set_attribute("cost_usd", cost)
+            span.set_attribute("cost_usd", cost if cost is not None else -1.0)
     observe_stage("intent", elapsed)
     record_intent_classification(tenant, out.intent, out.outcome)
     return out, StageUsage(

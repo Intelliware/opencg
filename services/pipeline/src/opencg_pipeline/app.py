@@ -81,7 +81,7 @@ def build_intent_for(cfg: openCGConfig) -> ChatProvider | None:
             "OPENCG__PROVIDERS__INTENT__BASE_URL and OPENCG__PROVIDERS__INTENT__MODEL "
             "(the classifier never uses providers.chat)"
         )
-    return build_intent(endpoint)
+    return build_intent(endpoint, cfg.retrieval.intent.timeout_seconds)
 
 
 @asynccontextmanager
