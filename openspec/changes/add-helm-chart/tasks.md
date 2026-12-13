@@ -14,29 +14,29 @@
 - [x] 2.1 `deploy/helm/opencg/Chart.yaml` (`apiVersion: v2`, chart version `0.1.0`, `appVersion` from the repo version), `.helmignore`, `README.md` linking to `docs/KUBERNETES.md`.
 - [x] 2.2 `values.yaml` and `values.schema.json` (`additionalProperties: false` throughout; `https` patterns; `{existingSecret, key}` objects; `ingestion.replicas` const 1; no secret-valued field).
 - [x] 2.3 `scripts/sync-chart-files.py` and `make chart-sync` (`--check` mode): copy `infra/opa/policies` and `infra/opa/data` to `files/opa/`, write `files/env-allow.yaml` from the rendered compose `environment:` lists (design D6, D12). Commit the generated files.
-- [ ] 2.4 (written, not yet rendered: needs `helm lint` by the owner) `templates/_helpers.tpl`: names, labels, image reference (fails without `global.imageRegistry`), the forced env block, the `settings` validator (design D3), the secret-ref helper.
+- [x] 2.4 (rendered and checked by `make check-chart`, 2026-12-13) `templates/_helpers.tpl`: names, labels, image reference (fails without `global.imageRegistry`), the forced env block, the `settings` validator (design D3), the secret-ref helper.
 
 ## 3. Workloads
 
-- [ ] 3.1 (written, not yet rendered: `helm lint`/`helm template` is an owner step) OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose; probes on `/health`.
-- [ ] 3.2 (written, not yet rendered: `helm lint`/`helm template` is an owner step) Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes (pipeline readiness `/readyz`, ingestion readiness `/healthz`; design D10), `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
-- [ ] 3.3 (written, not yet rendered: `helm lint`/`helm template` is an owner step) MCP server and admin UI Deployments and Services; public URLs, admin UI OIDC client and Valkey Secret refs.
-- [ ] 3.4 (written, not yet rendered: `helm lint`/`helm template` is an owner step) ServiceAccounts, pod and container security contexts (design D10), PodDisruptionBudgets when `replicas > 1`.
-- [ ] 3.5 (written, not yet rendered: `helm lint`/`helm template` is an owner step) NetworkPolicies (design D10; the MCP policy always admits the release's `helm test` Pod) and the optional Ingress with required TLS (design D5).
-- [ ] 3.6 (written, not yet rendered: `helm lint`/`helm template` is an owner step) Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` on pipeline, ingestion and MCP server only, unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
+- [x] 3.1 (rendered and checked by `make check-chart`, 2026-12-13) OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose; probes on `/health`.
+- [x] 3.2 (rendered and checked by `make check-chart`, 2026-12-13) Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes (pipeline readiness `/readyz`, ingestion readiness `/healthz`; design D10), `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
+- [x] 3.3 (rendered and checked by `make check-chart`, 2026-12-13) MCP server and admin UI Deployments and Services; public URLs, admin UI OIDC client and Valkey Secret refs.
+- [x] 3.4 (rendered and checked by `make check-chart`, 2026-12-13) ServiceAccounts, pod and container security contexts (design D10), PodDisruptionBudgets when `replicas > 1`.
+- [x] 3.5 (rendered and checked by `make check-chart`, 2026-12-13) NetworkPolicies (design D10; the MCP policy always admits the release's `helm test` Pod) and the optional Ingress with required TLS (design D5).
+- [x] 3.6 (rendered and checked by `make check-chart`, 2026-12-13) Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` on pipeline, ingestion and MCP server only, unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
 
 ## 4. Schema Job and registration test
 
-- [ ] 4.1 (template written; unrendered, `helm lint`/`helm template` is an owner step; its script is unit-tested) `templates/schema-job.yaml` and its script ConfigMap: hook annotations, advisory lock, `opencg_meta.schema_files`, apply-once with checksum check, skip `*.sh` (design D8); `schema.enabled` toggle.
-- [ ] 4.2 (template written; unrendered, `helm lint`/`helm template` is an owner step; its script is unit-tested) `templates/tests/registration-test.yaml`: discovery, anonymous registration refused (delete any client created), MCP protected-resource metadata (design D9); names and status codes only.
+- [x] 4.1 (rendered and checked by `make check-chart`, 2026-12-13) `templates/schema-job.yaml` and its script ConfigMap: hook annotations, advisory lock, `opencg_meta.schema_files`, apply-once with checksum check, skip `*.sh` (design D8); `schema.enabled` toggle.
+- [x] 4.2 (rendered and checked by `make check-chart`, 2026-12-13) `templates/tests/registration-test.yaml`: discovery, anonymous registration refused (delete any client created), MCP protected-resource metadata (design D9); names and status codes only.
 - [x] 4.3 Unit-test the schema script's decision logic and the test script's output with stubs in `scripts/tests/` (no database, no network).
 
 ## 5. Offline checks and CI
 
-- [ ] 5.1 (written; unrendered, owner: `make check-chart`) `deploy/helm/opencg/ci/minimal-values.yaml` and `ci/full-values.yaml` (Ingress, OTLP, scrape annotations, replicas 2), with placeholder hosts and Secret names only.
+- [x] 5.1 (rendered and checked by `make check-chart`, 2026-12-13) `deploy/helm/opencg/ci/minimal-values.yaml` and `ci/full-values.yaml` (Ingress, OTLP, scrape annotations, replicas 2), with placeholder hosts and Secret names only.
 - [x] 5.2 `scripts/render-chart-env.py`: rendered manifests to one env file per app service (pipeline, ingestion, MCP server, admin UI), `secretKeyRef` as `<secret:NAME/KEY>` (design D7).
-- [ ] 5.3 (check logic done and unit-tested on canned manifests; the Docker run of Helm and kubeconform is an owner step: `make check-chart`) `scripts/check-chart.py`: no `Secret`, forced env (environment and auth mode in all four app containers; `OPENCG__AUTH__API_KEYS_FILE` and `OPENCG__MCP__HTTP_TOKEN` absent from every container, admin UI included), env names vs compose for the four app services, schema Job gets only `OPENCG__POSTGRES__URL`, OPA gets no `OPENCG__*`, managed-name list complete, hardening fields (including `readOnlyRootFilesystem`), Service types, preflight per app service with `--service`, bad fixtures fail with their expected message (design D11).
-- [ ] 5.4 (fixtures and canned-manifest tests done; that each fixture fails `helm template` with its message is an owner step) `scripts/tests/chart-fixtures/bad-*.yaml`: one per forbidden case in the spec (plain-text secret, forced setting, API keys file, `http` issuer, Ingress without TLS, missing registry, missing issuer, unknown key, `dev-only-` value, ingestion replicas 2, a managed setting such as `OPENCG__QDRANT__URL` or `OPENCG__OPA__URL` in `settings`); `scripts/tests/test_check_chart.py` on canned manifests.
+- [x] 5.3 (rendered and checked by `make check-chart`, 2026-12-13) `scripts/check-chart.py`: no `Secret`, forced env (environment and auth mode in all four app containers; `OPENCG__AUTH__API_KEYS_FILE` and `OPENCG__MCP__HTTP_TOKEN` absent from every container, admin UI included), env names vs compose for the four app services, schema Job gets only `OPENCG__POSTGRES__URL`, OPA gets no `OPENCG__*`, managed-name list complete, hardening fields (including `readOnlyRootFilesystem`), Service types, preflight per app service with `--service`, bad fixtures fail with their expected message (design D11).
+- [x] 5.4 (rendered and checked by `make check-chart`, 2026-12-13) `scripts/tests/chart-fixtures/bad-*.yaml`: one per forbidden case in the spec (plain-text secret, forced setting, API keys file, `http` issuer, Ingress without TLS, missing registry, missing issuer, unknown key, `dev-only-` value, ingestion replicas 2, a managed setting such as `OPENCG__QDRANT__URL` or `OPENCG__OPA__URL` in `settings`); `scripts/tests/test_check_chart.py` on canned manifests.
 - [x] 5.5 `Makefile`: `check-chart` (in `ci-static`), `chart-sync`, `chart-package` (into `dist/`); `.PHONY` and `help`; `.gitignore` `dist/`.
 - [x] 5.6 `.github/workflows/ci.yml`: `make check-chart` in `static`; `make chart-package` and artifact upload on `main`.
 
@@ -55,5 +55,5 @@
 
 ## 8. Ship
 
-- [ ] 8.1 `openspec validate add-helm-chart --strict`; commit, push, PR.
+- [x] 8.1 `openspec validate add-helm-chart --strict`; commit, push, PR.
 - [ ] 8.2 On merge: `openspec archive add-helm-chart`, delete its `ROADMAP.md` item, keep `publish-helm-chart`.
