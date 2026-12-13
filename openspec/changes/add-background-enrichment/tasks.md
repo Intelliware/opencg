@@ -29,18 +29,18 @@
 
 ## 5. Relationship inference
 
-- [ ] 5.1 `services/pipeline/src/opencg_pipeline/graph/infer.py`: prompt builder, JSON schema, parser and filter (listed concepts only, different chunks, vocabulary, `min_confidence`), modelled on `extract.py`; span with token attributes and `record_stage_tokens(stage="relationship_inference")`
-- [ ] 5.2 `text_graph_writer.py`: `write_inferred_edges` that creates no concepts, inserts edges with `ON CONFLICT DO NOTHING RETURNING`, reflects to AGE and writes a graph audit row (actor `enrichment-worker`) only for new edges, and adds evidence to new and existing edges without changing their state, confidence or `extractor_version`
-- [ ] 5.3 `enrichment/inference.py`: the `relationship_inference` job (concept collection per document, too-few-concepts skip, job-state idempotency; raises on model errors), its dead-letter callback calling `record_failure`, and the `relationship_inference_recent` schedule with its cap, catching each document's error and calling `record_failure`
-- [ ] 5.4 Tests: cross-chunk edge written; same-chunk and unknown dropped; single-chunk skipped; confirmed and tombstoned edges keep state; duplicate event skipped; timeout records `failed` and the run continues; a stream entry failing three times counts one error; existing candidate keeps `extractor_version` and gets no audit row; tokens counted even when the reply is rejected
-- [ ] 5.5 `reextract.py`: `_list_chunks` reads only evidence with `extractor_version LIKE 'text-extractor/%'`; unit test where a newer inferred evidence row doesn't make a current chunk re-extract
-- [ ] 5.6 `docs/EXTRACTOR_PROMPT.md`: the inference prompt beside the extractor's
+- [x] 5.1 `services/pipeline/src/opencg_pipeline/graph/infer.py`: prompt builder, JSON schema, parser and filter (listed concepts only, different chunks, vocabulary, `min_confidence`), modelled on `extract.py`; span with token attributes and `record_stage_tokens(stage="relationship_inference")`
+- [x] 5.2 `text_graph_writer.py`: `write_inferred_edges` that creates no concepts, inserts edges with `ON CONFLICT DO NOTHING RETURNING`, reflects to AGE and writes a graph audit row (actor `enrichment-worker`) only for new edges, and adds evidence to new and existing edges without changing their state, confidence or `extractor_version`
+- [x] 5.3 `enrichment/inference.py`: the `relationship_inference` job (concept collection per document, too-few-concepts skip, job-state idempotency; raises on model errors), its dead-letter callback calling `record_failure`, and the `relationship_inference_recent` schedule with its cap, catching each document's error and calling `record_failure`
+- [x] 5.4 Tests: cross-chunk edge written; same-chunk and unknown dropped; single-chunk skipped; confirmed and tombstoned edges keep state; duplicate event skipped; timeout records `failed` and the run continues; a stream entry failing three times counts one error; existing candidate keeps `extractor_version` and gets no audit row; tokens counted even when the reply is rejected
+- [x] 5.5 `reextract.py` needs no change: it reads `entity_graph_state`, which inference never writes (design D7); the writer test asserts no `entity_graph_state` SQL
+- [x] 5.6 `docs/EXTRACTOR_PROMPT.md`: the inference prompt beside the extractor's
 
 ## 6. Docs and roadmap
 
-- [ ] 6.1 `docs/ARCHITECTURE.md`: the worker, the event stream and the two tables (Mermaid flow)
-- [ ] 6.2 `docs/OPERATIONS.md`: what `stale` means, thresholds, turning inference on and its cost, `make db-apply SQL=150_enrichment.sql`, the metrics; `CHANGELOG.md` entry
-- [ ] 6.3 `make check-docs`, `make check-dashboards`, `make check-agent-guides`
+- [x] 6.1 `docs/ARCHITECTURE.md`: the worker, the event stream and the two tables (Mermaid flow)
+- [x] 6.2 `docs/OPERATIONS.md`: what `stale` means, thresholds, turning inference on and its cost, `make db-apply SQL=150_enrichment.sql`, the metrics; `CHANGELOG.md` entry
+- [x] 6.3 `make check-docs`, `make check-dashboards`, `make check-agent-guides`
 
 ## 7. Live-stack checks and archive
 

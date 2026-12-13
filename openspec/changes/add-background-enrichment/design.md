@@ -85,7 +85,7 @@ and asks for JSON relations whose two ends are both in the list and come from di
 
 It does not reuse `write_text_graph`'s edge upsert, which writes no audit row and overwrites `extractor_version` and confidence on conflict.
 
-**Re-extraction must ignore inferred evidence.** `reextract._list_chunks` decides whether a chunk needs re-extraction from its newest `relationship_evidence` row, and `version_is_current_or_newer` only understands `text-extractor/v<N>`. An inferred evidence row would become a chunk's newest row and make `reextract` treat it as never extracted. The lateral read gains `AND evidence.extractor_version LIKE 'text-extractor/%'`.
+**Re-extraction is unaffected.** `reextract._list_chunks` decides from `entity_graph_state.extractor_version`, which only the per-chunk writers set. `write_inferred_edges` never writes `entity_graph_state`, so inferred evidence cannot make a chunk look unextracted. (An earlier draft read the newest `relationship_evidence` row; the code reads the graph-state record instead, so no `reextract` change is needed.) When a chunk changes, `delete_graph_contributions` already removes its evidence, inferred rows included, and the job re-runs at the new document hash.
 
 *Alternatives:* re-run the per-chunk extractor on a schedule (already possible with `reextract.py`, and it can't see across chunks); let inference create concepts (doubles the review load with concepts nobody has seen in text). Rejected.
 

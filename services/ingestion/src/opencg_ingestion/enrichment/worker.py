@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 import uvicorn
+from opencg_pipeline.registry import build_chat
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import openCGConfig
 from opencg_shared.metrics import metrics_app
@@ -22,6 +23,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from opencg_ingestion.enrichment import inference
 from opencg_ingestion.enrichment.events import INGEST_STREAM
 from opencg_ingestion.enrichment.freshness import SCHEDULE_NAME as FRESHNESS
 from opencg_ingestion.enrichment.freshness import freshness_sweep
@@ -42,6 +44,17 @@ async def _no_dead_letter(fields: dict[str, str], error: str, attempts: int) -> 
     return None
 
 
+def _inference_chat(cfg: openCGConfig) -> Any | None:
+    """The chat client when inference is on and a chat endpoint is configured."""
+    if not cfg.enrichment.inference.enabled:
+        return None
+    endpoint = cfg.endpoint_for("chat")
+    if endpoint is None or not endpoint.base_url:
+        log.warning("enrichment.inference.enabled is true but no chat endpoint is configured")
+        return None
+    return build_chat(endpoint)
+
+
 def build_runtime(cfg: openCGConfig, *, valkey: Any, catalog: CatalogStore) -> Runtime:
     """Register every job. With `enrichment.enabled` false nothing is registered."""
     runtime = Runtime(
@@ -54,8 +67,26 @@ def build_runtime(cfg: openCGConfig, *, valkey: Any, catalog: CatalogStore) -> R
         await freshness_sweep(catalog, tenant=cfg.tenant, cfg=cfg.enrichment.freshness)
 
     runtime.every(FRESHNESS, timedelta(minutes=cfg.enrichment.freshness.interval_minutes), sweep)
-    # Always consume ingest events (design D9); with inference off they are acked.
-    runtime.consume(INGEST_STREAM, INGEST_GROUP, _ack_without_work, _no_dead_letter)
+    chat = _inference_chat(cfg)
+    if chat is None:
+        # Always consume ingest events (design D9); with inference off they are acked.
+        runtime.consume(INGEST_STREAM, INGEST_GROUP, _ack_without_work, _no_dead_letter)
+        return runtime
+    runtime.consume(
+        INGEST_STREAM,
+        INGEST_GROUP,
+        inference.make_event_handler(catalog, chat, cfg),
+        inference.make_dead_letter(catalog, cfg),
+    )
+
+    async def infer_recent() -> None:
+        await inference.run_recent(catalog, chat, cfg)
+
+    runtime.every(
+        inference.SCHEDULE_NAME,
+        timedelta(hours=cfg.enrichment.inference.interval_hours),
+        infer_recent,
+    )
     return runtime
 
 

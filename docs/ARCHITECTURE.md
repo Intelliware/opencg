@@ -277,6 +277,23 @@ The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_u
 
 Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but not used yet.
 
+## Background enrichment
+
+Ingest finishes quickly and does only the work a document needs to be searchable. A separate `enrichment-worker` service does the slower follow-up work. Ingestion adds a `document_created` or `document_updated` event to a Valkey stream whenever a document is new or its content changed, and nothing for an unchanged re-ingest. The worker reads the stream, runs a freshness sweep every hour, and, when you turn it on, asks the chat model for relationships between concepts that sit in different sections of one changed document.
+
+```mermaid
+flowchart LR
+  ING[Ingestion] -->|new or changed document| S[(Valkey stream)]
+  S --> W[Enrichment worker]
+  W -->|hourly| F[Freshness sweep]
+  W -->|per changed document| R[Relationship inference]
+  F --> E[(opencg.entity freshness_state)]
+  R --> G[(Candidate edges and evidence)]
+  W --> T[(enrichment_job_state, enrichment_schedule)]
+```
+
+Two small tables keep the worker honest. `enrichment_job_state` records the content hash each job last processed, so a duplicate event or the nightly pass costs one read. `enrichment_schedule` records when each schedule last ran, so a restart neither repeats nor skips one.
+
 ## Business rules
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.

@@ -47,11 +47,11 @@ Inference SHALL NOT create concepts. A new edge MUST be written as `candidate` w
 - **THEN** the edge keeps its `extractor_version` and confidence
 - **AND** no graph audit row is written for it
 
-### Requirement: Re-extraction ignores inferred evidence
+### Requirement: Inference leaves re-extraction decisions alone
 
-When `reextract` decides whether a chunk is already extracted at the current version, it SHALL read only `relationship_evidence` rows whose `extractor_version` starts with `text-extractor/`. Evidence written by relationship inference MUST NOT make a chunk look unextracted or extracted.
+Relationship inference SHALL NOT write or change a chunk's `entity_graph_state` record, which is what `reextract` reads to decide whether a chunk is extracted at the current version. Evidence written by inference MUST NOT change that decision.
 
-#### Scenario: Inferred evidence is newer
+#### Scenario: Inferred evidence does not affect re-extraction
 
-- **WHEN** a chunk's newest evidence row is `relationship-inference/v1/<model>` and an older row is the current `text-extractor/v1/<model>`
-- **THEN** `reextract` without `--force` skips that chunk
+- **WHEN** inference writes evidence rows for a chunk that is extracted at the current `text-extractor` version
+- **THEN** `reextract` without `--force` still skips that chunk
