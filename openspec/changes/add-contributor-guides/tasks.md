@@ -1,7 +1,7 @@
 ## 0. Before building
 
 - [ ] 0.1 Owner approves this proposal; set the roadmap item to `in-progress`
-- [ ] 0.2 Phase 1 may start at once. Phases 2–4 wait until `add-connector-framework` (#46) and `add-provider-adapters` (#45) are merged to `main`; rebase on `main` first and re-read the merged `connectors/base.py`, `connectors/registry.py`, `connectors/testing.py`, `providers.py`, `registry.py` and `opencg_shared/config.py` (design D1)
+- [x] 0.2 Phase 1 may start at once. Phases 2–4 wait until `add-connector-framework` (#46) and `add-provider-adapters` (#45) are merged to `main`; rebase on `main` first and re-read the merged `connectors/base.py`, `connectors/registry.py`, `connectors/testing.py`, `providers.py`, `registry.py` and `opencg_shared/config.py` (design D1)
 
 ## 1. The reference architecture
 
@@ -28,7 +28,7 @@
 - [ ] 4.2 `CONTRIBUTING.md`: link both guides from "Project conventions"; `docs/STYLE.md`: add "extension guides (connectors, model providers)" to the `docs/*.md` row
 - [ ] 4.3 `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc`, `.github/copilot-instructions.md`: add CONNECTORS and MODEL_PROVIDERS to the `docs/` line in "Where stuff lives", identically in all four
 - [ ] 4.4 `CHANGELOG.md` `[Unreleased]` → `Added`: the reference architecture section and the two guides
-- [ ] 4.5 `make check-docs`, `make check-agent-guides`, `make check-roadmap` and `make ci-static` pass
+- [x] 4.5 `make check-docs`, `make check-agent-guides`, `make check-roadmap` and `make ci-static` pass
 
 ## 5. Live stack and archive
 

@@ -111,6 +111,7 @@ Specs live in `services/admin-ui/e2e/`. Locate elements by role, label or a run-
 
 The agent guide ([`AGENTS.md`](./AGENTS.md)) holds the full list. The ones reviewers check most:
 
+- A new connector or model provider adapter follows [`docs/CONNECTORS.md`](./docs/CONNECTORS.md) or [`docs/MODEL_PROVIDERS.md`](./docs/MODEL_PROVIDERS.md), and each guide has a test that fails when it falls behind its interface.
 - Admin UI components live in `services/admin-ui/src/components/`, and each has a `*.stories.tsx` neighbour.
 - Browser code reaches the pipeline only through Next route handlers under `src/app/api/proxy/`.
 - Every model call records token usage on its OTel span and in `opencg_tokens_total`.

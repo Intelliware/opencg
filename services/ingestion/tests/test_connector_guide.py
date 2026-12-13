@@ -36,4 +36,5 @@ def test_guide_names_every_connector_method_and_entry_point():
 def test_the_method_list_is_read_from_the_class():
     # Guards the guard: the interface's known methods are all in the list.
     assert {"discover", "fetch", "chunk", "metadata", "uri_prefix_for"} <= _public_methods()
-    assert CONNECTORS and "close" not in _public_methods()
+    assert CONNECTORS and callable(check_connector_contract)
+    assert "close" not in _public_methods()
