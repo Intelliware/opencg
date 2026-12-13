@@ -615,12 +615,14 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-background-enrichment
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** L
 - **Owner:** `emphilip`
 - **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** nothing happens after ingest: freshness is never updated and relationships are only extracted once.
 
