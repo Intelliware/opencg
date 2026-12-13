@@ -440,6 +440,8 @@ class ConceptListItem(BaseModel):
     symbol_kind: str | None = None
     # The concept's kind as this caller may see it; None when unkinded or hidden.
     kind_id: str | None = None
+    # The caller's view community (add-graph-communities, D6); None on list routes.
+    community_id: str | None = None
     updated_at: datetime
     tombstoned_at: datetime | None = None
 
@@ -472,9 +474,36 @@ class Neighbour(BaseModel):
     evidence_entity_ids: list[str] = Field(default_factory=list)
 
 
+class CommunitySummaryRef(BaseModel):
+    """A view community as a legend or detail panel names it (add-graph-communities, D10)."""
+
+    id: str
+    label: str
+    size: int
+
+
+class Community(BaseModel):
+    id: str
+    label: str
+    size: int
+    member_ids: list[str] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class CommunityRun(BaseModel):
+    finished_at: datetime
+
+
+class CommunityListResponse(BaseModel):
+    items: list[Community] = Field(default_factory=list)
+    has_more: bool = False
+    run: CommunityRun | None = None
+
+
 class ConceptDetail(Concept):
     neighbours_confirmed: list[Neighbour] = Field(default_factory=list)
     neighbours_candidate: list[Neighbour] = Field(default_factory=list)
+    community: CommunitySummaryRef | None = None
 
 
 class TraverseRequest(BaseModel):
@@ -488,6 +517,16 @@ class TraverseRequest(BaseModel):
 class TraverseResponse(BaseModel):
     nodes: list[ConceptListItem] = Field(default_factory=list)
     edges: list[RelationshipEdge] = Field(default_factory=list)
+    communities: list[CommunitySummaryRef] = Field(default_factory=list)
+
+
+class ConceptCommunity(Community):
+    nodes: list[ConceptListItem] = Field(default_factory=list)
+    edges: list[RelationshipEdge] = Field(default_factory=list)
+
+
+class ConceptCommunityResponse(BaseModel):
+    community: ConceptCommunity | None = None
 
 
 class LookupDocumentRef(BaseModel):

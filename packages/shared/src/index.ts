@@ -373,6 +373,8 @@ export interface ConceptListItem {
   symbol_kind?: string | null;
   // The concept's kind as this caller may see it; null when unkinded or hidden.
   kind_id?: string | null;
+  // The caller's view community (add-graph-communities, design D6); null on list routes.
+  community_id?: string | null;
   updated_at: string;
   tombstoned_at?: string | null;
 }
@@ -405,9 +407,37 @@ export interface Neighbour {
   evidence_entity_ids: readonly string[];
 }
 
+/** A view community as a legend or detail panel names it (add-graph-communities, D10). */
+export interface CommunitySummaryRef {
+  id: string;
+  label: string;
+  size: number;
+}
+
+export interface Community extends CommunitySummaryRef {
+  member_ids: readonly string[];
+  summary: string | null;
+}
+
+export interface CommunityListResponse {
+  items: readonly Community[];
+  has_more: boolean;
+  run: { finished_at: string } | null;
+}
+
+export interface ConceptCommunity extends Community {
+  nodes: readonly ConceptListItem[];
+  edges: readonly RelationshipEdge[];
+}
+
+export interface ConceptCommunityResponse {
+  community: ConceptCommunity | null;
+}
+
 export interface ConceptDetail extends Concept {
   neighbours_confirmed: readonly Neighbour[];
   neighbours_candidate: readonly Neighbour[];
+  community?: CommunitySummaryRef | null;
 }
 
 export interface TraverseRequest {
@@ -421,6 +451,7 @@ export interface TraverseRequest {
 export interface TraverseResponse {
   nodes: readonly ConceptListItem[];
   edges: readonly RelationshipEdge[];
+  communities?: readonly CommunitySummaryRef[];
 }
 
 /** A document as a graph lookup shows it (add-document-links, design D7). */

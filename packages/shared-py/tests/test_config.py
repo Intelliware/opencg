@@ -887,3 +887,26 @@ def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
                 },
             }
         )
+
+
+# --- graph.communities (add-graph-communities, design D9) -----------------------
+
+
+def test_graph_communities_defaults(monkeypatch):
+    for key in list(__import__("os").environ):
+        if key.startswith("OPENCG__GRAPH__COMMUNITIES"):
+            monkeypatch.delenv(key)
+    c = load_config().graph.communities
+    assert (c.enabled, c.every_minutes, c.resolution, c.seed) == (True, 360, 1.0, 42)
+    assert (c.min_size, c.max_members) == (3, 500)
+    assert (c.traverse_community_cap, c.list_scan_communities) == (4, 20)
+    assert c.summaries.enabled is False
+    assert (c.summaries.max_per_run, c.summaries.max_members_in_prompt) == (50, 30)
+
+
+def test_graph_communities_env_overrides(monkeypatch):
+    monkeypatch.setenv("OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES", "0")
+    monkeypatch.setenv("OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED", "true")
+    c = load_config().graph.communities
+    assert c.every_minutes == 0
+    assert c.summaries.enabled is True

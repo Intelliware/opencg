@@ -215,6 +215,29 @@ def record_kind_assignment(mode: str, outcome: str, count: int = 1) -> None:
         KIND_ASSIGNMENTS.labels(mode=mode, outcome=outcome).inc(count)
 
 
+COMMUNITY_RUNS = Counter(
+    "opencg_community_runs_total",
+    "Community detection runs by tenant and outcome (succeeded, skipped, failed).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+COMMUNITY_SUMMARIES = Counter(
+    "opencg_community_summaries_total",
+    "Community summaries by tenant and outcome (generated, reused, skipped, error).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
+def record_community_run(tenant: str, outcome: str) -> None:
+    COMMUNITY_RUNS.labels(tenant=tenant, outcome=outcome).inc()
+
+
+def record_community_summary(tenant: str, outcome: str, count: int = 1) -> None:
+    if count > 0:
+        COMMUNITY_SUMMARIES.labels(tenant=tenant, outcome=outcome).inc(count)
+
+
 OSSIE_IMPORTS = Counter(
     "opencg_ossie_imports_total",
     "Ossie semantic-model imports by outcome (imported, unchanged, rejected, error).",

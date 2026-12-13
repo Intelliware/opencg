@@ -40,6 +40,9 @@ class _Conn:
 
 
 FULL = {
+    ("community_run", "run_id"),
+    ("community_member", "run_id"),
+    ("community_summary_source", "run_id"),
     ("audit_log", "id"),
     ("audit_log", "estimated_cost_usd"),
     ("audit_log", "usage_by_provider"),
@@ -107,6 +110,7 @@ async def test_pre_060_volume_names_both_scripts():
         "110_connector_state.sql",
         "105_document_links.sql",
         "100_ontology.sql",
+        "140_graph_communities.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -271,3 +275,9 @@ def test_document_links_script_is_idempotent_and_keeps_the_union():
     assert check is not None
     kinds = {k.strip().strip("'") for k in check.group(1).split(",")}
     assert kinds == {"concept", "edge", "vocab", "kind", "link", "document_link"}
+
+
+async def test_missing_community_tables_name_the_communities_script():
+    missing = await schema.missing_schema(_Conn(FULL - {("community_member", "run_id")}))
+    assert missing == {"140_graph_communities.sql": ["opencg.community_member"]}
+    assert "make db-apply SQL=140_graph_communities.sql" in schema.describe(missing)

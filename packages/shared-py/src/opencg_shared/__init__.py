@@ -6,7 +6,10 @@ from opencg_shared.otel import extract_context, setup_otel, stage_span
 from opencg_shared.types import (
     AuditRecord,
     CandidateAlias,
+    CommunityListResponse,
+    CommunitySummaryRef,
     Concept,
+    ConceptCommunityResponse,
     ConceptDetail,
     ConceptKind,
     ConceptLink,
@@ -71,7 +74,10 @@ from opencg_shared.types import (
 __all__ = [
     "AuditRecord",
     "CandidateAlias",
+    "CommunityListResponse",
+    "CommunitySummaryRef",
     "Concept",
+    "ConceptCommunityResponse",
     "ConceptDetail",
     "ConceptKind",
     "ConceptLink",

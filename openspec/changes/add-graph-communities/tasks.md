@@ -1,14 +1,14 @@
 ## 0. Prerequisite
 
-- [ ] 0.1 Confirm `add-graph-entitlement` (#25) is merged into the base branch (`concept_source`, `graph/entitlement.py`, the `graph` config block). Rebase onto it; if #35 has merged, carry both deltas on "Interactive graph exploration view".
+- [x] 0.1 Confirm `add-graph-entitlement` (#25) is merged into the base branch (`concept_source`, `graph/entitlement.py`, the `graph` config block). Rebase onto it; if #35 has merged, carry both deltas on "Interactive graph exploration view".
 
 ## 1. Schema, config, wire types and metrics
 
-- [ ] 1.1 `infra/postgres/init/140_graph_communities.sql`: the five tables and indexes in design D4 and D7 (summaries keyed by `run_id`, `source_count`), idempotent.
-- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: `REQUIRED` gains `community_run`, `community_member` and `community_summary_source`, naming `140_graph_communities.sql`; unit test.
-- [ ] 1.3 `packages/shared-py/src/opencg_shared/config.py`: `graph.communities` block (D9, including `traverse_community_cap` and `list_scan_communities`) with env overrides; unit test for defaults and `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES`.
-- [ ] 1.4 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_community_runs_total{tenant,outcome}` and `opencg_community_summaries_total{tenant,outcome}` counters with helpers; `make check-dashboards` passes.
-- [ ] 1.5 Wire types (D10) in `packages/shared` (TS) and `packages/shared-py`: `community_id` on `ConceptListItem` and `ConceptDetail`, `community` on `ConceptDetail`, `communities` on `TraverseResponse`; shared tests pass.
+- [x] 1.1 `infra/postgres/init/140_graph_communities.sql`: the five tables and indexes in design D4 and D7 (summaries keyed by `run_id`, `source_count`), idempotent.
+- [x] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: `REQUIRED` gains `community_run`, `community_member` and `community_summary_source`, naming `140_graph_communities.sql`; unit test.
+- [x] 1.3 `packages/shared-py/src/opencg_shared/config.py`: `graph.communities` block (D9, including `traverse_community_cap` and `list_scan_communities`) with env overrides; unit test for defaults and `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES`.
+- [x] 1.4 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_community_runs_total{tenant,outcome}` and `opencg_community_summaries_total{tenant,outcome}` counters with helpers; `make check-dashboards` passes.
+- [x] 1.5 Wire types (D10) in `packages/shared` (TS) and `packages/shared-py`: `community_id` on `ConceptListItem` and `ConceptDetail`, `community` on `ConceptDetail`, `communities` on `TraverseResponse`; shared tests pass.
 
 ## 2. Detection core (ingestion)
 

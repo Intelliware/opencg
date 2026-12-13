@@ -38,6 +38,9 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "concept", "kind_id"): "100_ontology.sql",
     ("opencg", "concept", "kind_provenance_id"): "100_ontology.sql",
     ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
+    ("opencg", "community_run", None): "140_graph_communities.sql",
+    ("opencg", "community_member", None): "140_graph_communities.sql",
+    ("opencg", "community_summary_source", None): "140_graph_communities.sql",
 }
 
 # For scripts that add no table or column: (table, check constraint, a value it
