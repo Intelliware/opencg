@@ -240,6 +240,7 @@ client_secret_var() {
     opencg-smoke-reader) echo OPENCG__SMOKE_READER__CLIENT_SECRET ;;
     opencg-smoke-legal) echo OPENCG__SMOKE_LEGAL__CLIENT_SECRET ;;
     opencg-smoke-prune) echo OPENCG__SMOKE_PRUNE__CLIENT_SECRET ;;
+    opencg-smoke-acme) echo OPENCG__SMOKE_ACME__CLIENT_SECRET ;;
     *) return 1 ;;
   esac
 }

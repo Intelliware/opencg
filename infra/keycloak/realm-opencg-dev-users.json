@@ -8,8 +8,22 @@
       "emailVerified": true,
       "firstName": "Alice",
       "lastName": "Admin",
-      "credentials": [{ "type": "password", "value": "${OPENCG__IDP__ALICE_PASSWORD}", "temporary": false }],
-      "realmRoles": ["admin", "reader"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPENCG__IDP__ALICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "admin",
+        "reader"
+      ],
+      "attributes": {
+        "tenant": [
+          "default"
+        ]
+      }
     },
     {
       "username": "bob",
@@ -18,8 +32,21 @@
       "emailVerified": true,
       "firstName": "Bob",
       "lastName": "Reader",
-      "credentials": [{ "type": "password", "value": "${OPENCG__IDP__BOB_PASSWORD}", "temporary": false }],
-      "realmRoles": ["reader"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPENCG__IDP__BOB_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "reader"
+      ],
+      "attributes": {
+        "tenant": [
+          "default"
+        ]
+      }
     },
     {
       "username": "carol",
@@ -28,8 +55,46 @@
       "emailVerified": true,
       "firstName": "Carol",
       "lastName": "Legal",
-      "credentials": [{ "type": "password", "value": "${OPENCG__IDP__CAROL_PASSWORD}", "temporary": false }],
-      "realmRoles": ["reader", "legal"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPENCG__IDP__CAROL_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "reader",
+        "legal"
+      ],
+      "attributes": {
+        "tenant": [
+          "default"
+        ]
+      }
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "email": "dave@example.com",
+      "emailVerified": true,
+      "firstName": "Dave",
+      "lastName": "Acme",
+      "attributes": {
+        "tenant": [
+          "acme"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPENCG__IDP__DAVE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "admin",
+        "reader"
+      ]
     }
   ]
 }
