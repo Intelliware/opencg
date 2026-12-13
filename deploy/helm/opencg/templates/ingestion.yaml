@@ -1,0 +1,44 @@
+{{- define "opencg.ingestion.env" -}}
+{{ include "opencg.forcedEnv" . }}
+{{ include "opencg.oidcEnv" . }}
+{{ include "opencg.otelEnv" . }}
+{{ include "opencg.pythonEnv" . }}
+- { name: PROMETHEUS_MULTIPROC_DIR, value: /run/opencg-metrics }
+- name: OPENCG__OPA__URL
+  value: {{ include "opencg.url" (dict "root" . "name" "opa") | quote }}
+- name: OPENCG__OLLAMA__BASE_URL
+  value: {{ .Values.embeddings.baseUrl | quote }}
+{{- with .Values.embeddings.model }}
+- name: OPENCG__OLLAMA__EMBEDDING_MODEL
+  value: {{ . | quote }}
+{{- end }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__POSTGRES__URL" "ref" .Values.postgres.urlSecret "label" "postgres.urlSecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__QDRANT__URL" "ref" .Values.qdrant.urlSecret "label" "qdrant.urlSecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__OLLAMA__API_KEY" "ref" .Values.embeddings.apiKeySecret "label" "embeddings.apiKeySecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__PROVIDERS__CHAT__API_KEY" "ref" .Values.extraction.apiKeySecret "label" "extraction.apiKeySecret") }}
+{{- include "opencg.settingsEnv" (dict "root" . "svc" "ingestion") }}
+{{- end -}}
+{{- define "opencg.ingestion.command" -}}
+- sh
+- -c
+- >-
+  rm -rf "${PROMETHEUS_MULTIPROC_DIR:?}"/* &&
+  exec uv run --package opencg-ingestion uvicorn opencg_ingestion.server:app
+  --host 0.0.0.0 --port 8100
+{{- end -}}
+{{ include "opencg.workload" (dict
+  "root" .
+  "component" "ingestion"
+  "image" (include "opencg.image" (dict "root" . "name" "ingestion"))
+  "uid" 10001
+  "port" 8100
+  "replicas" 1
+  "strategy" "Recreate"
+  "resources" .Values.ingestion.resources
+  "env" (include "opencg.ingestion.env" .)
+  "command" (include "opencg.ingestion.command" .)
+  "mounts" "- { name: metrics, mountPath: /run/opencg-metrics }"
+  "volumes" "- name: metrics\n  emptyDir: { medium: Memory, sizeLimit: 64Mi }"
+  "live" "/healthz"
+  "ready" "/healthz"
+  "scrape" true) }}

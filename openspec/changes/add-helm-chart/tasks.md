@@ -18,12 +18,12 @@
 
 ## 3. Workloads
 
-- [ ] 3.1 OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose; probes on `/health`.
-- [ ] 3.2 Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes (pipeline readiness `/readyz`, ingestion readiness `/healthz`; design D10), `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
-- [ ] 3.3 MCP server and admin UI Deployments and Services; public URLs, admin UI OIDC client and Valkey Secret refs.
-- [ ] 3.4 ServiceAccounts, pod and container security contexts (design D10), PodDisruptionBudgets when `replicas > 1`.
-- [ ] 3.5 NetworkPolicies (design D10; the MCP policy always admits the release's `helm test` Pod) and the optional Ingress with required TLS (design D5).
-- [ ] 3.6 Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` on pipeline, ingestion and MCP server only, unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
+- [ ] 3.1 (written, not yet rendered: `helm lint`/`helm template` is an owner step) OPA Deployment, Service and policy/data ConfigMaps (`opa.dataConfigMap` override), with the same `run --server` flags as compose; probes on `/health`.
+- [ ] 3.2 (written, not yet rendered: `helm lint`/`helm template` is an owner step) Pipeline and ingestion Deployments and ClusterIP Services: env from the helpers, secret refs (design D4), probes (pipeline readiness `/readyz`, ingestion readiness `/healthz`; design D10), `emptyDir` volumes, ingestion `Recreate` and multiprocess directory cleared at start.
+- [ ] 3.3 (written, not yet rendered: `helm lint`/`helm template` is an owner step) MCP server and admin UI Deployments and Services; public URLs, admin UI OIDC client and Valkey Secret refs.
+- [ ] 3.4 (written, not yet rendered: `helm lint`/`helm template` is an owner step) ServiceAccounts, pod and container security contexts (design D10), PodDisruptionBudgets when `replicas > 1`.
+- [ ] 3.5 (written, not yet rendered: `helm lint`/`helm template` is an owner step) NetworkPolicies (design D10; the MCP policy always admits the release's `helm test` Pod) and the optional Ingress with required TLS (design D5).
+- [ ] 3.6 (written, not yet rendered: `helm lint`/`helm template` is an owner step) Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT=none` on pipeline, ingestion and MCP server only, unless `telemetry.otlpEndpoint`; scrape annotations only with `metrics.scrapeAnnotations`.
 
 ## 4. Schema Job and registration test
 

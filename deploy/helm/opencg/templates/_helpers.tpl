@@ -132,3 +132,12 @@ seccompProfile:
 {{- $_ := include "opencg.settingsEnv" (dict "root" $ "svc" $svc) -}}
 {{- end -}}
 {{- end -}}
+
+{{/* A podSelector peer for one of the release's own components. */}}
+{{- define "opencg.peer" -}}
+- podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opencg
+      app.kubernetes.io/instance: {{ .root.Release.Name }}
+      app.kubernetes.io/component: {{ .component }}
+{{- end -}}
