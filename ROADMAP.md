@@ -747,14 +747,14 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-durable-ingestion-runs
 
-Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
-
 - **Status:** in-progress
 - **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** `services/ingestion/src/opencg_ingestion/runs.py`; admin UI ingestion page
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** ingestion run history is kept in memory and lost on restart.
 
