@@ -336,6 +336,17 @@ The model document itself becomes one catalogue entity, with source `ossie` and 
 - **Re-importing.** The same document, classification and revision again changes nothing. A new version replaces the old one's contribution: terms it no longer declares lose the model as a source and their semantic-model kind, keep their state, and are named in the graph audit log.
 - **Kinds.** The four semantic-model kinds are assigned only by the import. Extraction, kind induction and classification never offer them, and never read the model's text.
 
+## The tenant boundary
+
+A deployment serves one or more tenants, and each request runs in exactly one: the caller's, taken from the token's tenant claim (or the deployment tenant in `none` mode). Four layers keep tenants apart, so a mistake in one still leaves the others:
+
+1. **Every query names the tenant.** The catalogue, the graph and the audit tables are always read and written with the caller's tenant in the `WHERE` clause, and Qdrant searches carry a required tenant condition.
+2. **The database refuses mixed rows.** Composite foreign keys on `(tenant, id)` mean an edge, evidence row or concept source cannot point at another tenant's row.
+3. **The catalogue is checked after the vector search.** Each hit's tenant is read from its catalogue row, never from the vector's payload, and a hit from another tenant is dropped and counted in `opencg_wrong_tenant_hits_total`, which should always read zero.
+4. **The policy checks it again.** OPA denies an entity whose tenant is not the caller's, before it looks at roles or classification.
+
+Ingestion takes the tenant as an argument, never from configuration, so a run for one tenant cannot write into another.
+
 ## Who sees which graph items
 
 A concept such as "Payments API" can be mentioned by a public runbook and by a confidential legal memo. openCG keeps what each document said about it (`concept_source`) and which documents support each edge (`relationship_evidence`), and builds every graph response from the documents the caller may read. The rule is the same as for retrieval: one OPA `opencg.entitlement` call per request decides every document involved.

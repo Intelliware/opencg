@@ -182,7 +182,7 @@ OPENCG__AUTH__OIDC__ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
 OPENCG__AUTH__OIDC__AUDIENCE=opencg            # the `aud` your IdP puts in access tokens
 OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM=preferred_username   # falls back to `sub`
 OPENCG__AUTH__OIDC__ROLES_CLAIM=roles          # dotted path: realm_access.roles, groups, ...
-OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401
+OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401, and its value must be in OPENCG__TENANCY__TENANTS
 OPENCG__ADMIN_UI__OIDC__CLIENT_ID=<admin UI client id>
 OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=<secret>
 OPENCG__ADMIN_UI__PUBLIC_URL=https://opencg-admin.example.com
@@ -265,6 +265,50 @@ The names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOAK__DB
 
 Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak-keycloak-split .env.bak-restore && mv -f .env.bak-restore .env`, which also works when `.env` is read-only (or put the lines back by hand), and delete `.env.keycloak`. Your catalogue data is untouched. With the bundled Keycloak, step 6 may have created the `keycloak` role and database in Postgres if they were missing, and it always sets that role's password to the one in `.env.keycloak`. Rolling back leaves both in place, which is harmless: the previous version uses the same role, database and password.
 
+## Tenants
+
+A tenant is one organisation's slice of a shared deployment. Every catalogue row, vector, concept, edge and audit row belongs to exactly one tenant, and a caller sees only their own tenant's data: another tenant's items answer as if they did not exist.
+
+You tell openCG which tenants it serves, and your identity provider tells it which tenant each caller is in:
+
+1. List the tenants: `OPENCG__TENANCY__TENANTS=default,acme` (a single name needs no comma). The deployment tenant, `OPENCG__TENANT`, must be in the list.
+2. In `oidc` mode, set `OPENCG__AUTH__OIDC__TENANT_CLAIM` to the claim that holds each caller's tenant, and have your identity provider put it on the access token. The bundled Keycloak does this for you in the dev realm: `alice`, `bob`, `carol` and the smoke service accounts are in `default`, and `dave` and `opencg-smoke-acme` are in `acme`.
+3. Restart the services. `GET /readyz` shows `tenant_count`, the number of tenants listed (never their names).
+
+In `none` mode every request runs in the deployment tenant, or in the tenant its body names if that tenant is listed.
+
+### Upgrading a deployment that has one tenant
+
+A deployment that set `OPENCG__AUTH__OIDC__TENANT_CLAIM` used to accept any value the claim held. It now refuses a tenant that is not listed, with `403 tenant_unknown`, so list your tenants before you upgrade. A deployment with no tenant claim needs no change.
+
+Then apply the database keys, which tie every graph row to its tenant. The pipeline's `/readyz` answers `503` and names `170_tenant_keys.sql` until you do:
+
+```bash
+make db-apply SQL=170_tenant_keys.sql
+```
+
+Run it a second time; it prints no error when it has already been applied. The script adds a `tenant` column to the evidence and graph-state tables, fills it from the rows they point at, and adds composite foreign keys so a row can never link to another tenant's row.
+
+Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found. Count them in Qdrant (replace `<collection>` with the collection's name from `GET /collections`); the answer should be `0`:
+
+```bash
+curl -s -X POST localhost:6333/collections/<collection>/points/count \
+  -H 'content-type: application/json' \
+  -d '{"exact": true, "filter": {"must": [{"is_empty": {"key": "tenant"}}]}}'
+```
+
+### Ingesting for a tenant
+
+Ingestion writes to the tenant you name. The CLI takes `--tenant`, which must be a listed tenant (it defaults to the deployment tenant); the admin UI's "Run now" and `POST /run/git` use the signed-in caller's tenant:
+
+```bash
+make ingest-git REPO=<repo-url>   # the deployment tenant
+docker compose -f infra/compose/docker-compose.yml exec ingestion \
+  uv run --package opencg-ingestion python -m opencg_ingestion.cli git <path-or-url> --tenant acme
+```
+
+The relationship vocabulary is shared by the whole deployment and belongs to the deployment tenant, so only that tenant can change it (`403 vocab_deployment_only` for anyone else).
+
 ## Configuration
 
 A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit it.
@@ -286,7 +330,8 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 
 | Key | Default | Notes |
 |---|---|---|
-| `OPENCG__TENANT` | `default` | Single-tenant deploy slug. |
+| `OPENCG__TENANT` | `default` | The deployment tenant: the one `none` mode serves, the one the shared relationship vocabulary belongs to, and the default for ingestion's `--tenant`. |
+| `OPENCG__TENANCY__TENANTS` | `OPENCG__TENANT` | The tenants this deployment serves, comma-separated. Must include `OPENCG__TENANT`. A caller whose token names any other tenant gets `403 tenant_unknown`. See [Tenants](#tenants). |
 | `OPENCG__IDENTITY__PRINCIPAL` | `local-dev` | Stubbed identity. Replace before any non-dev deploy. |
 | `OPENCG__IDENTITY__ROLES` | `admin,reader` | Comma-separated list. |
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
@@ -1284,6 +1329,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
+| `opencg_wrong_tenant_hits_total` | `stage` | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 | `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |
 

@@ -55,9 +55,9 @@
 
 ## 9. Docs
 
-- [ ] 9.1 `docs/OPERATIONS.md`: tenant list, upgrade note, `make db-apply SQL=170_tenant_keys.sql`, ingesting for a tenant, the untagged-point count query
-- [ ] 9.2 `docs/API.md` (`tenant_unknown`, `vocab_deployment_only`, `invalid_arguments` on `/search/vector`), `docs/OPERATIONS.md` (`opencg_wrong_tenant_hits_total`), `docs/ARCHITECTURE.md` (the tenant boundary), `SECURITY.md`, README feature status, `CHANGELOG.md`
-- [ ] 9.3 `make check-docs`
+- [x] 9.1 `docs/OPERATIONS.md`: tenant list, upgrade note, `make db-apply SQL=170_tenant_keys.sql`, ingesting for a tenant, the untagged-point count query
+- [x] 9.2 `docs/API.md` (`tenant_unknown`, `vocab_deployment_only`, `invalid_arguments` on `/search/vector`), `docs/OPERATIONS.md` (`opencg_wrong_tenant_hits_total`), `docs/ARCHITECTURE.md` (the tenant boundary), `SECURITY.md`, README feature status, `CHANGELOG.md`
+- [x] 9.3 `make check-docs`
 
 ## 10. Verify and archive
 
