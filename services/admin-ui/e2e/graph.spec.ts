@@ -83,9 +83,10 @@ test("the concept panel shows its source documents and edits the first one's des
   pipeline,
   run,
 }) => {
-  // Its own fixture copy: entities.spec.ts edits and resets the run's document descriptions.
+  // Its own fixture copy, outside the run's source prefix: entities.spec.ts edits,
+  // resets and tombstones documents under that prefix.
   test.setTimeout(120_000);
-  const copyId = `${run.id}-panel`;
+  const copyId = `panel-${run.id}`;
   fixture("create", copyId);
   try {
     expect(fixture("ingest", copyId)).toMatch(/Ingested \d+ files \/ [1-9]\d* chunks/);
