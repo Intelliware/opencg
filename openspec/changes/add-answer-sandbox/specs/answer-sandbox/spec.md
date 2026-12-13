@@ -22,7 +22,7 @@ The pipeline SHALL serve `POST /sandbox/chat`, which takes a question and up to 
 
 ### Requirement: Sandbox tools match the MCP server
 
-The sandbox SHALL offer the model exactly the MCP server's implemented tools, with the definitions in `packages/shared/mcp-tools.json`, which MUST be generated from the MCP server's `TOOL_DEFINITIONS`. A test MUST fail when the committed file differs from the definitions.
+The sandbox SHALL offer the model the MCP server's implemented tools that the sandbox can run (today `retrieve_for_context` and `traverse_graph`), with the definitions in `packages/shared/mcp-tools.json`, which MUST be generated from the MCP server's `TOOL_DEFINITIONS`. A test MUST fail when the committed file differs from the definitions.
 
 #### Scenario: Tools offered today
 

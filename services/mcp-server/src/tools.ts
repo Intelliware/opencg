@@ -147,7 +147,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
  * Exported to `packages/shared/mcp-tools.json` so the pipeline's answer sandbox
  * offers a model exactly these (add-answer-sandbox D2).
  */
-export const IMPLEMENTED_TOOLS: readonly ToolName[] = ["retrieve_for_context", "traverse_graph"];
+export const IMPLEMENTED_TOOLS: readonly ToolName[] = ["retrieve_for_context", "lookup_graph", "traverse_graph"];
 
 export class NotImplementedInMvpError extends Error {
   code = "not_implemented_in_mvp" as const;

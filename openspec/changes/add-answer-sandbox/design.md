@@ -36,7 +36,7 @@ Alternatives: the admin UI calling the chat model directly (puts a provider key 
 
 ### D2. The sandbox offers the MCP server's implemented tools, from one definition
 
-The model gets exactly the tools an MCP client can use successfully: today `retrieve_for_context` and `traverse_graph`, with the MCP server's names (without the `opencg/` prefix, which some providers reject), descriptions and input schemas. The MCP server exports `TOOL_DEFINITIONS` and the list of implemented tools to `packages/shared/mcp-tools.json`. A vitest regenerates it in memory and fails when the committed file differs, and the pipeline loads the file at start-up. When `search` or `get_entity` are implemented, the sandbox offers them with no change here beyond a handler.
+The model gets the tools an MCP client can use successfully and the sandbox can execute (the `TOOL_ACTIONS` names; `lookup_graph` is implemented in MCP but not offered here until it has a handler): today `retrieve_for_context` and `traverse_graph`, with the MCP server's names (without the `opencg/` prefix, which some providers reject), descriptions and input schemas. The MCP server exports `TOOL_DEFINITIONS` and the list of implemented tools to `packages/shared/mcp-tools.json`. A vitest regenerates it in memory and fails when the committed file differs, and the pipeline loads the file at start-up. When `search` or `get_entity` are implemented, the sandbox offers them with no change here beyond a handler.
 
 The pipeline runs each tool in-process: `retrieve_for_context` through `_retrieve` with `tool = "sandbox"` and the question's correlation ID; `traverse_graph` through the graph route's handler. Both see the caller's `AuthContext`, so entitlement and audit rows are the ones an MCP client would produce.
 

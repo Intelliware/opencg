@@ -26,14 +26,13 @@ from pydantic import ValidationError
 from opencg_pipeline import security
 from opencg_pipeline.sandbox.limits import Busy, LimiterUnavailable, RateLimited
 from opencg_pipeline.sandbox.loop import ToolOutcome, run_question
-from opencg_pipeline.sandbox.tools import offered_tools
+from opencg_pipeline.sandbox.tools import TOOL_ACTIONS, offered_tools
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
 
 TOOL = "sandbox"
-TOOL_ACTIONS = {"retrieve_for_context": "retrieve", "traverse_graph": "graph.read"}
 _RETRIEVE_KEYS = {"query", "top_k", "token_budget", "filters"}
 _TRAVERSE_KEYS = {"concept_id", "types", "depth", "limit", "include_candidates"}
 

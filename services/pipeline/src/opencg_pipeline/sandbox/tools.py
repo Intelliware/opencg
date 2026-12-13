@@ -1,8 +1,10 @@
-"""The tools the sandbox offers: the MCP server's implemented ones (design D2).
+"""The tools the sandbox offers: the MCP server's implemented ones it can run (design D2).
 
 `packages/shared/mcp-tools.json` is generated from the MCP server's
 `TOOL_DEFINITIONS`; the pipeline reads it once, so the sandbox offers the
-same names, descriptions and input schemas an MCP client sees.
+same names, descriptions and input schemas an MCP client sees. Only tools the
+sandbox executor runs (`TOOL_ACTIONS`) are offered, so a newly implemented MCP
+tool is not offered until the sandbox has a handler for it.
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 TOOLS_FILE_ENV = "OPENCG_MCP_TOOLS_FILE"
+# MCP tool name -> the action OPA is asked about; the tools the sandbox can run.
+TOOL_ACTIONS = {"retrieve_for_context": "retrieve", "traverse_graph": "graph.read"}
 _RELATIVE = Path("packages/shared/mcp-tools.json")
 
 
@@ -50,11 +54,11 @@ def tools_file() -> Path:
 
 @lru_cache(maxsize=1)
 def offered_tools() -> tuple[ToolSpec, ...]:
-    """The implemented MCP tools, in the file's order."""
+    """The implemented MCP tools the sandbox can run, in the file's order."""
     doc = json.loads(tools_file().read_text())
     implemented = set(doc["implemented"])
     return tuple(
         ToolSpec(name=t["name"], description=t["description"], input_schema=t["inputSchema"])
         for t in doc["tools"]
-        if t["name"] in implemented
+        if t["name"] in implemented and t["name"] in TOOL_ACTIONS
     )
