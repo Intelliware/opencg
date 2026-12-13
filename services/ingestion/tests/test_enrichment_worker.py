@@ -61,7 +61,7 @@ async def test_default_worker_has_freshness_and_ingest_consumer_even_with_infere
     cfg = openCGConfig()
     assert cfg.enrichment.inference.enabled is False
     runtime = worker.build_runtime(cfg, valkey=FakeValkey(), catalog=_Catalog())
-    assert [s.name for s in runtime._schedules] == ["freshness_sweep"]
+    assert [s.name for s in runtime._schedules] == ["freshness_sweep", "usage-score"]
     assert [c.stream for c in runtime._consumers] == [INGEST_STREAM]
 
 

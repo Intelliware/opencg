@@ -28,6 +28,8 @@ from opencg_ingestion.enrichment.events import INGEST_STREAM
 from opencg_ingestion.enrichment.freshness import SCHEDULE_NAME as FRESHNESS
 from opencg_ingestion.enrichment.freshness import freshness_sweep
 from opencg_ingestion.enrichment.runtime import Runtime
+from opencg_ingestion.enrichment.usage_score import SCHEDULE_NAME as USAGE_SCORE
+from opencg_ingestion.enrichment.usage_score import usage_score
 
 log = logging.getLogger("opencg.enrichment.worker")
 
@@ -67,6 +69,12 @@ def build_runtime(cfg: openCGConfig, *, valkey: Any, catalog: CatalogStore) -> R
         await freshness_sweep(catalog, tenant=cfg.tenant, cfg=cfg.enrichment.freshness)
 
     runtime.every(FRESHNESS, timedelta(minutes=cfg.enrichment.freshness.interval_minutes), sweep)
+
+    async def score_usage() -> None:
+        await usage_score(catalog._require_pool(), cfg=cfg.usage.score)
+
+    # Runs whenever the worker does, so scores exist before anyone turns the boost on.
+    runtime.every(USAGE_SCORE, timedelta(minutes=cfg.usage.score.interval_minutes), score_usage)
     chat = _inference_chat(cfg)
     if chat is None:
         # Always consume ingest events (design D9); with inference off they are acked.

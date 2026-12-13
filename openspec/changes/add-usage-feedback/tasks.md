@@ -20,9 +20,9 @@
 
 ## 4. Worker: the usage score
 
-- [ ] 4.1 `services/ingestion/src/opencg_ingestion/enrichment/usage_score.py`: for every tenant with `usage_feedback` or `usage_score` rows, delete then insert in one transaction (design D4); raise on error so the runtime records the failed run.
-- [ ] 4.2 Register `runtime.every("usage-score", …)` in `enrichment/worker.py`.
-- [ ] 4.3 Unit tests with a fake pool: latest rating per principal, the rater floor, the formula (0.6875 for three `useful`), content-hash change, out-of-window ratings, a tenant whose ratings all aged out loses its rows, tombstoned entities, rollback on error.
+- [x] 4.1 `services/ingestion/src/opencg_ingestion/enrichment/usage_score.py`: for every tenant with `usage_feedback` or `usage_score` rows, delete then insert in one transaction (design D4); raise on error so the runtime records the failed run.
+- [x] 4.2 Register `runtime.every("usage-score", …)` in `enrichment/worker.py`.
+- [x] 4.3 Unit tests with a fake pool: latest rating per principal, the rater floor, the formula (0.6875 for three `useful`), content-hash change, out-of-window ratings, a tenant whose ratings all aged out loses its rows, tombstoned entities, rollback on error.
 
 ## 5. Pipeline: the usage boost
 
