@@ -19,6 +19,7 @@ The stack must be running (`make up-d`) for any of this to work. If it is down, 
 |---|---|---|
 | `opencg/retrieve_for_context` | Live | Returns the catalogue fragments that best answer a question, within a token budget, with a `correlation_id` that links to the audit record |
 | `opencg/traverse_graph` | Live | Walks named relationships out from a concept in the knowledge graph (confirmed edges by default) |
+| `opencg/lookup_graph` | Live | Turns a concept name, or a document's ID, URI or front-matter `id`, into graph IDs, and lists the document's concepts and the links it declares |
 | `opencg/search` | Planned | Lightweight search returning entity IDs and scores |
 | `opencg/get_entity` | Planned | Fetches one entity by ID |
 | `opencg/submit_feedback` | Planned | Rates a past retrieval as useful or not |
@@ -39,6 +40,27 @@ Any other key is rejected with `invalid_arguments`. A filter can't widen access:
 ```json
 { "query": "What is the NSF fee?", "filters": { "classification": "public" } }
 ```
+
+#### Superseded document versions
+
+When a document replaces an older version, the tool leaves the older version out, so the model sees only the value in force now. A document says which versions it replaces in its front matter; see [Document versions](./OPERATIONS.md#document-versions) for how to declare them.
+
+A fragment from a versioned document carries a `version` object, so the model can say which version answered. `status` is `current` or `superseded`, and the other fields are the document's own declarations. Fragments from other documents have no `version` key.
+
+```json
+{
+  "version": {
+    "document_id": "fee-schedule",
+    "version": "1.5",
+    "effective": "2026-09-01",
+    "status": "current",
+    "supersedes": ["fee-schedule-v1"],
+    "superseded_by": []
+  }
+}
+```
+
+To see earlier versions, for a question about what changed, pass `"include_superseded": true`. Superseded fragments then come back too, marked `superseded` and ranked after every current fragment.
 
 ### Coverage: when the catalogue may not answer
 
@@ -104,6 +126,21 @@ In hint mode, `routing` names the server and the tool to ask. In forward mode, o
 
 The forwarded answer is not a fragment: it doesn't count against the token budget.
 
+### What `lookup_graph` returns
+
+`traverse_graph` needs a `concept_id`, and `lookup_graph` is how an agent gets one. Pass `query` and, optionally, `limit` (1–50, default 10):
+
+- a concept name or alias, such as `HELOC`, returns the matching concepts with their `concept_id`;
+- a document reference returns that document: an `entity_id` or `source_uri` from a `retrieve_for_context` fragment, or the document's front-matter `id`.
+
+Each document lists the concepts it contributes to and the links it declares in both directions: `refers_to` and `related_to` from its front matter, and `links_to` for relative Markdown links. A link appears only when the caller may read both documents. The result is the pipeline's [`GET /graph/lookup`](./API.md#knowledge-graph) response.
+
+```json
+{ "query": "heloc-methodology", "limit": 5 }
+```
+
+Set `OPENCG__MCP__GRAPH_LOOKUP=false` to hide the tool: it is then not listed, and a call to it is answered as for any unknown tool. Any value other than `true` or `false` stops the MCP server from starting.
+
 ## Local connection with Docker (stdio)
 
 The portable option runs the **already-built compose image** on openCG's Docker network, so you don't need a local Node install, a build or absolute paths. It works in `none` auth mode, the `.env.example` default.
@@ -150,6 +187,8 @@ Add the same entry to `.cursor/mcp.json` (this project) or `~/.cursor/mcp.json` 
 ## Connect by URL (Streamable HTTP)
 
 The server also listens at `http://localhost:8181/mcp`, the same port as its health checks.
+
+On a running stack, the admin UI's **Connect** page (`/connect`) gives the steps below for your deployment, with its address filled in, and one-click install buttons for claude.ai, VS Code and Cursor.
 
 ### Open mode (`OPENCG__AUTH__MODE=none`)
 
@@ -209,7 +248,22 @@ Claude Desktop's own connectors (Settings → Connectors) work like claude.ai; s
 }
 ```
 
+VS Code takes the client ID in an `oauth` object in `.vscode/mcp.json` (or your user profile's `mcp.json`, from the **MCP: Open User Configuration** command). The client's redirect URIs are `http://127.0.0.1:33418/` and `https://vscode.dev/redirect`:
+
+```json
+{ "servers": { "opencg": { "type": "http", "url": "<mcp-url>", "oauth": { "clientId": "<client-id>" } } } }
+```
+
+Without a client ID, VS Code uses the same entry without `oauth`, and asks you to sign in when it shows **Authentication required**.
+
 In each, `<mcp-url>` is `${OPENCG__MCP__PUBLIC_URL}/mcp`, for example `https://opencg-mcp.example.com/mcp`.
+
+### Install links
+
+VS Code and Cursor open an install screen from a link, which the Connect page builds for you. Both carry only the server's name and address (and, for Cursor, a client ID), never a key:
+
+- VS Code: `vscode:mcp/install?` followed by the URL-encoded `{"name":"opencg","type":"http","url":"<mcp-url>"}` (`vscode-insiders:` for Insiders).
+- Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=opencg&config=` followed by the base64url of `{"url":"<mcp-url>"}`.
 
 ## Connect from claude.ai
 
@@ -221,6 +275,19 @@ claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS 
 4. In claude.ai, add `https://<your-host>/mcp` as the connector. Under the OAuth client choice, pick **Your own OAuth client** (older dialogs: **Advanced settings**, **OAuth Client ID** and **OAuth Client Secret**), and enter the client ID and secret.
 
 Success looks like claude.ai sending you to Keycloak's sign-in page, then listing openCG's tools under the connector.
+
+The link `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=openCG&connectorUrl=<url-encoded mcp-url>` opens step 4's dialog with the name and address filled in; the Connect page's **Add to Claude** button is that link.
+
+## Connect from ChatGPT
+
+ChatGPT, like claude.ai, connects from its own servers, so it needs the same HTTPS address, `oidc` mode, and with the bundled Keycloak a client an administrator created for it (steps 1 to 3 above, with ChatGPT's callback URL as the redirect URI). Custom MCP servers are available on ChatGPT's web app, and a Business or Enterprise workspace may need an admin's permission.
+
+1. Open ChatGPT's plugins page, `https://chatgpt.com/plugins`, select **+**, then **Add custom MCP server**.
+2. Enter a name, such as `openCG`, and `https://<your-host>/mcp` as the server URL.
+3. Choose **OAuth**, and enter the client ID and secret from your administrator.
+4. Tick the risk acknowledgement, select **Create as a plugin**, install it, and sign in.
+
+ChatGPT has no install link, so the Connect page's ChatGPT button opens the plugins page, with the name and address beside it to copy.
 
 Never expose a `none`-mode stack this way. The services refuse to start in `none` mode on a non-loopback bind address for that reason.
 

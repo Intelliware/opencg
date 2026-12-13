@@ -17,6 +17,9 @@ def build_content(user_text: str) -> str:
     run_id = match.group(1) if match else "unknown"
     catalogue = f"Smoke catalogue {run_id}"
     context = f"Context windows {run_id}"
+    # The confidential copy's kind must stay apart from the public one (kinds
+    # close in meaning are reused), so it derives only from confidential chunks.
+    kind = "Privileged settlement matter" if run_id.endswith("-legal") else "Context catalogue"
     return json.dumps(
         {
             "concepts": [
@@ -24,11 +27,13 @@ def build_content(user_text: str) -> str:
                     "name": catalogue,
                     "description": "Private knowledge selected for an AI tool.",
                     "aliases": [],
+                    "kind": kind,
                 },
                 {
                     "name": context,
                     "description": "The bounded context supplied to a model.",
                     "aliases": [],
+                    "kind": kind,
                 },
             ],
             "relations": [
@@ -78,6 +83,28 @@ def sandbox_message(request: dict) -> dict | None:
         "content": "The smoke fixture describes the amber-context protocol [F1].",
     }
 
+def build_understanding(user_text: str) -> str:
+    """A fixed understanding for the document-understanding prompt (add-document-understanding)."""
+    match = re.search(r"Smoke run:\s*([A-Za-z0-9_-]+)", user_text)
+    run_id = match.group(1) if match else "unknown"
+    return json.dumps(
+        {
+            "understanding": (
+                f"A smoke fixture document for run {run_id} that describes the amber-context "
+                "protocol, how the openCG catalogue selects private knowledge for an AI tool, "
+                "and the bounded context windows it supplies. It is for the smoke suite and "
+                "relies on the openCG catalogue."
+            )
+        }
+    )
+
+
+def is_understanding_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system" and '{"understanding"' in (m.get("content") or "")
+        for m in messages
+    )
+
 
 class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, body: dict) -> None:
@@ -121,7 +148,9 @@ class Handler(BaseHTTPRequestHandler):
             _stats["requests"] += 1
         message = sandbox_message(request) or {
             "role": "assistant",
-            "content": build_content(user_text),
+            "content": build_understanding(user_text)
+            if is_understanding_request(messages)
+            else build_content(user_text),
         }
         self._json(
             200,

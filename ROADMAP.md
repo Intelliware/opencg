@@ -65,27 +65,29 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-graph-entitlement
 
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** knowledge-graph, entitlement-audit
+- **Status:** in-progress
+- **Size:** L
+- **Capabilities:** knowledge-graph, ingestion, entitlement-audit, smoke-testing, admin-ui
 - **Depends on:** none
 - **Source:** add-identity-and-opa task 15.10
+- **Owner:** `emphilip`
 
 **Problem:** `/graph/*` applies no entitlement. Any caller with `graph.read` (the `reader` role) sees concepts, model-written descriptions and relationships extracted from confidential entities, and the IDs of those entities.
 
-**Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Cover it in smoke and e2e for each role.
+**Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Drop a chunk's graph contributions when its content or classification changes, and let `re-extract` refill legacy chunks, since a reclassified chunk otherwise keeps its old confidential contributions. Show a policy outage on the graph pages. Cover it in smoke and e2e for each role.
 
 ### add-document-links
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** knowledge-graph, ingestion, mcp-server
+- **Capabilities:** knowledge-graph, ingestion, mcp-server, entitlement-audit
 - **Depends on:** add-graph-entitlement
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
 
-**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement.
+**Scope:** import declared links as confirmed edges with their source recorded, idempotent on re-ingest, the way `add-ossie-import` will import business terms. Add an MCP lookup tool that resolves a name or document to graph IDs, subject to entitlement. The admin UI's entity page shows a document's declared links as "Related documents", resolved to entities and subject to entitlement.
 
 ### add-graph-enriched-retrieval
 
@@ -114,15 +116,16 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 ### add-supersession-aware-retrieval
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** retrieval-pipeline, knowledge-graph
-- **Depends on:** add-benchmark-harness
+- **Capabilities:** retrieval-pipeline, ingestion, mcp-server
+- **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** benchmark programme (2026-12-01)
+- **Owner:** `emphilip`
 
 **Problem:** when a document is replaced by a newer version, both compete in retrieval, so an agent can quote a superseded value (for example an old fee) next to the current one.
 
-**Scope:** honour `supersedes` edges and declared `superseded_by` metadata: leave superseded versions out by default (or rank them below their replacement when asked for history), and say which version answered. Measured on the benchmark's supersession questions.
+**Scope:** honour the `supersedes` and `superseded_by` links that documents declare in their front matter: leave superseded versions out by default (or rank them below their replacement when asked for history), and say which version answered. Extracted knowledge-graph `supersedes` edges are not used, because they join concepts, not document versions. Measured on the benchmark's supersession questions.
 
 ### add-public-benchmarks
 
@@ -279,6 +282,45 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
 
+### fix-legal-fixture-prune
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** smoke-testing, identity-access
+- **Depends on:** isolate-smoke-fixtures, add-graph-entitlement
+- **Source:** local deployment of `development` (2026-12-12); owner decision the same day
+- **Owner:** `emphilip`
+
+**Problem:** the fixture prune that smoke and e2e run first tombstones earlier copies' graph items through the API as `opencg-smoke`, an admin without the `legal` role. Since `add-graph-entitlement`, a concept or edge that only the `confidential:legal` copy supports answers that identity with the missing-item `404`, so the prune stops and so does the run. Any stack that has run e2e once can't run it again, and CI's stack job, which runs smoke then e2e on one stack, fails.
+
+**Scope:** a dedicated `opencg-smoke-prune` service account (`admin`, `reader`, `legal`) that the prune uses, optional so older `.env.keycloak` files and realms keep working; and, for a graph item the API still answers `404`, a direct tombstone through the pipeline's graph store that writes the same state change and audit row.
+
+### add-entity-descriptions
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** none
+- **Source:** owner request (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** an entity shows only its title, source and classification, so nobody browsing the catalogue can tell what a document is about or how it relates to its neighbours without opening its body. Corpus documents carry a one-line `summary`, a type and an owner in their YAML front matter, but ingestion stores the front matter as raw text and reads only the title from it.
+
+**Scope:** a short, deterministic `description` on every entity, written at ingest with no model call: the front-matter `summary` or `description`, else the first prose paragraph, else a code file's docstring or leading comment, clipped at a sentence. A whitelisted, size-capped set of front-matter keys stored in `metadata`, and the front-matter owner in the existing `owner` column. A new idempotent init script, a one-off backfill from stored bodies with no re-ingest, the fields on `GET /entities` and `GET /entities/{id}` under the entity's own entitlement, and one line of description in today's entity list and detail page. Admins can edit a description, or reset it to the derived text, on the entity page and in the concept panel; edits survive re-ingest and are logged. Retrieval, embeddings, fragments and MCP tools are unchanged.
+
+### add-document-understanding
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
+- **Depends on:** add-entity-descriptions
+- **Source:** owner request (2026-12-11)
+- **Owner:** `emphilip`
+
+**Problem:** not every document carries a summary, and an author's summary says what they meant to write, not what openCG took from the document. Nobody can tell whether openCG has understood a document, or which documents are hard to understand.
+
+**Scope:** a model-written "understanding" of at most 100 words on every live document, generated at ingest and by a resumable backfill, regenerated only when the document, model or prompt changes, best-effort and token-accounted. Users who can see a document rate its understanding from 1 to 5; the ratings, kept append-only, give the document a stored quality score. The fields on the entity API, the entity list, the entity page and the concept panel. No ranking by quality; no retrieval, embedding, fragment or MCP change.
+
 ### run-live-stack-checks
 
 - **Status:** ready
@@ -368,17 +410,31 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
 
+### add-mcp-connect-page
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui, restrict-dynamic-client-registration
+- **Source:** owner request (2026-12-13)
+- **Owner:** `emphilip`
+
+**Problem:** connecting an AI tool is the first thing a new user does, and the admin UI covers it in one short section of `/help`: three clients, the URL, no client-ID steps and nothing for claude.ai or VS Code. The full steps live in `docs/MCP.md`, which the admin UI can't serve (it may run air-gapped), and the user has to work out which of its variants fits their deployment's sign-in mode, environment and address.
+
+**Scope:** a `/connect` page in the admin UI with per-client instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients, each with this deployment's MCP URL filled in and a copy button, and a one-click install button wherever the client has an install link (claude.ai, VS Code, Cursor; ChatGPT has none, so its button opens its plugins page with the values ready to paste). The steps follow the deployment's sign-in mode and environment: open-mode warnings and dev API keys, OAuth sign-in steps, and client-ID variants filled in from fields that never leave the browser. claude.ai is flagged when the address isn't public HTTPS. The page is reached from the sidebar, the palette, a `G` then `C` shortcut and `/help`, whose connect section shrinks to the URL and a link. `docs/MCP.md` gains VS Code. No pipeline or MCP server change.
+
 ### add-connector-framework
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** none
 - **Source:** add-foundation 10.1, 10.7; split from add-confluence-connector
+- **Owner:** `emphilip`
 
 **Problem:** git is hard-wired as the only source, so every new connector would reinvent fetching, change detection, scheduling and status.
 
-**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification, connector status for `/connectors` and the admin UI, and the git connector moved onto it. Fixture-based tests every connector reuses.
+**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification (including a map from a source's own labels), connector status for `/connectors` and the admin UI, and the git connector moved onto it. What the later connectors all need from it: secrets read from the environment or files, an incremental sync cursor saved across restarts, audited tombstones for deletions a source reports, and a CLI command to run one configured source. Fixture-based tests every connector reuses.
 
 ### tombstone-deleted-git-files
 
@@ -447,47 +503,100 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-provider-adapters
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** model-providers
-- **Depends on:** none
-- **Source:** add-foundation 6.1, 6.3–6.5, 6.7
+- **Depends on:** add-rerank-and-compression
+- **Source:** add-foundation 6.1, 6.4, 6.5, 6.7
+- **Owner:** `emphilip`
 
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
-**Scope:** provider protocols, a registry resolving `provider:model`, Anthropic and OpenAI-compatible adapters with usage accounting, and recorded-response tests.
+**Scope:** provider protocols, a registry resolving `provider:model`, an OpenAI-compatible adapter with usage accounting, and recorded-response tests. The Anthropic adapter moved to `add-anthropic-adapter`, because the owner decided on 2026-12-07 not to use an Anthropic API key for now.
 
 ### add-audit-search
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
-- **Capabilities:** entitlement-audit, admin-ui
+- **Capabilities:** entitlement-audit, retrieval-pipeline
 - **Depends on:** none
 - **Source:** add-foundation 12.3, 12.5
+- **Owner:** `emphilip`
 
 **Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
 
-**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold.
+**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold. API only: the admin query pages are being rebuilt by `redesign-admin-ui` and `redesign-admin-data-pages`, so they can call this API once they settle.
 
-### add-ossie-import
+### filter-audit-reads-by-entitlement
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** knowledge-graph
-- **Depends on:** none
+- **Capabilities:** entitlement-audit, retrieval-pipeline, admin-ui
+- **Depends on:** add-audit-search
+- **Source:** add-audit-search proposal review (2026-12-10); Open Questions 1 and 2 of the redesign-admin-data-pages proposal (PR #36), which this should follow
+
+**Problem:** every retrieval audit read (`/audit/recent`, `/audit/{id}`, `/audit/search` and an entity's audit appearances) returns each row's query text and candidate and final entity IDs to anyone with `audit.read`, which readers hold. A query can echo what its retrieval returned, so a viewer learns about documents their roles don't cover.
+
+**Scope:** one entitlement filter applied to every retrieval audit read: withhold the query when the retrieval returned an entity the viewer may not read, list only readable entity IDs and decisions, and show withheld values plainly in the admin UI. Decide with the owner whether readers keep `audit.read`.
+
+### add-ossie-import
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** knowledge-graph, retrieval-pipeline, entitlement-audit
+- **Depends on:** add-domain-ontology
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Owner:** `emphilip`
 
 **Problem:** organisations that already model business terms (for example with NVIDIA auto-ontology) have to re-derive them from documents, and the two graphs drift.
 
 **Scope:** import Apache Ossie semantic-model YAML as confirmed concepts and relationships, with their source recorded. Re-importing is idempotent. Export can follow later.
 
-### add-log-aggregation
+### add-domain-ontology
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** knowledge-graph, ingestion
+- **Depends on:** add-graph-entitlement
+- **Source:** owner review of the graph screens (2026-12-08); open-source ontology landscape review (2026-12-08)
+- **Owner:** `emphilip`
+
+**Problem:** the graph is a flat list of extracted names joined by generic relations. Concepts have no kind (system, product, control, policy and so on), so nobody can browse a domain's vocabulary. They can't be tied to the code, documents or services that implement or describe them. Apart from edge evidence, nobody can trace where a concept came from.
+
+**Scope:** concept kinds induced automatically from each newly ingested source, as candidates an owner confirms; kind-aware extraction that annotates by default and can be made strict; lineage records (shaped after W3C PROV-O) for every concept, kind, edge and link, back to the source document and revision; typed links from concepts to catalogue entities, code symbols and external services; the API, route actions and tests. No Turtle, admin UI or seed ontology: those are the three items below.
+
+### add-ontology-turtle-io
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** knowledge-graph
+- **Depends on:** add-domain-ontology
+- **Source:** owner request (2026-12-08); open-source ontology landscape review (2026-12-08)
+
+**Problem:** an organisation that already has an ontology, or wants to curate one in standard tools such as Protégé, can't load it into openCG or get openCG's ontology back out.
+
+**Scope:** import and export Turtle with RDFLib, mapping SKOS concepts, labels and hierarchy, OWL classes as kinds and PROV-O as lineage. Import validates with pySHACL, previews the changes as a dry run, is idempotent by IRI and records itself as a lineage activity. Export writes confirmed kinds, concepts, links and lineage. It should follow `add-ossie-import`'s pattern: the imported document as a catalogue entity that every imported row cites, with `import` lineage and audit rows.
+
+### add-ontology-admin-ui
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** add-domain-ontology
+- **Source:** owner review of the graph screens (2026-12-08)
+
+**Problem:** the graph pages show a force-directed map and a flat concept list, so the domain's vocabulary, its kinds and its lineage are invisible to the people who curate it.
+
+**Scope:** a list-first concept browser grouped by kind; a concept page with definition, aliases, kind, broader and narrower concepts, links and its lineage trail; kind review (confirm, rename, merge); link editing; and, once `add-ontology-turtle-io` lands, Turtle upload with the dry-run preview. Storybook and e2e coverage.
+
+### add-log-aggregation
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** none
 - **Source:** add-observability-stack task 9.4a; add-foundation 13.1
+- **Owner:** `emphilip`
 
 **Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
 
@@ -507,11 +616,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-custom-api-connector
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.4
+- **Owner:** `emphilip`
 
 **Problem:** internal systems that expose JSON APIs can't be ingested.
 
@@ -519,9 +629,9 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-web-indexer
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** ingestion
+- **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** add-foundation 10.5
 
@@ -551,7 +661,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
 
-**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking.
+**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking. Document quality scores from `add-document-understanding` are one of the signals.
 
 ### add-audit-replay
 
@@ -575,7 +685,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention.
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
 
 ### add-graph-communities
 
@@ -588,6 +698,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** the graph has no higher-level structure for browsing or summarising.
 
 **Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map.
+
+### add-fibo-seed
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** knowledge-graph
+- **Depends on:** add-ontology-turtle-io
+- **Source:** open-source ontology landscape review (2026-12-08)
+
+**Problem:** a bank starting with openCG has to wait for kinds to be induced from its own documents, when an open financial ontology already covers much of its vocabulary.
+
+**Scope:** an optional seed of selected FIBO (Financial Industry Business Ontology, MIT licence) modules loaded through Turtle import, mapped onto induced kinds, and measured on the Juniper Bay corpus against induction alone.
 
 ### add-vector-projection
 
@@ -722,3 +844,15 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** the benchmark runs on gemma4:31b only, so it shows openCG against closed book, long context and plain RAG on one open model, but not whether openCG beats a frontier model used alone, the comparison the Now programme says follows.
 
 **Scope:** add a frontier model (Claude Opus 5.5 or its successor) as a second answering model, reached through Amazon Bedrock, Google Vertex AI or a direct API key, with no refusal fallbacks. Run arms A0–A3 on it as its own pre-registered extension: its hypotheses, Holm family and keep-rule margins recomputed for two models, reviewed by a statistician before they land on `main`, its own cost gate and budget approval, and its own baseline scorecard beside the gemma one. Decide whether later keep decisions must then hold on both models.
+
+### add-anthropic-adapter
+
+- **Status:** ready
+- **Size:** S
+- **Capabilities:** model-providers
+- **Depends on:** add-provider-adapters
+- **Source:** add-foundation 6.3; split from add-provider-adapters (2026-12-10)
+
+**Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
+
+**Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.

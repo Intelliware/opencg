@@ -1,0 +1,371 @@
+## ADDED Requirements
+
+### Requirement: Structured JSON logs from every service
+
+The pipeline, the ingestion service (server and CLI), the MCP server and the admin UI's server side SHALL write every log record as one JSON object per line on stderr, never on stdout. Each object MUST have `time` (RFC 3339, UTC), `level` (`debug`, `info`, `warning`, `error` or `critical`), `service` (`opencg-pipeline`, `opencg-ingestion`, `opencg-mcp-server` or `opencg-admin-ui`) and `message`. A structured field MUST NOT overwrite those fields or `trace_id`, `span_id` and `correlation_id`.
+
+#### Scenario: Pipeline line is JSON on stderr
+
+- **WHEN** the pipeline logs a warning
+- **THEN** stderr receives one line that parses as a JSON object with `time`, `level = "warning"`, `service = "opencg-pipeline"` and `message`
+- **AND** nothing is written to stdout
+
+#### Scenario: Ingestion CLI keeps stdout for its summary
+
+- **WHEN** an operator runs the ingestion CLI's `git` command
+- **THEN** its log lines are JSON objects on stderr
+- **AND** stdout holds only the run summary
+
+#### Scenario: MCP server keeps stdout for JSON-RPC
+
+- **WHEN** the MCP server logs a line while the stdio transport is connected
+- **THEN** the line is a JSON object on stderr with `service = "opencg-mcp-server"`
+- **AND** stdout carries only JSON-RPC messages
+
+#### Scenario: Reserved fields can't be overwritten
+
+- **WHEN** a log call passes a structured field named `service` or `trace_id`
+- **THEN** the line's `service` and `trace_id` keep the values the logger set
+
+### Requirement: Trace context on log lines
+
+A log line written while an OpenTelemetry span is active MUST carry that span's `trace_id` (32 lower-case hex digits) and `span_id` (16). When a request to the pipeline or the ingestion service carries a valid `traceparent`, its log lines, the request line included, MUST carry that trace's `trace_id`, and the spans it opens MUST stay in that trace. A line with no trace context MUST leave both keys out.
+
+#### Scenario: Pipeline lines share the MCP call's trace
+
+- **WHEN** an MCP `retrieve_for_context` call reaches the pipeline with a `traceparent`
+- **THEN** the pipeline's request line carries the `trace_id` from that `traceparent`
+- **AND** the call's spans are still one trace rooted at `mcp.retrieve_for_context`
+
+#### Scenario: Line inside a span
+
+- **WHEN** the pipeline logs a warning inside the `pipeline.entitle` span of a `/retrieve` call
+- **THEN** the line's `trace_id` and `span_id` are that span's
+
+#### Scenario: Direct call without a trace context
+
+- **WHEN** a caller posts to `/retrieve` without a `traceparent`
+- **THEN** the pipeline starts a new trace
+- **AND** the request line and the lines logged inside `pipeline.retrieve` carry that trace's `trace_id`
+
+#### Scenario: No context at start-up
+
+- **WHEN** a service logs a line at start-up
+- **THEN** the line has no `trace_id` or `span_id` key
+
+### Requirement: No global logger provider in the Python services
+
+The pipeline and the ingestion service MUST NOT install a global OpenTelemetry logger provider, so that FastAPI's own log records for unhandled exceptions and validation failures, which carry exception messages and request input, are never exported.
+
+#### Scenario: No global logger provider
+
+- **WHEN** a Python service starts with log export on
+- **THEN** the global OpenTelemetry logger provider is still the API's default
+- **AND** FastAPI exports no log record of its own
+
+### Requirement: Correlation ID on log lines
+
+A pipeline or ingestion request's lines MUST carry its `x-correlation-id` as `correlation_id` when the value matches `^[A-Za-z0-9._:-]{1,128}$`. Without a valid header, a line written inside a span MUST carry the span's `correlation_id`. An MCP tool-call line MUST carry the call's ID. Every line of an ingestion run MUST carry the run ID, from before the clone to a final "ingestion run finished" line. Otherwise the key MUST be left out.
+
+#### Scenario: Header sets the correlation ID
+
+- **WHEN** a request reaches the pipeline with `x-correlation-id = "c-1"`
+- **THEN** its request line carries `correlation_id = "c-1"`
+
+#### Scenario: Invalid correlation header ignored
+
+- **WHEN** a request to the pipeline sends `x-correlation-id` with a space or more than 128 characters, and opens no span
+- **THEN** its request line has no `correlation_id`
+
+#### Scenario: Span supplies the correlation ID
+
+- **WHEN** a `/retrieve` call with body `correlation_id = "c-2"` and no header logs a warning inside `pipeline.entitle`
+- **THEN** the line carries `correlation_id = "c-2"`
+
+#### Scenario: Request line without a header
+
+- **WHEN** a `/retrieve` call has `correlation_id = "c-3"` in its body and no `x-correlation-id` header
+- **THEN** its request line has no `correlation_id`
+
+#### Scenario: Ingestion run lines carry the run ID
+
+- **WHEN** an ingestion run with run ID `ingest-r1` clones a repository and ingests it without errors
+- **THEN** every line it logs from the clone on carries `correlation_id = "ingest-r1"`
+- **AND** the last is an `info` "ingestion run finished" line with `status`, `documents`, `chunks` and `duration_ms`
+
+### Requirement: Request line in the Python services
+
+The pipeline and the ingestion service SHALL log one line per HTTP request after the response, with `method`, `route` (the matched route template, or `unmatched`), `status` and `duration_ms`: at `info`, or at `debug` for `/healthz`, `/readyz` and `/metrics`. The line MUST NOT contain the raw path or the query string. Uvicorn's access log MUST be off.
+
+#### Scenario: Request line uses the route template
+
+- **WHEN** a client calls `GET /entities/git:repo:secret-plan.md?x=1` on the pipeline
+- **THEN** the request line has `route = "/entities/{entity_id}"`, the status and `duration_ms`
+- **AND** the line contains neither `secret-plan` nor `x=1`
+
+#### Scenario: Probes stay quiet
+
+- **WHEN** Docker's health check calls `/healthz` at log level `info`
+- **THEN** no line is written for it
+
+#### Scenario: Unhandled error
+
+- **WHEN** a route raises an unhandled exception
+- **THEN** the request line is logged at `error` with `status = 500`
+
+### Requirement: Tool-call line in the MCP server
+
+The MCP server SHALL log one line per tool call, inside the call's `mcp.<tool>` span, with `tool`, `outcome`, `code` (on failure), `auth_method`, `duration_ms` and `correlation_id`. The line MUST NOT contain the call's arguments or error message.
+
+#### Scenario: Rejected tool call
+
+- **WHEN** a `retrieve_for_context` call fails with `invalid_arguments`
+- **THEN** the MCP server logs one line with `tool = "retrieve_for_context"`, `outcome = "rejected"`, `code = "invalid_arguments"`, and the call's `correlation_id` and `trace_id`
+- **AND** the line contains no part of the call's arguments
+
+#### Scenario: Successful tool call
+
+- **WHEN** a `retrieve_for_context` call succeeds
+- **THEN** the MCP server logs one `info` line with `outcome = "ok"` and no `code`
+
+### Requirement: Pipeline-call line in the admin UI
+
+The admin UI SHALL send `x-correlation-id` and a W3C `traceparent` with the sampled flag set on every pipeline call made through `pipelineFetch`, and SHALL log one line per call with `action`, `method`, `status` (when a response arrives), `duration_ms`, `correlation_id` and `trace_id`. The line MUST NOT contain the request path.
+
+#### Scenario: Admin UI and pipeline lines share IDs
+
+- **WHEN** the admin UI loads the entities page and calls the pipeline
+- **THEN** the admin UI's "pipeline call" line and the pipeline's request line carry the same `correlation_id` and the same `trace_id`
+
+#### Scenario: Failed pipeline call
+
+- **WHEN** the pipeline is unreachable during a pipeline call
+- **THEN** the admin UI logs the call at `error` and the error still reaches the caller
+
+### Requirement: Logs carry no content or secrets
+
+Log lines and exported log records MUST NOT contain query text, fragment or chunk text, document bodies or titles, model prompts or responses, request or response bodies, tokens, API keys, passwords or cookies. A line about a failure while chunking, embedding, extracting from or writing the graph of a document MUST name the exception type and the document's identifier, and MUST NOT include the exception message.
+
+#### Scenario: Retrieval logs no query
+
+- **WHEN** a `/retrieve` call with query `amber-context protocol` completes
+- **THEN** no line any service logs for it contains `amber-context protocol`
+
+#### Scenario: Extractor failure quotes the document
+
+- **WHEN** graphifyy raises an exception whose message quotes a line of the document being chunked
+- **THEN** the log line names the exception type and the document's source URI
+- **AND** does not contain the quoted line
+
+### Requirement: Log redactor masks secret patterns
+
+Every service MUST redact each line's message, string fields and traceback before stderr and export, replacing with `[REDACTED]`: the token after `Bearer`; JWTs; `sk-` and `ock_` keys of 16 or more characters after the prefix; URL credentials (`scheme://user:pass@` or `scheme://token@`); and the value in `name=value` or `name: value` where the name is `password`, `passwd`, `secret`, `client_secret`, `api_key`, `api-key`, `apikey`, `token`, `access_token`, `refresh_token` or `id_token`.
+
+#### Scenario: Bearer token in a message
+
+- **WHEN** a service logs `"upstream said: Authorization: Bearer abc.def.ghi"`
+- **THEN** the line's message does not contain `abc.def.ghi`
+- **AND** contains `[REDACTED]`
+
+#### Scenario: openCG API key
+
+- **WHEN** a service logs a message containing an `ock_` key outside any `Bearer` prefix
+- **THEN** the line contains `[REDACTED]` and not the key
+
+#### Scenario: Credentials in a repository URL
+
+- **WHEN** ingestion logs the repository URL `https://user:<API_KEY>@git.example.com/org/repo.git`
+- **THEN** the line contains `https://[REDACTED]@git.example.com/org/repo.git`
+
+#### Scenario: Token counts pass unchanged
+
+- **WHEN** a service logs `tokens_in=5`
+- **THEN** the line contains `tokens_in=5`
+
+### Requirement: Redactor parity across languages
+
+The Python redactor and the TypeScript redactor MUST each pass every case in `packages/shared/log-redaction-cases.json`, which covers the secret patterns and the sensitive field names.
+
+#### Scenario: Same cases in both languages
+
+- **WHEN** the shared-py and the MCP server unit tests run
+- **THEN** both redactors produce the expected output for every case in the fixture
+
+### Requirement: Log redactor masks sensitive fields
+
+Every service MUST replace with `[REDACTED]` the value of any structured log field whose name, case-insensitive and with `-` read as `_`, is `authorization`, `cookie`, `set_cookie`, `password`, `passwd`, `secret`, `client_secret`, `token`, `access_token`, `refresh_token`, `id_token`, `api_key`, `apikey`, `x_api_key`, `query`, `text`, `content`, `body`, `fragments`, `prompt` or `response`. Nested objects MUST be handled to a depth of three, and anything deeper MUST become `[REDACTED]`.
+
+#### Scenario: Sensitive field name
+
+- **WHEN** a log call passes a field `query` with a value
+- **THEN** the line's `query` is `[REDACTED]`
+
+#### Scenario: Nested sensitive field
+
+- **WHEN** a log call passes a field `upstream` whose value is an object with an `Authorization` key
+- **THEN** the line's `upstream.Authorization` is `[REDACTED]`
+
+#### Scenario: Too deep
+
+- **WHEN** a log call passes a field nested four objects deep
+- **THEN** the value at the fourth level is `[REDACTED]`
+
+### Requirement: Log export switch
+
+Each service SHALL send its log records over OTLP/HTTP to the collector, with its `service.name` and `service.namespace` as the resource, only when `OPENCG__TELEMETRY__EXPORT_LOGS` is `1`, `true`, `yes` or `on` (any case) and the OTLP endpoint is enabled. A record MUST carry the stderr line's redacted message and fields, its trace context and `correlation_id`. The OTel SDK's own log records MUST NOT be exported. An export failure MUST NOT fail or block the operation that logged.
+
+#### Scenario: Export follows the switch
+
+- **WHEN** `OPENCG__TELEMETRY__EXPORT_LOGS=true` and the OTLP endpoint is enabled
+- **THEN** a log record reaches the OTLP exporter with the line's message, trace context and `correlation_id`
+
+#### Scenario: Export off by default
+
+- **WHEN** `OPENCG__TELEMETRY__EXPORT_LOGS` is unset
+- **THEN** no log exporter is created
+- **AND** lines still go to stderr
+
+#### Scenario: Disabled endpoint wins
+
+- **WHEN** `OPENCG__TELEMETRY__EXPORT_LOGS=true` and `OTEL_EXPORTER_OTLP_ENDPOINT=none`
+- **THEN** no log exporter is created
+
+#### Scenario: Exporter failures are not exported
+
+- **WHEN** the log exporter fails and the OTel SDK logs the failure
+- **THEN** that record goes to stderr only
+
+#### Scenario: One exporter per process
+
+- **WHEN** a Python service calls `setup_otel` again, as an ingestion run does after the server's start-up
+- **THEN** the process still has exactly one log exporter and one export handler
+
+### Requirement: Logs shipped to Loki only with the overlay
+
+The observability overlay MUST set `OPENCG__TELEMETRY__EXPORT_LOGS` to true on the pipeline, ingestion service, MCP server and admin UI, and MUST add a collector `logs` pipeline that exports to Loki's OTLP endpoint. The default stack MUST NOT set the variable, and the default collector config MUST NOT have a `logs` pipeline.
+
+#### Scenario: Default stack exports no logs
+
+- **WHEN** an operator runs `make up-d`
+- **THEN** no service has `OPENCG__TELEMETRY__EXPORT_LOGS` set
+- **AND** the collector config has no `logs` pipeline
+
+#### Scenario: CLI runs reach Loki
+
+- **WHEN** the overlay is applied and an operator runs `make ingest-git REPO=<repo>`
+- **THEN** Loki has lines with `service_name = "opencg-ingestion"` and the run's `correlation_id`
+
+### Requirement: Trace-to-logs links in Grafana
+
+Grafana in the overlay SHALL provision a Loki datasource with UID `opencg-loki`, whose `trace_id` structured metadata links to the `opencg-tempo` datasource. The Tempo datasource SHALL link a trace or span to its log lines in `opencg-loki` by `trace_id`, across every `opencg-` service, within five minutes either side of the span. Grafana variables in the provisioning file MUST be escaped so that Grafana stores them unexpanded.
+
+#### Scenario: From a trace to its logs
+
+- **WHEN** an operator opens the trace of an MCP `retrieve_for_context` call in Grafana and follows its logs link
+- **THEN** Grafana runs a Loki query filtered on that `trace_id` that returns the MCP server's and the pipeline's lines for the call
+
+#### Scenario: From a log line to its trace
+
+- **WHEN** an operator opens a Loki line with a `trace_id` in Grafana Explore
+- **THEN** the line offers a link that opens that trace in Tempo
+
+#### Scenario: Variables survive provisioning
+
+- **WHEN** a client reads the provisioned Tempo datasource from Grafana's API
+- **THEN** its trace-to-logs settings have `customQuery` true and `filterByTraceID` false, and the query contains the literal text `${__trace.traceId}`
+- **AND** the provisioned Loki datasource's `trace_id` link URL is the literal text `${__value.raw}`
+
+### Requirement: Observability overlay and logs documented
+
+The README, `docs/OPERATIONS.md`, `make help` and `.env.example` SHALL each state that Prometheus, Tempo, Loki and Grafana are opt-in and started with `make up-obs`. `docs/OPERATIONS.md` SHALL also cover the overlay's contents, stopping it, what works without it, ports, login, retention, disk and RAM, the pricing table, the log fields, what logs never contain, finding a trace's logs, and troubleshooting missing targets, traces and logs.
+
+#### Scenario: A new user finds the overlay from the README
+
+- **WHEN** a reader reads the README's "Status and roadmap" section
+- **THEN** it names Prometheus, Tempo, Loki and Grafana as optional and started with `make up-obs`
+- **AND** links to `docs/OPERATIONS.md`, where the Grafana URL and the extra RAM are given
+
+#### Scenario: The runbook covers the overlay and logs
+
+- **WHEN** a reviewer reads the Observability section of `docs/OPERATIONS.md`
+- **THEN** it covers starting and stopping the overlay, what works without it, ports, login, retention, RAM, the pricing table and troubleshooting
+- **AND** it covers the log fields, what logs never contain, finding the logs of a trace and a "no logs in Loki" entry
+
+## MODIFIED Requirements
+
+### Requirement: Opt-in observability overlay
+
+The repository SHALL ship `infra/compose/docker-compose.observability.yml`, which adds Prometheus, Tempo, Loki and Grafana at pinned image tags, routes collector traces to Tempo and collector logs to Loki, and turns on log export in the openCG services. The default `dev` stack MUST NOT start these services and MUST keep the collector's `debug` exporter. `make up-obs` SHALL start the dev stack with the overlay, and `make down` SHALL also remove the overlay's containers.
+
+#### Scenario: Default stack unchanged
+
+- **WHEN** an operator runs `make up-d`
+- **THEN** no Prometheus, Tempo, Loki or Grafana container is started
+- **AND** the collector accepts OTLP/HTTP and logs spans as it does today
+
+#### Scenario: Traces reach Tempo
+
+- **WHEN** the overlay is applied and an MCP `retrieve_for_context` call completes
+- **THEN** a Tempo search for that call's `correlation_id` returns exactly one trace containing `mcp.retrieve_for_context` and `pipeline.hybrid_retrieval`
+
+#### Scenario: Logs reach Loki
+
+- **WHEN** the overlay is applied and an MCP `retrieve_for_context` call completes
+- **THEN** a Loki query for that call's `correlation_id` returns lines from `opencg-mcp-server` and `opencg-pipeline` that carry the trace's `trace_id`
+
+#### Scenario: Teardown removes overlay containers
+
+- **WHEN** an operator runs `make down` after `make up-obs`
+- **THEN** no Prometheus, Tempo, Loki or Grafana container remains
+
+### Requirement: Backend ports, scraping and retention
+
+Overlay ports MUST NOT follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki MUST publish on `127.0.0.1:${OPENCG__<SERVICE>__HOST_PORT:-<default>}`; Grafana on `${OPENCG__GRAFANA__BIND_ADDRESS:-127.0.0.1}:${OPENCG__GRAFANA__HOST_PORT:-3030}`. Defaults are Grafana 3030 (3001 is taken by the e2e overlay), Prometheus 9090, Tempo 3200 and Loki 3100. Prometheus MUST scrape the pipeline, ingestion service, MCP server, collector and Loki. Prometheus retention MUST default to 7 days (`OPENCG__PROMETHEUS__RETENTION`), Tempo's to 48 hours and Loki's to 72 hours. Each backend MUST use a named volume.
+
+#### Scenario: Prometheus targets up
+
+- **WHEN** an operator runs `make up-obs` and the stack is healthy
+- **THEN** the Prometheus targets API reports the pipeline, ingestion, MCP server, collector and Loki targets as `up`
+
+#### Scenario: Port override
+
+- **WHEN** `.env` sets `OPENCG__GRAFANA__HOST_PORT=3333`
+- **THEN** Grafana is published on `127.0.0.1:3333` and nothing listens on host port 3030 for it
+
+#### Scenario: Unauthenticated backends stay on loopback
+
+- **WHEN** `.env` sets `OPENCG__BIND_ADDRESS=0.0.0.0` and an operator runs `make up-obs`
+- **THEN** Prometheus, Tempo and Loki are published only on `127.0.0.1`
+- **AND** Grafana is published only on `127.0.0.1` unless `OPENCG__GRAFANA__BIND_ADDRESS` is set
+
+#### Scenario: Loki keeps 72 hours
+
+- **WHEN** a reviewer reads `infra/loki/loki.yaml`
+- **THEN** compactor retention is enabled with a retention period of 72 hours
+
+#### Scenario: Volumes removed with the stack
+
+- **WHEN** an operator runs `make down-v`
+- **THEN** the Prometheus, Tempo, Loki and Grafana named volumes are deleted
+
+### Requirement: Grafana provisioning as code
+
+The repository SHALL ship Grafana provisioning under `infra/grafana/provisioning/` and dashboard JSON under `infra/grafana/dashboards/`. Datasources MUST have fixed UIDs (`opencg-prometheus`, `opencg-tempo`, `opencg-loki`), and dashboards MUST reference datasources only by those UIDs. Dashboards MUST be provisioned into a folder named "openCG" with UI edits not persisted.
+
+#### Scenario: Dashboards provisioned on start
+
+- **WHEN** the overlay stack starts
+- **THEN** the Grafana search API lists every dashboard in `infra/grafana/dashboards/` inside the "openCG" folder
+
+#### Scenario: Static dashboard lint
+
+- **WHEN** `make ci-static` runs
+- **THEN** it fails if any dashboard file is invalid JSON, lacks a stable `uid`, references a datasource UID other than `opencg-prometheus`, `opencg-tempo` or `opencg-loki`, or queries an `opencg_*` metric that the shared metrics module does not define
+
+## REMOVED Requirements
+
+### Requirement: Observability overlay documented as opt-in
+
+**Reason**: Replaced by "Observability overlay and logs documented", which adds Loki and the log documentation. Its scenario "A new user finds the overlay from the quickstart" asked for a README quickstart step and a README stack table, which the README no longer has since it was rewritten to `docs/STYLE.md`'s outline; the replacement checks the README's "Status and roadmap" line and the runbook instead.
+
+**Migration**: None for operators. Reviewers check the replacement requirement.

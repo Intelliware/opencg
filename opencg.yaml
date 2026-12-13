@@ -72,6 +72,25 @@ providers:
     timeout_seconds: 30
     chat_qps: null
 
+graph:
+  # Concept kinds (docs/OPERATIONS.md, "Concept kinds"). Each key can be set with
+  # OPENCG__GRAPH__ONTOLOGY__<KEY>. Induction also needs providers.extraction.enabled.
+  ontology:
+    induction_enabled: true
+    # Per chunk classification: a run must first create this many concepts from
+    # chunks of one classification before induction runs for it.
+    min_new_concepts: 20
+    sample_chunks: 40
+    sample_tokens: 8000
+    max_kinds_per_run: 15
+    # Cosine similarity at which a proposed kind reuses an existing one.
+    kind_similarity: 0.85
+    # Kinds offered to the extractor per chunk.
+    kinds_per_chunk: 8
+    # annotate: an unknown kind name becomes a candidate kind.
+    # strict: only confirmed kinds are assigned.
+    grounding: annotate
+
 retrieval:
   default_top_k: 20
   default_token_budget: 4000
@@ -105,6 +124,10 @@ retrieval:
     min_term_coverage: 0.5   # below this share of supported terms, the level is weak
     min_dense_score: 0.5     # cosine; below this best dense score, weak (null turns it off)
     max_terms: 32
+  # Leave superseded document versions (declared in front matter) out of retrieval,
+  # unless a request asks for history. Off ignores declared versions.
+  supersession:
+    enabled: true
 
 # Structured-data routing: when coverage is weak and the question asks for figures,
 # point the agent at an external MCP server (hint) or ask it as the caller (forward).
@@ -300,10 +323,56 @@ observability:
 telemetry:
   otlp_endpoint: http://otel-collector:4318
   service_namespace: opencg
+  export_logs: false  # the observability overlay turns it on (Loki)
 
 ingestion:
   git:
     repos: []  # populated at runtime via the ingestion CLI or admin UI
+  # A model-written understanding of each document, at most 100 words, sent to
+  # providers.chat (the whole body up to max_input_tokens). Regenerated only when
+  # the document, the model or the prompt changes. `enabled: false` turns it off.
+  understanding:
+    enabled: true
+    max_input_tokens: 6000
+    timeout_seconds: 60
+    max_words: 100  # capped at 100
+  scheduler:
+    enabled: true
+  # Configured sources, each with its connector, classification and optional
+  # schedule. See docs/OPERATIONS.md (Configured sources). For example:
+  #   - name: handbook
+  #     connector: git
+  #     classification: internal
+  #     schedule: {every_minutes: 60}
+  #     options: {repo_url: https://github.com/<org>/<repo>}
+  #   - name: policy-register
+  #     connector: custom-api
+  #     secrets: {api_token: {env: OPENCG_SOURCE_POLICY_TOKEN}}
+  #     options:
+  #       url: https://<host>/api/v1/policies
+  #       auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
+  #       records: "$.items[*]"
+  #       fields: {id: "$.id", title: "$.title", body: "$.content"}
+  #   - name: handbook-site
+  #     connector: web
+  #     classification: internal
+  #     schedule: {every_minutes: 1440}
+  #     options:
+  #       start_urls: [https://docs.example.com/handbook/]
+  #       max_pages: 500
+  sources: []
+
+graph:
+  # Links Markdown documents declare, imported at ingest as confirmed links
+  # (front-matter references by `id`, and relative Markdown links). Read
+  # through GET /graph/lookup and the MCP tool opencg/lookup_graph.
+  document_links:
+    enabled: true          # OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED
+    markdown_links: true   # OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS
+    front_matter_keys:     # front-matter key -> link type (refers_to or related_to)
+      refers_to: refers_to
+      related: related_to
+
 
 # Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
 # providers.chat; without a configured chat provider it answers 503.

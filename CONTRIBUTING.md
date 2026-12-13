@@ -70,7 +70,7 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook accessibility | `make storybook-a11y` | no | Builds Storybook, then runs axe on every story in both themes; accepted findings are listed in `services/admin-ui/e2e/a11y-exceptions.ts` |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
-| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo and Grafana |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo, Loki and Grafana, including the log-to-trace links and a check that no log holds the query text |
 | Keycloak production check | `make idp-prod-check` | no (Docker only; starts its own throwaway Postgres and Keycloak) | The bundled Keycloak refuses anonymous client registration when its realm is imported for production or with `OPENCG__ENVIRONMENT` unset, and administrators can still register clients |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 | Compose settings | `make check-service-env` | no | Each openCG service in the compose files gets exactly the settings its code reads, and every `.env.example` line reaches something |

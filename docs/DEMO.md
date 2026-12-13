@@ -113,7 +113,7 @@ Each pack's `README.md` in `demo/packs/<pack>/` lists more public questions.
 
 Open the admin UI at `http://localhost:3000` (or your `OPENCG__ADMIN_UI__HOST_PORT`) and sign in as a persona:
 - **`/queries`** lists every retrieval. Open one to see its principal and roles, how many candidates retrieval found and how many were returned, and its tokens and estimated cost by provider. For a `demo-reader` query, fewer candidates are returned than found: OPA denied the confidential ones. Each candidate's decision, reason and policy revision is in the audit row's `candidate_decisions` (`GET /audit/{id}` on the pipeline).
-- **`/graph`** shows the concepts and relationships extracted from the packs, with an Ollama Cloud key.
+- **`/graph`** shows the concepts and relationships extracted from the packs, with an Ollama Cloud key. Each persona sees only what its readable documents say: `demo-reader` sees no concept that only confidential documents mention, and `demo-advisor` sees the wealth concepts that `demo-payments-ops` doesn't.
 - **`/entities`** lists the documents. Filter by classification to see `confidential:payments` and the others.
 
 With `make demo-up OBS=1`, Grafana at `http://localhost:3030` adds:
@@ -165,7 +165,6 @@ These division and pack names are confidential domains only on the demo stack. `
 
 ## Known limitations
 
-- **The graph isn't filtered by entitlement yet** ([`add-graph-entitlement`](../ROADMAP.md#add-graph-entitlement)). `/graph` shows `demo-reader` the concepts extracted from confidential documents, though not the documents themselves. Don't show the graph as `demo-reader` until that ships.
 - **The pack scripts are written for a stack without the corpus.** With the corpus loaded, some questions in step 4 return a corpus document on the same topic instead of the pack's (for example, a reader asking the wealth or retail questions gets a corpus procedure rather than the pack's referral), and `make demo-smoke` reports those as failures. Use a stack without the corpus for the scripted pack demo: `make down-v` deletes every volume, then start again from step 2.
 - **Retrieval ranks by similarity.** If a scripted question misses its document, rephrase it with the distinctive terms from the table. CI checks every question as written.
 - **Personas, API keys and the seeding commands are for `dev` only**, and refuse to run in any other environment.

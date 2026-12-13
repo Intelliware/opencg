@@ -16,6 +16,7 @@ import {
   topSources,
 } from "@/lib/api";
 import { PAGES } from "@/lib/pages";
+import { PolicyUnavailableError } from "@/lib/policy";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,10 @@ async function OverviewBody() {
     // Only the visible total is needed here; the source counts come from the server.
     listEntities({ limit: 1 }),
     listEntitySources(),
-    listGraphEdges({ state: "candidate", limit: 1 }),
+    listGraphEdges({ state: "candidate", limit: 1 }).catch((error: unknown) => {
+      if (error instanceof PolicyUnavailableError) return null;
+      throw error;
+    }),
     listConnectors(),
   ]);
 
@@ -66,7 +70,11 @@ async function OverviewBody() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Recent queries" value={audits.length} />
         <StatCard label="Entities" value={entities.total} />
-        <StatCard label="Candidate edges" value={candidateEdges.total} />
+        <StatCard
+          label="Candidate edges"
+          value={candidateEdges?.total ?? 0}
+          error={candidateEdges ? undefined : "Access policy unavailable"}
+        />
         <StatCard
           label="Connectors"
           value={supportedConnectors}

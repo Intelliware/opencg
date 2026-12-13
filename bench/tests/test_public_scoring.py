@@ -118,4 +118,4 @@ def test_public_scorer_is_versioned_apart() -> None:
     from opencg_bench import SCORER_VERSION
 
     assert PUBLIC_SCORER_VERSION == "public-1"
-    assert SCORER_VERSION == "2.6"
+    assert SCORER_VERSION == "2.7"

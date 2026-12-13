@@ -1,6 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { BOB_STATE, CAROL_STATE, TEST_AUTH_MODE } from "./env";
 import { expect, test } from "./fixtures";
+import { sql } from "./fixture-cli";
 
 // The concept detail header; neighbour links carry the same title attribute.
 const heading = (scope: Page | Locator, name: string) => scope.locator(`p[title="${name}"]`);
@@ -151,4 +153,102 @@ test("add and edit a vocabulary entry", async ({ page, pipeline, run }) => {
 
   const othersAfter = (await pipeline.vocabulary()).filter((item) => item.name !== name);
   expect(othersAfter, "other vocabulary entries untouched").toEqual(othersBefore);
+});
+
+// Graph entitlement: global setup ingests a confidential:legal copy of the
+// fixture (oidc mode). bob (reader) must see nothing from it; carol (reader,
+// legal) sees it. The service account behind `pipeline` has no legal role, so
+// the copy's concept IDs come from Postgres.
+test.describe("graph entitlement", () => {
+  test.skip(TEST_AUTH_MODE !== "oidc", "needs per-user roles; OPENCG_TEST_AUTH_MODE=none has one open user");
+
+  const MISSING_ID = "00000000-0000-4000-8000-000000000000";
+
+  function legalConcepts(): { runId: string; catalogue: { id: string; name: string }; context: { id: string; name: string } } {
+    const runId = process.env.E2E_LEGAL_RUN_ID;
+    if (!runId) throw new Error("E2E_LEGAL_RUN_ID is unset; global setup ingests the legal copy in oidc mode");
+    const rows = sql(`
+      SELECT concept_id, name FROM opencg.concept
+      WHERE name IN ('Smoke catalogue ${runId}', 'Context windows ${runId}')`);
+    const find = (prefix: string) => {
+      const row = rows.find(([, name]) => name.startsWith(prefix));
+      expect(row, `${prefix} ${runId} concept`).toBeTruthy();
+      return { id: row![0], name: row![1] };
+    };
+    return { runId, catalogue: find("Smoke catalogue"), context: find("Context windows") };
+  }
+
+  test.describe("as bob (reader)", () => {
+    test.use({ storageState: BOB_STATE });
+
+    test("concept search lists no legal-run concepts", async ({ page }) => {
+      const legal = legalConcepts();
+      await page.goto(`/graph?tab=concepts&search=${legal.runId}`);
+      await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
+      await expect(page.getByText("No concepts.")).toBeVisible();
+      await expect(page.getByText(legal.catalogue.name)).toHaveCount(0);
+      await expect(page.getByText(legal.context.name)).toHaveCount(0);
+    });
+
+    test("a legal concept's detail URL renders as a missing concept", async ({ page }) => {
+      const legal = legalConcepts();
+      await page.goto(`/graph?concept_id=${MISSING_ID}`);
+      await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
+      const missingAlerts = await page.getByRole("alert").count();
+
+      await page.goto(`/graph?concept_id=${legal.catalogue.id}`);
+      await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
+      await expect(heading(page, legal.catalogue.name)).toHaveCount(0);
+      await expect(page.getByText(legal.catalogue.name)).toHaveCount(0);
+      await expect(page.getByText(legal.context.name)).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(missingAlerts);
+    });
+
+    test("a legal concept as map focus shows the missing-concept state", async ({ page }) => {
+      const legal = legalConcepts();
+      const mapState = async (focus: string) => {
+        await page.goto(`/graph?tab=map&focus=${focus}`);
+        await expect(page.getByText("Could not load the graph.")).toBeVisible();
+        return {
+          toolbar: await page.locator(".text-destructive").allInnerTexts(),
+          panels: await page.locator("aside").count(),
+        };
+      };
+      const missing = await mapState(MISSING_ID);
+      const hidden = await mapState(legal.catalogue.id);
+      expect(hidden).toEqual(missing);
+      await expect(page.getByText(legal.catalogue.name)).toHaveCount(0);
+      await expect(page.getByText(legal.context.name)).toHaveCount(0);
+    });
+  });
+
+  test.describe("as carol (reader, legal)", () => {
+    test.use({ storageState: CAROL_STATE });
+
+    test("concept search lists the legal run's concepts and opens one", async ({ page }) => {
+      const legal = legalConcepts();
+      await page.goto(`/graph?tab=concepts&search=${legal.runId}`);
+      await expect(page.getByLabel("Signed in as carol").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: named(legal.context.name) })).toBeVisible();
+      await page.getByRole("link", { name: named(legal.catalogue.name) }).click();
+      await expect(page).toHaveURL(new RegExp(`concept_id=${legal.catalogue.id}`));
+      await expect(heading(page, legal.catalogue.name)).toBeVisible();
+    });
+  });
+});
+
+test("the map shows a policy outage instead of an empty graph", async ({ page, pipeline, run }) => {
+  const { catalogue } = await pipeline.runConcepts(run.id);
+  const outage = { code: "policy_unavailable", message: "access policy unavailable" };
+  await page.route("**/api/proxy/graph/**", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: outage }) }),
+  );
+  await page.goto(`/graph?tab=map&focus=${catalogue.concept_id}`);
+  await expect(page.getByRole("alert").filter({ hasText: "Access policy unavailable." })).toBeVisible();
+  await expect(page.locator("canvas")).toHaveCount(0);
+  await expect(heading(page, catalogue.name)).toHaveCount(0);
+  await expect(page.getByText(catalogue.name)).toHaveCount(0);
+
+  await page.getByLabel("Search concepts").fill(run.id);
+  await expect(page.getByRole("listitem").filter({ hasText: "Access policy unavailable" })).toBeVisible();
 });

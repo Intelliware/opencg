@@ -1,8 +1,10 @@
-"""Ingestion runner: takes a stream of GitDocuments, dispatches each file
-between the symbol chunker (code) and the paragraph chunker (text), embeds
-chunks via Ollama, upserts catalog rows + Qdrant points, and writes the
-code graph for code files. After a complete run it tombstones what the
-repository no longer holds (the removal sweep)."""
+"""Ingestion runner: takes a stream of connector documents, dispatches each one
+between the symbol chunker (code) and the paragraph chunker (text) by its chunk
+plan, embeds chunks via Ollama, upserts catalog rows + Qdrant points, and writes
+the code graph for code files. Given a removal sweep (from `sync.run_source`,
+after a complete listing), it then tombstones what the source no longer holds.
+`run` ingests one git repository as a one-off source through the connector
+framework (`sync.run_source`)."""
 
 from __future__ import annotations
 
@@ -13,30 +15,47 @@ import shutil
 import tempfile
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from string import Formatter
+from typing import TYPE_CHECKING, Any
 
 import httpx
-from opencg_pipeline.graph.extract import extract_for_chunk
-from opencg_pipeline.providers import OllamaChat, OllamaEmbeddings
+from opencg_pipeline.graph.extract import PROMPT_VERSION, extract_for_chunk
+from opencg_pipeline.graph.kinds import (
+    ExtractionKinds,
+    KindStore,
+    OntologyRunner,
+    OntologySummary,
+    load_extraction_kinds,
+)
+from opencg_pipeline.graph.lineage import model_agent
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, ProviderResponseError
+from opencg_pipeline.registry import build_chat, build_embeddings
 from opencg_pipeline.security import insert_access_row
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens, setup_otel, stage_span
-from opencg_shared.metrics import record_ingestion_run
 from opencg_shared.otel import current_correlation_id
 from opentelemetry import trace
 
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
+from opencg_ingestion.connectors.base import ChunkPlan, default_chunk_plan
 from opencg_ingestion.connectors.git import GitDocument
+from opencg_ingestion.describe import DOCUMENT_ONLY_KEYS, chunk_fields, description_metadata
+from opencg_ingestion.document_links import import_document_links
 from opencg_ingestion.graph_writer import write_code_graph
 from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_version
 from opencg_ingestion.markdown import MARKDOWN_EXTS
+from opencg_ingestion.name_match import run_name_match
 from opencg_ingestion.reextract import current_extractor_version
 from opencg_ingestion.text_graph_writer import load_vocabulary, write_text_graph
+from opencg_ingestion.understand import is_current, understand_document
+
+if TYPE_CHECKING:
+    from opencg_ingestion.sync import RunActor
 
 log = logging.getLogger(__name__)
 
@@ -77,8 +96,21 @@ class IngestionSummary:
     chunk_limit: int | None = None
     documents_truncated: bool = False
     chunks_truncated: bool = False
-    # Entities the removal sweep tombstoned; None when it did not run.
+    # Chunks whose embedding failed (logged and skipped; the vector is missing).
+    embed_errors: int = 0
+    # add-document-understanding: understandings written, skipped as current, failed.
+    understandings_generated: int = 0
+    understandings_skipped: int = 0
+    understandings_failed: int = 0
+    # Set by `sync.run_source`: items skipped, entities tombstoned by the removal
+    # sweep and the deletion pass (None when neither ran), and whether the change
+    # set was empty.
+    skipped: int = 0
     tombstoned: int | None = None
+    unchanged: bool = False
+    kinds_created: int = 0
+    kinds_reused: int = 0
+    concepts_kinded: int = 0
 
     def __iter__(self):
         yield self.parents
@@ -117,20 +149,29 @@ async def ingest_documents(
     max_chunks: int | None = None,
     run_id: str | None = None,
     classification: str = "internal",
+    connector: str = "git",
+    chunk_plan: Callable[[GitDocument], ChunkPlan] | None = None,
+    tracer: trace.Tracer | None = None,
+    run_span: trace.Span | None = None,
     sweep: Sweep | None = None,
 ) -> IngestionSummary:
     """Ingest documents, optionally stopping at deterministic smoke/canary bounds.
 
     Every span of the run carries `correlation_id = run_id` (generated when
-    the caller doesn't pass one). With `sweep`, a run that wrote every document
-    without hitting a limit then tombstones what it did not write.
+    the caller doesn't pass one). `sync.run_source` passes its tracer and its
+    `ingestion.run` span; called standalone, this sets up OTel and opens the
+    span itself. A document's own `classification` wins over `classification`.
+    With `sweep`, a run that wrote every document without hitting a limit then
+    tombstones what it did not write.
     """
     run_id = run_id or f"ingest-{uuid.uuid4()}"
-    tracer = setup_otel(
-        "opencg-ingestion",
-        cfg.telemetry.service_namespace,
-        config_endpoint=cfg.telemetry.otlp_endpoint,
-    )
+    if tracer is None:
+        tracer = setup_otel(
+            "opencg-ingestion",
+            cfg.telemetry.service_namespace,
+            config_endpoint=cfg.telemetry.otlp_endpoint,
+            export_logs=cfg.telemetry.export_logs,
+        )
     catalog = CatalogStore(cfg.postgres.url)
     vector = VectorIndex(
         url=cfg.qdrant.url,
@@ -138,45 +179,57 @@ async def ingest_documents(
         vector_size=cfg.qdrant.vector_size,
         distance=cfg.qdrant.distance,
     )
-    embeddings = OllamaEmbeddings(
-        base_url=cfg.ollama.base_url,
-        model=cfg.ollama.embedding_model,
-        api_key=cfg.ollama.api_key,
-        provider=cfg.embeddings_endpoint().provider,
-    )
-    # Chat client for LLM-based text extraction. The text extractor is the
-    # only caller; for code files we use graphifyy and skip chat entirely.
-    chat_cfg = cfg.providers.chat
-    chat: OllamaChat | None = None
+    embeddings = build_embeddings(cfg)
+    # Chat client for LLM-based text extraction (per text chunk; code files use
+    # graphifyy) and the document understanding (per parent document). Both are
+    # switched on their own and skipped when no chat endpoint is configured.
+    understanding_cfg = cfg.ingestion.understanding
+    extract_on = cfg.providers.extraction.enabled
+    understand_on = understanding_cfg.enabled
+    chat: ChatProvider | None = None
     vocabulary: list[str] = []
-    if cfg.providers.extraction.enabled and chat_cfg is not None:
-        chat = OllamaChat(
-            base_url=chat_cfg.base_url,
-            model=chat_cfg.model,
-            api_key=chat_cfg.api_key,
-            provider=chat_cfg.provider,
-        )
+    chat_endpoint = cfg.endpoint_for("chat")
+    if (extract_on or understand_on) and chat_endpoint is not None and chat_endpoint.base_url:
+        chat = build_chat(chat_endpoint)
+    understand_on = understand_on and chat is not None
     await catalog.connect()
-    if chat is not None:
+    if chat is not None and extract_on:
         try:
             vocabulary = await load_vocabulary(catalog, cfg.tenant)
         except Exception as exc:
+            # Without vocabulary the extractor would emit garbage; the
+            # understanding doesn't need it.
             log.warning("could not load relationship vocabulary: %s", exc)
-            chat = None  # without vocab the extractor would emit garbage
+    kinds: ExtractionKinds | None = None
+    agent: str | None = None
+    run_started = None
+    source_prefix: str | None = None
+    ontology = OntologySummary()
+    if chat is not None and extract_on and vocabulary:
+        kinds = await load_extraction_kinds(catalog._require_pool(), cfg, embeddings)
+        agent = model_agent(chat.provider, chat.model, PROMPT_VERSION)
+        with contextlib.suppress(Exception):
+            async with catalog._require_pool().acquire() as conn:
+                run_started = await conn.fetchval("SELECT now()")
+    links_cfg = cfg.graph.document_links
+    understood = {"generated": 0, "skipped": 0, "failed": 0}
     parents = 0
     chunks_total = 0
+    embed_errors = 0
     documents_truncated = False
     chunks_truncated = False
     tombstoned: int | None = None
     seen: set[str] = set()
     # One root span per run; entered by hand so the long loop below keeps its
-    # indentation. Closed in the `finally`.
-    run_cm = tracer.start_as_current_span("ingestion.run")
-    run_span = run_cm.__enter__()
-    run_span.set_attribute("correlation_id", run_id)
-    run_span.set_attribute("connector", "git")
+    # indentation. Closed in the `finally` when this function opened it.
+    run_cm = None
+    if run_span is None:
+        run_cm = tracer.start_as_current_span("ingestion.run")
+        run_span = run_cm.__enter__()
+        run_span.set_attribute("correlation_id", run_id)
+        run_span.set_attribute("connector", connector)
     try:
-        await vector.ensure_collection("git")
+        await vector.ensure_collection(connector)
         for doc_index, doc in enumerate(docs):
             if max_documents is not None and doc_index >= max_documents:
                 documents_truncated = True
@@ -186,6 +239,10 @@ async def ingest_documents(
                 break
             parents += 1
             seen.add(doc.entity_id)
+            doc_classification = doc.classification or classification
+            plan = chunk_plan(doc) if chunk_plan else default_chunk_plan(doc, is_code=is_code_path)
+            if source_prefix is None:
+                source_prefix = _source_prefix(doc)
             # Write parent entity (the whole file row).
             await catalog.insert_entity(
                 tenant=cfg.tenant,
@@ -196,12 +253,33 @@ async def ingest_documents(
                 title=doc.title,
                 body=doc.body,
                 content_hash=doc.content_hash,
-                classification=classification,
+                classification=doc_classification,
+                owner=doc.owner,
+                description=doc.description,
                 metadata=doc.metadata,
             )
 
             path = Path(doc.metadata.get("path", doc.title))
-            code = is_code_path(path)
+            code = plan.kind == "code"
+            # Chunks describe themselves and carry no front matter (design D6, D7).
+            chunk_base = {k: v for k, v in doc.metadata.items() if k not in DOCUMENT_ONLY_KEYS}
+
+            # Declared links, before the chunks so a later chunk or extraction
+            # failure can't skip them. No model call, so independent of
+            # extraction; best effort (add-document-links, design D4).
+            if links_cfg.enabled and path.suffix.lower() in MARKDOWN_EXTS:
+                await import_document_links(
+                    catalog=catalog,
+                    tenant=cfg.tenant,
+                    document_entity_id=doc.entity_id,
+                    source_uri=doc.source_uri,
+                    text=doc.body,
+                    content_hash=doc.content_hash,
+                    source_revision=doc.source_revision,
+                    front_matter_keys=links_cfg.front_matter_keys,
+                    markdown_links=links_cfg.markdown_links,
+                    correlation_id=run_id,
+                )
 
             if code:
                 # Symbol-chunk + write the code graph. Failures fall back to
@@ -209,7 +287,7 @@ async def ingest_documents(
                 # ingest does not abort.
                 chunks, code_graph = await _extract_code(tracer, doc, path)
             else:
-                chunks = chunk_text(doc.body, headings=path.suffix.lower() in MARKDOWN_EXTS)
+                chunks = chunk_text(doc.body, headings=plan.headings)
                 code_graph = None
 
             for ch_index, ch in enumerate(chunks):
@@ -218,7 +296,16 @@ async def ingest_documents(
                     break
                 chunk_id = _chunk_id(doc, ch, ch_index, is_code=code)
                 seen.add(chunk_id)
-                meta = {**doc.metadata, **ch.metadata, "chunk_index": ch_index}
+                fragment_uri_for_log = f"{doc.source_uri}#chunk={ch_index}"
+                ch_description, ch_source = chunk_fields(
+                    ch.text, str(path), source_uri=fragment_uri_for_log
+                )
+                meta = {
+                    **chunk_base,
+                    **ch.metadata,
+                    "chunk_index": ch_index,
+                    **description_metadata(ch_description, ch_source),
+                }
                 fragment_uri = (
                     f"{doc.source_uri}#symbol={ch.metadata['symbol_id']}"
                     if ch.metadata.get("symbol_id")
@@ -239,7 +326,9 @@ async def ingest_documents(
                     title=f"{doc.title}{title_suffix}",
                     body=ch.text,
                     content_hash=doc.content_hash,
-                    classification=classification,
+                    classification=doc_classification,
+                    owner=doc.owner,
+                    description=ch_description,
                     metadata=meta,
                 )
                 try:
@@ -251,8 +340,14 @@ async def ingest_documents(
                             text=ch.text,
                         )
                     )
-                except httpx.HTTPError as exc:
-                    log.error("embed failed for %s chunk %d: %s", doc.source_uri, ch_index, exc)
+                except (httpx.HTTPError, ProviderResponseError) as exc:
+                    log.error(
+                        "embed failed for %s chunk %d: %s",
+                        doc.source_uri,
+                        ch_index,
+                        type(exc).__name__,
+                    )
+                    embed_errors += 1
                     continue
                 record_stage_tokens(
                     stage="ingest_embed",
@@ -266,11 +361,11 @@ async def ingest_documents(
                     "tenant": cfg.tenant,
                     "entity_id": chunk_id,
                     "parent_entity_id": doc.entity_id,
-                    "source": "git",
+                    "source": connector,
                     "source_uri": doc.source_uri,
                     "title": doc.title,
                     "text": ch.text,
-                    "classification": classification,
+                    "classification": doc_classification,
                     "chunk_index": ch_index,
                 }
                 if cfg.retrieval.basics.document_profile:
@@ -281,7 +376,7 @@ async def ingest_documents(
                 if ch.metadata.get("symbol_id"):
                     payload["symbol_id"] = ch.metadata["symbol_id"]
                 await vector.upsert(
-                    source="git",
+                    source=connector,
                     entity_id=chunk_id,
                     vector=emb.vector,
                     payload=payload,
@@ -293,7 +388,7 @@ async def ingest_documents(
                 # written below. For text chunks (markdown, yaml, etc.), each
                 # chunk individually gets the LLM extractor. Best-effort —
                 # a failed chunk doesn't abort the loop.
-                if not code and chat is not None and vocabulary:
+                if not code and chat is not None and extract_on and vocabulary:
                     try:
                         result, _telemetry = await extract_for_chunk(
                             chunk_text=ch.text,
@@ -303,21 +398,28 @@ async def ingest_documents(
                             tenant=cfg.tenant,
                             min_confidence=cfg.providers.extraction.min_confidence,
                             timeout_seconds=cfg.providers.extraction.timeout_seconds,
+                            kinds=kinds.subset(emb.vector, classification) if kinds else (),
+                            allow_new_kinds=cfg.graph.ontology.grounding == "annotate",
                         )
-                        if result.concepts or result.relations:
-                            await write_text_graph(
-                                catalog=catalog,
-                                tenant=cfg.tenant,
-                                chunk_entity_id=chunk_id,
-                                result=result,
-                                extractor_version=current_extractor_version(chat.model),
-                            )
+                        # Written even when empty: it records the extraction
+                        # and replaces the chunk's earlier contribution.
+                        await write_text_graph(
+                            catalog=catalog,
+                            tenant=cfg.tenant,
+                            chunk_entity_id=chunk_id,
+                            result=result,
+                            extractor_version=current_extractor_version(chat.model),
+                            content_hash=doc.content_hash,
+                            classification=doc_classification,
+                            agent=agent,
+                            kinds=kinds,
+                        )
                     except Exception as exc:
                         log.info(
                             "text extractor skipped for %s chunk %d: %s",
                             doc.source_uri,
                             ch_index,
-                            exc,
+                            type(exc).__name__,
                         )
 
             # Persist the graph for code files. Best-effort — a graph write
@@ -329,9 +431,19 @@ async def ingest_documents(
                         tenant=cfg.tenant,
                         file_entity_id=doc.entity_id,
                         graphify_result=code_graph,
+                        content_hash=doc.content_hash,
+                        classification=doc_classification,
                     )
                 except Exception as exc:
-                    log.warning("graph_writer failed for %s: %s", doc.source_uri, exc)
+                    log.warning(
+                        "graph_writer failed for %s: %s", doc.source_uri, type(exc).__name__
+                    )
+
+            # The document's understanding, once its chunks are written (D4).
+            # Best-effort: never fails the ingest.
+            if understand_on and chat is not None:
+                outcome = await _understand(catalog, chat, cfg, doc)
+                understood[outcome] += 1
 
         if sweep is not None:
             if documents_truncated or chunks_truncated:
@@ -342,10 +454,25 @@ async def ingest_documents(
                 )
                 run_span.set_attribute("tombstoned", tombstoned)
                 await _drop_tombstoned_points(catalog, vector, tenant=cfg.tenant, sweep=sweep)
+        if parents:
+            await run_name_match(catalog._require_pool(), cfg.tenant)
+        if (
+            chat is not None
+            and kinds is not None
+            and cfg.graph.ontology.induction_enabled
+            and source_prefix
+        ):
+            ontology = await _induce_after_run(
+                catalog, cfg, chat, embeddings, source_prefix, run_started
+            )
     finally:
         run_span.set_attribute("documents", parents)
         run_span.set_attribute("chunks", chunks_total)
-        run_cm.__exit__(None, None, None)
+        run_span.set_attribute("embed_errors", embed_errors)
+        for key, count in understood.items():
+            run_span.set_attribute(f"understandings_{key}", count)
+        if run_cm is not None:
+            run_cm.__exit__(None, None, None)
         await catalog.close()
         await vector.close()
         await embeddings.close()
@@ -358,12 +485,99 @@ async def ingest_documents(
         chunk_limit=max_chunks,
         documents_truncated=documents_truncated,
         chunks_truncated=chunks_truncated,
+        embed_errors=embed_errors,
+        understandings_generated=understood["generated"],
+        understandings_skipped=understood["skipped"],
+        understandings_failed=understood["failed"],
         tombstoned=tombstoned,
+        kinds_created=ontology.kinds_created,
+        kinds_reused=ontology.kinds_reused,
+        concepts_kinded=ontology.concepts_kinded,
     )
 
 
-def _sweep_audit_row(*, sweep: Sweep, tenant: str, entity_id: str, run_id: str) -> dict:
-    """The `access_audit_log` row for one sweep tombstone (design D4).
+def _source_prefix(doc: GitDocument) -> str:
+    """`git://<repo>/`: the run's source, from a document's URI and relative path."""
+    rel = str(doc.metadata.get("path") or "")
+    if rel and doc.source_uri.endswith(rel):
+        return doc.source_uri[: -len(rel)]
+    return doc.source_uri.rsplit("/", 1)[0] + "/"
+
+
+async def _induce_after_run(
+    catalog: CatalogStore,
+    cfg: openCGConfig,
+    chat: ChatProvider,
+    embeddings: EmbeddingProvider,
+    source_prefix: str,
+    run_started,
+) -> OntologySummary:
+    """Kind induction over the concepts the run first created (D3); never fails the run."""
+    runner = OntologyRunner(
+        store=KindStore(catalog._require_pool(), cfg.tenant),
+        cfg=cfg,
+        chat=chat,
+        embedder=embeddings,
+    )
+    try:
+        summary = await runner.induce(source_prefix=source_prefix, since=run_started)
+    except Exception as exc:
+        log.warning("kind induction failed for %s: %s", source_prefix, type(exc).__name__)
+        return OntologySummary(errors=1)
+    log.info(
+        "kind induction for %s: %d created, %d reused, %d concepts kinded, %d skipped",
+        source_prefix,
+        summary.kinds_created,
+        summary.kinds_reused,
+        summary.concepts_kinded,
+        summary.skipped,
+    )
+    return summary
+
+
+async def _understand(catalog: CatalogStore, chat: ChatProvider, cfg: openCGConfig, doc) -> str:
+    """Generate and store one document's understanding: `generated`, `skipped` or `failed`.
+
+    Skipped when the stored one was written for the same content, model and
+    prompt (D4). Every error is caught: the ingest goes on.
+    """
+    try:
+        stored = await catalog.understanding_state(tenant=cfg.tenant, entity_id=doc.entity_id)
+        if is_current(stored, content_hash=doc.content_hash, model=chat.model):
+            return "skipped"
+        fields = dict(doc.metadata.get("front_matter") or {})
+        if doc.owner:
+            fields["owner"] = doc.owner
+        outcome = await understand_document(
+            chat=chat,
+            understanding_cfg=cfg.ingestion.understanding,
+            tenant=cfg.tenant,
+            entity_id=doc.entity_id,
+            source_uri=doc.source_uri,
+            title=doc.title,
+            body=doc.body,
+            content_hash=doc.content_hash,
+            fields=fields,
+        )
+        result = outcome.understanding
+        if result is None:
+            await catalog.record_understanding_failure(
+                tenant=cfg.tenant, entity_id=doc.entity_id, reason=outcome.reason or "provider"
+            )
+            return "failed"
+        await catalog.store_understanding(
+            tenant=cfg.tenant, entity_id=doc.entity_id, text=result.text, meta=result.meta
+        )
+        return "generated"
+    except Exception as exc:
+        log.warning("understanding not stored for %s: %s", doc.source_uri, exc)
+        return "failed"
+
+
+def access_row(
+    *, tenant: str, actor: RunActor, run_id: str, action: str, resource: str, reason: str
+) -> dict[str, Any]:
+    """An `access_audit_log` row for a run's own action (design D4; framework D6, D9).
 
     The authority is the run's own `ingestion.run` decision, so no OPA decision
     is claimed: the policy columns stay null.
@@ -371,14 +585,14 @@ def _sweep_audit_row(*, sweep: Sweep, tenant: str, entity_id: str, run_id: str) 
     return {
         "correlation_id": run_id,
         "service": "ingestion",
-        "principal": sweep.actor.principal,
-        "roles": list(sweep.actor.roles),
+        "principal": actor.principal,
+        "roles": list(actor.roles),
         "tenant": tenant,
-        "auth_method": sweep.actor.auth_method,
-        "action": "entity.tombstone",
-        "resource": entity_id,
+        "auth_method": actor.auth_method,
+        "action": action,
+        "resource": resource,
         "decision": "allow",
-        "reason": "source_removed",
+        "reason": reason,
         "policy_package": None,
         "policy_revision": None,
     }
@@ -404,7 +618,14 @@ async def _sweep_removed(
     for entity_id, parent_id in candidates:
         if entity_id in seen or entity_id in sweep.unreadable or parent_id in sweep.unreadable:
             continue
-        row = _sweep_audit_row(sweep=sweep, tenant=tenant, entity_id=entity_id, run_id=run_id)
+        row = access_row(
+            tenant=tenant,
+            actor=sweep.actor,
+            run_id=run_id,
+            action="entity.tombstone",
+            resource=entity_id,
+            reason="source_removed",
+        )
 
         async def write_audit(conn, row=row) -> None:
             await insert_access_row(conn, row)
@@ -438,15 +659,6 @@ async def _drop_tombstoned_points(
         await vector.delete(source=_SOURCE, entity_ids=ids)
     except Exception as exc:
         log.warning("vector cleanup failed for %s: %s", sweep.repo_prefix, exc)
-
-
-async def _database_now(cfg: openCGConfig) -> datetime:
-    catalog = CatalogStore(cfg.postgres.url)
-    await catalog.connect()
-    try:
-        return await catalog.now()
-    finally:
-        await catalog.close()
 
 
 def _safe_relpath(doc: GitDocument, path: Path) -> Path:
@@ -518,8 +730,14 @@ async def _extract_code(
                 span.set_attribute("symbols", len(graphify_result.get("nodes", [])))
                 span.set_attribute("chunks", len(chunks))
         except Exception as exc:
-            log.warning("graphifyy failed for %s: %s; using text chunker", doc.source_uri, exc)
-            span.record_exception(exc)
+            log.warning(
+                "graphifyy failed for %s: %s; using text chunker",
+                doc.source_uri,
+                type(exc).__name__,
+            )
+            # The type only: the exception message can quote the document, and
+            # span events reach the collector's log and Tempo.
+            span.set_attribute("error.type", type(exc).__name__)
             return chunk_text(doc.body, headings=False), None
         span.set_attribute("latency_ms", int((time.perf_counter() - start) * 1000))
         return chunks, graphify_result
@@ -557,54 +775,20 @@ async def run(
     max_chunks: int | None = None,
     run_id: str | None = None,
     classification: str = "internal",
-    actor: RunActor = CLI_ACTOR,
+    actor: RunActor | None = None,
 ) -> IngestionSummary:
-    """Clone, walk and ingest one repository; counts the run per connector."""
-    from opencg_ingestion.connectors.git import ingest_repo, repo_prefix
+    """Clone, walk and ingest one repository as a one-off git source."""
+    from opencg_ingestion.sync import one_off_git_source, run_source
 
-    started = time.perf_counter()
-    try:
-        # Before the clone: a row a concurrent run writes during the clone or
-        # walk must count as newer than this run.
-        started_at = await _database_now(cfg)
-        unreadable: set[str] = set()
-        docs = list(
-            ingest_repo(
-                repo_url,
-                cfg.tenant,
-                content_titles=cfg.retrieval.basics.document_profile,
-                unreadable=unreadable,
-            )
-        )
-        log.info("ingesting %d documents from %s", len(docs), repo_url)
-        summary = await ingest_documents(
-            docs,
-            cfg=cfg,
-            max_documents=max_documents,
-            max_chunks=max_chunks,
-            run_id=run_id,
-            classification=classification,
-            sweep=Sweep(
-                repo_prefix=repo_prefix(repo_url),
-                started_at=started_at,
-                actor=actor,
-                unreadable=frozenset(unreadable),
-            ),
-        )
-    except BaseException:
-        record_ingestion_run(
-            connector="git", status="failed", duration_seconds=time.perf_counter() - started
-        )
-        raise
-    record_ingestion_run(
-        connector="git",
-        status="succeeded",
-        documents=summary.parents,
-        chunks=summary.chunks,
-        tombstoned=summary.tombstoned or 0,
-        duration_seconds=time.perf_counter() - started,
+    return await run_source(
+        one_off_git_source(repo_url, classification),
+        cfg,
+        transient=True,
+        run_id=run_id,
+        actor=actor or CLI_ACTOR,
+        max_documents=max_documents,
+        max_chunks=max_chunks,
     )
-    return summary
 
 
 def run_sync(
@@ -615,6 +799,12 @@ def run_sync(
     max_chunks: int | None = None,
     classification: str = "internal",
 ) -> IngestionSummary:
+    """The CLI entry point: sets up OTel once for the process, then runs."""
+    setup_otel(
+        "opencg-ingestion",
+        cfg.telemetry.service_namespace,
+        config_endpoint=cfg.telemetry.otlp_endpoint,
+    )
     return asyncio.run(
         run(
             repo_url,

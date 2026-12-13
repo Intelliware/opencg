@@ -17,7 +17,8 @@ What a service reads comes from its code:
   name, plus the
   `OPENCG__<SECTION>__<KEY>` override of every `opencg.yaml` setting read
   through a variable named `cfg` or through `load_config()`, found by walking
-  the `openCGConfig` model.
+  the `openCGConfig` model; `cfg.endpoint_for("<capability>")` reads that
+  capability's provider settings.
 
 Rules, for each openCG service:
 - no service in any compose file has `env_file`;
@@ -27,7 +28,8 @@ Rules, for each openCG service:
 - no name from `.env.keycloak.example` is in its `environment:`;
 - a Python module holds `openCGConfig` only in a variable named `cfg` (also
   when it takes it from `cfg` or `....cfg`), and
-  reads only configuration paths the model defines (or CONFIG_METHODS lists).
+  reads only configuration paths the model defines (or CONFIG_METHODS lists),
+  and passes `cfg.endpoint_for` a literal capability.
 And for `.env.example`: every name it assigns, active or commented out,
 reaches a service, a compose substitution or a host-side reader (HOST_ONLY).
 
@@ -118,6 +120,8 @@ TS_ENV_READ = re.compile(rf"\b(?:process\.env|env)\.({UPPER_SNAKE})\b")
 CFG_PATH = re.compile(
     r"(?:\bcfg|\bload_config\([^()]*\))\.([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*)"
 )
+ENDPOINT_FOR_CALL = re.compile(r"\bcfg\.endpoint_for\(")
+ENDPOINT_FOR = re.compile(r"""\bcfg\.endpoint_for\(\s*(["'])([a-z_]+)\1\s*\)""")
 CFG_BINDING = re.compile(
     r"\b(\w+)\s*(?::\s*openCGConfig\b"
     r"|=\s*(?:load_config\([^()]*\)|(?:[\w.]+\.)?cfg)[ \t]*(?:#[^\n]*)?$)",
@@ -157,6 +161,33 @@ def environment_keys(service: dict) -> list[str]:
 def load_compose(path: Path) -> dict:
     data = yaml.safe_load(path.read_text()) or {}
     return data.get("services") or {}
+
+
+def duplicate_keys(path: Path) -> list[tuple[str, int]]:
+    """`(key, line)` for each key repeated in one mapping.
+
+    PyYAML keeps the last value without a word, while Docker Compose refuses
+    the file, so a repeated setting would pass this check and break `up`.
+    """
+    found: list[tuple[str, int]] = []
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = loader.construct_object(key_node)
+            if key in seen:
+                found.append((str(key), key_node.start_mark.line + 1))
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+    Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    yaml.load(path.read_text(), Loader=Loader)
+    return found
 
 
 # --- what a service reads ------------------------------------------------------------------
@@ -262,6 +293,13 @@ class Reads:
     problems: list[str]
 
 
+def endpoint_for_settings(capability: str, model: type[BaseModel]) -> set[str]:
+    """The OPENCG__ settings read by `cfg.endpoint_for("<capability>")`."""
+    if capability == "embeddings":
+        return config_path_settings("embeddings_endpoint", model)
+    return config_path_settings(f"providers.{capability}", model)
+
+
 def strip_python_comments(text: str) -> str:
     """The source with every `#` comment blanked out (strings are kept)."""
     lines = text.splitlines(keepends=True)
@@ -290,7 +328,20 @@ def python_reads(root: Path, service: PythonService, model: type[BaseModel]) -> 
                     f"{rel}: holds the configuration in `{match.group(1)}`; name it `cfg` "
                     "so check-service-env can see which settings it reads"
                 )
+        literal = list(ENDPOINT_FOR.finditer(text))
+        if len(literal) != len(ENDPOINT_FOR_CALL.findall(text)):
+            problems.append(
+                f"{rel}: calls cfg.endpoint_for without a literal capability; pass one "
+                "so check-service-env can see which settings it reads"
+            )
+        for match in literal:
+            try:
+                names |= endpoint_for_settings(match.group(2), model)
+            except CheckError as exc:
+                problems.append(f"{rel}: cfg.endpoint_for({match.group(2)!r}) reads {exc}")
         for match in CFG_PATH.finditer(text):
+            if match.group(1) == "endpoint_for":
+                continue
             try:
                 names |= config_path_settings(match.group(1), model)
             except CheckError as exc:
@@ -342,6 +393,11 @@ def check(root: Path) -> list[str]:
 
     for path, services in composes.items():
         rel = path.relative_to(root)
+        for key, line in duplicate_keys(path):
+            problems.append(
+                f"{rel}:{line}: `{key}` is defined twice in one mapping; Docker Compose "
+                "refuses the file"
+            )
         for name, service in services.items():
             if isinstance(service, dict) and "env_file" in service:
                 problems.append(

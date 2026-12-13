@@ -15,6 +15,7 @@ interface PageProps {
     source?: string;
     classification?: string;
     freshness_state?: string;
+    sort?: string;
     limit?: string;
     offset?: string;
   }>;
@@ -30,10 +31,12 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const limit = Math.min(200, num(params.limit, 50));
   const offset = Math.max(0, num(params.offset, 0));
+  const sort = params.sort === "quality" ? "quality" : undefined;
   const result = await listEntities({
     source: params.source,
     classification: params.classification,
     freshness_state: params.freshness_state,
+    sort,
     limit,
     offset,
   });
@@ -49,6 +52,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
         source={params.source}
         classification={params.classification}
         freshnessState={params.freshness_state}
+        sort={sort}
         limit={limit}
       />
 

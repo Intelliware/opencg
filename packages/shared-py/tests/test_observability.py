@@ -210,6 +210,20 @@ def test_ingestion_tombstoned_counter_counts_swept_entities():
     assert _sample("opencg_ingestion_tombstoned_total", labels) == before + 7
 
 
+def test_record_superseded_counts_by_action_and_skips_zero():
+    labels = {"tenant": "sup-test", "action": "excluded"}
+    before = _sample("opencg_retrieval_superseded_total", labels)
+    metrics.record_superseded("sup-test", "excluded", 2)
+    metrics.record_superseded("sup-test", "demoted", 0)
+    assert _sample("opencg_retrieval_superseded_total", labels) == before + 2
+    assert (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_retrieval_superseded_total", {"tenant": "sup-test", "action": "demoted"}
+        )
+        is None
+    )
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
@@ -281,3 +295,44 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def test_connector_counters(tmp_path, monkeypatch):
+    metrics.record_ingestion_run(connector="fixture-m", status="succeeded", tombstoned=3)
+    metrics.record_ingestion_skip(connector="fixture-m", reason="fetch_error")
+    metrics.record_ingestion_skip(connector="fixture-m", reason="unsupported", count=2)
+    metrics.record_ingestion_retry(connector="fixture-m")
+    assert _sample("opencg_ingestion_tombstoned_total", {"connector": "fixture-m"}) == 3
+    assert (
+        _sample(
+            "opencg_ingestion_skipped_total", {"connector": "fixture-m", "reason": "unsupported"}
+        )
+        == 2
+    )
+    assert _sample("opencg_ingestion_retries_total", {"connector": "fixture-m"}) == 1
+
+    env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
+    code = (
+        "from opencg_shared import metrics as m;"
+        "m.record_ingestion_skip(connector='git', reason='outside_prefix');"
+        "m.record_ingestion_retry(connector='git');"
+        "m.record_ingestion_run(connector='git', status='succeeded', tombstoned=2)"
+    )
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    body = metrics.render_latest().decode()
+    assert 'opencg_ingestion_skipped_total{connector="git",reason="outside_prefix"} 1.0' in body
+    assert 'opencg_ingestion_retries_total{connector="git"} 1.0' in body
+    assert 'opencg_ingestion_tombstoned_total{connector="git"} 2.0' in body
+
+
+def test_document_link_counters():
+    """add-document-links D4: one import outcome, plus the links it added and removed."""
+    before_ok = _sample("opencg_document_link_writes_total", {"outcome": "ok"}) or 0
+    before_added = _sample("opencg_document_links_changed_total", {"change": "added"}) or 0
+    metrics.record_document_link_write("ok", added=3, removed=1)
+    metrics.record_document_link_write("stale")
+    assert _sample("opencg_document_link_writes_total", {"outcome": "ok"}) == before_ok + 1
+    assert _sample("opencg_document_link_writes_total", {"outcome": "stale"}) >= 1
+    assert _sample("opencg_document_links_changed_total", {"change": "added"}) == before_added + 3
+    assert _sample("opencg_document_links_changed_total", {"change": "removed"}) >= 1

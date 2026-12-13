@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { CandidateEdgeRow } from "@/components/CandidateEdgeRow";
 import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptRow } from "@/components/ConceptRow";
+import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { PageHeader } from "@/components/PageHeader";
 import { VocabRow } from "@/components/VocabRow";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { VocabCreateForm } from "./GraphActions";
 import { GraphExplorer } from "./GraphExplorer";
 import { getGraphConcept, listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
+import { PolicyUnavailableError } from "@/lib/policy";
 import { PAGES } from "@/lib/pages";
 
 export const dynamic = "force-dynamic";
@@ -24,38 +26,62 @@ const TABS = [
   { value: "vocabulary", label: "Vocabulary" },
 ];
 
+function GraphTabs({ tab }: { tab: string }) {
+  return (
+    // The tabs scroll sideways on a phone rather than widening the page.
+    <nav aria-label="Graph views" className="mb-4 max-w-full overflow-x-auto">
+      <div className="inline-flex h-9 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground">
+        {TABS.map((item) => (
+          <a
+            key={item.value}
+            href={`/graph?tab=${item.value}`}
+            className={cn(
+              "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-all hover:text-foreground",
+              tab === item.value && "bg-background text-foreground shadow"
+            )}
+          >
+            {item.label}
+          </a>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; search?: string; focus?: string; depth?: string; candidates?: string }> }) {
   const params = await searchParams;
   const tab = params.tab || "map";
   const depth = Math.min(Math.max(Number(params.depth) || 2, 1), 3);
   const includeCandidates = params.candidates === "1";
-  const [concepts, candidates, vocabulary, detail] = await Promise.all([
-    listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: 50 }),
-    listGraphEdges({ state: "candidate", limit: 50 }),
-    listGraphVocabulary(),
-    params.concept_id ? getGraphConcept(params.concept_id) : Promise.resolve(null),
-  ]);
+  let reads;
+  try {
+    reads = await Promise.all([
+      listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: 50 }),
+      listGraphEdges({ state: "candidate", limit: 50 }),
+      listGraphVocabulary(),
+      params.concept_id ? getGraphConcept(params.concept_id) : Promise.resolve(null),
+    ]);
+  } catch (error) {
+    if (!(error instanceof PolicyUnavailableError)) throw error;
+    reads = null;
+  }
+  if (!reads) {
+    return (
+      <>
+        <PageHeader {...PAGES.graph} />
+        <div className="space-y-4">
+          <GraphTabs tab={tab} />
+          <PolicyUnavailable />
+        </div>
+      </>
+    );
+  }
+  const [concepts, candidates, vocabulary, detail] = reads;
   return (
     <>
       <PageHeader {...PAGES.graph} />
       <div className="space-y-4">
-        {/* The tabs scroll sideways on a phone rather than widening the page. */}
-        <nav aria-label="Graph views" className="mb-4 max-w-full overflow-x-auto">
-          <div className="inline-flex h-9 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground">
-            {TABS.map((item) => (
-              <a
-                key={item.value}
-                href={`/graph?tab=${item.value}`}
-                className={cn(
-                  "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-all hover:text-foreground",
-                  tab === item.value && "bg-background text-foreground shadow"
-                )}
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        </nav>
+        <GraphTabs tab={tab} />
         {detail ? <ConceptDetail concept={detail} /> : tab === "candidates" ? (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Candidate review</h2>

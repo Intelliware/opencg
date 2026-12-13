@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from opencg_pipeline.providers import OllamaEmbeddings
+from opencg_pipeline.providers import EmbeddingProvider
 from opencg_pipeline.storage.catalog import CatalogHit, CatalogStore
 from opencg_pipeline.storage.vector import VectorHit, VectorIndex
 from opencg_pipeline.util import reciprocal_rank_fusion
@@ -171,7 +171,7 @@ async def run(
     top_k: int,
     catalog: CatalogStore,
     vector: VectorIndex,
-    embeddings: OllamaEmbeddings,
+    embeddings: EmbeddingProvider,
     limit: int | None = None,
     options: RetrievalOptions | None = None,
 ) -> tuple[list[Candidate], dict]:

@@ -68,6 +68,9 @@ dev | test)
 	require .env.keycloak.example \
 		OPENCG__SMOKE__CLIENT_SECRET OPENCG__SMOKE_READER__CLIENT_SECRET OPENCG__SMOKE_LEGAL__CLIENT_SECRET \
 		OPENCG__IDP__ALICE_PASSWORD OPENCG__IDP__BOB_PASSWORD OPENCG__IDP__CAROL_PASSWORD
+	# Optional (fix-legal-fixture-prune D2): an older .env.keycloak doesn't set it.
+	[ -n "${OPENCG__SMOKE_PRUNE__CLIENT_SECRET:-}" ] ||
+		export OPENCG__SMOKE_PRUNE__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	cp "$src/realm-opencg-dev-users.json" "$import_dir/opencg-users-0.json"
 	export OPENCG_KEYCLOAK_TEST_CLIENTS_ENABLED=true
 	export OPENCG_KEYCLOAK_DCR_MAX_CLIENTS=200
@@ -95,6 +98,7 @@ staging | production)
 	export OPENCG__SMOKE__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	export OPENCG__SMOKE_READER__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	export OPENCG__SMOKE_LEGAL__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
+	export OPENCG__SMOKE_PRUNE__CLIENT_SECRET="$(cat /proc/sys/kernel/random/uuid)"
 	export KC_PROXY_HEADERS="${KC_PROXY_HEADERS:-xforwarded}"
 	echo "keycloak-entrypoint: OPENCG__ENVIRONMENT=$env: production mode, importing the opencg realm without users"
 	mode=(start)

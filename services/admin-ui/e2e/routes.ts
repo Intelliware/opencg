@@ -29,7 +29,7 @@ export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): 
 
 const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
 
-/** All eight routes, each graph tab and `/help`. */
+/** All nine routes, each graph tab, `/help`, and the connect page's longest snippets. */
 export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/"),
   fixed("/graph"),
@@ -42,6 +42,8 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/queries"),
   { key: "/queries/[id]", path: ({ auditId }) => `/queries/${auditId}` },
   fixed("/ingestion"),
+  fixed("/connect"),
+  fixed("/connect?client=claude-desktop"),
   fixed("/help"),
 ];
 

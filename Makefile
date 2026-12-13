@@ -5,7 +5,7 @@ SHELL := /bin/bash
 # (scripts/keycloak-env.sh) passes it on.
 KC_ENV_FILE := $$(test -f .env.keycloak && printf '%s' '--env-file .env.keycloak')
 COMPOSE := docker compose -f infra/compose/docker-compose.yml --env-file .env $(KC_ENV_FILE)
-# OPTIONAL observability overlay (Prometheus, Tempo, Grafana): only `make up-obs`
+# OPTIONAL observability overlay (Prometheus, Tempo, Loki, Grafana): only `make up-obs`
 # and `make smoke-obs` apply it. See docs/OPERATIONS.md § Observability.
 COMPOSE_OBS := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.observability.yml --env-file .env $(KC_ENV_FILE)
@@ -45,7 +45,7 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp --profile rerank
 
-.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
+.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -63,7 +63,7 @@ up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode; 
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
 
-up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~700 MB more RAM)
+up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
 	@./scripts/check-grafana-exposure.sh
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE_OBS) $(PROFILES) up -d --wait
@@ -74,7 +74,7 @@ up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Grafana overlay (detached, ~70
 down: ## Stop the stack (and any overlay, incl. observability) and remove containers
 	$(COMPOSE_OBS) $(PROFILES_ALL) down --remove-orphans
 
-down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Grafana data
+down-v: ## Stop the stack (and any overlay) and DELETE volumes, incl. Prometheus/Tempo/Loki/Grafana data
 	$(COMPOSE_OBS) $(PROFILES_ALL) down -v --remove-orphans
 
 logs: ## Tail logs
@@ -143,6 +143,12 @@ format:
 ingest-git: ## Ingest a git repo: `make ingest-git REPO=https://github.com/...`
 	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli git "$(REPO)"
 
+backfill-descriptions: ## Recompute entity descriptions from stored bodies (`DRY_RUN=1` writes nothing)
+	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-descriptions $(if $(DRY_RUN),--dry-run,)
+
+backfill-understanding: ## Generate document understandings with the chat model (`LIMIT=`, `FORCE=1`, `DRY_RUN=1`)
+	$(COMPOSE) exec ingestion uv run --package opencg-ingestion python -m opencg_ingestion.cli backfill-understanding $(if $(LIMIT),--limit $(LIMIT),) $(if $(FORCE),--force,) $(if $(DRY_RUN),--dry-run,)
+
 smoke: ## End-to-end smoke test (applies the overlays itself; OPENCG_TEST_AUTH_MODE=oidc (default) or none)
 	./tests/smoke/run.sh
 
@@ -167,7 +173,7 @@ idp-restrict-registration: ## Turn anonymous client registration off in an exist
 smoke-cloud: ## Bounded real-provider canary (requires chat API key)
 	SMOKE_CHAT_MODE=cloud ./tests/smoke/run.sh
 
-smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Grafana)
+smoke-obs: ## OPTIONAL: smoke + observability overlay checks (Prometheus, Tempo, Loki, Grafana)
 	SMOKE_OBS=1 ./tests/smoke/run.sh
 
 e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST_AUTH_MODE=oidc (default) or none
@@ -177,7 +183,7 @@ e2e: ## Admin UI e2e suite (Playwright); starts the stack if needed; OPENCG_TEST
 
 # Demo (add-showcase-seed-packs; docs/DEMO.md): the stack in oidc mode with the
 # bundled Keycloak and the demo overlay, which mounts demo/packs into ingestion.
-# OBS=1 adds the observability overlay (Prometheus, Tempo, Grafana) to the demo,
+# OBS=1 adds the observability overlay (Prometheus, Tempo, Loki, Grafana) to the demo,
 # and RERANK=1 the reranker.
 DEMO_COMPOSE := docker compose -f infra/compose/docker-compose.yml \
 	-f infra/compose/docker-compose.oidc.yml -f infra/compose/docker-compose.demo.yml \

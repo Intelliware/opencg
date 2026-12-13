@@ -1,4 +1,4 @@
-"""Entity entitlement decisions, shared by the entity and vector-search routes.
+"""Entity entitlement decisions, shared by the entity, vector-search and graph routes.
 
 `entitle_entities` sends every candidate entity to `opencg.entitlement` in one
 OPA call, with the same input shape `/retrieve` uses. `entitled_classifications`
@@ -59,10 +59,12 @@ async def entitle_entities(
     *,
     tool: str,
     correlation_id: str | None = None,
+    always: bool = False,
 ) -> Entitlement:
     """One OPA call over `candidates` (`entity_id`, `classification`, `source`, `source_uri`).
 
-    With no candidates OPA is not called.
+    With no candidates OPA is not called, unless `always` is set (a caller that
+    needs the policy revision for an audit row).
     """
     cands = [
         {
@@ -73,7 +75,7 @@ async def entitle_entities(
         }
         for c in candidates
     ]
-    if not cands:
+    if not cands and not always:
         return Entitlement(allowed=frozenset())
     auth = request.state.auth
     try:

@@ -66,6 +66,8 @@ async def test_entitlement_allow_and_deny():
     [
         httpx.Response(500),
         httpx.Response(200, json={}),  # policy not loaded: no result
+        httpx.Response(200, json=[]),  # not an object
+        httpx.Response(200, json="allow"),
         httpx.Response(200, json={"result": {"decisions": {"e1": {"allow": True}}}}),  # partial
         httpx.Response(200, json={"result": {"decisions": {"e1": {"allow": "yes"}, "e2": {}}}}),
     ],
