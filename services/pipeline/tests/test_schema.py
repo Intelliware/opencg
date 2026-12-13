@@ -112,6 +112,7 @@ async def test_pre_060_volume_names_both_scripts():
         "105_document_links.sql",
         "100_ontology.sql",
         "150_enrichment.sql",
+        "160_usage_feedback.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
