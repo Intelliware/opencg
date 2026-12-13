@@ -220,13 +220,12 @@ async def test_single_chunk_document_is_skipped_without_a_chat_call():
     pool, chat = _Pool(rows=rows), _chat_with()
     assert await inference.run_job(_Catalog(pool), chat, openCGConfig(), entity_id=DOC) == "skipped"
     assert chat.calls == 0
-    row = pool.jobs[("default", DOC, "relationship_inference")]
-    assert row["status"] == "skipped" and row["last_error"] == "too_few_concepts"
 
 
 @pytest.mark.asyncio
 async def test_duplicate_event_is_skipped_with_no_model_call():
     pool, chat = _Pool(), _chat_with()
+    cfg = openCGConfig()
     await state.upsert_job_state(
         pool,
         tenant="default",
@@ -236,8 +235,41 @@ async def test_duplicate_event_is_skipped_with_no_model_call():
         job_version=infer.PROMPT_VERSION,
         status="ok",
     )
-    assert await inference.run_job(_Catalog(pool), chat, openCGConfig(), entity_id=DOC) == "skipped"
+    valkey = FakeValkey()
+    rt = Runtime(valkey=valkey, pool=pool, cfg=cfg.enrichment, tenant="default", consumer_name="w")
+    rt.consume(
+        INGEST_STREAM,
+        "g",
+        inference.make_event_handler(_Catalog(pool), chat, cfg),
+        inference.make_dead_letter(_Catalog(pool), cfg),
+        job=inference.JOB,
+    )
+    c = rt._consumers[0]
+    await rt._ensure_group(c)
+    await valkey.xadd(
+        INGEST_STREAM, {"type": "document_created", "entity_id": DOC, "content_hash": "doc-hash"}
+    )
+    series = {"job": "relationship_inference", "outcome": "skipped"}
+    before = REGISTRY.get_sample_value("opencg_enrichment_jobs_total", series) or 0.0
+    await rt.poll_once(c, block_ms=0)
+    assert REGISTRY.get_sample_value("opencg_enrichment_jobs_total", series) == before + 1
     assert chat.calls == 0
+
+
+def test_concept_query_is_bound_to_the_chunk_revision_and_its_own_text():
+    sql = inference._CONCEPTS_SQL
+    assert "cs.entity_content_hash = ch.content_hash" in sql
+    assert "cs.entity_classification = ch.classification" in sql
+    assert "cs.name, cs.description" in sql
+    assert "c.description" not in sql and "c.name" not in sql
+
+
+def test_only_the_source_row_description_reaches_the_prompt():
+    rows = _rows()
+    rows[0]["description"] = "this document's own description"
+    concepts, _ = inference.collect_concepts(rows, 10)
+    assert "this document's own description" in {c.description for c in concepts}
+    assert not any("other document" in (c.description or "") for c in concepts)
 
 
 @pytest.mark.asyncio

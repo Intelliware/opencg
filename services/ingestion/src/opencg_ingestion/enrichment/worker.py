@@ -44,10 +44,8 @@ async def _no_dead_letter(fields: dict[str, str], error: str, attempts: int) -> 
     return None
 
 
-def _inference_chat(cfg: openCGConfig) -> Any | None:
-    """The chat client when inference is on and a chat endpoint is configured."""
-    if not cfg.enrichment.inference.enabled:
-        return None
+def _chat_client(cfg: openCGConfig) -> Any | None:
+    """The chat client, or None when no chat endpoint is configured."""
     endpoint = cfg.endpoint_for("chat")
     if endpoint is None or not endpoint.base_url:
         log.warning("enrichment.inference.enabled is true but no chat endpoint is configured")
@@ -67,19 +65,25 @@ def build_runtime(cfg: openCGConfig, *, valkey: Any, catalog: CatalogStore) -> R
         await freshness_sweep(catalog, tenant=cfg.tenant, cfg=cfg.enrichment.freshness)
 
     runtime.every(FRESHNESS, timedelta(minutes=cfg.enrichment.freshness.interval_minutes), sweep)
-    chat = _inference_chat(cfg)
-    if chat is None:
+    if not cfg.enrichment.inference.enabled:
         # Always consume ingest events (design D9); with inference off they are acked.
         runtime.consume(INGEST_STREAM, INGEST_GROUP, _ack_without_work, _no_dead_letter)
         return runtime
-    runtime.consume(
-        INGEST_STREAM,
-        INGEST_GROUP,
-        inference.make_event_handler(catalog, chat, cfg),
-        inference.make_dead_letter(catalog, cfg),
-    )
+    chat = _chat_client(cfg)
+    if chat is not None:
+        # Without a chat client no consumer is registered, so events stay unread
+        # in the stream (never acked without a job) until an endpoint exists.
+        runtime.consume(
+            INGEST_STREAM,
+            INGEST_GROUP,
+            inference.make_event_handler(catalog, chat, cfg),
+            inference.make_dead_letter(catalog, cfg),
+            job=inference.JOB,
+        )
 
     async def infer_recent() -> None:
+        if chat is None:
+            raise RuntimeError("no chat endpoint configured")
         await inference.run_recent(catalog, chat, cfg)
 
     runtime.every(

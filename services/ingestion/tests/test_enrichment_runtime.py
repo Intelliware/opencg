@@ -28,8 +28,8 @@ def _runtime(valkey, pool, *, name="w1") -> Runtime:
     return Runtime(valkey=valkey, pool=pool, cfg=cfg, tenant="t", consumer_name=name)
 
 
-async def _start(rt: Runtime, valkey: FakeValkey, handler, dead):
-    rt.consume(STREAM, GROUP, handler, dead)
+async def _start(rt: Runtime, valkey: FakeValkey, handler, dead, job=None):
+    rt.consume(STREAM, GROUP, handler, dead, job=job)
     await rt._ensure_group(rt._consumers[0])
 
 
@@ -45,14 +45,20 @@ async def test_success_acks_and_counts_once():
     async def dead(*a):
         raise AssertionError("not expected")
 
-    await _start(rt, v, handler, dead)
+    await _start(rt, v, handler, dead, job="relationship_inference")
     await v.xadd(STREAM, {"entity_id": "e1"})
-    before = _jobs(f"{STREAM}:{GROUP}", "ok")
+    before = _jobs("relationship_inference", "ok")
     await rt.poll_once(rt._consumers[0], block_ms=0)
 
     assert seen == [{"entity_id": "e1"}]
     assert v.groups[(STREAM, GROUP)]["pending"] == {}
-    assert _jobs(f"{STREAM}:{GROUP}", "ok") == before + 1
+    assert _jobs("relationship_inference", "ok") == before + 1
+
+
+def test_job_label_defaults_to_stream_and_group():
+    rt = _runtime(FakeValkey(), FakePool())
+    rt.consume(STREAM, GROUP, None, None)
+    assert rt._consumers[0].job == f"{STREAM}:{GROUP}"
 
 
 @pytest.mark.asyncio
