@@ -31,6 +31,7 @@ from opencg_shared import (
 )
 from opencg_shared.metrics import observe_stage
 
+from opencg_pipeline import security
 from opencg_pipeline.graph.document_links import visible_links
 from opencg_pipeline.graph.entitlement import GraphView, entitle_graph, normalise_name
 from opencg_pipeline.storage import document_links as store
@@ -133,7 +134,7 @@ async def lookup(request: Request, q: str | None = None, limit: str | None = Non
 
 async def _run_lookup(request: Request, q: str, limit: int, *, span: Any) -> LookupResponse:
     cfg = request.app.state.cfg
-    tenant = cfg.tenant
+    tenant = security.tenant_of(request)
     pool = request.app.state.graph._require_pool()
     async with store.lookup_snapshot(pool) as conn:
         concept_rows = await store.concept_candidates(

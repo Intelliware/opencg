@@ -213,6 +213,7 @@ async def test_extract_for_chunk_happy_path():
     )
     chat = _FakeChat(payload, tokens_in=17, tokens_out=11)
     result, telemetry = await extract_for_chunk(
+        tenant="default",
         chunk_text="some text",
         vocabulary=VOCAB,
         chat=chat,  # type: ignore[arg-type]
@@ -235,6 +236,7 @@ async def test_extract_for_chunk_parse_failure_raises():
     chat = _FakeChat("I cannot do this", tokens_in=3, tokens_out=4)
     with pytest.raises(ValueError, match="invalid JSON"):
         await extract_for_chunk(
+            tenant="default",
             chunk_text="x",
             chunk_entity_id="chunk-1",
             vocabulary=VOCAB,
@@ -251,6 +253,7 @@ async def test_extract_for_chunk_respects_timeout():
 
     with pytest.raises(asyncio.TimeoutError):
         await extract_for_chunk(
+            tenant="default",
             chunk_text="x",
             vocabulary=VOCAB,
             chat=_SlowChat(),  # type: ignore[arg-type]

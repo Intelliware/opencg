@@ -125,7 +125,7 @@ async def list_concepts(
     if any(item not in _VALID_STATES for item in states):
         raise HTTPException(status_code=400, detail="invalid concept state")
     rows = await request.app.state.graph.list_concepts(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         states=states,
         search=search,
         include_tombstoned=include_tombstoned,
@@ -151,7 +151,7 @@ async def list_concepts(
 @router.get("/concepts/{concept_id}", response_model=ConceptDetail)
 async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     row = await request.app.state.graph.get_concept(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         concept_id=concept_id,
     )
     if row is None:
@@ -195,7 +195,7 @@ async def list_edges(
     if state is not None and state not in _VALID_STATES:
         raise HTTPException(status_code=400, detail="invalid edge state")
     rows = await request.app.state.graph.list_edges(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         state=state,
         relationship_type=type,
         scan_limit=_scan_limit(request),
@@ -249,7 +249,7 @@ async def traverse(
 
 async def _run_traverse(request, concept_id, types, depth, limit, include_candidates):
     candidates = await request.app.state.graph.traverse(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         concept_id=concept_id,
         types=_csv(types) or None,
         depth=depth,
@@ -347,8 +347,9 @@ async def _visible_concept(
 async def _visible_edge(
     request: Request, edge_id: str, *, new_endpoints: Iterable[str] = ()
 ) -> tuple[GraphView, dict[str, Any]]:
-    cfg = request.app.state.cfg
-    edge = await request.app.state.graph.get_edge_row(tenant=cfg.tenant, edge_id=edge_id)
+    edge = await request.app.state.graph.get_edge_row(
+        tenant=security.tenant_of(request), edge_id=edge_id
+    )
     if edge is None:
         raise HTTPException(status_code=404, detail="edge not found")
     endpoints = list(new_endpoints)
@@ -362,11 +363,10 @@ async def _visible_edge(
 async def _transition_concept(
     request: Request, concept_id: str, state: str, body: ReasonBody | None
 ) -> dict:
-    cfg = request.app.state.cfg
     missing = HTTPException(status_code=404, detail="concept not found")
     view = await _visible_concept(request, concept_id, missing=missing)
     row = await request.app.state.graph.transition_concept(
-        tenant=cfg.tenant,
+        tenant=security.tenant_of(request),
         concept_id=concept_id,
         state=state,
         actor=security.principal_of(request),
@@ -398,7 +398,6 @@ async def tombstone_concept(
 
 @router.patch("/concepts/{concept_id}")
 async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -> dict:
-    cfg = request.app.state.cfg
     changes = body.model_dump(exclude_none=True, exclude={"reason", "kind_id"})
     if "kind_id" in body.model_fields_set:
         changes["kind_id"] = body.kind_id
@@ -414,7 +413,7 @@ async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -
             raise HTTPException(status_code=400, detail="kind not found")
     try:
         row = await request.app.state.graph.patch_concept(
-            tenant=cfg.tenant,
+            tenant=security.tenant_of(request),
             concept_id=concept_id,
             actor=security.principal_of(request),
             reason=body.reason,
@@ -431,7 +430,6 @@ async def patch_concept(request: Request, concept_id: str, body: ConceptPatch) -
 
 @router.post("/concepts/merge")
 async def merge_concepts(request: Request, body: ConceptMerge) -> dict:
-    cfg = request.app.state.cfg
     from_ids = list(dict.fromkeys(item for item in body.from_ids if item != body.into_id))
     if not from_ids:
         raise HTTPException(
@@ -450,7 +448,7 @@ async def merge_concepts(request: Request, body: ConceptMerge) -> dict:
         )
     try:
         row = await request.app.state.graph.merge_concepts(
-            tenant=cfg.tenant,
+            tenant=security.tenant_of(request),
             into_id=body.into_id,
             from_ids=from_ids,
             actor=security.principal_of(request),
@@ -466,10 +464,9 @@ async def merge_concepts(request: Request, body: ConceptMerge) -> dict:
 async def _transition_edge(
     request: Request, edge_id: str, state: str, body: ReasonBody | None
 ) -> dict:
-    cfg = request.app.state.cfg
     view, _ = await _visible_edge(request, edge_id)
     row = await request.app.state.graph.transition_edge(
-        tenant=cfg.tenant,
+        tenant=security.tenant_of(request),
         edge_id=edge_id,
         state=state,
         actor=security.principal_of(request),
@@ -497,7 +494,6 @@ async def tombstone_edge(request: Request, edge_id: str, body: ReasonBody | None
 
 @router.patch("/edges/{edge_id}")
 async def patch_edge(request: Request, edge_id: str, body: EdgePatch) -> dict:
-    cfg = request.app.state.cfg
     graph = request.app.state.graph
     changes = body.model_dump(exclude_none=True, exclude={"reason"})
     if not changes:
@@ -516,7 +512,7 @@ async def patch_edge(request: Request, edge_id: str, body: EdgePatch) -> dict:
             raise HTTPException(status_code=400, detail=f"{key} not found")
     try:
         row = await graph.patch_edge(
-            tenant=cfg.tenant,
+            tenant=security.tenant_of(request),
             edge_id=edge_id,
             actor=security.principal_of(request),
             reason=body.reason,
@@ -531,10 +527,9 @@ async def patch_edge(request: Request, edge_id: str, body: EdgePatch) -> dict:
 
 @router.post("/vocab", status_code=201)
 async def create_vocabulary(request: Request, body: VocabCreate) -> dict:
-    cfg = request.app.state.cfg
     try:
         return await request.app.state.graph.create_vocabulary(
-            tenant=cfg.tenant,
+            tenant=security.tenant_of(request),
             actor=security.principal_of(request),
             data=body.model_dump(),
         )
@@ -548,9 +543,8 @@ async def create_vocabulary(request: Request, body: VocabCreate) -> dict:
 
 @router.patch("/vocab/{name}")
 async def patch_vocabulary(request: Request, name: str, body: VocabPatch) -> dict:
-    cfg = request.app.state.cfg
     row = await request.app.state.graph.patch_vocabulary(
-        tenant=cfg.tenant,
+        tenant=security.tenant_of(request),
         name=name,
         actor=security.principal_of(request),
         changes=body.model_dump(exclude_none=True),
@@ -562,9 +556,8 @@ async def patch_vocabulary(request: Request, name: str, body: VocabPatch) -> dic
 
 @router.post("/vocab/{name}/deprecate")
 async def deprecate_vocabulary(request: Request, name: str, body: ReasonBody | None = None) -> dict:
-    cfg = request.app.state.cfg
     row = await request.app.state.graph.deprecate_vocabulary(
-        tenant=cfg.tenant,
+        tenant=security.tenant_of(request),
         name=name,
         actor=security.principal_of(request),
         reason=body.reason if body else None,

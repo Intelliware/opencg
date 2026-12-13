@@ -20,6 +20,9 @@ INGESTION = Path(__file__).resolve().parents[2] / "ingestion" / "src" / "opencg_
 ROUTE_MODULES = [
     PIPELINE / "admin_routes.py",
     PIPELINE / "graph" / "routes.py",
+    PIPELINE / "graph" / "lookup_routes.py",
+    PIPELINE / "graph" / "ontology_routes.py",
+    PIPELINE / "graph" / "ossie_routes.py",
     PIPELINE / "app.py",
     INGESTION / "server.py",
 ]
@@ -27,19 +30,8 @@ WHOLE_MODULES = [PIPELINE / "graph" / "entitlement.py"]
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 EXEMPT_PATHS = {"/readyz"}
 
-# (module file name, function) pairs not yet converted; phases 2, 3 and 6 empty it.
+# (module file name, function) pairs not yet converted; phase 6 empties it.
 PENDING: set[tuple[str, str]] = {
-    # phase 3: graph
-    ("entitlement.py", "entitle_graph"),
-    ("routes.py", "create_vocabulary"),
-    ("routes.py", "deprecate_vocabulary"),
-    ("routes.py", "get_concept"),
-    ("routes.py", "list_concepts"),
-    ("routes.py", "list_edges"),
-    ("routes.py", "merge_concepts"),
-    ("routes.py", "patch_concept"),
-    ("routes.py", "patch_edge"),
-    ("routes.py", "patch_vocabulary"),
     # phase 6: ingestion
     ("server.py", "connectors"),
 }

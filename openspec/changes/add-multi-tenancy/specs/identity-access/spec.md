@@ -98,7 +98,7 @@ Every pipeline and ingestion route SHALL take the tenant for its data access and
 
 #### Scenario: Route modules never read the configured tenant
 
-- **WHEN** the unit test suite parses the route handlers in `admin_routes.py`, `graph/routes.py`, `app.py` and the ingestion `server.py`, and all of `graph/entitlement.py`
+- **WHEN** the unit test suite parses the route handlers in `admin_routes.py`, `graph/routes.py`, `graph/lookup_routes.py`, `graph/ontology_routes.py`, `graph/ossie_routes.py`, `app.py` and the ingestion `server.py`, and all of `graph/entitlement.py`
 - **THEN** none of them reads `tenant` from the configuration object, except the `/readyz` handler
 
 #### Scenario: API key callers use the deployment tenant

@@ -27,7 +27,7 @@ Two open neighbours already set the convention this change follows. `add-chat-mo
 
 A new helper `security.tenant_of(request) -> str` (pipeline and ingestion) returns `security.auth_of(request).identity.tenant`. Every route handler, and every helper a route calls, takes its tenant from it and passes it down explicitly; stores already take `tenant=` as a keyword argument, so the change is at the call sites.
 
-`cfg.tenant` keeps these meanings only: the stub identity's tenant (`none` mode), the tenant for API keys and the legacy token, the CLI's default `--tenant`, the deployment tenant for vocabulary writes (D5), and start-up and `/readyz` (D10). A unit test parses the route modules (`admin_routes.py`, `graph/routes.py`, `app.py`, ingestion `server.py`) with `ast` and fails on any `.tenant` read from `cfg` or `app.state.cfg` inside a route handler (a function registered with a route decorator), except `/readyz`; in `graph/entitlement.py` it fails on any such read. Lifespan functions and `security.py` are out of its scope.
+`cfg.tenant` keeps these meanings only: the stub identity's tenant (`none` mode), the tenant for API keys and the legacy token, the CLI's default `--tenant`, the deployment tenant for vocabulary writes (D5), and start-up and `/readyz` (D10). A unit test parses the route modules (`admin_routes.py`, `graph/routes.py`, `graph/lookup_routes.py`, `graph/ontology_routes.py`, `graph/ossie_routes.py`, `app.py`, ingestion `server.py`) with `ast` and fails on any `.tenant` read from `cfg` or `app.state.cfg` inside a route handler (a function registered with a route decorator), except `/readyz`; in `graph/entitlement.py` it fails on any such read. Lifespan functions and `security.py` are out of its scope.
 
 **`none` mode and `POST /retrieve`.** In `none` mode `/retrieve` accepts an identity in the request body (`security.body_identity_or`, the only route that does). `tenant_of(request, body_identity=…)` validates that body tenant against the tenant list and answers `403 tenant_unknown` (with the D2 deny row) if it is not listed, so the body cannot name an arbitrary tenant or widen the metric labels. In every other mode the body identity is ignored, as today. The isolation suite covers both modes.
 
@@ -61,7 +61,7 @@ The catalogue check after the dense leg stays as the second layer, but it can no
 
 ### D5. Graph: caller's tenant everywhere, vocabulary deployment-wide
 
-Every `/graph` route, `graph/entitlement.py` and `graph_audit_log` rows use the caller's tenant. `graph/extract.py`'s `extract_for_chunk` loses its `tenant="default"` default, so every caller (the ingestion paths in D8) must name the tenant. Concept, edge and traverse lookups are already `WHERE tenant = $1`, so another tenant's concept or edge gets #25's missing-item response.
+Every `/graph` route, `graph/entitlement.py` and `graph_audit_log` rows use the caller's tenant. `graph/extract.py`'s `extract_for_chunk` loses its `tenant="default"` default, so every caller (the ingestion paths in D8) must name the tenant. Concept, edge and traverse lookups are already `WHERE tenant = $1`, and the traverse Cypher also matches `tenant` on the start vertex, the edges and the peers, so another tenant's concept or edge gets #25's missing-item response.
 
 `opencg.relationship_vocab` has no tenant column; its types are the shared schema of relationship names (as #20's ontology kinds are). Making it per tenant means re-keying a table other tables reference and seeding every new tenant, which belongs with tenant administration. In this slice, `GET /graph/vocab` stays readable by every tenant, and `POST /graph/vocab`, `PATCH /graph/vocab/{name}` and `POST /graph/vocab/{name}/deprecate` return `403 {"code": "vocab_deployment_only"}` unless the caller's tenant is `cfg.tenant`. The check lives in `security.make_guard`, which runs before any handler: for action `vocab.write` and a caller outside the deployment tenant, the guard writes an `access_audit_log` deny row (`reason = "vocab_deployment_only"`) and answers `403` before calling OPA, so OPA's decision is never asked. A vocabulary entry's description is therefore written only by the deployment tenant's admins.
 
@@ -82,6 +82,8 @@ The existing single-column foreign keys stay. Writers in `text_graph_writer.py`,
 The audit tables are append-only and carry their own `tenant` already; they get no foreign keys, since audit rows must outlive the rows they mention.
 
 Foreign keys constrain writes, not reads. Every read (`/entities`, `/audit/*`, concept lists, `/runs/recent`) stays scoped by one application `WHERE tenant = $1` until `add-tenant-row-security`; for those paths the second layer is the two-tenant suite (D11) and the AST test (D1), not the database. The composite keys and OPA (D7) are backstops for writes and for entitlement candidates.
+
+*Phase ordering:* `relationship_evidence` gets its `tenant` column in `170_tenant_keys.sql` (phase 4), so until then `load_entitlement_inputs` filters evidence through the joined edge (`ed.tenant`) and entity (`e.tenant`); phase 4 swaps the edge join for `ev.tenant`.
 
 ### D7. Policy backstop: `tenant_mismatch`
 

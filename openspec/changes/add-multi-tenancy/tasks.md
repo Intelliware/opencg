@@ -3,7 +3,7 @@
 - [x] 1.1 `packages/shared-py/src/opencg_shared/config.py`: add `TenancyCfg.tenants` (default `[tenant]`), `OPENCG__TENANCY__TENANTS` parsing handling both single-value (no comma, since `_apply_env_overrides` only splits on `,`) and comma-separated values, name validation and the "deployment tenant listed" check; tests in `packages/shared-py/tests/`
 - [x] 1.2 `security.make_guard` (shared by pipeline and ingestion): after `authenticate`, refuse an unlisted identity tenant with `403 tenant_unknown`, an `authenticate` access audit deny row built from the identity, and the auth-failure counter; before OPA, refuse `vocab.write` outside the deployment tenant with `403 vocab_deployment_only` and a deny row (design D2, D5)
 - [x] 1.3 `security.tenant_of(request, body_identity=None)` in `services/pipeline/src/opencg_pipeline/security.py` (used by ingestion too); in `none` mode `/retrieve`'s body tenant is checked against the list (`403 tenant_unknown`)
-- [ ] 1.4 (test and walker are in; its `PENDING` list, in `test_tenant_source.py`, empties as phases 2, 3 and 6 convert the handlers) AST test in `services/pipeline/tests/test_tenant_source.py` failing on any configured-tenant read inside a route handler (except `/readyz`) or anywhere in `graph/entitlement.py` (design D1)
+- [ ] 1.4 (test and walker are in; its `PENDING` list, in `test_tenant_source.py`, now holds only ingestion's `connectors`, which phase 6 converts; the walker also covers `graph/lookup_routes.py`, `ontology_routes.py` and `ossie_routes.py`) AST test in `services/pipeline/tests/test_tenant_source.py` failing on any configured-tenant read inside a route handler (except `/readyz`) or anywhere in `graph/entitlement.py` (design D1)
 - [x] 1.5 `opencg.yaml`, `.env.example`: document `OPENCG__TENANCY__TENANTS`
 
 ## 2. Catalogue and Qdrant
@@ -15,9 +15,9 @@
 
 ## 3. Graph
 
-- [ ] 3.1 `graph/routes.py`, `graph/entitlement.py`: caller's tenant on every read, write and graph audit row; `graph/extract.py` `extract_for_chunk` takes `tenant` with no default
-- [ ] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` adds `cs.tenant` and `e.tenant` predicates on its source join, `ev.tenant` and `e.tenant` on its evidence query, and selects `e.tenant` on both; `merge_concepts` (`UPDATE opencg.relationship_edge`, evidence re-point, edge delete, and `_move_concept_sources` select/delete on `concept_source`) gains tenant predicates; tenant passed to evidence and graph-state writes
-- [ ] 3.3 Unit tests for each graph route with a second-tenant caller
+- [x] 3.1 `graph/routes.py`, `graph/entitlement.py`: caller's tenant on every read, write and graph audit row; `graph/extract.py` `extract_for_chunk` takes `tenant` with no default
+- [x] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` adds `cs.tenant` and `e.tenant` predicates on its source join, `ev.tenant` and `e.tenant` on its evidence query, and selects `e.tenant` on both; `merge_concepts` (`UPDATE opencg.relationship_edge`, evidence re-point, edge delete, and `_move_concept_sources` select/delete on `concept_source`) gains tenant predicates; tenant passed to evidence and graph-state writes (the evidence query filters through the joined edge's `ed.tenant` until phase 4 adds `ev.tenant`; evidence and graph-state writes are ingestion's, phase 4)
+- [x] 3.3 Unit tests for each graph route with a second-tenant caller
 
 ## 4. Database backstop
 
