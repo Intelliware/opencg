@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { BOB_STATE, CAROL_STATE, TEST_AUTH_MODE } from "./env";
 import { expect, test } from "./fixtures";
-import { sql } from "./fixture-cli";
+import { fixture, sql } from "./fixture-cli";
 
 // The concept panel is a dialog named for its concept (or its state).
 const conceptPanel = (page: Page, name?: string | RegExp) =>
@@ -83,22 +83,31 @@ test("the concept panel shows its source documents and edits the first one's des
   pipeline,
   run,
 }) => {
-  const { catalogue } = await pipeline.runConcepts(run.id);
-  await page.goto(`/graph?tab=concepts&concept=${catalogue.concept_id}`);
-  const sources = conceptPanel(page, catalogue.name).getByRole("region", { name: "Source documents" });
-  const document = sources.getByRole("link").first();
-  await expect(document).toBeVisible();
-  const href = await document.getAttribute("href");
-  expect(href).toMatch(/^\/entities\//);
+  // Its own fixture copy: entities.spec.ts edits and resets the run's document descriptions.
+  test.setTimeout(120_000);
+  const copyId = `${run.id}-panel`;
+  fixture("create", copyId);
+  try {
+    expect(fixture("ingest", copyId)).toMatch(/Ingested \d+ files \/ [1-9]\d* chunks/);
+    const { catalogue } = await pipeline.runConcepts(copyId);
+    await page.goto(`/graph?tab=concepts&concept=${catalogue.concept_id}`);
+    const sources = conceptPanel(page, catalogue.name).getByRole("region", { name: "Source documents" });
+    const document = sources.getByRole("link").first();
+    await expect(document).toBeVisible();
+    const href = await document.getAttribute("href");
+    expect(href).toMatch(/^\/entities\//);
 
-  const text = `Edited from the concept panel ${run.id}`;
-  await sources.getByRole("button", { name: "Edit", exact: true }).click();
-  await sources.getByRole("textbox").fill(text);
-  await sources.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(sources.getByText(text)).toBeVisible();
+    const text = `Edited from the concept panel ${copyId}`;
+    await sources.getByRole("button", { name: "Edit", exact: true }).click();
+    await sources.getByRole("textbox").fill(text);
+    await sources.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(sources.getByText(text)).toBeVisible();
 
-  await page.goto(href!);
-  await expect(page.getByText(text)).toBeVisible();
+    await page.goto(href!);
+    await expect(page.getByText(text)).toBeVisible();
+  } finally {
+    fixture("remove", copyId);
+  }
 });
 
 test("a failed promote shows the policy-outage message", async ({ page, pipeline, run }) => {
