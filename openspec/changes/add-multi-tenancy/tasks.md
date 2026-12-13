@@ -35,10 +35,10 @@
 
 ## 6. Ingestion
 
-- [ ] 6.1 `pipeline_runner.py`: required `tenant` on `run` and `ingest_documents`; no configured-tenant reads inside
-- [ ] 6.2 `reextract.py`, `cli.py`: `--tenant` on `git` and `re-extract`, refused unless listed
-- [ ] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` keeps a per-tenant `deque(maxlen=100)` so tenants cannot evict each other's history (`IngestionRun` and its TS mirror unchanged)
-- [ ] 6.4 Ingestion unit tests for both tenants and the unlisted `--tenant`
+- [x] 6.1 `pipeline_runner.py`: required `tenant` on `run` and `ingest_documents`; no configured-tenant reads inside
+- [x] 6.2 `reextract.py`, `cli.py`: `--tenant` on `git` and `re-extract`, refused unless listed
+- [x] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` keeps a per-tenant `deque(maxlen=100)` so tenants cannot evict each other's history (`IngestionRun` and its TS mirror unchanged)
+- [x] 6.4 Ingestion unit tests for both tenants and the unlisted `--tenant`
 
 ## 7. Two-tenant isolation suite
 

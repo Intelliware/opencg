@@ -28,7 +28,7 @@ def test_version_filter_skips_current_and_newer():
 def test_reextract_cli_passes_filters_and_prints_summary(monkeypatch):
     captured = {}
 
-    def fake_run(cfg, *, source, since, force):
+    def fake_run(cfg, tenant, *, source, since, force):
         captured["source"] = source
         captured["since"] = since
         captured["force"] = force
@@ -52,7 +52,7 @@ def test_reextract_cli_passes_filters_and_prints_summary(monkeypatch):
 def test_reextract_cli_force_flag(monkeypatch):
     captured = {}
 
-    def fake_run(cfg, *, source, since, force):
+    def fake_run(cfg, tenant, *, source, since, force):
         captured["force"] = force
         return ReextractSummary()
 
@@ -319,7 +319,7 @@ async def test_reextract_builds_chat_through_the_registry(monkeypatch):
     monkeypatch.setattr(reextract, "extract_for_chunk", extract)
     monkeypatch.setattr(reextract, "write_text_graph", write)
 
-    summary = await reextract.reextract_chunks(cfg)
+    summary = await reextract.reextract_chunks(cfg, "default")
 
     assert summary == ReextractSummary(succeeded=1)
     chat = seen["chat"]
@@ -340,7 +340,7 @@ async def test_reextract_does_nothing_with_extraction_off(monkeypatch):
     monkeypatch.setattr(reextract, "build_chat", refuse)
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
-    assert await reextract.reextract_chunks(cfg) == ReextractSummary()
+    assert await reextract.reextract_chunks(cfg, "default") == ReextractSummary()
 
 
 def test_the_kind_prompt_moves_the_extractor_version():

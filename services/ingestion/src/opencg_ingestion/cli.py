@@ -32,6 +32,23 @@ def main() -> None:
     configure_logging("opencg-ingestion")
 
 
+_tenant_option = click.option(
+    "--tenant",
+    default=None,
+    help="Tenant to write for; must be listed in tenancy.tenants. Defaults to the deployment tenant.",
+)
+
+
+def _listed_tenant(cfg: openCGConfig, tenant: str | None) -> str:
+    tenant = tenant or cfg.tenant
+    if tenant not in cfg.tenancy.tenants:
+        listed = ", ".join(cfg.tenancy.tenants)
+        raise click.BadParameter(
+            f"{tenant!r} is not listed (tenants: {listed})", param_hint="--tenant"
+        )
+    return tenant
+
+
 def _telemetry(cfg: openCGConfig) -> None:
     """Tracing and log export before the clone, so a run's first lines are exported."""
     setup_otel(
@@ -63,8 +80,13 @@ def _telemetry(cfg: openCGConfig) -> None:
     help="Classification for every entity the run creates: public, internal or "
     "confidential:<domain>.",
 )
+@_tenant_option
 def git(
-    repo_url: str, max_documents: int | None, max_chunks: int | None, classification: str
+    repo_url: str,
+    max_documents: int | None,
+    max_chunks: int | None,
+    classification: str,
+    tenant: str | None,
 ) -> None:
     """Ingest a public git repository (clone, walk, embed)."""
     if not is_valid_classification(classification):
@@ -74,10 +96,12 @@ def git(
             param_hint="--classification",
         )
     cfg = load_config()
+    tenant = _listed_tenant(cfg, tenant)
     _telemetry(cfg)
     summary = run_sync(
         repo_url,
         cfg,
+        tenant,
         max_documents=max_documents,
         max_chunks=max_chunks,
         classification=classification,
@@ -127,7 +151,7 @@ def source(name: str, full: bool) -> None:
         config_endpoint=cfg.telemetry.otlp_endpoint,
     )
     summary = asyncio.run(
-        run_source(resolved[name].source, cfg, actor=CLI_ACTOR, use_cursor=not full)
+        run_source(resolved[name].source, cfg, cfg.tenant, actor=CLI_ACTOR, use_cursor=not full)
     )
     click.echo(_source_summary(name, summary))
 
@@ -157,13 +181,15 @@ def _source_summary(name: str, summary: IngestionSummary) -> str:
     default=False,
     help="Re-extract every selected chunk, even ones with a current extraction record.",
 )
-def re_extract(source: str | None, since: datetime | None, force: bool) -> None:
+@_tenant_option
+def re_extract(source: str | None, since: datetime | None, force: bool, tenant: str | None) -> None:
     """Re-run graph extraction over existing text chunks."""
     cfg = load_config()
+    tenant = _listed_tenant(cfg, tenant)
     _telemetry(cfg)
     started = time.perf_counter()
     with correlation_scope(f"reextract-{uuid.uuid4()}"):
-        summary = reextract_sync(cfg, source=source, since=since, force=force)
+        summary = reextract_sync(cfg, tenant, source=source, since=since, force=force)
         log.info(
             "re-extract finished",
             extra={

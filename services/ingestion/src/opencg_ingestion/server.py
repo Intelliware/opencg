@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from opencg_pipeline.providers import model_unavailable_warning
 from opencg_pipeline.registry import build_embeddings
-from opencg_pipeline.security import auth_of, make_guard, principal_of
+from opencg_pipeline.security import auth_of, make_guard, principal_of, tenant_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import (
@@ -180,15 +180,15 @@ async def readyz() -> dict:
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
-async def connectors() -> list[ConnectorStatus]:
-    cfg: openCGConfig = app.state.cfg
+async def connectors(request: Request) -> list[ConnectorStatus]:
+    tenant = tenant_of(request)
     sources: dict[str, ResolvedSource] = getattr(app.state, "sources", {})
     scheduler: Scheduler | None = getattr(app.state, "scheduler", None)
     running = scheduler.running if scheduler else set()
     states: dict | None = {}
     if sources:
         try:
-            states = await app.state.state_store.load_all(cfg.tenant)
+            states = await app.state.state_store.load_all(tenant)
         except Exception as exc:
             log.warning("could not read connector_state for /connectors: %s", exc)
             states = None
@@ -200,7 +200,7 @@ async def connectors() -> list[ConnectorStatus]:
             status_of(
                 r.source,
                 (states or {}).get(name),
-                tenant=cfg.tenant,
+                tenant=tenant,
                 running=name in running,
                 enabled=enabled,
                 state_known=states is not None,
@@ -226,6 +226,7 @@ async def run_configured(source, trigger: str) -> None:
     runs: RunStore = app.state.runs
     # `repo` stays empty: a configured URL is not exposed (design D10).
     run = await runs.add(
+        tenant=cfg.tenant,
         connector=source.connector,
         repo=None,
         source=source.name,
@@ -235,7 +236,9 @@ async def run_configured(source, trigger: str) -> None:
     )
     await runs.update(run.run_id, status="running")
     try:
-        summary = await run_source(source, cfg, run_id=run.run_id, actor=SCHEDULER_ACTOR)
+        summary = await run_source(
+            source, cfg, cfg.tenant, run_id=run.run_id, actor=SCHEDULER_ACTOR
+        )
     except Exception as exc:
         await runs.update(run.run_id, status="failed", error=str(exc), finished=True)
         raise
@@ -278,7 +281,9 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
         raise HTTPException(
             status_code=422, detail={"code": "repo_url_rejected", "message": str(exc)}
         ) from exc
+    tenant = tenant_of(request)
     run = await runs.add(
+        tenant=tenant,
         connector="git",
         repo=req.repo_url,
         classification=req.classification,
@@ -298,6 +303,7 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                 summary = await ingest_run(
                     req.repo_url,
                     cfg,
+                    tenant,
                     run_id=run.run_id,
                     classification=req.classification,
                     actor=actor,
@@ -359,5 +365,5 @@ async def induce_kinds(req: KindInduceRequest, bg: BackgroundTasks) -> dict:
 
 
 @app.get("/runs/recent", response_model=list[IngestionRun])
-async def runs_recent() -> list[IngestionRun]:
-    return await app.state.runs.list_recent()
+async def runs_recent(request: Request) -> list[IngestionRun]:
+    return await app.state.runs.list_recent(tenant_of(request))

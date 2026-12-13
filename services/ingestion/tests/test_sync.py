@@ -22,7 +22,7 @@ def _source(**overrides) -> IngestionSourceCfg:
 
 async def _run(source, cfg, **kwargs):
     kwargs.setdefault("actor", sync.SCHEDULER_ACTOR)
-    return await sync.run_source(source, cfg, **kwargs)
+    return await sync.run_source(source, cfg, "default", **kwargs)
 
 
 def _items(plan, *paths: str, **item_kwargs) -> None:
@@ -265,7 +265,7 @@ async def test_an_empty_change_set_ingests_nothing(world, quiet_cfg, fixture_pla
 
 async def test_one_off_runs_keep_no_state(world, quiet_cfg, fixture_plan):
     _items(fixture_plan, "a.md")
-    await sync.run_source(_source(), quiet_cfg, transient=True)
+    await sync.run_source(_source(), quiet_cfg, "default", transient=True)
     assert world.states == {}
     assert world.audit == []
 
@@ -476,7 +476,7 @@ async def test_a_configured_sources_options_are_redacted(world, quiet_cfg, fixtu
 async def test_a_one_off_error_is_unchanged(world, quiet_cfg, fixture_plan):
     fixture_plan.list_error = "clone of https://example.com/x.git refused"
     with pytest.raises(RuntimeError, match="clone of https://example.com/x.git refused") as info:
-        await sync.run_source(_source(), quiet_cfg, transient=True)
+        await sync.run_source(_source(), quiet_cfg, "default", transient=True)
     assert not isinstance(info.value, sync.SourceRunError)
 
 

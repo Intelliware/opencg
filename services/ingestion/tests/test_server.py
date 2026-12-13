@@ -31,7 +31,7 @@ def make_client(monkeypatch):
         async def default_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
             return IngestionSummary(parents=1, chunks=2, tombstoned=3)
 
-        async def chosen_ingest(repo_url: str, cfg: openCGConfig, **_kwargs):
+        async def chosen_ingest(repo_url: str, cfg: openCGConfig, tenant: str, **_kwargs):
             if ingest is None:
                 return await default_ingest(repo_url, cfg)
             return await ingest(repo_url, cfg)
@@ -163,7 +163,7 @@ def test_invalid_classification_is_400_and_queues_nothing(make_client):
 def test_classified_run_records_classification_and_requester(make_client):
     seen = {}
 
-    async def ingest(repo_url, cfg, **kwargs):
+    async def ingest(repo_url, cfg, tenant, **kwargs):
         seen.update(kwargs)
         return IngestionSummary(parents=1, chunks=2)
 
@@ -384,13 +384,13 @@ async def test_a_scheduled_run_is_listed_without_its_url(make_client, monkeypatc
     cfg = _with_sources(client, HANDBOOK)
     seen = {}
 
-    async def run_source(source, cfg_, **kwargs):
+    async def run_source(source, cfg_, tenant, **kwargs):
         seen.update(kwargs)
         return IngestionSummary(parents=2, chunks=5, tombstoned=1, embed_errors=2)
 
     monkeypatch.setattr(srv, "run_source", run_source)
     await srv.run_configured(cfg.ingestion.sources[0], "schedule")
-    run = (await client.app.state.runs.list_recent())[0]
+    run = (await client.app.state.runs.list_recent("default"))[0]
     assert (run.source, run.trigger, run.repo) == ("handbook", "schedule", None)
     assert (run.requested_by, run.connector, run.status) == ("opencg-scheduler", "git", "succeeded")
     assert (run.parents, run.chunks, run.tombstoned, run.embed_errors) == (2, 5, 1, 2)
@@ -404,13 +404,13 @@ async def test_a_failed_scheduled_run_records_the_redacted_error(make_client, mo
     client = make_client()
     cfg = _with_sources(client, HANDBOOK)
 
-    async def run_source(source, cfg_, **kwargs):
+    async def run_source(source, cfg_, tenant, **kwargs):
         raise SourceRunError("clone of <options.repo_url> failed")
 
     monkeypatch.setattr(srv, "run_source", run_source)
     with pytest.raises(SourceRunError):
         await srv.run_configured(cfg.ingestion.sources[0], "retry")
-    run = (await client.app.state.runs.list_recent())[0]
+    run = (await client.app.state.runs.list_recent("default"))[0]
     assert (run.status, run.trigger) == ("failed", "retry")
     assert run.error == "clone of <options.repo_url> failed"
 
@@ -659,3 +659,27 @@ def test_induce_needs_graph_write(make_client, monkeypatch):
 
     monkeypatch.setattr(srv.ontology, "induce", induce)
     assert client.post("/ontology/induce", json={"source": "handbook"}).status_code == 403
+
+
+def test_run_history_is_per_tenant(make_client, monkeypatch):
+    seen: list[str] = []
+
+    async def ingest(repo_url, cfg, **_kwargs):
+        return IngestionSummary(parents=1, chunks=1)
+
+    async def tenant_ingest(repo_url, cfg, tenant, **_kwargs):
+        seen.append(tenant)
+        return IngestionSummary(parents=1, chunks=1)
+
+    client = make_client(ingest)
+    monkeypatch.setattr(srv, "ingest_run", tenant_ingest)
+    monkeypatch.setattr(srv, "tenant_of", lambda request: request.headers["x-test-tenant"])
+
+    body = {"repo_url": "https://example.com/x.git"}
+    assert client.post("/run/git", json=body, headers={"x-test-tenant": "acme"}).status_code == 200
+
+    acme = client.get("/runs/recent", headers={"x-test-tenant": "acme"}).json()
+    other = client.get("/runs/recent", headers={"x-test-tenant": "default"}).json()
+    assert [r["repo"] for r in acme] == ["https://example.com/x.git"]
+    assert other == []
+    assert seen == ["acme"]

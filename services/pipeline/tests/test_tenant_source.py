@@ -30,11 +30,8 @@ WHOLE_MODULES = [PIPELINE / "graph" / "entitlement.py"]
 HTTP_VERBS = {"get", "post", "put", "patch", "delete"}
 EXEMPT_PATHS = {"/readyz"}
 
-# (module file name, function) pairs not yet converted; phase 6 empties it.
-PENDING: set[tuple[str, str]] = {
-    # phase 6: ingestion
-    ("server.py", "connectors"),
-}
+# (module file name, function) pairs not yet converted; empty since phase 6.
+PENDING: set[tuple[str, str]] = set()
 
 
 def _is_route(fn: ast.AST) -> tuple[bool, str | None]:

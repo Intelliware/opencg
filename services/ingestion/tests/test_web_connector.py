@@ -705,12 +705,12 @@ async def test_a_deletion_is_tombstoned_with_audit_rows(site, world, quiet_cfg):
     site.page(START, _html("a"))
     site.page(f"{START}a", _html(body="a page"))
     source = _cfg_source()
-    await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     parent = stable_entity_id("default", f"{PREFIX}{START}a")
     assert world.entities[parent]["tombstoned"] is False
 
     site.routes.pop(f"{START}a")
-    summary = await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    summary = await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     assert summary.tombstoned >= 2  # the page and its chunk
     assert world.entities[parent]["tombstoned"] is True
     rows = [r for r in world.audit if r["action"] == "entity.tombstone"]
@@ -723,14 +723,14 @@ async def test_a_failing_page_holds_the_cursor(site, world, quiet_cfg):
     site.page(START, _html("a"))
     site.page(f"{START}a", _html())
     source = _cfg_source()
-    await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     cursor = world.states[("default", "handbook")].cursor
     site.status(f"{START}a", 503)
     site.page(START, _html("a", body="changed"))
     before = _sample(
         "opencg_ingestion_skipped_total", {"connector": "web", "reason": "fetch_error"}
     )
-    await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     assert world.states[("default", "handbook")].cursor == cursor
     after = _sample("opencg_ingestion_skipped_total", {"connector": "web", "reason": "fetch_error"})
     assert after == before + 1
@@ -741,9 +741,9 @@ async def test_a_failing_page_holds_the_cursor(site, world, quiet_cfg):
 async def test_an_unchanged_site_ingests_nothing(site, world, quiet_cfg):
     site.page(START, _html())
     source = _cfg_source()
-    await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     opens = world.vector_opens
-    summary = await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    summary = await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     assert summary.unchanged is True
     assert world.vector_opens == opens
 
@@ -754,7 +754,7 @@ async def test_a_binary_is_counted_as_unsupported(site, world, quiet_cfg):
     site.routes[f"{START}download"] = Route(200, b"\x89PNG", {"Content-Type": "image/png"})
     labels = {"connector": "web", "reason": "unsupported"}
     before = _sample("opencg_ingestion_skipped_total", labels)
-    await sync.run_source(_cfg_source(), quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(_cfg_source(), quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     assert _sample("opencg_ingestion_skipped_total", labels) == before + 1
 
 
@@ -769,7 +769,7 @@ async def test_a_host_maps_to_a_classification(site, world, quiet_cfg):
     )
     labels = {"connector": "web", "reason": "unmapped_classification"}
     before = _sample("opencg_ingestion_skipped_total", labels)
-    await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+    await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     hr = world.entities[stable_entity_id("default", f"{PREFIX}{other}/hr/")]
     assert hr["classification"] == "confidential:hr"
     chunks = [e for e in world.entities.values() if e.get("parent_entity_id") == hr["entity_id"]]
@@ -784,7 +784,7 @@ async def test_a_failed_runs_error_hides_the_host(site, world, quiet_cfg):
     site.routes["https://intranet.example.com/handbook/"] = Route(error=httpx.ConnectTimeout)
     source = _cfg_source(start_urls=[start])
     with pytest.raises(sync.SourceRunError) as excinfo:
-        await sync.run_source(source, quiet_cfg, actor=sync.SCHEDULER_ACTOR)
+        await sync.run_source(source, quiet_cfg, "default", actor=sync.SCHEDULER_ACTOR)
     state = world.states[("default", "handbook")]
     assert state.last_status == "failed"
     for text in (state.last_error, str(excinfo.value)):

@@ -671,6 +671,12 @@ class openCGConfig(BaseModel):
             raise ValueError("retrieval.rerank.enabled is true but providers.rerank is not set")
         return self
 
+    def for_tenant(self, tenant: str) -> openCGConfig:
+        """A copy of this config acting for `tenant`, which must be one of `tenancy.tenants`."""
+        if tenant not in self.tenancy.tenants:
+            raise ValueError(f"tenant {tenant!r} is not in tenancy.tenants {self.tenancy.tenants}")
+        return self.model_copy(update={"tenant": tenant})
+
     def embeddings_endpoint(self) -> ProviderEndpoint:
         """The endpoint embedding clients use, with its adapter resolved.
 

@@ -1,4 +1,4 @@
-"""In-memory run history. Capped, thread-safe via asyncio lock.
+"""In-memory run history. Capped per tenant, thread-safe via asyncio lock.
 
 Durability across container restarts is explicitly deferred to the
 background-enrichment follow-up change (see
@@ -19,12 +19,14 @@ from opencg_shared import IngestionRun, IngestionRunStatus, IngestionRunTrigger
 class RunStore:
     def __init__(self, *, cap: int = 100) -> None:
         self._cap = cap
-        self._runs: deque[IngestionRun] = deque(maxlen=cap)
+        # One deque per tenant, so a busy tenant cannot evict another's history.
+        self._runs: dict[str, deque[IngestionRun]] = {}
         self._lock = asyncio.Lock()
 
     async def add(
         self,
         *,
+        tenant: str,
         connector: str,
         repo: str | None,
         classification: str = "internal",
@@ -44,7 +46,7 @@ class RunStore:
             trigger=trigger,
         )
         async with self._lock:
-            self._runs.appendleft(run)
+            self._runs.setdefault(tenant, deque(maxlen=self._cap)).appendleft(run)
         return run
 
     async def update(
@@ -63,44 +65,45 @@ class RunStore:
         concepts_kinded: int | None = None,
     ) -> IngestionRun | None:
         async with self._lock:
-            for i, r in enumerate(self._runs):
-                if r.run_id != run_id:
-                    continue
-                # Build a new copy because pydantic models are mutable but
-                # callers might be iterating.
-                updates: dict = {}
-                if status is not None:
-                    updates["status"] = status
-                if parents is not None:
-                    updates["parents"] = parents
-                if chunks is not None:
-                    updates["chunks"] = chunks
-                if tombstoned is not None:
-                    updates["tombstoned"] = tombstoned
-                if error is not None:
-                    updates["error"] = error
-                if embed_errors is not None:
-                    updates["embed_errors"] = embed_errors
-                for key, value in (
-                    ("kinds_created", kinds_created),
-                    ("kinds_reused", kinds_reused),
-                    ("concepts_kinded", concepts_kinded),
-                ):
-                    if value is not None:
-                        updates[key] = value
-                if finished:
-                    updates["finished_at"] = datetime.now(tz=UTC)
-                new = r.model_copy(update=updates)
-                self._runs[i] = new
-                return new
+            for runs in self._runs.values():
+                for i, r in enumerate(runs):
+                    if r.run_id != run_id:
+                        continue
+                    # Build a new copy because pydantic models are mutable but
+                    # callers might be iterating.
+                    updates: dict = {}
+                    if status is not None:
+                        updates["status"] = status
+                    if parents is not None:
+                        updates["parents"] = parents
+                    if chunks is not None:
+                        updates["chunks"] = chunks
+                    if tombstoned is not None:
+                        updates["tombstoned"] = tombstoned
+                    if error is not None:
+                        updates["error"] = error
+                    if embed_errors is not None:
+                        updates["embed_errors"] = embed_errors
+                    for key, value in (
+                        ("kinds_created", kinds_created),
+                        ("kinds_reused", kinds_reused),
+                        ("concepts_kinded", concepts_kinded),
+                    ):
+                        if value is not None:
+                            updates[key] = value
+                    if finished:
+                        updates["finished_at"] = datetime.now(tz=UTC)
+                    new = r.model_copy(update=updates)
+                    runs[i] = new
+                    return new
         return None
 
-    async def list_recent(self) -> list[IngestionRun]:
+    async def list_recent(self, tenant: str) -> list[IngestionRun]:
         async with self._lock:
-            return list(self._runs)
+            return list(self._runs.get(tenant, ()))
 
     def __len__(self) -> int:
-        return len(self._runs)
+        return sum(len(runs) for runs in self._runs.values())
 
     def __iter__(self) -> Iterator[IngestionRun]:
-        return iter(list(self._runs))
+        return iter([run for runs in self._runs.values() for run in runs])
