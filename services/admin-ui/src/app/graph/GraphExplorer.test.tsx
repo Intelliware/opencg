@@ -1,79 +1,76 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The canvas library touches window on import; the detail column is what is under test.
-vi.mock("react-force-graph-2d", () => ({ default: () => null }));
-vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+// The canvas stands in as a list of node buttons, so a click reaches onNodeClick.
+vi.mock("react-force-graph-2d", () => ({
+  default: ({
+    graphData,
+    onNodeClick,
+  }: {
+    graphData: { nodes: { id: string; name: string }[] };
+    onNodeClick: (node: { id: string }) => void;
+  }) => (
+    <ul>
+      {graphData.nodes.map((node) => (
+        <li key={node.id}>
+          <button type="button" onClick={() => onNodeClick(node)}>
+            {node.name}
+          </button>
+        </li>
+      ))}
+    </ul>
+  ),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
-import { GraphExplorer } from "./GraphExplorer";
+const panel = vi.hoisted(() => ({ conceptId: null as string | null, open: vi.fn() }));
+vi.mock("@/lib/concept-panel", () => ({ useConceptPanel: () => panel }));
 
-const concept = {
-  concept_id: "c1",
-  tenant: "acme",
-  name: "Catalogue",
-  state: "confirmed",
-  confidence: 0.9,
-  aliases: [],
-  updated_at: "2026-12-01T00:00:00Z",
-};
+const { GraphExplorer } = await import("./GraphExplorer");
 
-/** The traverse succeeds; the detail card's request answers with `detailStatus`. */
-function stubPipeline(detailStatus: number) {
+const node = (id: string, name: string) => ({ concept_id: id, name, state: "confirmed" });
+const traversed: string[] = [];
+
+beforeEach(() => {
+  panel.conceptId = null;
+  panel.open.mockReset();
+  traversed.length = 0;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      if (url.startsWith("/api/proxy/graph/traverse")) return Response.json({ nodes: [concept], edges: [] });
-      if (detailStatus >= 400) return new Response("{}", { status: detailStatus });
-      return Response.json({ ...concept, dedupe_key: "catalogue", created_at: concept.updated_at, neighbours_confirmed: [], neighbours_candidate: [] });
+      const focus = new URL(url, "http://x").searchParams.get("concept_id") ?? "";
+      traversed.push(focus);
+      return Response.json({ nodes: [node("c1", "Ledger"), node("c2", "General ledger")], edges: [] });
     }),
   );
-}
-
-const show = () =>
-  render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
-
-const placeholder = () => document.querySelector("aside[aria-hidden]");
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
+afterEach(() => vi.unstubAllGlobals());
 
-describe("GraphExplorer's detail column", () => {
-  it("is held from the first render when the URL has a focus", () => {
-    stubPipeline(200);
-    show();
-    expect(placeholder()).not.toBeNull();
+describe("GraphExplorer and the concept panel", () => {
+  it("has no inline detail column", async () => {
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    await screen.findByRole("button", { name: "Ledger" });
+    expect(document.querySelector("aside")).toBeNull();
   });
 
-  it("is replaced by the card once it arrives", async () => {
-    stubPipeline(200);
-    show();
-    await waitFor(() => expect(screen.getByText("Catalogue")).toBeInTheDocument());
-    expect(placeholder()).toBeNull();
+  it("opens the panel from a node and refocuses the map on it", async () => {
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "General ledger" }));
+    expect(panel.open).toHaveBeenCalledWith("c2", expect.any(HTMLElement));
+    await waitFor(() => expect(traversed).toContain("c2"));
   });
 
-  it.each([
-    ["missing", 404],
-    ["forbidden", 403],
-  ])("stops waiting when the concept is %s, rather than shimmering forever", async (_, status) => {
-    stubPipeline(status);
-    show();
-    await waitFor(() => expect(placeholder()).toBeNull());
-  });
-
-  it("stops waiting when the request fails outright", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.startsWith("/api/proxy/graph/traverse")) return Response.json({ nodes: [concept], edges: [] });
-        throw new TypeError("Failed to fetch");
-      }),
-    );
-    show();
-    await waitFor(() => expect(placeholder()).toBeNull());
+  it("follows the panel when it walks to another concept", async () => {
+    const view = render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    await screen.findByRole("button", { name: "Ledger" });
+    panel.conceptId = "c2";
+    view.rerender(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    await waitFor(() => expect(traversed.at(-1)).toBe("c2"));
   });
 });

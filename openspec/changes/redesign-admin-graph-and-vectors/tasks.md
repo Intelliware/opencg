@@ -15,27 +15,27 @@
 
 ## 3. Graph API: names, descriptions, evidence and facets (pipeline, shared)
 
-- [ ] 3.1 In `storage/graph.py`, add the concepts' projected names and descriptions to `list_edges` items from `add-graph-entitlement`'s projection, and `evidence` (`entity_id`, `title`, `source_uri`, `document_id`, `document_title`, `heading_path`, `span`) to edge items and neighbours, for the entitled, current evidence rows only (design D5, D17). Verify with fake `_Pool` / `_Conn` tests that record the SQL and arguments
+- [ ] 3.1 In `storage/graph.py`, add the concepts' projected names and descriptions to `list_edges` items from `add-graph-entitlement`'s projection, and `evidence` (`entity_id`, `title`, `source_uri`, `document_id`, `document_title`, `heading_path`, `span`) to edge items and neighbours, for the entitled, current evidence rows only (design D5, D17). Verify with fake `_Pool` / `_Conn` tests that record the SQL and arguments Done for `Neighbour` (the concept panel); edge list items come with 4b.1.
 - [ ] 3.2 Add pipeline tests on #25's `confidential:legal` fixture: a reader without `legal` gets projected names and descriptions, only public evidence and no confidential span or count; a caller with `legal` gets both. Verify with `uv run pytest services/pipeline`
 - [ ] 3.3 Add `document_id`, `extractor_version`, `sort` (`document`, `confidence`, `newest`, `type`) and `include=facets` (counts by type, document and extractor; confidence minimum and maximum) to `GET /graph/edges`, over #25's visible window (design D18). Verify with fake `_Pool` / `_Conn` tests for each parameter and a facets test where hidden edges aren't counted
-- [ ] 3.4 Add the fields to `RelationshipEdge` list items and `Neighbour` in `packages/shared` and the Python mirrors, and document them in `docs/API.md`. Verify with `pnpm -r typecheck`
-- [ ] 3.5 Add `sources` (`entity_id`, `title`, `document_id`, `document_title`) to `GET /graph/concepts/{id}` from #25's entitled current concept sources, most recent first, with the shared type and `docs/API.md` (design D24). Verify with a fake `_Pool` / `_Conn` test and a `confidential:legal` fixture test that a reader sees only public sources
+- [ ] 3.4 Add the fields to `RelationshipEdge` list items and `Neighbour` in `packages/shared` and the Python mirrors, and document them in `docs/API.md`. Verify with `pnpm -r typecheck` Done for `Neighbour` and `ConceptDetail.sources`; edge list items come with 4b.1.
+- [x] 3.5 Add `sources` (`entity_id`, `title`, `document_id`, `document_title`) to `GET /graph/concepts/{id}` from #25's entitled current concept sources, most recent first, with the shared type and `docs/API.md` (design D24). Verify with a fake `_Pool` / `_Conn` test and a `confidential:legal` fixture test that a reader sees only public sources
 - [ ] 3.6 Check whether re-extraction revives a candidate tombstoned by Reject, and record the answer in design.md's risks (design D21). Verify with an ingestion unit test that pins today's behaviour
 
 ## 4. Map and concepts (admin UI)
 
 - [ ] 4.1 Pick the default focus on the server from `GET /graph/edges` (confirmed, then candidate with candidates on and a note, then a list-first empty state) (design D3). Verify with vitest for each of the four cases
 - [ ] 4.2 Add `MapConceptList` and `MapLegend` with stories, the canvas's `role="img"` label, and the "Show candidate relationships" switch (design D4). Verify with a vitest that activating a list row focuses the concept as a node click does
-- [ ] 4.3 Add `ConceptPicker` and `EditTypeDialog` with stories, replacing both `window.prompt()` calls and using `surface-admin-write-errors`' helper (design D7); add a vitest that fails if `prompt(` appears in `src/`. Verify with `pnpm --filter @opencg/admin-ui test`
+- [ ] 4.3 Add `ConceptPicker` and `EditTypeDialog` with stories, replacing both `window.prompt()` calls and using `surface-admin-write-errors`' helper (design D7); add a vitest that fails if `prompt(` appears in `src/`. Verify with `pnpm --filter @opencg/admin-ui test` `ConceptPicker` is in (the panel's Merge into…); `EditTypeDialog` and the `prompt(` check remain.
 
 ## 4a. Concept panel (admin UI)
 
-- [ ] 4a.1 If #36 or #26 has already added `ConceptPanel`, rebase onto it and extend it here instead of adding a second one (design D24). Verify that `src/components/` has one `ConceptPanel`
-- [ ] 4a.2 Add `ConceptPanel` on `ui/sheet.tsx` (`side="right"`, `max-w-md` from 768 px over a transparent overlay, full width over a dimmed one below), after Tailwind Plus's "File details example" layout or built from scratch, as the owner decides (Open Question 9). Include header, sections, sources, relationships as sentences, and a sticky footer. Add `EvidenceQuote` here with stories (span, no span, long span, several sources), for both the panel and candidate rows (design D17). Add stories: loading, full, candidate concept, no relationships, unavailable, policy outage, editing and phone. Verify with `make storybook-a11y`
-- [ ] 4a.3 Add the URL state: `concept=<id>` with `pushState` on open, `replaceState` and an in-panel stack of 10 on swap, `history.back()` or `replaceState` on close (design D24). Verify with vitest on open, swap, panel Back, browser Back, close and a directly opened link
-- [ ] 4a.4 Add the states: skeleton, "Concept not available" with no name for a 404, policy-outage and generic errors with Retry. Verify with vitest for 404, 503 `policy_unavailable` and 500
-- [ ] 4a.5 Add the footer actions through `adminWrite()`, with `ConfirmDialog` for Tombstone, the in-panel Edit form, Merge into…, Open in map, and Open full page only when #26's page exists. Verify with vitest on each request and on the hidden Open full page
-- [ ] 4a.6 Open the panel from map nodes, `MapConceptList` (with refocus), Concepts rows, both names in candidate sentences and relationship names inside the panel; remove the map's inline detail column and retire `ConceptDetail.tsx`. Verify with vitest that each trigger sets `concept=` and that focus returns to the trigger on close
+- [x] 4a.1 If #36 or #26 has already added `ConceptPanel`, rebase onto it and extend it here instead of adding a second one (design D24). Verify that `src/components/` has one `ConceptPanel`
+- [x] 4a.2 Add `ConceptPanel` on `ui/sheet.tsx` (`side="right"`, `max-w-md` from 768 px over a transparent overlay, full width over a dimmed one below), after Tailwind Plus's "File details example" layout or built from scratch, as the owner decides (Open Question 9). Include header, sections, sources, relationships as sentences, and a sticky footer. Add `EvidenceQuote` here with stories (span, no span, long span, several sources), for both the panel and candidate rows (design D17). Add stories: loading, full, candidate concept, no relationships, unavailable, policy outage, editing and phone. Verify with `make storybook-a11y`
+- [x] 4a.3 Add the URL state: `concept=<id>` with `pushState` on open, `replaceState` and an in-panel stack of 10 on swap, `history.back()` or `replaceState` on close (design D24). Verify with vitest on open, swap, panel Back, browser Back, close and a directly opened link
+- [x] 4a.4 Add the states: skeleton, "Concept not available" with no name for a 404, policy-outage and generic errors with Retry. Verify with vitest for 404, 503 `policy_unavailable` and 500
+- [x] 4a.5 Add the footer actions through `adminWrite()`, with `ConfirmDialog` for Tombstone, the in-panel Edit form, Merge into…, Open in map, and Open full page only when #26's page exists. Verify with vitest on each request and on the hidden Open full page
+- [ ] 4a.6 Open the panel from map nodes, `MapConceptList` (with refocus), Concepts rows, both names in candidate sentences and relationship names inside the panel; remove the map's inline detail column and retire `ConceptDetail.tsx`. Verify with vitest that each trigger sets `concept=` and that focus returns to the trigger on close Done for map nodes, the map's search, Concepts rows and relationship names, and `ConceptDetail.tsx` is retired; `MapConceptList` comes with 4.2 and candidate names with 4b.1.
 
 ## 4b. Candidate review (admin UI)
 
@@ -70,9 +70,9 @@
 
 ## 7b. Source documents: descriptions, understanding and rating (owner request 2026-12-11)
 
-- [ ] 7b.1 In `ConceptPanel`'s source documents, show each document's description, and (after `add-document-understanding`) its quality badge; read the first document's `GET /entities/{id}` for its description, understanding and quality
-- [ ] 7b.2 Reuse `DescriptionEditor` from `add-entity-descriptions` for admins and `UnderstandingCard` with `RatingControl` from `add-document-understanding` on the first source document; whichever change lands last wires them in
-- [ ] 7b.3 Stories (admin, reader, no understanding, hidden first source) and e2e for editing and rating from the panel
+- [x] 7b.1 In `ConceptPanel`'s source documents, show each document's description, and (after `add-document-understanding`) its quality badge; read the first document's `GET /entities/{id}` for its description, understanding and quality
+- [x] 7b.2 Reuse `DescriptionEditor` from `add-entity-descriptions` for admins and `UnderstandingCard` with `RatingControl` from `add-document-understanding` on the first source document; whichever change lands last wires them in
+- [ ] 7b.3 Stories (admin, reader, no understanding, hidden first source) and e2e for editing and rating from the panel Stories and the description-editing e2e are in; the rating e2e remains.
 
 ## 8. Archive
 

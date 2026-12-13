@@ -40,6 +40,9 @@ class FakeGraphStore:
         *,
         content_hash: str = "h1",
         tombstoned: bool = False,
+        title: str | None = None,
+        parent: str | None = None,
+        heading_path: str | None = None,
     ) -> None:
         self.entities[entity_id] = {
             "content_hash": content_hash,
@@ -47,6 +50,9 @@ class FakeGraphStore:
             "source": "git",
             "source_uri": f"git://repo/{entity_id}",
             "tombstoned_at": T0 if tombstoned else None,
+            "title": title,
+            "parent": parent,
+            "heading_path": heading_path,
         }
 
     def add_concept(
@@ -115,6 +121,7 @@ class FakeGraphStore:
         state: str = "candidate",
         relationship_type: str = "depends_on",
         bound: bool = True,
+        spans: dict[str, str] | None = None,
     ) -> None:
         now = self._next()
         self.edges[edge_id] = {
@@ -138,6 +145,7 @@ class FakeGraphStore:
                     "edge_id": edge_id,
                     "entity_id": entity_id,
                     "confidence": confidence,
+                    "span": (spans or {}).get(entity_id),
                     "extractor_version": f"ev-{entity_id}",
                     "created_at": self._next(),
                     "entity_content_hash": entity["content_hash"] if bound else None,
@@ -272,7 +280,15 @@ class FakeGraphStore:
 
     def _entity_columns(self, entity_id: str) -> dict[str, Any]:
         entity = self.entities[entity_id]
-        return {k: entity[k] for k in ("content_hash", "classification", "source", "source_uri")}
+        parent = self.entities.get(entity["parent"]) if entity["parent"] else None
+        return {
+            **{k: entity[k] for k in ("content_hash", "classification", "source", "source_uri")},
+            "entity_title": entity["title"],
+            "entity_parent_id": entity["parent"],
+            "heading_path": entity["heading_path"],
+            "parent_title": parent["title"] if parent else None,
+            "parent_classification": parent["classification"] if parent else None,
+        }
 
     async def get_concept_row(self, *, tenant, concept_id):
         concept = self.concepts.get(concept_id)

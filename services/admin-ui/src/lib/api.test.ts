@@ -33,7 +33,7 @@ const {
   getGraphConcept,
 } = await import("./api");
 const { PolicyUnavailableError } = await import("./policy");
-const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
+const { DELETE, GET: getEntityRoute, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -146,6 +146,18 @@ describe("pipeline calls in oidc mode", () => {
     expect(url).toMatch(/\/entities\/e1$/);
     expect(init.method).toBe("PATCH");
     expect(init.body).toBe('{"description":"New."}');
+    expect(sentAuthorization()).toBe("Bearer alice-token");
+  });
+
+  it("forwards an entity read with the token and passes a 404 through", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(Response.json({ detail: "entity not found" }, { status: 404 }));
+    const res = await getEntityRoute(new Request("http://x"), { params: Promise.resolve({ id: "e/1" }) });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ detail: "entity not found" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/entities\/e%2F1$/);
+    expect(init.method ?? "GET").toBe("GET");
     expect(sentAuthorization()).toBe("Bearer alice-token");
   });
 

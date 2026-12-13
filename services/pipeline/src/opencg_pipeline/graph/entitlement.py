@@ -7,6 +7,7 @@ Every `/graph` route that returns a concept or an edge goes through this module
                                concept_ids=[...], edges=[edge_row, ...])
     view.project_concept(row)  # projected copy, or None when hidden
     view.project_edge(row)     # projected copy with evidence_entity_ids, or None
+    view.concept_sources(id) / view.edge_evidence(row)  # entitled source/evidence refs
     view.concept_visible(id) / view.edge_visible(row)
     view.concept_exists(id)    # known to the store, visible or not
     view.revision              # the entitlement decision's policy revision
@@ -127,6 +128,30 @@ def _empty_ontology() -> dict[str, Any]:
     }
 
 
+def _entity_ref(row: Mapping[str, Any]) -> dict[str, Any]:
+    """An entitled entity and the document it belongs to.
+
+    The parent document is named only when it has the entity's classification,
+    so a title is never read from a document the caller wasn't decided on.
+    """
+    entity_id = str(row["entity_id"])
+    title = row.get("entity_title")
+    parent = row.get("entity_parent_id")
+    if parent and row.get("parent_classification") == row.get("classification"):
+        return {
+            "entity_id": entity_id,
+            "title": title,
+            "document_id": str(parent),
+            "document_title": row.get("parent_title"),
+        }
+    return {
+        "entity_id": entity_id,
+        "title": title,
+        "document_id": entity_id,
+        "document_title": title,
+    }
+
+
 def _sort_key(value: Any) -> Any:
     # Newest first; rows without a timestamp sort last.
     return (value is not None, value)
@@ -244,6 +269,28 @@ class GraphView:
         projected["confidence"] = max(confidences) if confidences else 0.0
         projected["extractor_version"] = rows[0].get("extractor_version")
         return projected
+
+    def concept_sources(self, concept_id: str) -> list[dict[str, Any]]:
+        """The concept's entitled current sources, most recent first, one per entity."""
+        refs: dict[str, dict[str, Any]] = {}
+        for row in self._sources.get(str(concept_id), []):
+            refs.setdefault(str(row["entity_id"]), {**_entity_ref(row)})
+        return list(refs.values())
+
+    def edge_evidence(self, edge: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The edge's entitled current evidence, in `evidence_entity_ids` order."""
+        refs: dict[str, dict[str, Any]] = {}
+        for row in self._evidence.get(str(edge["edge_id"]), []):
+            refs.setdefault(
+                str(row["entity_id"]),
+                {
+                    **_entity_ref(row),
+                    "source_uri": row.get("source_uri"),
+                    "heading_path": row.get("heading_path"),
+                    "span": row.get("span"),
+                },
+            )
+        return list(refs.values())
 
     # --- add-domain-ontology -------------------------------------------------
 

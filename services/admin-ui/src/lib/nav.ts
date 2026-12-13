@@ -73,3 +73,9 @@ export function isActivePath(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
+
+/**
+ * The full concept page's path for an ID, once a page exists (the ontology
+ * admin UI sets it); until then the concept panel hides "Open full page".
+ */
+export const CONCEPT_PAGE: ((conceptId: string) => string) | null = null;

@@ -241,10 +241,14 @@ async def test_load_entitlement_inputs_uses_two_queries():
     concept_sql, concept_args = conn.calls[0]
     assert "LEFT JOIN opencg.concept_source" in concept_sql
     assert "JOIN opencg.entity" in concept_sql
+    assert "p.entity_id = e.parent_entity_id" in concept_sql
+    assert "p.classification AS parent_classification" in concept_sql
     assert concept_args == ("default", [C1, C2])
     evidence_sql, evidence_args = conn.calls[1]
     assert "FROM opencg.relationship_evidence" in evidence_sql
     assert "ev.entity_content_hash" in evidence_sql
+    assert "ev.span" in evidence_sql and "heading_path" in evidence_sql
+    assert "p.classification AS parent_classification" in evidence_sql
     assert evidence_args == ([E1],)
     # A concept with no sources still has a head (it exists, and is hidden).
     assert set(heads) == {C1, C2}

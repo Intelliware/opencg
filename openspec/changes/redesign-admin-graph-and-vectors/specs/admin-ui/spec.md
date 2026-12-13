@@ -316,6 +316,26 @@ The accessibility, layout-shift and phone-width gates SHALL cover each graph tab
 - **WHEN** `make e2e` and `make storybook-a11y` run
 - **THEN** no serious or critical axe finding, layout shift of 0.1 or more, or page wider than 360 px occurs on those routes or stories
 
+### Requirement: Source documents in the concept panel
+
+The concept panel's source documents SHALL each show the document's title, linked to its entity page, its description when it has one, and its quality badge. The first SHALL show its understanding with the rating control, and an admin SHALL be able to edit its description in the panel. Entity fields MUST come from the entity read routes, under the entity's entitlement; a source document the viewer may not see MUST NOT be shown.
+
+#### Scenario: Admin edits a description from the panel
+
+- **WHEN** an admin opens a concept's panel, edits its first source document's description and saves
+- **THEN** the panel shows the new description
+- **AND** the document's entity page shows the same text
+
+#### Scenario: Reader rates from the panel
+
+- **WHEN** a reader rates the first source document's understanding in the panel
+- **THEN** the rating is saved and the panel shows the updated quality score
+
+#### Scenario: Hidden source document
+
+- **WHEN** a concept's second source document is `confidential:legal` and `bob` opens the concept's panel
+- **THEN** the panel lists only the documents `bob` may read, with no title, count or marker for the hidden one
+
 ## MODIFIED Requirements
 
 ### Requirement: Vector neighbourhood exploration
@@ -368,7 +388,7 @@ The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candi
 #### Scenario: Storybook covers the new components
 
 - **WHEN** `pnpm --filter @opencg/admin-ui build-storybook` runs
-- **THEN** at least one story exists for each of `ConceptRow`, `ConceptDetail`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker`, `EditTypeDialog`, `CandidateGroup`, `CandidateFilters`, `BulkActionBar`, `ConfidenceBar`, `EvidenceQuote` and `ConceptPanel`
+- **THEN** at least one story exists for each of `ConceptRow`, `CandidateEdgeRow`, `RelationshipTypeBadge`, `VocabRow`, `GraphTabs`, `MapConceptList`, `ListPager`, `ConceptPicker`, `EditTypeDialog`, `CandidateGroup`, `CandidateFilters`, `BulkActionBar`, `ConfidenceBar`, `EvidenceQuote` and `ConceptPanel`
 
 ### Requirement: Interactive graph exploration view
 
@@ -447,18 +467,3 @@ The `/graph` tab list SHALL show its tabs in the order Map, Concepts, Candidates
 - **WHEN** an operator opens the `/graph` page
 - **THEN** the tab list shows Map, Concepts, Candidates and Vocabulary in that order
 - **AND** opening `/graph` with no `tab` parameter renders the Map view
-
-### Requirement: Source documents in the concept panel
-
-The concept panel's source documents SHALL each show the document's title, linked to its entity page, and its description when it has one. When `add-entity-descriptions` and `add-document-understanding` have landed, each SHALL also show the document's quality badge, the first SHALL show its understanding with the rating control, and an admin SHALL be able to edit the first document's description in the panel. Entity fields MUST come from the entity read routes, under the entity's entitlement; a source document the viewer may not see MUST NOT be shown.
-
-#### Scenario: Admin edits a description from the panel
-
-- **WHEN** an admin opens a concept's panel, edits its first source document's description and saves
-- **THEN** the panel shows the new description
-- **AND** the document's entity page shows the same text
-
-#### Scenario: Reader rates from the panel
-
-- **WHEN** a reader rates the first source document's understanding in the panel
-- **THEN** the rating is saved and the panel shows the updated quality score

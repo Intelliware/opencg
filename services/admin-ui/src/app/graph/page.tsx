@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 
 import { CandidateEdgeRow } from "@/components/CandidateEdgeRow";
-import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptRow } from "@/components/ConceptRow";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { PageHeader } from "@/components/PageHeader";
@@ -10,8 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { VocabCreateForm } from "./GraphActions";
+import { GraphConceptPanel } from "./GraphConceptPanel";
 import { GraphExplorer } from "./GraphExplorer";
-import { getGraphConcept, listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
+import { listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
+import { authMode } from "@/lib/auth/config";
+import { currentSession } from "@/lib/auth/request";
+import { ConceptPanelProvider } from "@/lib/concept-panel";
 import { PolicyUnavailableError } from "@/lib/policy";
 import { PAGES } from "@/lib/pages";
 
@@ -50,7 +53,11 @@ function GraphTabs({ tab }: { tab: string }) {
 
 export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; search?: string; focus?: string; depth?: string; candidates?: string }> }) {
   const params = await searchParams;
-  const tab = params.tab || "map";
+  // An old detail link (`concept_id`) opens the Concepts list with the panel open.
+  const tab = params.concept_id ? "concepts" : params.tab || "map";
+  const open = authMode() === "none";
+  const session = open ? null : await currentSession();
+  const canWrite = open || (session?.roles.includes("admin") ?? false);
   const depth = Math.min(Math.max(Number(params.depth) || 2, 1), 3);
   const includeCandidates = params.candidates === "1";
   let reads;
@@ -59,7 +66,6 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: 50 }),
       listGraphEdges({ state: "candidate", limit: 50 }),
       listGraphVocabulary(),
-      params.concept_id ? getGraphConcept(params.concept_id) : Promise.resolve(null),
     ]);
   } catch (error) {
     if (!(error instanceof PolicyUnavailableError)) throw error;
@@ -76,13 +82,14 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       </>
     );
   }
-  const [concepts, candidates, vocabulary, detail] = reads;
+  const [concepts, candidates, vocabulary] = reads;
   return (
-    <>
+    <ConceptPanelProvider>
       <PageHeader {...PAGES.graph} />
+      <GraphConceptPanel tab={tab} canWrite={canWrite} />
       <div className="space-y-4">
         <GraphTabs tab={tab} />
-        {detail ? <ConceptDetail concept={detail} /> : tab === "candidates" ? (
+        {tab === "candidates" ? (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Candidate review</h2>
             {candidates.items.length ? (
@@ -130,6 +137,6 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
           </div>
         )}
       </div>
-    </>
+    </ConceptPanelProvider>
   );
 }

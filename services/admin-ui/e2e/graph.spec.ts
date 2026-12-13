@@ -1,11 +1,12 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { BOB_STATE, CAROL_STATE, TEST_AUTH_MODE } from "./env";
 import { expect, test } from "./fixtures";
 import { sql } from "./fixture-cli";
 
-// The concept detail header; neighbour links carry the same title attribute.
-const heading = (scope: Page | Locator, name: string) => scope.locator(`p[title="${name}"]`);
+// The concept panel is a dialog named for its concept (or its state).
+const conceptPanel = (page: Page, name?: string | RegExp) =>
+  name === undefined ? page.getByRole("dialog") : page.getByRole("dialog", { name });
 
 // Accessible names continue after the concept name (aliases, state). Reject a
 // following word character or hyphen, so "X" doesn't match the UI run's "X-ui".
@@ -21,7 +22,7 @@ test("graph tabs are in the expected order", async ({ page }) => {
   ]);
 });
 
-test("concept search opens the run's concept detail", async ({ page, pipeline, run }) => {
+test("a Concepts row opens the concept panel over the list", async ({ page, pipeline, run }) => {
   const { catalogue } = await pipeline.runConcepts(run.id);
   await page.goto("/graph?tab=concepts");
   await page.getByPlaceholder("Search concepts", { exact: true }).fill(run.id);
@@ -29,23 +30,74 @@ test("concept search opens the run's concept detail", async ({ page, pipeline, r
   await expect(page).toHaveURL(new RegExp(`search=${run.id}`));
 
   await expect(page.getByRole("link", { name: named(`Context windows ${run.id}`) })).toBeVisible();
-  await page.getByRole("link", { name: named(`Smoke catalogue ${run.id}`) }).click();
-  await expect(page).toHaveURL(new RegExp(`concept_id=${catalogue.concept_id}`));
-  await expect(heading(page, catalogue.name)).toBeVisible();
-  await expect(page.getByRole("tab", { name: /^Candidate \d+$/ })).toBeVisible();
+  const row = page.getByRole("link", { name: named(`Smoke catalogue ${run.id}`) });
+  await row.click();
+  await expect(page).toHaveURL(new RegExp(`search=${run.id}.*concept=${catalogue.concept_id}`));
+  const panel = conceptPanel(page, catalogue.name);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("tab", { name: /^Candidate \d+$/ })).toBeVisible();
+
+  // Esc closes it and returns focus to the row; the list was never reloaded.
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(page).not.toHaveURL(/concept=/);
+
+  // Browser Back closes it too, back to the same list.
+  await row.click();
+  await expect(conceptPanel(page, catalogue.name)).toBeVisible();
+  await page.goBack();
+  await expect(conceptPanel(page)).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`tab=concepts&search=${run.id}$`));
 });
 
-test("the map's detail panel follows concept search", async ({ page, pipeline, run }) => {
+test("the concept panel follows map search and walks the graph", async ({ page, pipeline, run }) => {
   const { catalogue, context } = await pipeline.runConcepts(run.id);
   await page.goto(`/graph?tab=map&focus=${catalogue.concept_id}&candidates=1`);
-  const panel = page.locator("aside");
-  await expect(heading(panel, catalogue.name)).toBeVisible();
   await expect(page.getByRole("button", { name: "Candidates: on" })).toBeVisible();
+  await expect(conceptPanel(page)).toHaveCount(0);
 
   await page.getByLabel("Search concepts").fill(context.name);
   await page.getByRole("list").getByRole("button", { name: named(context.name) }).click();
-  await expect(heading(panel, context.name)).toBeVisible();
+  const panel = conceptPanel(page, context.name);
+  await expect(panel).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`focus=${context.concept_id}`));
+  await expect(page).toHaveURL(new RegExp(`concept=${context.concept_id}`));
+
+  // A relationship's concept name swaps the panel and moves the map; Back returns.
+  const detail = await pipeline.concept(context.concept_id);
+  const confirmed = detail.neighbours_confirmed.length > 0;
+  const [neighbour] = confirmed ? detail.neighbours_confirmed : detail.neighbours_candidate;
+  expect(neighbour, "the run's context concept has a relationship").toBeTruthy();
+  await panel.getByRole("tab", { name: new RegExp(`^${confirmed ? "Confirmed" : "Candidate"} \\d+$`) }).click();
+  await panel.getByRole("button", { name: neighbour.peer.name, exact: true }).click();
+  await expect(conceptPanel(page, neighbour.peer.name)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`focus=${neighbour.peer.concept_id}`));
+  await page.getByRole("button", { name: "Back to the previous concept" }).click();
+  await expect(conceptPanel(page, context.name)).toBeVisible();
+});
+
+test("the concept panel shows its source documents and edits the first one's description", async ({
+  page,
+  pipeline,
+  run,
+}) => {
+  const { catalogue } = await pipeline.runConcepts(run.id);
+  await page.goto(`/graph?tab=concepts&concept=${catalogue.concept_id}`);
+  const sources = conceptPanel(page, catalogue.name).getByRole("region", { name: "Source documents" });
+  const [document] = await sources.getByRole("link").all();
+  await expect(document).toBeVisible();
+  const href = await document.getAttribute("href");
+  expect(href).toMatch(/^\/entities\//);
+
+  const text = `Edited from the concept panel ${run.id}`;
+  await sources.getByRole("button", { name: "Edit", exact: true }).click();
+  await sources.getByRole("textbox").fill(text);
+  await sources.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(sources.getByText(text)).toBeVisible();
+
+  await page.goto(href!);
+  await expect(page.getByText(text)).toBeVisible();
 });
 
 test("a failed promote shows the policy-outage message", async ({ page, pipeline, run }) => {
@@ -110,9 +162,12 @@ test("promote one run candidate and reject the other", async ({ page, pipeline, 
   expect(ids(detail.neighbours_confirmed)).toEqual([promote!.edge_id]);
   expect(ids(detail.neighbours_candidate)).toEqual([]);
 
+  // An old detail link opens the Concepts list with the panel open.
   await page.goto(`/graph?concept_id=${catalogue.concept_id}`);
-  await expect(page.getByRole("tab", { name: "Confirmed 1" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Candidate 0" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`tab=concepts&concept=${catalogue.concept_id}`));
+  const panel = conceptPanel(page, catalogue.name);
+  await expect(panel.getByRole("tab", { name: "Confirmed 1" })).toBeVisible();
+  await expect(panel.getByRole("tab", { name: "Candidate 0" })).toBeVisible();
 
   const stillCandidates = new Set((await pipeline.edges("candidate")).map((edge) => edge.edge_id));
   expect(othersBefore.filter((id) => !stillCandidates.has(id)), "other runs' candidates untouched").toEqual(
@@ -190,15 +245,14 @@ test.describe("graph entitlement", () => {
       await expect(page.getByText(legal.context.name)).toHaveCount(0);
     });
 
-    test("a legal concept's detail URL renders as a missing concept", async ({ page }) => {
+    test("a legal concept's panel link renders as a missing concept", async ({ page }) => {
       const legal = legalConcepts();
-      await page.goto(`/graph?concept_id=${MISSING_ID}`);
-      await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
+      await page.goto(`/graph?tab=concepts&concept=${MISSING_ID}`);
+      await expect(conceptPanel(page, "Concept not available")).toBeVisible();
       const missingAlerts = await page.getByRole("alert").count();
 
-      await page.goto(`/graph?concept_id=${legal.catalogue.id}`);
-      await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
-      await expect(heading(page, legal.catalogue.name)).toHaveCount(0);
+      await page.goto(`/graph?tab=concepts&concept=${legal.catalogue.id}`);
+      await expect(conceptPanel(page, "Concept not available")).toBeVisible();
       await expect(page.getByText(legal.catalogue.name)).toHaveCount(0);
       await expect(page.getByText(legal.context.name)).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(missingAlerts);
@@ -211,7 +265,7 @@ test.describe("graph entitlement", () => {
         await expect(page.getByText("Could not load the graph.")).toBeVisible();
         return {
           toolbar: await page.locator(".text-destructive").allInnerTexts(),
-          panels: await page.locator("aside").count(),
+          panels: await page.getByRole("dialog").count(),
         };
       };
       const missing = await mapState(MISSING_ID);
@@ -231,8 +285,8 @@ test.describe("graph entitlement", () => {
       await expect(page.getByLabel("Signed in as carol").first()).toBeVisible();
       await expect(page.getByRole("link", { name: named(legal.context.name) })).toBeVisible();
       await page.getByRole("link", { name: named(legal.catalogue.name) }).click();
-      await expect(page).toHaveURL(new RegExp(`concept_id=${legal.catalogue.id}`));
-      await expect(heading(page, legal.catalogue.name)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`concept=${legal.catalogue.id}`));
+      await expect(conceptPanel(page, legal.catalogue.name)).toBeVisible();
     });
   });
 });
@@ -246,7 +300,7 @@ test("the map shows a policy outage instead of an empty graph", async ({ page, p
   await page.goto(`/graph?tab=map&focus=${catalogue.concept_id}`);
   await expect(page.getByRole("alert").filter({ hasText: "Access policy unavailable." })).toBeVisible();
   await expect(page.locator("canvas")).toHaveCount(0);
-  await expect(heading(page, catalogue.name)).toHaveCount(0);
+  await expect(conceptPanel(page)).toHaveCount(0);
   await expect(page.getByText(catalogue.name)).toHaveCount(0);
 
   await page.getByLabel("Search concepts").fill(run.id);
