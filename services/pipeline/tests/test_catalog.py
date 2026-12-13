@@ -559,7 +559,7 @@ async def test_insert_entity_content_change_deletes_graph_contributions():
     conn = _Conn(fetchrow_rows=[previous])
     changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
 
-    assert changed is True
+    assert changed.changed is True
     deletes = _graph_deletes(conn)
     assert [sql for sql, _ in deletes] == [
         "DELETE FROM opencg.concept_source WHERE entity_id = $1",
@@ -581,7 +581,7 @@ async def test_insert_entity_classification_change_deletes_graph_contributions()
     conn = _Conn(fetchrow_rows=[previous])
     changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
 
-    assert changed is True
+    assert changed.changed is True
     assert len(_graph_deletes(conn)) == 3
 
 
@@ -591,7 +591,7 @@ async def test_insert_entity_unchanged_reingest_keeps_graph_contributions():
     conn = _Conn(fetchrow_rows=[previous])
     changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
 
-    assert changed is False
+    assert changed.changed is False
     assert _graph_deletes(conn) == []
 
 
@@ -600,7 +600,7 @@ async def test_insert_entity_new_row_deletes_nothing():
     conn = _Conn(fetchrow_rows=[None])
     changed = await _store_with(conn).insert_entity(tenant="default", **_entity_row())
 
-    assert changed is False
+    assert changed.changed is False
     assert _graph_deletes(conn) == []
     upsert = next(args for kind, sql, args in conn.calls if "INSERT INTO opencg.entity" in sql)
     assert upsert[9] == "public"
@@ -1052,3 +1052,54 @@ async def test_detail_selects_understanding_and_decodes_its_meta():
         in (conn.calls[0][1])
     )
     assert out["understanding_meta"] == {"model": "m"}
+
+
+@pytest.mark.asyncio
+async def test_insert_entity_reports_the_previous_hash():
+    """add-background-enrichment D5: new, changed and unchanged are told apart."""
+    new = await _store_with(_Conn(fetchrow_rows=[None])).insert_entity(
+        tenant="default", **_entity_row()
+    )
+    assert new.previous_hash is None and new.created and not new.changed
+
+    prior = {"entity_id": "kept-id", "content_hash": "old", "classification": "public"}
+    changed = await _store_with(_Conn(fetchrow_rows=[prior])).insert_entity(
+        tenant="default", **_entity_row()
+    )
+    assert changed.previous_hash == "old" and changed.changed and not changed.created
+
+    same = {**prior, "content_hash": _entity_row()["content_hash"]}
+    unchanged = await _store_with(_Conn(fetchrow_rows=[same])).insert_entity(
+        tenant="default", **_entity_row()
+    )
+    assert unchanged.previous_hash == same["content_hash"]
+    assert not unchanged.changed and not unchanged.created
+
+
+@pytest.mark.asyncio
+async def test_sweep_freshness_runs_one_statement_per_direction():
+    """add-background-enrichment: bulk transitions, per-source thresholds as JSON."""
+    conn = _Conn(fetch_rows=[[{"?column?": 1}] * 12, [{"?column?": 1}]])
+    to_stale, to_fresh = await _store_with(conn).sweep_freshness(
+        tenant="default", per_source_days={"git": 14}, default_days=30
+    )
+    assert (to_stale, to_fresh) == (12, 1)
+    stale_sql, fresh_sql = conn.calls[0][1], conn.calls[1][1]
+    assert "SET freshness_state = 'stale'" in stale_sql and "freshness_state = 'fresh'" in stale_sql
+    assert "SET freshness_state = 'fresh'" in fresh_sql and "freshness_state = 'stale'" in fresh_sql
+    for sql in (stale_sql, fresh_sql):
+        assert "tombstoned_at IS NULL" in sql  # tombstoned rows are untouched
+    assert conn.calls[0][2] == ("default", 30, '{"git": 14}')
+
+
+@pytest.mark.asyncio
+async def test_recent_documents_for_job_binds_cap_and_skips_processed():
+    conn = _Conn(fetch_rows=[[{"entity_id": "d1"}]])
+    rows = await _store_with(conn).recent_documents_for_job(
+        tenant="default", job="relationship_inference", job_version="v1", recent_hours=48, limit=200
+    )
+    assert rows == [{"entity_id": "d1"}]
+    _, sql, args = conn.calls[0]
+    assert args == ("default", "relationship_inference", "v1", 48, 200)
+    assert "ORDER BY e.updated_at ASC" in sql and "parent_entity_id IS NULL" in sql
+    assert "j.status IN ('ok', 'skipped')" in sql

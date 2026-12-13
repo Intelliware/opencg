@@ -612,6 +612,44 @@ class IngestionCfg(BaseModel):
         return sources
 
 
+class EnrichmentStreamCfg(BaseModel):
+    visibility_timeout_seconds: int = Field(default=300, ge=1)
+    max_attempts: int = Field(default=3, ge=1)
+
+
+class EnrichmentFreshnessCfg(BaseModel):
+    interval_minutes: int = Field(default=60, ge=1)
+    stale_after_days: int = Field(default=30, ge=1)
+    # Source name -> days; overrides `stale_after_days` for that source.
+    per_source: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("per_source")
+    @classmethod
+    def _positive_days(cls, value: dict[str, int]) -> dict[str, int]:
+        for source, days in value.items():
+            if days < 1:
+                raise ValueError(f"enrichment.freshness.per_source.{source}: days must be >= 1")
+        return value
+
+
+class EnrichmentInferenceCfg(BaseModel):
+    enabled: bool = False  # spends tokens: off until the owner turns it on
+    interval_hours: int = Field(default=24, ge=1)
+    recent_hours: int = Field(default=48, ge=1)
+    max_documents_per_run: int = Field(default=200, ge=1)
+    max_concepts: int = Field(default=40, ge=2)
+    timeout_seconds: int = Field(default=60, ge=1)
+
+
+class EnrichmentCfg(BaseModel):
+    """Background enrichment worker (add-background-enrichment, design D9)."""
+
+    enabled: bool = True
+    stream: EnrichmentStreamCfg = Field(default_factory=EnrichmentStreamCfg)
+    freshness: EnrichmentFreshnessCfg = Field(default_factory=EnrichmentFreshnessCfg)
+    inference: EnrichmentInferenceCfg = Field(default_factory=EnrichmentInferenceCfg)
+
+
 class openCGConfig(BaseModel):
     tenant: str = "default"
     identity: IdentityCfg = Field(default_factory=IdentityCfg)
@@ -628,6 +666,7 @@ class openCGConfig(BaseModel):
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
+    enrichment: EnrichmentCfg = Field(default_factory=EnrichmentCfg)
 
     @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:

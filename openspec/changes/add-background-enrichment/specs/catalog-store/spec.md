@@ -2,12 +2,12 @@
 
 ### Requirement: Upsert reports the previous content hash
 
-`CatalogStore.insert_entity`, an upsert, SHALL return the row's `content_hash` as it was before the statement, or null when the row is new, read in the same statement. Callers MUST be able to tell a new, changed and unchanged document apart without a second query.
+`CatalogStore.insert_entity`, an upsert, SHALL return an `EntityWrite` whose `previous_hash` is the row's `content_hash` as it was before the write, or null when the row is new, read under the same row lock as the upsert, and whose `changed` says whether content or classification changed. Callers MUST be able to tell a new, changed and unchanged document apart without a second query.
 
 #### Scenario: Three cases
 
 - **WHEN** an entity is upserted for the first time, then again with the same body, then with a new body
-- **THEN** the calls return null, the original hash, and the original hash respectively
+- **THEN** the calls report `previous_hash` as null, the original hash, and the original hash respectively
 
 ### Requirement: Freshness transitions
 

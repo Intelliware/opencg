@@ -372,3 +372,23 @@ graph:
     front_matter_keys:     # front-matter key -> link type (refers_to or related_to)
       refers_to: refers_to
       related: related_to
+
+# Background enrichment worker (`enrichment-worker` service): a freshness sweep
+# and relationship inference over recently changed documents. Every key has an
+# OPENCG__ENRICHMENT__... override, for example OPENCG__ENRICHMENT__INFERENCE__ENABLED.
+enrichment:
+  enabled: true
+  stream:
+    visibility_timeout_seconds: 300   # a delivered entry not acked in this time is reclaimed
+    max_attempts: 3                   # deliveries before an entry is given up on
+  freshness:
+    interval_minutes: 60
+    stale_after_days: 30              # "not re-verified by its source within this many days"
+    per_source: {}                    # e.g. { git: 14 }
+  inference:
+    enabled: false                    # spends chat tokens: turn on deliberately
+    interval_hours: 24
+    recent_hours: 48
+    max_documents_per_run: 200
+    max_concepts: 40
+    timeout_seconds: 60

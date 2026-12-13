@@ -55,7 +55,7 @@ Cron expressions are not supported; intervals are enough for "hourly" and "night
 
 ### D5. Publish only real changes, from one place
 
-`CatalogStore.insert_entity` (already an upsert) changes its return type from `None` to the row's previous `content_hash` (null for a new row), read in the same statement through a CTE. It keeps its name; its two callers are both in `pipeline_runner.py` (the parent document and each chunk), and the chunk call ignores the value. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
+`CatalogStore.insert_entity` (already an upsert) returned a bool, `changed`, once `add-graph-entitlement` made it read the previous row under a lock. It now returns an `EntityWrite(previous_hash, changed)` instead: `previous_hash` is the stored hash (null for a new row) from that same locked read, and `bool(write)` is still `changed`, so no caller loses what it had. Its two callers are both in `pipeline_runner.py` (the parent document and each chunk), and the chunk call ignores the value. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
 
 - previous hash null → `document_created`;
 - previous hash differs → `document_updated`;

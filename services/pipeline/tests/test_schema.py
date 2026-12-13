@@ -66,6 +66,8 @@ FULL = {
     ("concept", "kind_id"),
     ("concept", "kind_provenance_id"),
     ("relationship_evidence", "role"),
+    ("enrichment_job_state", "tenant"),
+    ("enrichment_schedule", "tenant"),
 }
 
 
@@ -107,6 +109,7 @@ async def test_pre_060_volume_names_both_scripts():
         "110_connector_state.sql",
         "105_document_links.sql",
         "100_ontology.sql",
+        "150_enrichment.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -271,3 +274,13 @@ def test_document_links_script_is_idempotent_and_keeps_the_union():
     assert check is not None
     kinds = {k.strip().strip("'") for k in check.group(1).split(",")}
     assert kinds == {"concept", "edge", "vocab", "kind", "link", "document_link"}
+
+
+async def test_missing_enrichment_tables_name_150():
+    """add-background-enrichment: /readyz names 150_enrichment.sql until it is applied."""
+    gone = {"enrichment_job_state", "enrichment_schedule"}
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] not in gone}))
+    assert missing == {
+        "150_enrichment.sql": ["opencg.enrichment_job_state", "opencg.enrichment_schedule"]
+    }
+    assert "make db-apply SQL=150_enrichment.sql" in schema.describe(missing)

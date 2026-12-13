@@ -1,10 +1,10 @@
 ## 1. Storage, config and metrics
 
-- [ ] 1.1 `infra/postgres/init/150_enrichment.sql`: `opencg.enrichment_job_state` (PK `tenant, entity_id, job`; `content_hash`, `job_version`, `status` CHECK in `ok|skipped|failed`, `attempts`, `last_error`, `updated_at`) and `opencg.enrichment_schedule` (PK `tenant, name`; `last_started_at`, `last_finished_at`, `last_status`, `last_error`), `IF NOT EXISTS`, grants as in `040_graph.sql`
-- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: both tables in `REQUIRED` naming `150_enrichment.sql`; extend its test
-- [ ] 1.3 `storage/catalog.py`: `insert_entity` returns the previous `content_hash` instead of `None` (CTE read in the same statement); update its two callers in `pipeline_runner.py` (parent and chunk) and their tests; `sweep_freshness(tenant, thresholds, default_days) -> (to_stale, to_fresh)`; recent-document selection for scheduled inference; tests with the fake `_Pool`/`_Conn` pattern
-- [ ] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `EnrichmentCfg` (D9) on `openCGConfig`; `opencg.yaml` gets the `enrichment` section with defaults
-- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: the five families (counters and one histogram only); update the module docstring
+- [x] 1.1 `infra/postgres/init/150_enrichment.sql`: `opencg.enrichment_job_state` (PK `tenant, entity_id, job`; `content_hash`, `job_version`, `status` CHECK in `ok|skipped|failed`, `attempts`, `last_error`, `updated_at`) and `opencg.enrichment_schedule` (PK `tenant, name`; `last_started_at`, `last_finished_at`, `last_status`, `last_error`), `IF NOT EXISTS`, grants as in `040_graph.sql`
+- [x] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: both tables in `REQUIRED` naming `150_enrichment.sql`; extend its test
+- [x] 1.3 `storage/catalog.py`: `insert_entity` returns `EntityWrite(previous_hash, changed)` (from the locked read it already does) instead of a bool; its two callers in `pipeline_runner.py` (parent and chunk) and their tests; `sweep_freshness(tenant, thresholds, default_days) -> (to_stale, to_fresh)`; recent-document selection for scheduled inference; tests with the fake `_Pool`/`_Conn` pattern
+- [x] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `EnrichmentCfg` (D9) on `openCGConfig`; `opencg.yaml` gets the `enrichment` section with defaults
+- [x] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: the five families (counters and one histogram only); update the module docstring
 
 ## 2. Worker runtime
 
