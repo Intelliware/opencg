@@ -1,0 +1,114 @@
+# Using the admin UI
+
+This page explains how to find your way around openCG's admin UI, the web app at `http://localhost:3000` where you browse the catalogue, review the knowledge graph and run ingestion. Read it if you use the admin UI day to day and want to work faster, or if you need to know what the sign-in modes look like. Setting the stack up is covered in [`OPERATIONS.md`](./OPERATIONS.md).
+
+## The layout
+
+Every page has the same frame, so you always know where to look:
+
+- **The sidebar** on the left lists the six pages in three groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion). The current page is highlighted.
+- **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
+- **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
+- **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
+
+On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow rail of icons with the control at its top or the `[` key. The admin UI remembers that choice the next time you load a page. On a narrower screen, such as a phone, the sidebar becomes a drawer: open it with the menu button in the top bar, which also has a button for the palette.
+
+## The pages
+
+| Page | What you can do there |
+|---|---|
+| Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
+| Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
+| Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
+| Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
+| Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
+| Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
+| Help and status (`/help`) | Check that the services are answering, connect an AI tool, and look up a shortcut |
+
+Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
+
+## The command palette
+
+The command palette is a search box for everything the admin UI can do. Open it with `⌘K` on a Mac or `Ctrl+K` elsewhere, even while you're typing in a field, or click "Search or jump to…". Then:
+
+1. Type a few letters to filter the commands.
+2. Move through them with the arrow keys.
+3. Press `Enter` to run the highlighted command, or `Esc` to close the palette.
+
+It holds these commands:
+
+- **Go to** each page, including Help and status.
+- **Start a git ingestion run:** opens the Ingestion page with the repository URL field focused.
+- **Switch to light, dark or system theme.**
+- **Collapse or expand sidebar**, and **Keyboard shortcuts.**
+- **Sign out**, when you're signed in.
+
+Whatever you type is also offered to two pages: "Search vectors for …" runs that vector search, and "Find concept …" searches the graph's concepts. The palette sends nothing over the network until you run a command, so it opens instantly.
+
+## Keyboard shortcuts
+
+Press `?` anywhere outside a text field to see this list in the admin UI.
+
+| Keys | What it does |
+|---|---|
+| `⌘K` or `Ctrl+K` | Open or close the command palette |
+| `G` then `O` | Go to Overview |
+| `G` then `G` | Go to Graph |
+| `G` then `V` | Go to Vectors |
+| `G` then `E` | Go to Entities |
+| `G` then `Q` | Go to Queries |
+| `G` then `I` | Go to Ingestion |
+| `G` then `H` | Go to Help and status |
+| `/` | Focus the page's search field |
+| `[` | Collapse or expand the sidebar |
+| `?` | Show keyboard shortcuts |
+| `Esc` | Close the open dialog, palette or drawer |
+
+How they behave:
+
+- **Sequences:** for the "Go to" shortcuts, press `G`, let go, then press the second key within one second.
+- **Fields are safe:** single-key shortcuts never fire while you're typing in a field, so typing "ge" in a search box stays text. `⌘K`, `Ctrl+K` and `Esc` work everywhere.
+- **The page search:** `/` works on pages with a search field: Vectors, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
+- **Turning them off:** if you use speech input or your screen reader's own single-key commands, switch off "Single-key shortcuts" in the shortcuts dialog. This browser remembers the setting, and `⌘K`, `Ctrl+K` and `Esc` keep working.
+
+## Themes
+
+The admin UI has a light and a dark theme. Choose Light, Dark or System from the user menu or the palette. System, the default, follows your operating system's setting and changes when it does. The admin UI keeps your choice in this browser.
+
+## The help page
+
+The Help and status page (`/help`) works without internet access, which matters where the admin UI runs on a closed network. It has three parts:
+
+- **Service status:** whether the pipeline and the ingestion service are answering. Start here when a page shows an error.
+- **Connect an AI tool:** the MCP endpoint, with a button to copy it, and short steps for Claude Code, Claude Desktop and Cursor. The endpoint is the MCP server's public URL with `/mcp` added, for example `http://localhost:8181/mcp`. The page shows it when `OPENCG__MCP__PUBLIC_URL` is set, which Docker Compose does by default; otherwise it says where to find it. [`MCP.md`](./MCP.md) has the full connection guide.
+- **Keyboard shortcuts:** the same list as above.
+
+## Loading, errors and missing pages
+
+While a page loads, its header appears straight away and grey placeholders hold the space for the content, so nothing jumps when the data arrives.
+
+If a page can't load, it says so instead, with three things to try:
+
+1. Select **Retry**, which loads the page again without a full reload.
+2. Select **Check service status** to see which service isn't answering.
+3. If you report the problem, include the **Reference** shown on the page. It matches a line in the admin UI's server log, or in your browser's console when the error happened in the browser.
+
+An address that doesn't exist, such as a mistyped entity link, shows a "We couldn't find that page" message with links back to the Overview and the help page.
+
+## Sign-in modes
+
+The admin UI runs in one of two modes, chosen by `OPENCG__AUTH__MODE`. [Authentication and access control](./OPERATIONS.md#authentication-and-access-control) explains how to set each one up.
+
+| Mode | What you see |
+|---|---|
+| `oidc` | You sign in through your organisation's identity provider. The user menu shows your name and roles, and has Sign out, which the palette offers too. An action your role doesn't allow shows a "permission denied" message rather than failing silently. |
+| `none` | There's no sign-in. A banner on every page reads "Unauthenticated mode — local use only.", and its "Why?" link explains the risk: anyone who can reach the page can delete content and start ingestion runs. The user menu says "Local mode", and there's no Sign out. Use this mode only on your own machine. |
+
+## Accessibility
+
+The admin UI is built to work without a mouse and with assistive technology:
+
+- **Skip link:** the first `Tab` on any page reveals "Skip to content", which moves focus past the sidebar to the page.
+- **Visible focus:** every control shows a focus ring when you reach it with the keyboard.
+- **Contrast:** text and controls meet WCAG 2.2 AA contrast in both themes.
+- **Reduced motion:** if your operating system asks for reduced motion, the admin UI turns its animations off.

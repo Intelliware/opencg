@@ -1,0 +1,12 @@
+{
+  "source": "captured 2026-12-11 from a throwaway ollama/ollama:0.30.7 container's OpenAI-compatible route (outside the compose stack, no hosted provider); a chat request for a model the server doesn't have",
+  "status": 404,
+  "body": {
+    "error": {
+      "message": "model 'no-such-model' not found",
+      "type": "not_found_error",
+      "param": null,
+      "code": null
+    }
+  }
+}

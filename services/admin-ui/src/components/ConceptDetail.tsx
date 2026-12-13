@@ -16,10 +16,10 @@ import { NeighbourRow } from "./NeighbourRow";
 
 function stateDot(state: string) {
   return state === "confirmed"
-    ? "bg-emerald-500"
+    ? "bg-success"
     : state === "candidate"
-      ? "bg-amber-500"
-      : "bg-red-500";
+      ? "bg-warning"
+      : "bg-danger";
 }
 
 function NeighbourList({

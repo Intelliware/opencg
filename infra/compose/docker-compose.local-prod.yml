@@ -1,0 +1,81 @@
+# `local-prod`: a production-shaped local stack (add-local-prod-profile).
+#
+# Started by `make up-local-prod` as its own compose project (opencg-local-prod,
+# so it has its own volumes and a fresh production-mode Keycloak realm):
+#
+#   docker compose -p opencg-local-prod \
+#     -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.local-prod.yml \
+#     --env-file .env.local-prod --env-file .env.local-prod.keycloak \
+#     --profile dev --profile idp up -d --wait
+#
+# It never reads .env or .env.keycloak. Images are built from the repository, no
+# source is mounted, and the guards below are literals: no env file or shell
+# variable can change them (scripts/check-production-env.py also refuses an env
+# file that tries). `make check-local-prod` renders this file and checks it.
+
+x-forced-guards: &forced-guards
+  OPENCG__ENVIRONMENT: production
+  OPENCG__AUTH__MODE: oidc
+  OPENCG__AUTH__OIDC__ISSUER: ${OPENCG__KEYCLOAK__PUBLIC_URL:-http://localhost:${OPENCG__KEYCLOAK__HOST_PORT:-8580}}/realms/opencg
+  OPENCG__AUTH__OIDC__INTERNAL_URL: http://keycloak:8080/realms/opencg
+
+# Only the services that read these settings (check-service-env).
+x-no-api-keys: &no-api-keys
+  OPENCG__AUTH__API_KEYS_FILE: ""
+  OPENCG__MCP__HTTP_TOKEN: ""
+
+x-needs-keycloak: &needs-keycloak
+  keycloak: { condition: service_healthy }
+
+services:
+  # Data stores and internal services: reachable only on the compose network.
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+  qdrant:
+    ports: !reset []
+    restart: unless-stopped
+  valkey:
+    ports: !reset []
+    restart: unless-stopped
+  ollama:
+    ports: !reset []
+    restart: unless-stopped
+  otel-collector:
+    ports: !reset []
+    restart: unless-stopped
+  opa:
+    ports: !reset []
+    restart: unless-stopped
+
+  # Keycloak keeps its port (browsers sign in through it) and starts in
+  # production mode: no dev users, anonymous client registration refused.
+  keycloak:
+    environment:
+      OPENCG__ENVIRONMENT: production
+    restart: unless-stopped
+
+  pipeline:
+    environment:
+      <<: [*forced-guards, *no-api-keys]
+    depends_on: *needs-keycloak
+    ports: !reset []
+    restart: unless-stopped
+
+  ingestion:
+    environment:
+      <<: [*forced-guards, *no-api-keys]
+    depends_on: *needs-keycloak
+    ports: !reset []
+    restart: unless-stopped
+
+  mcp-server:
+    environment:
+      <<: [*forced-guards, *no-api-keys]
+    depends_on: *needs-keycloak
+    restart: unless-stopped
+
+  admin-ui:
+    environment: *forced-guards
+    depends_on: *needs-keycloak
+    restart: unless-stopped

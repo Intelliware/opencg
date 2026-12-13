@@ -1,5 +1,7 @@
 # add-local-prod-profile
 
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-local-prod-profile` (Next band; source `add-foundation` tasks 15.2 and 15.3). Compose has one way to run openCG: the `dev` profile, with images built from the repo, the open `none` auth mode by default, and every port published on loopback. Two gaps follow.

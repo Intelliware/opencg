@@ -6,7 +6,7 @@ job). For every dashboard JSON file it checks that:
 
 - the file is valid JSON whose top level is an object;
 - the dashboard has a non-empty string `uid`, and no two files share one;
-- every datasource reference uses an allowed UID (`opencg-prometheus`,
+- every datasource reference uses an allowed UID (`opencg-prometheus`, `opencg-loki`,
   `opencg-tempo`, or Grafana's built-in `-- Grafana --` / `-- Dashboard --` /
   `-- Mixed --` pseudo-datasources, or a `${...}` template variable);
 - every `opencg_*` metric named in a PromQL expression is defined by the
@@ -42,7 +42,7 @@ DEFAULT_DASHBOARD_DIR = ROOT / "infra" / "grafana" / "dashboards"
 PROMETHEUS_CONFIG = ROOT / "infra" / "prometheus" / "prometheus.yml"
 COMPOSE_OBSERVABILITY = ROOT / "infra" / "compose" / "docker-compose.observability.yml"
 
-ALLOWED_DATASOURCE_UIDS = frozenset({"opencg-prometheus", "opencg-tempo"})
+ALLOWED_DATASOURCE_UIDS = frozenset({"opencg-prometheus", "opencg-tempo", "opencg-loki"})
 # Grafana's built-in pseudo-datasources (annotations, panel reuse, mixed).
 BUILTIN_DATASOURCE_UIDS = frozenset({"grafana", "-- Grafana --", "-- Dashboard --", "-- Mixed --"})
 
