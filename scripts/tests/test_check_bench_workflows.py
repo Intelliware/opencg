@@ -40,6 +40,11 @@ def run_on(tmp_path: Path, body: str) -> int:
         "      - run: CORPUS_DIR=../c make demo-seed",
         "      - run: uv run --project bench python -m opencg_bench run",
         "      - run: |\n          make demo-seed \\\n            CORPUS=juniper-bay@1.1.0",
+        "      - run: make demo-seed PUBLIC_SET=multihop-rag",
+        "      - run: PUBLIC_SET=fiqa make demo-seed",
+        "      - run: make bench-public SET=fiqa",
+        "      - run: make bench-public-report RUN=x",
+        "      - run: python3 demo/scripts/public_sets.py prepare multihop-rag",
     ],
 )
 def test_flags_benchmark_and_corpus(tmp_path: Path, line: str) -> None:
@@ -57,6 +62,11 @@ def test_flags_benchmark_and_corpus(tmp_path: Path, line: str) -> None:
         "jobs:\n  stack:\n    steps:\n      - run: |\n          export CORPUS=juniper-bay\n"
         "          make demo-seed\n",
         'jobs:\n  stack:\n    steps:\n      - run: echo "CORPUS=juniper-bay" >> "$GITHUB_ENV"\n'
+        "      - run: make demo-seed\n",
+        "env:\n  PUBLIC_SET: fiqa\njobs:\n  stack:\n    steps:\n      - run: make demo-seed\n",
+        "jobs:\n  stack:\n    steps:\n      - run: |\n          export PUBLIC_SET=multihop-rag\n"
+        "          make demo-seed\n",
+        'jobs:\n  stack:\n    steps:\n      - run: echo "PUBLIC_SET=fiqa" >> "$GITHUB_ENV"\n'
         "      - run: make demo-seed\n",
     ],
 )

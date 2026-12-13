@@ -117,7 +117,7 @@ async function main() {
     );
     process.exit(2);
   }
-  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph"];
+  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/help"];
 
   const started = Date.now();
   await Promise.all(
@@ -128,6 +128,11 @@ async function main() {
         timezoneId: "Pacific/Auckland",
         storageState: STORAGE_STATE,
       });
+      // Half the browsers start with the sidebar collapsed: the server reads the
+      // cookie to render the rail, so a mismatch would show here as #418.
+      if (worker % 2 === 1) {
+        await page.context().addCookies([{ name: "opencg_sidebar", value: "collapsed", url: BASE_URL }]);
+      }
       let route = "";
       page.on("pageerror", (err) => {
         const text = String(err);
@@ -199,6 +204,7 @@ async function main() {
     base_url: BASE_URL,
     browsers: BROWSERS,
     cycles: CYCLES,
+    collapsed_sidebar_browsers: Math.floor(BROWSERS / 2),
     routes,
     seconds: Math.round((Date.now() - started) / 1000),
     ...counts,

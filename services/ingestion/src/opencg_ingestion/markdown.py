@@ -1,10 +1,14 @@
 """Markdown structure shared by the git connector's titles and the text chunker's
 heading paths (improve-retrieval-basics, design D4): front matter and fenced code.
+The parsed front matter also feeds entity descriptions (add-entity-descriptions).
 """
 
 from __future__ import annotations
 
 import re
+from typing import Any
+
+import yaml
 
 MARKDOWN_EXTS = {".md", ".markdown"}
 
@@ -30,6 +34,23 @@ def front_matter(text: str) -> tuple[str | None, int]:
             return text[len(lines[0]) : offset], offset + len(line)
         offset += len(line)
     return None, 0
+
+
+def parse_front_matter(text: str) -> dict[str, Any] | None:
+    """The front matter as a mapping, or None when there is none or it doesn't parse.
+
+    `yaml.BaseLoader` keeps every scalar a string: `safe_load` builds dates and
+    raises ValueError on one that can't exist, such as 2025-02-30. An
+    out-of-range escape such as "\\U00110000" still raises ValueError.
+    """
+    meta_text, _ = front_matter(text)
+    if meta_text is None:
+        return None
+    try:
+        meta = yaml.load(meta_text, Loader=yaml.BaseLoader)
+    except (yaml.YAMLError, ValueError):
+        return None
+    return meta if isinstance(meta, dict) else None
 
 
 class FenceTracker:

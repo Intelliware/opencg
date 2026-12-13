@@ -39,3 +39,13 @@ def test_smoke_chat_stub_returns_unique_schema_valid_relationships():
             "confidence": 0.9,
         },
     ]
+
+
+def test_smoke_chat_stub_keeps_the_confidential_copy_in_its_own_kind():
+    module = _load_stub_module()
+
+    public = json.loads(module.build_content("Smoke run: run-123"))
+    legal = json.loads(module.build_content("Smoke run: run-123-legal"))
+
+    assert {item["kind"] for item in public["concepts"]} == {"Context catalogue"}
+    assert {item["kind"] for item in legal["concepts"]} == {"Privileged settlement matter"}

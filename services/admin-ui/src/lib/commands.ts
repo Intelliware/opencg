@@ -1,0 +1,172 @@
+import {
+  GitBranch,
+  Keyboard,
+  LogOut,
+  type LucideIcon,
+  Monitor,
+  Moon,
+  PanelLeft,
+  Search,
+  Sun,
+  Waypoints,
+} from "lucide-react";
+
+import { GO_TARGETS, RUN_NOW_INPUT_ID, RUN_NOW_SECTION_ID, goKeys } from "@/lib/nav";
+import { shortcutKeys } from "@/lib/shortcuts";
+
+/** What a command may do, handed to it by the palette. */
+export interface CommandContext {
+  pathname: string;
+  push(href: string): void;
+  setTheme(theme: "light" | "dark" | "system"): void;
+  toggleSidebar(): void;
+  openShortcuts(): void;
+  signOut(): void;
+}
+
+export type CommandGroup = "Navigation" | "Actions" | "Typed";
+
+export interface Command {
+  /** Stable and unique: tests and the follow-up slices refer to commands by it. */
+  id: string;
+  title: string;
+  group: CommandGroup;
+  /** Extra words the filter matches, beyond the title. */
+  keywords?: string[];
+  /** In `Kbd`'s notation, from the shortcut map. */
+  shortcut?: string;
+  icon?: LucideIcon;
+  /** Navigates here, after which the palette puts focus on the page's main. */
+  href?: string;
+  /** Runs once the palette has closed, so it can move focus outside it. */
+  run?: (context: CommandContext) => void;
+  /** Offered only with a signed-in user, which is `oidc` mode. */
+  signedInOnly?: boolean;
+  /**
+   * `run` puts focus somewhere itself: a field, another dialog, or another
+   * page. Otherwise the palette hands focus back to what opened it.
+   */
+  movesFocus?: boolean;
+}
+
+/**
+ * Already on `/ingestion`, a push to the same path neither remounts the form
+ * nor fires `hashchange`, so the field is focused here. From another page the
+ * form focuses itself when it mounts with the hash (design D5).
+ */
+function startIngestionRun({ pathname, push }: CommandContext): void {
+  if (pathname === "/ingestion") {
+    document.getElementById(RUN_NOW_INPUT_ID)?.focus();
+    window.history.replaceState(null, "", `#${RUN_NOW_SECTION_ID}`);
+  } else {
+    push(`/ingestion#${RUN_NOW_SECTION_ID}`);
+  }
+}
+
+/**
+ * The command registry: every page, and every action the shell offers. The
+ * follow-up page redesigns add their pages' actions here, with their own
+ * spec deltas.
+ */
+export const COMMANDS: Command[] = [
+  ...GO_TARGETS.map(
+    (item): Command => ({
+      id: `go-${item.goKey}`,
+      title: `Go to ${item.label}`,
+      group: "Navigation",
+      shortcut: goKeys(item),
+      icon: item.icon,
+      href: item.href,
+    }),
+  ),
+  {
+    id: "start-ingestion",
+    title: "Start a git ingestion run",
+    movesFocus: true,
+    group: "Actions",
+    keywords: ["ingest", "repository", "run now", "connector"],
+    icon: GitBranch,
+    run: startIngestionRun,
+  },
+  {
+    id: "theme-light",
+    title: "Switch to light theme",
+    group: "Actions",
+    keywords: ["appearance", "mode"],
+    icon: Sun,
+    run: ({ setTheme }) => setTheme("light"),
+  },
+  {
+    id: "theme-dark",
+    title: "Switch to dark theme",
+    group: "Actions",
+    keywords: ["appearance", "mode"],
+    icon: Moon,
+    run: ({ setTheme }) => setTheme("dark"),
+  },
+  {
+    id: "theme-system",
+    title: "Switch to system theme",
+    group: "Actions",
+    keywords: ["appearance", "mode", "automatic"],
+    icon: Monitor,
+    run: ({ setTheme }) => setTheme("system"),
+  },
+  {
+    id: "sidebar",
+    title: "Collapse or expand sidebar",
+    group: "Actions",
+    keywords: ["navigation", "rail"],
+    shortcut: shortcutKeys("sidebar"),
+    icon: PanelLeft,
+    run: ({ toggleSidebar }) => toggleSidebar(),
+  },
+  {
+    id: "shortcuts",
+    title: "Keyboard shortcuts",
+    movesFocus: true,
+    group: "Actions",
+    keywords: ["keys", "help", "?"],
+    shortcut: shortcutKeys("shortcuts"),
+    icon: Keyboard,
+    run: ({ openShortcuts }) => openShortcuts(),
+  },
+  {
+    id: "sign-out",
+    title: "Sign out",
+    movesFocus: true,
+    group: "Actions",
+    keywords: ["log out", "logout"],
+    icon: LogOut,
+    signedInOnly: true,
+    run: ({ signOut }) => signOut(),
+  },
+];
+
+/** The registry for the current auth mode: `none` mode has no one to sign out. */
+export function commandsFor(signedIn: boolean): Command[] {
+  return COMMANDS.filter((command) => signedIn || !command.signedInOnly);
+}
+
+/** Commands that carry the typed text to the page that can use it. */
+export function handoffCommands(query: string): Command[] {
+  const text = query.trim();
+  if (!text) return [];
+  const encoded = encodeURIComponent(text);
+  return [
+    {
+      id: "search-vectors",
+      title: `Search vectors for “${text}”`,
+      group: "Typed",
+      icon: Search,
+      href: `/vectors?q=${encoded}`,
+    },
+    {
+      id: "find-concept",
+      title: `Find concept “${text}”`,
+      group: "Typed",
+      icon: Waypoints,
+      href: `/graph?tab=concepts&search=${encoded}`,
+    },
+  ];
+}
