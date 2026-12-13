@@ -103,8 +103,10 @@ async def test_default_config_builds_todays_clients(monkeypatch):
     monkeypatch.setenv("OPENCG__RETRIEVAL__RERANK__ENABLED", "true")
     cfg = load_config(SHIPPED)
     embeddings = await _closed(registry.build_embeddings(cfg))
-    chat = await _closed(registry.build_chat(cfg))
-    reranker = await _closed(registry.build_reranker(cfg))
+    chat = await _closed(registry.build_chat(cfg.endpoint_for("chat")))
+    reranker = await _closed(
+        registry.build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
+    )
     assert type(embeddings) is OllamaEmbeddings
     assert (embeddings.provider, embeddings.model) == ("ollama", cfg.ollama.embedding_model)
     assert embeddings._base == cfg.ollama.base_url.rstrip("/")
@@ -122,7 +124,8 @@ async def test_default_config_builds_todays_clients(monkeypatch):
 
 
 def test_no_reranker_while_rerank_is_off():
-    assert registry.build_reranker(load_config(SHIPPED)) is None
+    cfg = load_config(SHIPPED)
+    assert registry.build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank) is None
 
 
 @pytest.mark.asyncio
@@ -132,7 +135,7 @@ async def test_chat_moved_to_an_openai_compatible_server_by_configuration(monkey
     monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__BASE_URL", "http://vllm:8000/v1")
     monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__MODEL", "qwen3-8b")
     monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__API_KEY", KEY)
-    chat = await _closed(registry.build_chat(load_config(SHIPPED)))
+    chat = await _closed(registry.build_chat(load_config(SHIPPED).endpoint_for("chat")))
     assert type(chat) is OpenAICompatibleChat
     assert (chat.provider, chat.model, chat._base) == ("vllm", "qwen3-8b", "http://vllm:8000/v1")
     assert chat._client.headers["authorization"] == f"Bearer {KEY}"
@@ -159,8 +162,8 @@ async def test_log_line_names_the_pair_once_and_never_the_secret(monkeypatch, ca
     monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__API_KEY", KEY)
     cfg = load_config(SHIPPED)
     with caplog.at_level(logging.INFO, logger="opencg_pipeline.registry"):
-        await _closed(registry.build_chat(cfg))
-        await _closed(registry.build_chat(cfg))
+        await _closed(registry.build_chat(cfg.endpoint_for("chat")))
+        await _closed(registry.build_chat(cfg.endpoint_for("chat")))
     lines = [r.getMessage() for r in caplog.records if r.name == "opencg_pipeline.registry"]
     assert lines == ["chat: ollama-cloud:gemma4:31b (adapter ollama)"]
     assert KEY not in lines[0] and "https://" not in lines[0]
@@ -169,9 +172,9 @@ async def test_log_line_names_the_pair_once_and_never_the_secret(monkeypatch, ca
 @pytest.mark.asyncio
 async def test_a_different_model_logs_again(monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="opencg_pipeline.registry"):
-        await _closed(registry.build_chat(load_config(SHIPPED)))
+        await _closed(registry.build_chat(load_config(SHIPPED).endpoint_for("chat")))
         monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__MODEL", "kimi-k2")
-        await _closed(registry.build_chat(load_config(SHIPPED)))
+        await _closed(registry.build_chat(load_config(SHIPPED).endpoint_for("chat")))
     lines = [r.getMessage() for r in caplog.records if r.name == "opencg_pipeline.registry"]
     assert len(lines) == 2 and "ollama-cloud:kimi-k2" in lines[1]
 

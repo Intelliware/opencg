@@ -29,16 +29,28 @@ from opencg_shared import (
 )
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, PolicyUnavailable
+from opencg_shared.logs import configure_logging, request_log_middleware
 from opencg_shared.metrics import observe_stage, record_profile_mismatch
-from opencg_shared.otel import CORRELATION_HEADER, tag_request_span
 from opentelemetry import trace
 from starlette.routing import Route
 
-from opencg_pipeline import admin_routes, security
+from opencg_pipeline import admin_routes, audit_routes, security
+from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
+from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import EmbeddingProvider, Reranker
 from opencg_pipeline.registry import build_embeddings, build_reranker
-from opencg_pipeline.stages import assemble, compress, entitle, hybrid_retrieval, identity, rerank
+from opencg_pipeline.stages import (
+    assemble,
+    compress,
+    coverage,
+    entitle,
+    hybrid_retrieval,
+    identity,
+    rerank,
+    routing,
+    supersession,
+)
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -46,6 +58,8 @@ from opencg_pipeline.storage.graph import GraphStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_pipeline.util import estimate_tokens, hash_context
 
+# JSON lines on stderr from import on, so uvicorn's start-up lines are JSON too.
+configure_logging("opencg-pipeline")
 log = logging.getLogger(__name__)
 
 _VERSION = "0.0.0"
@@ -54,17 +68,20 @@ _VERSION = "0.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg = load_config()
+    cfg.warn_if_chat_unset(logging.getLogger(__name__))
     # Refuse unsafe auth configuration before serving anything (design D1, D1a).
     auth_settings = settings_from_env(
         tenant=cfg.tenant, stub_principal=cfg.identity.principal, stub_roles=cfg.identity.roles
     )
     startup_checks(auth_settings)
+    routing.check_startup(cfg.routing.structured, auth_settings)
     authenticator = Authenticator(auth_settings)
     opa = OpaClient()
     tracer = setup_otel(
         "opencg-pipeline",
         cfg.telemetry.service_namespace,
         config_endpoint=cfg.telemetry.otlp_endpoint,
+        export_logs=cfg.telemetry.export_logs,
     )
     catalog = CatalogStore(cfg.postgres.url)
     audit = AuditStore(cfg.postgres.url)
@@ -76,12 +93,20 @@ async def lifespan(app: FastAPI):
         distance=cfg.qdrant.distance,
     )
     embeddings = build_embeddings(cfg)
-    reranker = build_reranker(cfg)
+    reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
     await audit.connect()
     await graph.connect()
+    # Existing collections gain the `classification` payload index that the
+    # entitled vector search filters on (fix-entitled-list-paging, design D4).
+    # Best-effort: search still works without it, only slower, and ingest
+    # creates it on the next upsert.
+    try:
+        await vector.ensure_classification_indexes()
+    except Exception as exc:  # startup must not fail on Qdrant
+        log.warning("could not ensure the Qdrant classification index: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
@@ -94,6 +119,8 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
+    # Tests replace this with an in-process fake MCP server.
+    app.state.structured_transport = None
     try:
         yield
     finally:
@@ -117,16 +144,18 @@ app = FastAPI(
 app.router.routes.append(Route("/metrics", metrics_app))
 
 
-@app.middleware("http")
-async def _tag_correlation_id(request: Request, call_next):
-    # FastAPI traces each request itself; tag its span so it (and, through
-    # CorrelationIdSpanProcessor, its children) carry the caller's ID.
-    tag_request_span(request.headers.get(CORRELATION_HEADER))
-    return await call_next(request)
+# One request line per request (route template, never the path or query string);
+# it also tags FastAPI's request span with the caller's correlation ID.
+app.middleware("http")(request_log_middleware)
 
 
 app.include_router(admin_routes.router)
 app.include_router(graph_routes.router)
+app.include_router(ontology_routes.router)
+app.include_router(ossie_routes.router)
+app.include_router(graph_lookup_routes.router)
+# Before `GET /audit/{audit_id}` below, which would otherwise capture `/audit/search`.
+app.include_router(audit_routes.router)
 
 
 @app.get("/healthz")
@@ -323,6 +352,19 @@ async def _retrieve(
             )
         )
 
+        # ----- Supersession: superseded versions ranked after current ones --------
+        sup: supersession.SupersessionOutcome | None = None
+        if cfg.retrieval.supersession.enabled:
+            sup, sup_usage = await supersession.run_stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                candidates=candidates,
+                include_superseded=req.include_superseded,
+            )
+            by_stage.append(sup_usage)
+
         # ----- Stage 5: entitle (one OPA call; denied never use budget) -----------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.entitle", cid) as span:
@@ -333,7 +375,7 @@ async def _retrieve(
                     auth_method=auth.auth_method,
                     tool=req.tool,
                     correlation_id=cid,
-                    candidates=candidates,
+                    candidates=sup.ordered if sup else candidates,
                     top_k=pool if basics.entitle_backfill else None,
                     short_of=top_k if reranker else None,
                 )
@@ -353,9 +395,11 @@ async def _retrieve(
             span.set_attribute("latency_ms", _elapsed_ms(t0))
         observe_stage("entitle", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="entitle", latency_ms=_elapsed_ms(t0)))
+        allowed, overflow, sup_drops = supersession.apply(
+            sup, ent.allowed, ent.overflow, tenant=ident.tenant
+        )
 
         token_budget = req.token_budget or cfg.retrieval.default_token_budget
-        allowed = ent.allowed
 
         # ----- Stage 5a: rerank (optional; falls back to fused order) ------------
         reranked: rerank.RerankOutcome | None = None
@@ -379,6 +423,9 @@ async def _retrieve(
             observe_stage("rerank", time.perf_counter() - t0)
             by_stage.append(rerank_usage)
             allowed = reranked.kept
+            if sup is not None:
+                # History mode keeps superseded versions ranked last, after rerank too.
+                allowed, _, _ = supersession.exclude(sup, allowed, [])
 
         # ----- Stage 5b: compress (optional; whole fragments first) --------------
         compressed: compress.CompressOutcome | None = None
@@ -409,13 +456,14 @@ async def _retrieve(
             span.set_attribute("budget", token_budget)
         observe_stage("assemble", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="assemble", latency_ms=_elapsed_ms(t0)))
-        # Every candidate, in retrieval order, with one decision: deny (policy),
-        # drop (beyond_top_k, rerank_cut, duplicate, budget_exhausted) or include.
+        # Every candidate, in retrieval order, with one decision: deny (policy), drop
+        # (beyond_top_k, superseded, rerank_cut, duplicate, budget_exhausted) or include.
         by_id = {
             d["entity_id"]: d
             for d in [
                 *ent.denied,
-                *ent.overflow,
+                *overflow,
+                *sup_drops,
                 *(reranked.decisions if reranked else []),
                 *(compressed.decisions if compressed else []),
                 *budget_decisions,
@@ -423,6 +471,39 @@ async def _retrieve(
         }
         _annotate_decisions(by_id, reranked, compressed)
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
+
+        # ----- Coverage (answerability; off by default, no model call) -----------
+        answerability = None
+        if cfg.retrieval.coverage.enabled:
+            answerability, coverage_usage = await coverage.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                catalog=catalog,
+                tenant=ident.tenant,
+                query=req.query,
+                kept=kept,
+                settings=cfg.retrieval.coverage,
+            )
+            by_stage.append(coverage_usage)
+
+        # ----- Structured-data routing (off by default; after coverage) ----------
+        routed = routing.RoutingOutcome()
+        if cfg.routing.structured.enabled:
+            routed = await routing.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                structured=cfg.routing.structured,
+                coverage=answerability,
+                query=req.query,
+                identity=ident,
+                auth=auth,
+                opa=app.state.opa,
+                audit_pool=app.state.audit_pool,
+                client_version=_VERSION,
+                transport=getattr(app.state, "structured_transport", None),
+            )
+            if routed.usage is not None:
+                by_stage.append(routed.usage)
 
         # ----- Stage 7: build response + write audit -------------------------------
         fragments = [
@@ -435,6 +516,7 @@ async def _retrieve(
                 score=c.score,
                 tokens=estimate_tokens(c.text, tokens_per_char=cfg.retrieval.tokens_per_char),
                 classification=c.classification,
+                version=sup.versions.get(c.entity_id) if sup else None,
             )
             for c in kept
         ]
@@ -452,9 +534,12 @@ async def _retrieve(
             "roles": list(ident.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {"mvp": "hybrid_only"},
+            "intent_plan": {
+                "mvp": "hybrid_only",
+                **({"routing": routed.audit} if routed.audit else {}),
+            },
             "retriever_versions": {
-                "pipeline": _VERSION,
+                **_retriever_versions(cfg, req),
                 **({"compress": "1"} if compressed else {}),
             },
             "model_versions": {
@@ -496,7 +581,19 @@ async def _retrieve(
                 cost_complete=cost_complete,
             ),
             final_context_hash=context_hash,
+            coverage=answerability,
+            routing=routed.routing,
         )
+
+
+def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:
+    return {
+        "pipeline": _VERSION,
+        "supersession": supersession.mode_of(
+            enabled=cfg.retrieval.supersession.enabled,
+            include_superseded=req.include_superseded,
+        ),
+    }
 
 
 def _annotate_decisions(
@@ -541,7 +638,7 @@ async def _write_error_audit(
             "tool": req.tool,
             "query": req.query,
             "intent_plan": {"mvp": "hybrid_only"},
-            "retriever_versions": {"pipeline": _VERSION},
+            "retriever_versions": _retriever_versions(app.state.cfg, req),
             "candidate_ids": [c.entity_id for c in candidates or []],
             "candidate_decisions": [],
             "final_entity_ids": [],

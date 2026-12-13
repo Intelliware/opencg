@@ -5,7 +5,9 @@ The configuration hash names a stack independently of its commit:
 - the stack's effective environment from `docker compose config` (with every
   overlay the demo stack uses), secrets redacted before hashing;
 - the local embedding model's digest from the stack's Ollama;
-- the OPA policy revision.
+- the OPA policy revision;
+- each base arm's answer channel (`answer_channels`: the `submit_answer` tool or
+  structured output).
 None of the inputs is printed or stored; only the hash is.
 """
 
@@ -111,6 +113,7 @@ def configuration_hash(
     compose_redacted: str,
     embedding_digest: str,
     opa_rev: str,
+    answer_channels: dict[str, str],
 ) -> str:
     h = hashlib.sha256()
     for part in (
@@ -118,6 +121,7 @@ def configuration_hash(
         compose_redacted,
         embedding_digest,
         opa_rev,
+        json.dumps(answer_channels, sort_keys=True),
     ):
         h.update(part.encode())
         h.update(b"\0")
@@ -126,12 +130,15 @@ def configuration_hash(
 
 def stack_configuration_hash(
     embedding_digest: str,
+    answer_channels: dict[str, str],
     cwd: Path = ROOT,
     compose: Callable[[Path], str] = compose_config,
 ) -> str:
+    """The stack's configuration and each arm's answer channel (D4, D15)."""
     return configuration_hash(
         trees=tree_hashes(cwd),
         compose_redacted=compose(cwd),
         embedding_digest=embedding_digest,
         opa_rev=opa_revision(cwd),
+        answer_channels=answer_channels,
     )

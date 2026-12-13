@@ -1,0 +1,21 @@
+# Merged on top of otel-collector.yaml and otel-collector.tempo.yaml by the
+# opt-in observability overlay, which starts the collector with all three
+# `--config` flags. Adds a logs pipeline that forwards the services' log
+# records to Loki's OTLP endpoint.
+#
+# The collector merges maps key by key but REPLACES lists, so this file names
+# only `service.pipelines.logs` and must never restate the traces pipeline (it
+# would replace the Tempo file's exporter list). The default stack never loads
+# this file, and its services don't export logs (OPENCG__TELEMETRY__EXPORT_LOGS
+# is set only by the overlay), so the default collector has no logs pipeline.
+
+exporters:
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/loki]

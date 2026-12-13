@@ -713,6 +713,21 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "fullScopeAllowed": false
+    },
+    {
+      "clientId": "opencg-smoke-prune",
+      "name": "openCG smoke prune (admin, reader, legal)",
+      "description": "Client-credentials service account for the smoke and e2e fixture prune. Enabled only in dev/test.",
+      "enabled": "${OPENCG_KEYCLOAK_TEST_CLIENTS_ENABLED}",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OPENCG__SMOKE_PRUNE__CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false
     }
   ],
   "users": [
@@ -738,6 +753,16 @@
       "enabled": true,
       "serviceAccountClientId": "opencg-smoke-legal",
       "realmRoles": [
+        "reader",
+        "legal"
+      ]
+    },
+    {
+      "username": "service-account-opencg-smoke-prune",
+      "enabled": true,
+      "serviceAccountClientId": "opencg-smoke-prune",
+      "realmRoles": [
+        "admin",
         "reader",
         "legal"
       ]
@@ -781,7 +806,7 @@
         "subType": "anonymous",
         "config": {
           "max-clients": [
-            "200"
+            "${OPENCG_KEYCLOAK_DCR_MAX_CLIENTS}"
           ]
         }
       },

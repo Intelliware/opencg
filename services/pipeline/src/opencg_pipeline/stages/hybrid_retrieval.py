@@ -9,6 +9,7 @@ candidates and the entitle stage keeps the first top_k allowed ones.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from opencg_pipeline.providers import EmbeddingProvider
@@ -24,6 +25,7 @@ __all__ = [
     "candidate_limit",
     "count_profile_mismatch",
     "drop_tombstoned",
+    "keep_visible_live",
     "overfetch_limit",
     "parse_filters",
     "reciprocal_rank_fusion",
@@ -51,6 +53,40 @@ async def drop_tombstoned(
     return kept[:limit], len(hits) - len(kept)
 
 
+async def keep_visible_live(
+    hits: list[VectorHit],
+    *,
+    catalog: CatalogStore,
+    tenant: str,
+    classifications: Iterable[str],
+    limit: int,
+) -> tuple[list[VectorHit], int, int]:
+    """Keep hits whose catalogue row is live and visible, in order, up to `limit`.
+
+    One catalogue query. A hit is dropped when its row is tombstoned or
+    missing, or when the row's classification is outside `classifications`
+    (a stale Qdrant payload: the catalogue is the source of truth). Kept hits
+    carry the catalogue classification. Returns (kept, tombstoned or missing
+    dropped, dropped by the catalogue classification check).
+    """
+    allowed = set(classifications)
+    live = await catalog.live_entity_classifications(
+        tenant=tenant, entity_ids=[h.entity_id for h in hits]
+    )
+    kept: list[VectorHit] = []
+    tombstoned = hidden = 0
+    for h in hits:
+        cls = live.get(h.entity_id)
+        if cls is None:
+            tombstoned += 1
+        elif cls not in allowed:
+            hidden += 1
+        else:
+            h.payload = {**h.payload, "classification": cls}
+            kept.append(h)
+    return kept[:limit], tombstoned, hidden
+
+
 @dataclass
 class Candidate:
     entity_id: str
@@ -61,6 +97,8 @@ class Candidate:
     text: str
     classification: str
     via: list[str]
+    # The dense leg's cosine similarity; `score` is the rank-only fusion score.
+    dense_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +226,7 @@ async def run(
             text=h.payload.get("text", ""),
             classification=h.payload.get("classification", "internal"),
             via=["dense"],
+            dense_score=h.score,
         )
     for c in lexical_hits:
         if c.entity_id in lookup:

@@ -14,7 +14,7 @@ import logging
 import threading
 
 from opencg_shared import openCGConfig
-from opencg_shared.config import ProviderEndpoint
+from opencg_shared.config import ProviderEndpoint, RetrievalRerankCfg
 
 from opencg_pipeline.openai_compatible import OpenAICompatibleChat, OpenAICompatibleEmbeddings
 from opencg_pipeline.providers import (
@@ -72,17 +72,19 @@ def build_embeddings(cfg: openCGConfig) -> EmbeddingProvider:
     return _build("embeddings", cfg.embeddings_endpoint(), _TIMEOUTS["embeddings"])
 
 
-def build_chat(cfg: openCGConfig) -> ChatProvider | None:
-    """The chat client, or None when `providers.chat` is unset."""
-    endpoint = cfg.endpoint_for("chat")
+# The caller resolves the chat and rerank endpoints, so check-service-env counts
+# their settings (and keys) against that caller's service, not every importer.
+def build_chat(endpoint: ProviderEndpoint | None) -> ChatProvider | None:
+    """The chat client for its resolved endpoint, or None when `providers.chat` is unset."""
     if endpoint is None:
         return None
     return _build("chat", endpoint, _TIMEOUTS["chat"])
 
 
-def build_reranker(cfg: openCGConfig) -> Reranker | None:
-    """The reranker, or None unless rerank is enabled and `providers.rerank` is set."""
-    endpoint = cfg.endpoint_for("rerank")
-    if not cfg.retrieval.rerank.enabled or endpoint is None:
+def build_reranker(
+    endpoint: ProviderEndpoint | None, rerank: RetrievalRerankCfg
+) -> Reranker | None:
+    """The reranker for its resolved endpoint, or None unless rerank is enabled and set."""
+    if not rerank.enabled or endpoint is None:
         return None
-    return _build("rerank", endpoint, cfg.retrieval.rerank.timeout_seconds)
+    return _build("rerank", endpoint, rerank.timeout_seconds)
