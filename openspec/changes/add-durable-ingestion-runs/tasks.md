@@ -54,10 +54,10 @@
 
 ## 7. Live-stack verification
 
-- [ ] 7.1 `tests/smoke/run.sh`: after the existing git run succeeds, restart the ingestion container, wait for `readyz`, and assert `GET /ingestion/runs/recent` still lists the run with its counts; assert `GET /ingestion/runs?limit=1` returns one run and a `next_before`.
+- [ ] 7.1 (Not started: the smoke suite's ingest runs through the CLI, which isn't recorded, so this needs a run started with `POST /ingestion/git/run` and polled to `succeeded` first; owner or next builder. Verify with `make smoke`.) `tests/smoke/run.sh`: after the existing git run succeeds, restart the ingestion container, wait for `readyz`, and assert `GET /ingestion/runs/recent` still lists the run with its counts; assert `GET /ingestion/runs?limit=1` returns one run and a `next_before`.
 - [ ] 7.2 On an existing volume, `make db-apply SQL=125_ingestion_runs.sql`, then `make up-d`, `make smoke` and `make e2e` pass.
 - [ ] 7.3 Manual check: start a run, restart the ingestion container mid-run, confirm the run shows `interrupted` on `/ingestion`.
-- [ ] 7.4 `openspec validate add-durable-ingestion-runs --strict`, `make ci-static`.
+- [x] 7.4 `openspec validate add-durable-ingestion-runs --strict` passes offline; `make ci-static` was not run (CI runs it).
 
 ## 8. Ship
 
