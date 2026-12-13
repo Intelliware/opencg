@@ -11,6 +11,8 @@ const browsers = process.env.E2E_ALL_BROWSERS
 
 export default defineConfig({
   testDir: "./e2e",
+  // The Storybook gate runs against the static build (playwright.storybook.config.ts).
+  testIgnore: "stories-a11y.spec.ts",
   globalSetup: "./e2e/global-setup.ts",
   timeout: 60_000,
   expect: { timeout: 15_000 },

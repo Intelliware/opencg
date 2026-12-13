@@ -3,7 +3,11 @@ import type { Page } from "@playwright/test";
 
 import { OIDC_ISSUER, SERVICE_CLIENT } from "./env";
 
-/** On the Keycloak login page: fill the form and submit. */
+/**
+ * On the Keycloak login page: fill the form and submit. Returns before the
+ * redirect back has loaded; wait with `page.waitForURL` (it waits for `load`)
+ * before clicking, or the click can land before the page hydrates.
+ */
 export async function signInThroughIdp(page: Page, username: string, password: string): Promise<void> {
   await page.waitForURL((url) => url.href.startsWith(`${OIDC_ISSUER}/`));
   await page.locator("#username").fill(username);

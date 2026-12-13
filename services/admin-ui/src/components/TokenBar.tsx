@@ -25,7 +25,7 @@ export function TokenBar({ tokens_in, tokens_out, compact = false, cost }: Token
         <div className={`flex overflow-hidden rounded bg-muted ${compact ? "h-1.5" : "h-2"}`}>
           <span className="bg-primary" style={{ width: `${inPct}%` }} />
           <span
-            className="bg-emerald-600 dark:bg-emerald-400"
+            className="bg-success"
             style={{ width: `${outPct}%` }}
           />
         </div>

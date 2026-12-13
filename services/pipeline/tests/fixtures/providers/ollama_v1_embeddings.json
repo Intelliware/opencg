@@ -1,0 +1,35 @@
+{
+  "source": "captured 2026-12-11 from a throwaway ollama/ollama:0.30.7 container's OpenAI-compatible route (outside the compose stack, no hosted provider); the 768-value vector is trimmed to its first 8 values",
+  "request": {
+    "path": "/v1/embeddings",
+    "body": {
+      "model": "nomic-embed-text",
+      "input": "search_query: What is the wire transfer cut-off time?"
+    }
+  },
+  "status": 200,
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "object": "embedding",
+        "embedding": [
+          0.04180234,
+          0.03138318,
+          -0.19760528,
+          -0.04432897,
+          0.040824536,
+          0.011036115,
+          0.04605104,
+          0.033164803
+        ],
+        "index": 0
+      }
+    ],
+    "model": "nomic-embed-text",
+    "usage": {
+      "prompt_tokens": 16,
+      "total_tokens": 16
+    }
+  }
+}
