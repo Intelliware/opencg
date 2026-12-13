@@ -17,6 +17,11 @@ x-opencg-oidc-env: &opencg-oidc-env
   OPENCG__AUTH__OIDC__INTERNAL_URL: http://keycloak:8080/realms/opencg
   # The dev realm's `tenant` claim names the caller's tenant; both tenants are listed.
   OPENCG__AUTH__OIDC__TENANT_CLAIM: tenant
+
+# The pipeline and ingestion decide who may act for which tenant; both tenants
+# are listed. The MCP server and admin UI only carry the caller's token.
+x-opencg-tenancy-env: &opencg-tenancy-env
+  <<: *opencg-oidc-env
   OPENCG__TENANCY__TENANTS: default,acme
 
 x-needs-keycloak: &needs-keycloak
@@ -24,11 +29,11 @@ x-needs-keycloak: &needs-keycloak
 
 services:
   pipeline:
-    environment: *opencg-oidc-env
+    environment: *opencg-tenancy-env
     depends_on: *needs-keycloak
 
   ingestion:
-    environment: *opencg-oidc-env
+    environment: *opencg-tenancy-env
     depends_on: *needs-keycloak
 
   mcp-server:

@@ -335,6 +335,8 @@ services:
     image: opencg/pipeline:local
     environment:
       <<: [*opencg-auth-env, *opencg-caller-env, *opencg-python-env]
+      # The tenants this deployment serves (default: just OPENCG__TENANT).
+      OPENCG__TENANCY__TENANTS:
       OPENCG__INGESTION__URL:
       OPENCG__RETRIEVAL__DEFAULT_TOP_K:
       OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET:
@@ -434,6 +436,7 @@ services:
     image: opencg/ingestion:local
     environment:
       <<: [*opencg-auth-env, *opencg-caller-env, *opencg-python-env]
+      OPENCG__TENANCY__TENANTS:
       # Only ingestion's text extractor calls the chat model.
       OPENCG__PROVIDERS__CHAT__PROVIDER:
       OPENCG__PROVIDERS__CHAT__BASE_URL:
@@ -502,6 +505,8 @@ services:
     image: opencg/admin-ui:local
     environment:
       <<: *opencg-auth-env
+      # Display only: the claim that names the signed-in caller's tenant.
+      OPENCG__AUTH__OIDC__TENANT_CLAIM:
       OPENCG__ADMIN_UI__PASSWORD:
       OPENCG__PIPELINE__URL:
       OPENCG__ADMIN_UI__OIDC__CLIENT_ID: ${OPENCG__ADMIN_UI__OIDC__CLIENT_ID:-opencg-admin-ui}

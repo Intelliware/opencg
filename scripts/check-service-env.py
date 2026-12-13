@@ -85,6 +85,8 @@ SERVICES: dict[str, PythonService | NodeService] = {
 
 # openCGConfig methods that read settings on the caller's behalf.
 CONFIG_METHODS = {
+    # Checks the tenant against the list before acting for it.
+    "for_tenant": ("tenancy.tenants",),
     "embeddings_endpoint": (
         "ollama.base_url",
         "ollama.embedding_model",
