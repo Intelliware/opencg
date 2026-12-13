@@ -260,6 +260,31 @@ def test_size_limits_are_422_before_any_model_call():
     assert s.chat.calls == []
 
 
+def test_history_characters_are_bounded_with_422_before_admission_or_model_call():
+    s = Setup(*_retrieve_then_cite(), sandbox=SandboxCfg(max_history_chars=10))
+    resp = s.ask("short", history=[{"question": "q" * 6, "answer": "a" * 5}])
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "sandbox_history_too_long"
+    assert s.chat.calls == []
+    ok = s.ask("short", history=[{"question": "q" * 5, "answer": "a" * 5}])
+    assert ok.status_code == 200
+
+
+def test_unavailable_limiter_has_its_own_code():
+    from opencg_pipeline.sandbox.limits import LimiterUnavailable
+
+    s = Setup(*_retrieve_then_cite())
+
+    async def down(*_a, **_k):
+        raise LimiterUnavailable("valkey down")
+
+    s.client.app.state.sandbox_limiter.admit = down
+    resp = s.ask()
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "sandbox_limiter_unavailable"
+    assert s.chat.calls == []
+
+
 def test_hourly_limit_is_429_with_retry_after():
     s = Setup(*_retrieve_then_cite(), sandbox=SandboxCfg(turns_per_hour=1))
     assert s.ask().status_code == 200

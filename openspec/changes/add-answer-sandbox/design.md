@@ -96,7 +96,7 @@ The sandbox never asks a second model to explain the first, and never writes a s
 
 - **Action.** `sandbox.chat`, granted to `reader` and `admin` in `infra/opa/data/opencg.json` and the demo data. Operators can narrow it in OPA data.
 - **Rate.** `turns_per_hour` per principal (default 30), counted in Valkey with a one-hour window. Over the limit, the route returns 429 `sandbox_rate_limited` with `Retry-After`. One question in flight per principal (a Valkey lock with a 120-second expiry); a second returns 409 `sandbox_busy`.
-- **Size.** Questions over `max_question_chars` (default 2,000) or more than `max_history_turns` (default 6) of history are refused with 422 before any model call.
+- **Size.** Questions over `max_question_chars` (default 2,000) or more than `max_history_turns` (default 6) turns or `max_history_chars` (default 20,000) characters of history are refused with 422 before any model call.
 - **Availability.** With `sandbox.enabled = false` or no chat provider configured, the route returns 503 `sandbox_unavailable` and the page explains how to configure one.
 - **Cost.** Every model call records `opencg_tokens_total{stage="sandbox_answer"}` and the span attributes, through the same helper extraction uses. `opencg_sandbox_turns_total{outcome}` counts questions by outcome (`answered`, `abstained`, `error`, `rate_limited`). A gemma4:31b question with four retrievals of 4,000 tokens is about 20,000 input tokens, a few US cents on Ollama Cloud.
 

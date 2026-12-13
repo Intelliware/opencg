@@ -383,3 +383,4 @@ sandbox:
   max_tool_calls: 4
   max_history_turns: 6
   max_question_chars: 2000
+  max_history_chars: 20000

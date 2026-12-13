@@ -1,16 +1,17 @@
 import { Clock, MessageSquareText, ServerOff, TriangleAlert, Users } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 
-export type SandboxStateKind = "empty" | "not_configured" | "rate_limited" | "busy" | "provider_error";
+export type SandboxStateKind = "empty" | "not_configured" | "rate_limited" | "busy" | "refused" | "provider_error";
 
 export interface SandboxStatesProps {
   kind: SandboxStateKind;
   /** `rate_limited`: when the next question is allowed. */
   retryAfterSeconds?: number | null;
-  /** `provider_error`: the pipeline's message. Shown as text. */
+  /** `refused` and `provider_error`: the pipeline's message. Shown as text. */
   message?: string;
   /** `empty`: example questions; picking one asks it. */
   examples?: readonly string[];
@@ -60,7 +61,7 @@ export function SandboxStates({ kind, retryAfterSeconds, message, examples = GEN
         <>
           It needs a chat model. Set <code className="font-mono">OPENCG__PROVIDERS__CHAT__ADAPTER=ollama</code> and a
           model that supports tool calling, and leave <code className="font-mono">OPENCG__SANDBOX__ENABLED</code> on.
-          See the operations guide for the full steps.
+          See the <Link href="/help" className="underline">help page</Link> for the full steps.
         </>
       ),
     },
@@ -73,6 +74,11 @@ export function SandboxStates({ kind, retryAfterSeconds, message, examples = GEN
       icon: Users,
       title: "A question is already running",
       body: "You can have one question in flight at a time. Wait for it to finish, or stop it, then ask again.",
+    },
+    refused: {
+      icon: TriangleAlert,
+      title: "The request was refused",
+      body: message || "You aren’t allowed to use the answer sandbox.",
     },
     provider_error: {
       icon: TriangleAlert,

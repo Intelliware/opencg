@@ -34,6 +34,8 @@ function failureOf(status: number, code: string | undefined, message: string | u
   if (status === 503 && code === "sandbox_unavailable") return { kind: "not_configured" };
   if (status === 429) return { kind: "rate_limited", retryAfter };
   if (status === 409) return { kind: "busy" };
+  if (status === 401 || status === 403) return { kind: "refused", message };
+  if (code === "sandbox_limiter_unavailable") return { kind: "provider_error", message };
   return { kind: "provider_error", message };
 }
 
@@ -91,7 +93,7 @@ export function SandboxChat({ examples }: { examples?: readonly string[] }) {
           try {
             const body = await response.json();
             code = body?.detail?.code;
-            message = body?.detail?.message;
+            message = body?.detail?.message ?? body?.message;
           } catch {
             // Not JSON: the generic message below applies.
           }

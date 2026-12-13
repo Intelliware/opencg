@@ -58,9 +58,10 @@ A tool error, such as invalid arguments, an unknown concept, a denied action or 
 |---|---|---|
 | `403` | `forbidden` | The caller's roles don't grant `sandbox.chat` |
 | `409` | `sandbox_busy` | The caller already has a question in flight |
-| `422` | `sandbox_question_too_long` · `sandbox_history_too_long` | The question or history is over the configured limit |
+| `422` | `sandbox_question_too_long` · `sandbox_history_too_long` | The question, or the earlier turns (by count or total characters), are over the configured limit |
 | `429` | `sandbox_rate_limited` | The caller's hourly limit is used up; `Retry-After` gives the seconds to wait |
-| `503` | `sandbox_unavailable` | The sandbox is off, no chat provider is configured, or Valkey is unreachable |
+| `503` | `sandbox_unavailable` | The sandbox is off or no chat provider is configured |
+| `503` | `sandbox_limiter_unavailable` | The rate limiter (Valkey) is unreachable; retry shortly |
 
 `GET /audit/search` finds retrieval audit rows in your tenant. Every filter is optional, and filters combine:
 

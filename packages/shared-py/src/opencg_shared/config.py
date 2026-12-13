@@ -624,6 +624,7 @@ class SandboxCfg(BaseModel):
     max_tool_calls: int = Field(default=4, ge=1, le=16)
     max_history_turns: int = Field(default=6, ge=0)
     max_question_chars: int = Field(default=2000, ge=1)
+    max_history_chars: int = Field(default=20000, ge=0)
 
 
 class openCGConfig(BaseModel):

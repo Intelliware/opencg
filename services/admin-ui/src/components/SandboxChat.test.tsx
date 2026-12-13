@@ -50,10 +50,31 @@ describe("SandboxChat", () => {
     expect(screen.getByRole("link", { name: "Open audit record" })).toHaveAttribute("href", "/queries/42");
   });
 
+  it("links the not-configured state to the help page", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ detail: { code: "sandbox_unavailable", message: "x" } }, { status: 503 })));
+    render(<SandboxChat />);
+    await ask("hello");
+    expect(await screen.findByRole("link", { name: /help/i })).toHaveAttribute("href", "/help");
+  });
+
+  it("labels the model's reasoning as its own, unverified account", async () => {
+    const withReasoning = EVENTS.map((e) =>
+      e.event === "model_turn" && e.data.turn === 1 ? { ...e, data: { ...e.data, reasoning: "I should search." } } : e,
+    ) as typeof EVENTS;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(withReasoning))));
+    render(<SandboxChat />);
+    await ask("How does onboarding work?");
+    expect(await screen.findByText("The model’s own account; not verified")).toBeInTheDocument();
+    expect(screen.queryByText(/own reasoning/)).toBeNull();
+  });
+
   it.each([
     [503, { detail: { code: "sandbox_unavailable", message: "x" } }, /isn’t set up/],
     [429, { detail: { code: "sandbox_rate_limited", message: "x" } }, /hourly limit/],
     [409, { detail: { code: "sandbox_busy", message: "x" } }, /already running/],
+    [403, { detail: { message: "Not entitled to sandbox.chat." } }, /Not entitled to sandbox\.chat\./],
+    [401, { message: "Sign in again." }, /Sign in again\./],
+    [503, { detail: { code: "sandbox_limiter_unavailable", message: "Rate limiter is unavailable." } }, /Rate limiter is unavailable\./],
   ])("shows the state for a %s answer", async (status, body, expected) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status, headers: { "retry-after": "90" } })));
     render(<SandboxChat />);

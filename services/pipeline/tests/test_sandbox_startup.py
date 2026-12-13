@@ -31,6 +31,20 @@ async def test_disabled_sandbox_builds_no_client():
 
 
 @pytest.mark.asyncio
+async def test_non_ollama_adapter_builds_no_client_and_closes_it(monkeypatch):
+    closed = []
+
+    class Other:
+        async def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(app_module, "build_chat", lambda _endpoint: Other())
+    cfg = _cfg(adapter="openai-compatible", base_url="http://x:1/v1", model="m")
+    assert await app_module.build_sandbox_chat(cfg) == (None, False)
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
 async def test_thinking_follows_the_models_capabilities(monkeypatch):
     for caps, expected in (({"tools", "thinking"}, True), (set(), False)):
 

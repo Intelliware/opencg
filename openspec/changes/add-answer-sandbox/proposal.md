@@ -34,7 +34,7 @@ This item is outside the Now band's benchmark programme. It changes no retrieval
 ## Impact
 
 - **Pipeline:** a new `sandbox/` package (route, loop, tools, events); `providers.py` `OllamaChat` gains a `turn()` method for messages and tools; `security.py` adds `("POST", "/sandbox/chat"): "sandbox.chat"`; the app builds a chat client from `providers.chat` when it is set.
-- **Shared:** `packages/shared/mcp-tools.json` (generated from the MCP server's `TOOL_DEFINITIONS`); `SANDBOX_*` wire types in `packages/shared` and `opencg_shared/types.py`; a `SandboxCfg` in the config loader (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`).
+- **Shared:** `packages/shared/mcp-tools.json` (generated from the MCP server's `TOOL_DEFINITIONS`); `SANDBOX_*` wire types in `packages/shared` and `opencg_shared/types.py`; a `SandboxCfg` in the config loader (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`, `max_history_chars`).
 - **Policy:** `sandbox.chat` in `infra/opa/data/opencg.json` and the demo data; OPA policy tests; a new revision.
 - **Admin UI:** `src/app/sandbox/page.tsx`, a streaming route handler under `src/app/api/proxy/sandbox/`, about six new components with stories, and entries in `nav.ts`, `commands.ts` and `shortcuts.ts`.
 - **Metrics:** stage `sandbox_answer` on `opencg_tokens_total`, a `opencg_sandbox_turns_total{outcome}` counter, and a panel on the retrieval dashboard.

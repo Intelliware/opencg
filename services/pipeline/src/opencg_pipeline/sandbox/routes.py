@@ -79,6 +79,13 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
             "sandbox_history_too_long",
             f"At most {sandbox_cfg.max_history_turns} earlier turns can be sent.",
         )
+    history_chars = sum(len(t.question) + len(t.answer) for t in body.history)
+    if history_chars > sandbox_cfg.max_history_chars:
+        raise _refuse(
+            422,
+            "sandbox_history_too_long",
+            f"Earlier turns are limited to {sandbox_cfg.max_history_chars} characters in total.",
+        )
 
     ident = security.auth_of(request).identity
     limiter = state.sandbox_limiter
@@ -99,7 +106,9 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
     except LimiterUnavailable as exc:
         log.warning("sandbox limiter unavailable: %s", exc)
         raise _refuse(
-            503, "sandbox_unavailable", "The sandbox's rate limiter is unavailable."
+            503,
+            "sandbox_limiter_unavailable",
+            "The sandbox's rate limiter is unavailable. Try again in a moment.",
         ) from None
 
     cid = f"sbx-{uuid.uuid4()}"

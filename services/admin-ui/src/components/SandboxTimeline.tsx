@@ -36,7 +36,7 @@ export function SandboxTimeline({ events }: SandboxTimelineProps) {
           >
             {d.reasoning ? (
               <>
-                <p className="text-xs font-medium">The model’s own reasoning</p>
+                <p className="text-xs font-medium">The model’s own account; not verified</p>
                 <Pre>{d.reasoning}</Pre>
               </>
             ) : (

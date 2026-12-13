@@ -112,7 +112,7 @@ The sandbox SHALL request reasoning text only when the chat model reports a `thi
 
 ### Requirement: Sandbox limits
 
-The sandbox SHALL refuse with 422, before any model call, a question over `max_question_chars` (default 2,000) or history over `max_history_turns` (default 6). It SHALL return 429 `sandbox_rate_limited` with `Retry-After` past `turns_per_hour` per principal (default 30), and 409 `sandbox_busy` while that principal has a question in flight.
+The sandbox SHALL refuse with 422, before any model call, a question over `max_question_chars` (default 2,000) or history over `max_history_turns` (default 6) turns or `max_history_chars` (default 20,000) characters in total across the earlier questions and answers. It SHALL return 429 `sandbox_rate_limited` with `Retry-After` past `turns_per_hour` per principal (default 30), and 409 `sandbox_busy` while that principal has a question in flight.
 
 #### Scenario: Hourly limit
 

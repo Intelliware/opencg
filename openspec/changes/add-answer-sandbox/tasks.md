@@ -19,7 +19,7 @@
 
 ## 4. Sandbox route and loop
 
-- [x] 4.1 Add `SandboxCfg` (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`) to the config loader, with defaults and `.env.example` lines.
+- [x] 4.1 Add `SandboxCfg` (`enabled`, `turns_per_hour`, `max_tool_calls`, `max_history_turns`, `max_question_chars`, `max_history_chars`) to the config loader, with defaults and `.env.example` lines.
 - [x] 4.2 Add wire types for the request and every event (D6) in `opencg_shared/types.py` and `packages/shared`.
 - [x] 4.3 Add the `sandbox/` package: the system prompt `sandbox-prompt/v1` (D4), fragment labelling and tool-result text (D5), the loop (D3), citation parsing, and the event stream (D6).
 - [x] 4.4 Run `retrieve_for_context` through `_retrieve` with tool `sandbox` and the question's correlation ID, and `traverse_graph` through the graph handler, both with the caller's auth (D2).
