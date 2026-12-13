@@ -54,6 +54,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from opencg_shared import pricing
+from opencg_shared.config import INTENT_LABELS
 
 MULTIPROC_ENV = "PROMETHEUS_MULTIPROC_DIR"
 
@@ -243,6 +244,15 @@ COVERAGE = Counter(
 )
 
 
+INTENT_CLASSIFICATIONS = Counter(
+    "opencg_intent_classifications_total",
+    "Intent classifications by label and outcome (classified, rule, skipped_long, "
+    "fallback_timeout, fallback_error, fallback_invalid). intent is a configured label, "
+    "or none on every fallback and skipped_long.",
+    labelnames=("tenant", "intent", "outcome"),
+    registry=REGISTRY,
+)
+
 STRUCTURED_ROUTING = Counter(
     "opencg_structured_routing_total",
     "Triggered structured-data routing by outcome (suggested, forwarded, no_credential, "
@@ -273,6 +283,13 @@ def record_superseded(tenant: str, action: str, count: int) -> None:
 
 def record_coverage(tenant: str, level: str) -> None:
     COVERAGE.labels(tenant=tenant, level=level).inc()
+
+
+def record_intent_classification(tenant: str, intent: str | None, outcome: str) -> None:
+    """Count one classification. Only a configured label is a label value, so the
+    model's raw text can never create a series."""
+    label = intent if intent in INTENT_LABELS else "none"
+    INTENT_CLASSIFICATIONS.labels(tenant=tenant, intent=label, outcome=outcome).inc()
 
 
 def record_structured_routing(tenant: str, outcome: str) -> None:

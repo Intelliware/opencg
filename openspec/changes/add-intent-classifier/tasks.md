@@ -19,13 +19,13 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 3. The intent stage
 
-- [ ] 3.1 `services/pipeline/src/opencg_pipeline/stages/intent.py`: `RetrievalPlan` and `DEFAULT_PLAN`; skip rules; the fixed prompt and response schema; reply parsing and source intersection; `asyncio.wait_for` timeout; the six outcomes (design D2, D6, D7).
-- [ ] 3.2 `RetrievalPlan` in `packages/shared-py/src/opencg_shared/types.py` (pipeline-internal, not on `RetrievalResponse`).
-- [ ] 3.3 `services/pipeline/tests/test_intent.py` with a fake `ChatProvider`: each outcome, unknown source dropped, edited `general` not used as fallback, invalid reply tokens kept, and the prompt holding no fragment, principal, tenant or role.
+- [x] 3.1 `services/pipeline/src/opencg_pipeline/stages/intent.py`: `RetrievalPlan` and `DEFAULT_PLAN`; skip rules; the fixed prompt and response schema; reply parsing and source intersection; `asyncio.wait_for` timeout; the six outcomes (design D2, D6, D7).
+- [x] 3.2 `RetrievalPlan` in `packages/shared-py/src/opencg_shared/types.py` (pipeline-internal, not on `RetrievalResponse`).
+- [x] 3.3 `services/pipeline/tests/test_intent.py` with a fake `ChatProvider`: each outcome, unknown source dropped, edited `general` not used as fallback, invalid reply tokens kept, and the prompt holding no fragment, principal, tenant or role.
 
 ## 4. Wire into `/retrieve`, accounting and audit
 
-- [ ] 4.1 `app.py`: a guarded stage-2 block before hybrid retrieval, as hybrid retrieval does: set `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms` on the `pipeline.intent` span, call `record_stage_tokens(stage="intent")` and set its returned cost as `cost_usd`, then `observe_stage("intent")` and append a `StageUsage` entry (design D8); pass the plan into `RetrievalOptions`.
+- [ ] 4.1 `stages/intent.py` `stage(...)` (called from a guarded stage-2 block in `app.py` before hybrid retrieval): set `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms` on the `pipeline.intent` span, call `record_stage_tokens(stage="intent")` and set its returned cost as `cost_usd`, then `observe_stage("intent")` and append a `StageUsage` entry (design D8); pass the plan into `RetrievalOptions`.
 - [ ] 4.2 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_intent_classifications_total{tenant,intent,outcome}` and a helper that takes only a configured label or `none` (every fallback and `skipped_long`), never a raw reply; warning logs without the query text.
 - [ ] 4.3 `app.py`: build `intent_plan` as one dict; with the switch on, the classifier keys replace `mvp` and other keys (`routing`) are kept; `model_versions.intent` in the success row and in error rows written after the stage (design D9, D11). The pre-stage `policy_unavailable` row and every row with the switch off keep `{"mvp": "hybrid_only"}`. Endpoint tests for both, and for a classified row with `routing`.
 - [ ] 4.4 Pipeline tests: switch off is byte-for-byte unchanged (response and audit row); classified, rule and fallback requests return 200; token counter, `by_stage` and audit contents; a denied candidate stays denied under a boosting plan.
