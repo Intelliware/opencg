@@ -1,6 +1,6 @@
 ## 0. Preconditions
 
-- [ ] 0.1 Confirm `isolate-service-env` (PR #41) and `restrict-dynamic-client-registration` (PR #28) are merged into the base branch; rebase onto it. Do not start otherwise (design D2).
+- [x] 0.1 Confirm `isolate-service-env` (PR #41) and `restrict-dynamic-client-registration` (PR #28) are merged into the base branch; rebase onto it. Do not start otherwise (design D2).
 - [ ] 0.2 Confirm the realm's smoke clients stay disabled in production and the Keycloak admin API can create a confidential client with the `opencg` reader role (design D9); record the calls in design.md.
 
 ## 1. Production env preflight and init (`scripts/`)
@@ -12,9 +12,9 @@
 
 ## 2. The `local-prod` overlay and Make targets
 
-- [ ] 2.1 `infra/compose/docker-compose.local-prod.yml`: forced literals scoped per service (design D3: environment, auth mode, empty API-keys file and MCP bearer on pipeline, ingestion and MCP server; environment, auth mode and the bundled Keycloak's issuer and internal URL on the admin UI and the three services; environment only on Keycloak), `depends_on: keycloak: condition: service_healthy` on pipeline, ingestion, MCP server and admin UI, `ports: !reset []` on the eight unpublished services (D5), `restart: unless-stopped`.
-- [ ] 2.2 `Makefile`: `up-local-prod` (preflight, then `docker compose -p opencg-local-prod -f … -f …local-prod.yml --env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp up -d --wait`), `down-local-prod` (`V=1` deletes volumes), `local-prod-init`; add to `.PHONY` and `help`. Never pass `.env`.
-- [ ] 2.3 Keep `make check-service-env` green for the new overlay.
+- [x] 2.1 `infra/compose/docker-compose.local-prod.yml`: forced literals scoped per service (design D3: environment, auth mode, empty API-keys file and MCP bearer on pipeline, ingestion and MCP server; environment, auth mode and the bundled Keycloak's issuer and internal URL on the admin UI and the three services; environment only on Keycloak), `depends_on: keycloak: condition: service_healthy` on pipeline, ingestion, MCP server and admin UI, `ports: !reset []` on the eight unpublished services (D5), `restart: unless-stopped`.
+- [x] 2.2 `Makefile`: `up-local-prod` (preflight, then `docker compose -p opencg-local-prod -f … -f …local-prod.yml --env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp up -d --wait`), `down-local-prod` (`V=1` deletes volumes), `local-prod-init`; add to `.PHONY` and `help`. Never pass `.env`.
+- [x] 2.3 Keep `make check-service-env` green for the new overlay.
 
 ## 3. Static check
 

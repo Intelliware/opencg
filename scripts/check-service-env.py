@@ -158,8 +158,24 @@ def environment_keys(service: dict) -> list[str]:
     return [str(item).split("=", 1)[0] for item in env]
 
 
+class ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Compose's `!reset` and `!override` tags (v2.24.0+)."""
+
+
+def _tagged(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node) if node.value else None
+
+
+ComposeLoader.add_constructor("!reset", _tagged)
+ComposeLoader.add_constructor("!override", _tagged)
+
+
 def load_compose(path: Path) -> dict:
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.load(path.read_text(), Loader=ComposeLoader) or {}
     return data.get("services") or {}
 
 
@@ -171,7 +187,7 @@ def duplicate_keys(path: Path) -> list[tuple[str, int]]:
     """
     found: list[tuple[str, int]] = []
 
-    class Loader(yaml.SafeLoader):
+    class Loader(ComposeLoader):
         pass
 
     def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:

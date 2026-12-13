@@ -45,7 +45,13 @@ E2E_KEYCLOAK_FLAG := $(if $(or $(BUNDLED_IDP),$(filter-out none,$(or $(OPENCG_TE
 # earlier is removed too.
 PROFILES_ALL := --profile dev --profile idp --profile rerank
 
-.PHONY: help bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
+# Production-shaped local stack (add-local-prod-profile): its own compose project
+# and env files; never .env or .env.keycloak.
+COMPOSE_LOCAL_PROD := docker compose -p opencg-local-prod \
+	-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.local-prod.yml \
+	--env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp
+
+.PHONY: help local-prod-init up-local-prod down-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-roadmap check-service-env openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -62,6 +68,16 @@ up: ## Start the dev stack (foreground)
 up-d: ## Start the dev stack (detached; adds the bundled Keycloak in oidc mode; RERANK=1 adds the reranker)
 	@$(KEYCLOAK_ENV) $(KEYCLOAK_FLAG)
 	$(COMPOSE) $(PROFILES) up -d
+
+local-prod-init: ## Write .env.local-prod and .env.local-prod.keycloak with fresh random secrets (never overwrites)
+	python3 scripts/local-prod-init.py
+
+up-local-prod: ## Start the production-shaped local stack (preflight first; needs `make local-prod-init`)
+	python3 scripts/check-production-env.py --compose .env.local-prod .env.local-prod.keycloak
+	$(COMPOSE_LOCAL_PROD) up -d --wait
+
+down-local-prod: ## Stop the local-prod stack; V=1 also deletes its volumes
+	$(COMPOSE_LOCAL_PROD) down --remove-orphans $(if $(filter 1,$(V)),-v)
 
 up-obs: ## OPTIONAL: dev stack + Prometheus/Tempo/Loki/Grafana overlay (detached, ~1 GB more RAM)
 	@./scripts/check-grafana-exposure.sh
