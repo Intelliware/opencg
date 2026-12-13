@@ -42,8 +42,8 @@
 
 ## 7. Two-tenant isolation suite
 
-- [ ] 7.1 `services/pipeline/tests/test_tenant_isolation.py`: in-memory stores with `default` and `acme` holding the same source URIs and concept names; for every `ROUTE_ACTIONS` route, an `acme` caller gets missing responses for `default` IDs, sees and counts only `acme` rows, never gets another tenant's concept-source text projected onto a concept, changes nothing in `default`, and writes `acme` audit rows; repeated in `none` mode with a body identity, including an unlisted body tenant
-- [ ] 7.2 Test that fails when a `ROUTE_ACTIONS` route has no isolation case
+- [ ] 7.1 `services/pipeline/tests/test_tenant_isolation.py`: in-memory stores with `default` and `acme` holding the same source URIs and concept names; for every `ROUTE_ACTIONS` route, an `acme` caller gets missing responses for `default` IDs, sees and counts only `acme` rows, never gets another tenant's concept-source text projected onto a concept, changes nothing in `default`, and writes `acme` audit rows; repeated in `none` mode with a body identity, including an unlisted body tenant (PARTIAL: `test_tenant_isolation.py` runs every route as an `acme` caller against recording store proxies, but 31 of 46 cases do not yet reach a store and are listed in `UNREACHED`; the fakes are not tenant-aware in-memory stores with shared source URIs and concept names yet, and the `none`-mode body-identity repeat is not written)
+- [x] 7.2 Test that fails when a `ROUTE_ACTIONS` route has no isolation case
 
 ## 8. Dev realm, admin UI and live checks
 
