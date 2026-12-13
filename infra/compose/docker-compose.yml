@@ -328,7 +328,7 @@ services:
   # -----------------------------------------------------------------------
   # Projector sidecar (add-vector-projection): a 2D map of a set of vectors. It
   # receives numbers only and holds no catalogue data, so it gets no env_file and
-  # no secrets: its whole environment is the three keys below.
+  # no secrets: its whole environment is the two keys below.
   projector:
     build:
       context: ../..
@@ -337,7 +337,6 @@ services:
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT:
       OPENCG__TELEMETRY__SERVICE_NAMESPACE:
-      OPENCG__ENVIRONMENT:
     depends_on:
       otel-collector: { condition: service_healthy }
     healthcheck:

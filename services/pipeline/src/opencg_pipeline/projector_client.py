@@ -7,9 +7,14 @@ turns into a generic 503.
 
 from __future__ import annotations
 
+import math
+
 import httpx
 
 __all__ = ["ProjectorUnavailable", "project"]
+
+
+_METHODS = frozenset({"umap", "pca", "none"})
 
 
 class ProjectorUnavailable(Exception):
@@ -32,6 +37,10 @@ async def project(
         coords = [[float(x), float(y)] for x, y in body["coords"]]
     except (ValueError, KeyError, TypeError):
         raise ProjectorUnavailable("malformed response") from None
+    if method not in _METHODS:
+        raise ProjectorUnavailable("unknown method")
     if len(coords) != len(vectors):
         raise ProjectorUnavailable("wrong number of coordinates")
+    if any(not math.isfinite(c) or abs(c) > 1 for pt in coords for c in pt):
+        raise ProjectorUnavailable("coordinate out of range")
     return method, coords

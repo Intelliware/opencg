@@ -1710,7 +1710,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
   pass "Loki is ready"
 
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki"
+  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"

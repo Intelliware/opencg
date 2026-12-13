@@ -99,7 +99,9 @@ def test_http_project_and_metrics(client):
     assert "opencg_projection_seconds_count" in body
 
 
-def test_not_healthy_until_warm(monkeypatch):
-    monkeypatch.setattr(app_mod, "_warm_up", lambda: None)
-    app_mod.app.state.ready = False
-    assert TestClient(app_mod.app).get("/healthz").status_code == 503
+def test_startup_blocks_on_warm_up_so_healthz_is_ok_once_serving(monkeypatch):
+    warmed = []
+    monkeypatch.setattr(app_mod, "_warm_up", lambda: warmed.append(True))
+    with TestClient(app_mod.app) as c:  # entering runs the lifespan, which warms up
+        assert warmed == [True]
+        assert c.get("/healthz").status_code == 200

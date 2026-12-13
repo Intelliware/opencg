@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 
 import httpx
 import pytest
-from authfakes import FakeOpa
-from opencg_pipeline import projector_client
+from authfakes import FakeOpa, authenticator, guarded_app
+from fastapi.testclient import TestClient
+from opencg_pipeline import admin_routes, projector_client
 from opencg_pipeline.storage.vector import VectorHit, VectorIndex
 from opencg_shared import metrics
 from opencg_shared.authz import PolicyUnavailable
@@ -190,6 +191,58 @@ def test_sidecar_failure_is_a_generic_503(behaviour):
     assert resp.json()["detail"]["code"] == "projection_unavailable"
     assert "hits" not in resp.text and "a" not in resp.json()["detail"]["message"].split()
     assert _calls("unavailable") == before + 1
+
+
+def _tokens_in() -> float:
+    return sum(
+        s.value
+        for m in metrics.TOKENS.collect()
+        for s in m.samples
+        if s.name.endswith("_total")
+        and s.labels.get("stage") == "vector_projection"
+        and s.labels.get("direction") == "in"
+    )
+
+
+def test_sidecar_failure_still_records_the_embedding_tokens():
+    before = _tokens_in()
+    client = _client(ProjVector(hits=[_hit("a", 0.9), _hit("b", 0.8)]), Sidecar("5xx"))
+    assert client.post("/search/vector/projection", json={"query": "q"}).status_code == 503
+    assert _tokens_in() == before + 7
+    attrs = client.app.state.tracer.attributes
+    assert attrs["tokens_in"] == 7 and attrs["model"] == "m"
+
+
+def test_unauthenticated_request_embeds_nothing_and_calls_no_sidecar():
+    emb, sidecar = FakeEmbeddings(), Sidecar()
+    app = guarded_app(auth=authenticator(OPENCG__AUTH__MODE="oidc"))
+    app.include_router(admin_routes.router)
+    app.state.vector = ProjVector(hits=[_hit("a", 0.9)])
+    app.state.embeddings = emb
+    app.state.projector_client = httpx.AsyncClient(
+        base_url="http://projector:8000", transport=httpx.MockTransport(sidecar)
+    )
+    resp = TestClient(app).post("/search/vector/projection", json={"query": "q"})
+    assert resp.status_code == 401
+    assert emb.calls == 0 and sidecar.bodies == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"method": "tsne", "coords": [[0, 0]]},
+        {"method": "pca", "coords": [[2, 0]]},
+        {"method": "pca", "coords": [[float("nan"), 0]]},
+    ],
+)
+async def test_client_rejects_bad_method_or_coordinates(body):
+    def handler(req):
+        return httpx.Response(200, content=json.dumps(body))
+
+    c = httpx.AsyncClient(base_url="http://p", transport=httpx.MockTransport(handler))
+    with pytest.raises(projector_client.ProjectorUnavailable):
+        await projector_client.project(c, [[1.0]])
 
 
 class _DownOpa(FakeOpa):

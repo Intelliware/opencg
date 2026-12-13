@@ -463,6 +463,10 @@ async def vector_projection(
             vectors = await request.app.state.vector.vectors_for(found.hits)
         kept = [(rank, h) for rank, h in enumerate(found.hits, start=1) if h.entity_id in vectors]
         span.set_attribute("projection_missing", len(found.hits) - len(kept))
+        # The embedding already ran, so its accounting holds on every outcome.
+        span.set_attribute("model", found.model)
+        span.set_attribute("provider", found.provider)
+        span.set_attribute("tokens_in", found.tokens_in)
         method = "none"
         query_xy = [0.0, 0.0]
         coords: list[list[float]] = []
@@ -477,6 +481,9 @@ async def vector_projection(
             except projector_client.ProjectorUnavailable:
                 record_projection_call("unavailable")
                 span.set_attribute("projection_method", "unavailable")
+                failed_s = time.perf_counter() - t0
+                observe_stage("vector_projection", failed_s)
+                _usage_for("vector_projection", cfg, found, int(failed_s * 1000))
                 raise HTTPException(
                     status_code=503,
                     detail={
@@ -489,9 +496,6 @@ async def vector_projection(
             record_projection_call("ok")
         else:
             record_projection_call("empty")
-        span.set_attribute("model", found.model)
-        span.set_attribute("provider", found.provider)
-        span.set_attribute("tokens_in", found.tokens_in)
         span.set_attribute("hits", len(kept))
         span.set_attribute("entitlement_filtered", found.entitlement_filtered)
         span.set_attribute("tombstoned_filtered", found.tombstoned_filtered)
@@ -509,7 +513,9 @@ async def vector_projection(
             VectorProjectionPoint(
                 **_hit_fields(h),
                 parent_entity_id=str(parent) if parent else None,
-                chunk_index=chunk if isinstance(chunk, int) else None,
+                chunk_index=chunk
+                if isinstance(chunk, int) and not isinstance(chunk, bool)
+                else None,
                 rank=rank,
                 x=x,
                 y=y,

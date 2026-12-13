@@ -66,7 +66,7 @@ A compose-internal `projector` service SHALL expose `POST /project` taking only 
 
 ### Requirement: The projector holds no catalogue data
 
-The pipeline MUST send the projector vectors only, never entity IDs, titles, payload or caller identity. The projector SHALL have no host port in compose, no data store and no `env_file`; its environment is only explicit OpenTelemetry settings and `OPENCG__ENVIRONMENT`.
+The pipeline MUST send the projector vectors only, never entity IDs, titles, payload or caller identity. The projector SHALL have no host port in compose, no data store and no `env_file`; its environment is only explicit OpenTelemetry settings.
 
 #### Scenario: Request body to the sidecar
 

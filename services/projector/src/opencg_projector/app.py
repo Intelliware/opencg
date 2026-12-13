@@ -13,7 +13,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from opencg_shared.logs import configure_logging
 from opencg_shared.metrics import metrics_app, record_projection_request
@@ -42,28 +43,44 @@ def _warm_up() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_otel("opencg-projector", os.environ.get("OPENCG__TELEMETRY__SERVICE_NAMESPACE", "opencg"))
-    app.state.ready = False
     await asyncio.get_running_loop().run_in_executor(_POOL, _warm_up)
-    app.state.ready = True
     yield
     _POOL.shutdown(wait=False)
 
 
 app = FastAPI(title="opencg-projector", lifespan=lifespan)
+
+MAX_BODY_BYTES = 16 * 1024 * 1024
+
+
+@app.middleware("http")
+async def _cap_body(request: Request, call_next):
+    """Refuse oversized bodies before any JSON parsing."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        record_projection_request("", "invalid")
+        return JSONResponse({"detail": "request too large"}, status_code=413)
+    return await call_next(request)
+
+
 app.router.routes.append(Route("/metrics", metrics_app))
 
 
 class ProjectRequest(BaseModel):
     # Shape is checked in `project()` so every refusal is the same 422 and counts.
     vectors: list[list[float]]
-    seed: int | None = Field(default=None)
+    seed: int | None = Field(default=None, ge=0, le=2**32 - 1)
 
 
 @app.get("/healthz")
 async def healthz():
-    if not getattr(app.state, "ready", False):
-        return JSONResponse({"status": "warming"}, status_code=503)
     return {"status": "ok"}
+
+
+@app.exception_handler(RequestValidationError)
+async def _invalid(request, exc):
+    record_projection_request("", "invalid")
+    return JSONResponse({"detail": "invalid request"}, status_code=422)
 
 
 @app.exception_handler(Exception)
