@@ -106,6 +106,10 @@ async def build_prompt(
     prompt_ids = sorted((m for m in ids if m in concepts), key=lambda m: (-degree[m], m))
     prompt_ids = sorted(prompt_ids[:max_members])
     in_prompt = set(prompt_ids)
+    if any(not by_concept.get(m) for m in prompt_ids):
+        # A member with no current source would be named from the stored merged name, which
+        # carries no recorded source (and so no classification gate).
+        return None
 
     names: dict[str, tuple[str, str]] = {}
     for m in prompt_ids:

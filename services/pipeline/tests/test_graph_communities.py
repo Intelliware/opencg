@@ -459,3 +459,15 @@ def test_every_read_sends_one_decision_and_traverse_at_most_two():
     before = len(opa.entitle_calls)
     client.get("/graph/traverse", params={"concept_id": "p0"})
     assert len(opa.entitle_calls) - before == 2
+
+
+def test_concept_detail_does_not_load_summaries_but_the_list_does():
+    store = _summary_world()
+    client, _ = _client(store, summaries=True)
+    assert client.get("/graph/concepts/a").status_code == 200
+    loads = [c[1] for c in store.calls if c[0] == "load_communities"]
+    assert loads and all(c["summaries"] is False for c in loads)
+    store.calls.clear()
+    client.get("/graph/communities")
+    loads = [c[1] for c in store.calls if c[0] == "load_communities"]
+    assert loads and all(c["summaries"] is True for c in loads)

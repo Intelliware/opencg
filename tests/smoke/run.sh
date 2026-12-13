@@ -932,9 +932,19 @@ assert links == sorted([
     INSERT INTO opencg.relationship_edge (edge_id, tenant, type, from_concept_id, to_concept_id, state, confidence, extractor_version)
     SELECT gen_random_uuid(), 'default', 'related_to', f, t, 'confirmed', 1, '$COMM_VERSION'
     FROM (VALUES ('$COMM_A'::uuid, '$COMM_L'::uuid), ('$COMM_L'::uuid, '$COMM_B'::uuid)) AS e(f, t);
-    INSERT INTO opencg.relationship_evidence (edge_id, entity_id, extractor_version, confidence)
-    SELECT edge_id, '$COMM_LEGAL_ENTITY', '$COMM_VERSION', 1
-    FROM opencg.relationship_edge WHERE extractor_version = '$COMM_VERSION';
+    INSERT INTO opencg.concept_source (tenant, concept_id, entity_id, name, extractor_version, entity_content_hash, entity_classification)
+    SELECT 'default', v.concept_id, en.entity_id, v.name, '$COMM_VERSION', en.content_hash, en.classification
+    FROM (VALUES
+      ('$COMM_A'::uuid, '$COMM_INTERNAL_ENTITY'::uuid, '$COMM_A_NAME'),
+      ('$COMM_B'::uuid, '$COMM_INTERNAL_ENTITY'::uuid, '$COMM_B_NAME'),
+      ('$COMM_L'::uuid, '$COMM_LEGAL_ENTITY'::uuid, '$COMM_L_NAME')
+    ) AS v(concept_id, entity_id, name)
+    JOIN opencg.entity en ON en.entity_id = v.entity_id;
+    INSERT INTO opencg.relationship_evidence (edge_id, entity_id, extractor_version, confidence, entity_content_hash, entity_classification)
+    SELECT ed.edge_id, en.entity_id, '$COMM_VERSION', 1, en.content_hash, en.classification
+    FROM opencg.relationship_edge ed
+    JOIN opencg.entity en ON en.entity_id = '$COMM_LEGAL_ENTITY'
+    WHERE ed.extractor_version = '$COMM_VERSION';
   " >/dev/null || fail "could not seed the community fixture concepts"
   COMM_RUN="$("${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force)" \
     || fail "detect-communities --force failed"
@@ -946,7 +956,7 @@ assert links == sorted([
 
   say "Graph communities: opencg-smoke (reader) sees no confidential member, label or summary"
   READER_COMM_A="$(community_of opencg-smoke "$COMM_A")" || fail "community read as opencg-smoke failed"
-  READER_COMM_LIST="$(acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/communities?limit=200")" \
+  READER_COMM_LIST="$(acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/communities?limit=100")" \
     || fail "community list as opencg-smoke failed"
   printf '%s\n%s' "$READER_COMM_A" "$READER_COMM_LIST" | python3 -c '
 import sys

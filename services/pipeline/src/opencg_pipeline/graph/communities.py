@@ -80,8 +80,13 @@ async def communities_of(
 
 
 async def load(
-    request: Request, run: Mapping[str, Any] | None, community_ids: Iterable[str]
+    request: Request,
+    run: Mapping[str, Any] | None,
+    community_ids: Iterable[str],
+    *,
+    summaries: bool = True,
 ) -> dict[str, dict[str, Any]]:
+    """Stored communities; `summaries=False` for callers that never show a summary."""
     ids = list(dict.fromkeys(str(c) for c in community_ids))
     if run is None or not ids:
         return {}
@@ -89,7 +94,7 @@ async def load(
         tenant=request.app.state.cfg.tenant,
         run_id=str(run["run_id"]),
         community_ids=ids,
-        summaries=_cfg(request).summaries.enabled,
+        summaries=summaries and _cfg(request).summaries.enabled,
     )
 
 

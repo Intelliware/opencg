@@ -801,7 +801,9 @@ class FakeCommunityStore(OntologyFakeStore):
         }
 
     async def load_communities(self, *, tenant, run_id, community_ids, summaries):
-        self.calls.append(("load_communities", {"community_ids": list(community_ids)}))
+        self.calls.append(
+            ("load_communities", {"community_ids": list(community_ids), "summaries": summaries})
+        )
         out = {}
         for cid in community_ids:
             c = self.communities.get(cid)

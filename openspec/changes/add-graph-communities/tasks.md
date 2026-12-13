@@ -27,7 +27,7 @@
 
 - [x] 4.1 `communities/summaries.py`: prompt from owner text or the latest current source, member cap, and edge lines only between prompt members; input fingerprint, `source_count` and source list with hash and classification (D7). Tests that every current source of every prompt member (owner-set ones included) and every evidence entity of every edge line is recorded, and that no edge to a member outside the prompt appears.
 - [x] 4.2 Call the extraction chat model; `record_stage_tokens(stage="graph_community_summary")`, span attributes; reuse on unchanged fingerprint by copying the previous run's summary and sources into the new run; per-run budget; error or empty answer logs, counts `outcome="error"` and continues. Tests for off-by-default (no call), reuse, budget, failure and token counting.
-- [x] 4.3 Wire summaries into the job after members are written and before the swap, so they become current with their run; a summary failure never changes the run's status. Test that a reused community ID in a new run has no summary unless that run wrote or copied one.
+- [x] 4.3 Wire summaries into the job after members are written and before the swap, so they become current with their run; a summary failure never changes the run's status. A community with a prompt member that has no current `concept_source` gets no summary (its stored name carries no recorded source). Concept detail and traversal load communities with `summaries=False`. A cancelled run is marked failed. Test that a reused community ID in a new run has no summary unless that run wrote or copied one.
 
 ## 5. Projection and routes (pipeline)
 

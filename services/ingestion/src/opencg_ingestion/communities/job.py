@@ -92,6 +92,12 @@ async def run_job(
     started = time.monotonic()
     try:
         return await _run_locked(conn, cfg, tenant, trigger, force, run_id, after_members, started)
+    except asyncio.CancelledError:
+        # Shutdown mid-run: mark the run failed so no 'running' row is left behind.
+        with contextlib.suppress(Exception):
+            await asyncio.shield(_finish(conn, run_id, status="failed", error="cancelled"))
+        record_community_run(tenant, "failed")
+        raise
     except Exception as exc:  # the run records its error; current assignments stay
         log.exception("community detection failed")
         await _finish(conn, run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500])

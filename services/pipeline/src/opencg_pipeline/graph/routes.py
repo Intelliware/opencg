@@ -162,7 +162,7 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     # D5): only the requested concept chooses it, from stored rows.
     run = await communities.current_run(request)
     stored_id = (await communities.communities_of(request, run, [concept_id])).get(concept_id)
-    stored = await communities.load(request, run, [stored_id] if stored_id else [])
+    stored = await communities.load(request, run, [stored_id] if stored_id else [], summaries=False)
     extra = communities.decision_inputs(stored)
     view = await entitle_graph(
         request,
@@ -324,7 +324,7 @@ async def _traverse_communities(request: Request, returned: list[dict[str, Any]]
         return []
     cap = request.app.state.cfg.graph.communities.traverse_community_cap
     picked = sorted(counts, key=lambda c: (-counts[c], c))[:cap]
-    stored = await communities.load(request, run, picked)
+    stored = await communities.load(request, run, picked, summaries=False)
     view = await entitle_graph(
         request, tool="graph.communities", **communities.decision_inputs(stored)
     )

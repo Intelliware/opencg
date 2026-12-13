@@ -181,3 +181,16 @@ async def test_the_schedule_runs_each_interval_survives_errors_and_cancels():
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert sleeps[:3] == [300, 300, 300] and len(ran) == 3
+
+
+@pytest.mark.asyncio
+async def test_cancellation_marks_the_run_failed_and_releases_the_lock():
+    async def cancelled(conn, run_id, communities):
+        raise asyncio.CancelledError
+
+    conn = _Conn(edges=EDGES)
+    with pytest.raises(asyncio.CancelledError):
+        await job.run_job(conn, CFG, tenant="default", trigger="cli", after_members=cancelled)
+    failed = conn.sqls("SET status = $2")
+    assert failed and failed[-1][2][1] == "failed"
+    assert conn.sqls("pg_advisory_unlock")

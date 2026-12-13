@@ -211,6 +211,15 @@ async def test_tokens_are_counted_and_the_summary_is_clipped():
         direction="in",
     )
     assert after - before == 100
+    out = _count(
+        "opencg_tokens_total",
+        stage=summaries.STAGE,
+        model="m",
+        provider="p",
+        tenant="t1",
+        direction="out",
+    )
+    assert out >= 20
     assert _count("opencg_community_summaries_total", tenant="t1", outcome="generated") == gen + 1
     stored = conn.sqls("INSERT INTO opencg.community_summary\n")[0][2][3]
     assert len(stored.split()) == summaries.MAX_WORDS
@@ -310,3 +319,35 @@ async def test_job_writes_summaries_before_the_swap_and_a_failure_never_fails_th
     sqls = [c[1] for c in conn.calls]
     assert any("community_summary s" in s for s in sqls)
     assert not conn.sqls("INSERT INTO opencg.community_summary\n")
+
+
+@pytest.mark.asyncio
+async def test_a_member_with_no_current_source_gets_no_prompt():
+    conn = _Conn(sources=[r for r in _Conn().sources if r["concept_id"] != B])
+    assert await summaries.build_prompt(conn, "t1", frozenset({A, B, C}), max_members=10) is None
+    chat = _Chat()
+    await _run(conn, chat)
+    assert chat.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_summary_span_carries_model_and_token_attributes():
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    original = summaries.tracer
+    summaries.tracer = provider.get_tracer("test")
+    try:
+        await _run(_Conn(), _Chat())
+    finally:
+        summaries.tracer = original
+    spans = [s for s in exporter.get_finished_spans() if s.name == "ingestion.community_summary"]
+    assert len(spans) == 1
+    attrs = spans[0].attributes
+    assert attrs["gen_ai.request.model"] == "m"
+    assert attrs["gen_ai.usage.input_tokens"] == 100
+    assert attrs["gen_ai.usage.output_tokens"] == 20

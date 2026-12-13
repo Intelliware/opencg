@@ -57,6 +57,9 @@ def detect_communities(force: bool) -> None:
         )
     _telemetry(cfg)
     result = asyncio.run(run_on_url(cfg.postgres.url, cfg, trigger="cli", force=force))
+    if result.outcome == "locked":
+        click.echo("locked: a community detection run is already in progress")
+        return
     click.echo(
         f"{result.outcome} run={result.run_id} communities={result.community_count}"
         + (f" error={result.error}" if result.error else "")
