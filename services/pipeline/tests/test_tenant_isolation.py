@@ -17,11 +17,19 @@ import re
 import pytest
 from authfakes import guarded_app
 from fastapi.testclient import TestClient
-from graphfakes import FakeGraphStore
 from opencg_pipeline import admin_routes
 from opencg_pipeline.graph import lookup_routes, ontology_routes, ossie_routes, routes
 from opencg_pipeline.security import ROUTE_ACTIONS
 from opencg_shared import openCGConfig
+from opencg_shared.testing import authenticator
+from tenantfakes import (
+    DEFAULT_MARKER,
+    ONLY_DEFAULT,
+    SHARED,
+    FakeIngestion,
+    TenantGraph,
+    patch_lookup,
+)
 from test_admin_routes import FakeCatalog, FakeEmbeddings, FakeTracer, FakeVector
 from test_tenant_isolation_catalog import _AcmeAuth
 
@@ -41,14 +49,6 @@ ELSEWHERE = {
     ("POST", "/ingestion/git/run"): "ingestion/tests/test_server.py",
     ("GET", "/ingestion/runs/recent"): "ingestion/tests/test_server.py",
 }
-
-# A path (ids filled in) and a JSON body for every other route.
-BODIES: dict[tuple[str, str], dict | None] = {
-    ("POST", "/search/vector"): {"query": "payments"},
-    ("PATCH", "/entities/{entity_id}"): {"classification": "internal"},
-    ("POST", "/entities/{entity_id}/understanding/rating"): {"rating": "up"},
-}
-FILL = re.compile(r"\{(\w+)\}")
 
 
 def _wrap(store):
@@ -70,61 +70,66 @@ def _wrap(store):
     return Proxy(), calls
 
 
-def _app():
+def _app(monkeypatch):
     app = guarded_app(auth=_AcmeAuth())  # type: ignore[arg-type]
     for module in (admin_routes, routes, ontology_routes, lookup_routes, ossie_routes):
         app.include_router(module.router)
     app.state.cfg = openCGConfig(tenancy={"tenants": ["default", "acme"]})
     app.state.tracer = FakeTracer()
     app.state.embeddings = FakeEmbeddings()
-    graph = FakeGraphStore()
-    graph.add_entity("pub")
-    graph.add_concept("c1", "Payments API", source_entity_id="pub")
+    graph = TenantGraph()
+    sql: list = []
+    patch_lookup(monkeypatch, graph, sql)
+    app.state.ingestion_client = FakeIngestion()
     app.state.graph, graph_calls = _wrap(graph)
     app.state.catalog, catalog_calls = _wrap(FakeCatalog())
     app.state.vector, vector_calls = _wrap(FakeVector(hits=[]))
     return (
         app,
-        graph_calls + catalog_calls + vector_calls,
-        (graph_calls, catalog_calls, vector_calls),
+        graph,
+        (graph_calls, catalog_calls, vector_calls, sql, app.state.ingestion_client.requests),
     )
 
 
-# Cases whose request does not yet reach a store (the fakes lack the state or the body is
-# incomplete), so they prove nothing yet. Phase 7 stays open until this set is empty.
-UNREACHED = {
-    ("DELETE", "/graph/kinds/{kind_id}"),
-    ("DELETE", "/graph/kinds/{kind_id}/aliases/{label_id}"),
-    ("DELETE", "/graph/links/{link_id}"),
-    ("GET", "/graph/concepts/{concept_id}/links"),
-    ("GET", "/graph/kinds"),
-    ("GET", "/graph/kinds/{kind_id}"),
-    ("GET", "/graph/lineage/{target_kind}/{target_id}"),
-    ("GET", "/graph/link-vocab"),
-    ("GET", "/graph/lookup"),
-    ("GET", "/graph/traverse"),
-    ("PATCH", "/entities/{entity_id}"),
-    ("PATCH", "/graph/concepts/{concept_id}"),
-    ("PATCH", "/graph/edges/{edge_id}"),
-    ("PATCH", "/graph/kinds/{kind_id}"),
-    ("PATCH", "/graph/links/{link_id}"),
+# A JSON body (or query string) for every route that needs one.
+OSSIE = (
+    "version: 0.3.0.dev0\nname: sales\ndatasets:\n  - name: orders\n    source: s.orders\n"
+    "    fields: [{name: amount, expression: {sql: amount}}]\nrelationships: []\n"
+    'metrics:\n  - {name: revenue, expression: {sql: "SUM(orders.amount)"}}\n'
+)
+BODIES: dict[tuple[str, str], dict | None] = {
+    ("POST", "/search/vector"): {"query": "payments"},
+    ("PATCH", "/entities/{entity_id}"): {"description": "edited"},
+    ("POST", "/entities/{entity_id}/understanding/rating"): {"score": 4},
+    ("PATCH", "/graph/concepts/{concept_id}"): {"description": "edited"},
+    ("PATCH", "/graph/edges/{edge_id}"): {"type": "mentions"},
+    ("PATCH", "/graph/kinds/{kind_id}"): {"definition": "edited"},
+    ("PATCH", "/graph/links/{link_id}"): {"label": "edited"},
+    ("PATCH", "/graph/vocab/{name}"): {"description": "edited"},
+    ("POST", "/graph/concepts/merge"): {"into_id": "c1", "from_ids": ["c2"]},
+    ("POST", "/graph/concepts/{concept_id}/links"): {
+        "link_type": "mentioned_in",
+        "entity_id": "pub",
+    },
+    ("POST", "/graph/import/ossie"): {"document": OSSIE, "classification": "public"},
+    ("POST", "/graph/kinds"): {"name": "Wallet"},
+    ("POST", "/graph/kinds/induce"): {"source": "git"},
+    ("POST", "/graph/kinds/merge"): {"into_id": "k1", "from_ids": ["d-k1"]},
+    ("POST", "/graph/link-vocab"): {"name": "x"},
+    ("POST", "/graph/vocab"): {"name": "x"},
+}
+QUERIES = {
+    ("GET", "/graph/lookup"): "q=Payments",
+    ("GET", "/graph/traverse"): "concept_id=c1",
+}
+# Vocabulary is deployment-wide: an `acme` caller on a `default` deployment is refused outright.
+REFUSED = {
     ("PATCH", "/graph/vocab/{name}"),
-    ("POST", "/entities/{entity_id}/understanding/rating"),
-    ("POST", "/graph/concepts/merge"),
-    ("POST", "/graph/concepts/{concept_id}/links"),
-    ("POST", "/graph/import/ossie"),
-    ("POST", "/graph/kinds"),
-    ("POST", "/graph/kinds/induce"),
-    ("POST", "/graph/kinds/merge"),
-    ("POST", "/graph/kinds/{kind_id}/aliases/{label_id}/promote"),
-    ("POST", "/graph/kinds/{kind_id}/demote"),
-    ("POST", "/graph/kinds/{kind_id}/promote"),
     ("POST", "/graph/link-vocab"),
-    ("POST", "/graph/links/{link_id}/demote"),
-    ("POST", "/graph/links/{link_id}/promote"),
     ("POST", "/graph/vocab"),
     ("POST", "/graph/vocab/{name}/deprecate"),
 }
+FILL = re.compile(r"\{(\w+)\}")
 
 CASES = sorted(k for k in ROUTE_ACTIONS if k not in ELSEWHERE)
 
@@ -133,21 +138,80 @@ def _id(case):
     return f"{case[0]} {case[1]}"
 
 
-@pytest.mark.parametrize("case", CASES, ids=_id)
-def test_a_caller_never_reaches_another_tenants_rows(case):
+def _request(app, case, params, *, body_extra=None):
     method, template = case
-    app, _, logs = _app()
-    path = FILL.sub("x1", template)
+    path = FILL.sub(lambda m: params[m.group(1)], template)
+    if case in QUERIES:
+        path += "?" + QUERIES[case]
+    body = BODIES.get(case)
+    if body is not None and body_extra:
+        body = {**body, **body_extra}
     client = TestClient(app, raise_server_exceptions=False)
+    return client.request(method, path, json=body if method != "GET" else None)
 
-    client.request(method, path, json=BODIES.get(case) if method != "GET" else None)
+
+def _no_leak(response):
+    assert DEFAULT_MARKER not in response.text
+    assert "Default Only" not in response.text
+
+
+@pytest.mark.parametrize("case", CASES, ids=_id)
+def test_a_caller_never_reaches_another_tenants_rows(case, monkeypatch):
+    """Ids both tenants hold: the call reads and writes `acme` only."""
+    app, graph, logs = _app(monkeypatch)
+    default_before = graph.snapshot("default")
+    acme_audit = len(graph.stores["acme"].audit)
+
+    response = _request(app, case, SHARED)
 
     seen = [call for log in logs for call in log]
-    # An unreached case fails once it starts reaching a store, so the set can only shrink.
-    assert bool(seen) != (case in UNREACHED), (case, "reaches a store" if seen else "reaches none")
+    if case in REFUSED:
+        assert response.status_code == 403, case
+        assert response.json()["detail"]["code"] == "vocab_deployment_only"
+        assert seen == []
+    else:
+        assert seen, (case, response.status_code, response.text[:120], "reaches no store")
     for name, args, kwargs in seen:
         assert kwargs.get("tenant", "acme") != OTHER, (case, name)
         assert OTHER not in args, (case, name)
+    _no_leak(response)
+    assert graph.snapshot("default") == default_before, (case, "changed a default row")
+    if case[0] != "GET" and response.status_code < 300 and logs[0]:
+        assert len(graph.stores["acme"].audit) > acme_audit, (case, "wrote no acme audit row")
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c not in REFUSED and "{" in c[1]], ids=_id)
+def test_ids_only_the_other_tenant_holds_are_missing(case, monkeypatch):
+    app, graph, _ = _app(monkeypatch)
+    default_before = graph.snapshot("default")
+    params = {**SHARED, **{k: v for k, v in ONLY_DEFAULT.items() if "{" + k + "}" in case[1]}}
+
+    response = _request(app, case, params)
+
+    _no_leak(response)
+    assert graph.snapshot("default") == default_before
+    if any("{" + k + "}" in case[1] for k in ONLY_DEFAULT):
+        assert response.status_code in {404, 409, 422} or (
+            response.status_code == 200 and case[0] == "GET"
+        ), (case, response.status_code, response.text[:120])
+
+
+@pytest.mark.parametrize("body_tenant", ["acme", "ghost"])
+@pytest.mark.parametrize("case", [c for c in CASES if c not in REFUSED and c in BODIES], ids=_id)
+def test_none_mode_ignores_a_body_identity_off_retrieve(case, body_tenant, monkeypatch):
+    """In `none` mode only `/retrieve` takes an identity from the body; other routes act for
+    the deployment's tenant even when the body names `acme` or an unlisted tenant."""
+    app, graph, logs = _app(monkeypatch)
+    app.state.authenticator = authenticator()  # none mode: deployment tenant `default`
+    acme_before, ghost = graph.snapshot("acme"), body_tenant
+    identity = {"principal": "mallory", "roles": ["admin"], "tenant": ghost}
+
+    _request(app, case, SHARED, body_extra={"identity": identity, "tenant": ghost})
+
+    for name, args, kwargs in (call for log in logs for call in log):
+        assert kwargs.get("tenant", "default") == "default", (case, name)
+        assert ghost not in args, (case, name)
+    assert graph.snapshot("acme") == acme_before, (case, "wrote another tenant's rows")
 
 
 def test_every_route_has_an_isolation_case():
