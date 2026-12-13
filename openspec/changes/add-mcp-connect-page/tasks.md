@@ -1,12 +1,14 @@
 ## 1. Roadmap and sequencing
 
 - [x] 1.1 Add `add-mcp-connect-page` to `ROADMAP.md` (Next, `proposed`, Owner `emphilip`). Verify with `make check-roadmap` and `openspec validate add-mcp-connect-page --strict`
-- [ ] 1.2 On the owner's approval, set the item to `in-progress` and record the answers to the Open Questions in design.md. Verify with `make check-roadmap`
+- [x] 1.2 On the owner's approval, set the item to `in-progress` and record the answers to the Open Questions in design.md. Verify with `make check-roadmap` Approved 2026-12-13 ("Sidebar page is fine"), with one-click installs added to the scope (design D9).
 
 ## 2. Snippets and components (admin UI)
 
-- [ ] 2.1 Add `src/lib/mcp-clients.ts`: the six clients, their file locations and redirect URI forms, and a snippet builder per client for open and signed-in mode, the dev API key, and a client ID and port (design D2, D5). Check the VS Code and Claude Desktop forms against those clients' current documentation. Verify with a vitest per client, mode and variant that pins the forms in `docs/MCP.md`
+- [ ] 2.1 Add `src/lib/mcp-clients.ts`: the seven clients, their file locations and redirect URI forms, and a snippet builder per client for open and signed-in mode, the dev API key, and a client ID and port (design D2, D5). Check the VS Code and Claude Desktop forms against those clients' current documentation. Verify with a vitest per client, mode and variant that pins the forms in `docs/MCP.md`
 - [ ] 2.2 Add the claude.ai reachability check (`https://`, not localhost, loopback or private, configured) (design D6). Verify with a vitest table of endpoints
+- [ ] 2.2a Add the install links for claude.ai, VS Code, VS Code Insiders and Cursor, and ChatGPT's plugins page, with the client ID in Cursor's config and no secret in any link (design D9). Verify with a vitest per link that decodes it
+- [ ] 2.2b Add `InstallButton` (a link styled as a button; disabled with an announced reason) with stories (enabled, no endpoint, not public). Verify with vitest
 - [ ] 2.3 Add `CodeSnippet` (labelled, scrolls inside its box, copy button with a confirmation) with stories (short, long, copied). Verify with vitest
 - [ ] 2.4 Add `ClientIdFields` (client ID, callback port, open or closed by environment, browser state only) with stories (closed, open, filled) (design D3). Verify with a vitest that typing rewrites the snippets and calls no `fetch`
 - [ ] 2.5 Add `McpClientTabs` (Radix Tabs, manual activation, `?client=` by `replaceState`, scrolls sideways at 360 px) with stories for each client in both modes and claude.ai unreachable (design D4). Verify with vitest on arrow keys, the URL and an unknown client

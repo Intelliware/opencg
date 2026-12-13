@@ -2,7 +2,7 @@
 
 ### Requirement: MCP connection page
 
-The admin UI SHALL serve `/connect`, titled "Connect an AI tool", which works without internet access and shows this deployment's MCP endpoint with a copy button, then instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai and other MCP clients. Each client's instructions MUST include its configuration with the endpoint filled in and a copy button, where its configuration file lives, and how to check that it connected.
+The admin UI SHALL serve `/connect`, titled "Connect an AI tool", which works without internet access and shows this deployment's MCP endpoint with a copy button, then instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients. Each client's instructions MUST include its configuration with the endpoint filled in and a copy button, where its configuration file lives, and how to check that it connected.
 
 #### Scenario: Endpoint filled in
 
@@ -14,6 +14,39 @@ The admin UI SHALL serve `/connect`, titled "Connect an AI tool", which works wi
 
 - **WHEN** `OPENCG__MCP__PUBLIC_URL` is unset
 - **THEN** the page says the admin UI hasn't been told the MCP server's address, names the setting, and shows the snippets with `<mcp-url>` in its place
+
+### Requirement: One-click install from the connection page
+
+The connection page SHALL lead each client that has an install link with a button that opens the client with openCG filled in: "Add to Claude" (claude.ai's add-custom-connector link), "Install in VS Code" and "Install in VS Code Insiders" (`mcp/install` links), and "Add to Cursor" (Cursor's `mcp/install` deeplink). ChatGPT's tab SHALL open `https://chatgpt.com/plugins` with the name and endpoint beside it to copy.
+
+#### Scenario: Install in VS Code
+
+- **WHEN** the endpoint is `https://mcp.example.com/mcp` and a user opens the VS Code tab
+- **THEN** "Install in VS Code" links to `vscode:mcp/install?` followed by the URL-encoded `{"name":"opencg","type":"http","url":"https://mcp.example.com/mcp"}`
+
+#### Scenario: Add to Claude
+
+- **WHEN** the endpoint is `https://mcp.example.com/mcp` and a user opens the claude.ai tab
+- **THEN** "Add to Claude" links to `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=openCG&connectorUrl=https%3A%2F%2Fmcp.example.com%2Fmcp`
+
+#### Scenario: Not reachable from the cloud
+
+- **WHEN** the endpoint is `http://localhost:8181/mcp`
+- **THEN** "Add to Claude" and the ChatGPT button are disabled and say the address isn't public HTTPS, while "Install in VS Code" and "Add to Cursor" stay enabled
+
+### Requirement: Install links are safe to follow
+
+Install links SHALL use the clients' own schemes, not third-party redirect pages, and MUST NOT carry a secret. A button MUST be disabled, with the reason announced, when the endpoint isn't configured, and for claude.ai and ChatGPT when the endpoint isn't public HTTPS.
+
+#### Scenario: No endpoint
+
+- **WHEN** `OPENCG__MCP__PUBLIC_URL` is unset
+- **THEN** every install button is disabled and says to set `OPENCG__MCP__PUBLIC_URL` first
+
+#### Scenario: Dev API key stays out of links
+
+- **WHEN** the page offers the dev API key variant in open mode
+- **THEN** no install link contains an `Authorization` header or a key
 
 ### Requirement: Connection instructions follow the sign-in mode
 
@@ -43,9 +76,9 @@ The connection page SHALL offer fields for a client ID and a callback port that 
 - **WHEN** the admin UI runs with `OPENCG__ENVIRONMENT=production`
 - **THEN** the client ID section is open when the page loads
 
-### Requirement: claude.ai needs a public HTTPS endpoint
+### Requirement: Cloud clients need a public HTTPS endpoint
 
-The claude.ai instructions SHALL say, before any steps, that claude.ai can't reach the endpoint when it is not `https://`, is `localhost` or a loopback or private address, or is not configured, and SHALL name the settings to change. claude.ai's instructions MUST say it needs a confidential client from the administrator.
+The claude.ai and ChatGPT instructions SHALL say, before any steps, that the client can't reach the endpoint when it is not `https://`, is `localhost` or a loopback or private address, or is not configured, and SHALL name the settings to change. In `oidc` mode their instructions MUST say a client from the administrator is needed.
 
 #### Scenario: Local endpoint
 

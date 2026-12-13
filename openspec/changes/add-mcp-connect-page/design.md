@@ -24,7 +24,7 @@ The page is `/connect`, titled "Connect an AI tool", and the sidebar gains "Conn
 
 ### D3. Rendered on the server; client-ID fields in the browser only
 
-The page is a server component, like `/help`, so it works offline and needs no client fetch. `McpClientTabs` and `ClientIdFields` are small client components. The fields hold the client ID and callback port in React state only. They are not in the URL, not stored and not sent, because a client ID can identify a tenant's IdP setup. Every snippet rerenders as the user types.
+The page is a server component, like `/help`, so it works offline and needs no client fetch. `McpClientTabs`, `InstallButton` and `ClientIdFields` are small client components. The fields hold the client ID and callback port in React state only. They are not in the URL, not stored and not sent, because a client ID can identify a tenant's IdP setup. Every snippet rerenders as the user types.
 
 The section starts open when `OPENCG__ENVIRONMENT` is neither `dev` nor `test`: there the bundled Keycloak refuses self-registration, and other IdPs usually do. In `dev` and `test` it starts closed with a line saying when it's needed (a `403` from `/clients-registrations/`).
 
@@ -41,13 +41,35 @@ Radix Tabs (as `GraphTabs` will use), manual activation, with `?client=<id>` upd
 | Cursor | `{ "mcpServers": { "opencg": { "url": … } } }` in `.cursor/mcp.json` or `~/.cursor/mcp.json` | `auth.CLIENT_ID`, redirect `http://localhost:8787/callback` | Cursor prompts |
 | VS Code | `{ "servers": { "opencg": { "type": "http", "url": … } } }` in `.vscode/mcp.json` or the user profile's `mcp.json` | VS Code asks for the client ID when registration is refused; the page shows the redirect URIs to give the administrator | VS Code prompts |
 | claude.ai | Settings → Connectors → Add custom connector with `<url>` | always a confidential client from the administrator (ID and secret), redirect `https://claude.ai/api/mcp/auth_callback` | claude.ai redirects to the IdP |
+| ChatGPT | Plugins → + → Add custom MCP server, name and `<url>`, OAuth | a client from the administrator, entered as the plugin's OAuth client credentials | ChatGPT redirects to the IdP |
 | Other clients | Streamable HTTP at `<url>`; OAuth protected-resource metadata at `/.well-known/oauth-protected-resource` | the client's own client-ID setting | per client |
 
 In open mode the sign-in steps are dropped and, when `OPENCG__ENVIRONMENT=dev`, each snippet that takes headers gets an optional `Authorization: Bearer <api-key>` variant with `make api-key NAME=<name>`. The VS Code entries follow VS Code's documented `mcp.json` format; task 2.1 checks them against its current documentation before they ship.
 
-### D6. claude.ai and the address
+### D6. claude.ai, ChatGPT and the address
 
-claude.ai runs sign-in from its own servers, so it needs an `https://` endpoint on a host the internet can reach. The tab checks the endpoint: `http://`, `localhost`, a loopback or private address, or no endpoint shows "claude.ai can't reach this address" with the two settings to change (`OPENCG__MCP__PUBLIC_URL`, and `OPENCG__KEYCLOAK__PUBLIC_URL` with the bundled Keycloak), before the steps. It never says the address *is* reachable, only when it can't be.
+claude.ai and ChatGPT run sign-in and every call from their own servers, so they need an `https://` endpoint on a host the internet can reach. The tab checks the endpoint: `http://`, `localhost`, a loopback or private address, or no endpoint shows "claude.ai can't reach this address" (or ChatGPT) with the two settings to change (`OPENCG__MCP__PUBLIC_URL`, and `OPENCG__KEYCLOAK__PUBLIC_URL` with the bundled Keycloak), before the steps. It never says the address *is* reachable, only when it can't be.
+
+### D9. One-click install links
+
+The owner asked for one-click installs into claude.ai, ChatGPT and VS Code. Each tab leads with the client's own install mechanism, checked against vendor documentation on 2026-12-13:
+
+| Client | Button | Link | Notes |
+|---|---|---|---|
+| claude.ai (and Claude Desktop's connectors) | Add to Claude | `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=openCG&connectorUrl=<url>` | Prefills the dialog; claude.ai shows a notice and the user confirms. A client ID and secret, when needed, go in the dialog's OAuth settings. |
+| VS Code | Install in VS Code · Install in VS Code Insiders | `vscode:mcp/install?<URL-encoded {"name":"opencg","type":"http","url":…}>` (`vscode-insiders:` for Insiders) | Opens VS Code's install screen for review. |
+| Cursor | Add to Cursor | `cursor://anysphere.cursor-deeplink/mcp/install?name=opencg&config=<base64url {"url":…}>` | With a client ID filled in, the config carries `auth.CLIENT_ID`. |
+| ChatGPT | Open ChatGPT Plugins | `https://chatgpt.com/plugins` | No install link exists; the name and URL sit beside the button with copy buttons, then three numbered steps. |
+
+Claude Code (a terminal command) and Claude Desktop's local `mcp-remote` entry have no link; their tabs lead with the copyable command or entry.
+
+**No third-party redirect.** VS Code and Cursor also offer `https://vscode.dev/redirect/…` and `https://cursor.com/install-mcp?…` wrappers for web pages. The page uses the `vscode:` and `cursor://` schemes directly, so a self-hosted deployment's MCP address isn't sent to Microsoft or Cursor just to reach the user's own editor. The claude.ai and ChatGPT links go only to the service the user is adding openCG to.
+
+**No secret in a link.** Install links end up in browser history, so they carry only the server name, the endpoint and, for Cursor, a client ID (not a secret). The dev API key variant is never put in a link.
+
+**Disabled with a reason.** When the endpoint isn't configured, every button is disabled with "Set `OPENCG__MCP__PUBLIC_URL` first". When it fails D6's check, Add to Claude and the ChatGPT button are disabled with the reason. A disabled button stays focusable and announces why.
+
+*Alternatives:* **a Claude Desktop extension (`.mcpb`)** generated by the admin UI, wrapping `mcp-remote` (one double-click install, but it needs a zip writer, ships a third-party proxy and duplicates the claude.ai connector, which Desktop already shares); **the https redirect wrappers** (they leak the address to a third party, as above).
 
 ### D7. `/help` keeps the endpoint and a link
 
@@ -69,6 +91,6 @@ None: a new page and a smaller `/help` section. Existing links to `/help#connect
 
 ## Open Questions
 
-1. Sidebar link (the default here) or a Help-like page reached from Help, the user menu, the palette and `G C`?
-2. Should the page also cover the Docker stdio route for open-mode stacks, or leave it to `docs/MCP.md`? This design leaves it out.
-3. Once `add-preregistered-mcp-clients` lands, should the page fill in the pre-registered client IDs when the operator has enabled them?
+1. ~~Sidebar link or a Help-like page?~~ **Resolved 2026-12-13: the sidebar link** ("Sidebar page is fine").
+2. Should the page also cover the Docker stdio route for open-mode stacks? **Default taken: no**, it stays in `docs/MCP.md`.
+3. Once `add-preregistered-mcp-clients` lands, should the page fill in the pre-registered client IDs? **Default taken: decide in that change.**
