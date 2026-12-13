@@ -487,12 +487,12 @@ fixture_create() {
   fixture_register "$run_id" "$(tail -n 1 <<<"$revision")"
 }
 
-# fixture_ingest RUN_ID [stub|cloud] [CLASSIFICATION]: ingest the fixture with
+# fixture_ingest RUN_ID [stub|cloud] [CLASSIFICATION] [TENANT]: ingest the fixture with
 # the CLI. Stub mode points extraction at the compose-internal chat stub; cloud
 # mode uses the ingestion container's configured provider with tighter bounds.
 # CLASSIFICATION (default `internal`) is stamped on every entity of the run.
 fixture_ingest() {
-  local run_id="$1" mode="${2:-stub}" classification="${3:-internal}"
+  local run_id="$1" mode="${2:-stub}" classification="${3:-internal}" tenant="${4:-}"
   local args=(exec -T)
   local max_documents max_chunks
   if [ "$mode" = "stub" ]; then
@@ -514,7 +514,8 @@ fixture_ingest() {
     python -m opencg_ingestion.cli git "$(fixture_dir "$run_id")" \
     --max-documents "$max_documents" \
     --max-chunks "$max_chunks" \
-    --classification "$classification"
+    --classification "$classification" \
+    ${tenant:+--tenant "$tenant"}
 }
 
 # fixture_new RUN_ID, fixture_put RUN_ID NAME CONTENT, fixture_commit RUN_ID:
