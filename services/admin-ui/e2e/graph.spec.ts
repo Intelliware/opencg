@@ -70,7 +70,8 @@ test("the concept panel follows map search and walks the graph", async ({ page, 
   const [neighbour] = confirmed ? detail.neighbours_confirmed : detail.neighbours_candidate;
   expect(neighbour, "the run's context concept has a relationship").toBeTruthy();
   await panel.getByRole("tab", { name: new RegExp(`^${confirmed ? "Confirmed" : "Candidate"} \\d+$`) }).click();
-  await panel.getByRole("button", { name: neighbour.peer.name, exact: true }).click();
+  // Two relationships can join the same pair of concepts; either names the peer.
+  await panel.getByRole("button", { name: neighbour.peer.name, exact: true }).first().click();
   await expect(conceptPanel(page, neighbour.peer.name)).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`focus=${neighbour.peer.concept_id}`));
   await page.getByRole("button", { name: "Back to the previous concept" }).click();
@@ -85,7 +86,7 @@ test("the concept panel shows its source documents and edits the first one's des
   const { catalogue } = await pipeline.runConcepts(run.id);
   await page.goto(`/graph?tab=concepts&concept=${catalogue.concept_id}`);
   const sources = conceptPanel(page, catalogue.name).getByRole("region", { name: "Source documents" });
-  const [document] = await sources.getByRole("link").all();
+  const document = sources.getByRole("link").first();
   await expect(document).toBeVisible();
   const href = await document.getAttribute("href");
   expect(href).toMatch(/^\/entities\//);
