@@ -77,6 +77,7 @@ export const COMMANDS: Command[] = [
       shortcut: goKeys(item),
       icon: item.icon,
       href: item.href,
+      keywords: item.keywords,
     }),
   ),
   {

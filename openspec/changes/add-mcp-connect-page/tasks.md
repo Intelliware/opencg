@@ -5,19 +5,19 @@
 
 ## 2. Snippets and components (admin UI)
 
-- [ ] 2.1 Add `src/lib/mcp-clients.ts`: the seven clients, their file locations and redirect URI forms, and a snippet builder per client for open and signed-in mode, the dev API key, and a client ID and port (design D2, D5). Check the VS Code and Claude Desktop forms against those clients' current documentation. Verify with a vitest per client, mode and variant that pins the forms in `docs/MCP.md`
-- [ ] 2.2 Add the claude.ai reachability check (`https://`, not localhost, loopback or private, configured) (design D6). Verify with a vitest table of endpoints
-- [ ] 2.2a Add the install links for claude.ai, VS Code, VS Code Insiders and Cursor, and ChatGPT's plugins page, with the client ID in Cursor's config and no secret in any link (design D9). Verify with a vitest per link that decodes it
-- [ ] 2.2b Add `InstallButton` (a link styled as a button; disabled with an announced reason) with stories (enabled, no endpoint, not public). Verify with vitest
-- [ ] 2.3 Add `CodeSnippet` (labelled, scrolls inside its box, copy button with a confirmation) with stories (short, long, copied). Verify with vitest
-- [ ] 2.4 Add `ClientIdFields` (client ID, callback port, open or closed by environment, browser state only) with stories (closed, open, filled) (design D3). Verify with a vitest that typing rewrites the snippets and calls no `fetch`
-- [ ] 2.5 Add `McpClientTabs` (Radix Tabs, manual activation, `?client=` by `replaceState`, scrolls sideways at 360 px) with stories for each client in both modes and claude.ai unreachable (design D4). Verify with vitest on arrow keys, the URL and an unknown client
+- [x] 2.1 Add `src/lib/mcp-clients.ts`: the seven clients, their file locations and redirect URI forms, and a snippet builder per client for open and signed-in mode, the dev API key, and a client ID and port (design D2, D5). Check the VS Code and Claude Desktop forms against those clients' current documentation. Verify with a vitest per client, mode and variant that pins the forms in `docs/MCP.md`
+- [x] 2.2 Add the claude.ai reachability check (`https://`, not localhost, loopback or private, configured) (design D6). Verify with a vitest table of endpoints
+- [x] 2.2a Add the install links for claude.ai, VS Code, VS Code Insiders and Cursor, and ChatGPT's plugins page, with the client ID in Cursor's config and no secret in any link (design D9). Verify with a vitest per link that decodes it
+- [x] 2.2b Add `InstallButton` (a link styled as a button; disabled with an announced reason) with stories (enabled, no endpoint, not public). Verify with vitest
+- [x] 2.3 Add `CodeSnippet` (labelled, scrolls inside its box, copy button with a confirmation) with stories (short, long, copied). Verify with vitest
+- [x] 2.4 Add `ClientIdFields` (client ID, callback port, open or closed by environment, browser state only) with stories (closed, open, filled) (design D3). Verify with a vitest that typing rewrites the snippets and calls no `fetch`
+- [x] 2.5 Add `McpClientTabs` (Radix Tabs, manual activation, `?client=` by `replaceState`, scrolls sideways at 360 px) with stories for each client in both modes and claude.ai unreachable (design D4). Verify with vitest on arrow keys, the URL and an unknown client
 
 ## 3. The page and how to reach it (admin UI)
 
-- [ ] 3.1 Add `src/app/connect/page.tsx` and `loading.tsx`, with its `PAGES` entry: endpoint card or unset notice, the mode notice, the client-ID fields and the tabs. Verify with page vitests for open mode in dev, signed-in mode in production, no endpoint, and `?client=claudeai` with a local endpoint
-- [ ] 3.2 Add "Connect" to the sidebar after Ingestion (`Plug`, `G` then `C`) in `src/lib/nav.ts`, the palette's go-to command and the shortcut list, the shortcuts dialog, `/help` and `docs/ADMIN_UI.md` (design D1). Verify with the commands, shortcuts and shortcuts-docs vitests
-- [ ] 3.3 Shrink `/help`'s connect section to the endpoint and a link to `/connect` (design D7). Verify with `help/page.test.tsx`
+- [x] 3.1 Add `src/app/connect/page.tsx` and `loading.tsx`, with its `PAGES` entry: endpoint card or unset notice, the mode notice, the client-ID fields and the tabs. Verify with page vitests for open mode in dev, signed-in mode in production, no endpoint, and `?client=claudeai` with a local endpoint
+- [x] 3.2 Add "Connect" to the sidebar after Ingestion (`Plug`, `G` then `C`) in `src/lib/nav.ts`, the palette's go-to command and the shortcut list, the shortcuts dialog, `/help` and `docs/ADMIN_UI.md` (design D1). Verify with the commands, shortcuts and shortcuts-docs vitests
+- [x] 3.3 Shrink `/help`'s connect section to the endpoint and a link to `/connect` (design D7). Verify with `help/page.test.tsx`
 
 ## 4. Gates
 
@@ -27,8 +27,8 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/ADMIN_UI.md`: the page in the pages table and the shortcuts; `docs/MCP.md`: VS Code under signed-in mode, and a pointer to `/connect` for users of a running stack. Verify with `make check-docs`
-- [ ] 5.2 Add the change to `CHANGELOG.md`. Verify with `make check-docs`
+- [x] 5.1 `docs/ADMIN_UI.md`: the page in the pages table and the shortcuts; `docs/MCP.md`: VS Code under signed-in mode, and a pointer to `/connect` for users of a running stack. Verify with `make check-docs`
+- [x] 5.2 Add the change to `CHANGELOG.md`. Verify with `make check-docs`
 
 ## 6. Archive
 

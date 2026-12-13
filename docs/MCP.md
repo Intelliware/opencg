@@ -188,6 +188,8 @@ Add the same entry to `.cursor/mcp.json` (this project) or `~/.cursor/mcp.json` 
 
 The server also listens at `http://localhost:8181/mcp`, the same port as its health checks.
 
+On a running stack, the admin UI's **Connect** page (`/connect`) gives the steps below for your deployment, with its address filled in, and one-click install buttons for claude.ai, VS Code and Cursor.
+
 ### Open mode (`OPENCG__AUTH__MODE=none`)
 
 On a loopback-only stack `/mcp` is open:
@@ -246,7 +248,22 @@ Claude Desktop's own connectors (Settings → Connectors) work like claude.ai; s
 }
 ```
 
+VS Code takes the client ID in an `oauth` object in `.vscode/mcp.json` (or your user profile's `mcp.json`, from the **MCP: Open User Configuration** command). The client's redirect URIs are `http://127.0.0.1:33418/` and `https://vscode.dev/redirect`:
+
+```json
+{ "servers": { "opencg": { "type": "http", "url": "<mcp-url>", "oauth": { "clientId": "<client-id>" } } } }
+```
+
+Without a client ID, VS Code uses the same entry without `oauth`, and asks you to sign in when it shows **Authentication required**.
+
 In each, `<mcp-url>` is `${OPENCG__MCP__PUBLIC_URL}/mcp`, for example `https://opencg-mcp.example.com/mcp`.
+
+### Install links
+
+VS Code and Cursor open an install screen from a link, which the Connect page builds for you. Both carry only the server's name and address (and, for Cursor, a client ID), never a key:
+
+- VS Code: `vscode:mcp/install?` followed by the URL-encoded `{"name":"opencg","type":"http","url":"<mcp-url>"}` (`vscode-insiders:` for Insiders).
+- Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=opencg&config=` followed by the base64url of `{"url":"<mcp-url>"}`.
 
 ## Connect from claude.ai
 
@@ -258,6 +275,19 @@ claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS 
 4. In claude.ai, add `https://<your-host>/mcp` as the connector. Under the OAuth client choice, pick **Your own OAuth client** (older dialogs: **Advanced settings**, **OAuth Client ID** and **OAuth Client Secret**), and enter the client ID and secret.
 
 Success looks like claude.ai sending you to Keycloak's sign-in page, then listing openCG's tools under the connector.
+
+The link `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=openCG&connectorUrl=<url-encoded mcp-url>` opens step 4's dialog with the name and address filled in; the Connect page's **Add to Claude** button is that link.
+
+## Connect from ChatGPT
+
+ChatGPT, like claude.ai, connects from its own servers, so it needs the same HTTPS address, `oidc` mode, and with the bundled Keycloak a client an administrator created for it (steps 1 to 3 above, with ChatGPT's callback URL as the redirect URI). Custom MCP servers are available on ChatGPT's web app, and a Business or Enterprise workspace may need an admin's permission.
+
+1. Open ChatGPT's plugins page, `https://chatgpt.com/plugins`, select **+**, then **Add custom MCP server**.
+2. Enter a name, such as `openCG`, and `https://<your-host>/mcp` as the server URL.
+3. Choose **OAuth**, and enter the client ID and secret from your administrator.
+4. Tick the risk acknowledgement, select **Create as a plugin**, install it, and sign in.
+
+ChatGPT has no install link, so the Connect page's ChatGPT button opens the plugins page, with the name and address beside it to copy.
 
 Never expose a `none`-mode stack this way. The services refuse to start in `none` mode on a non-loopback bind address for that reason.
 

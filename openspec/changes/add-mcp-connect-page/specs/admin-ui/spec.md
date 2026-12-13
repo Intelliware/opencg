@@ -96,7 +96,7 @@ The connection page's client tabs SHALL be a keyboard-accessible tab list whose 
 
 ### Requirement: Reaching the connection page
 
-The admin UI SHALL link to `/connect` from the sidebar, as "Connect" after Ingestion; from the command palette, as "Go to Connect an AI tool"; with the `G` then `C` shortcut, listed wherever shortcuts are listed; and from `/help`, whose connect section MUST show the endpoint and a link to `/connect` instead of per-client instructions.
+The admin UI SHALL link to `/connect` from the sidebar, as "Connect" after Ingestion; from the command palette, as "Go to Connect" (found also by "MCP" and "AI tool"); with the `G` then `C` shortcut, listed wherever shortcuts are listed; and from `/help`, whose connect section MUST show the endpoint and a link to `/connect` instead of per-client instructions.
 
 #### Scenario: From the sidebar and the keyboard
 

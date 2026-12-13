@@ -1,9 +1,9 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useCopy } from "@/lib/use-copy";
 
 export interface CopyValueProps {
   value: string;
@@ -13,23 +13,7 @@ export interface CopyValueProps {
 
 /** A value to paste somewhere else, shown in full, with a copy button. */
 export function CopyValue({ value, label }: CopyValueProps) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-    } catch {
-      // The clipboard can be refused (an insecure origin, a denied permission);
-      // the value is on screen to select by hand.
-    }
-  };
+  const { copied, copy } = useCopy(value);
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">

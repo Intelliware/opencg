@@ -17,7 +17,7 @@ Today the admin UI covers it in one section of `/help` (`redesign-admin-ui`, D9a
 - **Steps that follow the deployment.** In open mode (`OPENCG__AUTH__MODE=none`) the page says the stack must stay on this machine, skips sign-in, and offers a dev API key header when `OPENCG__ENVIRONMENT=dev`. In signed-in mode each client gets its sign-in step.
 - **Client-ID variants filled in for you.** A "My administrator gave me a client ID" section takes a client ID and a callback port and rewrites every snippet in the browser; nothing is sent anywhere. It starts open outside `dev` and `test`, where self-registration is normally refused. It names each client's redirect URI, so the user can check it with their administrator.
 - **claude.ai checked against the address.** When the endpoint isn't `https://` on a public host, the claude.ai tab says claude.ai can't reach it and why, before any steps.
-- **Reachable everywhere a page is.** A "Connect" link in the sidebar after Ingestion, "Go to Connect an AI tool" in the palette, a `G` then `C` shortcut, and a link from `/help`, whose connect section shrinks to the endpoint and that link (one home per fact).
+- **Reachable everywhere a page is.** A "Connect" link in the sidebar after Ingestion, "Go to Connect" in the palette, a `G` then `C` shortcut, and a link from `/help`, whose connect section shrinks to the endpoint and that link (one home per fact).
 - **Docs.** `docs/ADMIN_UI.md` lists the page; `docs/MCP.md` gains VS Code and points readers of a running stack to the page.
 
 No pipeline, MCP server, identity or policy change, and no new dependency.
