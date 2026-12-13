@@ -281,7 +281,7 @@ async def _retrieve(
         principal=req.identity.principal,
         auth_method=auth.auth_method,
         tool=req.tool,
-    ):
+    ) as retrieve_span:
         # ----- Stage 1: identity ---------------------------------------------------
         t0 = time.perf_counter()
         with stage_span(
@@ -440,12 +440,19 @@ async def _retrieve(
                     tenant=ident.tenant,
                     candidates=allowed,
                     weight=cfg.retrieval.usage_boost.weight,
+                    base_scores=reranked.scores
+                    if reranked is not None and reranked.called
+                    else None,
                 )
                 for key, value in boost.span_attributes(cfg.retrieval.usage_boost.weight).items():
                     span.set_attribute(key, value)
             observe_stage("usage_boost", time.perf_counter() - t0)
             by_stage.append(StageUsage(stage="usage_boost", latency_ms=_elapsed_ms(t0)))
             allowed = boost.candidates
+            retrieve_span.set_attribute("usage_boosted", boost.boosted)
+            if sup is not None:
+                # History mode keeps superseded versions ranked last, after the boost too.
+                allowed, _, _ = supersession.exclude(sup, allowed, [])
 
         # ----- Stage 5b: compress (optional; whole fragments first) --------------
         compressed: compress.CompressOutcome | None = None

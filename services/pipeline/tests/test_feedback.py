@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from opencg_pipeline import feedback_routes
 from opencg_pipeline.stages import usage_boost
 from opencg_pipeline.stages.hybrid_retrieval import Candidate
-from opencg_shared import IdentityContext, openCGConfig
+from opencg_shared import IdentityContext, metrics, openCGConfig
 
 E1 = "11111111-1111-1111-1111-111111111111"
 E2 = "22222222-2222-2222-2222-222222222222"
@@ -110,6 +110,15 @@ def _body(**over: Any) -> dict:
     }
     body.update(over)
     return body
+
+
+def _fb(rating: str, outcome: str) -> float:
+    return (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_feedback_total", {"rating": rating, "outcome": outcome}
+        )
+        or 0.0
+    )
 
 
 def _inserts(conn: _Conn):
@@ -246,3 +255,23 @@ def test_route_has_an_action_and_the_grant():
         (Path(__file__).resolve().parents[3] / "infra/opa/data/opencg.json").read_text()
     )
     assert data["actions"]["feedback.submit"] == ["reader", "admin"]
+
+
+def test_feedback_metric_outcomes():
+    ok0, nf0, nr0, err0, inv0 = (
+        _fb("useful", "ok"),
+        _fb("useful", "not_found"),
+        _fb("useful", "not_in_retrieval"),
+        _fb("useful", "error"),
+        _fb("useful", "invalid"),
+    )
+    _client(_Conn(_row())).post("/feedback", json=_body())
+    _client(_Conn(None)).post("/feedback", json=_body())
+    _client(_Conn(_row())).post("/feedback", json=_body(entity_ids=[E1, HIDDEN]))
+    _client(_Conn(_row(), fail=True)).post("/feedback", json=_body())
+    _client(_Conn(_row(final=()))).post("/feedback", json=_body())
+    assert _fb("useful", "ok") - ok0 == 1
+    assert _fb("useful", "not_found") - nf0 == 1
+    assert _fb("useful", "not_in_retrieval") - nr0 == 1
+    assert _fb("useful", "error") - err0 == 1
+    assert _fb("useful", "invalid") - inv0 == 1

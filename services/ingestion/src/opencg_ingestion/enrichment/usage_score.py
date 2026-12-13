@@ -31,15 +31,17 @@ UNION
 SELECT tenant FROM opencg.usage_score
 """
 
-# Every rating in the window with the entity's live hash and tombstone state; the
-# latest per (principal, entity) and the hash match are applied in Python.
+# The latest rating per (principal, entity) in the window with the entity's live hash
+# and tombstone state; the hash match is applied in Python.
 RATINGS_SQL = """
-SELECT f.entity_id::text AS entity_id, f.principal, f.rating, f.content_hash,
+SELECT DISTINCT ON (f.entity_id, f.principal)
+       f.entity_id::text AS entity_id, f.principal, f.rating, f.content_hash,
        f.created_at, f.id, e.content_hash AS current_hash,
        (e.tombstoned_at IS NOT NULL) AS tombstoned
 FROM opencg.usage_feedback f
 JOIN opencg.entity e ON e.entity_id = f.entity_id AND e.tenant = f.tenant
 WHERE f.tenant = $1 AND f.created_at >= $2
+ORDER BY f.entity_id, f.principal, f.created_at DESC, f.id DESC
 """
 
 DELETE_SQL = "DELETE FROM opencg.usage_score WHERE tenant = $1"

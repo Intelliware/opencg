@@ -96,6 +96,9 @@ export function toolErrorCode(err: unknown): string {
     if (err.statusCode === 422 && err.errorCode === "entity_not_in_retrieval") {
       return "entity_not_in_retrieval";
     }
+    if (err.statusCode === 422 && err.errorCode === "no_fragments") {
+      return "no_fragments";
+    }
     if (err.statusCode === 401) return "unauthenticated";
     if (err.statusCode === 403) return "forbidden";
     if (err.statusCode === 503 && err.errorCode === "policy_unavailable")

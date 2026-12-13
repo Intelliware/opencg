@@ -104,7 +104,7 @@ If volumes grow, a `usage-signals` consumer can update scores incrementally with
 
 ### D7. The boost runs on entitled candidates, after rerank and before compression
 
-With `retrieval.usage_boost.enabled: true`, a new stage `stages/usage_boost.py` runs after entitlement and after rerank (when #39 lands), and before compress and `assemble`. Compression is where #39 applies the token budget, so the boost must come before it to change which fragments fit; after it, the boost would only reorder survivors. Without #39 it runs between entitle and assemble, where `assemble` applies the budget. The order is: entitle → rerank → **usage_boost** → compress → assemble.
+With `retrieval.usage_boost.enabled: true`, a new stage `stages/usage_boost.py` runs after entitlement and after rerank (when #39 lands), and before compress and `assemble`. Compression is where #39 applies the token budget, so the boost must come before it to change which fragments fit; after it, the boost would only reorder survivors. Without #39 it runs between entitle and assemble, where `assemble` applies the budget. The order is: entitle → rerank → **usage_boost** → compress → assemble. The boost multiplies the score the current order rests on (the rerank score when the reranker ordered the candidates, else the fused score; a negative rerank score is divided, so a higher factor always ranks higher), leaves the order alone when nothing is boosted, and in history mode re-applies supersession so superseded versions stay last.
 
 1. Read `usage_score` for the entitled candidates' IDs in one query (`tenant = $1 AND entity_id = ANY($2)`).
 2. `score × (1 + weight × (2 × usage − 1))`, default `weight` 0.2; candidates without a row are unchanged.
