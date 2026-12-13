@@ -31,10 +31,10 @@
 
 ## 4. Pipeline proxy
 
-- [ ] 4.1 `services/pipeline/src/opencg_pipeline/admin_routes.py`: `GET /ingestion/runs` proxying to `/runs` with the query string; `POST /ingestion/git/run` forwards an upstream `503` (and its body) instead of `_proxy`'s `502`.
-- [ ] 4.2 `services/pipeline/src/opencg_pipeline/security.py`: `("GET", "/ingestion/runs"): "ingestion.read"` in `ROUTE_ACTIONS`; the route-coverage unit test passes. No OPA policy change (the action exists); run `make opa-test`.
-- [ ] 4.3 `services/pipeline/tests/test_admin_routes.py`: an upstream `503` on `POST /ingestion/git/run` reaches the client as `503`, other `5xx` still `502`; proxy passes `limit`, `before`, `source`, `status` through; `403` and audit row without `ingestion.read`.
-- [ ] 4.4 `make test-pipeline` passes.
+- [x] 4.1 `services/pipeline/src/opencg_pipeline/admin_routes.py`: `GET /ingestion/runs` proxying to `/runs` with the query string; `POST /ingestion/git/run` forwards an upstream `503` (and its body) instead of `_proxy`'s `502`.
+- [x] 4.2 `services/pipeline/src/opencg_pipeline/security.py`: `("GET", "/ingestion/runs"): "ingestion.read"` in `ROUTE_ACTIONS`; the route-coverage unit test passes. No OPA policy change (the action exists); run `make opa-test`.
+- [x] 4.3 `services/pipeline/tests/test_admin_routes.py`: an upstream `503` on `POST /ingestion/git/run` reaches the client as `503`, other `5xx` still `502`; proxy passes `limit`, `before`, `source`, `status` through; `403` and audit row without `ingestion.read`.
+- [x] 4.4 `make test-pipeline` passes.
 
 ## 5. Admin UI
 
