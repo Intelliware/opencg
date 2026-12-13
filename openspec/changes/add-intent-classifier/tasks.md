@@ -46,4 +46,4 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 7. Archive
 
-- [ ] 7.1 After `add-provider-adapters` is archived: `openspec archive add-intent-classifier`, and delete the `add-intent-classifier` item from `ROADMAP.md` in the same pull request.
+- [ ] 7.1 After `add-provider-adapters` is archived (and, if `add-structured-data-routing` archives later, its "Not triggered" scenario already carries the classifier-off condition added in this change): `openspec archive add-intent-classifier`, and delete the `add-intent-classifier` item from `ROADMAP.md` in the same pull request.
