@@ -147,3 +147,92 @@ def test_init_never_overwrites(tmp_path, capsys):
     assert existing.read_text() == "keep=me\n"
     assert "already exists" in capsys.readouterr().out
     assert (tmp_path / lpi.FILES[1]).exists()
+
+
+# --- add-helm-chart: --target kubernetes ---------------------------------------
+K8S_PIPELINE = """OPENCG__ENVIRONMENT=production
+OPENCG__AUTH__MODE=oidc
+OPENCG__BIND_ADDRESS=0.0.0.0
+OPENCG__AUTH__OIDC__ISSUER=https://idp.example.com/realms/opencg
+OPENCG__POSTGRES__URL=<secret:pg/url>
+OPENCG__QDRANT__URL=<secret:qdrant/url>
+"""
+
+
+def run_k8s(tmp_path, text, service, capsys):
+    f = tmp_path / "pipeline.env"
+    f.write_text(text)
+    args = ["--target", "kubernetes"]
+    if service:
+        args += ["--service", service]
+    code = cpe.main([*args, str(f)])
+    return code, capsys.readouterr().out
+
+
+def test_k8s_good_pipeline_passes(tmp_path, capsys):
+    assert run_k8s(tmp_path, K8S_PIPELINE, "pipeline", capsys) == (0, "")
+
+
+def test_k8s_allows_nonloopback_bind_but_local_refuses(tmp_path, capsys):
+    assert run_k8s(tmp_path, K8S_PIPELINE, "pipeline", capsys)[0] == 0
+    code, out = run(tmp_path, GOOD_APP.replace("127.0.0.1", "0.0.0.0"), None, capsys)
+    assert code == 1 and "OPENCG__BIND_ADDRESS" in out
+
+
+def test_k8s_refuses_http_issuer_and_public_urls(tmp_path, capsys):
+    text = K8S_PIPELINE.replace("https://idp", "http://idp")
+    text += "OPENCG__MCP__PUBLIC_URL=http://mcp.example.com\n"
+    code, out = run_k8s(tmp_path, text, "pipeline", capsys)
+    assert code == 1
+    assert "OPENCG__AUTH__OIDC__ISSUER must be an https URL" in out
+    assert "OPENCG__MCP__PUBLIC_URL must be an https URL" in out
+
+
+def test_k8s_secret_marker_satisfies_required_and_is_not_a_placeholder(tmp_path, capsys):
+    assert run_k8s(tmp_path, K8S_PIPELINE, "pipeline", capsys)[0] == 0
+    code, out = run_k8s(tmp_path, K8S_PIPELINE.replace("<secret:pg/url>", ""), "pipeline", capsys)
+    assert code == 1 and "OPENCG__POSTGRES__URL is required" in out
+
+
+@pytest.mark.parametrize(
+    "service,missing",
+    [
+        ("pipeline", "OPENCG__QDRANT__URL"),
+        ("ingestion", "OPENCG__POSTGRES__URL"),
+        ("admin-ui", "OPENCG__VALKEY__URL"),
+    ],
+)
+def test_k8s_service_required_secrets(tmp_path, capsys, service, missing):
+    base = "OPENCG__ENVIRONMENT=production\nOPENCG__AUTH__MODE=oidc\n"
+    code, out = run_k8s(tmp_path, base, service, capsys)
+    assert code == 1 and f"{missing} is required" in out
+
+
+def test_k8s_mcp_server_needs_no_secrets(tmp_path, capsys):
+    base = "OPENCG__ENVIRONMENT=production\nOPENCG__AUTH__MODE=oidc\n"
+    assert run_k8s(tmp_path, base, "mcp-server", capsys) == (0, "")
+
+
+def test_k8s_keycloak_only_variable_refused_under_admin_ui(tmp_path, capsys):
+    text = (
+        "OPENCG__VALKEY__URL=<secret:v/url>\n"
+        "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=<secret:a/s>\n"
+        "OPENCG__KEYCLOAK__ADMIN_PASSWORD=hunter2\n"
+    )
+    code, out = run_k8s(tmp_path, text, "admin-ui", capsys)
+    assert code == 1 and "OPENCG__KEYCLOAK__ADMIN_PASSWORD is a Keycloak-only" in out
+    assert "hunter2" not in out
+
+
+def test_k8s_forbidden_and_forced_still_apply(tmp_path, capsys):
+    text = K8S_PIPELINE + "OPENCG__AUTH__API_KEYS_FILE=/k\nOPENCG__ENVIRONMENT=dev\n"
+    code, out = run_k8s(tmp_path, text, "pipeline", capsys)
+    assert code == 1 and "API_KEYS_FILE must be unset" in out
+
+
+def test_service_flag_needs_kubernetes_target_and_known_name(tmp_path):
+    f = tmp_path / "e"
+    f.write_text(GOOD_APP)
+    assert cpe.main(["--service", "pipeline", str(f)]) == 2
+    assert cpe.main(["--target", "kubernetes", "--service", "nope", str(f)]) == 2
+    assert cpe.main(["--target", "kubernetes", str(f), str(f)]) == 2

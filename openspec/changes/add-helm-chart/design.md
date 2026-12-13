@@ -119,6 +119,8 @@ Replicas default to 1. The pipeline, MCP server and admin UI may scale (`replica
 
 `make check-chart` runs Helm and kubeconform from pinned container images (`docker run --rm`), so developers and CI use the same versions and need no local install. The `static` CI job already has Docker. Steps:
 
+Pins (recorded in task 0.2; existence of each tag is an owner step, since this was written offline): Helm `alpine/helm:3.17.3`, kubeconform `ghcr.io/yannh/kubeconform:v0.6.7` (its built-in schema location, pinned by the image tag), `curlimages/curl:8.11.1`; Kubernetes versions `1.29.0` and `1.33.0`. All are well over two weeks old.
+
 1. `make chart-sync --check` (generated files current);
 2. `helm lint --strict` with each `ci/*-values.yaml`;
 3. `helm template` with each example, piped to kubeconform `-strict` against Kubernetes 1.29 (oldest supported) and the newest minor kubeconform's schemas cover, with `-ignore-missing-schemas` off. kubeconform downloads JSON schemas, which is network access but no cluster; the schema location is pinned to a tag;
@@ -132,6 +134,17 @@ Replicas default to 1. The pipeline, MCP server and admin UI may scale (`replica
 Helm can only read files inside the chart directory. OPA's policies and data, and the env allow-list (D6), are copied into `deploy/helm/opencg/files/` by `make chart-sync` (`scripts/sync-chart-files.py`). The copies are committed, so `helm template` works from a fresh clone, and `make check-chart` fails if they differ from `infra/opa/` and compose, so there stays one source of truth. `make opa-revision` already exists for policy changes; the docs and the OPA section of the agent guides add `make chart-sync` after it.
 
 *Alternative:* generate them at package time only (then `helm template` from the repository silently renders an OPA with no policy).
+
+### D10 addendum: UIDs and writable paths (from the Dockerfiles)
+
+| Image | UID | Writable paths (`emptyDir`) |
+|---|---|---|
+| pipeline, ingestion | 10001 (`opencg`) | `/tmp`; the chart sets `HOME=/tmp` and `UV_CACHE_DIR=/tmp/uv-cache` so `uv run` has a cache; ingestion also its multiprocess and clone directories |
+| MCP server | 1000 (`node`) | `/tmp` |
+| admin UI | 1000 (`node`) | `/tmp`; the Next.js cache under `/app/services/admin-ui/.next/cache` |
+| schema Job (`apache/age`) | 999 (`postgres`) | `/tmp` |
+
+`HOME` and `UV_CACHE_DIR` are runtime variables, not openCG settings, so the D6 comparison with compose ignores names without the `OPENCG__` prefix that are on a short allow-list in `check-chart.py`. Whether these paths are enough is still confirmed in the manual kind check.
 
 ## Risks and trade-offs
 

@@ -1,13 +1,13 @@
 ## 0. Preconditions
 
-- [ ] 0.1 Confirm `add-local-prod-profile` has shipped (and with it PR #41 `isolate-service-env` and PR #28 `restrict-dynamic-client-registration`); rebase onto `main`. Do not start otherwise.
-- [ ] 0.2 Pin exact, at-least-two-weeks-old tags for the Helm, kubeconform, kubeconform-schema and `curl` images; record them in design.md D11. Confirm the two Kubernetes versions kubeconform will check.
-- [ ] 0.3 Confirm each image's non-root UID and writable paths (`/tmp`, uv cache, Next.js cache) from the Dockerfiles; record them in design.md D10.
+- [ ] 0.1 (built on the PR #76 branch; confirm merged before this PR merges) Confirm `add-local-prod-profile` has shipped (and with it PR #41 `isolate-service-env` and PR #28 `restrict-dynamic-client-registration`); rebase onto `main`. Do not start otherwise.
+- [x] 0.2 Pin exact, at-least-two-weeks-old tags for the Helm, kubeconform, kubeconform-schema and `curl` images; record them in design.md D11. Confirm the two Kubernetes versions kubeconform will check.
+- [x] 0.3 Confirm each image's non-root UID and writable paths (`/tmp`, uv cache, Next.js cache) from the Dockerfiles; record them in design.md D10.
 
 ## 1. Preflight `kubernetes` target (`scripts/`)
 
-- [ ] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`) and `--service` (per-service required secrets that replace the app-file list from `add-local-prod-profile`; no Keycloak file; Keycloak-only refusal unchanged); the three rule differences in design D7; one line per violation, never a value.
-- [ ] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, `--service` required secrets per service, a Keycloak-only variable refused under `--service admin-ui` with no Keycloak file, and the `local` target unchanged.
+- [x] 1.1 `scripts/check-production-env.py`: add `--target local|kubernetes` (default `local`) and `--service` (per-service required secrets that replace the app-file list from `add-local-prod-profile`; no Keycloak file; Keycloak-only refusal unchanged); the three rule differences in design D7; one line per violation, never a value.
+- [x] 1.2 `scripts/tests/test_check_production_env.py`: cases for bind address, `http` issuer and public URLs, the `<secret:NAME/KEY>` marker, `--service` required secrets per service, a Keycloak-only variable refused under `--service admin-ui` with no Keycloak file, and the `local` target unchanged.
 
 ## 2. Chart skeleton and sync
 
