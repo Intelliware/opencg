@@ -96,6 +96,9 @@ async def lifespan(app: FastAPI):
     reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
+    projector_client = httpx.AsyncClient(
+        base_url=cfg.projector.url, timeout=cfg.projector.timeout_s
+    )
     await catalog.connect()
     await audit.connect()
     await graph.connect()
@@ -116,6 +119,7 @@ async def lifespan(app: FastAPI):
     app.state.embeddings = embeddings
     app.state.reranker = reranker
     app.state.ingestion_client = ingestion_client
+    app.state.projector_client = projector_client
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
@@ -132,6 +136,7 @@ async def lifespan(app: FastAPI):
         if reranker is not None:
             await reranker.close()
         await ingestion_client.aclose()
+        await projector_client.aclose()
         await authenticator.close()
         await opa.close()
 

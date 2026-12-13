@@ -612,6 +612,13 @@ class IngestionCfg(BaseModel):
         return sources
 
 
+class ProjectorCfg(BaseModel):
+    """The projector sidecar the pipeline calls for the `/vectors` map (add-vector-projection)."""
+
+    url: str = "http://projector:8000"
+    timeout_s: float = Field(default=10.0, gt=0)
+
+
 class openCGConfig(BaseModel):
     tenant: str = "default"
     identity: IdentityCfg = Field(default_factory=IdentityCfg)
@@ -627,6 +634,7 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+    projector: ProjectorCfg = Field(default_factory=ProjectorCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
 
     @model_validator(mode="after")

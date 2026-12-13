@@ -353,6 +353,41 @@ class VectorSearchResponse(BaseModel):
     usage: UsageEnvelope | None = None
 
 
+# --- Admin: vector projection (add-vector-projection) ----------------------
+
+
+class VectorProjectionRequest(BaseModel):
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=50, ge=1, le=100)
+    filters: dict[str, Any] | None = None
+
+
+class VectorProjectionPoint(VectorSearchHit):
+    """A vector hit with its place on the map; `rank` is its 1-based list position."""
+
+    parent_entity_id: str | None = None
+    chunk_index: int | None = None
+    rank: int
+    x: float
+    y: float
+
+
+class VectorProjectionQueryPoint(BaseModel):
+    x: float
+    y: float
+
+
+class VectorProjectionResponse(BaseModel):
+    method: Literal["umap", "pca", "none"]
+    query_point: VectorProjectionQueryPoint
+    points: list[VectorProjectionPoint]
+    model: str
+    provider: str
+    tokens_in: int
+    cost_usd: float | None = None
+    usage: UsageEnvelope | None = None
+
+
 # --- Admin: ingestion ------------------------------------------------------
 
 

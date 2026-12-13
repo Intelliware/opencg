@@ -122,6 +122,27 @@ class VectorIndex:
         vec = points[0].vector
         return [float(x) for x in vec] if isinstance(vec, list) else None
 
+    async def vectors_for(self, hits: list[VectorHit]) -> dict[str, list[float]]:
+        """Stored vectors of exactly these hits, by entity ID (add-vector-projection, D3).
+
+        One Qdrant `retrieve` per collection, for the given IDs only and without
+        payloads, so a vector the caller may not see is never read. A hit whose
+        point has vanished is absent from the result.
+        """
+        by_collection: dict[str, list[str]] = {}
+        for hit in hits:
+            if hit.collection:
+                by_collection.setdefault(hit.collection, []).append(hit.entity_id)
+        found: dict[str, list[float]] = {}
+        for coll, ids in by_collection.items():
+            points = await self._client.retrieve(
+                collection_name=coll, ids=ids, with_vectors=True, with_payload=False
+            )
+            for p in points:
+                if isinstance(p.vector, list):
+                    found[str(p.id)] = [float(x) for x in p.vector]
+        return found
+
     async def search(
         self,
         *,

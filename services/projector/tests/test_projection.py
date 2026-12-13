@@ -50,7 +50,7 @@ def test_identical_and_zero_inputs_are_finite():
         _, coords = project(vecs)
         _in_range(coords)
         assert all(c == [0.0, 0.0] for c in coords)
-    mixed = _vecs(11) + [[0.0] * 16]
+    mixed = [*_vecs(11), [0.0] * 16]
     _in_range(project(mixed)[1])
 
 
