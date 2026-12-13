@@ -16,7 +16,7 @@
 x-forced-guards: &forced-guards
   OPENCG__ENVIRONMENT: production
   OPENCG__AUTH__MODE: oidc
-  OPENCG__AUTH__OIDC__ISSUER: ${OPENCG__KEYCLOAK__PUBLIC_URL:-http://localhost:${OPENCG__KEYCLOAK__HOST_PORT:-8580}}/realms/opencg
+  OPENCG__AUTH__OIDC__ISSUER: ${OPENCG__KEYCLOAK__PUBLIC_URL:-http://localhost:${OPENCG__KEYCLOAK__HOST_PORT:-8380}}/realms/opencg  # the same default as keycloak's KC_HOSTNAME
   OPENCG__AUTH__OIDC__INTERNAL_URL: http://keycloak:8080/realms/opencg
 
 # Only the services that read these settings (check-service-env).

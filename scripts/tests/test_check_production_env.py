@@ -236,3 +236,74 @@ def test_service_flag_needs_kubernetes_target_and_known_name(tmp_path):
     assert cpe.main(["--service", "pipeline", str(f)]) == 2
     assert cpe.main(["--target", "kubernetes", "--service", "nope", str(f)]) == 2
     assert cpe.main(["--target", "kubernetes", str(f), str(f)]) == 2
+
+
+# --- Review round 1: the Keycloak file and the shell can't override the guards ---
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "OPENCG__BIND_ADDRESS=0.0.0.0",
+        "OPENCG__POSTGRES__PASSWORD=",
+        "OPENCG__ENVIRONMENT=dev",
+        "OPENCG__AUTH__API_KEYS_FILE=/run/keys.json",
+    ],
+)
+def test_keycloak_file_refuses_non_keycloak_settings(tmp_path, capsys, extra):
+    code, out = run(tmp_path, GOOD_APP, GOOD_KC + extra + "\n", capsys)
+    name = extra.split("=")[0]
+    assert code == 1
+    assert f"{name} is not a Keycloak-only setting" in out
+    assert SECRET not in out
+
+
+def test_keycloak_file_sees_app_file_for_interpolation(tmp_path, capsys):
+    app = GOOD_APP + "KC_BASE=from-app\n"
+    kc = "OPENCG__KEYCLOAK__DB_PASSWORD=${KC_BASE}-db\nOPENCG__KEYCLOAK__ADMIN_PASSWORD=x-admin\n"
+    code, out = run(tmp_path, app, kc, capsys)
+    # KC_BASE itself is not a Keycloak setting, but the file still reads (no parse error).
+    assert "can't be read" not in out
+    assert "OPENCG__KEYCLOAK__DB_PASSWORD is required" not in out
+
+
+def _compose(tmp_path, monkeypatch, capsys, env: dict[str, str]) -> tuple[int, str]:
+    monkeypatch.setattr(cpe, "compose_version", lambda *a, **k: (2, 30, 0))
+    for n in [n for n in os.environ if n.startswith("OPENCG__")]:
+        monkeypatch.delenv(n)
+    for n, v in env.items():
+        monkeypatch.setenv(n, v)
+    a, k = tmp_path / ".env.test", tmp_path / ".env.test.keycloak"
+    a.write_text(GOOD_APP)
+    k.write_text(GOOD_KC)
+    code = cpe.main(["--compose", str(a), str(k)])
+    return code, capsys.readouterr().out
+
+
+def test_compose_clean_shell_passes(tmp_path, monkeypatch, capsys):
+    assert _compose(tmp_path, monkeypatch, capsys, {}) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "name,value,why",
+    [
+        ("OPENCG__BIND_ADDRESS", "0.0.0.0", "loopback"),
+        ("OPENCG__POSTGRES__PASSWORD", "opencg", "public default"),
+        ("OPENCG__POSTGRES__PASSWORD", "", "exported empty"),
+        ("OPENCG__KEYCLOAK__ADMIN_PASSWORD", "", "exported empty"),
+        ("OPENCG__ENVIRONMENT", "dev", "must be production"),
+        ("OPENCG__MCP__HTTP_TOKEN", "tok", "must be unset"),
+        ("OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET", "dev-only-x", "dev-only"),
+    ],
+)
+def test_compose_checks_shell_overrides(tmp_path, monkeypatch, capsys, name, value, why):
+    code, out = _compose(tmp_path, monkeypatch, capsys, {name: value})
+    assert code == 1
+    assert f"shell: {name}" in out and why in out
+    if value:
+        assert value not in out.replace(name, "")
+
+
+def test_shell_ignored_without_compose(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("OPENCG__BIND_ADDRESS", "0.0.0.0")
+    assert run(tmp_path, GOOD_APP, GOOD_KC, capsys) == (0, "")
