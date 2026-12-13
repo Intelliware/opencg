@@ -253,11 +253,11 @@ Reranking and compression are built and off by default while the benchmark measu
 | Every HTTP endpoint | [`docs/API.md`](./docs/API.md) |
 | Running the stack: ports, sign-in, policy, ingestion, observability, troubleshooting | [`docs/OPERATIONS.md`](./docs/OPERATIONS.md) |
 | The banking demo and its scripts | [`docs/DEMO.md`](./docs/DEMO.md) |
+| Installing openCG on Kubernetes with the Helm chart | [`docs/KUBERNETES.md`](./docs/KUBERNETES.md) |
 | The benchmark: arms, scoring, running it and reading the scorecard | [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) |
 | The knowledge-graph extraction prompt | [`docs/EXTRACTOR_PROMPT.md`](./docs/EXTRACTOR_PROMPT.md) |
 | How to write openCG's documentation | [`docs/STYLE.md`](./docs/STYLE.md) |
-| Setting up to contribute, tests and pull requests | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |
-| Reporting vulnerabilities and known stopgaps | [`SECURITY.md`](./SECURITY.md) |
+| Contributing (setup, tests, pull requests) and reporting vulnerabilities | [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`SECURITY.md`](./SECURITY.md) |
 | Specifications for every capability | [`openspec/specs/`](./openspec/specs/) |
 
 ## Contributing

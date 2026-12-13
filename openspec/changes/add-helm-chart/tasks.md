@@ -42,15 +42,15 @@
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/KUBERNETES.md` (read `docs/STYLE.md` first): prerequisites (Kubernetes and Helm versions, Postgres extensions and grants, AGE availability on managed Postgres), building and pushing the images, creating the Secrets with placeholders, values, install, `helm test`, upgrade and schema files, Secret rotation, turning off anonymous registration per IdP, what the chart does not do.
-- [ ] 6.2 README Documentation table row; a pointer from `docs/OPERATIONS.md` "Connecting your own IdP"; `CHANGELOG.md`.
-- [ ] 6.3 The four agent guides' "Where stuff lives" (`deploy/helm/opencg/`) and the OPA gotcha (`make chart-sync` after `make opa-revision`); `make check-agent-guides`, `make check-docs`.
+- [x] 6.1 `docs/KUBERNETES.md` (read `docs/STYLE.md` first): prerequisites (Kubernetes and Helm versions, Postgres extensions and grants, AGE availability on managed Postgres), building and pushing the images, creating the Secrets with placeholders, values, install, `helm test`, upgrade and schema files, Secret rotation, turning off anonymous registration per IdP, what the chart does not do.
+- [x] 6.2 README Documentation table row; a pointer from `docs/OPERATIONS.md` "Connecting your own IdP"; `CHANGELOG.md`.
+- [x] 6.3 The four agent guides' "Where stuff lives" (`deploy/helm/opencg/`) and the OPA gotcha (`make chart-sync` after `make opa-revision`); `make check-agent-guides`, `make check-docs`.
 
 ## 7. Verification
 
-- [ ] 7.1 `make ci-static` green, including `check-chart`, and the new unit tests.
-- [ ] 7.2 By hand on a throwaway kind cluster (never the shared compose stack): load locally built images, run Postgres-with-AGE, Qdrant, Valkey, Ollama and Keycloak as plain test pods, create the Secrets, `helm install` with a kind values file kept out of the repo, then `helm test`. Confirm every pod is ready with read-only root filesystems, a retrieve through the MCP server succeeds with a confidential client, and the registration test fails against Keycloak with anonymous registration allowed and passes with it refused. Record results (no values) in the PR.
-- [ ] 7.3 `helm upgrade` on the same cluster with an extra no-op init file: the Job applies only that file. Delete the kind cluster.
+- [ ] 7.1 (owner, needs Docker for Helm and kubeconform: `make ci-static`; offline pieces already run) `make ci-static` green, including `check-chart`, and the new unit tests.
+- [ ] 7.2 (owner: needs `kind` and `helm`; sequence in the PR body: `kind create cluster --name opencg-chart`, `kind load docker-image <registry>/opencg/<service>:<tag>` for the five images, create the Secrets, `helm install opencg deploy/helm/opencg -n opencg -f <kind-values>.yaml`, `helm test opencg -n opencg`) By hand on a throwaway kind cluster (never the shared compose stack): load locally built images, run Postgres-with-AGE, Qdrant, Valkey, Ollama and Keycloak as plain test pods, create the Secrets, `helm install` with a kind values file kept out of the repo, then `helm test`. Confirm every pod is ready with read-only root filesystems, a retrieve through the MCP server succeeds with a confidential client, and the registration test fails against Keycloak with anonymous registration allowed and passes with it refused. Record results (no values) in the PR.
+- [ ] 7.3 (owner: `helm upgrade opencg deploy/helm/opencg -n opencg -f <kind-values>.yaml`, then `kind delete cluster --name opencg-chart`) `helm upgrade` on the same cluster with an extra no-op init file: the Job applies only that file. Delete the kind cluster.
 - [ ] 7.4 `make smoke` and `make e2e` on the compose stack stay green (nothing in compose changed).
 
 ## 8. Ship
