@@ -712,7 +712,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-helm-chart
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** L
 - **Capabilities:** deployment
 - **Depends on:** add-local-prod-profile

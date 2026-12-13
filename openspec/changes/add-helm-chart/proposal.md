@@ -1,5 +1,7 @@
 # add-helm-chart
 
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-helm-chart` (Next band, size L; source: auto-ontology evaluation, 2026-11-27). openCG runs only under Docker Compose. Banks and other enterprises that trial it run their services on Kubernetes, with their own managed Postgres, Qdrant, Valkey and identity provider, and they will not adopt a stack they have to translate from a compose file by hand. A hand translation also loses the guards: `local-prod` (from `add-local-prod-profile`) proves the services run safely together in production mode, but nothing carries that shape to Kubernetes.
