@@ -35,8 +35,8 @@
 
 ## 7. Benchmark row
 
-- [ ] 7.1 `bench/seed_feedback.py`: seed development-set feedback as each entitled persona (design D9), with an optional flip rate for the sensitivity seeding; unit tests with recorded responses.
-- [ ] 7.2 `bench/config.yaml`: the `usage-boost` row; the report prints coverage and development/evaluation answer-document overlap.
+- [x] 7.1 `bench/seed_feedback.py`: seed development-set feedback as each entitled persona (design D9), with an optional flip rate for the sensitivity seeding; unit tests with recorded responses.
+- [ ] 7.2 `bench/config.yaml`: the `usage-boost` row; the report prints coverage and development/evaluation answer-document overlap. (Done: the `usage_boost` entry in `bench/config.yaml` and `seed_feedback.coverage_and_overlap`. Not done: calling it from `report.py`; the owner or the follow-up wires it when the row is first run.)
 
 ## 8. Live-stack checks and archive
 
