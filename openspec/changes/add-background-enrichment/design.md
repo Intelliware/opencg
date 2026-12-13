@@ -93,7 +93,7 @@ The scheduled run selects live parent documents with `updated_at` in the last `r
 
 ### D8. The seam for usage feedback
 
-The runtime takes registrations: `runtime.consume(stream, group, handler, on_dead_letter)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` will add a `usage-signals` stream consumer, with its own dead-letter callback for its own failure state, and a usage-score schedule there, using the same locking and metrics, with no runtime change. This change registers nothing for it and adds no table or route for it.
+The runtime takes registrations: `runtime.consume(stream, group, handler, on_dead_letter)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` registers only a schedule (a usage-score aggregation through `runtime.every`, with no stream and no stream consumer), using the same locking and metrics, with no runtime change. `runtime.consume` stays available for any later item that does need a stream. This change registers nothing for it and adds no table or route for it.
 
 ### D9. Configuration
 
