@@ -469,6 +469,38 @@ To add links to a stack created before this feature:
 
 Success looks like `GET /graph/lookup?q=<a document's id>` listing its links. Each import counts under `opencg_document_link_writes_total{outcome}`: `ok`, `stale` (a newer run of the same document got there first and imports its own links) or `error` (logged with the document's URI; the ingest carries on). `opencg_document_links_changed_total{change}` counts links `added` and `removed`.
 
+### Graph communities
+
+The ingestion service groups confirmed concepts into communities on a schedule, so the Map can colour them and a concept's detail can name its group. The first run happens one interval after start-up. You can also run it by hand at any time.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__GRAPH__COMMUNITIES__ENABLED` | `true` | Turns the job and the community reads' data on or off. |
+| `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES` | `360` | Minutes between runs; `0` turns the schedule off, and the CLI still works. |
+| `OPENCG__GRAPH__COMMUNITIES__MIN_SIZE` | `3` | Smallest group kept as a community. |
+| `OPENCG__GRAPH__COMMUNITIES__MAX_MEMBERS` | `500` | Groups above this are split, so no read loads more. |
+| `OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED` | `false` | Writes a short summary per community with the chat model. |
+| `OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_PER_RUN` | `50` | Caps summary calls per run, which caps their cost. |
+
+To turn it on for a stack created before this feature:
+
+1. Apply the script. It is safe to run twice:
+
+   ```bash
+   make db-apply SQL=140_graph_communities.sql
+   ```
+
+   Until you do, the pipeline's and the ingestion service's `/readyz` return `503` and name `140_graph_communities.sql`.
+2. Run the job once instead of waiting for the schedule:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml exec ingestion uv run python -m opencg_ingestion.cli detect-communities --force
+   ```
+
+   Without `--force`, a run is skipped when the graph hasn't changed since the last one.
+
+Success looks like the CLI printing a run record with a community count, and the Map showing a legend. Runs count under `opencg_community_runs_total{tenant,outcome}` (`succeeded`, `skipped`, `failed`). Summaries are off by default because each one is a chat-model call; when you turn them on, each call is counted under `opencg_tokens_total` with stage `graph_community_summary` and under `opencg_community_summaries_total{tenant,outcome}`. A failed summary never fails a run.
+
 ## Ingestion
 
 Two connectors ship today: `git`, for repositories, and `custom-api`, for internal systems that answer with JSON (see [Custom API sources](#custom-api-sources)). You can ingest a repository once, as below, or configure it as a source that ingestion keeps in sync on a schedule (see [Configured sources and schedules](#configured-sources-and-schedules)). Trigger a one-off git ingest from any of:

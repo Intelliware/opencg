@@ -47,8 +47,8 @@
 
 ## 7. Smoke, docs and live-stack checks
 
-- [ ] 7.1 `tests/smoke/run.sh`: after seeding fixtures, run `detect-communities --force` in the ingestion container; as the reader, assert no community member, label or summary comes only from confidential fixtures, and that two internal concepts joined only through a confidential one share no community; as the domain persona, assert they do.
-- [ ] 7.2 Docs: `docs/API.md` (routes, fields, no totals), `docs/ARCHITECTURE.md` (the job, the connected-view rule and its residual boundary signal), `docs/OPERATIONS.md` (schedule, CLI, migration, enabling summaries and their cost), `CHANGELOG.md`; `make check-docs`.
+- [x] 7.1 `tests/smoke/run.sh`: after seeding fixtures, run `detect-communities --force` in the ingestion container; as the reader, assert no community member, label or summary comes only from confidential fixtures, and that two internal concepts joined only through a confidential one share no community; as the domain persona, assert they do.
+- [x] 7.2 Docs: `docs/API.md` (routes, fields, no totals), `docs/ARCHITECTURE.md` (the job, the connected-view rule and its residual boundary signal), `docs/OPERATIONS.md` (schedule, CLI, migration, enabling summaries and their cost), `CHANGELOG.md`; `make check-docs`.
 - [ ] 7.3 On the live stack (owner or orchestrator): `make db-apply SQL=140_graph_communities.sql`, seed the showcase packs, run the job twice and confirm identical partitions and IDs; record run time and the traverse p95 against D12.
 - [ ] 7.4 `make smoke` and `make e2e` in `oidc` mode pass.
 

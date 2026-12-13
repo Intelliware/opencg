@@ -902,6 +902,86 @@ assert links == sorted([
     || fail "a document_link audit row was deleted"
   pass "2 document_link audit rows written; UPDATE and DELETE refused"
 
+  # Graph communities (add-graph-communities): a community is built from what the
+  # caller may see. Two internal concepts joined only through a concept that has
+  # confidential:legal sources share a community for the legal persona and not
+  # for the reader, and nothing of the confidential concept reaches the reader.
+  say "Graph communities: seed an internal pair joined through a confidential concept"
+  COMM_INTERNAL_ENTITY="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LINKS_PREFIX}%method.md' AND parent_entity_id IS NULL LIMIT 1
+  ")"
+  COMM_LEGAL_ENTITY="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LINKS_LEGAL_PREFIX}%schedule.md' AND parent_entity_id IS NULL LIMIT 1
+  ")"
+  [ -n "$COMM_INTERNAL_ENTITY" ] && [ -n "$COMM_LEGAL_ENTITY" ] \
+    || fail "the document-link fixtures left no entity to hang community concepts on"
+  COMM_A="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_B="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_L="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_A_NAME="Smoke community alpha $RUN_ID"
+  COMM_B_NAME="Smoke community beta $RUN_ID"
+  COMM_L_NAME="Smoke community vault $RUN_ID"
+  COMM_VERSION="smoke-communities-$RUN_ID"
+  psql_value "
+    INSERT INTO opencg.concept (concept_id, tenant, name, dedupe_key, state, confidence, extractor_version, source_entity_id) VALUES
+      ('$COMM_A', 'default', '$COMM_A_NAME', lower('$COMM_A_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_INTERNAL_ENTITY'),
+      ('$COMM_B', 'default', '$COMM_B_NAME', lower('$COMM_B_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_INTERNAL_ENTITY'),
+      ('$COMM_L', 'default', '$COMM_L_NAME', lower('$COMM_L_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_LEGAL_ENTITY');
+    INSERT INTO opencg.relationship_edge (edge_id, tenant, type, from_concept_id, to_concept_id, state, confidence, extractor_version)
+    SELECT gen_random_uuid(), 'default', 'related_to', f, t, 'confirmed', 1, '$COMM_VERSION'
+    FROM (VALUES ('$COMM_A'::uuid, '$COMM_L'::uuid), ('$COMM_L'::uuid, '$COMM_B'::uuid)) AS e(f, t);
+    INSERT INTO opencg.relationship_evidence (edge_id, entity_id, extractor_version, confidence)
+    SELECT edge_id, '$COMM_LEGAL_ENTITY', '$COMM_VERSION', 1
+    FROM opencg.relationship_edge WHERE extractor_version = '$COMM_VERSION';
+  " >/dev/null || fail "could not seed the community fixture concepts"
+  COMM_RUN="$("${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force)" \
+    || fail "detect-communities --force failed"
+  pass "detect-communities --force ran over the seeded graph"
+
+  community_of() { # $1 client, $2 concept id
+    acurl_as "$1" -fsS "$PIPELINE_URL/graph/concepts/$2/community"
+  }
+
+  say "Graph communities: opencg-smoke (reader) sees no confidential member, label or summary"
+  READER_COMM_A="$(community_of opencg-smoke "$COMM_A")" || fail "community read as opencg-smoke failed"
+  READER_COMM_LIST="$(acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/communities?limit=200")" \
+    || fail "community list as opencg-smoke failed"
+  printf '%s\n%s' "$READER_COMM_A" "$READER_COMM_LIST" | python3 -c '
+import sys
+raw = sys.stdin.read()
+vault, vault_id, beta, beta_id = sys.argv[1:5]
+assert vault not in raw and vault_id not in raw, "confidential concept reached the reader"
+' "$COMM_L_NAME" "$COMM_L" "$COMM_B_NAME" "$COMM_B" \
+    || fail "opencg-smoke saw the confidential concept through a community read"
+  printf '%s' "$READER_COMM_A" | python3 -c '
+import json, sys
+community = json.load(sys.stdin)["community"]
+beta_id = sys.argv[1]
+ids = {n["concept_id"] for n in community["nodes"]} if community else set()
+assert beta_id not in ids, "the pair joined only through a confidential concept share a community for the reader"
+' "$COMM_B" || fail "the reader got a community joining two concepts only through a confidential one"
+  pass "reader: no confidential member, label or summary; the pair shares no community"
+
+  say "Graph communities: opencg-smoke-legal (domain persona) sees the pair in one community"
+  LEGAL_COMM_A="$(community_of opencg-smoke-legal "$COMM_A")" || fail "community read as opencg-smoke-legal failed"
+  printf '%s' "$LEGAL_COMM_A" | python3 -c '
+import json, sys
+community = json.load(sys.stdin)["community"]
+alpha, beta, vault = sys.argv[1:4]
+assert community, "no community for the domain persona"
+ids = {n["concept_id"] for n in community["nodes"]}
+assert {alpha, beta, vault} <= ids, ids
+' "$COMM_A" "$COMM_B" "$COMM_L" || fail "opencg-smoke-legal did not see the pair in one community"
+  pass "domain persona: the pair and the confidential concept share a community"
+
+  # Leave no seeded concepts behind (community rows cascade), then refresh the run.
+  psql_value "DELETE FROM opencg.concept WHERE extractor_version = '$COMM_VERSION'" >/dev/null \
+    || fail "could not remove the community fixture concepts"
+  "${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force >/dev/null \
+    || fail "detect-communities --force after cleanup failed"
+
   # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
   # rows, so a per-page filter would leave opencg-smoke short pages. The list
   # filters in Postgres instead: full pages, and a total of visible rows only.
