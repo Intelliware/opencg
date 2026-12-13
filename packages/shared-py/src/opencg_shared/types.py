@@ -681,6 +681,7 @@ class SandboxErrorEvent(BaseModel):
     code: str
     message: str
 
+
 # --- Domain ontology -------------------------------------------------------
 
 KindOrigin = Literal["induced", "code", "manual", "imported", "ossie"]

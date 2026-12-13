@@ -65,7 +65,7 @@ async def _run(chat, tools, *, question="What is Amber?", history=None, cfg=None
             run_tool=tools,
             question=question,
             history=history or [],
-            cfg=cfg or SandboxCfg(),
+            sandbox_cfg=cfg or SandboxCfg(),
             correlation_id="sbx-1",
             tenant="default",
             think=think,

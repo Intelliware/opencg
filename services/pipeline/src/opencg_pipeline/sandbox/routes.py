@@ -58,26 +58,26 @@ def _sse(name: str, payload: Any) -> str:
 @router.post("/sandbox/chat")
 async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingResponse:
     state = request.app.state
-    cfg = state.cfg.sandbox
+    sandbox_cfg = state.cfg.sandbox
     chat = getattr(state, "sandbox_chat", None)
-    if not cfg.enabled or chat is None:
+    if not sandbox_cfg.enabled or chat is None:
         raise _refuse(
             503,
             "sandbox_unavailable",
             "The sandbox needs a chat provider: set providers.chat (and its API key for "
             "Ollama Cloud) and sandbox.enabled.",
         )
-    if len(body.question) > cfg.max_question_chars:
+    if len(body.question) > sandbox_cfg.max_question_chars:
         raise _refuse(
             422,
             "sandbox_question_too_long",
-            f"Questions are limited to {cfg.max_question_chars} characters.",
+            f"Questions are limited to {sandbox_cfg.max_question_chars} characters.",
         )
-    if len(body.history) > cfg.max_history_turns:
+    if len(body.history) > sandbox_cfg.max_history_turns:
         raise _refuse(
             422,
             "sandbox_history_too_long",
-            f"At most {cfg.max_history_turns} earlier turns can be sent.",
+            f"At most {sandbox_cfg.max_history_turns} earlier turns can be sent.",
         )
 
     ident = security.auth_of(request).identity
@@ -93,7 +93,7 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
         raise _refuse(
             429,
             "sandbox_rate_limited",
-            f"You have reached {cfg.turns_per_hour} questions this hour.",
+            f"You have reached {sandbox_cfg.turns_per_hour} questions this hour.",
             headers={"Retry-After": str(exc.retry_after)},
         ) from None
     except LimiterUnavailable as exc:
@@ -115,7 +115,7 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
                 run_tool=run_tool,
                 question=body.question,
                 history=body.history,
-                cfg=cfg,
+                sandbox_cfg=sandbox_cfg,
                 correlation_id=cid,
                 tenant=ident.tenant,
                 think=bool(getattr(state, "sandbox_think", False)),

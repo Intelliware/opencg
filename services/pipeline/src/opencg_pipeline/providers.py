@@ -338,6 +338,7 @@ def _parse_tool_call(index: int, raw: Any) -> ToolCall:
         error="arguments are not a JSON object",
     )
 
+
 class ChatProvider(Protocol):
     """One system and one user message in, the reply text with usage out.
 

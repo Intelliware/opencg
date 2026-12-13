@@ -83,6 +83,7 @@ def sandbox_message(request: dict) -> dict | None:
         "content": "The smoke fixture describes the amber-context protocol [F1].",
     }
 
+
 def build_understanding(user_text: str) -> str:
     """A fixed understanding for the document-understanding prompt (add-document-understanding)."""
     match = re.search(r"Smoke run:\s*([A-Za-z0-9_-]+)", user_text)

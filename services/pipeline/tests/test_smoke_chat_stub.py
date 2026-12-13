@@ -60,6 +60,7 @@ def test_smoke_chat_stub_scripts_the_sandbox_exchange():
     # extraction requests offer no tools and keep their JSON reply
     assert module.sandbox_message({"messages": [{"role": "user", "content": "x"}]}) is None
 
+
 def test_smoke_chat_stub_keeps_the_confidential_copy_in_its_own_kind():
     module = _load_stub_module()
 

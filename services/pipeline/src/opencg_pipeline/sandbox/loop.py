@@ -125,7 +125,7 @@ async def run_question(
     run_tool: ToolRunner,
     question: str,
     history: list[SandboxHistoryTurn],
-    cfg: SandboxCfg,
+    sandbox_cfg: SandboxCfg,
     correlation_id: str,
     tenant: str,
     think: bool,
@@ -145,10 +145,10 @@ async def run_question(
             reasoning_requested=think,
             tools=tool_names,
             limits=SandboxLimits(
-                max_tool_calls=cfg.max_tool_calls,
-                max_history_turns=cfg.max_history_turns,
-                max_question_chars=cfg.max_question_chars,
-                turns_per_hour=cfg.turns_per_hour,
+                max_tool_calls=sandbox_cfg.max_tool_calls,
+                max_history_turns=sandbox_cfg.max_history_turns,
+                max_question_chars=sandbox_cfg.max_question_chars,
+                turns_per_hour=sandbox_cfg.turns_per_hour,
             ),
         ),
     )
@@ -285,12 +285,12 @@ async def run_question(
                     raw_arguments=call.raw_arguments,
                 ),
             )
-            if calls_run >= cfg.max_tool_calls:
+            if calls_run >= sandbox_cfg.max_tool_calls:
                 outcome = ToolOutcome(
                     ok=False,
                     error_code="tool_call_limit",
                     content=(
-                        f"Not run: the limit of {cfg.max_tool_calls} tool calls per question "
+                        f"Not run: the limit of {sandbox_cfg.max_tool_calls} tool calls per question "
                         "was reached. Answer from the fragments you have."
                     ),
                 )
@@ -338,7 +338,7 @@ async def run_question(
                     usage=outcome.usage,
                 ),
             )
-        if calls_run >= cfg.max_tool_calls:
+        if calls_run >= sandbox_cfg.max_tool_calls:
             offer_tools = False
 
 
