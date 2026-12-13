@@ -47,10 +47,10 @@
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/API.md`: `GET /runs` and `GET /ingestion/runs`; `/runs/recent` no longer "in-memory".
-- [ ] 6.2 `docs/OPERATIONS.md`: `make db-apply SQL=125_ingestion_runs.sql` on existing volumes, `ingestion.runs.retention_days`, the `interrupted` status and what to do about it, the single-replica constraint.
-- [ ] 6.3 `CHANGELOG.md` `[Unreleased]`: run history is durable in Postgres (`opencg.ingestion_run`, `GET /runs`, `GET /ingestion/runs`), the new `interrupted` status, `ingestion.runs.retention_days`, and existing volumes need `make db-apply SQL=125_ingestion_runs.sql`.
-- [ ] 6.4 `make check-docs` and `make check-agent-guides` pass.
+- [x] 6.1 `docs/API.md`: `GET /runs` and `GET /ingestion/runs`; `/runs/recent` no longer "in-memory".
+- [x] 6.2 `docs/OPERATIONS.md`: `make db-apply SQL=125_ingestion_runs.sql` on existing volumes, `ingestion.runs.retention_days`, the `interrupted` status and what to do about it, the single-replica constraint.
+- [x] 6.3 `CHANGELOG.md` `[Unreleased]`: run history is durable in Postgres (`opencg.ingestion_run`, `GET /runs`, `GET /ingestion/runs`), the new `interrupted` status, `ingestion.runs.retention_days`, and existing volumes need `make db-apply SQL=125_ingestion_runs.sql`.
+- [x] 6.4 `make check-docs` and `make check-agent-guides` pass.
 
 ## 7. Live-stack verification
 
