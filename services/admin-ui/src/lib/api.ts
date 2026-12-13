@@ -306,7 +306,7 @@ export async function runGit(repoUrl: string): Promise<RunGitResult> {
   } catch {
     // Non-JSON error body: keep the status-only message.
   }
-  return { ok: false, status: res.status >= 500 ? 502 : res.status, message };
+  return { ok: false, status: res.status >= 500 && res.status !== 503 ? 502 : res.status, message };
 }
 
 // --- Service status (the help page) ----------------------------------------

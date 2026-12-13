@@ -1384,7 +1384,7 @@ Each hold writes an `access_audit_log` row with your principal, `action = "audit
 - **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **CLI runs are not in the run history.** `opencg-ingest git` and `opencg-ingest source` (including `make demo-seed`) don't appear on `/ingestion`. Runs started from the admin UI, the HTTP API or a schedule are kept in Postgres.
-- **One scheduler per deployment.** Each ingestion service runs its own scheduler. If you run more than one ingestion replica, set `OPENCG__INGESTION__SCHEDULER__ENABLED=false` on all but one.
+- **One scheduler per deployment.** The scheduler runs inside the ingestion service, and you run one ingestion service per tenant (see [One ingestion replica](#troubleshooting)), so each tenant has one scheduler. A second replica would start a second scheduler and mark the first one's live runs `interrupted`.
 - **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 

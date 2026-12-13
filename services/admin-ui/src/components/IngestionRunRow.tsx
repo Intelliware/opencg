@@ -49,6 +49,7 @@ export function IngestionRunRow({ run }: IngestionRunRowProps) {
       <Badge
         variant={s.variant}
         className={cn("justify-center px-2 py-0.5 text-[11px]", s.className)}
+        title={run.error ?? undefined}
       >
         {run.status}
       </Badge>

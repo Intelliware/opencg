@@ -70,8 +70,10 @@ describe("IngestionRunRow", () => {
         }}
       />,
     );
-    expect(screen.getByText("interrupted")).toBeInTheDocument();
-    expect(screen.getByTitle("no terminal status was recorded")).toBeInTheDocument();
+    expect(screen.getByText("interrupted")).toHaveAttribute(
+      "title",
+      "no terminal status was recorded",
+    );
   });
 
   it("shows the source name for a scheduled run with no repository", () => {

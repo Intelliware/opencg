@@ -286,7 +286,9 @@ async def run_configured(source, trigger: str) -> None:
     except Exception as exc:
         # No run without a record: skip this tick, the scheduler tries again later.
         record_run_record_error("add")
-        log.warning("run history unavailable, skipped source %r: %s", source.name, exc)
+        log.warning(
+            "run history unavailable, skipped source %r: %s", source.name, type(exc).__name__
+        )
         raise RunRecordUnavailable(f"run history is unavailable: {type(exc).__name__}") from exc
     await record_update(runs, run.run_id, status="running")
     try:
