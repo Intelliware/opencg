@@ -784,7 +784,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-contributor-guides
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** new: documentation
 - **Depends on:** add-connector-framework, add-provider-adapters
