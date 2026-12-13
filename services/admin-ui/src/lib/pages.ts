@@ -28,7 +28,7 @@ export const PAGES = {
   ingestion: {
     title: "Ingestion",
     description:
-      "Connectors configured in this deploy. Run history is in-memory and will clear on service restart (durable history lands with a follow-up change).",
+      "Connectors configured in this deploy.",
   },
   help: {
     title: "Help and status",

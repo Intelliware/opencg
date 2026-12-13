@@ -23,6 +23,8 @@ function statusBadge(status: IngestionRun["status"]): {
         variant: "secondary",
         className: "text-warning-fg",
       };
+    case "interrupted":
+      return { variant: "outline", className: "text-warning-fg" };
     default:
       return { variant: "outline", className: "text-muted-foreground" };
   }
@@ -58,7 +60,13 @@ export function IngestionRunRow({ run }: IngestionRunRowProps) {
           {run.repo ?? run.source ?? run.run_id}
         </span>
         {run.error ? (
-          <span className="block text-[11px] text-danger-fg">
+          <span
+            className={cn(
+              "block text-[11px]",
+              run.status === "interrupted" ? "text-warning-fg" : "text-danger-fg",
+            )}
+            title={run.error}
+          >
             {run.error}
           </span>
         ) : null}

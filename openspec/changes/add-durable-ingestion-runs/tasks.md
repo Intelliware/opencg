@@ -38,12 +38,12 @@
 
 ## 5. Admin UI
 
-- [ ] 5.1 `services/admin-ui/src/lib/api.ts`: `listRuns({before, source, status, limit})` returning `IngestionRunPage` (empty page on a non-OK answer, as the other list reads do today).
-- [ ] 5.2 `services/admin-ui/src/app/ingestion/page.tsx`: read `searchParams`; "Run history" section from `listRuns`; source and status `GET` form; "Older runs" and "Newest" links; remove the in-memory notice; connector-card summaries keep using `listRecentRuns()`.
-- [ ] 5.3 `services/admin-ui/src/components/IngestionRunRow.tsx`: `interrupted` badge with the error tooltip; add the `Interrupted` story to `IngestionRunRow.stories.tsx` and a case to `IngestionRunRow.test.tsx`.
-- [ ] 5.4 If `redesign-admin-data-pages` (PR #36) has merged, apply 5.2–5.3 to its `DataTable` layout instead and keep its polling on `runs/recent`.
-- [ ] 5.5 Playwright: extend the ingestion spec in `services/admin-ui/e2e/` for paging links and the filter URL.
-- [ ] 5.6 `make test-ui`, `make typecheck` and Storybook build pass.
+- [x] 5.1 `services/admin-ui/src/lib/api.ts`: `listRuns({before, source, status, limit})` returning `IngestionRunPage` (empty page on a non-OK answer, as the other list reads do today).
+- [x] 5.2 `services/admin-ui/src/app/ingestion/page.tsx`: read `searchParams`; "Run history" section from `listRuns`; source and status `GET` form; "Older runs" and "Newest" links; remove the in-memory notice; connector-card summaries keep using `listRecentRuns()`.
+- [x] 5.3 `services/admin-ui/src/components/IngestionRunRow.tsx`: `interrupted` badge with the error tooltip; add the `Interrupted` story to `IngestionRunRow.stories.tsx` and a case to `IngestionRunRow.test.tsx`.
+- [x] 5.4 If `redesign-admin-data-pages` (PR #36) has merged, apply 5.2–5.3 to its `DataTable` layout instead and keep its polling on `runs/recent`. (Not merged on `development`, so nothing to port.)
+- [x] 5.5 Playwright: extend the ingestion spec in `services/admin-ui/e2e/` for paging links and the filter URL (spec added and typechecked; run with `make e2e`).
+- [x] 5.6 `make test-ui`, `make typecheck` and Storybook build pass.
 
 ## 6. Docs
 

@@ -10,6 +10,7 @@ import type {
   EntityListResponse,
   EntitySourceCountsResponse,
   IngestionRun,
+  IngestionRunPage,
   ConceptDetail,
   ConceptListItem,
   RelationshipEdge,
@@ -255,6 +256,27 @@ export async function listRecentRuns(): Promise<IngestionRun[]> {
   const res = await readPage("/ingestion/runs/recent", "view ingestion runs");
   if (!res.ok) return [];
   return (await res.json()) as IngestionRun[];
+}
+
+export interface ListRunsParams {
+  before?: string;
+  source?: string;
+  status?: string;
+  limit?: number;
+}
+
+// One page of durable run history, newest first. An unreachable or refusing
+// service gives an empty page, like the other list reads.
+export async function listRuns(params: ListRunsParams = {}): Promise<IngestionRunPage> {
+  const query = new URLSearchParams();
+  if (params.before) query.set("before", params.before);
+  if (params.source) query.set("source", params.source);
+  if (params.status) query.set("status", params.status);
+  if (params.limit) query.set("limit", String(params.limit));
+  const qs = query.toString();
+  const res = await readPage(`/ingestion/runs${qs ? `?${qs}` : ""}`, "view ingestion runs");
+  if (!res.ok) return { runs: [], next_before: null };
+  return (await res.json()) as IngestionRunPage;
 }
 
 export type RunGitResult =
