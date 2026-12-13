@@ -519,7 +519,9 @@ class _AuditReads:
 
 def test_audit_routes_are_scoped_to_the_callers_tenant():
     app = app_module.app
-    app.state.cfg = openCGConfig()  # configured tenant: "default"
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     reads = _AuditReads()
     app.state.audit = reads
     install(app, auth=_TenantAuth())
@@ -588,3 +590,80 @@ async def test_entitle_skips_opa_when_there_are_no_candidates():
     )
     assert out.allowed == [] and out.denied == []
     assert opa.entitle_calls == []
+
+
+# --- tenant list (add-multi-tenancy, design D2 and D5) ----------------------------------
+
+
+def _tenant_app(*, deployment: str, tenants: list[str]):
+    """The guard on two routes; the `none`-mode caller's tenant is always `default`."""
+    from fastapi import Depends, FastAPI
+
+    actions = {("GET", "/read"): "graph.read", ("POST", "/vocab"): "vocab.write"}
+    app = FastAPI(
+        dependencies=[Depends(security.make_guard("pipeline", actions), scope="function")]
+    )
+    install(app)
+    app.state.cfg = openCGConfig.model_validate(
+        {"tenant": deployment, "tenancy": {"tenants": tenants}}
+    )
+
+    @app.get("/read")
+    async def _read():
+        return {"ok": True}
+
+    @app.post("/vocab")
+    async def _vocab():
+        return {"ok": True}
+
+    return app
+
+
+def test_unlisted_identity_tenant_is_refused_before_opa_with_a_deny_row():
+    app = _tenant_app(deployment="acme", tenants=["acme"])
+    resp = TestClient(app).get("/read")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "tenant_unknown"}
+    assert app.state.opa.decide_calls == []
+    assert app.state.audit_pool.actions() == [("local-dev", "authenticate", "deny")]
+
+
+def test_listed_identity_tenant_passes():
+    app = _tenant_app(deployment="default", tenants=["default", "acme"])
+    assert TestClient(app).get("/read").status_code == 200
+    assert app.state.audit_pool.rows == []
+
+
+def test_vocab_write_outside_the_deployment_tenant_is_refused_before_opa():
+    app = _tenant_app(deployment="acme", tenants=["default", "acme"])
+    resp = TestClient(app).post("/vocab")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "vocab_deployment_only"}
+    assert app.state.opa.decide_calls == []
+    assert app.state.audit_pool.actions() == [("local-dev", "vocab.write", "deny")]
+    # Reads of the shared vocabulary stay open to every listed tenant.
+    assert TestClient(app).get("/read").status_code == 200
+
+
+def test_vocab_write_in_the_deployment_tenant_reaches_opa():
+    app = _tenant_app(deployment="default", tenants=["default", "acme"])
+    assert TestClient(app).post("/vocab").status_code == 200
+    assert [c["action"] for c in app.state.opa.decide_calls] == ["vocab.write"]
+
+
+def test_tenant_of_prefers_the_token_and_takes_the_body_only_in_none_mode():
+    from types import SimpleNamespace
+
+    from opencg_shared import IdentityContext
+    from opencg_shared.auth import AuthenticatedIdentity
+
+    body = IdentityContext(principal="p", roles=("reader",), tenant="acme")
+    token = IdentityContext(principal="t", roles=("reader",), tenant="default")
+
+    def req(method: str):
+        auth = AuthenticatedIdentity(identity=token, auth_method=method, bearer=None)
+        return SimpleNamespace(state=SimpleNamespace(auth=auth))
+
+    assert security.tenant_of(req("oidc"), body) == "default"
+    assert security.tenant_of(req("none"), body) == "acme"
+    assert security.tenant_of(req("none")) == "default"

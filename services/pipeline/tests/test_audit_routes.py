@@ -64,7 +64,9 @@ class _AcmeAuth:
 def _client(*, rows=None, held: bool | None = False, opa: FakeOpa | None = None, auth=None):
     app = guarded_app(opa=opa or FakeOpa(), auth=auth)
     app.include_router(audit_routes.router)
-    app.state.cfg = openCGConfig()
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     app.state.audit = _Audit(rows, held)
     return TestClient(app, raise_server_exceptions=False), app.state.audit
 
@@ -264,7 +266,9 @@ def test_hold_rejects_ids_outside_bigserial(audit_id):
 
 def test_search_is_not_captured_by_the_audit_id_route():
     app = app_module.app
-    app.state.cfg = openCGConfig()
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     app.state.audit = _Audit([])
     install(app, opa=FakeOpa())
     resp = TestClient(app, raise_server_exceptions=False).get("/audit/search")

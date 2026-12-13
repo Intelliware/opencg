@@ -612,8 +612,36 @@ class IngestionCfg(BaseModel):
         return sources
 
 
+_TENANT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+class TenancyCfg(BaseModel):
+    """The tenants this deployment serves. Empty means "just `tenant`" (see openCGConfig)."""
+
+    tenants: list[str] = Field(default_factory=list)
+
+    @field_validator("tenants", mode="before")
+    @classmethod
+    def _split(cls, value: Any) -> Any:
+        # `OPENCG__TENANCY__TENANTS=acme` arrives as a bare string with no comma.
+        if isinstance(value, str):
+            return [v.strip() for v in value.split(",") if v.strip()]
+        return value
+
+    @field_validator("tenants")
+    @classmethod
+    def _names(cls, tenants: list[str]) -> list[str]:
+        for name in tenants:
+            if not _TENANT_NAME.match(name):
+                raise ValueError(f"tenant {name!r}: must match {_TENANT_NAME.pattern}")
+        if len(set(tenants)) != len(tenants):
+            raise ValueError("tenants: duplicate name")
+        return tenants
+
+
 class openCGConfig(BaseModel):
     tenant: str = "default"
+    tenancy: TenancyCfg = Field(default_factory=TenancyCfg)
     identity: IdentityCfg = Field(default_factory=IdentityCfg)
     postgres: PostgresCfg = Field(default_factory=PostgresCfg)
     qdrant: QdrantCfg = Field(default_factory=QdrantCfg)
@@ -628,6 +656,14 @@ class openCGConfig(BaseModel):
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
+
+    @model_validator(mode="after")
+    def _deployment_tenant_is_listed(self) -> openCGConfig:
+        if not self.tenancy.tenants:
+            self.tenancy.tenants = [self.tenant]
+        elif self.tenant not in self.tenancy.tenants:
+            raise ValueError(f"tenancy.tenants: must include the deployment tenant {self.tenant!r}")
+        return self
 
     @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:

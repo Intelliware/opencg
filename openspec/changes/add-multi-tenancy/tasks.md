@@ -1,10 +1,10 @@
 ## 1. Tenant list and per-request tenant
 
-- [ ] 1.1 `packages/shared-py/src/opencg_shared/config.py`: add `TenancyCfg.tenants` (default `[tenant]`), `OPENCG__TENANCY__TENANTS` parsing handling both single-value (no comma, since `_apply_env_overrides` only splits on `,`) and comma-separated values, name validation and the "deployment tenant listed" check; tests in `packages/shared-py/tests/`
-- [ ] 1.2 `security.make_guard` (shared by pipeline and ingestion): after `authenticate`, refuse an unlisted identity tenant with `403 tenant_unknown`, an `authenticate` access audit deny row built from the identity, and the auth-failure counter; before OPA, refuse `vocab.write` outside the deployment tenant with `403 vocab_deployment_only` and a deny row (design D2, D5)
-- [ ] 1.3 `security.tenant_of(request, body_identity=None)` in `services/pipeline/src/opencg_pipeline/security.py` (used by ingestion too); in `none` mode `/retrieve`'s body tenant is checked against the list (`403 tenant_unknown`)
-- [ ] 1.4 AST test in `services/pipeline/tests/test_tenant_source.py` failing on any configured-tenant read inside a route handler (except `/readyz`) or anywhere in `graph/entitlement.py` (design D1)
-- [ ] 1.5 `opencg.yaml`, `.env.example`: document `OPENCG__TENANCY__TENANTS`
+- [x] 1.1 `packages/shared-py/src/opencg_shared/config.py`: add `TenancyCfg.tenants` (default `[tenant]`), `OPENCG__TENANCY__TENANTS` parsing handling both single-value (no comma, since `_apply_env_overrides` only splits on `,`) and comma-separated values, name validation and the "deployment tenant listed" check; tests in `packages/shared-py/tests/`
+- [x] 1.2 `security.make_guard` (shared by pipeline and ingestion): after `authenticate`, refuse an unlisted identity tenant with `403 tenant_unknown`, an `authenticate` access audit deny row built from the identity, and the auth-failure counter; before OPA, refuse `vocab.write` outside the deployment tenant with `403 vocab_deployment_only` and a deny row (design D2, D5)
+- [x] 1.3 `security.tenant_of(request, body_identity=None)` in `services/pipeline/src/opencg_pipeline/security.py` (used by ingestion too); in `none` mode `/retrieve`'s body tenant is checked against the list (`403 tenant_unknown`)
+- [ ] 1.4 (test and walker are in; its `PENDING` list, in `test_tenant_source.py`, empties as phases 2, 3 and 6 convert the handlers) AST test in `services/pipeline/tests/test_tenant_source.py` failing on any configured-tenant read inside a route handler (except `/readyz`) or anywhere in `graph/entitlement.py` (design D1)
+- [x] 1.5 `opencg.yaml`, `.env.example`: document `OPENCG__TENANCY__TENANTS`
 
 ## 2. Catalogue and Qdrant
 

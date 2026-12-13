@@ -257,6 +257,7 @@ async def _retrieve(
     auth = security.auth_of(request)
     # oidc / api-key: identity from the token only; none: the body's, else the stub.
     ident_in = security.body_identity_or(request, req.identity)
+    await security.require_listed_tenant(request, "pipeline", ident_in, auth.auth_method)
     req = req.model_copy(update={"identity": ident_in})
 
     request_start = time.perf_counter()
