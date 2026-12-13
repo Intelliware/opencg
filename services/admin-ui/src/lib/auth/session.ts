@@ -48,6 +48,7 @@ function identityOf(tokens: TokenResult): Identity {
     [decodeJwtPayload(tokens.accessToken), tokens.idTokenClaims],
     settings.principalClaim,
     settings.rolesClaim,
+    settings.tenantClaim,
   );
 }
 

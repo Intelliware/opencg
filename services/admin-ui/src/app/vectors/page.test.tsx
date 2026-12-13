@@ -11,6 +11,11 @@ vi.mock("@/lib/api", () => ({
 }));
 // pageRead turns a 401 or 403 into navigation; here it only has to pass reads through.
 vi.mock("@/lib/auth/interrupts", () => ({ pageRead: <T,>(read: () => Promise<T>) => read() }));
+const session = { value: null as { tenant?: string } | null };
+vi.mock("@/lib/auth/request", async (original) => ({
+  ...(await original<typeof import("@/lib/auth/request")>()),
+  currentSession: async () => session.value,
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 const fetchSite = { value: "same-origin" as string | null };
 vi.mock("next/headers", () => ({
@@ -44,6 +49,18 @@ async function renderPage(searchParams: { q?: string | string[] }) {
 beforeEach(() => {
   vectorSearch.mockReset();
   fetchSite.value = "same-origin";
+  session.value = null;
+});
+
+describe("the vector page tenant", () => {
+  it("shows the deployment tenant from /readyz when nobody is signed in", async () => {
+    expect(await renderPage({})).toContain("tenant: <!-- -->acme");
+  });
+
+  it("shows the signed-in caller's tenant over the deployment tenant", async () => {
+    session.value = { tenant: "default" };
+    expect(await renderPage({})).toContain("tenant: <!-- -->default");
+  });
 });
 
 describe("the vector page with a hand-off", () => {

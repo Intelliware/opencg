@@ -100,6 +100,8 @@ export interface OidcSettings {
   audience: string;
   principalClaim: string;
   rolesClaim: string;
+  /** Claim holding the caller's tenant; empty when the deployment sets none (display only). */
+  tenantClaim: string;
   clientId: string;
   clientSecret?: string;
   /** The admin UI's own public origin, e.g. http://localhost:3300. */
@@ -119,6 +121,7 @@ export function oidcSettings(env: Env = process.env): OidcSettings {
     audience: value(env, "OPENCG__AUTH__OIDC__AUDIENCE") ?? "opencg",
     principalClaim: value(env, "OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM") ?? "preferred_username",
     rolesClaim: value(env, "OPENCG__AUTH__OIDC__ROLES_CLAIM") ?? "roles",
+    tenantClaim: value(env, "OPENCG__AUTH__OIDC__TENANT_CLAIM") ?? "",
     clientId: value(env, "OPENCG__ADMIN_UI__OIDC__CLIENT_ID") ?? "opencg-admin-ui",
     clientSecret: value(env, "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET"),
     publicUrl: stripSlash(value(env, "OPENCG__ADMIN_UI__PUBLIC_URL") ?? "http://localhost:3000"),

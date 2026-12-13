@@ -95,6 +95,11 @@ describe("Sidebar footer", () => {
     show({ user: { principal: "alice", roles: ["admin"] } });
     expect(screen.getByRole("button", { name: "Signed in as alice" })).toBeInTheDocument();
   });
+
+  it("shows the signed-in caller's tenant", () => {
+    show({ user: { principal: "dave", roles: ["admin"], tenant: "acme" } });
+    expect(screen.getByText("admin · acme")).toBeInTheDocument();
+  });
 });
 
 describe("Sidebar with the phone drawer open", () => {

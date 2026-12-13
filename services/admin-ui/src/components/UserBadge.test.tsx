@@ -15,6 +15,11 @@ describe("UserBadge", () => {
     expect(screen.getByText("no roles")).toBeInTheDocument();
   });
 
+  it("shows the tenant after the roles", () => {
+    render(<UserBadge principal="dave" roles={["admin", "reader"]} tenant="acme" />);
+    expect(screen.getByText("admin, reader · acme")).toBeInTheDocument();
+  });
+
   it("claims no accessible name of its own: the button around it is named", () => {
     const { container } = render(<UserBadge principal="alice" roles={["admin"]} />);
     expect(container.querySelector("[aria-label]")).toBeNull();
