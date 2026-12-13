@@ -24,6 +24,7 @@ COPY pyproject.toml uv.lock ./
 COPY packages/shared-py /app/packages/shared-py
 COPY services/pipeline /app/services/pipeline
 COPY services/ingestion/pyproject.toml /app/services/ingestion/pyproject.toml
+COPY services/projector/pyproject.toml /app/services/projector/pyproject.toml
 
 RUN uv sync --frozen --no-dev --package opencg-pipeline
 

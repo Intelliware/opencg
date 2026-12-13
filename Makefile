@@ -99,7 +99,7 @@ db-apply: ## Apply an init script to an existing Postgres volume: `make db-apply
 	  *) echo "unsupported init script type: $$f" >&2; exit 2 ;; \
 	esac
 
-test: test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts ## Run all unit tests
+test: test-mcp test-shared test-pipeline test-ingestion test-projector test-ui test-scripts ## Run all unit tests
 
 test-mcp:
 	pnpm --filter @opencg/mcp-server test
@@ -112,6 +112,9 @@ test-pipeline:
 
 test-ingestion:
 	uv run --package opencg-ingestion pytest services/ingestion/tests
+
+test-projector:
+	uv run --package opencg-projector pytest services/projector/tests
 
 test-ui:
 	pnpm --filter @opencg/admin-ui test

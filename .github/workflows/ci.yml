@@ -166,7 +166,7 @@ jobs:
           source: ./infra/compose
           files: docker-compose.yml
           allow: fs.read=../..
-          targets: postgres,pipeline,ingestion,mcp-server,admin-ui
+          targets: postgres,pipeline,ingestion,projector,mcp-server,admin-ui
           load: true
           set: |
             postgres.cache-from=type=gha,scope=postgres
@@ -175,6 +175,8 @@ jobs:
             pipeline.cache-to=type=gha,scope=pipeline,mode=max
             ingestion.cache-from=type=gha,scope=ingestion
             ingestion.cache-to=type=gha,scope=ingestion,mode=max
+            projector.cache-from=type=gha,scope=projector
+            projector.cache-to=type=gha,scope=projector,mode=max
             mcp-server.cache-from=type=gha,scope=mcp-server
             mcp-server.cache-to=type=gha,scope=mcp-server,mode=max
             admin-ui.cache-from=type=gha,scope=admin-ui
@@ -346,12 +348,13 @@ jobs:
           source: ./infra/compose
           files: docker-compose.yml
           allow: fs.read=../..
-          targets: postgres,pipeline,ingestion,mcp-server,admin-ui
+          targets: postgres,pipeline,ingestion,projector,mcp-server,admin-ui
           load: true
           set: |
             postgres.cache-from=type=gha,scope=postgres
             pipeline.cache-from=type=gha,scope=pipeline
             ingestion.cache-from=type=gha,scope=ingestion
+            projector.cache-from=type=gha,scope=projector
             mcp-server.cache-from=type=gha,scope=mcp-server
             admin-ui.cache-from=type=gha,scope=admin-ui
 

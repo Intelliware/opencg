@@ -27,6 +27,9 @@ The standard metric set (see the `observability` capability):
   opencg_retrieval_superseded_total{tenant,action}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
+  opencg_projection_requests_total{method,outcome}         projector sidecar
+  opencg_projection_seconds{method}                        histogram, projector sidecar
+  opencg_projection_calls_total{outcome}                   pipeline: ok, empty, unavailable
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -204,6 +207,36 @@ KIND_ASSIGNMENTS = Counter(
     labelnames=("mode", "outcome"),
     registry=REGISTRY,
 )
+PROJECTION_REQUESTS = Counter(
+    "opencg_projection_requests_total",
+    "Projector sidecar requests by method (umap, pca, none) and outcome "
+    "(ok, invalid, error); the method is empty for invalid.",
+    labelnames=("method", "outcome"),
+    registry=REGISTRY,
+)
+PROJECTION_SECONDS = Histogram(
+    "opencg_projection_seconds",
+    "Projector sidecar time to project one request, by method.",
+    labelnames=("method",),
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+    registry=REGISTRY,
+)
+PROJECTION_CALLS = Counter(
+    "opencg_projection_calls_total",
+    "Pipeline vector projections by outcome (ok, empty, unavailable).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
+def record_projection_request(method: str, outcome: str, seconds: float | None = None) -> None:
+    PROJECTION_REQUESTS.labels(method=method, outcome=outcome).inc()
+    if seconds is not None:
+        PROJECTION_SECONDS.labels(method=method).observe(seconds)
+
+
+def record_projection_call(outcome: str) -> None:
+    PROJECTION_CALLS.labels(outcome=outcome).inc()
 
 
 def record_kind_induction(outcome: str) -> None:
