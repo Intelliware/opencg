@@ -66,6 +66,15 @@ describe("GraphExplorer and the concept panel", () => {
     await waitFor(() => expect(traversed).toContain("c2"));
   });
 
+  it("moves the map's focus into the URL before the panel adds its entry", async () => {
+    panel.open.mockImplementation(() => {
+      expect(new URLSearchParams(window.location.search).get("focus")).toBe("c2");
+    });
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "General ledger" }));
+    expect(panel.open).toHaveBeenCalled();
+  });
+
   it("follows the panel when it walks to another concept", async () => {
     const view = render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
     await screen.findByRole("button", { name: "Ledger" });

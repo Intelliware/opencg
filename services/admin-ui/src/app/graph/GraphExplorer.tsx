@@ -226,9 +226,12 @@ export function GraphExplorer({
   const focusConcept = useCallback(
     (conceptId: string) => {
       setFocus(conceptId);
+      // The map's focus replaces the current entry first, so Back from the
+      // panel's entry lands on the map as it is now.
+      syncUrl(conceptId, depth, includeCandidates);
       openPanel(conceptId, containerRef.current);
     },
-    [openPanel],
+    [openPanel, depth, includeCandidates],
   );
 
   const onNodeClick = useCallback((node: FgNode) => focusConcept(node.id), [focusConcept]);
