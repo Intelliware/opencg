@@ -31,7 +31,7 @@
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/MCP.md`, `docs/API.md`, `docs/OPERATIONS.md` (settings, `make db-apply SQL=160_usage_feedback.sql`, why the boost is off, how feedback stays inside entitlement), `docs/ARCHITECTURE.md`, CHANGELOG. Read `docs/STYLE.md` first; `make check-docs`.
+- [x] 6.1 `docs/MCP.md`, `docs/API.md`, `docs/OPERATIONS.md` (settings, `make db-apply SQL=160_usage_feedback.sql`, why the boost is off, how feedback stays inside entitlement), `docs/ARCHITECTURE.md`, CHANGELOG. Read `docs/STYLE.md` first; `make check-docs`.
 
 ## 7. Benchmark row
 

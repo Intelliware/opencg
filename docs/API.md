@@ -22,6 +22,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |
 | `GET /audit/search?correlation_id=&principal=&tool=&entity_id=&since=&until=&limit=&before=` | Search retrieval audit rows, newest first, a page at a time (admin only by default; below) |
 | `POST /audit/{id}/legal-hold` | Place a legal hold on one retrieval audit row (admin only by default); a hold can't be cleared |
+| `POST /feedback` | Rate fragments of one of your own recent retrievals (body below) |
 
 `POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?, include_superseded?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
 
@@ -30,6 +31,8 @@ Superseded document versions are left out unless the body sets `include_supersed
 The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
 
 It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
+
+`POST /feedback` takes `{correlation_id, identity, rating, entity_ids?, notes?, channel?}`. `rating` is `useful`, `partially_useful` or `not_useful`; `entity_ids` (1 to 200) defaults to every fragment the retrieval returned; `notes` is at most 1,000 characters; `channel` is `mcp` (the default), `sandbox` or `api`. As with `/retrieve`, the identity comes from the token in `oidc` mode. The response is `{feedback_id, rated_entity_ids}`. The `correlation_id` must belong to a successful retrieval by the same principal in the same tenant, no older than `usage.feedback.max_age_hours`; otherwise the answer is `404` with `code: retrieval_not_found`, whichever of those is the reason. An entity that retrieval didn't return is `422` with `code: entity_not_in_retrieval`, and a malformed body is `422`. OPA authorises it as the `feedback.submit` action, which `reader` and `admin` have. No route returns ratings or scores.
 
 `GET /audit/search` finds retrieval audit rows in your tenant. Every filter is optional, and filters combine:
 

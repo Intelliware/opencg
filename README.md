@@ -175,7 +175,8 @@ The MCP server exposes these tools:
 | Find context for a question | `opencg/retrieve_for_context` |
 | Walk the knowledge graph from a concept | `opencg/traverse_graph` |
 | Find a concept's ID, or follow the links a document declares | `opencg/lookup_graph` |
-| Planned: search by ID, fetch an entity, rate an answer | `opencg/search`, `opencg/get_entity`, `opencg/submit_feedback` (they return `not_implemented_in_mvp`) |
+| Rate a retrieval you were given | `opencg/submit_feedback` |
+| Planned: search by ID, fetch an entity | `opencg/search`, `opencg/get_entity` (they return `not_implemented_in_mvp`) |
 
 **Claude Code** (stdio, using the running stack's image):
 
