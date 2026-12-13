@@ -13,6 +13,8 @@ export const FIXTURE_SCRIPT = path.join(REPO_ROOT, "tests/smoke/fixture.sh");
 export const ALICE_STATE = path.join(here, ".auth/alice.json");
 export const BOB_STATE = path.join(here, ".auth/bob.json");
 export const CAROL_STATE = path.join(here, ".auth/carol.json");
+/** dave is in tenant acme (the dev realm); the others are in default. */
+export const DAVE_STATE = path.join(here, ".auth/dave.json");
 
 /** Shell, then .env.keycloak (re-read on every call), then .env, then FALLBACK. */
 export const setting = settingFrom(REPO_ROOT);
@@ -46,6 +48,7 @@ export const USERS = {
   alice: { username: "alice", password: () => setting("OPENCG__IDP__ALICE_PASSWORD") },
   bob: { username: "bob", password: () => setting("OPENCG__IDP__BOB_PASSWORD") },
   carol: { username: "carol", password: () => setting("OPENCG__IDP__CAROL_PASSWORD") },
+  dave: { username: "dave", password: () => setting("OPENCG__IDP__DAVE_PASSWORD") },
 } as const;
 
 /** Client-credentials account for direct pipeline calls (roles admin, reader). */

@@ -7,6 +7,7 @@ import {
   ALICE_STATE,
   BOB_STATE,
   CAROL_STATE,
+  DAVE_STATE,
   OIDC_ISSUER,
   PIPELINE_URL,
   TEST_AUTH_MODE,
@@ -56,11 +57,16 @@ export default async function globalSetup() {
   const uiRunId = `${runId}-ui`;
   // A confidential:legal copy for the graph entitlement checks (oidc mode only).
   const legalRunId = `${runId}-legal`;
+  // A copy ingested for tenant acme, which dave (acme) sees and the others do not (oidc mode only).
+  const acmeRunId = `${runId}-acme`;
 
   const teardown = async () => {
     fixture("remove", runId);
     fixture("remove", uiRunId);
-    if (TEST_AUTH_MODE === "oidc") fixture("remove", legalRunId);
+    if (TEST_AUTH_MODE === "oidc") {
+      fixture("remove", legalRunId);
+      fixture("remove", acmeRunId);
+    }
     if (process.env.E2E_KEEP_OVERLAY !== "1") fixture("restore");
   };
 
@@ -72,10 +78,11 @@ export default async function globalSetup() {
     await Promise.all(ready);
 
     if (TEST_AUTH_MODE === "oidc") {
-      console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin), bob (reader) and carol (reader, legal)`);
+      console.log(`[e2e] signing in through ${OIDC_ISSUER} as alice (admin), bob (reader), carol (reader, legal) and dave (admin, tenant acme)`);
       await saveSignedInState("alice", ALICE_STATE);
       await saveSignedInState("bob", BOB_STATE);
       await saveSignedInState("carol", CAROL_STATE);
+      await saveSignedInState("dave", DAVE_STATE);
     }
 
     // Prune what earlier smoke and e2e runs left, so their identical copies don't
@@ -98,6 +105,13 @@ export default async function globalSetup() {
         throw new Error(`confidential:legal fixture ingest produced no chunks:\n${legal}`);
       }
       process.env.E2E_LEGAL_RUN_ID = legalRunId;
+
+      fixture("create", acmeRunId);
+      const acme = fixture("ingest", acmeRunId, "stub", "internal", "acme");
+      if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(acme)) {
+        throw new Error(`acme fixture ingest produced no chunks:\n${acme}`);
+      }
+      process.env.E2E_ACME_RUN_ID = acmeRunId;
     }
   } catch (error) {
     // Playwright runs no teardown when global setup throws, so a failed setup

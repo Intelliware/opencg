@@ -51,7 +51,7 @@
 - [x] 8.2 `infra/compose/docker-compose.oidc.yml`: `OPENCG__AUTH__OIDC__TENANT_CLAIM=tenant`, `OPENCG__TENANCY__TENANTS=default,acme`
 - [x] 8.3 Admin UI tenant display (`services/admin-ui/src/lib/auth/config.ts`, `lib/auth/session.ts`, `lib/auth/claims.ts`, `app/layout.tsx`, `components/Sidebar.tsx`, `components/UserBadge.tsx`, `app/vectors/page.tsx`): read `OPENCG__AUTH__OIDC__TENANT_CLAIM`, map and store the tenant in the session, show the signed-in caller's tenant in the sidebar and on the vectors page (falling back to `/readyz` deployment tenant in `none` mode), and update stories/tests
 - [x] 8.4 `tests/smoke/run.sh`, `tests/smoke/lib.sh`: `acme` fixture ingest and the cross-tenant assertions, including `tenant_unknown` and a zero delta of `opencg_wrong_tenant_hits_total` on `/metrics`
-- [ ] 8.5 `services/admin-ui/e2e/`: `dave` storage state and a spec for the entities, vectors and graph pages
+- [x] 8.5 `services/admin-ui/e2e/`: `dave` storage state and a spec for the entities, vectors and graph pages
 
 ## 9. Docs
 
