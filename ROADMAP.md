@@ -289,8 +289,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - `improve-retrieval-basics` 8.3: the evaluation-set keep decision on gemma4:31b, three runs: `make bench ARMS=A4-improve-retrieval-basics SLICE=eval`, then `make bench-report RUN=<run-id> BASELINE=<reference-run-id> KEEP=A4-improve-retrieval-basics`. The target is entitled accuracy. Record the scorecard and the ledger entry. The task also named a second model; since the owner's decision of 2026-12-07 only gemma4:31b keeps a change, and the frontier model is `add-frontier-model-benchmark`.
 - `improve-retrieval-basics` 8.4 and 10.3: if the change is not kept, stop and bring the scorecard to the owner before any other retrieval change. If it is kept, add a roadmap item for the clean-up that removes the `retrieval.basics` switches.
 - `add-showcase-seed-packs` 5.3, which also covers `add-identity-and-opa` 13.3: the owner follows `docs/DEMO.md` end to end on a fresh clone, connecting Claude Code over OAuth as `demo-reader` and as `demo-payments-ops`, and Cursor with a persona API key (`DEMO_API_KEYS=1`).
-
-## Next
 - `fix-chat-fallback-model` 4.3: set the chat model to a name that doesn't exist, ingest one document, and confirm the single error line, the `model_unavailable` counter and the warning on ingestion's `/readyz`; then restore the model.
 - `add-audit-search` 6.2: on an existing volume, `make db-apply SQL=115_audit_search.sql`, rebuild and recreate the pipeline, and restart OPA (`docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev restart opa`) so it loads the new actions.
 - `add-connector-framework` 8.2: on an existing volume, `make db-apply SQL=110_connector_state.sql`, rebuild the ingestion, pipeline and admin UI images, then `make smoke` and `make e2e`.
@@ -302,6 +300,8 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - `add-log-aggregation` 9.1 and 9.3–9.5: `make up-obs && make smoke-obs` passes, including the Loki, redaction and Grafana Loki checks. In Grafana (http://localhost:3030), "Logs for this span" on an MCP call's trace opens its log lines, and a Loki line's trace link opens the trace. With the overlay up, `make ingest-git REPO=<repo-url>` puts the CLI run's lines in Loki under its run ID. Loki's resident memory after `make smoke-obs` matches the RAM figures in the docs; correct them if not.
 - `isolate-service-env` 7.2–7.4: `make demo-up && make demo-smoke` and `make up-obs && make smoke-obs` pass. With `OPENCG__PROVIDERS__CHAT__API_KEY` set in `.env`, `docker inspect` lists that name (names only, as in its archived task 7.3) in the ingestion container only, and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only in `admin-ui` and `keycloak`. With `OPENCG__ADMIN_UI__PASSWORD=x` in `.env`, `make up-d` exits non-zero and the pipeline and admin UI stop with their stopgap messages; remove the line and run `make up-d` again.
 - CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`.
+
+## Next
 
 ### add-preregistered-mcp-clients
 
