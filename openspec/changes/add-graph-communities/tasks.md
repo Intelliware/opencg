@@ -12,10 +12,10 @@
 
 ## 2. Detection core (ingestion)
 
-- [ ] 2.1 `services/ingestion/pyproject.toml`: `networkx>=3.4,<4` as a direct dependency; `uv lock` keeps 3.6.1.
-- [ ] 2.2 `services/ingestion/src/opencg_ingestion/communities/graph_input.py`: read confirmed concepts and confirmed edges with current evidence (D1), and the input fingerprint; fake `_Pool`/`_Conn` tests for candidate, tombstoned and stale-evidence exclusion.
-- [ ] 2.3 `communities/detect.py`: seeded Louvain on sorted nodes, recursive split above `max_members`, falling back to sorted-ID chunks when a split doesn't shrink a piece, `min_size` filter (D2); tests for determinism, the size cap, a clique above the cap (terminates) and singletons.
-- [ ] 2.4 `communities/ids.py`: greedy Jaccard matching at 0.5, each old ID used once (D4); tests for the gain-one and split scenarios.
+- [x] 2.1 `services/ingestion/pyproject.toml`: `networkx>=3.4,<4` as a direct dependency; `uv lock` keeps 3.6.1.
+- [x] 2.2 `services/ingestion/src/opencg_ingestion/communities/graph_input.py`: read confirmed concepts and confirmed edges with current evidence (D1), and the input fingerprint; fake `_Pool`/`_Conn` tests for candidate, tombstoned and stale-evidence exclusion.
+- [x] 2.3 `communities/detect.py`: seeded Louvain on sorted nodes, recursive split above `max_members`, falling back to sorted-ID chunks when a split doesn't shrink a piece, `min_size` filter (D2); tests for determinism, the size cap, a clique above the cap (terminates) and singletons.
+- [x] 2.4 `communities/ids.py`: greedy Jaccard matching at 0.5, each old ID used once (D4); tests for the gain-one and split scenarios.
 
 ## 3. The job, schedule and CLI
 
