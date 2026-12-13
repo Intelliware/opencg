@@ -44,15 +44,15 @@ The item is in Next, not Now, and is not a benchmark row: it writes `freshness_s
 
 ### Modified Capabilities
 
-- `ingestion`: publishing ingest events after a parent document is written, best-effort; re-extraction ignores evidence that inference wrote.
+- `ingestion`: publishing ingest events after a parent document is written, best-effort; inference leaves re-extraction decisions alone.
 - `catalog-store`: freshness transitions driven by the sweep; `insert_entity` (an upsert) reports whether a document is new or changed; the enrichment bookkeeping tables and their init script.
 - `knowledge-graph`: inferred candidate edges between existing concepts of one document, with evidence and versioning.
 
 ## Impact
 
 - **Code:**
-  - `services/ingestion/src/opencg_ingestion/`: new `enrichment/` package (`runtime.py`, `events.py`, `freshness.py`, `inference.py`, `state.py`, `worker.py`); `cli.py` (`worker` subcommand); `pipeline_runner.py` (publish after a document is written); `text_graph_writer.py` (a writer for inferred edges that creates no concepts); `reextract.py` (`_list_chunks` reads only text-extractor evidence).
-  - `services/pipeline/src/opencg_pipeline/storage/catalog.py` (`insert_entity` returns the previous `content_hash` instead of `None`; freshness sweep queries); `graph/` (the inference prompt and parser beside `extract.py`); `storage/schema.py`.
+  - `services/ingestion/src/opencg_ingestion/`: new `enrichment/` package (`runtime.py`, `events.py`, `freshness.py`, `inference.py`, `state.py`, `worker.py`); `cli.py` (`worker` subcommand); `pipeline_runner.py` (publish after a document is written); `text_graph_writer.py` (a writer for inferred edges that creates no concepts).
+  - `services/pipeline/src/opencg_pipeline/storage/catalog.py` (`insert_entity` returns an `EntityWrite` carrying the previous `content_hash` (it returned a bool); freshness sweep queries); `graph/` (the inference prompt and parser beside `extract.py`); `storage/schema.py`.
   - `packages/shared-py`: `config.py` (`EnrichmentCfg`), `metrics.py` (five families). `IngestEvent` is unchanged.
   - New dependency: `redis` (redis-py, the Valkey client) in `services/ingestion`.
 - **Infra:** `infra/postgres/init/150_enrichment.sql`; `infra/compose/docker-compose.yml` (the `enrichment-worker` service, `127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190` for its unauthenticated health and metrics port); `infra/prometheus/prometheus.yml` (one scrape job); `opencg.yaml` (the `enrichment` section).

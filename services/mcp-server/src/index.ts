@@ -12,19 +12,15 @@ import { ConfigError, keycloakOnlyWarning, loadConfig, type McpConfig } from "./
 import { createHttpApp } from "./http-app.js";
 import { PipelineClient } from "./pipeline-client.js";
 import { buildMcpServer, type McpServerContext } from "./server.js";
+import { log } from "./logger.js";
 import { initTelemetry, shutdownTelemetry } from "./telemetry.js";
-
-function log(message: string): void {
-  // eslint-disable-next-line no-console
-  console.error(`[mcp-server] ${message}`);
-}
 
 function loadConfigOrExit(): McpConfig {
   try {
     return loadConfig();
   } catch (err) {
     if (err instanceof ConfigError) {
-      log(`refusing to start: ${err.message}`);
+      log("critical", `refusing to start: ${err.message}`);
       process.exit(2);
     }
     throw err;
@@ -38,7 +34,7 @@ async function main() {
   // Keycloak-only secrets in dev/test (loadConfig refuses them elsewhere). stderr only:
   // stdout is the stdio JSON-RPC stream.
   const keycloakWarning = keycloakOnlyWarning();
-  if (keycloakWarning) log(`WARNING: ${keycloakWarning}`);
+  if (keycloakWarning) log("warning", keycloakWarning);
 
   // Before anything else, so every transport's tool calls are traced.
   initTelemetry();
@@ -53,21 +49,24 @@ async function main() {
   const app = createHttpApp({ config, pipeline, authenticator });
 
   app.listen(config.port, () => {
-    log(`http listening on :${config.port} (mcp at /mcp, metrics at /metrics)`);
-    log(`auth mode ${config.authMode}, environment ${config.environment}`);
+    log("info", `http listening on :${config.port} (mcp at /mcp, metrics at /metrics)`);
+    log("info", `auth mode ${config.authMode}, environment ${config.environment}`);
     if (config.authMode === "oidc") {
       log(
+        "info",
         `OIDC resource server: issuer ${config.oidc?.issuer}, metadata at ${config.publicUrl}/.well-known/oauth-protected-resource`,
       );
     } else if (authenticator.open) {
       log(
-        "WARNING: running without authentication (OPENCG__AUTH__MODE=none) — HTTP /mcp transport is UNAUTHENTICATED; keep it on loopback or set OPENCG__AUTH__MODE=oidc.",
+        "warning",
+        "running without authentication (OPENCG__AUTH__MODE=none) — HTTP /mcp transport is UNAUTHENTICATED; keep it on loopback or set OPENCG__AUTH__MODE=oidc.",
       );
     } else {
-      log("WARNING: OPENCG__AUTH__MODE=none; /mcp accepts dev API keys only.");
+      log("warning", "OPENCG__AUTH__MODE=none; /mcp accepts dev API keys only.");
     }
     if (config.environment === "dev" && (config.apiKeys.length > 0 || config.httpToken)) {
       log(
+        "info",
         `dev API keys enabled (${config.apiKeys.length} named${config.httpToken ? " + legacy mcp-http-token" : ""})`,
       );
     }
@@ -81,16 +80,19 @@ async function main() {
     const header = config.stdioToken ? `Bearer ${config.stdioToken}` : undefined;
     stdioCtx.resolveCaller = () => authenticator.authenticate(header);
     if (!config.stdioToken) {
-      log("OPENCG__MCP__STDIO_TOKEN is not set: stdio tool calls will fail with unauthenticated");
+      log(
+        "warning",
+        "OPENCG__MCP__STDIO_TOKEN is not set: stdio tool calls will fail with unauthenticated",
+      );
     }
   }
   const server = buildMcpServer(stdioCtx);
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  log("mcp stdio transport connected");
+  log("info", "mcp stdio transport connected");
 }
 
 main().catch((err) => {
-  log(`fatal: ${err instanceof Error ? err.message : String(err)}`);
+  log("critical", `fatal: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });

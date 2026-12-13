@@ -55,7 +55,7 @@ Cron expressions are not supported; intervals are enough for "hourly" and "night
 
 ### D5. Publish only real changes, from one place
 
-`CatalogStore.insert_entity` (already an upsert) changes its return type from `None` to the row's previous `content_hash` (null for a new row), read in the same statement through a CTE. It keeps its name; its two callers are both in `pipeline_runner.py` (the parent document and each chunk), and the chunk call ignores the value. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
+`CatalogStore.insert_entity` (already an upsert) returned a bool, `changed`, once `add-graph-entitlement` made it read the previous row under a lock. It now returns an `EntityWrite(previous_hash, changed)` instead: `previous_hash` is the stored hash (null for a new row) from that same locked read, and `bool(write)` is still `changed`, so no caller loses what it had. Its two callers are both in `pipeline_runner.py` (the parent document and each chunk), and the chunk call ignores the value. `pipeline_runner` publishes after a **parent** document and all its chunks are written:
 
 - previous hash null → `document_created`;
 - previous hash differs → `document_updated`;
@@ -85,7 +85,7 @@ and asks for JSON relations whose two ends are both in the list and come from di
 
 It does not reuse `write_text_graph`'s edge upsert, which writes no audit row and overwrites `extractor_version` and confidence on conflict.
 
-**Re-extraction must ignore inferred evidence.** `reextract._list_chunks` decides whether a chunk needs re-extraction from its newest `relationship_evidence` row, and `version_is_current_or_newer` only understands `text-extractor/v<N>`. An inferred evidence row would become a chunk's newest row and make `reextract` treat it as never extracted. The lateral read gains `AND evidence.extractor_version LIKE 'text-extractor/%'`.
+**Re-extraction is unaffected.** `reextract._list_chunks` decides from `entity_graph_state.extractor_version`, which only the per-chunk writers set. `write_inferred_edges` never writes `entity_graph_state`, so inferred evidence cannot make a chunk look unextracted. (An earlier draft read the newest `relationship_evidence` row; the code reads the graph-state record instead, so no `reextract` change is needed.) When a chunk changes, `delete_graph_contributions` already removes its evidence, inferred rows included, and the job re-runs at the new document hash.
 
 *Alternatives:* re-run the per-chunk extractor on a schedule (already possible with `reextract.py`, and it can't see across chunks); let inference create concepts (doubles the review load with concepts nobody has seen in text). Rejected.
 
@@ -93,7 +93,7 @@ The scheduled run selects live parent documents with `updated_at` in the last `r
 
 ### D8. The seam for usage feedback
 
-The runtime takes registrations: `runtime.consume(stream, group, handler, on_dead_letter)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` will add a `usage-signals` stream consumer, with its own dead-letter callback for its own failure state, and a usage-score schedule there, using the same locking and metrics, with no runtime change. This change registers nothing for it and adds no table or route for it.
+The runtime takes registrations: `runtime.consume(stream, group, handler, on_dead_letter)` and `runtime.every(name, interval, handler)`, listed in `enrichment/worker.py`. `add-usage-feedback` registers only a schedule (a usage-score aggregation through `runtime.every`, with no stream and no stream consumer), using the same locking and metrics, with no runtime change. `runtime.consume` stays available for any later item that does need a stream. This change registers nothing for it and adds no table or route for it.
 
 ### D9. Configuration
 

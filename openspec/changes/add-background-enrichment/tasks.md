@@ -1,23 +1,23 @@
 ## 1. Storage, config and metrics
 
-- [ ] 1.1 `infra/postgres/init/150_enrichment.sql`: `opencg.enrichment_job_state` (PK `tenant, entity_id, job`; `content_hash`, `job_version`, `status` CHECK in `ok|skipped|failed`, `attempts`, `last_error`, `updated_at`) and `opencg.enrichment_schedule` (PK `tenant, name`; `last_started_at`, `last_finished_at`, `last_status`, `last_error`), `IF NOT EXISTS`, grants as in `040_graph.sql`
-- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: both tables in `REQUIRED` naming `150_enrichment.sql`; extend its test
-- [ ] 1.3 `storage/catalog.py`: `insert_entity` returns the previous `content_hash` instead of `None` (CTE read in the same statement); update its two callers in `pipeline_runner.py` (parent and chunk) and their tests; `sweep_freshness(tenant, thresholds, default_days) -> (to_stale, to_fresh)`; recent-document selection for scheduled inference; tests with the fake `_Pool`/`_Conn` pattern
-- [ ] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `EnrichmentCfg` (D9) on `openCGConfig`; `opencg.yaml` gets the `enrichment` section with defaults
-- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: the five families (counters and one histogram only); update the module docstring
+- [x] 1.1 `infra/postgres/init/150_enrichment.sql`: `opencg.enrichment_job_state` (PK `tenant, entity_id, job`; `content_hash`, `job_version`, `status` CHECK in `ok|skipped|failed`, `attempts`, `last_error`, `updated_at`) and `opencg.enrichment_schedule` (PK `tenant, name`; `last_started_at`, `last_finished_at`, `last_status`, `last_error`), `IF NOT EXISTS`, grants as in `040_graph.sql`
+- [x] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: both tables in `REQUIRED` naming `150_enrichment.sql`; extend its test
+- [x] 1.3 `storage/catalog.py`: `insert_entity` returns `EntityWrite(previous_hash, changed)` (from the locked read it already does) instead of a bool; its two callers in `pipeline_runner.py` (parent and chunk) and their tests; `sweep_freshness(tenant, thresholds, default_days) -> (to_stale, to_fresh)`; recent-document selection for scheduled inference; tests with the fake `_Pool`/`_Conn` pattern
+- [x] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `EnrichmentCfg` (D9) on `openCGConfig`; `opencg.yaml` gets the `enrichment` section with defaults
+- [x] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: the five families (counters and one histogram only); update the module docstring
 
 ## 2. Worker runtime
 
-- [ ] 2.1 `services/ingestion/pyproject.toml`: add `redis` (redis-py); `uv lock`
-- [ ] 2.2 `services/ingestion/src/opencg_ingestion/enrichment/state.py`: job-state read/upsert, `record_failure` (writes `failed` and increments `opencg_enrichment_errors_total` once, the only place that counts it) and schedule start/finish helpers (asyncpg)
-- [ ] 2.3 `enrichment/runtime.py`: `Runtime.consume(stream, group, handler, on_dead_letter)` and `Runtime.every(name, interval, handler)`; `XREADGROUP`, ack, `XAUTOCLAIM` reclaim, attempt counting and the dead-letter callback (the runtime writes no job state); Valkey `SET NX PX` lock with renewal; per-job duration and outcome metrics; clean shutdown on SIGTERM
-- [ ] 2.4 Tests with a fake Valkey client: ack on success, redelivery on failure, `on_dead_letter` called once after `max_attempts`, reclaim after visibility timeout, one schedule run across two runtimes, no early re-run after restart
+- [x] 2.1 `services/ingestion/pyproject.toml`: add `redis` (redis-py); `uv lock`
+- [x] 2.2 `services/ingestion/src/opencg_ingestion/enrichment/state.py`: job-state read/upsert, `record_failure` (writes `failed` and increments `opencg_enrichment_errors_total` once, the only place that counts it) and schedule start/finish helpers (asyncpg)
+- [x] 2.3 `enrichment/runtime.py`: `Runtime.consume(stream, group, handler, on_dead_letter)` and `Runtime.every(name, interval, handler)`; `XREADGROUP`, ack, `XAUTOCLAIM` reclaim, attempt counting and the dead-letter callback (the runtime writes no job state); Valkey `SET NX PX` lock with renewal; per-job duration and outcome metrics; clean shutdown on SIGTERM
+- [x] 2.4 Tests with a fake Valkey client: ack on success, redelivery on failure, `on_dead_letter` called once after `max_attempts`, reclaim after visibility timeout, one schedule run across two runtimes, no early re-run after restart
 
 ## 3. Events from ingestion
 
-- [ ] 3.1 `enrichment/events.py`: `EventPublisher.publish(IngestEvent)` with a 2-second timeout, `MAXLEN ~100000`, best-effort logging and `opencg_enrichment_events_total`
-- [ ] 3.2 `pipeline_runner.py`: after a parent document and its chunks are written, publish `document_created` or `document_updated` from the previous hash; nothing when unchanged or for chunks
-- [ ] 3.3 Tests: new, changed and unchanged documents; Valkey down leaves the ingest result unchanged
+- [x] 3.1 `enrichment/events.py`: `EventPublisher.publish(IngestEvent)` with a 2-second timeout, `MAXLEN ~100000`, best-effort logging and `opencg_enrichment_events_total`
+- [x] 3.2 `pipeline_runner.py`: after a parent document and its chunks are written, publish `document_created` or `document_updated` from the previous hash; nothing when unchanged or for chunks
+- [x] 3.3 Tests: new, changed and unchanged documents; Valkey down leaves the ingest result unchanged
 
 ## 4. Freshness sweep and the worker entry point
 
@@ -29,18 +29,18 @@
 
 ## 5. Relationship inference
 
-- [ ] 5.1 `services/pipeline/src/opencg_pipeline/graph/infer.py`: prompt builder, JSON schema, parser and filter (listed concepts only, different chunks, vocabulary, `min_confidence`), modelled on `extract.py`; span with token attributes and `record_stage_tokens(stage="relationship_inference")`
-- [ ] 5.2 `text_graph_writer.py`: `write_inferred_edges` that creates no concepts, inserts edges with `ON CONFLICT DO NOTHING RETURNING`, reflects to AGE and writes a graph audit row (actor `enrichment-worker`) only for new edges, and adds evidence to new and existing edges without changing their state, confidence or `extractor_version`
-- [ ] 5.3 `enrichment/inference.py`: the `relationship_inference` job (concept collection per document, too-few-concepts skip, job-state idempotency; raises on model errors), its dead-letter callback calling `record_failure`, and the `relationship_inference_recent` schedule with its cap, catching each document's error and calling `record_failure`
-- [ ] 5.4 Tests: cross-chunk edge written; same-chunk and unknown dropped; single-chunk skipped; confirmed and tombstoned edges keep state; duplicate event skipped; timeout records `failed` and the run continues; a stream entry failing three times counts one error; existing candidate keeps `extractor_version` and gets no audit row; tokens counted even when the reply is rejected
-- [ ] 5.5 `reextract.py`: `_list_chunks` reads only evidence with `extractor_version LIKE 'text-extractor/%'`; unit test where a newer inferred evidence row doesn't make a current chunk re-extract
-- [ ] 5.6 `docs/EXTRACTOR_PROMPT.md`: the inference prompt beside the extractor's
+- [x] 5.1 `services/pipeline/src/opencg_pipeline/graph/infer.py`: prompt builder, JSON schema, parser and filter (listed concepts only, different chunks, vocabulary, `min_confidence`), modelled on `extract.py`; span with token attributes and `record_stage_tokens(stage="relationship_inference")`
+- [x] 5.2 `text_graph_writer.py`: `write_inferred_edges` that creates no concepts, inserts edges with `ON CONFLICT DO NOTHING RETURNING`, reflects to AGE and writes a graph audit row (actor `enrichment-worker`) only for new edges, and adds evidence to new and existing edges without changing their state, confidence or `extractor_version`
+- [x] 5.3 `enrichment/inference.py`: the `relationship_inference` job (concept collection per document, too-few-concepts skip, job-state idempotency; raises on model errors), its dead-letter callback calling `record_failure`, and the `relationship_inference_recent` schedule with its cap, catching each document's error and calling `record_failure`
+- [x] 5.4 Tests: cross-chunk edge written; same-chunk and unknown dropped; single-chunk skipped; confirmed and tombstoned edges keep state; duplicate event skipped; timeout records `failed` and the run continues; a stream entry failing three times counts one error; existing candidate keeps `extractor_version` and gets no audit row; tokens counted even when the reply is rejected
+- [x] 5.5 `reextract.py` needs no change: it reads `entity_graph_state`, which inference never writes (design D7); the writer test asserts no `entity_graph_state` SQL
+- [x] 5.6 `docs/EXTRACTOR_PROMPT.md`: the inference prompt beside the extractor's
 
 ## 6. Docs and roadmap
 
-- [ ] 6.1 `docs/ARCHITECTURE.md`: the worker, the event stream and the two tables (Mermaid flow)
-- [ ] 6.2 `docs/OPERATIONS.md`: what `stale` means, thresholds, turning inference on and its cost, `make db-apply SQL=150_enrichment.sql`, the metrics; `CHANGELOG.md` entry
-- [ ] 6.3 `make check-docs`, `make check-dashboards`, `make check-agent-guides`
+- [x] 6.1 `docs/ARCHITECTURE.md`: the worker, the event stream and the two tables (Mermaid flow)
+- [x] 6.2 `docs/OPERATIONS.md`: what `stale` means, thresholds, turning inference on and its cost, `make db-apply SQL=150_enrichment.sql`, the metrics; `CHANGELOG.md` entry
+- [x] 6.3 `make check-docs`, `make check-dashboards`, `make check-agent-guides`
 
 ## 7. Live-stack checks and archive
 
