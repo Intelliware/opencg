@@ -700,7 +700,9 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-vector-projection
 
-- **Status:** proposed
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
+- **Status:** in-progress
 - **Owner:** `emphilip`
 - **Size:** M
 - **Capabilities:** admin-ui, vector-index
