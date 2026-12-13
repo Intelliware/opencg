@@ -4,7 +4,7 @@
 Run by `make check-local-prod` (part of `make ci-static` and the CI `static`
 job). Renders the base file plus the local-prod overlay with
 `docker compose config --format json`, the committed env templates as the env
-files, and a hostile shell (`OPENCG__ENVIRONMENT=dev`, `OPENCG__AUTH__MODE=none`),
+files, and a hostile shell (`HOSTILE`: every forced setting overridden),
 then prints one line per problem and exits 1 if any. Needs the docker CLI, not a
 running daemon, and never reads `.env*` files other than the two templates.
 """
@@ -42,6 +42,16 @@ NEEDS_KEYCLOAK = OPENCG_SERVICES
 OBSERVABILITY = ("prometheus", "tempo", "grafana", "loki", "promtail")
 SOURCE_DIRS = ("services", "packages")
 LOOPBACK = "127.0.0.1"
+INTERNAL_URL = "http://keycloak:8080/realms/opencg"
+# A hostile shell: every forced setting must survive it (render()).
+HOSTILE = {
+    "OPENCG__ENVIRONMENT": "dev",
+    "OPENCG__AUTH__MODE": "none",
+    "OPENCG__AUTH__API_KEYS_FILE": "/hostile/api-keys.json",
+    "OPENCG__MCP__HTTP_TOKEN": "hostile-token",
+    "OPENCG__AUTH__OIDC__ISSUER": "http://hostile.invalid/realms/opencg",
+    "OPENCG__AUTH__OIDC__INTERNAL_URL": "http://hostile.invalid/realms/opencg",
+}
 
 
 def check(cfg: dict) -> list[str]:
@@ -79,6 +89,13 @@ def check(cfg: dict) -> list[str]:
     for name in UNPUBLISHED + tuple(PUBLISHED):
         if name not in services:
             out.append(f"{name}: service is missing")
+    kc_hostname = ((services.get("keycloak") or {}).get("environment") or {}).get("KC_HOSTNAME")
+    if not kc_hostname:
+        out.append("keycloak: KC_HOSTNAME must be set")
+    want_oidc = {
+        "OPENCG__AUTH__OIDC__ISSUER": f"{kc_hostname}/realms/opencg",
+        "OPENCG__AUTH__OIDC__INTERNAL_URL": INTERNAL_URL,
+    }
     for name in (*OPENCG_SERVICES, "keycloak"):
         env = (services.get(name) or {}).get("environment") or {}
         if env.get("OPENCG__ENVIRONMENT") != "production":
@@ -86,13 +103,13 @@ def check(cfg: dict) -> list[str]:
         if name in OPENCG_SERVICES and env.get("OPENCG__AUTH__MODE") != "oidc":
             out.append(f"{name}: OPENCG__AUTH__MODE must be oidc")
         if name in OPENCG_SERVICES:
-            for key in ("OPENCG__AUTH__OIDC__ISSUER", "OPENCG__AUTH__OIDC__INTERNAL_URL"):
-                if not env.get(key):
+            for key, want in want_oidc.items():
+                if env.get(key) != want:
                     out.append(f"{name}: {key} must point at the bundled Keycloak")
     for name in EMPTY_ON:
         env = (services.get(name) or {}).get("environment") or {}
         for key in ("OPENCG__AUTH__API_KEYS_FILE", "OPENCG__MCP__HTTP_TOKEN"):
-            if env.get(key, None) not in ("", None) or key not in env:
+            if env.get(key) != "":
                 out.append(f"{name}: {key} must be forced empty")
     for name in NEEDS_KEYCLOAK:
         dep = ((services.get(name) or {}).get("depends_on") or {}).get("keycloak") or {}
@@ -117,8 +134,9 @@ def render() -> dict:
             cmd += ["-f", str(ROOT / f)]
         cmd += ["--env-file", str(app), "--env-file", str(kc)]
         cmd += ["--profile", "dev", "--profile", "idp", "config", "--format", "json"]
-        # A hostile shell: the forced settings must survive it.
-        env = {**os.environ, "OPENCG__ENVIRONMENT": "dev", "OPENCG__AUTH__MODE": "none"}
+        # The caller's own OPENCG__* variables are dropped so only HOSTILE is in play.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCG__")}
+        env.update(HOSTILE)
         r = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     if r.returncode != 0:
         raise SystemExit(f"check-local-prod: docker compose config failed:\n{r.stderr.strip()}")

@@ -45,7 +45,9 @@ def good() -> dict:
     services["ingestion"] = _service({**guards, **empty}, depends=True)
     services["mcp-server"] = _service({**guards, **empty}, [_port(8080)], depends=True)
     services["admin-ui"] = _service(dict(guards), [_port(3000)], depends=True)
-    services["keycloak"] = _service({"OPENCG__ENVIRONMENT": "production"}, [_port(8080)])
+    services["keycloak"] = _service(
+        {"OPENCG__ENVIRONMENT": "production", "KC_HOSTNAME": "http://localhost:8580"}, [_port(8080)]
+    )
     return {"services": services}
 
 
@@ -140,3 +142,65 @@ def test_must_wait_for_keycloak():
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker CLI")
 def test_committed_overlay_passes():
     assert clp.check(clp.render()) == []
+
+
+# --- Review round 1: exact values, not just truthiness ---
+
+
+@pytest.mark.parametrize("service", clp.EMPTY_ON)
+@pytest.mark.parametrize("key", ["OPENCG__AUTH__API_KEYS_FILE", "OPENCG__MCP__HTTP_TOKEN"])
+def test_unforced_empty_refused(service, key):
+    cfg = good()
+    del cfg["services"][service]["environment"][key]
+    assert clp.check(cfg) == [f"{service}: {key} must be forced empty"]
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("OPENCG__AUTH__OIDC__ISSUER", "http://localhost:8380/realms/opencg"),
+        ("OPENCG__AUTH__OIDC__ISSUER", "http://hostile.invalid/realms/opencg"),
+        ("OPENCG__AUTH__OIDC__INTERNAL_URL", "http://hostile.invalid/realms/opencg"),
+    ],
+)
+def test_oidc_urls_must_match_bundled_keycloak(key, value):
+    cfg = good()
+    cfg["services"]["pipeline"]["environment"][key] = value
+    assert clp.check(cfg) == [f"pipeline: {key} must point at the bundled Keycloak"]
+
+
+def test_keycloak_hostname_required():
+    cfg = good()
+    del cfg["services"]["keycloak"]["environment"]["KC_HOSTNAME"]
+    out = clp.check(cfg)
+    assert "keycloak: KC_HOSTNAME must be set" in out
+
+
+def test_hostile_shell_overrides_every_forced_setting():
+    assert set(clp.HOSTILE) == {
+        "OPENCG__ENVIRONMENT",
+        "OPENCG__AUTH__MODE",
+        "OPENCG__AUTH__API_KEYS_FILE",
+        "OPENCG__MCP__HTTP_TOKEN",
+        "OPENCG__AUTH__OIDC__ISSUER",
+        "OPENCG__AUTH__OIDC__INTERNAL_URL",
+    }
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker CLI")
+def test_render_ignores_callers_opencg_vars(monkeypatch):
+    monkeypatch.setenv("OPENCG__KEYCLOAK__PUBLIC_URL", "http://caller.invalid")
+    cfg = clp.render()
+    assert cfg["services"]["keycloak"]["environment"]["KC_HOSTNAME"] == "http://localhost:8580"
+    assert clp.check(cfg) == []
+
+
+def test_issuer_default_port_matches_keycloak_hostname_default():
+    import re
+
+    pat = re.compile(r"OPENCG__KEYCLOAK__HOST_PORT:-(\d+)")
+    overlay = (clp.ROOT / clp.COMPOSE_FILES[1]).read_text()
+    base = (clp.ROOT / clp.COMPOSE_FILES[0]).read_text()
+    issuer = next(ln for ln in overlay.splitlines() if "OPENCG__AUTH__OIDC__ISSUER:" in ln)
+    hostname = next(ln for ln in base.splitlines() if "KC_HOSTNAME:" in ln)
+    assert pat.findall(issuer) == pat.findall(hostname)

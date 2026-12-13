@@ -11,14 +11,20 @@ the way Compose reads them, by `kenv_get` / `kenv_names` in
 
 The KEYCLOAK_ENV_FILE is optional: its required secrets are checked only when
 it is passed, so a deployment with an external IdP passes the app file alone.
-`--compose` also requires Docker Compose v2.24.0 or later (`ports: !reset`).
+It is read after the app file, as Compose does, and may hold only Keycloak
+settings: Compose lets it override the app file, so anything else is refused.
+`--compose` also requires Docker Compose v2.24.0 or later (`ports: !reset`)
+and checks the shell's `OPENCG__*` variables, which Compose prefers to both
+files, against the same rules.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,9 +69,12 @@ def read_names(path: Path) -> set[str]:
     return set(_kenv("kenv_names", str(path)).stdout.split())
 
 
-def read_value(path: Path, name: str) -> str | None:
+def read_value(path: Path, name: str, earlier: Path | None = None) -> str | None:
     """The value Compose would read for `name`, or None if the file doesn't assign it."""
-    r = _kenv("kenv_get", str(path), name)
+    if earlier is not None:
+        r = _kenv("kenv_get_after", str(earlier), str(path), name)
+    else:
+        r = _kenv("kenv_get", str(path), name)
     if r.returncode != 0:
         return None
     return r.stdout.rstrip("\n")
@@ -107,55 +116,92 @@ def compose_version(docker: str = "docker") -> tuple[int, ...] | None:
     return tuple(int(x) for x in m.groups()) if m else None
 
 
-def check_file(path: Path, *, is_app: bool, secrets: dict[str, str]) -> list[str]:
-    """One line per violation in `path`; never a value."""
+def _value_problems(label: str, name: str, v: str, secrets: dict[str, str]) -> list[str]:
+    if v.startswith(DEV_ONLY_PREFIX):
+        return [f"{label}: {name} still has a public dev-only-* value"]
+    if v.startswith(PLACEHOLDER_PREFIX):
+        return [f"{label}: {name} is still a template placeholder"]
+    if name in secrets and v == secrets[name]:
+        return [f"{label}: {name} still has its public default from the example file"]
+    return []
+
+
+def _guard_problems(label: str, values: dict[str, str]) -> list[str]:
+    """Forced values, forbidden names and the bind address, over `values` (stripped)."""
+    problems: list[str] = []
+    for name, want in FORCED_VALUES.items():
+        if values.get(name) and values[name] != want:
+            problems.append(f"{label}: {name} must be {want}")
+    for name in MUST_BE_UNSET:
+        if values.get(name):
+            problems.append(f"{label}: {name} must be unset in a production-shaped stack")
+    bind = values.get("OPENCG__BIND_ADDRESS")
+    if bind and bind not in LOOPBACK:
+        problems.append(f"{label}: OPENCG__BIND_ADDRESS must be a loopback address (no TLS here)")
+    return problems
+
+
+def check_file(
+    path: Path, *, is_app: bool, secrets: dict[str, str], earlier: Path | None = None
+) -> list[str]:
+    """One line per violation in `path`; never a value.
+
+    `earlier` is the app env file when `path` is the Keycloak one: Compose reads
+    it first, so its assignments are visible to the Keycloak file's interpolation.
+    """
     label = path.name
     if not path.is_file():
         return [f"{label}: file is missing"]
     problems: list[str] = []
     if is_tracked(path):
         problems.append(f"{label}: file is tracked by git; it holds secrets and must be gitignored")
-    chk = _kenv("kenv_check", str(path))
+    if earlier is not None and earlier.is_file():
+        chk = _kenv("kenv_check", str(path), str(earlier))
+    else:
+        chk = _kenv("kenv_check", str(path))
+        earlier = None
     if chk.returncode != 0:
         line, name, why = [*chk.stdout.strip().split("\t"), "", "", ""][:3]
         problems.append(f"{label}: line {line} ({name or 'unnamed'}) can't be read: {why}")
         return problems
     names = read_names(path)
-
-    def val(name: str) -> str:
-        return (read_value(path, name) or "").strip()
+    values = {n: (read_value(path, n, earlier) or "").strip() for n in names}
 
     if is_app:
         for name in sorted(names & keycloak_only_names()):
             problems.append(
                 f"{label}: {name} is a Keycloak-only setting; move it to the Keycloak env file"
             )
-        for name, want in FORCED_VALUES.items():
-            if name in names and val(name) and val(name) != want:
-                problems.append(f"{label}: {name} must be {want}")
-        for name in MUST_BE_UNSET:
-            if name in names and val(name):
-                problems.append(f"{label}: {name} must be unset in a production-shaped stack")
-        bind = val("OPENCG__BIND_ADDRESS")
-        if "OPENCG__BIND_ADDRESS" in names and bind and bind not in LOOPBACK:
+        problems += _guard_problems(label, values)
+    else:
+        # Compose lets this file override the app file, so it may hold nothing else.
+        for name in sorted(names - keycloak_only_names()):
             problems.append(
-                f"{label}: OPENCG__BIND_ADDRESS must be a loopback address (no TLS here)"
+                f"{label}: {name} is not a Keycloak-only setting; move it to the app env file"
             )
     required = APP_REQUIRED if is_app else KEYCLOAK_REQUIRED
     for name in required:
-        v = val(name)
-        if not v:
+        if not values.get(name):
             problems.append(f"{label}: {name} is required and is unset or empty")
     for name in sorted(names):
-        v = val(name)
-        if not v:
-            continue
-        if v.startswith(DEV_ONLY_PREFIX):
-            problems.append(f"{label}: {name} still has a public dev-only-* value")
-        elif v.startswith(PLACEHOLDER_PREFIX):
-            problems.append(f"{label}: {name} is still a template placeholder")
-        elif name in secrets and v == secrets[name]:
-            problems.append(f"{label}: {name} still has its public default from the example file")
+        if values[name]:
+            problems += _value_problems(label, name, values[name], secrets)
+    return problems
+
+
+def check_shell(
+    environ: Mapping[str, str], *, secrets: dict[str, str], required: tuple[str, ...]
+) -> list[str]:
+    """Compose prefers shell variables to `--env-file`, so check them by the same rules."""
+    label = "shell"
+    values = {n: v.strip() for n, v in environ.items() if n.startswith("OPENCG__")}
+    problems = _guard_problems(label, values)
+    for name in required:
+        if name in values and not values[name]:
+            problems.append(f"{label}: {name} is exported empty and would override the env file")
+    for name in sorted(values):
+        if values[name]:
+            problems += _value_problems(label, name, values[name], secrets)
     return problems
 
 
@@ -166,10 +212,14 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     secrets = example_secrets()
-    problems = check_file(Path(args[0]), is_app=True, secrets=secrets)
+    app = Path(args[0])
+    problems = check_file(app, is_app=True, secrets=secrets)
+    required = APP_REQUIRED
     if len(args) == 2:
-        problems += check_file(Path(args[1]), is_app=False, secrets=secrets)
+        problems += check_file(Path(args[1]), is_app=False, secrets=secrets, earlier=app)
+        required += KEYCLOAK_REQUIRED
     if want_compose:
+        problems += check_shell(os.environ, secrets=secrets, required=required)
         v = compose_version()
         need = ".".join(map(str, MIN_COMPOSE))
         if v is None:

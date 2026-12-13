@@ -89,6 +89,20 @@ The `local-prod` profile MUST NOT include Prometheus, Tempo, Grafana or any othe
 - **WHEN** the check is run on an env file written by another tool
 - **THEN** it reports the same violations as for `.env.local-prod`
 
+### Requirement: Preflight checks what Compose reads
+
+The preflight MUST refuse any non-Keycloak-only variable in the Keycloak env file, which Compose reads after the app file and lets override it. With `--compose` it MUST apply the same rules to the shell's `OPENCG__*` variables, which Compose prefers to both env files, and refuse a required secret exported empty.
+
+#### Scenario: Keycloak file can't override the app file
+
+- **WHEN** `.env.local-prod.keycloak` sets `OPENCG__BIND_ADDRESS=0.0.0.0` or `OPENCG__POSTGRES__PASSWORD=`
+- **THEN** the preflight names the setting as not Keycloak-only and exits non-zero
+
+#### Scenario: Shell override refused
+
+- **WHEN** the shell exports `OPENCG__BIND_ADDRESS=0.0.0.0` or `OPENCG__POSTGRES__PASSWORD=opencg` and an operator runs `make up-local-prod`
+- **THEN** the preflight names the shell setting, does not print its value, exits non-zero, and no container is started
+
 ### Requirement: Preflight refuses known and missing secrets
 
 The preflight MUST refuse any value starting `dev-only-`, any secret left at its value in `.env.example` or `.env.keycloak.example`, and any required secret that is unset or empty. Required secrets are per file: the app file needs the Postgres password and admin UI client secret; the Keycloak file, checked only when passed, needs its database and admin passwords. It MUST name the setting and never print its value.

@@ -47,7 +47,7 @@ DC=("$DOCKER" compose -p opencg-local-prod
 BIND="$(kenv_get "$APP_ENV" OPENCG__BIND_ADDRESS || true)"
 BIND="${BIND:-127.0.0.1}"
 KC_PORT="$(kenv_get "$APP_ENV" OPENCG__KEYCLOAK__HOST_PORT || true)"
-KC_PORT="${KC_PORT:-8580}"
+KC_PORT="${KC_PORT:-8380}" # the compose default for KC_HOSTNAME and the issuer
 MCP_PORT="$(kenv_get "$APP_ENV" OPENCG__MCP__HOST_PORT || true)"
 MCP_PORT="${MCP_PORT:-8481}"
 KC="http://$BIND:$KC_PORT"
@@ -56,6 +56,7 @@ REALM="$KC/realms/opencg"
 
 TMP="$(mktemp -d)"
 chmod 700 "$TMP"
+umask 077 # client.json and the admin files hold secrets
 CLIENT_ID=""
 CLIENT_UUID=""
 cleanup() {
@@ -115,7 +116,7 @@ for entry in postgres:5432 qdrant:6333 qdrant:6334 valkey:6379 ollama:11434 otel
 done
 
 # Admin token (admin-cli, master realm); the password is read from a file.
-sed -n 's/^OPENCG__KEYCLOAK__ADMIN_PASSWORD=//p' "$KC_ENV" | tail -n1 | tr -d '\n' >"$TMP/admin.password"
+{ kenv_get_after "$APP_ENV" "$KC_ENV" OPENCG__KEYCLOAK__ADMIN_PASSWORD || true; } | tr -d '\n' >"$TMP/admin.password"
 chmod 600 "$TMP/admin.password"
 "$CURL" -fsS --max-time 15 "$KC/realms/master/protocol/openid-connect/token" \
   --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \

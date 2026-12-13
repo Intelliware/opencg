@@ -124,3 +124,46 @@ def test_missing_env_files_stop_early(root: Path):
     assert r.returncode == 1
     assert "make local-prod-init" in r.stderr
     assert log == ""
+
+
+def test_admin_password_read_like_compose_with_private_files(root: Path):
+    # Read the way Compose does: app file visible to interpolation, quotes removed.
+    with (root / ".env.local-prod").open("a") as f:
+        f.write("KC_BASE=from-app\n")
+    (root / ".env.local-prod.keycloak").write_text(
+        'OPENCG__KEYCLOAK__ADMIN_PASSWORD="${KC_BASE}-pw"\n'
+    )
+    capture = root / "seen"
+    (root / "bin" / "curl").write_text(
+        CURL_STUB.replace(
+            'args="$*"\n',
+            'args="$*"\nfor a in "$@"; do case "$a" in password@*) f="${a#password@}"; '
+            'cat "$f" > "$SEEN"; stat -f %Lp "$f" 2>/dev/null >> "$SEEN.mode" '
+            '|| stat -c %a "$f" >> "$SEEN.mode";; esac; done\n',
+        )
+    )
+    log = root / "stub.log"
+    log.write_text("")
+    env = {
+        **os.environ,
+        "OPENCG_ROOT": str(root),
+        "STUB_LOG": str(log),
+        "SEEN": str(capture),
+        "LOCAL_PROD_DOCKER": str(root / "bin" / "docker"),
+        "LOCAL_PROD_CURL": str(root / "bin" / "curl"),
+    }
+    subprocess.run(
+        ["bash", str(REPO / "tests/smoke/local-prod.sh")],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=120,
+    )
+    assert capture.read_text() == "from-app-pw"
+    assert (root / "seen.mode").read_text().split()[0] == "600"
+
+
+def test_temp_files_created_under_umask_077():
+    text = (REPO / "tests/smoke/local-prod.sh").read_text()
+    assert text.index("umask 077") < text.index("client.json")
