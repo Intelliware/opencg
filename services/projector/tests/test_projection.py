@@ -100,6 +100,11 @@ def test_http_project_and_metrics(client):
 
 
 def test_startup_blocks_on_warm_up_so_healthz_is_ok_once_serving(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(
+        app_mod, "_POOL", ThreadPoolExecutor(max_workers=1)
+    )  # earlier tests shut it
     warmed = []
     monkeypatch.setattr(app_mod, "_warm_up", lambda: warmed.append(True))
     with TestClient(app_mod.app) as c:  # entering runs the lifespan, which warms up
