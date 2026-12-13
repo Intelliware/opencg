@@ -35,8 +35,8 @@
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/OPERATIONS.md`: "Production-shaped local stack" and "Hot reload" sections (read `docs/STYLE.md` first; say `@opencg/shared` edits need a rebuild); a troubleshooting row for the preflight and the Compose version.
-- [ ] 6.2 `CONTRIBUTING.md` (hot reload), `CHANGELOG.md`, and "Where stuff lives" in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`.
+- [x] 6.1 `docs/OPERATIONS.md`: "Production-shaped local stack" and "Hot reload" sections (read `docs/STYLE.md` first; say `@opencg/shared` edits need a rebuild); a troubleshooting row for the preflight and the Compose version.
+- [x] 6.2 `CONTRIBUTING.md` (hot reload), `CHANGELOG.md`, and "Where stuff lives" in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`.
 - [ ] 6.3 `make check-docs`, `make check-agent-guides`, `make ci-static`.
 
 ## 7. Live verification and archive

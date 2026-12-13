@@ -115,6 +115,10 @@ infra/grafana/                      provisioning/ + dashboards/*.json (observabi
 infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
 infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Loki/Grafana overlay (make up-obs)
+infra/compose/docker-compose.local-prod.yml  production-shaped overlay: forced guards, own env files .env.local-prod[.keycloak], only admin UI/MCP/Keycloak published (make up-local-prod)
+infra/compose/docker-compose.hot-reload.yml  opt-in file-watcher overlay for dev (make up-hot)
+scripts/check-production-env.py     env-file preflight for production-shaped settings; local-prod-init.py, check-local-prod.py (make check-local-prod)
+tests/smoke/local-prod.sh           live local-prod check (make smoke-local-prod)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
 scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py, check-service-env.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)

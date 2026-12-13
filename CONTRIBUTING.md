@@ -30,6 +30,8 @@ Every published port binds to `127.0.0.1` and can be moved in `.env` if somethin
 
 `make help` lists every target.
 
+While you edit a service, `make up-hot` runs the dev stack with your `src` folders mounted and a file watcher in each service, so a saved change reloads without a rebuild (edits to `packages/shared` still need `docker compose build`). Run `make up-d` before you open a pull request, since smoke, e2e and CI use built images. To see openCG run the way production does, use `make local-prod-init` and `make up-local-prod` (see [`docs/OPERATIONS.md`](./docs/OPERATIONS.md), "Production-shaped local stack").
+
 ## Picking up work
 
 [`ROADMAP.md`](./ROADMAP.md) is the backlog. Pick an item with status `ready`, preferably from **Now**, and check what it depends on. Its heading is the name of the OpenSpec change you'll create. To suggest something that isn't there, add an item in a pull request or open a feature proposal issue.
