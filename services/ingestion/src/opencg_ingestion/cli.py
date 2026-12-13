@@ -42,6 +42,29 @@ def _telemetry(cfg: openCGConfig) -> None:
     )
 
 
+@main.command("detect-communities")
+@click.option(
+    "--force", is_flag=True, help="Run even when the graph is unchanged since the last run."
+)
+def detect_communities(force: bool) -> None:
+    """Run community detection once and print the run record (add-graph-communities)."""
+    from opencg_ingestion.communities.job import run_on_url
+
+    cfg = load_config()
+    if not cfg.graph.communities.enabled:
+        raise click.ClickException(
+            "graph.communities.enabled is false; set OPENCG__GRAPH__COMMUNITIES__ENABLED=true"
+        )
+    _telemetry(cfg)
+    result = asyncio.run(run_on_url(cfg.postgres.url, cfg, trigger="cli", force=force))
+    click.echo(
+        f"{result.outcome} run={result.run_id} communities={result.community_count}"
+        + (f" error={result.error}" if result.error else "")
+    )
+    if result.outcome == "failed":
+        raise click.ClickException("community detection failed")
+
+
 @main.command()
 @click.argument("repo_url")
 @click.option(

@@ -19,9 +19,9 @@
 
 ## 3. The job, schedule and CLI
 
-- [ ] 3.1 `communities/job.py`: advisory lock, run row, skip on unchanged fingerprint unless forced, write communities and members, atomic swap of `is_current`, prune older runs, failure leaves the current run (D3, D4). Runs counter and `graph_communities` stage latency. Lock, reads, writes and unlock on one dedicated connection on the event loop, unlock in `finally`; only Louvain in `asyncio.to_thread`. Tests with the fake pool for success, skip, failure (lock released on the same connection) and lock contention.
-- [ ] 3.2 `services/ingestion/src/opencg_ingestion/server.py`: the interval loop in the lifespan, on the event loop (only Louvain in a worker thread), off when `every_minutes` is 0 or disabled; cancelled cleanly on shutdown; test.
-- [ ] 3.3 `cli.py`: `detect-communities [--force]`, refusing when disabled; Click runner tests.
+- [x] 3.1 `communities/job.py`: advisory lock, run row, skip on unchanged fingerprint unless forced, write communities and members, atomic swap of `is_current`, prune older runs, failure leaves the current run (D3, D4). Runs counter and `graph_communities` stage latency. Lock, reads, writes and unlock on one dedicated connection on the event loop, unlock in `finally`; only Louvain in `asyncio.to_thread`. Tests with the fake pool for success, skip, failure (lock released on the same connection) and lock contention.
+- [x] 3.2 `services/ingestion/src/opencg_ingestion/server.py`: the interval loop in the lifespan, on the event loop (only Louvain in a worker thread), off when `every_minutes` is 0 or disabled; cancelled cleanly on shutdown; test.
+- [x] 3.3 `cli.py`: `detect-communities [--force]`, refusing when disabled; Click runner tests.
 
 ## 4. Summaries (ingestion)
 

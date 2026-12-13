@@ -98,9 +98,22 @@ async def lifespan(app: FastAPI):
         )
         app.state.scheduler = scheduler
         scheduler_task = asyncio.create_task(scheduler.run_forever())
+    communities_task = None
+    if cfg.graph.communities.enabled and cfg.graph.communities.every_minutes > 0:
+        from opencg_ingestion.communities.job import run_on_pool, schedule_loop
+
+        pool = catalog._require_pool()
+        communities_task = asyncio.create_task(
+            schedule_loop(cfg.graph.communities, lambda: run_on_pool(pool, cfg, trigger="schedule"))
+        )
+    app.state.communities_task = communities_task
     try:
         yield
     finally:
+        if communities_task is not None:
+            communities_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await communities_task
         if scheduler_task is not None:
             scheduler_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
