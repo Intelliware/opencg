@@ -1,3 +1,5 @@
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-graph-communities` (Next band; from `add-foundation` task 7.5). The knowledge graph is a flat set of concepts and relationships. A reviewer on `/graph` can walk one concept's neighbourhood at a time, but can't see which concepts form a topic, which topics a corpus covers, or where a concept sits among them. The baseline spec defers clustering outright ("Concept clustering for review": the system SHALL NOT compute or expose concept clusters).

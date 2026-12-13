@@ -676,7 +676,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-graph-communities
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** knowledge-graph, ingestion, admin-ui
 - **Depends on:** add-graph-entitlement
