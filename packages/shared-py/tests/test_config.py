@@ -946,7 +946,10 @@ def test_intent_env_switch(tmp_path, monkeypatch):
 )
 def test_invalid_plan_table_is_refused(tmp_path, plans, needle):
     with pytest.raises(ValidationError) as err:
-        _intent_cfg(tmp_path, "retrieval:\n  intent:\n" + "".join("  " + ln + "\n" for ln in plans.splitlines()))
+        _intent_cfg(
+            tmp_path,
+            "retrieval:\n  intent:\n" + "".join("  " + ln + "\n" for ln in plans.splitlines()),
+        )
     assert needle in str(err.value)
     if needle == "can't both be 0":
         assert "plans.code" in str(err.value)
@@ -959,9 +962,13 @@ def test_intent_rules_validate_at_load(tmp_path):
     )
     assert cfg.retrieval.intent.rules[0].intent == "code"
     with pytest.raises(ValidationError, match="invalid pattern"):
-        _intent_cfg(tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: '([', intent: code}\n")
+        _intent_cfg(
+            tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: '([', intent: code}\n"
+        )
     with pytest.raises(ValidationError, match="unknown intent"):
-        _intent_cfg(tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: x, intent: data}\n")
+        _intent_cfg(
+            tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: x, intent: data}\n"
+        )
 
 
 def test_intent_endpoint_defaults_to_ollama_and_validates(tmp_path):

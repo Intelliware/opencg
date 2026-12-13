@@ -19,6 +19,9 @@ class _Embedding:
 
 
 class _Embeddings:
+    model = "nomic-embed-text"
+    provider = "ollama"
+
     def __init__(self) -> None:
         self.inputs: list[str] = []
 
@@ -254,3 +257,90 @@ def test_parse_filters_accepts_declared_keys(filters, expected):
 def test_parse_filters_rejects_unknown_keys_and_bad_values(filters):
     with pytest.raises(hybrid_retrieval.InvalidFilters):
         hybrid_retrieval.parse_filters(filters)
+
+
+def _lex(eid: str, source: str = "git") -> CatalogHit:
+    return CatalogHit(
+        entity_id=eid,
+        score=0.5,
+        source=source,
+        source_uri=f"{source}://r/{eid}",
+        title=eid,
+        text=eid,
+        classification="internal",
+    )
+
+
+@pytest.mark.asyncio
+async def test_default_options_fuse_exactly_as_unweighted():
+    vector = _Vector([_hit("a", 0.9), _hit("b", 0.8)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("b"), _lex("c")])
+    plain, _ = await _run(vector, catalog)
+    ones, _ = await _run(
+        vector,
+        catalog,
+        options=hybrid_retrieval.RetrievalOptions(dense_weight=1.0, keyword_weight=1.0),
+    )
+    assert [(c.entity_id, c.score) for c in plain] == [(c.entity_id, c.score) for c in ones]
+
+
+@pytest.mark.asyncio
+async def test_weights_reach_fusion():
+    vector = _Vector([_hit("d", 0.9)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("k")])
+    candidates, _ = await _run(
+        vector,
+        catalog,
+        options=hybrid_retrieval.RetrievalOptions(dense_weight=0.7, keyword_weight=1.3),
+    )
+    scores = {c.entity_id: c.score for c in candidates}
+    assert scores["d"] == pytest.approx(0.7 / 61) and scores["k"] == pytest.approx(1.3 / 61)
+    assert [c.entity_id for c in candidates] == ["k", "d"]
+
+
+@pytest.mark.asyncio
+async def test_zero_dense_weight_skips_the_embedding_and_the_search():
+    vector = _Vector([_hit("d", 0.9)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("k")])
+    embeddings = _Embeddings()
+    candidates, tel = await _run(
+        vector,
+        catalog,
+        embeddings=embeddings,
+        options=hybrid_retrieval.RetrievalOptions(dense_weight=0.0),
+    )
+    assert embeddings.inputs == [] and vector.limits == []
+    assert [c.entity_id for c in candidates] == ["k"]
+    assert tel["embed_tokens_in"] == 0 and tel["dense_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_zero_keyword_weight_skips_the_lexical_search():
+    vector = _Vector([_hit("d", 0.9)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("k")])
+    candidates, _ = await _run(
+        vector, catalog, options=hybrid_retrieval.RetrievalOptions(keyword_weight=0.0)
+    )
+    assert catalog.lexical_calls == [] and [c.entity_id for c in candidates] == ["d"]
+
+
+@pytest.mark.asyncio
+async def test_preferred_source_is_boosted_and_nothing_is_dropped():
+    vector = _Vector([_hit("g", 0.9)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("w", "wiki")])
+    opts = hybrid_retrieval.RetrievalOptions(boost_sources=frozenset({"wiki"}), source_boost=1.5)
+    candidates, _ = await _run(vector, catalog, options=opts)
+    scores = {c.entity_id: c.score for c in candidates}
+    assert scores["w"] == pytest.approx(1.5 / 61) and scores["g"] == pytest.approx(1 / 61)
+    assert [c.entity_id for c in candidates] == ["w", "g"]
+
+
+@pytest.mark.asyncio
+async def test_a_source_filter_switches_the_boost_off():
+    vector = _Vector([_hit("g", 0.9)])
+    catalog = _Catalog(tombstoned=set(), lexical=[_lex("w", "wiki")])
+    opts = hybrid_retrieval.RetrievalOptions(
+        boost_sources=frozenset({"wiki"}), source_boost=1.5, filters={"source": ["git"]}
+    )
+    candidates, _ = await _run(vector, catalog, options=opts)
+    assert {c.entity_id: c.score for c in candidates}["w"] == pytest.approx(1 / 61)

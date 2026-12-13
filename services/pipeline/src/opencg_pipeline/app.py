@@ -38,8 +38,8 @@ from opencg_pipeline import admin_routes, audit_routes, security
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import EmbeddingProvider, Reranker
-from opencg_pipeline.registry import build_embeddings, build_reranker
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, Reranker
+from opencg_pipeline.registry import build_embeddings, build_intent, build_reranker
 from opencg_pipeline.stages import (
     assemble,
     compress,
@@ -63,6 +63,24 @@ configure_logging("opencg-pipeline")
 log = logging.getLogger(__name__)
 
 _VERSION = "0.0.0"
+
+
+def build_intent_for(cfg: openCGConfig) -> ChatProvider | None:
+    """The intent client when the classifier is on; None when it is off.
+
+    Raises at start-up when it is on and `providers.intent` is unset: falling back to
+    `providers.chat` would send every query to that (often hosted) endpoint unasked.
+    """
+    if not cfg.retrieval.intent.enabled:
+        return None
+    endpoint = cfg.endpoint_for("intent")
+    if endpoint is None:
+        raise RuntimeError(
+            "retrieval.intent.enabled is true but providers.intent is not set; set "
+            "OPENCG__PROVIDERS__INTENT__BASE_URL and OPENCG__PROVIDERS__INTENT__MODEL "
+            "(the classifier never uses providers.chat)"
+        )
+    return build_intent(endpoint)
 
 
 @asynccontextmanager
@@ -94,6 +112,7 @@ async def lifespan(app: FastAPI):
     )
     embeddings = build_embeddings(cfg)
     reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
+    intent_client = build_intent_for(cfg)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
@@ -115,6 +134,7 @@ async def lifespan(app: FastAPI):
     app.state.vector = vector
     app.state.embeddings = embeddings
     app.state.reranker = reranker
+    app.state.intent = intent_client
     app.state.ingestion_client = ingestion_client
     app.state.authenticator = authenticator
     app.state.opa = opa
@@ -131,6 +151,8 @@ async def lifespan(app: FastAPI):
         await embeddings.close()
         if reranker is not None:
             await reranker.close()
+        if intent_client is not None:
+            await intent_client.close()
         await ingestion_client.aclose()
         await authenticator.close()
         await opa.close()

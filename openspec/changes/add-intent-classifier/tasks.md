@@ -11,11 +11,11 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 2. Registry and weighted fusion
 
-- [ ] 2.1 `services/pipeline/src/opencg_pipeline/registry.py`: `CLIENTS` maps `("ollama", "intent")` and `("openai-compatible", "intent")` to `OllamaChat` and `OpenAICompatibleChat`; `build_intent(cfg) -> ChatProvider | None` calls `_build("intent", ...)` with the chat timeout, so the log key `("intent", adapter, provider, model)` gives it its own start-up line even when it names the same model as `providers.chat` (`_build("chat", ...)` would skip it).
-- [ ] 2.2 `services/pipeline/src/opencg_pipeline/app.py` start-up: with the switch on and no `providers.intent`, exit with an error naming it; close the client on shutdown.
-- [ ] 2.3 `services/pipeline/src/opencg_pipeline/util.py`: `reciprocal_rank_fusion(..., weights=None)`; unit test that weights of 1.0 equal today's scores.
-- [ ] 2.4 `services/pipeline/src/opencg_pipeline/stages/hybrid_retrieval.py`: `RetrievalOptions` gains `dense_weight`, `keyword_weight`, `boost_sources`, `source_boost`; a zero-weight leg isn't run (no embedding call for dense); the boost is skipped when `filters` has `source`. Tests with the fake pool pattern (`services/pipeline/tests/test_catalog.py`).
-- [ ] 2.5 Registry and start-up tests for "Registry builds the intent client".
+- [x] 2.1 `services/pipeline/src/opencg_pipeline/registry.py`: `CLIENTS` maps `("ollama", "intent")` and `("openai-compatible", "intent")` to `OllamaChat` and `OpenAICompatibleChat`; `build_intent(cfg) -> ChatProvider | None` calls `_build("intent", ...)` with the chat timeout, so the log key `("intent", adapter, provider, model)` gives it its own start-up line even when it names the same model as `providers.chat` (`_build("chat", ...)` would skip it).
+- [x] 2.2 `services/pipeline/src/opencg_pipeline/app.py` start-up (`build_intent_for`, kept out of `registry.py` so ingestion, which imports the registry, needn't be given intent settings): with the switch on and no `providers.intent`, exit with an error naming it; close the client on shutdown.
+- [x] 2.3 `services/pipeline/src/opencg_pipeline/util.py`: `reciprocal_rank_fusion(..., weights=None)`; unit test that weights of 1.0 equal today's scores.
+- [x] 2.4 `services/pipeline/src/opencg_pipeline/stages/hybrid_retrieval.py`: `RetrievalOptions` gains `dense_weight`, `keyword_weight`, `boost_sources`, `source_boost`; a zero-weight leg isn't run (no embedding call for dense); the boost is skipped when `filters` has `source`. Tests with the fake pool pattern (`services/pipeline/tests/test_catalog.py`).
+- [x] 2.5 Registry and start-up tests for "Registry builds the intent client".
 
 ## 3. The intent stage
 
