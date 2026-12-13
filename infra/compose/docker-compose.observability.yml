@@ -1,4 +1,4 @@
-# OPTIONAL observability overlay: Prometheus, Tempo and Grafana.
+# OPTIONAL observability overlay: Prometheus, Tempo, Loki and Grafana.
 #
 # Not part of the default stack. `make up-d`, `make smoke` and the CI `stack`
 # job never start these services. Turn them on with `make up-obs` (or
@@ -9,20 +9,28 @@
 #
 # Turn them off with `make down` (it passes --remove-orphans, so the overlay's
 # containers go too); `make down-v` also deletes their volumes. The overlay adds
-# roughly 400 to 700 MB of RAM. See docs/OPERATIONS.md § Observability.
+# roughly 600 MB to 1 GB of RAM. See docs/OPERATIONS.md § Observability.
 #
 # Without this overlay the services still emit spans (the collector prints them
-# to its log) and still serve /metrics; nothing stores or charts them.
+# to its log), still serve /metrics and still write JSON log lines to stderr
+# (`docker compose logs`); nothing stores, ships or charts them.
+
+# Turns on log export (OTLP to the collector, then Loki) in the openCG services.
+x-export-logs: &export-logs
+  OPENCG__TELEMETRY__EXPORT_LOGS: "true"
 
 services:
-  # Merge a second collector config that also exports traces to Tempo and
-  # serves the collector's own metrics on :8888 (compose-internal only).
+  # Merge two more collector configs: one exports traces to Tempo and serves the
+  # collector's own metrics on :8888 (compose-internal only); the other adds a
+  # logs pipeline to Loki.
   otel-collector:
     command:
       - --config=/etc/otelcol-contrib/config.yaml
       - --config=/etc/otelcol-contrib/tempo.yaml
+      - --config=/etc/otelcol-contrib/loki.yaml
     volumes:
       - ../otel/otel-collector.tempo.yaml:/etc/otelcol-contrib/tempo.yaml:ro
+      - ../otel/otel-collector.loki.yaml:/etc/otelcol-contrib/loki.yaml:ro
     healthcheck:
       test:
         - CMD
@@ -30,6 +38,21 @@ services:
         - validate
         - --config=/etc/otelcol-contrib/config.yaml
         - --config=/etc/otelcol-contrib/tempo.yaml
+        - --config=/etc/otelcol-contrib/loki.yaml
+
+  # The four openCG services send their log records to the collector too.
+  pipeline:
+    environment:
+      <<: *export-logs
+  ingestion:
+    environment:
+      <<: *export-logs
+  mcp-server:
+    environment:
+      <<: *export-logs
+  admin-ui:
+    environment:
+      <<: *export-logs
 
   prometheus:
     image: prom/prometheus:v3.15.1
@@ -68,6 +91,20 @@ services:
       - "127.0.0.1:${OPENCG__TEMPO__HOST_PORT:-3200}:3200"
     profiles: [dev]
 
+  # Loki single binary on local disk, 72 h retention (infra/loki/loki.yaml).
+  # Distroless like Tempo, so no in-container healthcheck: `make smoke-obs`
+  # polls /ready from the host and the collector retries until Loki is up.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ../loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      # Query and push API. Always loopback: Loki has no authentication.
+      - "127.0.0.1:${OPENCG__LOKI__HOST_PORT:-3100}:3100"
+    profiles: [dev]
+
   grafana:
     image: grafana/grafana:13.2.5
     environment:
@@ -89,6 +126,7 @@ services:
     depends_on:
       prometheus: { condition: service_healthy }
       tempo: { condition: service_started }
+      loki: { condition: service_started }
     ports:
       # 3030, not Grafana's usual 3000 (the admin UI) or 3001 (the e2e
       # overlay's gated admin UI). Loopback unless OPENCG__GRAFANA__BIND_ADDRESS
@@ -105,4 +143,5 @@ services:
 volumes:
   prometheus-data:
   tempo-data:
+  loki-data:
   grafana-data:

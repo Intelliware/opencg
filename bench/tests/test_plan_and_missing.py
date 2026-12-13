@@ -354,7 +354,7 @@ async def test_resume_refuses_a_changed_stack_and_keeps_inputs(tmp_path, ds) -> 
     assert len(again["resumed_at"]) == 1
     assert (runner.store.inputs / "hypotheses.yaml").stat().st_mtime_ns == copied  # untouched
 
-    runner.stack.configuration_hash = lambda digest: "a-different-stack"
+    runner.stack.configuration_hash = lambda digest, channels: "a-different-stack"
     with pytest.raises(RunError, match="configuration_hash"):
         await start(runner, resume, SEED, hypotheses_file(tmp_path), inputs(tmp_path))
 

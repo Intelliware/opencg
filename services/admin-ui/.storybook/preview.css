@@ -1,0 +1,6 @@
+/* Storybook runs outside Next, so there is no next/font transform to define
+   --font-sans. Point the token at the family name that Fontsource's own
+   stylesheet registers, so font-sans resolves the same way it does in the app. */
+:root {
+  --font-sans: "Inter Variable";
+}

@@ -1,0 +1,25 @@
+{
+  "source": "transcribed by hand from the shape in OpenAI's API reference, not captured; no request was sent to a hosted provider",
+  "status": 200,
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "object": "embedding",
+        "index": 0,
+        "embedding": [
+          0.0023064255,
+          -0.009327292,
+          -0.0028842222,
+          0.0123456,
+          -0.0154321
+        ]
+      }
+    ],
+    "model": "text-embedding-3-small",
+    "usage": {
+      "prompt_tokens": 8,
+      "total_tokens": 8
+    }
+  }
+}
