@@ -8,6 +8,7 @@ loop; only Louvain runs in a worker thread, over plain Python data.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -234,11 +235,35 @@ async def schedule_loop(
             log.exception("scheduled community detection raised")
 
 
+@contextlib.asynccontextmanager
+async def _summary_hook(cfg: Any):
+    """The summaries hook (None when off or no chat endpoint); closes the chat client after."""
+    ccfg = cfg.graph.communities
+    endpoint = cfg.endpoint_for("chat") if ccfg.summaries.enabled else None
+    if endpoint is None:
+        yield None
+        return
+    from opencg_pipeline.registry import build_chat
+
+    from opencg_ingestion.communities.summaries import make_after_members
+
+    chat = build_chat(endpoint)
+    try:
+        yield make_after_members(ccfg, chat, cfg.tenant)
+    finally:
+        await chat.close()
+
+
 async def run_on_pool(pool: Any, cfg: Any, *, trigger: str, force: bool = False) -> RunResult:
     """One run on a connection acquired from `pool`; the lock never outlives it."""
-    async with pool.acquire() as conn:
+    async with _summary_hook(cfg) as hook, pool.acquire() as conn:
         return await run_job(
-            conn, cfg.graph.communities, tenant=cfg.tenant, trigger=trigger, force=force
+            conn,
+            cfg.graph.communities,
+            tenant=cfg.tenant,
+            trigger=trigger,
+            force=force,
+            after_members=hook,
         )
 
 
@@ -248,8 +273,14 @@ async def run_on_url(url: str, cfg: Any, *, trigger: str, force: bool = False) -
 
     conn = await asyncpg.connect(url)
     try:
-        return await run_job(
-            conn, cfg.graph.communities, tenant=cfg.tenant, trigger=trigger, force=force
-        )
+        async with _summary_hook(cfg) as hook:
+            return await run_job(
+                conn,
+                cfg.graph.communities,
+                tenant=cfg.tenant,
+                trigger=trigger,
+                force=force,
+                after_members=hook,
+            )
     finally:
         await conn.close()
