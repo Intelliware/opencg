@@ -9,6 +9,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Stage | Question it answers | In openCG today |
 |---|---|---|
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
+| Intent (optional) | How to search? | Off by default. A short chat-model call picks one of five labels for the question, and configuration turns the label into search weights. If it fails, the question is searched as usual |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
 | Supersession | Which version is current? | Candidates from a document that a newer live version replaces are moved after the current ones, then left out after entitlement, unless the request asks for history. Documents declare their versions in front matter |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
@@ -19,7 +20,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Routing | Would a database answer it? | Off by default. When coverage is weak and the question asks for a figure, and OPA allows it, names a configured structured-data MCP server or asks it as the caller. No model call |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
-Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification is a planned stage; see [`ROADMAP.md`](../ROADMAP.md).
+Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification, off by default, runs before retrieval and only changes how the two searches are weighted; see [`OPERATIONS.md`](./OPERATIONS.md#intent-classification).
 
 ## Services and stores
 

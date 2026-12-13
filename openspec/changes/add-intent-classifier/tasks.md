@@ -33,9 +33,9 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/OPERATIONS.md`: turning the classifier on, `providers.intent`, the plan table, skip rules with the code-identifier example, the egress note for hosted endpoints, and rollback.
-- [ ] 5.2 `docs/ARCHITECTURE.md` (stage 2) and `docs/API.md` (the `intent` usage stage); `CHANGELOG.md`.
-- [ ] 5.3 `make check-docs`, `make ci-static`.
+- [x] 5.1 `docs/OPERATIONS.md`: turning the classifier on, `providers.intent`, the plan table, skip rules with the code-identifier example, the egress note for hosted endpoints, and rollback.
+- [x] 5.2 `docs/ARCHITECTURE.md` (stage 2) and `docs/API.md` (the `intent` usage stage); `CHANGELOG.md`.
+- [x] 5.3 `make check-docs`; `make ci-static` runs in the final checks.
 
 ## 6. Live-stack checks and the benchmark row
 
