@@ -579,12 +579,12 @@ async def test_insert_entity_content_change_deletes_graph_contributions():
     assert changed is True
     deletes = _graph_deletes(conn)
     assert [sql for sql, _ in deletes] == [
-        "DELETE FROM opencg.concept_source WHERE entity_id = $1",
-        "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1",
-        "DELETE FROM opencg.entity_graph_state WHERE entity_id = $1",
+        "DELETE FROM opencg.concept_source WHERE tenant = $1 AND entity_id = $2",
+        "DELETE FROM opencg.relationship_evidence WHERE tenant = $1 AND entity_id = $2",
+        "DELETE FROM opencg.entity_graph_state WHERE tenant = $1 AND entity_id = $2",
     ]
-    # The upsert keeps the stored entity id, so the deletes use it.
-    assert all(args == ("kept-id",) for _, args in deletes)
+    # The upsert keeps the stored entity id, so the deletes use it, in the caller's tenant.
+    assert all(args == ("default", "kept-id") for _, args in deletes)
     assert "FOR UPDATE" in conn.calls[0][1]
 
 

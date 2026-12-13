@@ -415,11 +415,9 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin):
                            e.tenant AS entity_tenant,
                            e.content_hash, e.classification, e.source, e.source_uri
                     FROM opencg.relationship_evidence ev
-                    JOIN opencg.relationship_edge ed
-                           ON ed.edge_id = ev.edge_id AND ed.tenant = $1
                     JOIN opencg.entity e
                            ON e.entity_id = ev.entity_id AND e.tenant = $1
-                    WHERE ev.edge_id = ANY($2::uuid[])
+                    WHERE ev.tenant = $1 AND ev.edge_id = ANY($2::uuid[])
                     """,
                     tenant,
                     edge_ids,

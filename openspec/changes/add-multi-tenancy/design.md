@@ -75,7 +75,7 @@ Some graph statements key on a child ID alone today and gain a tenant predicate:
 
 1. Unique indexes `(tenant, entity_id)` on `entity`, `(tenant, concept_id)` on `concept`, `(tenant, edge_id)` on `relationship_edge`.
 2. A `tenant` column on `relationship_evidence` and `entity_graph_state`, backfilled from their edge and entity, then `NOT NULL`.
-3. Composite foreign keys, added `NOT VALID` then `VALIDATE`d: `entity (tenant, parent_entity_id)`, `concept (tenant, source_entity_id) REFERENCES opencg.entity (tenant, entity_id) ON DELETE SET NULL` (nullable column; Postgres `MATCH SIMPLE` allows `NULL` while rejecting cross-tenant references), `relationship_edge (tenant, from_concept_id)` and `(tenant, to_concept_id)`, `concept_source (tenant, concept_id)` and `(tenant, entity_id)`, `relationship_evidence (tenant, edge_id)` and `(tenant, entity_id)`, `entity_graph_state (tenant, entity_id)`.
+3. Composite foreign keys, added `NOT VALID` then `VALIDATE`d: `entity (tenant, parent_entity_id)`, `concept (tenant, source_entity_id) REFERENCES opencg.entity (tenant, entity_id) ON DELETE SET NULL (source_entity_id)` (the column list, PostgreSQL 15+, keeps the delete from nulling the `NOT NULL` tenant; nullable column; Postgres `MATCH SIMPLE` allows `NULL` while rejecting cross-tenant references), `relationship_edge (tenant, from_concept_id)` and `(tenant, to_concept_id)`, `concept_source (tenant, concept_id)` and `(tenant, entity_id)`, `relationship_evidence (tenant, edge_id)` and `(tenant, entity_id)`, `entity_graph_state (tenant, entity_id)`.
 
 The existing single-column foreign keys stay. Writers in `text_graph_writer.py`, `graph_writer.py`, `graph_sources.py` and `storage/graph.py` pass the tenant into the new columns. With one tenant today, validation cannot fail; if it does (hand-edited data), the script stops and names the constraint, and `docs/OPERATIONS.md` has the query to find the offending rows.
 
@@ -83,7 +83,7 @@ The audit tables are append-only and carry their own `tenant` already; they get 
 
 Foreign keys constrain writes, not reads. Every read (`/entities`, `/audit/*`, concept lists, `/runs/recent`) stays scoped by one application `WHERE tenant = $1` until `add-tenant-row-security`; for those paths the second layer is the two-tenant suite (D11) and the AST test (D1), not the database. The composite keys and OPA (D7) are backstops for writes and for entitlement candidates.
 
-*Phase ordering:* `relationship_evidence` gets its `tenant` column in `170_tenant_keys.sql` (phase 4), so until then `load_entitlement_inputs` filters evidence through the joined edge (`ed.tenant`) and entity (`e.tenant`); phase 4 swaps the edge join for `ev.tenant`.
+*Phase ordering:* `relationship_evidence` gets its `tenant` column in `170_tenant_keys.sql` (phase 4); `load_entitlement_inputs` filters evidence by `ev.tenant` and joins the entity (`e.tenant`), and the temporary edge join (`ed.tenant`) is gone.
 
 ### D7. Policy backstop: `tenant_mismatch`
 
@@ -137,7 +137,7 @@ Both are added to `ROADMAP.md` in this pull request.
 3. The pipeline adds the Qdrant `tenant` index at start-up.
 4. `make opa-revision && make opa-test`, then reload OPA.
 
-Rollback: the previous images ignore the new columns and constraints; the extra foreign keys only reject rows the old code never writes. The OPA policy is rolled back with its revision.
+Rollback: the previous images ignore the new columns and constraints, except that their `relationship_evidence` and `entity_graph_state` inserts omit the new `NOT NULL` `tenant` and fail until the script's columns are made nullable again (`ALTER TABLE ... ALTER COLUMN tenant DROP NOT NULL`); the extra foreign keys only reject rows the old code never writes. This is why step 1 deploys the new images before the script runs. The OPA policy is rolled back with its revision.
 
 ## Open Questions
 

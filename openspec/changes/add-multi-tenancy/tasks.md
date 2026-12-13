@@ -21,10 +21,11 @@
 
 ## 4. Database backstop
 
-- [ ] 4.1 `infra/postgres/init/170_tenant_keys.sql`: `(tenant, id)` unique keys, `tenant` on `relationship_evidence` and `entity_graph_state` with backfill, composite foreign keys (including `concept (tenant, source_entity_id) REFERENCES opencg.entity (tenant, entity_id) ON DELETE SET NULL`) added `NOT VALID` then validated; idempotent
-- [ ] 4.2 `storage/schema.py`: `/readyz` names `170_tenant_keys.sql` until it has run; `/readyz` adds `tenant_count`
-- [ ] 4.3 `services/ingestion/src/opencg_ingestion/text_graph_writer.py`, `graph_writer.py`, `graph_sources.py` (`insert_evidence`, `record_graph_state`, `clear_contribution`): write the new `tenant` columns and add tenant predicates; `storage/catalog.py` `delete_graph_contributions` takes and filters by tenant
-- [ ] 4.4 Integration test: cross-tenant `concept_source`, evidence and edge inserts raise foreign-key errors; the script runs twice cleanly
+- [x] 4.1 (written and parsed with `pglast`; not applied to a database, see 4.5) `infra/postgres/init/170_tenant_keys.sql`: `(tenant, id)` unique keys, `tenant` on `relationship_evidence` and `entity_graph_state` with backfill, composite foreign keys (including `concept (tenant, source_entity_id) REFERENCES opencg.entity (tenant, entity_id) ON DELETE SET NULL`) added `NOT VALID` then validated; idempotent
+- [x] 4.2 `storage/schema.py`: `/readyz` names `170_tenant_keys.sql` until it has run; `/readyz` adds `tenant_count`
+- [x] 4.3 `services/ingestion/src/opencg_ingestion/text_graph_writer.py`, `graph_writer.py`, `graph_sources.py` (`insert_evidence`, `record_graph_state`, `clear_contribution`): write the new `tenant` columns and add tenant predicates; `storage/catalog.py` `delete_graph_contributions` takes and filters by tenant
+- [ ] 4.4 Integration test: cross-tenant `concept_source`, evidence and edge inserts raise foreign-key errors; the script runs twice cleanly (written in `services/pipeline/tests/test_tenant_keys_postgres.py`, skipped without a database; owner runs `OPENCG_TEST_POSTGRES_URL=postgresql://<user>@<host>/<scratch-db> uv run --package opencg-pipeline pytest services/pipeline/tests/test_tenant_keys_postgres.py`)
+- [ ] 4.5 Owner steps on a live volume: `make db-apply SQL=170_tenant_keys.sql`, run it a second time (must print no error), then confirm the backfill: `docker compose -f infra/compose/docker-compose.yml exec postgres psql -U opencg -d opencg -c "SELECT (SELECT count(*) FROM opencg.relationship_evidence WHERE tenant IS NULL) AS evidence_null, (SELECT count(*) FROM opencg.entity_graph_state WHERE tenant IS NULL) AS state_null, (SELECT count(*) FROM pg_constraint WHERE connamespace = 'opencg'::regnamespace AND contype = 'f' AND NOT convalidated) AS unvalidated"` (all three must be 0) and `curl -s localhost:8000/readyz` (no `170_tenant_keys.sql` in the response, and `tenant_count` present)
 
 ## 5. Policy backstop
 

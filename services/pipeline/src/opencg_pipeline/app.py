@@ -185,6 +185,7 @@ async def readyz() -> dict:
     return {
         "status": "ready",
         "tenant": cfg.tenant,
+        "tenant_count": len(cfg.tenancy.tenants),
         "embedding_model": embeddings.model,
         "embedding_provider": embeddings.provider,
         "embedding_adapter": cfg.embeddings_endpoint().adapter,

@@ -169,7 +169,7 @@ async def write_code_graph(
 
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await clear_contribution(conn, file_entity_id)
+            await clear_contribution(conn, tenant, file_entity_id)
             kind_ids = await code_kind_ids(conn, tenant)
             all_code_kinds = list(kind_ids.values())
 
@@ -352,6 +352,7 @@ async def write_code_graph(
                     evidenced.add(edge_id)
                     await insert_evidence(
                         conn,
+                        tenant=tenant,
                         edge_id=edge_id,
                         entity_id=file_entity_id,
                         span=edge.get("source_location"),
@@ -364,6 +365,7 @@ async def write_code_graph(
                 edges_written += 1
             await record_graph_state(
                 conn,
+                tenant=tenant,
                 entity_id=file_entity_id,
                 content_hash=content_hash,
                 classification=classification,

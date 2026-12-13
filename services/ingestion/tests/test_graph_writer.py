@@ -357,12 +357,12 @@ async def test_replaces_the_files_contribution_with_symbols_and_external_targets
     )
 
     assert conn.statements[0] == (
-        "DELETE FROM opencg.concept_source WHERE entity_id = $1",
-        ("file-uuid",),
+        "DELETE FROM opencg.concept_source WHERE tenant = $1 AND entity_id = $2",
+        ("t", "file-uuid"),
     )
     assert conn.statements[1] == (
-        "DELETE FROM opencg.relationship_evidence WHERE entity_id = $1",
-        ("file-uuid",),
+        "DELETE FROM opencg.relationship_evidence WHERE tenant = $1 AND entity_id = $2",
+        ("t", "file-uuid"),
     )
     sources = _args_of(conn, "INSERT INTO opencg.concept_source")
     # (tenant, concept_id, entity_id, name, description, aliases, symbol_id,
@@ -374,10 +374,11 @@ async def test_replaces_the_files_contribution_with_symbols_and_external_targets
     assert all(a[9:] == ("file-hash", "confidential:legal") for a in sources)
     evidence = _args_of(conn, "INSERT INTO opencg.relationship_evidence")
     assert len(evidence) == 1
-    assert evidence[0][5:] == ("file-hash", "confidential:legal")
+    assert evidence[0][5:] == ("file-hash", "confidential:legal", "t")
     state = _args_of(conn, "INSERT INTO opencg.entity_graph_state")
     assert len(state) == 1
     assert state[0][:4] == ("file-uuid", "file-hash", "confidential:legal", "code")
+    assert state[0][-1] == "t"
 
 
 @pytest.mark.asyncio

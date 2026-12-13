@@ -305,7 +305,7 @@ class CatalogStore:
                 or previous["classification"] != classification
             )
             if changed:
-                await delete_graph_contributions(conn, previous["entity_id"])
+                await delete_graph_contributions(conn, tenant, previous["entity_id"])
         return changed
 
     async def get_entity(self, *, tenant: str, entity_id: str) -> dict[str, Any] | None:
@@ -864,11 +864,14 @@ class CatalogStore:
         ]
 
 
-async def delete_graph_contributions(conn: Any, entity_id: str) -> None:
+async def delete_graph_contributions(conn: Any, tenant: str, entity_id: str) -> None:
     """Delete everything the graph writers recorded for one entity (design D1, D10)."""
-    await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
-    await conn.execute("DELETE FROM opencg.relationship_evidence WHERE entity_id = $1", entity_id)
-    await conn.execute("DELETE FROM opencg.entity_graph_state WHERE entity_id = $1", entity_id)
+    for table in ("concept_source", "relationship_evidence", "entity_graph_state"):
+        await conn.execute(
+            f"DELETE FROM opencg.{table} WHERE tenant = $1 AND entity_id = $2",
+            tenant,
+            entity_id,
+        )
 
 
 # The query's English lexemes, and a tsquery matching any of them. The tsquery is

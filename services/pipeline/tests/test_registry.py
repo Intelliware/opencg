@@ -233,6 +233,7 @@ async def test_readyz_reports_the_default_embeddings_client(monkeypatch):
         "ollama",
         "ollama",
     )
+    assert body["tenant_count"] == 1
 
 
 @pytest.mark.asyncio
