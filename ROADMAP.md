@@ -578,7 +578,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-intent-classifier
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
 - **Depends on:** add-provider-adapters, add-benchmark-harness

@@ -1,5 +1,7 @@
 # add-intent-classifier
 
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 ## Why
 
 Roadmap item `add-intent-classifier` (Next band). Pipeline stage 2, intent classification, has never been built: every query gets the same retrieval plan. Dense and keyword search are fused with equal weight, whether the question asks for one exact figure ("What is the EFT cut-off time?"), a concept ("How does the bank treat dormant accounts?") or a code symbol. The audit row records this as `intent_plan: {"mvp": "hybrid_only"}`.
