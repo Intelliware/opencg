@@ -40,10 +40,10 @@
 
 ## 6. Admin UI
 
-- [ ] 6.1 `services/admin-ui/src/app/graph/graph-model.ts`: community colour from `community_id` (eight token colours, neutral for null); unit tests, including a vitest asserting each of the eight token pairs has WCAG contrast of at least 3:1 in light and dark themes.
-- [ ] 6.2 `src/components/CommunityLegend.tsx` and `CommunityLegend.stories.tsx`, fed from the traverse response's `communities`; legend highlight in `GraphExplorer.tsx`.
-- [ ] 6.3 Detail panel Community section and "Show community" with `?community=`; `503` shows "Access policy unavailable"; client calls through the existing graph proxy.
-- [ ] 6.4 vitest for the model and the panel states; Storybook builds; Playwright e2e: the legend appears after a run, and a shared `?community=` link renders.
+- [x] 6.1 `services/admin-ui/src/app/graph/graph-model.ts`: community colour from `community_id` (eight token colours, neutral for null); unit tests, including a vitest asserting each of the eight token pairs has WCAG contrast of at least 3:1 in light and dark themes.
+- [x] 6.2 `src/components/CommunityLegend.tsx` and `CommunityLegend.stories.tsx`, fed from the traverse response's `communities`; legend highlight in `GraphExplorer.tsx`.
+- [x] 6.3 Detail panel Community section and "Show community" with `?community=`; `503` shows "Access policy unavailable"; client calls through the existing graph proxy.
+- [x] 6.4 vitest for the model and the panel states; Storybook builds. The Playwright e2e is written (`e2e/graph.spec.ts`, typechecked) but runs with `make e2e` in 7.4.
 
 ## 7. Smoke, docs and live-stack checks
 
