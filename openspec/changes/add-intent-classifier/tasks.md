@@ -25,11 +25,11 @@ Each phase fits one builder session. Run `uv run pytest -q` for the touched pack
 
 ## 4. Wire into `/retrieve`, accounting and audit
 
-- [ ] 4.1 `stages/intent.py` `stage(...)` (called from a guarded stage-2 block in `app.py` before hybrid retrieval): set `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms` on the `pipeline.intent` span, call `record_stage_tokens(stage="intent")` and set its returned cost as `cost_usd`, then `observe_stage("intent")` and append a `StageUsage` entry (design D8); pass the plan into `RetrievalOptions`.
-- [ ] 4.2 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_intent_classifications_total{tenant,intent,outcome}` and a helper that takes only a configured label or `none` (every fallback and `skipped_long`), never a raw reply; warning logs without the query text.
-- [ ] 4.3 `app.py`: build `intent_plan` as one dict; with the switch on, the classifier keys replace `mvp` and other keys (`routing`) are kept; `model_versions.intent` in the success row and in error rows written after the stage (design D9, D11). The pre-stage `policy_unavailable` row and every row with the switch off keep `{"mvp": "hybrid_only"}`. Endpoint tests for both, and for a classified row with `routing`.
-- [ ] 4.4 Pipeline tests: switch off is byte-for-byte unchanged (response and audit row); classified, rule and fallback requests return 200; token counter, `by_stage` and audit contents; a denied candidate stays denied under a boosting plan.
-- [ ] 4.5 `infra/grafana/dashboards/`: a classification-outcome panel on the pipeline dashboard; `make check-dashboards`.
+- [x] 4.1 `stages/intent.py` `stage(...)` (called from a guarded stage-2 block in `app.py` before hybrid retrieval): set `model`, `provider`, `tokens_in`, `tokens_out`, `latency_ms` on the `pipeline.intent` span, call `record_stage_tokens(stage="intent")` and set its returned cost as `cost_usd`, then `observe_stage("intent")` and append a `StageUsage` entry (design D8); pass the plan into `RetrievalOptions`.
+- [x] 4.2 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_intent_classifications_total{tenant,intent,outcome}` and a helper that takes only a configured label or `none` (every fallback and `skipped_long`), never a raw reply; warning logs without the query text.
+- [x] 4.3 `app.py`: build `intent_plan` as one dict; with the switch on, the classifier keys replace `mvp` and other keys (`routing`) are kept; `model_versions.intent` in the success row and in error rows written after the stage (design D9, D11). The pre-stage `policy_unavailable` row and every row with the switch off keep `{"mvp": "hybrid_only"}`. Endpoint tests for both, and for a classified row with `routing`.
+- [x] 4.4 Pipeline tests: switch off is byte-for-byte unchanged (response and audit row); classified, rule and fallback requests return 200; token counter, `by_stage` and audit contents; a denied candidate stays denied under a boosting plan.
+- [x] 4.5 `infra/grafana/dashboards/`: a classification-outcome panel on the pipeline dashboard; `make check-dashboards`.
 
 ## 5. Documentation
 

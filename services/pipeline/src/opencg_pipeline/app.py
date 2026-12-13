@@ -47,6 +47,7 @@ from opencg_pipeline.stages import (
     entitle,
     hybrid_retrieval,
     identity,
+    intent,
     rerank,
     routing,
     supersession,
@@ -314,6 +315,20 @@ async def _retrieve(
         observe_stage("identity", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="identity", latency_ms=_elapsed_ms(t0)))
 
+        # ----- Stage 2: intent (off by default; fails open to today's retrieval) ---
+        intent_out: intent.IntentOutcome | None = None
+        if cfg.retrieval.intent.enabled:
+            intent_out, intent_usage = await intent.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                tenant=ident.tenant,
+                client=getattr(app.state, "intent", None),
+                settings=cfg.retrieval.intent,
+                query=req.query,
+            )
+            by_stage.append(intent_usage)
+        plan = intent_out.plan if intent_out else None
+
         # ----- Stage 3: hybrid retrieval -------------------------------------------
         t0 = time.perf_counter()
         with stage_span(tracer, "pipeline.hybrid_retrieval", cid) as span:
@@ -341,6 +356,16 @@ async def _retrieve(
                     profile_name=profile.name,
                     profile_fingerprint=profile.document_fingerprint,
                     filters=filters,
+                    **(
+                        {
+                            "dense_weight": plan.dense,
+                            "keyword_weight": plan.keyword,
+                            "boost_sources": frozenset(plan.sources),
+                            "source_boost": cfg.retrieval.intent.source_boost,
+                        }
+                        if plan
+                        else {}
+                    ),
                 ),
             )
             span.set_attribute("dense_count", retr_tel["dense_count"])
@@ -405,7 +430,13 @@ async def _retrieve(
                 log.warning("entitlement unavailable: %s", exc)
                 span.set_attribute("error.reason", "policy_unavailable")
                 await _write_error_audit(
-                    audit, req, auth.auth_method, "policy_unavailable", request_start, candidates
+                    audit,
+                    req,
+                    auth.auth_method,
+                    "policy_unavailable",
+                    request_start,
+                    candidates,
+                    intent_out,
                 )
                 raise _policy_unavailable() from None
             span.set_attribute("candidates_in", len(candidates))
@@ -556,16 +587,14 @@ async def _retrieve(
             "roles": list(ident.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {
-                "mvp": "hybrid_only",
-                **({"routing": routed.audit} if routed.audit else {}),
-            },
+            "intent_plan": _intent_plan(intent_out, routed.audit),
             "retriever_versions": {
                 **_retriever_versions(cfg, req),
                 **({"compress": "1"} if compressed else {}),
             },
             "model_versions": {
                 "embeddings": retr_tel["embed_model"],
+                **({"intent": intent_out.model} if intent_out and intent_out.used_model else {}),
                 **(
                     {"reranker": reranker.model}
                     if reranker and reranked and not reranked.fallback
@@ -642,6 +671,15 @@ def _policy_unavailable() -> HTTPException:
     )
 
 
+def _intent_plan(intent_out: intent.IntentOutcome | None, routing: dict | None = None) -> dict:
+    """The audit row's `intent_plan`, built once (design D9, D11): the classifier's keys
+    replace the `mvp` marker when the stage ran, and `routing` is added when it triggered."""
+    plan = intent_out.audit() if intent_out else {"mvp": "hybrid_only"}
+    if routing:
+        plan["routing"] = routing
+    return plan
+
+
 async def _write_error_audit(
     audit: AuditStore,
     req: RetrievalRequest,
@@ -649,8 +687,11 @@ async def _write_error_audit(
     error_code: str,
     started: float,
     candidates: list | None = None,
+    intent_out: intent.IntentOutcome | None = None,
 ) -> None:
-    """Fail-closed retrieval still leaves an audit row (outcome = error, no fragments)."""
+    """Fail-closed retrieval still leaves an audit row (outcome = error, no fragments).
+
+    `intent_out` is set only for rows written after the intent stage ran."""
     await audit.write(
         {
             "correlation_id": req.correlation_id,
@@ -659,8 +700,13 @@ async def _write_error_audit(
             "roles": list(req.identity.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {"mvp": "hybrid_only"},
+            "intent_plan": _intent_plan(intent_out),
             "retriever_versions": _retriever_versions(app.state.cfg, req),
+            **(
+                {"model_versions": {"intent": intent_out.model}}
+                if intent_out and intent_out.used_model
+                else {}
+            ),
             "candidate_ids": [c.entity_id for c in candidates or []],
             "candidate_decisions": [],
             "final_entity_ids": [],
