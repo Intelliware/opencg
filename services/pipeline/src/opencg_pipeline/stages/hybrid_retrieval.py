@@ -44,7 +44,7 @@ def count_wrong_tenant(stage: str, wrong_tenant: int) -> None:
     """Count hits whose catalogue row is another tenant's (expected always zero).
 
     The vector filter already scopes by tenant, so a non-zero count means the
-    Qdrant payload and the catalogue disagree (add-multi-tenancy, design D4).
+    Qdrant payload and the catalogue disagree (add-multi-tenancy-foundations, design D4).
     """
     if wrong_tenant:
         WRONG_TENANT_HITS.labels(stage=stage).inc(wrong_tenant)

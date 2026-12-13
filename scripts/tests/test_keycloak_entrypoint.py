@@ -43,30 +43,3 @@ def test_missing_variable_names_its_example_file(missing: str, example: str) -> 
     p = run(env)
     assert p.returncode == 1
     assert f"{missing} must be set (see {example}" in p.stderr
-
-
-def _branch(label: str) -> str:
-    """The text of one `case "$env"` branch (from its label to its `;;`)."""
-    text = ENTRYPOINT.read_text()
-    start = text.index(f"\n{label})")
-    return text[start : text.index("\n\t;;", start)]
-
-
-def test_dev_keeps_the_required_acme_and_dave_secrets() -> None:
-    """dev/test require these from .env.keycloak and must not overwrite them."""
-    dev = _branch("dev | test")
-    for name in ("OPENCG__SMOKE_ACME__CLIENT_SECRET", "OPENCG__IDP__DAVE_PASSWORD"):
-        assert name in dev
-        assert f"export {name}=" not in dev
-
-
-def test_production_randomises_every_smoke_secret() -> None:
-    prod = _branch("staging | production")
-    for name in (
-        "OPENCG__SMOKE__CLIENT_SECRET",
-        "OPENCG__SMOKE_READER__CLIENT_SECRET",
-        "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
-        "OPENCG__SMOKE_PRUNE__CLIENT_SECRET",
-        "OPENCG__SMOKE_ACME__CLIENT_SECRET",
-    ):
-        assert f'export {name}="$(cat /proc/sys/kernel/random/uuid)"' in prod

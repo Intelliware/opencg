@@ -101,7 +101,7 @@ async def lifespan(app: FastAPI):
     await graph.connect()
     # Existing collections gain the `classification` and `tenant` payload
     # indexes that vector search filters on (fix-entitled-list-paging D4;
-    # add-multi-tenancy D4). Best-effort: search still works without them,
+    # add-multi-tenancy-foundations D4). Best-effort: search still works without them,
     # only slower, and ingest creates them on the next upsert.
     try:
         await vector.ensure_payload_indexes()
@@ -185,7 +185,6 @@ async def readyz() -> dict:
     return {
         "status": "ready",
         "tenant": cfg.tenant,
-        "tenant_count": len(cfg.tenancy.tenants),
         "embedding_model": embeddings.model,
         "embedding_provider": embeddings.provider,
         "embedding_adapter": cfg.embeddings_endpoint().adapter,

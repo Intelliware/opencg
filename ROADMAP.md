@@ -770,40 +770,40 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** store runs in Postgres and show their history in `/ingestion`.
 
-### add-multi-tenancy
+### add-multi-tenancy-foundations
 
 - **Status:** in-progress
 - **Owner:** `emphilip`
-- **Size:** L
-- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, smoke-testing, admin-ui
+- **Size:** M
+- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, admin-ui
 - **Depends on:** add-graph-entitlement
-- **Source:** README "Not in v0"
+- **Source:** README "Not in v0"; narrowed from add-multi-tenancy by the owner (2026-12-13)
 
-**Problem:** a tenant comes from the token, but data is not fully isolated per tenant across every store and route.
+**Problem:** a tenant comes from the token, but most routes and stores use the single deployment tenant instead, so data is not isolated per tenant.
 
-**Scope:** tenant isolation in Postgres, Qdrant, the graph and ingestion on every route, a configured tenant list, database and policy backstops, and tests proving that no data crosses tenants. Tenant administration and row-level security moved to `add-tenant-administration` and `add-tenant-row-security` (design D9).
+**Scope:** every pipeline and ingestion route and store scoped to the caller's tenant through one helper (single tenant by default), a configured tenant list with `403 tenant_unknown`, deployment-only vocabulary writes, the Qdrant tenant filter, the OPA `tenant_mismatch` backstop, ingestion's `--tenant`, the admin UI's tenant display, and two-tenant unit suites proving no route crosses tenants. Composite database keys, a second tenant in the dev realm, per-tenant run history, live second-tenant checks and multi-tenant operations docs are `add-multi-tenancy`'s.
 
 ### add-tenant-administration
 
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** identity-access, catalog-store, vector-index, knowledge-graph, admin-ui
-- **Depends on:** add-multi-tenancy
-- **Source:** split from add-multi-tenancy (design D9)
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** split from add-multi-tenancy-foundations (design D9)
 
 **Problem:** tenants are a static configured list; there is no way to add, disable or delete one at runtime, and the relationship vocabulary and configuration are shared by every tenant.
 
-**Scope:** a tenant table with create, disable and delete (including Qdrant point and graph clean-up), per-tenant configuration and vocabulary, tenant-scoped OPA data, an admin UI tenant view, and a decision on collections per tenant.
+**Scope:** a tenant table with create, disable and delete (including Qdrant point and graph clean-up), per-tenant configuration and vocabulary, tenant-scoped OPA data, an admin UI tenant view, and a decision on collections per tenant. The static list's operations docs and second-tenant test accounts are `add-multi-tenancy`'s.
 
 ### add-tenant-row-security
 
 - **Status:** ready
 - **Size:** M
 - **Capabilities:** catalog-store, knowledge-graph, entitlement-audit
-- **Depends on:** add-multi-tenancy
-- **Source:** split from add-multi-tenancy (design D9)
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** split from add-multi-tenancy-foundations (design D9)
 
-**Problem:** the tenant boundary in Postgres rests on application scoping and composite foreign keys; the database does not itself refuse a read of another tenant's rows.
+**Problem:** the tenant boundary in Postgres rests on application scoping (and, once `add-multi-tenancy` lands, composite foreign keys on writes); the database does not itself refuse a read of another tenant's rows.
 
 **Scope:** row-level security with `FORCE ROW LEVEL SECURITY` on every tenant table, a non-owner application role, the tenant set per transaction, and tests proving that a query without the tenant setting returns nothing.
 
@@ -868,3 +868,15 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
 
 **Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.
+
+### add-multi-tenancy
+
+- **Status:** ready
+- **Size:** L
+- **Capabilities:** identity-access, catalog-store, knowledge-graph, ingestion, smoke-testing, admin-ui
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** deferred from add-multi-tenancy-foundations by the owner (2026-12-13); starting point the branch `add-multi-tenancy-full`
+
+**Problem:** the foundations scope every route and store to the caller's tenant, but the database does not refuse a row linking two tenants, the dev realm has no second tenant, so no live check proves the boundary, run history is shared by every tenant, and there are no operations docs for running several tenants.
+
+**Scope:** composite `(tenant, id)` foreign keys with a `tenant` column and backfill on `relationship_evidence` and `entity_graph_state`, its `/readyz` entry and a Postgres integration test; a `tenant` attribute and token mapper in the dev Keycloak realm, with `dave` and an `acme` smoke client in a second tenant and the oidc overlay's tenant claim and list; per-tenant run history (unless `add-durable-ingestion-runs` replaces the store first); the second-tenant smoke stage and e2e spec; and operations docs for listing tenants, the migration and ingesting per tenant. Runtime tenant administration stays in `add-tenant-administration`, row-level security in `add-tenant-row-security`.

@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 # The payload field entitlement filters on (fix-entitled-list-paging, design D4).
 CLASSIFICATION_FIELD = "classification"
-# The payload field every search is scoped on (add-multi-tenancy, design D4).
+# The payload field every search is scoped on (add-multi-tenancy-foundations, design D4).
 TENANT_FIELD = "tenant"
 
 
@@ -243,7 +243,7 @@ class VectorIndex:
         """The query filter: the caller's filters, the entitled set and the tenant, ANDed.
 
         The tenant condition is always present and a caller filter cannot name
-        it (add-multi-tenancy, design D4).
+        it (add-multi-tenancy-foundations, design D4).
         """
         if TENANT_FIELD in (filters or {}):
             raise ValueError("a search filter cannot name the tenant")

@@ -73,13 +73,14 @@ async def test_cap_evicts_oldest():
 
 
 @pytest.mark.asyncio
-async def test_each_tenant_has_its_own_capped_history():
+async def test_list_recent_returns_only_the_tenants_runs_under_one_shared_cap():
     store = RunStore(cap=2)
-    for i in range(3):
-        await store.add(tenant="acme", connector="git", repo=f"a{i}")
+    await store.add(tenant="acme", connector="git", repo="a0")
+    a1 = await store.add(tenant="acme", connector="git", repo="a1")
     kept = await store.add(tenant="default", connector="git", repo="d0")
-    assert [r.repo for r in await store.list_recent("acme")] == ["a2", "a1"]
+    # The cap is shared across tenants (per-tenant history is deferred).
+    assert [r.repo for r in await store.list_recent("acme")] == ["a1"]
     assert [r.run_id for r in await store.list_recent("default")] == [kept.run_id]
     assert await store.list_recent("unknown") == []
-    done = await store.update(kept.run_id, status="running")
+    done = await store.update(a1.run_id, status="running")
     assert done is not None and done.status == "running"

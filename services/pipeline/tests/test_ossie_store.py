@@ -147,9 +147,8 @@ class _Conn:
             return [
                 {"concept_id": s["concept_id"]} for s in db["sources"] if s["entity_id"] == args[0]
             ]
-        if "FROM opencg.relationship_evidence WHERE tenant" in sql:
+        if "FROM opencg.relationship_evidence WHERE entity_id" in sql:
             assert args[1] == "ossie-import/%"
-            assert args[2] == "default"
             ids = {
                 e["edge_id"]
                 for e in db["evidence"]
@@ -305,7 +304,6 @@ class _Conn:
             db["sources"] = [s for s in db["sources"] if s["entity_id"] != args[0]]
         elif "DELETE FROM opencg.relationship_evidence" in sql:
             assert args[1] == "ossie-import/%"
-            assert args[2] == "default"
             db["evidence"] = [
                 e
                 for e in db["evidence"]
@@ -371,7 +369,6 @@ class _Conn:
                     "version": args[3],
                     "hash": args[4],
                     "classification": args[5],
-                    "tenant": args[6],
                 }
             )
         elif "UPDATE opencg.relationship_edge SET state" in sql:
@@ -384,7 +381,6 @@ class _Conn:
                 "extractor_version": args[4],
                 "content_hash": args[1],
                 "classification": args[2],
-                "tenant": args[5],
             }
         else:
             raise AssertionError(f"unexpected execute: {sql}")
@@ -512,7 +508,6 @@ async def test_first_import_writes_the_model_and_its_terms():
         "extractor_version": MAPPING_VERSION,
         "content_hash": digest,
         "classification": "internal",
-        "tenant": "default",
     }
 
 

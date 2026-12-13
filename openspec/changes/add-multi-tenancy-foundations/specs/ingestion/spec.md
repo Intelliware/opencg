@@ -8,7 +8,7 @@ The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
 - `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
 - `GET /connectors` - returns a JSON array of `{name, supported, reason?}` entries. `git` MUST have `supported = true`. `confluence`, `custom-api`, and `web` MUST have `supported = false` with a `reason` naming the change that will implement them.
 - `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task in the caller's tenant using the same `pipeline_runner.run` code path as the CLI.
-- `GET /runs/recent` - returns the caller's tenant's most recent 100 runs as `[{run_id, connector, repo, started_at, finished_at, status, parents, chunks, error, classification, requested_by}]`, in-memory, capped per tenant so one tenant cannot evict another tenant's run history.
+- `GET /runs/recent` - returns the caller's tenant's runs among the most recent 100 as `[{run_id, connector, repo, started_at, finished_at, status, parents, chunks, error, classification, requested_by}]`, in-memory. The cap of 100 is shared by every tenant; it MUST NOT return another tenant's runs.
 
 Run history MAY be in-memory only. Durability across container restarts is deferred to a follow-up change.
 
@@ -58,17 +58,12 @@ In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a va
 #### Scenario: Run lands in the caller's tenant
 
 - **WHEN** an `acme` admin posts `{"repo_url": "<fixture>"}` to `POST /run/git`
-- **THEN** every catalogue row, vector payload, concept, edge and evidence row written by the run carries tenant `acme`
+- **THEN** every catalogue row, vector payload, concept and edge written by the run carries tenant `acme`
 
-#### Scenario: Run history is per tenant
+#### Scenario: Run history is scoped to the caller's tenant
 
 - **WHEN** `acme` triggers a run and a `default` caller calls `GET /runs/recent`
 - **THEN** the `acme` run does not appear in the `default` caller's response
-
-#### Scenario: One tenant's runs cannot evict another's
-
-- **WHEN** `default` triggers 100 runs after `acme` triggered one
-- **THEN** `GET /runs/recent` for an `acme` caller still returns the `acme` run
 
 ## ADDED Requirements
 

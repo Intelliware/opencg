@@ -46,9 +46,6 @@ LEGAL_TOKEN="$(fixture_token "$LEGAL_RUN_ID")"
 # a confidential:legal schedule, each in its own repository.
 LINKS_RUN_ID="$RUN_ID-links"
 LINKS_LEGAL_RUN_ID="$RUN_ID-links-legal"
-# A copy ingested for the acme tenant (oidc mode only): it carries the default
-# copy's run token too, so a leak across tenants would show in either direction.
-ACME_RUN_ID="$RUN_ID-acme"
 METHOD_DOC_ID="smoke-method-$RUN_ID"
 SCHEDULE_DOC_ID="smoke-schedule-$RUN_ID"
 # Principals the bundled Keycloak gives the client-credentials accounts.
@@ -198,7 +195,6 @@ cleanup() {
   fixture_remove "$LEGAL_RUN_ID"
   fixture_remove "$LINKS_RUN_ID"
   fixture_remove "$LINKS_LEGAL_RUN_ID"
-  fixture_remove "$ACME_RUN_ID"
   fixture_remove "$VERSIONS_RUN_ID"
   dcr_cleanup
   auth_cleanup
@@ -334,7 +330,7 @@ raise SystemExit(0 if json.load(sys.stdin).get("issuer") == sys.argv[1] else 1)
 # each principal and its roles (never the token).
 fetch_tokens() {
   local client file
-  for client in opencg-smoke opencg-smoke-reader opencg-smoke-legal opencg-smoke-acme; do
+  for client in opencg-smoke opencg-smoke-reader opencg-smoke-legal; do
     file="$(auth_header_file "$client")" || { echo "token request for $client failed" >&2; return 1; }
     sed -n 's/^authorization: Bearer //p' "$file" | python3 -c '
 import base64, json, sys
@@ -373,7 +369,7 @@ check_service_env || fail "a container's environment doesn't match the compose c
 pass "every running service holds exactly its compose settings and its image's"
 
 if oidc; then
-  run_timed "token: client credentials for opencg-smoke, -reader, -legal, -acme" \
+  run_timed "token: client credentials for opencg-smoke, -reader, -legal" \
     "$SMOKE_TOKEN_TIMEOUT_SECONDS" fetch_tokens
 else
   say "Auth stages"
@@ -1621,115 +1617,6 @@ assert body["quality_rating_count"] >= 1 and body["quality_score"] is not None, 
   pass "reader rated $DOC_ID 4; the confidential:legal $LEGAL_DOC is a 404 with nothing stored"
 else
   skip_auth "reader rating + confidential rating 404"
-fi
-
-if oidc; then
-  say "Multi-tenancy: an acme copy with the default copy's words stays apart from default (add-multi-tenancy)"
-  ACME_PREFIX="$(fixture_prefix "$ACME_RUN_ID")"
-  ACME_TOKEN="$(fixture_token "$ACME_RUN_ID")"
-  WRONG_TENANT_BEFORE="$(curl -fsS "$PIPELINE_URL/metrics" | metrics_sum opencg_wrong_tenant_hits_total)"
-  fixture_new "$ACME_RUN_ID"
-  fixture_put "$ACME_RUN_ID" notes.md "# Acme notes
-
-The amber-context protocol $RUN_TOKEN also appears in the acme tenant, with $ACME_TOKEN.
-
-Smoke run: $ACME_RUN_ID"
-  fixture_commit "$ACME_RUN_ID"
-  run_timed "Ingest the acme copy with --tenant acme" "$SMOKE_INGEST_TIMEOUT_SECONDS" \
-    fixture_ingest "$ACME_RUN_ID" stub internal acme
-  ACME_ROWS="$(psql_value "SELECT count(*) FROM opencg.entity WHERE tenant = 'acme' AND source_uri LIKE '${ACME_PREFIX}%'")"
-  [ "${ACME_ROWS:-0}" -ge 1 ] || fail "the acme copy produced no entity rows in tenant acme"
-  ACME_IN_DEFAULT="$(psql_value "SELECT count(*) FROM opencg.entity WHERE tenant <> 'acme' AND source_uri LIKE '${ACME_PREFIX}%'")"
-  [ "${ACME_IN_DEFAULT:-1}" = 0 ] || fail "$ACME_IN_DEFAULT acme-copy rows landed outside tenant acme"
-  pass "the acme copy has $ACME_ROWS rows, all in tenant acme"
-
-  # retrieve_in CLIENT QUERY: the fragments' source URIs, one per line. The
-  # body identity is a placeholder: in oidc mode the token decides the tenant.
-  retrieve_in() {
-    acurl_as "$1" -fsS -X POST "$PIPELINE_URL/retrieve" \
-      -H 'content-type: application/json' \
-      -d "{\"correlation_id\": \"smoke-$RUN_ID-tenant\", \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"}, \"tool\": \"retrieve_for_context\", \"query\": \"$2\", \"top_k\": 20, \"token_budget\": 4000}" \
-      | python3 -c 'import json, sys; print("\n".join(i["source_uri"] for i in json.load(sys.stdin)["fragments"]))'
-  }
-  ACME_SEES="$(retrieve_in opencg-smoke-acme "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
-  grep -q "^$ACME_PREFIX" <<<"$ACME_SEES" || fail "the acme caller did not retrieve its own copy: $ACME_SEES"
-  ! grep -q "^git://opencg-smoke-" <<<"$(grep -v "^$ACME_PREFIX" <<<"$ACME_SEES")" \
-    || fail "the acme caller retrieved another tenant's copy: $ACME_SEES"
-  DEFAULT_SEES="$(retrieve_in opencg-smoke "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
-  ! grep -q "^$ACME_PREFIX" <<<"$DEFAULT_SEES" || fail "the default caller retrieved the acme copy: $DEFAULT_SEES"
-  pass "each tenant's /retrieve returns only its own copy, for the same words"
-
-  DEFAULT_ENTITY="$(psql_value "SELECT entity_id FROM opencg.entity WHERE tenant = 'default' AND source_uri LIKE '${SOURCE_PREFIX}%' AND tombstoned_at IS NULL LIMIT 1")"
-  [ -n "$DEFAULT_ENTITY" ] || fail "no live default entity to probe from tenant acme"
-  CODE="$(acurl_as opencg-smoke-acme -s -o /dev/null -w '%{http_code}' "$PIPELINE_URL/entities/$DEFAULT_ENTITY")"
-  [ "$CODE" = 404 ] || fail "acme read a default entity: GET /entities/$DEFAULT_ENTITY answered $CODE (want 404)"
-  pass "another tenant's entity ID answers 404"
-
-  # Every other read the smoke spec names, in both directions: entity detail,
-  # vector search, concept detail, traversal and audit detail.
-  tenant_status() { acurl_as "$1" -s -o /dev/null -w '%{http_code}' "$PIPELINE_URL$2"; }
-  ACME_ENTITY="$(psql_value "SELECT entity_id FROM opencg.entity WHERE tenant = 'acme' AND source_uri LIKE '${ACME_PREFIX}%' AND tombstoned_at IS NULL LIMIT 1")"
-  [ -n "$ACME_ENTITY" ] || fail "no live acme entity to probe from tenant default"
-  CODE="$(tenant_status opencg-smoke "/entities/$ACME_ENTITY")"
-  [ "$CODE" = 404 ] || fail "default read an acme entity: GET /entities/$ACME_ENTITY answered $CODE (want 404)"
-
-  # vector_prefixes CLIENT QUERY: the hits' source URIs, one per line.
-  vector_prefixes() {
-    acurl_as "$1" -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
-      -d "{\"query\":\"$2\",\"top_k\":50}" \
-      | python3 -c 'import json, sys; print("\n".join(h["source_uri"] for h in json.load(sys.stdin)["hits"]))'
-  }
-  ACME_VS="$(vector_prefixes opencg-smoke-acme "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
-  ! grep -q "^$SOURCE_PREFIX" <<<"$ACME_VS" || fail "acme /search/vector returned the default copy: $ACME_VS"
-  DEFAULT_VS="$(vector_prefixes opencg-smoke "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
-  ! grep -q "^$ACME_PREFIX" <<<"$DEFAULT_VS" || fail "default /search/vector returned the acme copy: $DEFAULT_VS"
-
-  DEFAULT_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE tenant = 'default' AND tombstoned_at IS NULL LIMIT 1")"
-  [ -n "$DEFAULT_CONCEPT" ] || fail "no default concept to probe from tenant acme"
-  for path in "/graph/concepts/$DEFAULT_CONCEPT" "/graph/traverse?concept_id=$DEFAULT_CONCEPT&depth=2&include_candidates=true"; do
-    CODE="$(tenant_status opencg-smoke-acme "$path")"
-    [ "$CODE" = 404 ] || fail "acme read a default concept: GET $path answered $CODE (want 404)"
-  done
-  ACME_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE tenant = 'acme' AND tombstoned_at IS NULL LIMIT 1")"
-  if [ -n "$ACME_CONCEPT" ]; then
-    for path in "/graph/concepts/$ACME_CONCEPT" "/graph/traverse?concept_id=$ACME_CONCEPT&depth=2&include_candidates=true"; do
-      CODE="$(tenant_status opencg-smoke "$path")"
-      [ "$CODE" = 404 ] || fail "default read an acme concept: GET $path answered $CODE (want 404)"
-    done
-  else
-    say "no acme concept (the stub extractor found none); the default-to-acme concept probes are skipped"
-  fi
-
-  ACME_AUDIT="$(psql_value "SELECT id FROM opencg.audit_log WHERE tenant = 'acme' AND correlation_id = 'smoke-$RUN_ID-tenant' ORDER BY id DESC LIMIT 1")"
-  DEFAULT_AUDIT="$(psql_value "SELECT id FROM opencg.audit_log WHERE tenant = 'default' AND correlation_id = 'smoke-$RUN_ID-tenant' ORDER BY id DESC LIMIT 1")"
-  [ -n "$ACME_AUDIT" ] && [ -n "$DEFAULT_AUDIT" ] || fail "the tenant retrievals left no audit row (acme: '$ACME_AUDIT', default: '$DEFAULT_AUDIT')"
-  CODE="$(tenant_status opencg-smoke-acme "/audit/$DEFAULT_AUDIT")"
-  [ "$CODE" = 404 ] || fail "acme read a default audit row: GET /audit/$DEFAULT_AUDIT answered $CODE (want 404)"
-  CODE="$(tenant_status opencg-smoke "/audit/$ACME_AUDIT")"
-  [ "$CODE" = 404 ] || fail "default read an acme audit row: GET /audit/$ACME_AUDIT answered $CODE (want 404)"
-  pass "entity detail, /search/vector, concept detail, traversal and audit detail stay within the caller's tenant, both ways"
-
-  UNLISTED="$("${COMPOSE[@]}" exec -T ingestion uv run --package opencg-ingestion \
-    python -m opencg_ingestion.cli git "$(fixture_dir "$ACME_RUN_ID")" --tenant not-a-tenant 2>&1 || true)"
-  grep -q "is not listed" <<<"$UNLISTED" || fail "ingesting for an unlisted tenant was not refused: $UNLISTED"
-  pass "ingestion refuses --tenant for an unlisted tenant"
-
-  # tenant_unknown on an unlisted identity tenant needs a token naming one,
-  # which the dev realm has none of; the route-level cases live in
-  # services/pipeline/tests/test_tenant_isolation.py and test_security.py.
-
-  # Tombstone the acme copy as acme so reruns start clean (the prune is the default tenant's).
-  while IFS= read -r acme_id; do
-    [ -n "$acme_id" ] || continue
-    acurl_as opencg-smoke-acme -fsS -o /dev/null -X DELETE "$PIPELINE_URL/entities/$acme_id" || fail "could not tombstone acme entity $acme_id"
-  done < <(psql_value "SELECT entity_id FROM opencg.entity WHERE tenant = 'acme' AND source_uri LIKE '${ACME_PREFIX}%' AND tombstoned_at IS NULL")
-  WRONG_TENANT_AFTER="$(curl -fsS "$PIPELINE_URL/metrics" | metrics_sum opencg_wrong_tenant_hits_total)"
-  [ "$WRONG_TENANT_AFTER" = "$WRONG_TENANT_BEFORE" ] \
-    || fail "opencg_wrong_tenant_hits_total moved from $WRONG_TENANT_BEFORE to $WRONG_TENANT_AFTER: a wrong-tenant row reached the pipeline"
-  pass "opencg_wrong_tenant_hits_total did not move ($WRONG_TENANT_AFTER)"
-else
-  say "Multi-tenancy"
-  skip_auth "acme tenant isolation (needs the acme smoke account)"
 fi
 
 # Required families per service (observability spec). These need no

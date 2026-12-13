@@ -71,8 +71,8 @@ OPENCG__ADMIN_UI__PUBLIC_URL=http://localhost:3000   # match OPENCG__ADMIN_UI__H
 
 Then `make up-d` (it adds the `idp` profile itself). Keycloak is at <http://localhost:8380> (admin console user `admin`, password `OPENCG__KEYCLOAK__ADMIN_PASSWORD`).
 
-- **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts, `opencg-smoke-prune` (admin, reader, legal) for the fixture prune, and `opencg-smoke-acme` (admin, reader, in tenant `acme`) for the multi-tenancy checks.
-- **Dev users** `alice` (admin, reader), `bob` (reader) and `carol` (reader, legal) in tenant `default`, and `dave` (admin, reader) in tenant `acme`, are imported **only** when `OPENCG__ENVIRONMENT` is `dev` or `test`. In `staging`/`production` the realm has no users and the smoke clients are disabled.
+- **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts, and `opencg-smoke-prune` (admin, reader, legal) for the fixture prune.
+- **Dev users** `alice` (admin, reader), `bob` (reader) and `carol` (reader, legal) are imported **only** when `OPENCG__ENVIRONMENT` is `dev` or `test`. In `staging`/`production` the realm has no users and the smoke clients are disabled.
 - **Client registration:** MCP clients such as Claude Code sign in by registering an OAuth client on the fly, with no credentials ("anonymous dynamic client registration"). The realm allows that **only** when it was imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, and only for clients whose URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal`. Imported for `staging` or `production` (or unset), it refuses every anonymous registration, and an administrator registers each MCP client type once; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand). Keycloak's log says which setting the import applies. A realm imported before this rule existed keeps its old policy; see [Turning off registration in an existing realm](#turning-off-registration-in-an-existing-realm).
 - **Secrets:** Keycloak's passwords and client secrets live in a second file, `.env.keycloak` (template: `.env.keycloak.example`, gitignored like `.env`). Compose reads it only to fill in variables: Keycloak gets its secrets by name, Postgres gets only `OPENCG__KEYCLOAK__DB_PASSWORD`, and no openCG service gets any of them. The admin UI's client secret, `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`, stays in `.env`, because the admin UI needs it. With `OPENCG__ENVIRONMENT=dev` or `test`, `make up-d`, `make smoke`, `make e2e` and `make demo-up` copy the example the first time they start Keycloak. In any other environment they stop and ask you to create it.
 - **Public values:** the `dev-only-…` values in both example files are public; change all of them before Keycloak is reachable from any network. Outside `OPENCG__ENVIRONMENT=dev` or `test` (an unset value means `production`), each process **refuses to start** while a variable in its own environment still starts with `dev-only-`, and the message names the variables. Keycloak checks every `OPENCG__*` and `KC_*` variable it gets, including those from `.env.keycloak`. Keycloak reads them at the first realm import, so changing them later needs `make down-v` or the Keycloak console.
@@ -138,13 +138,13 @@ Read this if your bundled Keycloak runs in `staging` or `production` and its rea
      "<keycloak-public-url>/realms/opencg/clients-registrations/openid-connect"
    ```
 
-3. Review the clients the command listed as ones a fresh import doesn't create. A fresh import creates exactly these: `account`, `account-console`, `admin-cli`, `broker`, `opencg-admin-ui`, `opencg-smoke`, `opencg-smoke-acme`, `opencg-smoke-legal`, `opencg-smoke-prune`, `opencg-smoke-reader`, `realm-management` and `security-admin-console`. Self-registered clients usually have a random ID. Each listed client shows its name and its internal ID, the one in the client's admin console URL. A registrant chooses both, so the command prints them as Keycloak escapes them (`\n`, `\u001B`), with any other unusual byte shown as `\xHH` (so `é` prints as `\xC3\xA9`); use the internal ID to find the client. Delete every listed client you didn't create on purpose: **Clients** → the client → **Action** → **Delete**. Lowering the limit doesn't remove them, and they keep working until you do.
+3. Review the clients the command listed as ones a fresh import doesn't create. A fresh import creates exactly these: `account`, `account-console`, `admin-cli`, `broker`, `opencg-admin-ui`, `opencg-smoke`, `opencg-smoke-legal`, `opencg-smoke-prune`, `opencg-smoke-reader`, `realm-management` and `security-admin-console`. Self-registered clients usually have a random ID. Each listed client shows its name and its internal ID, the one in the client's admin console URL. A registrant chooses both, so the command prints them as Keycloak escapes them (`\n`, `\u001B`), with any other unusual byte shown as `\xHH` (so `é` prints as `\xC3\xA9`); use the internal ID to find the client. Delete every listed client you didn't create on purpose: **Clients** → the client → **Action** → **Delete**. Lowering the limit doesn't remove them, and they keep working until you do.
 
 In the admin console instead, open realm `opencg` → **Clients** → the **Client registration** tab. Under **Anonymous access polices** (Keycloak's spelling), open **Max Clients Limit**, set the limit to `0` and save, then do steps 2 and 3. **Don't delete the anonymous access policies** to turn registration off: with no anonymous policies, Keycloak applies none and accepts every registration.
 
-A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob`, `carol` and `dave` at `example.com`) and the five smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
+A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob` and `carol` at `example.com`) and the four smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
 
-The command counts a user as a dev user if its username is `alice`, `bob`, `carol` or `dave`, or its email is one of theirs at `example.com`, because either may have been edited while the dev password stayed. If the error names only a real user of yours, such as your own `alice`, your realm wasn't imported in dev: registration is already off, and you can ignore the error.
+The command counts a user as a dev user if its username is `alice`, `bob` or `carol`, or its email is one of theirs at `example.com`, because either may have been edited while the dev password stayed. If the error names only a real user of yours, such as your own `alice`, your realm wasn't imported in dev: registration is already off, and you can ignore the error.
 
 To keep the catalogue, recreate only Keycloak's database. First set `OPENCG__ENVIRONMENT` in `.env` to the environment the realm is for, and give `.env.keycloak` real values without the smoke and dev-user lines. Then, from the repository root:
 
@@ -269,56 +269,13 @@ Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak
 
 A tenant is one organisation's slice of a shared deployment. Every catalogue row, vector, concept, edge and audit row belongs to exactly one tenant, and a caller sees only their own tenant's data: another tenant's items answer as if they did not exist.
 
-You tell openCG which tenants it serves, and your identity provider tells it which tenant each caller is in:
+1. List the tenants your deployment serves in `OPENCG__TENANCY__TENANTS`, comma-separated (a single name needs no comma). It defaults to `OPENCG__TENANT`, which must be in the list.
+2. In `oidc` mode, set `OPENCG__AUTH__OIDC__TENANT_CLAIM` to the claim that holds each caller's tenant. A token naming a tenant that is not listed gets `403 tenant_unknown`, so a deployment that already set the claim must list its tenants before it upgrades.
+3. Ingest for a tenant with the CLI's `--tenant` option (it must be listed, and defaults to `OPENCG__TENANT`); `POST /run/git` uses the caller's tenant.
 
-1. List the tenants: `OPENCG__TENANCY__TENANTS=default,acme` (a single name needs no comma). The deployment tenant, `OPENCG__TENANT`, must be in the list.
-2. In `oidc` mode, set `OPENCG__AUTH__OIDC__TENANT_CLAIM` to the claim that holds each caller's tenant, and have your identity provider put it on the access token. The bundled Keycloak does this for you in the dev realm: `alice`, `bob`, `carol` and the smoke service accounts are in `default`, and `dave` and `opencg-smoke-acme` are in `acme`.
-3. Restart the services. `GET /readyz` shows `tenant_count`, the number of tenants listed (never their names).
+The relationship vocabulary is shared by the whole deployment, so only the deployment tenant can change it (`403 vocab_deployment_only` for anyone else). The bundled Keycloak realm puts every dev user in `default`; it has no second tenant yet.
 
-In `none` mode every request runs in the deployment tenant, or in the tenant its body names if that tenant is listed.
-
-### Upgrading a deployment that has one tenant
-
-A deployment that set `OPENCG__AUTH__OIDC__TENANT_CLAIM` used to accept any value the claim held. It now refuses a tenant that is not listed, with `403 tenant_unknown`, so list your tenants before you upgrade. A deployment with no tenant claim needs no change.
-
-Then apply the database keys, which tie every graph row to its tenant. The pipeline's `/readyz` answers `503` and names `170_tenant_keys.sql` until you do:
-
-```bash
-make db-apply SQL=170_tenant_keys.sql
-```
-
-Run it a second time; it prints no error when it has already been applied. The script adds a `tenant` column to the evidence and graph-state tables, fills it from the rows they point at, and adds composite foreign keys so a row can never link to another tenant's row.
-
-If the script stops, the error names the constraint that failed, such as `concept_source_tenant_entity_fk`: some rows already point at another tenant's row. Find them with a query like this one for `concept_source` and `entity`; for another constraint, use the child table and the columns its name points to:
-
-```sql
-SELECT cs.tenant, cs.concept_id, cs.entity_id, e.tenant AS entity_tenant
-FROM opencg.concept_source cs
-JOIN opencg.entity e ON e.entity_id = cs.entity_id
-WHERE e.tenant <> cs.tenant;
-```
-
-Move each row to the tenant it belongs to, or delete it if it is stray, then run the script again.
-
-Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found. Count them in Qdrant (replace `<collection>` with the collection's name from `GET /collections`); the answer should be `0`:
-
-```bash
-curl -s -X POST localhost:6333/collections/<collection>/points/count \
-  -H 'content-type: application/json' \
-  -d '{"exact": true, "filter": {"must": [{"is_empty": {"key": "tenant"}}]}}'
-```
-
-### Ingesting for a tenant
-
-Ingestion writes to the tenant you name. The CLI takes `--tenant`, which must be a listed tenant (it defaults to the deployment tenant); the admin UI's "Run now" and `POST /run/git` use the signed-in caller's tenant:
-
-```bash
-make ingest-git REPO=<repo-url>   # the deployment tenant
-docker compose -f infra/compose/docker-compose.yml exec ingestion \
-  uv run --package opencg-ingestion python -m opencg_ingestion.cli git <path-or-url> --tenant acme
-```
-
-The relationship vocabulary is shared by the whole deployment and belongs to the deployment tenant, so only that tenant can change it (`403 vocab_deployment_only` for anyone else).
+Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found.
 
 ## Configuration
 

@@ -661,7 +661,7 @@ def test_induce_needs_graph_write(make_client, monkeypatch):
     assert client.post("/ontology/induce", json={"source": "handbook"}).status_code == 403
 
 
-def test_run_history_is_per_tenant(make_client, monkeypatch):
+def test_run_history_is_scoped_to_the_callers_tenant(make_client, monkeypatch):
     seen: list[str] = []
 
     async def ingest(repo_url, cfg, **_kwargs):

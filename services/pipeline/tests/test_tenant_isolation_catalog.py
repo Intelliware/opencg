@@ -1,4 +1,4 @@
-"""The catalogue and vector routes act for the caller's tenant (add-multi-tenancy, D3, D4)."""
+"""The catalogue and vector routes act for the caller's tenant (add-multi-tenancy-foundations, D3, D4)."""
 
 from __future__ import annotations
 

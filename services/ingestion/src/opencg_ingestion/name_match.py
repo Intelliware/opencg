@@ -192,7 +192,6 @@ async def propose_implemented_by(conn: Any, tenant: str) -> int:
             binding = {"content_hash": content_hash, "classification": classification}
             if await insert_role_evidence(
                 conn,
-                tenant=tenant,
                 edge_id=edge_id,
                 entity_id=file_id,
                 role="symbol",
@@ -203,7 +202,6 @@ async def propose_implemented_by(conn: Any, tenant: str) -> int:
                 new_inputs.append(file_id)
             if how.owner and await insert_role_evidence(
                 conn,
-                tenant=tenant,
                 edge_id=edge_id,
                 entity_id=file_id,
                 role="concept",
@@ -215,7 +213,6 @@ async def propose_implemented_by(conn: Any, tenant: str) -> int:
         for source_id, (content_hash, classification) in sorted(how.sources.items()):
             if await insert_role_evidence(
                 conn,
-                tenant=tenant,
                 edge_id=edge_id,
                 entity_id=source_id,
                 role="concept",

@@ -25,23 +25,10 @@ from typing import Any
 _LINK_NS = uuid.UUID("6e3a4d1e-0000-0000-0000-000000000012")
 
 
-async def clear_contribution(conn: Any, tenant: str, entity_id: str) -> None:
-    await conn.execute(
-        "DELETE FROM opencg.concept_source WHERE tenant = $1 AND entity_id = $2",
-        tenant,
-        entity_id,
-    )
-    await conn.execute(
-        "DELETE FROM opencg.relationship_evidence WHERE tenant = $1 AND entity_id = $2",
-        tenant,
-        entity_id,
-    )
-    await conn.execute(
-        "DELETE FROM opencg.concept_link_evidence cle USING opencg.entity e "
-        "WHERE cle.entity_id = $2 AND e.entity_id = cle.entity_id AND e.tenant = $1",
-        tenant,
-        entity_id,
-    )
+async def clear_contribution(conn: Any, entity_id: str) -> None:
+    await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
+    await conn.execute("DELETE FROM opencg.relationship_evidence WHERE entity_id = $1", entity_id)
+    await conn.execute("DELETE FROM opencg.concept_link_evidence WHERE entity_id = $1", entity_id)
 
 
 async def record_concept_source(
@@ -98,7 +85,6 @@ async def record_concept_source(
 async def insert_evidence(
     conn: Any,
     *,
-    tenant: str,
     edge_id: str,
     entity_id: str,
     span: str | None,
@@ -110,9 +96,9 @@ async def insert_evidence(
     await conn.execute(
         """
         INSERT INTO opencg.relationship_evidence (
-          tenant, edge_id, entity_id, span, extractor_version, confidence,
+          edge_id, entity_id, span, extractor_version, confidence,
           entity_content_hash, entity_classification
-        ) VALUES ($8, $1, $2, $3, $4, $5, $6, $7)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         """,
         edge_id,
         entity_id,
@@ -121,14 +107,12 @@ async def insert_evidence(
         confidence,
         content_hash,
         classification,
-        tenant,
     )
 
 
 async def insert_role_evidence(
     conn: Any,
     *,
-    tenant: str,
     edge_id: str,
     entity_id: str,
     role: str,
@@ -141,13 +125,13 @@ async def insert_role_evidence(
     inserted = await conn.fetchval(
         """
         INSERT INTO opencg.relationship_evidence (
-          tenant, edge_id, entity_id, span, extractor_version, confidence,
+          edge_id, entity_id, span, extractor_version, confidence,
           entity_content_hash, entity_classification, role
         )
-        SELECT $8, $1, $2, $3, $4, NULL, $5, $6, $7
+        SELECT $1, $2, $3, $4, NULL, $5, $6, $7
         WHERE NOT EXISTS (
           SELECT 1 FROM opencg.relationship_evidence
-          WHERE tenant = $8 AND edge_id = $1 AND entity_id = $2 AND role = $7
+          WHERE edge_id = $1 AND entity_id = $2 AND role = $7
             AND entity_content_hash IS NOT DISTINCT FROM $5
             AND entity_classification IS NOT DISTINCT FROM $6
         )
@@ -160,7 +144,6 @@ async def insert_role_evidence(
         content_hash,
         classification,
         role,
-        tenant,
     )
     return bool(inserted)
 
@@ -215,7 +198,6 @@ async def propose_mentioned_in(
 async def record_graph_state(
     conn: Any,
     *,
-    tenant: str,
     entity_id: str,
     content_hash: str,
     classification: str,
@@ -225,8 +207,8 @@ async def record_graph_state(
     await conn.execute(
         """
         INSERT INTO opencg.entity_graph_state (
-          entity_id, content_hash, classification, writer, extractor_version, tenant
-        ) VALUES ($1, $2, $3, $4, $5, $6)
+          entity_id, content_hash, classification, writer, extractor_version
+        ) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (entity_id) DO UPDATE SET
           content_hash = EXCLUDED.content_hash,
           classification = EXCLUDED.classification,
@@ -239,5 +221,4 @@ async def record_graph_state(
         classification,
         writer,
         extractor_version,
-        tenant,
     )

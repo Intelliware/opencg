@@ -263,10 +263,9 @@ class OssieStoreMixin:
             )
             await conn.execute(
                 "DELETE FROM opencg.relationship_evidence "
-                "WHERE tenant = $3 AND entity_id = $1 AND extractor_version LIKE $2",
+                "WHERE entity_id = $1 AND extractor_version LIKE $2",
                 entity_id,
                 _OWN_EVIDENCE,
-                tenant,
             )
             await conn.execute(
                 "DELETE FROM opencg.concept_link_evidence ev USING opencg.entity e "
@@ -288,8 +287,8 @@ class OssieStoreMixin:
             await conn.execute(
                 """
                 INSERT INTO opencg.entity_graph_state (
-                  entity_id, content_hash, classification, writer, extractor_version, tenant
-                ) VALUES ($1, $2, $3, $4, $5, $6)
+                  entity_id, content_hash, classification, writer, extractor_version
+                ) VALUES ($1, $2, $3, $4, $5)
                 ON CONFLICT (entity_id) DO UPDATE SET
                   content_hash = EXCLUDED.content_hash,
                   classification = EXCLUDED.classification,
@@ -302,7 +301,6 @@ class OssieStoreMixin:
                 classification,
                 WRITER,
                 MAPPING_VERSION,
-                tenant,
             )
         return ImportOutcome("imported", entity_id, source_revision, removed, writer.skipped)
 
@@ -394,10 +392,9 @@ async def _contribution(conn: Any, tenant: str, entity_id: str) -> dict[str, set
     # entity, for `implemented_by` edges this import must neither drop nor count.
     edges = await conn.fetch(
         "SELECT DISTINCT edge_id::text FROM opencg.relationship_evidence "
-        "WHERE tenant = $3 AND entity_id = $1 AND extractor_version LIKE $2",
+        "WHERE entity_id = $1 AND extractor_version LIKE $2",
         entity_id,
         _OWN_EVIDENCE,
-        tenant,
     )
     links = await conn.fetch(
         "SELECT ev.link_id::text FROM opencg.concept_link_evidence ev "
@@ -754,8 +751,8 @@ class _Writer:
             """
             INSERT INTO opencg.relationship_evidence (
               edge_id, entity_id, span, extractor_version, confidence,
-              entity_content_hash, entity_classification, tenant
-            ) VALUES ($1, $2, $3, $4, 1.0, $5, $6, $7)
+              entity_content_hash, entity_classification
+            ) VALUES ($1, $2, $3, $4, 1.0, $5, $6)
             """,
             edge_id,
             self.entity_id,
@@ -763,7 +760,6 @@ class _Writer:
             MAPPING_VERSION,
             self.content_hash,
             self.classification,
-            tenant,
         )
         if edge_id in evidenced:
             return

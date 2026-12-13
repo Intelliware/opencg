@@ -6,5 +6,5 @@ The admin UI SHALL map the tenant claim named by `OPENCG__AUTH__OIDC__TENANT_CLA
 
 #### Scenario: Second-tenant admin sees its own tenant
 
-- **WHEN** `dave` (tenant `acme`) signs in while the deployment tenant is `default`
+- **WHEN** an admin whose token's tenant claim is `acme` signs in while the deployment tenant is `default`
 - **THEN** the sidebar and the vectors page show tenant `acme`

@@ -146,7 +146,7 @@ test_missing_classification_is_unknown if {
 	result.decisions.e1 == {"allow": false, "reason": "unknown_classification"}
 }
 
-# Tenant backstop (add-multi-tenancy D7): checked before classification and role.
+# Tenant backstop (add-multi-tenancy-foundations D7): checked before classification and role.
 test_matching_tenant_is_decided_on_classification if {
 	decide_one(["reader"], "internal") == {"allow": true, "reason": "allowed"}
 }

@@ -372,10 +372,8 @@ def seed(container: str) -> None:
     )
     psql(
         container,
-        "INSERT INTO opencg.relationship_evidence (edge_id, entity_id, tenant) VALUES "
-        + ", ".join(
-            f"('{uid(n)}', '{uid(e)}', '{t}')" for n, t, *_, evidence in EDGES for e in evidence
-        ),
+        "INSERT INTO opencg.relationship_evidence (edge_id, entity_id) VALUES "
+        + ", ".join(f"('{uid(n)}', '{uid(e)}')" for n, *_, evidence in EDGES for e in evidence),
     )
     psql(
         container,

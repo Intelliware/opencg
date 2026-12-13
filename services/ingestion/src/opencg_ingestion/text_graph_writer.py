@@ -94,7 +94,7 @@ async def write_text_graph(
 
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await clear_contribution(conn, tenant, chunk_entity_id)
+            await clear_contribution(conn, chunk_entity_id)
             document_id = await conn.fetchval(
                 "SELECT parent_entity_id::text FROM opencg.entity WHERE entity_id = $1",
                 chunk_entity_id,
@@ -259,7 +259,6 @@ async def write_text_graph(
                     evidenced.add(edge_id)
                     await insert_evidence(
                         conn,
-                        tenant=tenant,
                         edge_id=edge_id,
                         entity_id=chunk_entity_id,
                         span=r.evidence_span,
@@ -271,7 +270,6 @@ async def write_text_graph(
                 edges_written += 1
             await record_graph_state(
                 conn,
-                tenant=tenant,
                 entity_id=chunk_entity_id,
                 writer="text",
                 extractor_version=extractor_version,

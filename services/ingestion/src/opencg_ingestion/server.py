@@ -345,7 +345,7 @@ async def induce_kinds(req: KindInduceRequest, request: Request, bg: BackgroundT
     """Kind induction for one source, in the background (add-domain-ontology, I16).
 
     Runs for the caller's tenant: the chunks read and the kinds, labels and
-    assignments written are that tenant's (add-multi-tenancy, D1).
+    assignments written are that tenant's (add-multi-tenancy-foundations, D1).
     """
     cfg = app.state.cfg.for_tenant(tenant_of(request))
     if not cfg.providers.extraction.enabled or cfg.endpoint_for("chat") is None:

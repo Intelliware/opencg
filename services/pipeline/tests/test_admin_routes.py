@@ -381,7 +381,7 @@ def test_get_entity_hides_content_the_caller_may_not_retrieve():
 
 
 def test_entity_candidate_carries_the_database_rows_tenant_to_opa():
-    # add-multi-tenancy D7: the candidate's tenant is the catalogue row's.
+    # add-multi-tenancy-foundations D7: the candidate's tenant is the catalogue row's.
     row = {**_legal_row(), "tenant": "from-the-row"}
     opa = FakeOpa(deny_classifications={"confidential:legal"})
     client = _mount(catalog=FakeCatalog(get_result=row), opa=opa)

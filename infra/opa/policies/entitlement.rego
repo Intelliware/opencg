@@ -29,7 +29,7 @@
 #   tenant_mismatch         the candidate's `tenant` (the database row's, never
 #                           the caller's) is missing, empty or not the
 #                           principal's: denied whatever its classification
-#                           or the principal's roles (add-multi-tenancy D7)
+#                           or the principal's roles (add-multi-tenancy-foundations D7)
 #   unknown_classification  the classification is not in data/opencg.json
 #                           (`classifications`, or `confidential:<domain>` with
 #                           <domain> in `confidential_domains`, or in the demo

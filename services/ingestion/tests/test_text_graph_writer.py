@@ -247,8 +247,8 @@ async def test_replaces_the_chunks_contribution_bound_to_its_revision():
     )
 
     # The chunk's earlier rows go first, in the same transaction.
-    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("default", "chunk-1")]
-    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("default", "chunk-1")]
+    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("chunk-1",)]
+    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("chunk-1",)]
     first_insert = _sql_index(conn, "INSERT INTO opencg.concept (")
     assert _sql_index(conn, "DELETE FROM opencg.relationship_evidence") < first_insert
 
@@ -264,12 +264,10 @@ async def test_replaces_the_chunks_contribution_bound_to_its_revision():
     evidence = _args_of(conn, "INSERT INTO opencg.relationship_evidence")
     assert len(evidence) == 1
     assert evidence[0][1] == "chunk-1"
-    assert evidence[0][5:] == ("hash-1", "confidential:legal", "default")
+    assert evidence[0][5:] == ("hash-1", "confidential:legal")
 
     state = _args_of(conn, "INSERT INTO opencg.entity_graph_state")
-    assert state == [
-        ("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test", "default")
-    ]
+    assert state == [("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test")]
     assert conn.tx_started and conn.tx_finished and not conn.rolled_back
 
 
@@ -286,11 +284,11 @@ async def test_empty_result_still_clears_and_records_the_extraction():
     )
 
     assert counts == (0, 0)
-    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("default", "chunk-1")]
-    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("default", "chunk-1")]
+    assert _args_of(conn, "DELETE FROM opencg.concept_source") == [("chunk-1",)]
+    assert _args_of(conn, "DELETE FROM opencg.relationship_evidence") == [("chunk-1",)]
     assert not _args_of(conn, "INSERT INTO opencg.concept_source")
     assert _args_of(conn, "INSERT INTO opencg.entity_graph_state") == [
-        ("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test", "default")
+        ("chunk-1", "hash-1", "confidential:legal", "text", "text-extractor/v1/test")
     ]
 
 

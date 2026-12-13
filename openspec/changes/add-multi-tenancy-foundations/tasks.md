@@ -16,16 +16,12 @@
 ## 3. Graph
 
 - [x] 3.1 `graph/routes.py`, `graph/entitlement.py`: caller's tenant on every read, write and graph audit row; `graph/extract.py` `extract_for_chunk` takes `tenant` with no default
-- [x] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` adds `cs.tenant` and `e.tenant` predicates on its source join, `ev.tenant` and `e.tenant` on its evidence query, and selects `e.tenant` on both; `merge_concepts` (`UPDATE opencg.relationship_edge`, evidence re-point, edge delete, and `_move_concept_sources` select/delete on `concept_source`) gains tenant predicates; tenant passed to evidence and graph-state writes (the evidence query filters through the joined edge's `ed.tenant` until phase 4 adds `ev.tenant`; evidence and graph-state writes are ingestion's, phase 4)
+- [x] 3.2 `storage/graph.py`: tenant predicate on every vertex and edge in the traverse Cypher; `load_entitlement_inputs` adds `cs.tenant` and `e.tenant` predicates on its source join, `ev.tenant` and `e.tenant` on its evidence query, and selects `e.tenant` on both; `merge_concepts` (`UPDATE opencg.relationship_edge`, evidence re-point, edge delete, and `_move_concept_sources` select/delete on `concept_source`) gains tenant predicates; tenant passed to evidence and graph-state writes (the evidence query filters through the joined edge's `ed.tenant` and entity's `e.tenant`; `relationship_evidence` gains no `tenant` column here, design D6)
 - [x] 3.3 Unit tests for each graph route with a second-tenant caller
 
-## 4. Database backstop
+## 4. Database backstop (deferred)
 
-- [x] 4.1 (written and parsed with `pglast`; not applied to a database, see 4.5) `infra/postgres/init/170_tenant_keys.sql`: `(tenant, id)` unique keys, `tenant` on `relationship_evidence` and `entity_graph_state` with backfill, composite foreign keys (including `concept (tenant, source_entity_id) REFERENCES opencg.entity (tenant, entity_id) ON DELETE SET NULL`) added `NOT VALID` then validated; idempotent
-- [x] 4.2 `storage/schema.py`: `/readyz` names `170_tenant_keys.sql` until it has run; `/readyz` adds `tenant_count`
-- [x] 4.3 `services/ingestion/src/opencg_ingestion/text_graph_writer.py`, `graph_writer.py`, `graph_sources.py` (`insert_evidence`, `record_graph_state`, `clear_contribution`): write the new `tenant` columns and add tenant predicates; `storage/catalog.py` `delete_graph_contributions` takes and filters by tenant
-- [ ] 4.4 Integration test: cross-tenant `concept_source`, evidence and edge inserts raise foreign-key errors; the script runs twice cleanly (written in `services/pipeline/tests/test_tenant_keys_postgres.py`, skipped without a database; owner runs `OPENCG_TEST_POSTGRES_URL=postgresql://<user>@<host>/<scratch-db> uv run --package opencg-pipeline pytest services/pipeline/tests/test_tenant_keys_postgres.py`)
-- [ ] 4.5 Owner steps on a live volume: `make db-apply SQL=170_tenant_keys.sql`, run it a second time (must print no error), then confirm the backfill: `docker compose -f infra/compose/docker-compose.yml exec postgres psql -U opencg -d opencg -c "SELECT (SELECT count(*) FROM opencg.relationship_evidence WHERE tenant IS NULL) AS evidence_null, (SELECT count(*) FROM opencg.entity_graph_state WHERE tenant IS NULL) AS state_null, (SELECT count(*) FROM pg_constraint WHERE connamespace = 'opencg'::regnamespace AND contype = 'f' AND NOT convalidated) AS unvalidated"` (all three must be 0) and `curl -s localhost:8000/readyz` (no `170_tenant_keys.sql` in the response, and `tenant_count` present)
+- [x] 4.1 Composite tenant keys, the `tenant` column on `relationship_evidence` and `entity_graph_state`, their backfill, `/readyz` entry and integration test moved to the `add-multi-tenancy` roadmap item (design D6, D9); the work is preserved on the branch `add-multi-tenancy-full`
 
 ## 5. Policy backstop
 
@@ -37,7 +33,7 @@
 
 - [x] 6.1 `pipeline_runner.py`: required `tenant` on `run` and `ingest_documents`; no configured-tenant reads inside
 - [x] 6.2 `reextract.py`, `cli.py`: `--tenant` on `git` and `re-extract`, refused unless listed
-- [x] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` keeps a per-tenant `deque(maxlen=100)` so tenants cannot evict each other's history (`IngestionRun` and its TS mirror unchanged)
+- [x] 6.3 `server.py`, `runs.py`: `POST /run/git` uses the caller's tenant; `RunStore` keeps its one shared `deque(maxlen=100)` and tags each run with its tenant, and `/runs/recent` lists only the caller's tenant's runs (per-tenant history deferred, design D8; `IngestionRun` and its TS mirror unchanged)
 - [x] 6.4 Ingestion unit tests for both tenants and the unlisted `--tenant`
 
 ## 7. Two-tenant isolation suite
@@ -45,22 +41,19 @@
 - [x] 7.1 `services/pipeline/tests/test_tenant_isolation.py`: in-memory stores with `default` and `acme` holding the same source URIs and concept names; for every `ROUTE_ACTIONS` route, an `acme` caller gets missing responses for `default` IDs, sees and counts only `acme` rows, never gets another tenant's concept-source text projected onto a concept, changes nothing in `default`, and writes `acme` audit rows; repeated in `none` mode with a body identity, including an unlisted body tenant (`services/pipeline/tests/test_tenant_isolation.py` with the tenant-aware `tenantfakes.py`: one in-memory store per tenant holding the same source URIs and concept names; `/graph/lookup` runs over tenant-aware stand-ins for its SQL; the four deployment-wide vocabulary writes are asserted as `vocab_deployment_only` refusals)
 - [x] 7.2 Test that fails when a `ROUTE_ACTIONS` route has no isolation case
 
-## 8. Dev realm, admin UI and live checks
+## 8. Admin UI
 
-- [x] 8.1 `infra/keycloak/realm-opencg.json`, `realm-opencg-dev-users.json`, `infra/keycloak/entrypoint.sh`, `infra/compose/docker-compose.yml`, `.env.example` (and `.env.keycloak.example` / `KEYCLOAK_ONLY_ENV` on rebase onto `split-keycloak-env`), `tests/smoke/lib.sh`: `tenant` user attribute and access-token protocol mapper; `service-account-opencg-smoke`, `service-account-opencg-smoke-reader`, `service-account-opencg-smoke-legal`, `alice`, `bob` and `carol` in `default`; `dave` (`admin`, `reader`) and an `acme` smoke service account in `acme`, with their secret/password env vars wired through `entrypoint.sh` (`require` in `dev|test`, random-UUID fallback in `staging|production`), compose `keycloak` service env, `.env.example`, and `tests/smoke/lib.sh`
-- [x] 8.2 `infra/compose/docker-compose.oidc.yml`: `OPENCG__AUTH__OIDC__TENANT_CLAIM=tenant`, `OPENCG__TENANCY__TENANTS=default,acme`
-- [x] 8.3 Admin UI tenant display (`services/admin-ui/src/lib/auth/config.ts`, `lib/auth/session.ts`, `lib/auth/claims.ts`, `app/layout.tsx`, `components/Sidebar.tsx`, `components/UserBadge.tsx`, `app/vectors/page.tsx`): read `OPENCG__AUTH__OIDC__TENANT_CLAIM`, map and store the tenant in the session, show the signed-in caller's tenant in the sidebar and on the vectors page (falling back to `/readyz` deployment tenant in `none` mode), and update stories/tests
-- [x] 8.4 `tests/smoke/run.sh`, `tests/smoke/lib.sh`: `acme` fixture ingest and the cross-tenant assertions, including `tenant_unknown` and a zero delta of `opencg_wrong_tenant_hits_total` on `/metrics`
-- [x] 8.5 `services/admin-ui/e2e/`: `dave` storage state and a spec for the entities, vectors and graph pages
+- [x] 8.1 Admin UI tenant display (`services/admin-ui/src/lib/auth/config.ts`, `lib/auth/session.ts`, `lib/auth/claims.ts`, `app/layout.tsx`, `components/Sidebar.tsx`, `components/UserBadge.tsx`, `app/vectors/page.tsx`): read `OPENCG__AUTH__OIDC__TENANT_CLAIM`, map and store the tenant in the session, show the signed-in caller's tenant in the sidebar and on the vectors page (falling back to `/readyz` deployment tenant in `none` mode), and update stories/tests
+- [x] 8.2 Deferred to `add-multi-tenancy` (design D9, D11): the dev realm's `tenant` attribute and mapper, `dave` and the `acme` smoke client, the oidc overlay's tenant claim and list, the `acme` smoke stage and the e2e tenant spec
 
 ## 9. Docs
 
-- [x] 9.1 `docs/OPERATIONS.md`: tenant list, upgrade note, `make db-apply SQL=170_tenant_keys.sql`, ingesting for a tenant, the untagged-point count query
+- [x] 9.1 `docs/OPERATIONS.md`: a short Tenants section (the tenant list, the tenant claim, `--tenant`, the shared vocabulary); fuller operations docs deferred to `add-multi-tenancy`
 - [x] 9.2 `docs/API.md` (`tenant_unknown`, `vocab_deployment_only`, `invalid_arguments` on `/search/vector`), `docs/OPERATIONS.md` (`opencg_wrong_tenant_hits_total`), `docs/ARCHITECTURE.md` (the tenant boundary), `SECURITY.md`, README feature status, `CHANGELOG.md`
 - [x] 9.3 `make check-docs`
 
 ## 10. Verify and archive
 
 - [ ] 10.1 `make ci-static`, all unit suites, `make opa-test`
-- [ ] 10.2 `make smoke` and `make e2e` against the live stack in the oidc overlay
-- [ ] 10.3 `openspec archive add-multi-tenancy`; delete the roadmap item in the same pull request
+- [ ] 10.2 `make smoke` and `make e2e` against the live stack (deployment tenant only; second-tenant live checks are `add-multi-tenancy`'s)
+- [ ] 10.3 `openspec archive add-multi-tenancy-foundations`; delete the roadmap item in the same pull request

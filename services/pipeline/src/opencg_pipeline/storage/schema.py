@@ -38,14 +38,7 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "concept", "kind_id"): "100_ontology.sql",
     ("opencg", "concept", "kind_provenance_id"): "100_ontology.sql",
     ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
-    ("opencg", "relationship_evidence", "tenant"): "170_tenant_keys.sql",
-    ("opencg", "entity_graph_state", "tenant"): "170_tenant_keys.sql",
 }
-
-# The last composite key 170_tenant_keys.sql adds, validated. The script commits
-# the columns before the keys, so the columns alone do not prove it finished.
-TENANT_KEYS_SCRIPT = "170_tenant_keys.sql"
-TENANT_KEYS_LAST = "entity_graph_state_tenant_entity_fk"
 
 # For scripts that add no table or column: (table, check constraint, a value it
 # must allow) -> the script that widens it. Checked only when the
@@ -69,15 +62,6 @@ WHERE ns.nspname = 'opencg' AND con.contype = 'c' AND con.conname = ANY($1::text
 """
 
 
-_KEYS_SQL = """
-SELECT con.conname
-FROM pg_constraint con
-JOIN pg_namespace ns ON ns.oid = con.connamespace
-WHERE ns.nspname = 'opencg' AND con.contype = 'f' AND con.convalidated
-  AND con.conname = $1
-"""
-
-
 async def missing_schema(conn: Any) -> dict[str, list[str]]:
     """Script -> missing objects (`table`, `table.column` or `constraint[value]`).
 
@@ -97,11 +81,6 @@ async def missing_schema(conn: Any) -> dict[str, list[str]]:
         if not ok:
             missing.setdefault(script, []).append(
                 f"{schema}.{table}" if column is None else f"{schema}.{table}.{column}"
-            )
-    if ("opencg", "entity_graph_state") in present_tables and not missing.get(TENANT_KEYS_SCRIPT):
-        if not await conn.fetch(_KEYS_SQL, TENANT_KEYS_LAST):
-            missing.setdefault(TENANT_KEYS_SCRIPT, []).append(
-                f"opencg.{TENANT_KEYS_LAST} (validated)"
             )
     checks = {k: v for k, v in REQUIRED_CHECKS.items() if ("opencg", k[0]) in present_tables}
     if checks:

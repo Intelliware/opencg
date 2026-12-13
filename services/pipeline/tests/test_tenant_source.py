@@ -1,4 +1,4 @@
-"""No route reads the deployment tenant (add-multi-tenancy, design D1).
+"""No route reads the deployment tenant (add-multi-tenancy-foundations, design D1).
 
 A request's tenant is the caller's (`security.tenant_of`). `cfg.tenant` is for
 start-up, the stub identity, vocabulary writes and `/readyz` only. This parses

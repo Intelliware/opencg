@@ -18,20 +18,14 @@ WIDENED = {
 
 class _Conn:
     def __init__(
-        self,
-        columns: set[tuple[str, str]],
-        checks: dict[str, tuple[str, str]] | None = None,
-        tenant_keys: bool = True,
+        self, columns: set[tuple[str, str]], checks: dict[str, tuple[str, str]] | None = None
     ) -> None:
         self._columns = columns
-        self._tenant_keys = tenant_keys
         self._checks = WIDENED if checks is None else checks
         self.calls: list[tuple[str, tuple]] = []
 
     async def fetch(self, sql: str, *args):
         self.calls.append((sql, args))
-        if "convalidated" in sql:
-            return [{"conname": args[0]}] if self._tenant_keys else []
         if "pg_constraint" in sql:
             return [
                 {"table_name": t, "conname": n, "definition": d}
@@ -72,8 +66,6 @@ FULL = {
     ("concept", "kind_id"),
     ("concept", "kind_provenance_id"),
     ("relationship_evidence", "role"),
-    ("relationship_evidence", "tenant"),
-    ("entity_graph_state", "tenant"),
 }
 
 
@@ -112,7 +104,6 @@ async def test_pre_060_volume_names_both_scripts():
         "085_concept_source.sql",
         "096_entity_description.sql",
         "097_document_understanding.sql",
-        "170_tenant_keys.sql",
         "110_connector_state.sql",
         "105_document_links.sql",
         "100_ontology.sql",
@@ -134,9 +125,7 @@ async def test_pre_085_volume_names_the_graph_entitlement_script():
         ("concept", "owner_name"),
         ("relationship_evidence", "entity_content_hash"),
     }
-    tenant = {("relationship_evidence", "tenant"), ("entity_graph_state", "tenant")}
-    missing = await schema.missing_schema(_Conn(FULL - graph - tenant))
-    assert missing.pop("170_tenant_keys.sql")  # the tables are gone, so are its columns
+    missing = await schema.missing_schema(_Conn(FULL - graph))
     assert missing == {
         "085_concept_source.sql": [
             "opencg.concept_source",
@@ -177,7 +166,7 @@ async def test_the_ossie_check_waits_for_the_ontology_script():
     conn = _Conn(FULL - {("graph_provenance", "provenance_id")}, {})
     missing = await schema.missing_schema(conn)
     assert set(missing) == {"100_ontology.sql"}
-    assert not any("contype = 'c'" in sql for sql, _ in conn.calls)
+    assert not any("pg_constraint" in sql for sql, _ in conn.calls)
 
 
 async def test_a_same_named_check_on_another_table_does_not_count():
@@ -282,23 +271,3 @@ def test_document_links_script_is_idempotent_and_keeps_the_union():
     assert check is not None
     kinds = {k.strip().strip("'") for k in check.group(1).split(",")}
     assert kinds == {"concept", "edge", "vocab", "kind", "link", "document_link"}
-
-
-async def test_pre_170_volume_names_the_tenant_keys_script():
-    tenant = {("relationship_evidence", "tenant"), ("entity_graph_state", "tenant")}
-    missing = await schema.missing_schema(_Conn(FULL - tenant, tenant_keys=False))
-    assert missing == {
-        "170_tenant_keys.sql": [
-            "opencg.relationship_evidence.tenant",
-            "opencg.entity_graph_state.tenant",
-        ]
-    }
-    assert "make db-apply SQL=170_tenant_keys.sql" in schema.describe(missing)
-
-
-async def test_columns_without_validated_keys_still_name_the_tenant_keys_script():
-    # The script commits the columns before the keys; a failed VALIDATE leaves this state.
-    missing = await schema.missing_schema(_Conn(FULL, tenant_keys=False))
-    assert missing == {
-        "170_tenant_keys.sql": ["opencg.entity_graph_state_tenant_entity_fk (validated)"]
-    }

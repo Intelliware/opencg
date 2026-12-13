@@ -309,7 +309,7 @@ async def test_ensure_collection_creates_the_index_once():
     assert fake.index_calls[1][2].is_tenant is True
 
 
-# --- tenant scope (add-multi-tenancy, design D4) -----------------------------
+# --- tenant scope (add-multi-tenancy-foundations, design D4) -----------------------------
 
 
 def _tenant_points() -> list[_Point]:

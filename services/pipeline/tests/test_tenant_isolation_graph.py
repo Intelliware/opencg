@@ -1,4 +1,4 @@
-"""Graph routes act for the caller's tenant (add-multi-tenancy, D1, D3).
+"""Graph routes act for the caller's tenant (add-multi-tenancy-foundations, D1, D3).
 
 An `acme` caller on a deployment whose own tenant is `default`: every store
 call the graph, ontology, lookup and OSSIE routes make carries `acme`.

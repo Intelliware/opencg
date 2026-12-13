@@ -587,7 +587,7 @@ async def test_entitle_skips_opa_when_there_are_no_candidates():
     assert opa.entitle_calls == []
 
 
-# --- tenant list (add-multi-tenancy, design D2 and D5) ----------------------------------
+# --- tenant list (add-multi-tenancy-foundations, design D2 and D5) ----------------------------------
 
 
 def _tenant_app(*, deployment: str, tenants: list[str]):

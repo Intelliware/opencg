@@ -338,12 +338,11 @@ The model document itself becomes one catalogue entity, with source `ossie` and 
 
 ## The tenant boundary
 
-A deployment serves one or more tenants, and each request runs in exactly one: the caller's, taken from the token's tenant claim (or the deployment tenant in `none` mode). Four layers keep tenants apart, so a mistake in one still leaves the others:
+A deployment serves one or more tenants, and each request runs in exactly one: the caller's, taken from the token's tenant claim (or the deployment tenant in `none` mode). Three layers keep tenants apart, so a mistake in one still leaves the others:
 
 1. **Every query names the tenant.** The catalogue, the graph and the audit tables are always read and written with the caller's tenant in the `WHERE` clause, and Qdrant searches carry a required tenant condition.
-2. **The database refuses mixed rows.** Composite foreign keys on `(tenant, id)` mean an edge, evidence row or concept source cannot point at another tenant's row.
-3. **The catalogue is checked after the vector search.** Each hit's tenant is read from its catalogue row, never from the vector's payload, and a hit from another tenant is dropped and counted in `opencg_wrong_tenant_hits_total`, which should always read zero.
-4. **The policy checks it again.** OPA denies an entity whose tenant is not the caller's, before it looks at roles or classification.
+2. **The catalogue is checked after the vector search.** Each hit's tenant is read from its catalogue row, never from the vector's payload, and a hit from another tenant is dropped and counted in `opencg_wrong_tenant_hits_total`, which should always read zero.
+3. **The policy checks it again.** OPA denies an entity whose tenant is not the caller's, before it looks at roles or classification.
 
 Ingestion takes the tenant as an argument, never from configuration, so a run for one tenant cannot write into another.
 

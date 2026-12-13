@@ -31,7 +31,6 @@ admin-cli
 broker
 opencg-admin-ui
 opencg-smoke
-opencg-smoke-acme
 opencg-smoke-legal
 opencg-smoke-prune
 opencg-smoke-reader
@@ -180,10 +179,10 @@ done
 # seeded user is matched by username or by email, since either may have been
 # edited while the dev-only password stayed.
 dev=""
-for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal opencg-smoke-prune opencg-smoke-acme; do
+for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal opencg-smoke-prune; do
 	LC_ALL=C grep -qx "[^$sep]*$sep$smoke${sep}true" "$work/clients" && dev="$dev client $smoke (enabled),"
 done
-for user in alice bob carol dave; do
+for user in alice bob carol; do
 	kc get users -r "$realm" -q "username=$user" -q exact=true --fields id --format json >"$work/user.json"
 	if grep -q '"id"' "$work/user.json"; then
 		dev="$dev user $user,"

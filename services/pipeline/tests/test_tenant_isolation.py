@@ -1,4 +1,4 @@
-"""Every route acts only for the caller's tenant (add-multi-tenancy, 7.1 and 7.2).
+"""Every route acts only for the caller's tenant (add-multi-tenancy-foundations, 7.1 and 7.2).
 
 An `acme` caller on a deployment whose own tenant is `default` calls each
 catalogue, vector and graph route. A recording proxy sits on every store the

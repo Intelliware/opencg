@@ -1,4 +1,4 @@
-"""A tenant-aware in-memory graph store (add-multi-tenancy, 7.1).
+"""A tenant-aware in-memory graph store (add-multi-tenancy-foundations, 7.1).
 
 One `OntologyFakeStore` per tenant, routed by the `tenant` keyword every store
 method takes. Both tenants hold the same source URI, concept name and ids, so a

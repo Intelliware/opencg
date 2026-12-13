@@ -34,7 +34,6 @@ EXPECTED_CLIENTS = [
     "broker",
     "opencg-admin-ui",
     "opencg-smoke",
-    "opencg-smoke-acme",
     "opencg-smoke-legal",
     "opencg-smoke-prune",
     "opencg-smoke-reader",
@@ -99,11 +98,9 @@ DEV_ENV = {
         "OPENCG__SMOKE__CLIENT_SECRET",
         "OPENCG__SMOKE_READER__CLIENT_SECRET",
         "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
-        "OPENCG__SMOKE_ACME__CLIENT_SECRET",
         "OPENCG__IDP__ALICE_PASSWORD",
         "OPENCG__IDP__BOB_PASSWORD",
         "OPENCG__IDP__CAROL_PASSWORD",
-        "OPENCG__IDP__DAVE_PASSWORD",
     )
 }
 
@@ -457,7 +454,7 @@ def test_restrict_fails_when_it_cannot_read_every_client(fake: Path) -> None:
     (fake / "clients.json").write_text(text)
     p = run_restrict(fake)
     assert p.returncode == 1
-    assert "read 12 clients but Keycloak listed 13" in p.stderr
+    assert "read 11 clients but Keycloak listed 12" in p.stderr
 
 
 def test_restrict_fails_on_a_client_without_a_clientid(fake: Path) -> None:
@@ -588,7 +585,7 @@ def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
     fake: Path,
 ) -> None:
     write_clients(fake, realm_clients(smoke_enabled=True))
-    for user in ("alice", "bob", "carol", "dave"):
+    for user in ("alice", "bob", "carol"):
         write_user(fake, user, f"{user}@example.com")
     p = run_restrict(fake)
     assert p.returncode == 1
@@ -599,11 +596,9 @@ def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
         "client opencg-smoke-reader (enabled)",
         "client opencg-smoke-legal (enabled)",
         "client opencg-smoke-prune (enabled)",
-        "client opencg-smoke-acme (enabled)",
         "user alice",
         "user bob",
         "user carol",
-        "user dave",
     ):
         assert item in p.stderr, item
     assert "recreate the keycloak database" in p.stderr
@@ -611,13 +606,7 @@ def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
 
 
 @pytest.mark.parametrize(
-    "smoke",
-    [
-        "opencg-smoke-reader",
-        "opencg-smoke-legal",
-        "opencg-smoke-prune",
-        "opencg-smoke-acme",
-    ],
+    "smoke", ["opencg-smoke-reader", "opencg-smoke-legal", "opencg-smoke-prune"]
 )
 def test_restrict_catches_a_dev_realm_with_opencg_smoke_disabled(fake: Path, smoke: str) -> None:
     objects = realm_clients()
@@ -660,12 +649,12 @@ def test_restrict_catches_a_dev_user_whose_username_changed(fake: Path) -> None:
 def test_restrict_checks_every_seeded_dev_user() -> None:
     seeded = json.loads((REPO / "infra" / "keycloak" / "realm-opencg-dev-users.json").read_text())
     users = [(u["username"], u["email"]) for u in seeded["users"]]
-    assert users == [(n, f"{n}@example.com") for n in ("alice", "bob", "carol", "dave")]
-    assert "for user in alice bob carol dave; do" in RESTRICT.read_text()
+    assert users == [(n, f"{n}@example.com") for n in ("alice", "bob", "carol")]
+    assert "for user in alice bob carol; do" in RESTRICT.read_text()
 
 
 def test_restrict_leaves_other_users_alone(fake: Path) -> None:
-    write_user(fake, "erin", "alice@corp.example.org")
+    write_user(fake, "dave", "alice@corp.example.org")
     p = run_restrict(fake)
     assert p.returncode == 0, p.stderr
 
