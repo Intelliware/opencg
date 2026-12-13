@@ -33,7 +33,8 @@ const NO_ENDPOINT = "Set OPENCG__MCP__PUBLIC_URL first, so the button knows wher
 const CHECK_PROMPT = "Using opencg, what does the catalogue say about <a topic you work on>?";
 
 function Mono({ children }: { children: ReactNode }) {
-  return <code className="font-mono">{children}</code>;
+  // File paths and URLs have no spaces; they break anywhere rather than widen a phone.
+  return <code className="break-all font-mono">{children}</code>;
 }
 
 function Steps({ children }: { children: ReactNode }) {
