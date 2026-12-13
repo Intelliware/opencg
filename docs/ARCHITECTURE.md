@@ -2,6 +2,49 @@
 
 This page explains how openCG is built: the retrieval pipeline, the services and stores, the data model, and the rules the system enforces. Read it to understand the design or before changing it. To run the stack, see [`OPERATIONS.md`](./OPERATIONS.md); for every endpoint, see [`API.md`](./API.md).
 
+## The reference architecture
+
+openCG was designed against a layered reference architecture for enterprise context engineering: the idea that an AI tool needs more than a vector database, and that each layer between your sources and the model should have its own contract, telemetry and owner. The diagram shows the layers; the table says which openCG component implements each one, and whether it is built yet.
+
+```mermaid
+flowchart TB
+  src["Sources and ingestion"]
+  stores["Catalogue, vectors and graph"]
+  idn["Identity"]
+  ret["Retrieval, entitlement and assembly"]
+  aud["Audit"]
+  mdl["Model providers"]
+  obs["Observability"]
+  mcp["MCP surface"]
+  enr["Background enrichment"]
+  ai["AI tools"]
+  src --> stores
+  enr --> stores
+  stores --> ret
+  idn --> ret
+  ret --> aud
+  ret --> mcp
+  mcp --> ai
+  mdl -.-> src
+  mdl -.-> ret
+  obs -.-> src
+  obs -.-> ret
+  obs -.-> mcp
+```
+
+| Layer | What it is for | In openCG | State |
+|---|---|---|---|
+| Sources and ingestion | Pull documents from where they live and cut them into chunks with metadata | The ingestion service and its connectors; Git is built, more are on the roadmap | Built: Git. Planned: [`ROADMAP.md`](../ROADMAP.md#add-custom-api-connector) |
+| Catalogue, vectors and graph | Store what was ingested so it can be searched and reasoned over | Postgres (catalogue and full text), Apache AGE (graph) and Qdrant (vectors) | Built |
+| Identity | Say who is asking | OIDC access tokens, or a stub identity in `none` mode | Built |
+| Retrieval, entitlement and assembly | Find relevant passages, remove what the caller may not see, fit the rest to a token budget | The pipeline service's stages, with OPA deciding entitlement; the intent stage is not built | Built. Planned: [`ROADMAP.md`](../ROADMAP.md#add-intent-classifier) |
+| Audit | Record what was returned and why | The append-only audit log in Postgres | Built |
+| Model providers | Supply embeddings, chat and reranking from interchangeable servers | Ollama and an OpenAI-compatible server; see [`MODEL_PROVIDERS.md`](./MODEL_PROVIDERS.md) | Built |
+| Observability | Show what each stage did, how long it took and what it cost | OpenTelemetry in every service; Prometheus, Tempo and Grafana in an opt-in overlay | Built |
+| MCP surface | Give any AI tool one standard way in | The MCP server | Built |
+| Background enrichment | Keep the graph and metadata fresh without a new ingest | Ingest-time extraction exists; the continuous worker is not built | Planned: [`ROADMAP.md`](../ROADMAP.md#add-background-enrichment) |
+| Cache and event streams | Speed up repeat work and carry events between services | Valkey holds admin UI sessions only; cache and streams are not used | Not planned: nothing yet needs them, and each adds an operational burden |
+
 ## The retrieval pipeline
 
 Every request from an AI tool runs the same stages in order. Each stage answers one question, and each is independently testable, observable and replaceable.
