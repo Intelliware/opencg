@@ -9,7 +9,7 @@ Each fact lives in one place, and everything else links to it.
 | Document | Reader | Holds |
 |---|---|---|
 | `README.md` | Someone deciding whether to use openCG, and trying it for the first time | What it is and why, a Quickstart, how it works, how to connect AI tools, and links to everything else |
-| `docs/*.md` | Operators and integrators | Reference and how-to material: architecture, API, MCP, operations, the demo |
+| `docs/*.md` | Operators, integrators and admin UI users | Reference and how-to material: architecture, API, MCP, operations, the admin UI, the demo |
 | `CONTRIBUTING.md` | Contributors | Setup, the OpenSpec workflow, tests, pull requests |
 | `openspec/` | Contributors and reviewers | Proposals, designs and the specifications |
 | `CHANGELOG.md`, `ROADMAP.md` | Everyone | What shipped and what is next. Project history belongs here, not in the README |

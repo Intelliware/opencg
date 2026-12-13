@@ -68,3 +68,27 @@ describe("RunNowPanel", () => {
     );
   });
 });
+
+describe("RunNowPanel as the palette's landing point", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("focuses the repository field when it mounts with #run-now", () => {
+    window.history.replaceState(null, "", "/ingestion#run-now");
+    render(<RunNowPanel />);
+    expect(document.activeElement).toBe(screen.getByLabelText("Repository URL"));
+  });
+
+  it("leaves focus alone on an ordinary visit", () => {
+    window.history.replaceState(null, "", "/ingestion");
+    render(<RunNowPanel />);
+    expect(document.activeElement).not.toBe(screen.getByLabelText("Repository URL"));
+  });
+
+  it("carries the ids the palette and links aim at", () => {
+    render(<RunNowPanel />);
+    expect(screen.getByLabelText("Repository URL")).toHaveAttribute("id", "run-now-repo-url");
+    expect(document.getElementById("run-now")).toContainElement(screen.getByLabelText("Repository URL"));
+  });
+});

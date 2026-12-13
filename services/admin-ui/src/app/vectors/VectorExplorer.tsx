@@ -12,6 +12,7 @@ import type { VectorSearchResult } from "@/lib/api";
 import { PermissionDenied } from "@/components/PermissionDenied";
 import { summarizeCost } from "@/lib/cost";
 import { checkProxyAuth } from "@/lib/proxy-client";
+import { VECTOR_SEARCH_FAILED, VECTOR_TOP_K } from "@/lib/search";
 
 type SearchOutcome =
   | { kind: "ok"; result: VectorSearchResult }
@@ -49,17 +50,36 @@ function vectorCost(r: VectorSearchResult) {
   return summarizeCost(r.cost_usd, vectorUsage(r));
 }
 
-export function VectorExplorer() {
-  const [query, setQuery] = useState("");
-  const [topK, setTopK] = useState(20);
+export interface VectorExplorerProps {
+  /** A search the server already ran, from the palette's `?q=` hand-off. */
+  initialQuery?: string;
+  initialResult?: VectorSearchResult;
+  initialError?: string;
+  /** The action a 403 named, for the inline permission notice. */
+  initialDenied?: string;
+  /** `initialQuery` came from a link outside the admin UI, so it was not run. */
+  initialHeld?: boolean;
+}
+
+export function VectorExplorer({
+  initialQuery = "",
+  initialResult,
+  initialError,
+  initialDenied,
+  initialHeld = false,
+}: VectorExplorerProps = {}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [held, setHeld] = useState(initialHeld);
+  const [topK, setTopK] = useState(VECTOR_TOP_K);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [denied, setDenied] = useState<string | null>(null);
-  const [response, setResponse] = useState<VectorSearchResult | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [denied, setDenied] = useState<string | null>(initialDenied ?? null);
+  const [response, setResponse] = useState<VectorSearchResult | null>(initialResult ?? null);
 
   const executeSearch = async (searchQuery: string) => {
     if (!searchQuery.trim()) return;
     setBusy(true);
+    setHeld(false);
     setError(null);
     setDenied(null);
     const outcome = await runSearch(searchQuery.trim(), topK);
@@ -71,7 +91,7 @@ export function VectorExplorer() {
       return;
     }
     if (outcome.kind === "failed") {
-      setError("Search failed — see pipeline logs.");
+      setError(VECTOR_SEARCH_FAILED);
       setResponse(null);
       return;
     }
@@ -91,17 +111,20 @@ export function VectorExplorer() {
 
   return (
     <div>
-      <form onSubmit={submit} className="mb-3 flex items-center gap-2">
+      <form onSubmit={submit} className="mb-3 flex flex-wrap items-center gap-2">
         <Input
           name="query"
+          aria-label="Search the catalogue"
+          data-page-search
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search the catalogue…"
-          className="flex-1"
+          className="min-w-0 flex-1 basis-56"
         />
         <Input
           type="number"
           name="top_k"
+          aria-label="Number of results"
           value={topK}
           min={1}
           max={100}
@@ -113,14 +136,19 @@ export function VectorExplorer() {
         </Button>
       </form>
 
+      {held ? (
+        <p className="mb-3 text-sm text-fg-muted">
+          This search came from a link outside the admin UI, so it hasn&rsquo;t run. Press Search to run it.
+        </p>
+      ) : null}
       {denied ? <PermissionDenied action={denied} className="mb-3" /> : null}
       {error ? (
-        <div className="p-3 text-red-600 dark:text-red-400">{error}</div>
+        <div className="p-3 text-danger-fg">{error}</div>
       ) : null}
 
       {response ? (
         <>
-          <div className="mb-2 flex gap-4 text-xs text-muted-foreground">
+          <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <span>
               {response.hits.length} hit{response.hits.length === 1 ? "" : "s"}
             </span>

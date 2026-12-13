@@ -48,6 +48,8 @@ export interface McpConfig {
   httpToken: string | null;
   /** Bearer credential for the stdio transport in `oidc` mode. */
   stdioToken: string | null;
+  /** `opencg/lookup_graph` is offered (OPENCG__MCP__GRAPH_LOOKUP, default on). */
+  graphLookup: boolean;
 }
 
 export const MIGRATION_DOC = "the migration section of docs/OPERATIONS.md";
@@ -65,6 +67,18 @@ function str(env: Env, name: string): string {
 
 function withDefault(env: Env, name: string, fallback: string): string {
   return str(env, name) || fallback;
+}
+
+/**
+ * A strict on/off switch: unset or empty gives `fallback`; `true` or `false` in
+ * any case; anything else refuses to start, so a typo can't leave a tool on.
+ */
+function bool(env: Env, name: string, fallback: boolean): boolean {
+  const value = str(env, name).toLowerCase();
+  if (value === "") return fallback;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new ConfigError(`${name} must be true or false (got ${JSON.stringify(env[name])})`);
 }
 
 function csv(value: string): string[] {
@@ -113,6 +127,7 @@ export const KEYCLOAK_ONLY_VARIABLES: readonly string[] = [
   "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
   "OPENCG__KEYCLOAK__DB_PASSWORD",
   "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+  "OPENCG__SMOKE_PRUNE__CLIENT_SECRET",
   "OPENCG__SMOKE_READER__CLIENT_SECRET",
   "OPENCG__SMOKE__CLIENT_SECRET",
 ];
@@ -148,8 +163,8 @@ export function keycloakOnlyMessage(names: string[], environment: string): strin
       : "Refusing to start";
   return (
     `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
-    `Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env into every ` +
-    `service). Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `Keycloak's secrets and belong in .env.keycloak, which only Keycloak and Postgres read, ` +
+    `not in .env. Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
     `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
     `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
   );
@@ -278,5 +293,6 @@ export function loadConfig(env: Env = process.env): McpConfig {
     apiKeys,
     httpToken,
     stdioToken: str(env, "OPENCG__MCP__STDIO_TOKEN") || null,
+    graphLookup: bool(env, "OPENCG__MCP__GRAPH_LOOKUP", true),
   };
 }

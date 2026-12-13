@@ -2,50 +2,191 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Semantic design tokens (design D3). Colours are HSL channel triplets, the
+ * shadcn convention, so Tailwind can apply an alpha with hsl(var(--t) / <a>).
+ * Every colour token under :root has a counterpart under .dark; tokens.test.ts
+ * fails the build otherwise, and checks each pair's contrast in both themes.
+ *
+ * The shadcn names at the end of each block are aliases that keep their
+ * original meaning, so the vendored primitives in src/components/ui/ keep
+ * working. In particular --accent stays a NEUTRAL hover surface: it is the
+ * hover state of every menu item, ghost button and list row, and pointing it
+ * at the brand colour would turn all of them indigo.
+ */
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 243 75% 59%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
+    /* Surfaces */
+    --bg: 0 0% 100%;
+    --bg-subtle: 240 5% 96%;
+    --panel: 0 0% 100%;
+    --elevated: 0 0% 100%;
+    --overlay: 240 10% 4%;
+
+    /* Text */
+    --fg: 240 10% 4%;
+    --fg-muted: 240 4% 36%;
+    --fg-subtle: 240 4% 42%;
+    --fg-dimmed: 240 4% 45%;
+    --fg-on-brand: 0 0% 100%;
+
+    /* Lines */
+    --border: 240 6% 90%;
+    --border-strong: 240 5% 52%;
     --ring: 243 75% 59%;
-    --radius: 0.5rem;
+
+    /* Brand */
+    --brand: 243 75% 59%;
+    --brand-hover: 243 61% 50%;
+    --brand-subtle: 243 75% 96%;
+
+    /* Status */
+    --success: 161 94% 30%;
+    --success-fg: 163 94% 24%;
+    --success-subtle: 152 81% 96%;
+    /* Deeper than amber-500: a status dot carries meaning, so it needs 3:1
+       against the surface, which amber at 50% lightness cannot reach. */
+    --warning: 32 92% 42%;
+    --warning-fg: 26 90% 33%;
+    --warning-subtle: 48 100% 96%;
+    --danger: 0 72% 51%;
+    --danger-fg: 0 74% 42%;
+    --danger-subtle: 0 86% 97%;
+    --info: 221 83% 53%;
+    --info-fg: 224 76% 44%;
+    --info-subtle: 214 100% 97%;
+
+    /* Charts */
+    --chart-1: 243 75% 59%;
+    --chart-2: 173 80% 32%;
+    --chart-3: 26 90% 44%;
+    --chart-4: 330 74% 48%;
+    --chart-5: 199 89% 38%;
+
+    /* shadcn aliases — same names, same meanings */
+    --background: var(--bg);
+    --foreground: var(--fg);
+    --card: var(--panel);
+    --card-foreground: var(--fg);
+    --popover: var(--elevated);
+    --popover-foreground: var(--fg);
+    --primary: var(--brand);
+    --primary-foreground: var(--fg-on-brand);
+    --secondary: var(--bg-subtle);
+    --secondary-foreground: var(--fg);
+    --muted: var(--bg-subtle);
+    --muted-foreground: var(--fg-muted);
+    --accent: var(--bg-subtle);
+    --accent-foreground: var(--fg);
+    --destructive: var(--danger);
+    --destructive-foreground: 0 0% 100%;
+    --input: var(--border-strong);
   }
 
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 5.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 234 89% 74%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 50.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
+    /* Surfaces — elevation reads as a lighter tint, not a heavier shadow */
+    --bg: 240 10% 4%;
+    --bg-subtle: 240 4% 16%;
+    --panel: 240 10% 6%;
+    --elevated: 240 9% 10%;
+    --overlay: 240 10% 2%;
+
+    /* Text */
+    --fg: 0 0% 98%;
+    --fg-muted: 240 5% 70%;
+    --fg-subtle: 240 5% 66%;
+    --fg-dimmed: 240 5% 62%;
+    --fg-on-brand: 240 10% 6%;
+
+    /* Lines */
+    --border: 240 4% 16%;
+    --border-strong: 240 5% 46%;
     --ring: 234 89% 74%;
+
+    /* Brand */
+    --brand: 234 89% 74%;
+    --brand-hover: 234 89% 80%;
+    --brand-subtle: 243 47% 20%;
+
+    /* Status */
+    --success: 158 64% 52%;
+    --success-fg: 158 64% 52%;
+    --success-subtle: 166 91% 9%;
+    --warning: 43 96% 56%;
+    --warning-fg: 43 96% 56%;
+    --warning-subtle: 28 92% 14%;
+    --danger: 0 91% 71%;
+    --danger-fg: 0 91% 71%;
+    --danger-subtle: 0 75% 15%;
+    --info: 213 94% 68%;
+    --info-fg: 213 94% 68%;
+    --info-subtle: 226 57% 21%;
+
+    /* Charts */
+    --chart-1: 234 89% 74%;
+    --chart-2: 172 66% 50%;
+    --chart-3: 43 96% 56%;
+    --chart-4: 330 81% 70%;
+    --chart-5: 199 89% 60%;
+
+    /* shadcn aliases — same names, same meanings */
+    --background: var(--bg);
+    --foreground: var(--fg);
+    --card: var(--panel);
+    --card-foreground: var(--fg);
+    --popover: var(--elevated);
+    --popover-foreground: var(--fg);
+    --primary: var(--brand);
+    --primary-foreground: var(--fg-on-brand);
+    --secondary: var(--bg-subtle);
+    --secondary-foreground: var(--fg);
+    --muted: var(--bg-subtle);
+    --muted-foreground: var(--fg-muted);
+    --accent: var(--bg-subtle);
+    --accent-foreground: var(--fg);
+    --destructive: var(--danger);
+    --destructive-foreground: 240 10% 6%;
+    --input: var(--border-strong);
+  }
+
+  /*
+   * Shape, spacing, elevation, motion and type. These carry no colour, so they
+   * are theme-independent and live outside the :root / .dark pair.
+   */
+  :root {
+    --radius-sm: 0.25rem;
+    --radius: 0.375rem;
+    --radius-lg: 0.5rem;
+
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.25rem;
+    --space-6: 1.5rem;
+    --space-7: 1.75rem;
+    --space-8: 2rem;
+
+    --shadow-1: 0 1px 2px 0 hsl(240 10% 4% / 0.06);
+    --shadow-2: 0 2px 4px -1px hsl(240 10% 4% / 0.08), 0 1px 2px -1px hsl(240 10% 4% / 0.06);
+    --shadow-3: 0 8px 24px -4px hsl(240 10% 4% / 0.12), 0 2px 6px -2px hsl(240 10% 4% / 0.08);
+
+    --duration-fast: 120ms;
+    --duration-base: 180ms;
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+    --text-xs: 0.75rem;
+    --text-sm: 0.8125rem;
+    --text-base: 0.875rem;
+    --text-md: 1rem;
+    --text-lg: 1.25rem;
+    --text-xl: 1.5rem;
+  }
+
+  .dark {
+    --shadow-1: 0 1px 2px 0 hsl(0 0% 0% / 0.4);
+    --shadow-2: 0 2px 4px -1px hsl(0 0% 0% / 0.45), 0 1px 2px -1px hsl(0 0% 0% / 0.4);
+    --shadow-3: 0 8px 24px -4px hsl(0 0% 0% / 0.55), 0 2px 6px -2px hsl(0 0% 0% / 0.45);
   }
 }
 
@@ -54,7 +195,7 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground text-sm antialiased;
+    @apply bg-background font-sans text-foreground text-sm antialiased;
   }
   code,
   pre {
@@ -65,5 +206,24 @@
   }
   pre {
     @apply overflow-x-auto p-3;
+  }
+}
+
+/*
+ * Reduced motion. Radix's Presence treats `animation-name: none` as "there is
+ * no exit animation" and unmounts immediately, so dismissal keeps working.
+ * The motion tokens collapse too, for anything reading them directly.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
   }
 }
