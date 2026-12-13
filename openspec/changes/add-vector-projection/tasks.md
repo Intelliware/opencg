@@ -22,10 +22,12 @@
 
 ## 4. Smoke and operations
 
-- [ ] 4.1 Add a smoke check in `tests/smoke/run.sh`: a projection of a known query returns points whose IDs equal `/search/vector`'s, with coordinates in range, and records the latency. Verify by reading the check; it runs in task 6.1
-- [ ] 4.2 Describe the sidecar in `docs/ARCHITECTURE.md` (what it receives and why it holds no data) and in `docs/OPERATIONS.md` (health, metrics, what fails when it's down). Verify with `make check-docs`
+- [x] 4.1 Add a smoke check in `tests/smoke/run.sh`: a projection of a known query returns points whose IDs equal `/search/vector`'s, with coordinates in range, and records the latency. Verify by reading the check; it runs in task 6.1
+- [x] 4.2 Describe the sidecar in `docs/ARCHITECTURE.md` (what it receives and why it holds no data) and in `docs/OPERATIONS.md` (health, metrics, what fails when it's down). Verify with `make check-docs`
 
 ## 5. Map view on `/vectors` (admin UI, stacked on #35)
+
+> Not started: PR #35 (`redesign-admin-graph-and-vectors`) is still open, so Open Question 3 applies and a follow-up builder takes this phase after #35 (and #19) merge. Checked on 2026-12-13.
 
 - [ ] 5.1 Confirm both PR #19 (storybook-a11y, `e2e/routes.ts`, `docs/ADMIN_UI.md`, categorical chart tokens) and `redesign-admin-graph-and-vectors` (#35) are merged, and rebase onto `main`; stop and ask the owner if either isn't (Open Question 3). Verify that `/vectors` reads `?q=` and `?k=` on the server and renders `VectorResultGroup`, and that `make storybook-a11y`, `e2e/routes.ts`, `docs/ADMIN_UI.md` and the chart tokens exist
 - [ ] 5.2 Add `src/app/api/proxy/search/vector/projection/route.ts` and `vectorProjection()` in `src/lib/api.ts`, handling auth errors as `/api/proxy/search/vector` does but, unlike `vectorSearch()`, returning the pipeline's status and body instead of `null`, so the handler passes a `503` through with the pipeline's `code` (design D7); add the route to the proxy list in `docs/API.md`. Verify with a vitest of the handler for 200, 401, 503 with `code = "projection_unavailable"` preserved, and 500 mapped to 502

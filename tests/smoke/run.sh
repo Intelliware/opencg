@@ -643,6 +643,24 @@ assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), p
 ' "$SOURCE_PREFIX"
 pass "vector search returned a current-run hit"
 
+say "Vector projection: the map holds the list's hits, in range"
+PROJ_START="$(python3 -c 'import time; print(time.time())')"
+VP="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector/projection" \
+  -H 'content-type: application/json' \
+  -d "{\"query\":\"amber-context protocol $RUN_TOKEN\",\"top_k\":20}")"
+PROJ_MS="$(python3 -c 'import sys, time; print(int((time.time() - float(sys.argv[1])) * 1000))' "$PROJ_START")"
+printf '%s\n%s' "$VS" "$VP" | python3 -c '
+import json, sys
+list_hits = json.loads(sys.stdin.readline())["hits"]
+proj = json.loads(sys.stdin.read())
+assert proj["method"] in ("umap", "pca", "none"), proj["method"]
+assert [p["entity_id"] for p in proj["points"]] == [h["entity_id"] for h in list_hits], "map and list disagree"
+coords = [proj["query_point"]["x"], proj["query_point"]["y"]]
+coords += [c for p in proj["points"] for c in (p["x"], p["y"])]
+assert all(-1 <= c <= 1 for c in coords), "coordinates out of range"
+'
+pass "projection of the same query matched /search/vector (${PROJ_MS} ms, ${#VP} bytes)"
+
 # Supersession (add-supersession-aware-retrieval): fee-schedule-v1.md declares
 # superseded_by, fee-schedule.md declares supersedes. Earlier runs' copies live in
 # other repositories, so they never link to this run's.

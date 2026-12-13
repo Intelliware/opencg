@@ -844,6 +844,16 @@ curl -X POST http://localhost:8000/search/vector \
 
 Results are fused across every source collection by Reciprocal Rank Fusion. `top_k` is server-capped at 100.
 
+### The projector
+
+`POST /search/vector/projection` returns the same hits as a 2D map: each hit gets an `x` and `y` in [-1, 1], so close points are similar passages. The pipeline asks the `projector` service, a small container with no host port, to lay the vectors out. It sends vectors only, never IDs, titles or text, and the projector has no secrets.
+
+1. Check it's up with `docker compose --profile dev ps projector`. It reports healthy once its first (slow) start-up compile finishes, which can take about a minute.
+2. Watch it in the observability overlay: the `projector` Prometheus job exposes `opencg_projection_requests_total{method,outcome}` and `opencg_projection_seconds`, and the pipeline's `opencg_projection_calls_total{outcome}` counts `ok`, `empty` and `unavailable`.
+3. If it's down or slow (over `OPENCG__PROJECTOR__TIMEOUT_S`, default 10 seconds), the route answers `503` with code `projection_unavailable`. Search, retrieval and ingestion are unaffected.
+
+The map uses UMAP from 10 hits, PCA from 3 to 9, and fixed positions for 1 or 2. The same search gives the same map.
+
 ## Entity browse and tombstone
 
 Browse via the admin UI (`/entities` with filters) or directly:
