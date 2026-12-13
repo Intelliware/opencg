@@ -448,6 +448,9 @@ services:
       OPENCG__INGESTION__GIT__ALLOWED_HOSTS:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS:
       OPENCG__INGESTION__SCHEDULER__ENABLED:
+      # Ingest events for the enrichment worker (best-effort publish).
+      OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      OPENCG__ENRICHMENT__ENABLED:
       OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED:
       OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS:
       OPENCG__GRAPH__DOCUMENT_LINKS__FRONT_MATTER_KEYS:
@@ -488,6 +491,49 @@ services:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__INGESTION__HOST_PORT:-8100}:8100"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8100/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    profiles: [dev]
+
+  # Background enrichment worker: a freshness sweep, the ingest-event stream and
+  # (when enabled) relationship inference. Same image as ingestion, no
+  # multiprocess metrics. /healthz and /metrics are unauthenticated, so the host
+  # port binds loopback only, like OPA and Prometheus.
+  enrichment-worker:
+    build:
+      context: ../..
+      dockerfile: services/ingestion/Dockerfile
+    image: opencg/ingestion:local
+    command: ["uv", "run", "--package", "opencg-ingestion", "opencg-ingest", "worker"]
+    environment:
+      <<: *opencg-python-env
+      OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      OPENCG__PROVIDERS__CHAT__PROVIDER:
+      OPENCG__PROVIDERS__CHAT__BASE_URL:
+      OPENCG__PROVIDERS__CHAT__MODEL:
+      OPENCG__PROVIDERS__CHAT__API_KEY:
+      OPENCG__PROVIDERS__CHAT__ADAPTER:
+      OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE:
+      OPENCG__ENRICHMENT__ENABLED:
+      OPENCG__ENRICHMENT__STREAM__VISIBILITY_TIMEOUT_SECONDS:
+      OPENCG__ENRICHMENT__STREAM__MAX_ATTEMPTS:
+      OPENCG__ENRICHMENT__FRESHNESS__INTERVAL_MINUTES:
+      OPENCG__ENRICHMENT__FRESHNESS__STALE_AFTER_DAYS:
+      OPENCG__ENRICHMENT__INFERENCE__ENABLED:
+      OPENCG__ENRICHMENT__INFERENCE__INTERVAL_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__RECENT_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_DOCUMENTS_PER_RUN:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_CONCEPTS:
+      OPENCG__ENRICHMENT__INFERENCE__TIMEOUT_SECONDS:
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey:   { condition: service_healthy }
+      otel-collector: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8190/healthz"]
       interval: 5s
       timeout: 5s
       retries: 30

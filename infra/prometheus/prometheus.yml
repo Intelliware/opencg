@@ -20,6 +20,11 @@ scrape_configs:
     static_configs:
       - targets: ["ingestion:8100"]
 
+  # The enrichment worker: a single process with its own registry.
+  - job_name: enrichment-worker
+    static_configs:
+      - targets: ["enrichment-worker:8190"]
+
   # The MCP server's HTTP port; /metrics needs no bearer token.
   - job_name: mcp-server
     static_configs:
