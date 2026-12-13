@@ -29,9 +29,12 @@ def item(
     size: str = "S",
     caps: str = "ingestion",
     depends: str = "none",
-    extra: str = "",
+    extra: str | None = None,
     body: str = "**Problem:** p.\n\n**Scope:** s.",
 ) -> str:
+    if extra is None:
+        started = status in ("proposed", "in-progress")
+        extra = f"- **Change:** [proposal](./openspec/changes/{id_}/proposal.md)" if started else ""
     return (
         f"### {id_}\n\n- **Status:** {status}\n- **Size:** {size}\n- **Capabilities:** {caps}\n"
         f"- **Depends on:** {depends}\n- **Source:** test\n{extra}\n{body}\n\n"
@@ -43,10 +46,16 @@ def repo(tmp_path: Path):
     (tmp_path / "openspec" / "specs" / "ingestion").mkdir(parents=True)
     (tmp_path / "openspec" / "changes" / "archive").mkdir(parents=True)
 
-    def build(roadmap: str, in_flight=(), archived=()):
+    def build(roadmap: str, in_flight=(), archived=(), proposal=None):
         (tmp_path / "ROADMAP.md").write_text("# Roadmap\n\n## How\n\ntext\n\n" + roadmap)
         for name in in_flight:
-            (tmp_path / "openspec" / "changes" / name).mkdir()
+            change = tmp_path / "openspec" / "changes" / name
+            change.mkdir(exist_ok=True)
+            text = proposal if proposal is not None else (
+                f"Roadmap item: [`{name}`](../../../ROADMAP.md#{name})\n\n## Why\n\nw\n"
+            )
+            if text:
+                (change / "proposal.md").write_text(text)
         for name in archived:
             (tmp_path / "openspec" / "changes" / "archive" / f"2026-11-27-{name}").mkdir()
         return cr.check(tmp_path)
@@ -107,7 +116,41 @@ def test_capability_from_in_flight_change_is_allowed(repo, tmp_path):
     roadmap = (
         "## Now\n\n" + item("add-a", status="proposed") + item("add-b", caps="identity-access")
     )
-    assert repo(roadmap) == []
+    assert repo(roadmap, in_flight=["add-a"]) == []
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ("", "link the proposal"),
+        ("- **Change:** openspec/changes/add-a/", "link the proposal"),
+        ("- **Change:** [proposal](./openspec/changes/add-b/proposal.md)", "link the proposal"),
+    ],
+)
+def test_started_item_without_change_link_fails(repo, extra, expected):
+    problems = repo("## Now\n\n" + item("add-a", status="proposed", extra=extra), in_flight=["add-a"])
+    assert any(expected in p for p in problems), problems
+
+
+def test_ready_item_with_change_link_fails(repo):
+    extra = "- **Change:** [proposal](./openspec/changes/add-a/proposal.md)"
+    problems = repo("## Now\n\n" + item("add-a", extra=extra))
+    assert any("remove the Change field" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("proposal", "expected"),
+    [
+        ("", "proposal.md is missing"),
+        ("Roadmap item `add-a`.\n\n## Why\n\nw\n", "link the roadmap item"),
+        ("Roadmap item: [`add-a`](../../../ROADMAP.md#add-b)\n", "link the roadmap item"),
+    ],
+)
+def test_proposal_without_roadmap_link_fails(repo, proposal, expected):
+    problems = repo(
+        "## Now\n\n" + item("add-a", status="in-progress"), in_flight=["add-a"], proposal=proposal
+    )
+    assert any(expected in p for p in problems), problems
 
 
 @pytest.mark.parametrize("status", ["proposed", "in-progress"])

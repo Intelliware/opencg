@@ -1,3 +1,5 @@
+Roadmap item: [`add-mcp-connect-page`](../../../ROADMAP.md#add-mcp-connect-page)
+
 ## Why
 
 Roadmap item `add-mcp-connect-page` (Next band). It sits outside the Now programme (the benchmark) because the owner asked for it on 2026-12-13: connecting an AI tool is the first thing a new user of a deployment does, and the admin UI is where they land.

@@ -13,6 +13,8 @@ Rules:
 - capabilities exist in openspec/specs/ or an in-flight change, or are `new: <name>`;
 - `Depends on` is `none` or roadmap / archived change IDs;
 - proposed / in-progress items have openspec/changes/<id>/; ready items don't;
+- proposed / in-progress items link their proposal in a Change field, and the
+  proposal links back to the item; ready items have no Change field;
 - no item's change is archived (openspec/changes/archive/<date>-<id>/);
 - every in-flight change has an item.
 
@@ -28,12 +30,21 @@ from pathlib import Path
 
 BANDS = ("Now", "Next", "Later")
 REQUIRED = ("Status", "Size", "Capabilities", "Depends on", "Source")
-OPTIONAL = ("Owner", "Issue")
+OPTIONAL = ("Owner", "Issue", "Change")
 STATUSES = ("ready", "proposed", "in-progress")
 SIZES = ("S", "M", "L")
 ID_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 FIELD_RE = re.compile(r"^- \*\*(?P<name>[^*]+?):\*\*\s*(?P<value>.*)$")
 ARCHIVED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(?P<id>.+)$")
+LINK_RE = re.compile(r"\[[^\]]+\]\((?P<target>[^)\s]+)\)")
+
+
+def change_link(item_id: str) -> str:
+    return f"./openspec/changes/{item_id}/proposal.md"
+
+
+def roadmap_link(item_id: str) -> str:
+    return f"../../../ROADMAP.md#{item_id}"
 
 
 @dataclass
@@ -79,6 +90,26 @@ def _paragraph_after(body: str, marker: str) -> str | None:
     # The parser drops blank lines, so the paragraph ends at the next **Label:** line.
     text = re.split(r"\n\*\*[^*\n]+:\*\*", body[start + len(marker) :], maxsplit=1)[0]
     return text.strip()
+
+
+def _link_problems(where: str, item: Item, proposal: Path) -> list[str]:
+    """A started item and its proposal must link to each other."""
+    problems: list[str] = []
+    m = LINK_RE.search(item.fields.get("Change", ""))
+    if not m or m["target"] != change_link(item.id):
+        problems.append(
+            f"{where}: link the proposal: "
+            f"'- **Change:** [proposal]({change_link(item.id)})'"
+        )
+    rel = f"openspec/changes/{item.id}/proposal.md"
+    if not proposal.is_file():
+        problems.append(f"{rel} is missing; write the proposal")
+    elif f"]({roadmap_link(item.id)})" not in proposal.read_text(encoding="utf-8"):
+        problems.append(
+            f"{rel}: link the roadmap item at the top: "
+            f"'Roadmap item: [`{item.id}`]({roadmap_link(item.id)})'"
+        )
+    return problems
 
 
 def check(root: Path) -> list[str]:
@@ -176,6 +207,10 @@ def check(root: Path) -> list[str]:
             )
         elif status == "ready" and item.id in in_flight:
             problems.append(f"{where}: openspec/changes/{item.id}/ exists; set Status to proposed")
+        elif status in ("proposed", "in-progress"):
+            problems += _link_problems(where, item, changes_dir / item.id / "proposal.md")
+        if status == "ready" and "Change" in item.fields:
+            problems.append(f"{where}: is ready, so it has no change yet; remove the Change field")
 
     for name in sorted(in_flight - set(ids)):
         problems.append(

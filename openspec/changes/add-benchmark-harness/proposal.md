@@ -1,3 +1,5 @@
+Roadmap item: [`add-benchmark-harness`](../../../ROADMAP.md#add-benchmark-harness)
+
 ## Why
 
 Roadmap item `add-benchmark-harness` (Now band, second in the benchmark programme, after `add-demo-corpus`). Nothing measures whether openCG answers better than the same model with no documents, with long context, or with plain RAG. There is no scored evaluation set, no retrieval or answer scoring, and so no way to show that any change helps. Every later item in the Now band (`improve-retrieval-basics`, `add-rerank-and-compression`, `add-answerability-check`, `add-supersession-aware-retrieval`, `add-graph-enriched-retrieval`) is kept or dropped on a benchmark row, so this harness has to exist, with a committed method and a published baseline, before any of them starts.

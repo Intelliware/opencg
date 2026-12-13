@@ -5,7 +5,7 @@ What openCG plans to build, and what to pick up next. Shipped work is recorded i
 ## How to use this roadmap
 
 - **Pick an item** with status `ready`, preferably from **Now**. Check its `Depends on`.
-- **Start it:** read the item, the summary at the top of its band and its dependencies; the proposal builds on them and stays within the item's Scope (change the item in the same pull request if it must grow). Run `openspec new change <id>` (the item's heading is the change name), write the proposal, and in the same pull request set the item to `proposed` and add `Owner`.
+- **Start it:** read the item, the summary at the top of its band and its dependencies; the proposal builds on them and stays within the item's Scope (change the item in the same pull request if it must grow). Run `openspec new change <id>` (the item's heading is the change name), write the proposal, and in the same pull request set the item to `proposed`, add `Owner`, and link the two: add `- **Change:** [proposal](./openspec/changes/<id>/proposal.md)` to the item, and start the proposal with ``Roadmap item: [`<id>`](../../../ROADMAP.md#<id>)``.
 - **Build it:** once the owner approves the proposal, set the item to `in-progress`.
 - **Finish it:** the pull request that runs `openspec archive <id>` deletes the item from this file.
 - **Drop or split it:** delete or replace the item and give the reason in the pull request. To abandon a started change, delete its `openspec/changes/<id>/` folder and set the item back to `ready`.
@@ -17,6 +17,7 @@ Each item has:
 - `Status`: `ready`, `proposed` or `in-progress`;
 - `Size`: `S` about a day, `M` under a week, `L` larger (split it first);
 - `Capabilities` (from `openspec/specs/`, or `new: <name>`), `Depends on`, and `Source`;
+- `Change`, a link to the proposal, once the item is `proposed` or `in-progress`;
 - optionally `Owner` and `Issue`;
 - a **Problem** and a **Scope**.
 
@@ -38,6 +39,7 @@ Each item has:
 - **Depends on:** add-demo-corpus
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-benchmark-harness/proposal.md)
 
 **Problem:** nothing measures whether openCG answers better than the same model with no documents, with long context, or with plain RAG. There is no golden set, no retrieval or answer scoring, and so no way to show that any change helps.
 
@@ -58,6 +60,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** add-foundation 5.6
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-rerank-and-compression/proposal.md)
 
 **Problem:** retrieval skips pipeline stage 5. Fused results go straight to assembly, which only trims to the token budget.
 
@@ -71,6 +74,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-graph-entitlement
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-document-links/proposal.md)
 
 **Problem:** links that documents declare (front-matter references such as the corpus's `refers_to`, and Markdown links) never reach the graph, so a methodology and its parameter schedule are unrelated as far as openCG knows. Agents also can't use `traverse_graph`, because no MCP tool finds a concept or document ID.
 
@@ -96,6 +100,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** auto-ontology evaluation (2026-11-27)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-answerability-check/proposal.md)
 
 **Problem:** retrieval always returns its best fragments, even when nothing in the catalogue covers the question, so agents answer from weak context instead of saying they can't.
 
@@ -109,6 +114,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-benchmark-harness, improve-retrieval-basics
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-supersession-aware-retrieval/proposal.md)
 
 **Problem:** when a document is replaced by a newer version, both compete in retrieval, so an agent can quote a superseded value (for example an old fee) next to the current one.
 
@@ -122,6 +128,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-benchmark-harness
 - **Source:** benchmark programme (2026-12-01)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-public-benchmarks/proposal.md)
 
 **Problem:** results on our own synthetic corpus alone invite the criticism that we chose the ground. Open-source credibility needs public datasets others already trust.
 
@@ -147,6 +154,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-answerability-check
 - **Source:** auto-ontology evaluation (2026-11-27)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-structured-data-routing/proposal.md)
 
 **Problem:** openCG covers documents and code; questions about numbers in databases need a text-to-SQL layer such as auto-ontology, and agents must pick the right server themselves.
 
@@ -160,6 +168,7 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 - **Depends on:** add-identity-and-opa, upgrade-admin-ui-next-16
 - **Source:** owner request (2026-12-02): "make sure the UI for the admin is modern, sleek, and intuitive to use"; Linear as the look-and-feel reference
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/redesign-admin-ui/proposal.md)
 
 **Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
 
@@ -238,6 +247,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** add-identity-and-opa
 - **Source:** add-identity-and-opa task 15.9
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/restrict-dynamic-client-registration/proposal.md)
 
 **Problem:** the bundled Keycloak allows anonymous dynamic client registration in every environment, so anyone who can reach it can register an OAuth client.
 
@@ -251,6 +261,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** add-entity-descriptions
 - **Source:** owner request (2026-12-11)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-document-understanding/proposal.md)
 
 **Problem:** not every document carries a summary, and an author's summary says what they meant to write, not what openCG took from the document. Nobody can tell whether openCG has understood a document, or which documents are hard to understand.
 
@@ -312,6 +323,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** redesign-admin-ui, restrict-dynamic-client-registration
 - **Source:** owner request (2026-12-13)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-mcp-connect-page/proposal.md)
 
 **Problem:** connecting an AI tool is the first thing a new user does, and the admin UI covers it in one short section of `/help`: three clients, the URL, no client-ID steps and nothing for claude.ai or VS Code. The full steps live in `docs/MCP.md`, which the admin UI can't serve (it may run air-gapped), and the user has to work out which of its variants fits their deployment's sign-in mode, environment and address.
 
@@ -364,6 +376,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** add-rerank-and-compression
 - **Source:** add-foundation 6.1, 6.4, 6.5, 6.7
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-provider-adapters/proposal.md)
 
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
@@ -389,6 +402,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** add-domain-ontology
 - **Source:** auto-ontology evaluation (2026-11-27)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-ossie-import/proposal.md)
 
 **Problem:** organisations that already model business terms (for example with NVIDIA auto-ontology) have to re-derive them from documents, and the two graphs drift.
 
@@ -402,6 +416,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** add-graph-entitlement
 - **Source:** owner review of the graph screens (2026-12-08); open-source ontology landscape review (2026-12-08)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-domain-ontology/proposal.md)
 
 **Problem:** the graph is a flat list of extracted names joined by generic relations. Concepts have no kind (system, product, control, policy and so on), so nobody can browse a domain's vocabulary. They can't be tied to the code, documents or services that implement or describe them. Apart from edge evidence, nobody can trace where a concept came from.
 

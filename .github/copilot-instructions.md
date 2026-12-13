@@ -18,7 +18,7 @@ This applies to:
 
 **The workflow:**
 
-1. `openspec new change <kebab-case-name>` — creates the scaffold; use the `ROADMAP.md` item's ID and set it to `proposed`
+1. `openspec new change <kebab-case-name>` — creates the scaffold; use the `ROADMAP.md` item's ID and set it to `proposed`. Link the two in the same PR: add `- **Change:** [proposal](./openspec/changes/<id>/proposal.md)` to the item, and start `proposal.md` with ``Roadmap item: [`<id>`](../../../ROADMAP.md#<id>)`` (`make check-roadmap` fails without both)
 2. Write `proposal.md` — why + what + capabilities + impact
 3. Write `design.md` (decisions with rationale, alternatives, risks, open questions) AND `specs/<capability>/spec.md` (testable WHEN/THEN scenarios using SHALL/MUST)
 4. Write `tasks.md` — the implementation checklist organised by phase
