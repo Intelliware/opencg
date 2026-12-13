@@ -21,9 +21,9 @@
 
 ## 4. Gates
 
-- [ ] 4.1 Add `/connect` to `e2e/routes.ts` and the hydration-stress routes; add `e2e/connect.spec.ts` for the sidebar link, `?client=`, the copy button and the client-ID fields (design D8). Verify with `make e2e`
-- [ ] 4.2 Run `make storybook-a11y` and the full `make hydration-stress`. Verify both pass with no new exception
-- [ ] 4.3 Run `make smoke` and `make e2e` against the live stack in `oidc` and `none` modes. Verify both are green
+- [x] 4.1 Add `/connect` to `e2e/routes.ts` and the hydration-stress routes; add `e2e/connect.spec.ts` for the sidebar link, `?client=`, the copy button and the client-ID fields (design D8). Verify with `make e2e`
+- [x] 4.2 Run `make storybook-a11y` and the full `make hydration-stress`. Verify both pass with no new exception
+- [x] 4.3 Run `make smoke` and `make e2e` against the live stack in `oidc` and `none` modes. Verify both are green
 
 ## 5. Documentation
 
