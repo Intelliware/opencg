@@ -77,6 +77,18 @@ async def test_inference_off_acks_events_without_job_state():
     assert pool.jobs == {}
 
 
+@pytest.mark.asyncio
+async def test_inference_on_without_chat_registers_schedule_and_leaves_events_pending(monkeypatch):
+    cfg = openCGConfig.model_validate({"enrichment": {"inference": {"enabled": True}}})
+    monkeypatch.setattr(worker, "_chat_client", lambda c: None)
+    valkey, pool = FakeValkey(), FakePool()
+    runtime = worker.build_runtime(cfg, valkey=valkey, catalog=_Catalog(pool))
+    assert "relationship_inference_recent" in [s.name for s in runtime._schedules]
+    assert runtime._consumers == []  # nothing reads or acks the stream
+    await valkey.xadd(INGEST_STREAM, {"type": "document_created", "entity_id": "e1"})
+    assert pool.jobs == {}
+
+
 def test_health_is_503_when_valkey_is_down_and_200_otherwise():
     class Pool(FakePool):
         async def fetchval(self, sql):

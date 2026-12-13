@@ -21,11 +21,11 @@
 
 ## 4. Freshness sweep and the worker entry point
 
-- [ ] 4.1 `enrichment/freshness.py`: the `freshness_sweep` handler calling `sweep_freshness` with per-source thresholds; `opencg_freshness_transitions_total`
-- [ ] 4.2 `enrichment/worker.py`: registers the freshness schedule and the ingest-events consumer always (acking without work when inference is disabled), and the recent-inference schedule when inference is enabled (the D8 registration list); `/healthz` and `/metrics` on port 8190
-- [ ] 4.3 `cli.py`: `opencg-ingest worker`, and `opencg-ingest enrichment run <schedule>` to run one schedule once (used by the smoke step)
-- [ ] 4.4 `infra/compose/docker-compose.yml`: `enrichment-worker` service (ingestion build, `command`, `profiles: [dev]`, `OPENCG__POSTGRES__URL`, `OPENCG__VALKEY__URL` and the chat-provider settings, depends on healthy `postgres`, `valkey` and `otel-collector`, healthcheck on `/healthz`, port `127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190`); `infra/prometheus/prometheus.yml`: scrape job
-- [ ] 4.5 Tests: sweep thresholds, per-source override, tombstoned and `unknown` rows untouched; `enrichment.enabled: false` runs nothing; inference disabled still acks ingest events without a model call or job-state write
+- [x] 4.1 `enrichment/freshness.py`: the `freshness_sweep` handler calling `sweep_freshness` with per-source thresholds; `opencg_freshness_transitions_total`
+- [x] 4.2 `enrichment/worker.py`: registers the freshness schedule and the ingest-events consumer always (acking without work when inference is disabled), and the recent-inference schedule when inference is enabled (the D8 registration list); `/healthz` and `/metrics` on port 8190
+- [x] 4.3 `cli.py`: `opencg-ingest worker`, and `opencg-ingest enrichment run <schedule>` to run one schedule once (used by the smoke step)
+- [x] 4.4 `infra/compose/docker-compose.yml`: `enrichment-worker` service (ingestion build, `command`, `profiles: [dev]`, `OPENCG__POSTGRES__URL`, `OPENCG__VALKEY__URL` and the chat-provider settings, depends on healthy `postgres`, `valkey` and `otel-collector`, healthcheck on `/healthz`, port `127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190`); `infra/prometheus/prometheus.yml`: scrape job
+- [x] 4.5 Tests: sweep thresholds, per-source override, tombstoned and `unknown` rows untouched; `enrichment.enabled: false` runs nothing; inference disabled still acks ingest events without a model call or job-state write
 
 ## 5. Relationship inference
 

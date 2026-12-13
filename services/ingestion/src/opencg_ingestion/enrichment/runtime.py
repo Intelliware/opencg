@@ -3,7 +3,7 @@
 Two registrations, both generic (the runtime knows an entry or a schedule name,
 never a document):
 
-* `consume(stream, group, handler, on_dead_letter)`: at-least-once delivery
+* `consume(stream, group, handler, on_dead_letter, job=None)`: at-least-once delivery
   through a consumer group. An entry is acked after its handler returns,
   reclaimed when pending longer than the visibility timeout, and given up on
   after `max_attempts` deliveries, when `on_dead_letter` records the failure.
@@ -50,10 +50,10 @@ class _Consumer:
     group: str
     handler: Handler
     on_dead_letter: DeadLetter
+    job: str = ""
 
-    @property
-    def job(self) -> str:
-        return f"{self.stream}:{self.group}"
+    def __post_init__(self) -> None:
+        self.job = self.job or f"{self.stream}:{self.group}"
 
 
 @dataclass
@@ -88,9 +88,15 @@ class Runtime:
     # -- registration ------------------------------------------------------
 
     def consume(
-        self, stream: str, group: str, handler: Handler, on_dead_letter: DeadLetter
+        self,
+        stream: str,
+        group: str,
+        handler: Handler,
+        on_dead_letter: DeadLetter,
+        job: str | None = None,
     ) -> None:
-        self._consumers.append(_Consumer(stream, group, handler, on_dead_letter))
+        """Register a consumer; `job` is the metric label (default `stream:group`)."""
+        self._consumers.append(_Consumer(stream, group, handler, on_dead_letter, job or ""))
 
     def every(self, name: str, interval: timedelta, handler: ScheduleHandler) -> None:
         self._schedules.append(_Schedule(name, interval, handler))

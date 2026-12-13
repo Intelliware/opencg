@@ -33,15 +33,17 @@ WHERE tenant = $1 AND entity_id = $2::uuid
 """
 
 _CONCEPTS_SQL = """
-SELECT cs.concept_id::text AS concept_id, c.name,
-       coalesce(cs.description, c.description) AS description,
+SELECT cs.concept_id::text AS concept_id, cs.name, cs.description,
        ch.entity_id::text AS chunk_id, ch.body, ch.content_hash, ch.classification
 FROM opencg.concept_source cs
 JOIN opencg.concept c ON c.concept_id = cs.concept_id
 JOIN opencg.entity ch ON ch.entity_id = cs.entity_id
 WHERE cs.tenant = $1 AND ch.parent_entity_id = $2::uuid
+  AND cs.entity_content_hash = ch.content_hash
+  AND cs.entity_classification = ch.classification
+  AND cs.name IS NOT NULL
   AND ch.tombstoned_at IS NULL AND c.state <> 'tombstoned'
-ORDER BY c.name, ch.entity_id
+ORDER BY cs.name, ch.entity_id
 """
 
 
