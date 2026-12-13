@@ -1,17 +1,17 @@
 ## 0. Stack on add-connector-framework
 
-- [ ] 0.1 Confirm `add-connector-framework` (PR #46) is merged to `main`, or base this branch on `origin/add-connector-framework`; rebase onto `main` once #46 merges. Don't start Phase 1 on a base without #46's `IngestionRun.source`, `trigger`, `tombstoned` and `embed_errors`.
-- [ ] 0.2 Set the roadmap item to `in-progress`.
+- [x] 0.1 Confirm `add-connector-framework` (PR #46) is merged to `main`, or base this branch on `origin/add-connector-framework`; rebase onto `main` once #46 merges. Don't start Phase 1 on a base without #46's `IngestionRun.source`, `trigger`, `tombstoned` and `embed_errors`.
+- [x] 0.2 Set the roadmap item to `in-progress`.
 
 ## 1. Schema and shared types
 
-- [ ] 1.1 Add `infra/postgres/init/125_ingestion_runs.sql` (design D2): table, three indexes, grants, re-runnable header comment with the `make db-apply` line.
-- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: add `("opencg", "ingestion_run", None): "125_ingestion_runs.sql"`; extend `services/pipeline/tests/test_schema.py`.
-- [ ] 1.3 `packages/shared-py/src/opencg_shared/types.py`: add `interrupted` to `IngestionRunStatus`; add `IngestionRunPage {runs, next_before}`; export both from `__init__.py`.
-- [ ] 1.4 `packages/shared/src/index.ts`: mirror the status value and `IngestionRunPage`.
-- [ ] 1.5 `packages/shared-py/src/opencg_shared/config.py`: `IngestionRunsCfg(retention_days: int = 90, 1..3650)` under `IngestionCfg.runs`; tests in `packages/shared-py/tests/test_config.py` (default, bounds error names the field). Add the commented default to `opencg.yaml`.
-- [ ] 1.6 `packages/shared-py/src/opencg_shared/metrics.py`: counter `opencg_ingestion_run_record_errors_total{op}`; update the module docstring; test in `test_observability.py`.
-- [ ] 1.7 `make test-shared` and `make test-pipeline` pass.
+- [x] 1.1 Add `infra/postgres/init/125_ingestion_runs.sql` (design D2): table, three indexes, grants, re-runnable header comment with the `make db-apply` line.
+- [x] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: add `("opencg", "ingestion_run", None): "125_ingestion_runs.sql"`; extend `services/pipeline/tests/test_schema.py`.
+- [x] 1.3 `packages/shared-py/src/opencg_shared/types.py`: add `interrupted` to `IngestionRunStatus`; add `IngestionRunPage {runs, next_before}`; export both from `__init__.py`.
+- [x] 1.4 `packages/shared/src/index.ts`: mirror the status value and `IngestionRunPage`.
+- [x] 1.5 `packages/shared-py/src/opencg_shared/config.py`: `IngestionRunsCfg(retention_days: int = 90, 1..3650)` under `IngestionCfg.runs`; tests in `packages/shared-py/tests/test_config.py` (default, bounds error names the field). Add the commented default to `opencg.yaml`.
+- [x] 1.6 `packages/shared-py/src/opencg_shared/metrics.py`: counter `opencg_ingestion_run_record_errors_total{op}`; update the module docstring; test in `test_observability.py`.
+- [x] 1.7 `make test-shared` and `make test-pipeline` pass.
 
 ## 2. Postgres RunStore
 

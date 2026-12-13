@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS opencg.ingestion_run (
   chunks        INTEGER,
   tombstoned    INTEGER,
   embed_errors  INTEGER,
+  kinds_created INTEGER,
+  kinds_reused  INTEGER,
+  concepts_kinded INTEGER,
   error         TEXT,
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -70,6 +73,7 @@ CREATE INDEX IF NOT EXISTS ingestion_run_active
 GRANT SELECT, INSERT, UPDATE, DELETE ON opencg.ingestion_run TO CURRENT_USER;
 ```
 
+- **Kind-induction counts are columns too** (`kinds_created`, `kinds_reused`, `concepts_kinded`), because `IngestionRun` carries them after `add-domain-ontology` and a history that dropped them would differ from `/runs/recent` before the restart.
 - **It is operational state, not an audit log.** A run row moves through statuses and is updated in place, and old rows are deleted (D5). The append-only rule applies to `audit_log` and `graph_audit_log`, which keep their own records: the pipeline audits `POST /ingestion/git/run` as `ingestion.run` in `access_audit_log`, and #46's `sync.py` writes `access_audit_log` rows only for the tombstones a source run makes, not for the run itself. No trigger guards this table.
 - **`error` is stored as `RunStore` receives it,** already redacted by #46 D3, and cut to 2,000 characters so one huge traceback can't bloat the table.
 - **No `run_id` is reused:** they are `uuid4`, as today.

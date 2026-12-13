@@ -338,6 +338,8 @@ ingestion:
     max_words: 100  # capped at 100
   scheduler:
     enabled: true
+  runs:
+    retention_days: 90  # run history older than this is deleted (1 to 3650)
   # Configured sources, each with its connector, classification and optional
   # schedule. See docs/OPERATIONS.md (Configured sources). For example:
   #   - name: handbook
