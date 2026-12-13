@@ -380,6 +380,15 @@ def test_get_entity_hides_content_the_caller_may_not_retrieve():
     assert opa.entitle_calls, "the entity must be checked with OPA"
 
 
+def test_entity_candidate_carries_the_database_rows_tenant_to_opa():
+    # add-multi-tenancy D7: the candidate's tenant is the catalogue row's.
+    row = {**_legal_row(), "tenant": "from-the-row"}
+    opa = FakeOpa(deny_classifications={"confidential:legal"})
+    client = _mount(catalog=FakeCatalog(get_result=row), opa=opa)
+    client.get("/entities/secret")
+    assert [c["tenant"] for c in opa.entitle_calls[0]["candidates"]] == ["from-the-row"]
+
+
 # --- entitled paging (fix-entitled-list-paging, design D3, D5) ---------------
 
 _READER = {"confidential:legal", "confidential:compliance"}  # hidden from a reader

@@ -535,6 +535,7 @@ async def entitle_graph(
                             "classification": row.get("current_classification"),
                             "source": row.get("current_source"),
                             "source_uri": row.get("current_source_uri"),
+                            "tenant": row.get("current_tenant"),
                         },
                     )
                 candidates.setdefault(snapshot_candidate_id(row), row)
@@ -549,7 +550,10 @@ async def entitle_graph(
         t0 = time.perf_counter()
         entitlement = await entitle_entities(
             request,
-            [{**row, "entity_id": eid} for eid, row in candidates.items()],
+            [
+                {**row, "entity_id": eid, "tenant": row.get("tenant") or row.get("entity_tenant")}
+                for eid, row in candidates.items()
+            ],
             tool=tool,
             always=True,
         )

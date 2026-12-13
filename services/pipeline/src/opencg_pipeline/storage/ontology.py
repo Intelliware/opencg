@@ -268,7 +268,8 @@ class OntologyStoreMixin:
                     """
                     SELECT ev.link_id::text, ev.entity_id::text, ev.entity_content_hash,
                            ev.entity_classification, ev.created_at,
-                           e.content_hash, e.classification, e.source, e.source_uri
+                           e.content_hash, e.classification, e.source, e.source_uri,
+                           e.tenant AS entity_tenant
                     FROM opencg.concept_link_evidence ev
                     JOIN opencg.entity e ON e.entity_id = ev.entity_id
                     WHERE ev.link_id = ANY($1::uuid[])
@@ -311,8 +312,10 @@ class OntologyStoreMixin:
                            i.parent_entity_id::text, i.element_kind, i.element_id,
                            e.entity_id IS NOT NULL AS entity_exists,
                            e.classification AS current_classification,
-                           e.source AS current_source, e.source_uri AS current_source_uri
+                           e.source AS current_source, e.source_uri AS current_source_uri,
+                           e.tenant AS current_tenant, p.tenant AS tenant
                     FROM opencg.graph_provenance_input i
+                    JOIN opencg.graph_provenance p ON p.provenance_id = i.provenance_id
                     LEFT JOIN opencg.entity e ON e.entity_id = i.entity_id
                     WHERE i.provenance_id = ANY($1::bigint[])
                     ORDER BY i.provenance_id, i.input_id
@@ -325,7 +328,7 @@ class OntologyStoreMixin:
             if entity_ids:
                 rows = await conn.fetch(
                     """
-                    SELECT entity_id::text, classification, source, source_uri, title,
+                    SELECT entity_id::text, tenant, classification, source, source_uri, title,
                            tombstoned_at
                     FROM opencg.entity WHERE tenant = $1 AND entity_id = ANY($2::uuid[])
                     """,

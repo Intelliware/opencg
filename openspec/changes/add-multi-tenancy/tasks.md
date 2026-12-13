@@ -29,9 +29,9 @@
 
 ## 5. Policy backstop
 
-- [ ] 5.1 `policy.entitle_entities` forwards `tenant`; `stages/entitle.py`, `admin_routes._entitled_hits` (`/search/vector`, via `entity_states`) and `graph/entitlement.py` fill it from the database row's tenant (never the caller's or the Qdrant payload)
-- [ ] 5.2 `infra/opa/policies/entitlement.rego`: `tenant_mismatch` before `no_role` and `unknown_classification`; cases in `entitlement_test.rego` (matching, mismatched, missing, missing with unknown classification)
-- [ ] 5.3 `make opa-revision && make opa-test`
+- [x] 5.1 `policy.entitle_entities` forwards `tenant`; `stages/entitle.py`, `admin_routes._entitled_hits` (`/search/vector`, via `entity_states`; it makes no per-row OPA call, so its backstop is `keep_visible_live` dropping any row whose catalogue tenant is not the caller's) and `graph/entitlement.py` fill it from the database row's tenant (never the caller's or the Qdrant payload)
+- [x] 5.2 `infra/opa/policies/entitlement.rego`: `tenant_mismatch` before `no_role` and `unknown_classification`; cases in `entitlement_test.rego` (matching, mismatched, missing, missing with unknown classification)
+- [x] 5.3 `make opa-revision && make opa-test`
 
 ## 6. Ingestion
 

@@ -176,6 +176,8 @@ async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict
             "classification": body.classification,
             "source": SOURCE,
             "source_uri": uri,
+            # Not stored yet: it will be written under the caller's tenant.
+            "tenant": tenant,
         }
     ]
     if existing is not None:

@@ -110,6 +110,7 @@ def _entity(row: dict[str, Any], prefix: str = "") -> dict[str, Any]:
         "classification": row[f"{prefix}classification"],
         "source": row[f"{prefix}source"],
         "source_uri": row[f"{prefix}source_uri"],
+        "tenant": row.get(f"{prefix}tenant"),
     }
 
 
@@ -166,6 +167,7 @@ async def _run_lookup(request: Request, q: str, limit: int, *, span: Any) -> Loo
                 "classification": d["chunk_classification"],
                 "source": d["chunk_source"],
                 "source_uri": d["chunk_source_uri"],
+                "tenant": d.get("chunk_tenant"),
             }
             for d in documents
             if d.get("via_chunk_id")

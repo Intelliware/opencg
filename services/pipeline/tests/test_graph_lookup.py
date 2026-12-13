@@ -87,6 +87,7 @@ class LookupStore(FakeGraphStore):
             "classification": e["classification"],
             "content_hash": e["content_hash"],
             "doc_id": self.docs[eid]["doc_id"],
+            "tenant": "default",
         }
 
 

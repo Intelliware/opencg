@@ -270,7 +270,7 @@ async def run(
             classification=h.payload.get("classification", "internal"),
             via=["dense"],
             dense_score=h.score,
-            tenant=h.payload.get("tenant", tenant),
+            tenant=h.payload.get("tenant", ""),
         )
     for c in lexical_hits:
         if c.entity_id in lookup:
@@ -289,7 +289,7 @@ async def run(
             text=c.text,
             classification=c.classification,
             via=["lexical"],
-            tenant=c.tenant or tenant,
+            tenant=c.tenant,
         )
 
     candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:n]

@@ -168,7 +168,7 @@ class OssieStoreMixin:
         async with self._require_pool().acquire() as conn:
             row = await conn.fetchrow(
                 """
-                SELECT entity_id::text, source, source_uri, classification
+                SELECT entity_id::text, tenant, source, source_uri, classification
                 FROM opencg.entity
                 WHERE tenant = $1 AND source = $2 AND source_uri = $3
                 """,
