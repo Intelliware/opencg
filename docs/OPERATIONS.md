@@ -71,7 +71,7 @@ OPENCG__ADMIN_UI__PUBLIC_URL=http://localhost:3000   # match OPENCG__ADMIN_UI__H
 
 Then `make up-d` (it adds the `idp` profile itself). Keycloak is at <http://localhost:8380> (admin console user `admin`, password `OPENCG__KEYCLOAK__ADMIN_PASSWORD`).
 
-- **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts, `opencg-smoke-prune` (admin, reader, legal) for the fixture prune, and `opencg-smoke-acme` (reader, in tenant `acme`) for the multi-tenancy checks.
+- **Realm `opencg`:** roles `admin`, `reader`, `legal`; the admin UI client `opencg-admin-ui`; service accounts `opencg-smoke` (admin, reader), `opencg-smoke-reader` (reader) and `opencg-smoke-legal` (reader, legal) for smoke, e2e and scripts, `opencg-smoke-prune` (admin, reader, legal) for the fixture prune, and `opencg-smoke-acme` (admin, reader, in tenant `acme`) for the multi-tenancy checks.
 - **Dev users** `alice` (admin, reader), `bob` (reader) and `carol` (reader, legal) in tenant `default`, and `dave` (admin, reader) in tenant `acme`, are imported **only** when `OPENCG__ENVIRONMENT` is `dev` or `test`. In `staging`/`production` the realm has no users and the smoke clients are disabled.
 - **Client registration:** MCP clients such as Claude Code sign in by registering an OAuth client on the fly, with no credentials ("anonymous dynamic client registration"). The realm allows that **only** when it was imported with `OPENCG__ENVIRONMENT` set to `dev` or `test`, and only for clients whose URIs are all on `localhost`, `127.0.0.1` or `host.docker.internal`. Imported for `staging` or `production` (or unset), it refuses every anonymous registration, and an administrator registers each MCP client type once; see [Registering MCP clients by hand](#registering-mcp-clients-by-hand). Keycloak's log says which setting the import applies. A realm imported before this rule existed keeps its old policy; see [Turning off registration in an existing realm](#turning-off-registration-in-an-existing-realm).
 - **Secrets:** Keycloak's passwords and client secrets live in a second file, `.env.keycloak` (template: `.env.keycloak.example`, gitignored like `.env`). Compose reads it only to fill in variables: Keycloak gets its secrets by name, Postgres gets only `OPENCG__KEYCLOAK__DB_PASSWORD`, and no openCG service gets any of them. The admin UI's client secret, `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET`, stays in `.env`, because the admin UI needs it. With `OPENCG__ENVIRONMENT=dev` or `test`, `make up-d`, `make smoke`, `make e2e` and `make demo-up` copy the example the first time they start Keycloak. In any other environment they stop and ask you to create it.
@@ -142,7 +142,7 @@ Read this if your bundled Keycloak runs in `staging` or `production` and its rea
 
 In the admin console instead, open realm `opencg` → **Clients** → the **Client registration** tab. Under **Anonymous access polices** (Keycloak's spelling), open **Max Clients Limit**, set the limit to `0` and save, then do steps 2 and 3. **Don't delete the anonymous access policies** to turn registration off: with no anonymous policies, Keycloak applies none and accepts every registration.
 
-A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob`, `carol` and `dave` at `example.com`) and the four smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
+A realm imported with `OPENCG__ENVIRONMENT=dev` or `test` is not fixed this way. It also holds the dev users (`alice`, `bob`, `carol` and `dave` at `example.com`) and the five smoke clients, with their public `dev-only-…` passwords and secrets. On such a realm the command still turns registration off, then stops with an error naming every enabled smoke client and dev user it found. Recreate Keycloak's database instead, so the realm is imported again for your environment. `make down-v` does that but deletes every volume, including the catalogue.
 
 The command counts a user as a dev user if its username is `alice`, `bob`, `carol` or `dave`, or its email is one of theirs at `example.com`, because either may have been edited while the dev password stayed. If the error names only a real user of yours, such as your own `alice`, your realm wasn't imported in dev: registration is already off, and you can ignore the error.
 
@@ -288,6 +288,17 @@ make db-apply SQL=170_tenant_keys.sql
 ```
 
 Run it a second time; it prints no error when it has already been applied. The script adds a `tenant` column to the evidence and graph-state tables, fills it from the rows they point at, and adds composite foreign keys so a row can never link to another tenant's row.
+
+If the script stops, the error names the constraint that failed, such as `concept_source_tenant_entity_fk`: some rows already point at another tenant's row. Find them with a query like this one for `concept_source` and `entity`; for another constraint, use the child table and the columns its name points to:
+
+```sql
+SELECT cs.tenant, cs.concept_id, cs.entity_id, e.tenant AS entity_tenant
+FROM opencg.concept_source cs
+JOIN opencg.entity e ON e.entity_id = cs.entity_id
+WHERE e.tenant <> cs.tenant;
+```
+
+Move each row to the tenant it belongs to, or delete it if it is stray, then run the script again.
 
 Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found. Count them in Qdrant (replace `<collection>` with the collection's name from `GET /collections`); the answer should be `0`:
 

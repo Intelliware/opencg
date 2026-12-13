@@ -659,6 +659,8 @@ class openCGConfig(BaseModel):
 
     @model_validator(mode="after")
     def _deployment_tenant_is_listed(self) -> openCGConfig:
+        if not _TENANT_NAME.match(self.tenant):
+            raise ValueError(f"tenant {self.tenant!r}: must match {_TENANT_NAME.pattern}")
         if not self.tenancy.tenants:
             self.tenancy.tenants = [self.tenant]
         elif self.tenant not in self.tenancy.tenants:

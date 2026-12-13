@@ -683,3 +683,75 @@ def test_run_history_is_per_tenant(make_client, monkeypatch):
     assert [r["repo"] for r in acme] == ["https://example.com/x.git"]
     assert other == []
     assert seen == ["acme"]
+
+
+def test_induce_runs_for_the_callers_tenant(make_client, monkeypatch):
+    """An acme caller's induction reads and writes acme, not the deployment tenant."""
+    client = make_client()
+    client.app.state.cfg = openCGConfig.model_validate(
+        {"providers": {"chat": _CHAT}, "tenancy": {"tenants": ["default", "acme"]}}
+    )
+    seen: list[str] = []
+
+    async def induce(cfg, source):
+        from opencg_pipeline.graph.kinds import OntologySummary
+
+        seen.append(cfg.tenant)
+        return OntologySummary()
+
+    monkeypatch.setattr(srv.ontology, "induce", induce)
+    monkeypatch.setattr(srv, "tenant_of", lambda request: request.headers["x-test-tenant"])
+    resp = client.post(
+        "/ontology/induce", json={"source": "handbook"}, headers={"x-test-tenant": "acme"}
+    )
+    assert resp.status_code == 202
+    assert seen == ["acme"]
+    assert client.app.state.cfg.tenant == "default"
+
+
+def test_the_kind_store_uses_the_configs_tenant(monkeypatch):
+    """`ontology._with_runner` builds the KindStore for `cfg.tenant` (the caller's copy)."""
+    import asyncio
+
+    from opencg_ingestion import ontology
+
+    built: list[str] = []
+
+    class _Catalog:
+        def __init__(self, url):
+            pass
+
+        async def connect(self):
+            pass
+
+        async def close(self):
+            pass
+
+        def _require_pool(self):
+            return object()
+
+    class _Closable:
+        async def close(self):
+            pass
+
+    def kind_store(pool, tenant):
+        built.append(tenant)
+        return object()
+
+    monkeypatch.setattr(ontology, "CatalogStore", _Catalog)
+    monkeypatch.setattr(ontology, "build_chat", lambda endpoint: _Closable())
+    monkeypatch.setattr(ontology, "build_embeddings", lambda cfg: _Closable())
+    monkeypatch.setattr(ontology, "KindStore", kind_store)
+    monkeypatch.setattr(ontology, "OntologyRunner", lambda **kw: kw)
+    cfg = openCGConfig.model_validate(
+        {"providers": {"chat": _CHAT}, "tenancy": {"tenants": ["default", "acme"]}}
+    ).for_tenant("acme")
+
+    async def work(runner):
+        assert runner["cfg"].tenant == "acme"
+        from opencg_pipeline.graph.kinds import OntologySummary
+
+        return OntologySummary()
+
+    asyncio.run(ontology._with_runner(cfg, work))
+    assert built == ["acme"]

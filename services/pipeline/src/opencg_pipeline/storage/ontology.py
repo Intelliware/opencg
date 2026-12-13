@@ -272,9 +272,10 @@ class OntologyStoreMixin:
                            e.tenant AS entity_tenant
                     FROM opencg.concept_link_evidence ev
                     JOIN opencg.entity e ON e.entity_id = ev.entity_id
-                    WHERE ev.link_id = ANY($1::uuid[])
+                    WHERE e.tenant = $1 AND ev.link_id = ANY($2::uuid[])
                     """,
-                    link_ids,
+                    tenant,
+                    list(out["links"]),
                 )
                 out["link_evidence"] = [dict(r) for r in evidence]
                 entity_ids.extend(
@@ -317,9 +318,10 @@ class OntologyStoreMixin:
                     FROM opencg.graph_provenance_input i
                     JOIN opencg.graph_provenance p ON p.provenance_id = i.provenance_id
                     LEFT JOIN opencg.entity e ON e.entity_id = i.entity_id
-                    WHERE i.provenance_id = ANY($1::bigint[])
+                    WHERE p.tenant = $1 AND i.provenance_id = ANY($2::bigint[])
                     ORDER BY i.provenance_id, i.input_id
                     """,
+                    tenant,
                     sorted(pids),
                 )
                 out["inputs"] = {p: [] for p in pids}
@@ -352,10 +354,11 @@ class OntologyStoreMixin:
         labels = await conn.fetch(
             f"""
             SELECT {_LABEL_COLUMNS} FROM opencg.kind_label l
-            WHERE l.kind_id = ANY($1::uuid[])
+            WHERE l.tenant = $1 AND l.kind_id = ANY($2::uuid[])
             ORDER BY l.created_at, l.label_id
             """,
-            kind_ids,
+            tenant,
+            [k for k in kind_ids if k in out["kinds"]],
         )
         for r in labels:
             out["labels"].setdefault(r["kind_id"], []).append(dict(r))
@@ -369,7 +372,7 @@ class OntologyStoreMixin:
             FROM opencg.graph_provenance p
             CROSS JOIN LATERAL jsonb_array_elements_text(
               COALESCE(p.detail->'moved_label_ids', '[]'::jsonb)) AS m(label_id)
-            JOIN opencg.kind_label l ON l.label_id = m.label_id::uuid
+            JOIN opencg.kind_label l ON l.label_id = m.label_id::uuid AND l.tenant = p.tenant
             WHERE p.tenant = $1 AND p.target_kind = 'kind' AND p.activity = 'merge'
               AND p.target_id = ANY($2::text[])
             """,

@@ -1665,6 +1665,50 @@ Smoke run: $ACME_RUN_ID"
   [ "$CODE" = 404 ] || fail "acme read a default entity: GET /entities/$DEFAULT_ENTITY answered $CODE (want 404)"
   pass "another tenant's entity ID answers 404"
 
+  # Every other read the smoke spec names, in both directions: entity detail,
+  # vector search, concept detail, traversal and audit detail.
+  tenant_status() { acurl_as "$1" -s -o /dev/null -w '%{http_code}' "$PIPELINE_URL$2"; }
+  ACME_ENTITY="$(psql_value "SELECT entity_id FROM opencg.entity WHERE tenant = 'acme' AND source_uri LIKE '${ACME_PREFIX}%' AND tombstoned_at IS NULL LIMIT 1")"
+  [ -n "$ACME_ENTITY" ] || fail "no live acme entity to probe from tenant default"
+  CODE="$(tenant_status opencg-smoke "/entities/$ACME_ENTITY")"
+  [ "$CODE" = 404 ] || fail "default read an acme entity: GET /entities/$ACME_ENTITY answered $CODE (want 404)"
+
+  # vector_prefixes CLIENT QUERY: the hits' source URIs, one per line.
+  vector_prefixes() {
+    acurl_as "$1" -fsS -X POST "$PIPELINE_URL/search/vector" -H 'content-type: application/json' \
+      -d "{\"query\":\"$2\",\"top_k\":50}" \
+      | python3 -c 'import json, sys; print("\n".join(h["source_uri"] for h in json.load(sys.stdin)["hits"]))'
+  }
+  ACME_VS="$(vector_prefixes opencg-smoke-acme "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
+  ! grep -q "^$SOURCE_PREFIX" <<<"$ACME_VS" || fail "acme /search/vector returned the default copy: $ACME_VS"
+  DEFAULT_VS="$(vector_prefixes opencg-smoke "amber-context protocol $RUN_TOKEN $ACME_TOKEN")"
+  ! grep -q "^$ACME_PREFIX" <<<"$DEFAULT_VS" || fail "default /search/vector returned the acme copy: $DEFAULT_VS"
+
+  DEFAULT_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE tenant = 'default' AND tombstoned_at IS NULL LIMIT 1")"
+  [ -n "$DEFAULT_CONCEPT" ] || fail "no default concept to probe from tenant acme"
+  for path in "/graph/concepts/$DEFAULT_CONCEPT" "/graph/traverse?concept_id=$DEFAULT_CONCEPT&depth=2&include_candidates=true"; do
+    CODE="$(tenant_status opencg-smoke-acme "$path")"
+    [ "$CODE" = 404 ] || fail "acme read a default concept: GET $path answered $CODE (want 404)"
+  done
+  ACME_CONCEPT="$(psql_value "SELECT concept_id FROM opencg.concept WHERE tenant = 'acme' AND tombstoned_at IS NULL LIMIT 1")"
+  if [ -n "$ACME_CONCEPT" ]; then
+    for path in "/graph/concepts/$ACME_CONCEPT" "/graph/traverse?concept_id=$ACME_CONCEPT&depth=2&include_candidates=true"; do
+      CODE="$(tenant_status opencg-smoke "$path")"
+      [ "$CODE" = 404 ] || fail "default read an acme concept: GET $path answered $CODE (want 404)"
+    done
+  else
+    say "no acme concept (the stub extractor found none); the default-to-acme concept probes are skipped"
+  fi
+
+  ACME_AUDIT="$(psql_value "SELECT id FROM opencg.audit_log WHERE tenant = 'acme' AND correlation_id = 'smoke-$RUN_ID-tenant' ORDER BY id DESC LIMIT 1")"
+  DEFAULT_AUDIT="$(psql_value "SELECT id FROM opencg.audit_log WHERE tenant = 'default' AND correlation_id = 'smoke-$RUN_ID-tenant' ORDER BY id DESC LIMIT 1")"
+  [ -n "$ACME_AUDIT" ] && [ -n "$DEFAULT_AUDIT" ] || fail "the tenant retrievals left no audit row (acme: '$ACME_AUDIT', default: '$DEFAULT_AUDIT')"
+  CODE="$(tenant_status opencg-smoke-acme "/audit/$DEFAULT_AUDIT")"
+  [ "$CODE" = 404 ] || fail "acme read a default audit row: GET /audit/$DEFAULT_AUDIT answered $CODE (want 404)"
+  CODE="$(tenant_status opencg-smoke "/audit/$ACME_AUDIT")"
+  [ "$CODE" = 404 ] || fail "default read an acme audit row: GET /audit/$ACME_AUDIT answered $CODE (want 404)"
+  pass "entity detail, /search/vector, concept detail, traversal and audit detail stay within the caller's tenant, both ways"
+
   UNLISTED="$("${COMPOSE[@]}" exec -T ingestion uv run --package opencg-ingestion \
     python -m opencg_ingestion.cli git "$(fixture_dir "$ACME_RUN_ID")" --tenant not-a-tenant 2>&1 || true)"
   grep -q "is not listed" <<<"$UNLISTED" || fail "ingesting for an unlisted tenant was not refused: $UNLISTED"

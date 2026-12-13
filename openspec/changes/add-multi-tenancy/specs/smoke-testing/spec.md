@@ -2,7 +2,7 @@
 
 ### Requirement: Cross-tenant smoke assertions
 
-In the `oidc` test overlay the smoke suite SHALL ingest a second fixture into tenant `acme` and check, in both directions, that retrieval, entity detail by ID, vector search, graph concept detail, traversal and audit reads return nothing from the other tenant. It MUST also check that a token whose tenant is not listed gets `403 tenant_unknown`.
+In the `oidc` test overlay the smoke suite SHALL ingest a second fixture into tenant `acme` and check, in both directions, that retrieval, entity detail by ID, vector search, graph concept detail, traversal and audit reads return nothing from the other tenant. A token whose tenant is not listed MUST get `403 tenant_unknown`; because the bundled dev realm has no account in an unlisted tenant, the pipeline's unit tests (not the smoke suite) MUST cover that case.
 
 #### Scenario: Retrieval does not cross tenants
 
@@ -11,7 +11,7 @@ In the `oidc` test overlay the smoke suite SHALL ingest a second fixture into te
 
 #### Scenario: Unlisted tenant is refused
 
-- **WHEN** the smoke suite calls `/retrieve` with a token whose tenant claim is not listed
+- **WHEN** the pipeline unit tests call `/retrieve` with an identity whose tenant is not listed
 - **THEN** the response is `403` with `code = "tenant_unknown"`
 
 ### Requirement: Cross-tenant admin UI check

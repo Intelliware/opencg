@@ -341,9 +341,13 @@ class KindInduceRequest(BaseModel):
 
 
 @app.post("/ontology/induce", status_code=202)
-async def induce_kinds(req: KindInduceRequest, bg: BackgroundTasks) -> dict:
-    """Kind induction for one source, in the background (add-domain-ontology, I16)."""
-    cfg = app.state.cfg
+async def induce_kinds(req: KindInduceRequest, request: Request, bg: BackgroundTasks) -> dict:
+    """Kind induction for one source, in the background (add-domain-ontology, I16).
+
+    Runs for the caller's tenant: the chunks read and the kinds, labels and
+    assignments written are that tenant's (add-multi-tenancy, D1).
+    """
+    cfg = app.state.cfg.for_tenant(tenant_of(request))
     if not cfg.providers.extraction.enabled or cfg.endpoint_for("chat") is None:
         raise HTTPException(
             status_code=409,

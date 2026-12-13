@@ -747,7 +747,7 @@
     {
       "clientId": "opencg-smoke-acme",
       "name": "openCG smoke (acme tenant, reader)",
-      "description": "Client-credentials service account in the acme tenant for the multi-tenancy smoke and e2e checks. Enabled only in dev/test.",
+      "description": "Client-credentials service account (admin, reader) in the acme tenant for the multi-tenancy smoke and e2e checks; admin lets the smoke clean up its acme entities. Enabled only in dev/test.",
       "enabled": "${OPENCG_KEYCLOAK_TEST_CLIENTS_ENABLED}",
       "protocol": "openid-connect",
       "publicClient": false,
@@ -827,6 +827,7 @@
         ]
       },
       "realmRoles": [
+        "admin",
         "reader"
       ]
     }
