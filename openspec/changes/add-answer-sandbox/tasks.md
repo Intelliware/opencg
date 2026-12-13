@@ -3,7 +3,7 @@
 - [x] 1.1 Add the `add-answer-sandbox` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
 - [x] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
 - [ ] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question).
-- [ ] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
+- [x] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
 
 ## 2. One tool list
 
@@ -36,18 +36,18 @@
 ## 6. Admin UI
 
 - [x] 6.1 Add the streaming route handler under `src/app/api/proxy/sandbox/chat/route.ts` (no buffering, `Cache-Control: no-store`, abort forwarded upstream).
-- [ ] 6.2 Add components with stories: `SandboxChat`, `SandboxAnswer` (with citation chips), `SandboxTimeline`, `ContextWindowView`, `SourceFragmentCard` and `SandboxStates`.
-- [ ] 6.3 Add `src/app/sandbox/page.tsx` with the layout and states in D11; plain-text rendering only; "Copy trace".
-- [ ] 6.4 Add "Ask" to `nav.ts`, "Ask a question" to `commands.ts`, and `G A` to `shortcuts.ts`.
-- [ ] 6.5 Vitest for the event parser and the citation-to-fragment mapping; a test that markup in an answer renders literally. The event parser and citation mapping (`src/lib/sandbox.ts`) have vitest, including markup kept as text; the rendering test waits for the components.
-- [ ] 6.6 Add `e2e/sandbox.spec.ts` as `alice` and `bob` against the chat stub, and `/sandbox` to the accessibility, layout and hydration-stress route lists.
+- [x] 6.2 Add components with stories: `SandboxChat`, `SandboxAnswer` (with citation chips), `SandboxTimeline`, `ContextWindowView`, `SourceFragmentCard` and `SandboxStates`.
+- [x] 6.3 Add `src/app/sandbox/page.tsx` with the layout and states in D11; plain-text rendering only; "Copy trace".
+- [x] 6.4 Add "Ask" to `nav.ts`, "Ask a question" to `commands.ts`, and `G A` to `shortcuts.ts`.
+- [x] 6.5 Vitest for the event parser and the citation-to-fragment mapping; a test that markup in an answer renders literally. The event parser and citation mapping (`src/lib/sandbox.ts`) have vitest, and `SandboxChat.test.tsx` checks that markup in an answer renders literally.
+- [x] 6.6 Add `e2e/sandbox.spec.ts` as `alice` and `bob` against the chat stub, and `/sandbox` to the accessibility, layout and hydration-stress route lists. Typechecked only; run with `make e2e` (8.1).
 
 ## 7. Documentation
 
-- [ ] 7.1 `docs/ADMIN_UI.md`: the Ask page and what each tab shows.
+- [x] 7.1 `docs/ADMIN_UI.md`: the Ask page and what each tab shows.
 - [x] 7.2 `docs/API.md`: `POST /sandbox/chat`, its request, its events and its error codes.
 - [x] 7.3 `docs/OPERATIONS.md`: enabling and narrowing the sandbox, limits, and cost.
-- [ ] 7.4 The README's admin UI line, and the "Admin UI pages" line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`; `make check-agent-guides` and `make check-docs` pass.
+- [x] 7.4 The README's admin UI line, and the "Admin UI pages" line in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`; `make check-agent-guides` and `make check-docs` pass.
 
 ## 8. Verification and acceptance
 

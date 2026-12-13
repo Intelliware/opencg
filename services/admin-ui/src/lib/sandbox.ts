@@ -112,3 +112,52 @@ export function fragmentsOf(events: readonly SandboxEvent[]): SandboxFragment[] 
   }
   return [...seen.values()];
 }
+
+/** What the page knows about one question, derived from its events as they arrive. */
+export interface SandboxTurnView {
+  answer: SandboxAnswerEvent | null;
+  fragments: SandboxFragment[];
+  /** The last model call's context window. */
+  context: Extract<SandboxEvent, { event: "context" }>["data"] | null;
+  usage: Extract<SandboxEvent, { event: "usage" }>["data"]["usage"] | null;
+  model: string | null;
+  error: { code: string; message: string } | null;
+}
+
+export function turnView(events: readonly SandboxEvent[]): SandboxTurnView {
+  const view: SandboxTurnView = {
+    answer: null,
+    fragments: fragmentsOf(events),
+    context: null,
+    usage: null,
+    model: null,
+    error: null,
+  };
+  for (const e of events) {
+    if (e.event === "answer") view.answer = e.data;
+    else if (e.event === "context") view.context = e.data;
+    else if (e.event === "usage") view.usage = e.data.usage;
+    else if (e.event === "start") view.model = e.data.model;
+    else if (e.event === "error") view.error = e.data;
+  }
+  return view;
+}
+
+/** Seconds to wait from a `Retry-After` header (whole seconds), or null. */
+export function retryAfterSeconds(header: string | null): number | null {
+  if (!header) return null;
+  const n = Number(header);
+  return Number.isFinite(n) && n >= 0 ? Math.ceil(n) : null;
+}
+
+/** The trace "Copy trace" puts on the clipboard: the events as JSON. */
+export function traceJson(events: readonly SandboxEvent[]): string {
+  return JSON.stringify(events, null, 2);
+}
+
+/** Tokens by block kind, in the order the kinds first appear, for the stacked bar. */
+export function tokensByKind(blocks: readonly { kind: string; tokens: number }[]): { kind: string; tokens: number }[] {
+  const totals = new Map<string, number>();
+  for (const b of blocks) totals.set(b.kind, (totals.get(b.kind) ?? 0) + b.tokens);
+  return [...totals].map(([kind, tokens]) => ({ kind, tokens }));
+}

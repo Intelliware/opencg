@@ -8,7 +8,7 @@ vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme: vi
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const PAGES = ["Overview", "Graph", "Vectors", "Entities", "Queries", "Ingestion", "Connect"];
+const PAGES = ["Overview", "Graph", "Vectors", "Ask", "Entities", "Queries", "Ingestion", "Connect"];
 
 function show(props: SidebarProps = {}) {
   return render(
@@ -21,7 +21,7 @@ function show(props: SidebarProps = {}) {
 const linkNames = () => screen.getAllByRole("link").map((link) => link.textContent?.trim());
 
 describe("Sidebar navigation", () => {
-  it("renders exactly the seven pages, in the order the spec fixes", () => {
+  it("renders exactly the eight pages, in the order the spec fixes", () => {
     show();
     expect(linkNames()).toEqual(PAGES);
   });

@@ -479,6 +479,8 @@ To turn it on:
 2. Restart the pipeline. Its log says "answer sandbox unavailable" if the provider is missing; otherwise the route answers.
 3. Check the policy: `sandbox.chat` is granted to `reader` and `admin` in `infra/opa/data/opencg.json`. To narrow it, for example to admins only, edit that list, then run `make opa-revision && make opa-test` and restart `opa`.
 
+The sandbox needs Ollama-style tool calling, so it works only when the chat adapter is `ollama` (`OPENCG__PROVIDERS__CHAT__ADAPTER=ollama`, or unset with an Ollama endpoint). With another adapter, such as `openai-compatible`, the route returns `503 sandbox_unavailable`.
+
 Without a chat provider, or with `OPENCG__SANDBOX__ENABLED=false`, the route returns `503 sandbox_unavailable` and makes no model call. At start-up the pipeline asks the model for its capabilities; when they include `thinking`, the sandbox requests and shows the model's reasoning text, labelled as the model's own unverified account.
 
 | Key | Default | Effect |
