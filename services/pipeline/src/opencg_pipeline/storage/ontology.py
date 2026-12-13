@@ -326,7 +326,7 @@ class OntologyStoreMixin:
                 rows = await conn.fetch(
                     """
                     SELECT entity_id::text, classification, source, source_uri, title,
-                           tombstoned_at
+                           tombstoned_at, content_hash
                     FROM opencg.entity WHERE tenant = $1 AND entity_id = ANY($2::uuid[])
                     """,
                     tenant,
