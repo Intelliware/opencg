@@ -7,6 +7,24 @@ export interface IdentityContext {
   tenant: string;
 }
 
+export type FeedbackRating = "useful" | "partially_useful" | "not_useful";
+
+export interface FeedbackRequest {
+  correlation_id: string;
+  identity: IdentityContext;
+  rating: FeedbackRating;
+  /** Default: every fragment the retrieval returned. 1 to 200 entries. */
+  entity_ids?: string[];
+  /** Up to 1,000 characters. */
+  notes?: string;
+  channel?: "mcp" | "sandbox" | "api";
+}
+
+export interface FeedbackResponse {
+  feedback_id: string;
+  rated_entity_ids: string[];
+}
+
 export interface RetrievalRequest {
   correlation_id: string;
   identity: IdentityContext;

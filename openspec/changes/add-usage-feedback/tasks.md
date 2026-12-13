@@ -1,10 +1,10 @@
 ## 1. Schema, types and configuration
 
-- [ ] 1.1 `infra/postgres/init/160_usage_feedback.sql`: `opencg.usage_feedback` with its indexes and the append-only trigger, `opencg.usage_score`, `REVOKE UPDATE, DELETE` on `usage_feedback` and `GRANT DELETE` on `usage_score` (design D3). Idempotent.
-- [ ] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: name both tables in the schema check; unit test.
-- [ ] 1.3 `packages/shared-py/src/opencg_shared/types.py`: `FeedbackRequest`, `FeedbackResponse`; mirror in `packages/shared/src/`.
-- [ ] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `UsageCfg` (`feedback.max_age_hours`, `score.interval_minutes`, `score.window_days`, `score.min_raters`) and `retrieval.usage_boost` (`enabled: false`, `weight: 0.2`); `opencg.yaml`; config tests.
-- [ ] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_feedback_total{rating,outcome}` (`ok`, `not_found`, `not_in_retrieval`, `invalid`, `error`) and `opencg_retrieval_usage_boosted_total{outcome}` (`boosted`, `unscored`, `error`), as the "Feedback and usage boost metrics" requirement names them.
+- [x] 1.1 `infra/postgres/init/160_usage_feedback.sql`: `opencg.usage_feedback` with its indexes and the append-only trigger, `opencg.usage_score`, `REVOKE UPDATE, DELETE` on `usage_feedback` and `GRANT DELETE` on `usage_score` (design D3). Idempotent.
+- [x] 1.2 `services/pipeline/src/opencg_pipeline/storage/schema.py`: name both tables in the schema check; unit test.
+- [x] 1.3 `packages/shared-py/src/opencg_shared/types.py`: `FeedbackRequest`, `FeedbackResponse`; mirror in `packages/shared/src/`.
+- [x] 1.4 `packages/shared-py/src/opencg_shared/config.py`: `UsageCfg` (`feedback.max_age_hours`, `score.interval_minutes`, `score.window_days`, `score.min_raters`) and `retrieval.usage_boost` (`enabled: false`, `weight: 0.2`); `opencg.yaml`; config tests.
+- [x] 1.5 `packages/shared-py/src/opencg_shared/metrics.py`: `opencg_feedback_total{rating,outcome}` (`ok`, `not_found`, `not_in_retrieval`, `invalid`, `error`) and `opencg_retrieval_usage_boosted_total{outcome}` (`boosted`, `unscored`, `error`), as the "Feedback and usage boost metrics" requirement names them.
 
 ## 2. Pipeline: `POST /feedback`
 

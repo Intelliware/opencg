@@ -40,6 +40,8 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
     ("opencg", "enrichment_job_state", None): "150_enrichment.sql",
     ("opencg", "enrichment_schedule", None): "150_enrichment.sql",
+    ("opencg", "usage_feedback", None): "160_usage_feedback.sql",
+    ("opencg", "usage_score", None): "160_usage_feedback.sql",
 }
 
 # For scripts that add no table or column: (table, check constraint, a value it
