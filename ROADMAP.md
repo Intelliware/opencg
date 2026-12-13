@@ -63,19 +63,6 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** a cross-encoder rerank through a provider adapter, plus token-budget-aware compression that drops whole documents first. Both report per-stage tokens and cost. Measured as a benchmark row against `improve-retrieval-basics`.
 
-### add-graph-entitlement
-
-- **Status:** in-progress
-- **Size:** L
-- **Capabilities:** knowledge-graph, ingestion, entitlement-audit, smoke-testing, admin-ui
-- **Depends on:** none
-- **Source:** add-identity-and-opa task 15.10
-- **Owner:** `emphilip`
-
-**Problem:** `/graph/*` applies no entitlement. Any caller with `graph.read` (the `reader` role) sees concepts, model-written descriptions and relationships extracted from confidential entities, and the IDs of those entities.
-
-**Scope:** filter concepts, edges, neighbours and traversal results by the entitlement of their source and evidence entities, through the same OPA `entitle` decision the entity routes use. Decide how a concept with mixed sources is shown. Drop a chunk's graph contributions when its content or classification changes, and let `re-extract` refill legacy chunks, since a reclassified chunk otherwise keeps its old confidential contributions. Show a policy outage on the graph pages. Cover it in smoke and e2e for each role.
-
 ### add-document-links
 
 - **Status:** in-progress
@@ -256,58 +243,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** turn anonymous registration off in staging and production, or cap it with trusted hosts and a client limit. Document how operators register MCP clients instead.
 
-### isolate-service-env
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** identity-access
-- **Depends on:** split-keycloak-env
-- **Source:** split-keycloak-env review (2026-12-02)
-- **Owner:** `emphilip`
-
-**Problem:** compose gives the pipeline, ingestion, MCP server and admin UI the whole shared `.env` through `env_file`, so each container holds every secret in it, including ones it never uses. For example, the admin UI's OIDC client secret reaches the pipeline, ingestion and MCP server, and the Ollama Cloud key reaches every service.
-
-**Scope:** replace the shared `env_file` with an explicit `environment:` list per service, so each container gets only the settings it reads. Add a check that fails when a service is given a setting it doesn't use, or misses one it needs. Extend smoke's container-environment check to every service. Update `.env.example` comments, OPERATIONS and the agent guides' compose convention.
-
-### isolate-smoke-fixtures
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** smoke-testing
-- **Depends on:** none
-- **Source:** add-identity-and-opa verification (2026-11-23)
-- **Owner:** `emphilip`
-
-**Problem:** leftover smoke fixtures with identical text can push the current run's documents out of the top results, so smoke fails intermittently on long-lived stacks.
-
-**Scope:** use run-unique query text and content, and clean up fixtures from earlier runs at the start of a run.
-
-### fix-legal-fixture-prune
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** smoke-testing, identity-access
-- **Depends on:** isolate-smoke-fixtures, add-graph-entitlement
-- **Source:** local deployment of `development` (2026-12-12); owner decision the same day
-- **Owner:** `emphilip`
-
-**Problem:** the fixture prune that smoke and e2e run first tombstones earlier copies' graph items through the API as `opencg-smoke`, an admin without the `legal` role. Since `add-graph-entitlement`, a concept or edge that only the `confidential:legal` copy supports answers that identity with the missing-item `404`, so the prune stops and so does the run. Any stack that has run e2e once can't run it again, and CI's stack job, which runs smoke then e2e on one stack, fails.
-
-**Scope:** a dedicated `opencg-smoke-prune` service account (`admin`, `reader`, `legal`) that the prune uses, optional so older `.env.keycloak` files and realms keep working; and, for a graph item the API still answers `404`, a direct tombstone through the pipeline's graph store that writes the same state change and audit row.
-
-### add-entity-descriptions
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** ingestion, catalog-store, retrieval-pipeline, admin-ui
-- **Depends on:** none
-- **Source:** owner request (2026-12-10)
-- **Owner:** `emphilip`
-
-**Problem:** an entity shows only its title, source and classification, so nobody browsing the catalogue can tell what a document is about or how it relates to its neighbours without opening its body. Corpus documents carry a one-line `summary`, a type and an owner in their YAML front matter, but ingestion stores the front matter as raw text and reads only the title from it.
-
-**Scope:** a short, deterministic `description` on every entity, written at ingest with no model call: the front-matter `summary` or `description`, else the first prose paragraph, else a code file's docstring or leading comment, clipped at a sentence. A whitelisted, size-capped set of front-matter keys stored in `metadata`, and the front-matter owner in the existing `owner` column. A new idempotent init script, a one-off backfill from stored bodies with no re-ingest, the fields on `GET /entities` and `GET /entities/{id}` under the entity's own entitlement, and one line of description in today's entity list and detail page. Admins can edit a description, or reset it to the derived text, on the entity page and in the concept panel; edits survive re-ingest and are logged. Retrieval, embeddings, fragments and MCP tools are unchanged.
-
 ### add-document-understanding
 
 - **Status:** in-progress
@@ -324,14 +259,14 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 ### run-live-stack-checks
 
 - **Status:** ready
-- **Size:** S
-- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark
+- **Size:** M
+- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark, ingestion, model-providers, entitlement-audit, observability
 - **Depends on:** none
-- **Source:** carried from the archived changes' unticked verification tasks (2026-12-08)
+- **Source:** carried from the archived changes' unticked verification tasks (2026-12-08, 2026-12-13)
 
-**Problem:** three changes shipped and were archived with checks still owed: runs against a live stack, two paid benchmark runs and an owner walkthrough that needs an interactive sign-in. No code is missing for any of them, but nobody has run them, and the archived task lists no longer track them.
+**Problem:** several changes shipped and were archived with checks still owed: runs against a live stack, two paid benchmark runs and an owner walkthrough that needs an interactive sign-in. No code is missing for any of them, but nobody has run them, and the archived task lists no longer track them.
 
-**Scope:** run each check below, record its result in the pull request that closes this item, and fix or add a roadmap item for anything that fails. The `improve-retrieval-basics` checks (8.1–8.4) need `add-benchmark-harness`'s published baseline and reference row, and the corpus version it pins; the `split-keycloak-env` checks and the demo walkthrough can run now.
+**Scope:** run each check below, record its result in the pull request that closes this item, and fix or add a roadmap item for anything that fails. The `improve-retrieval-basics` checks (8.1–8.4) need `add-benchmark-harness`'s published baseline and reference row, and the corpus version it pins; everything else can run now. Plain `make smoke` and `make e2e` runs are not listed: the combined `development` stack passed both, in both auth modes, with every change below merged.
 - `split-keycloak-env` 6.2: on a fresh clone, run `cp .env.example .env` and nothing else, then `make up-d` (`none` mode, no `.env.keycloak`), `make smoke`, `make e2e`, `make demo-up` and `make demo-smoke`. All pass in `oidc` mode, including smoke's container-environment checks.
 - `split-keycloak-env` 6.3: on a stack seeded with `make demo-seed CORPUS=juniper-bay`, `make demo-corpus-smoke` passes and `demo/scripts/client-token.sh` still prints only the token.
 - `split-keycloak-env` 6.4: with no `.env.keycloak`, `OPENCG_TEST_AUTH_MODE=none make e2e` passes and its restore succeeds.
@@ -344,46 +279,18 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - `improve-retrieval-basics` 8.4 and 10.3: if the change is not kept, stop and bring the scorecard to the owner before any other retrieval change. If it is kept, add a roadmap item for the clean-up that removes the `retrieval.basics` switches.
 - `add-showcase-seed-packs` 5.3, which also covers `add-identity-and-opa` 13.3: the owner follows `docs/DEMO.md` end to end on a fresh clone, connecting Claude Code over OAuth as `demo-reader` and as `demo-payments-ops`, and Cursor with a persona API key (`DEMO_API_KEYS=1`).
 
-### fix-entitled-list-paging
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** catalog-store, entitlement-audit, vector-index, retrieval-pipeline, admin-ui
-- **Depends on:** none
-- **Source:** admin UI usability audit (2026-12-10)
-- **Owner:** `emphilip`
-
-**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
-
-**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
-
-### surface-admin-write-errors
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** admin-ui
-- **Depends on:** none
-- **Source:** admin UI usability audit (2026-12-10)
-- **Owner:** `emphilip`
-
-**Problem:** the graph and vocabulary write controls treat any response other than 401 or 403 as success (`checkProxyAuth` in `src/lib/proxy-client.ts`), so a 409, 422, 500 or 503 on promote, demote, delete, merge or deprecate clears the busy state and refreshes the page with no error. Destructive actions (delete, tombstone, deprecate) run without confirmation, and merge asks for concept IDs in a browser prompt.
-
-**Scope:** a shared write helper that checks `res.ok`, shows the pipeline's error message (and a policy-outage message for 503 `policy_unavailable`), and toasts success; confirmation dialogs for destructive actions. The merge concept picker stays with `redesign-admin-graph-and-vectors`, which #19 adds. Vitest for each status, and an e2e test that a failed promote shows an error.
-
-### fix-chat-fallback-model
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** model-providers
-- **Depends on:** none
-- **Source:** owner decision (2026-12-11), after a retired chat model silently stopped graph extraction
-- **Owner:** `emphilip`
-
-**Problem:** when the configured chat model no longer exists, every ingest-time chat call fails quietly: extraction and document understandings are skipped and only a counter moves. The legacy fallback for configs without a `providers.chat` block also names `gemma3:4b`, a model the stack never installs.
-
-**Scope:** make an unavailable chat model loud (one error log naming the model and the setting, a `model_unavailable` error reason, and a warning on ingestion's `/readyz`), and replace the legacy fallback with chat features switched off plus a start-up warning.
-
 ## Next
+- `fix-chat-fallback-model` 4.3: set the chat model to a name that doesn't exist, ingest one document, and confirm the single error line, the `model_unavailable` counter and the warning on ingestion's `/readyz`; then restore the model.
+- `add-audit-search` 6.2: on an existing volume, `make db-apply SQL=115_audit_search.sql`, rebuild and recreate the pipeline, and restart OPA (`docker compose -f infra/compose/docker-compose.yml --env-file .env --profile dev restart opa`) so it loads the new actions.
+- `add-connector-framework` 8.2: on an existing volume, `make db-apply SQL=110_connector_state.sql`, rebuild the ingestion, pipeline and admin UI images, then `make smoke` and `make e2e`.
+- `add-connector-framework` 8.3: add a scheduled git source for a small public repository to `opencg.yaml`, rebuild and restart ingestion, and check that `/connectors` shows it `scheduled`, that a second run inside the interval prints `unchanged` (`opencg-ingest source <name>`), and that `/ingestion` shows the source row.
+- `add-custom-api-connector` 5.2 and 5.3: `GET /ingestion/connectors` lists `custom-api` as supported. Add a `custom-api` source for a small JSON endpoint you control, set its secret, rebuild and restart ingestion, run `opencg-ingest source <name>` twice (the second prints `unchanged`), and search for one of its records.
+- `add-web-indexer` 6.3: add a `web` source for a small public site you may crawl to `opencg.yaml`, rebuild and restart ingestion, and run `opencg-ingest source <name>`. `/connectors` shows `web` supported with the source, a second run prints `unchanged`, and retrieval returns a crawled page.
+- `upgrade-graphifyy` 5.2 and 5.4: after `make smoke`, `SELECT DISTINCT extractor_version FROM opencg.relationship_edge WHERE updated_at > now() - interval '1 hour' AND extractor_version LIKE 'graphifyy/%'` returns only `graphifyy/0.9.129`. Ingesting the same repository twice (`make ingest-git REPO=<repo-url>`) leaves `SELECT count(*) FROM opencg.entity WHERE metadata ? 'symbol_id'` unchanged.
+- `tombstone-deleted-git-files` 6.2: the scratch-repository check in its archived `tasks.md`. Ingest twice (the second summary ends `tombstoned=0`), delete and rename a file, ingest again, and confirm the tombstone count, one `correlation_id` on the audit rows, no Qdrant points for the swept chunks, and retrieval returning the renamed file.
+- `add-log-aggregation` 9.1 and 9.3–9.5: `make up-obs && make smoke-obs` passes, including the Loki, redaction and Grafana Loki checks. In Grafana (http://localhost:3030), "Logs for this span" on an MCP call's trace opens its log lines, and a Loki line's trace link opens the trace. With the overlay up, `make ingest-git REPO=<repo-url>` puts the CLI run's lines in Loki under its run ID. Loki's resident memory after `make smoke-obs` matches the RAM figures in the docs; correct them if not.
+- `isolate-service-env` 7.2–7.4: `make demo-up && make demo-smoke` and `make up-obs && make smoke-obs` pass. With `OPENCG__PROVIDERS__CHAT__API_KEY` set in `.env`, `docker inspect` lists that name (names only, as in its archived task 7.3) in the ingestion container only, and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only in `admin-ui` and `keycloak`. With `OPENCG__ADMIN_UI__PASSWORD=x` in `.env`, `make up-d` exits non-zero and the pipeline and admin UI stop with their stopgap messages; remove the line and run `make up-d` again.
+- CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`.
 
 ### add-preregistered-mcp-clients
 
@@ -409,32 +316,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** connecting an AI tool is the first thing a new user does, and the admin UI covers it in one short section of `/help`: three clients, the URL, no client-ID steps and nothing for claude.ai or VS Code. The full steps live in `docs/MCP.md`, which the admin UI can't serve (it may run air-gapped), and the user has to work out which of its variants fits their deployment's sign-in mode, environment and address.
 
 **Scope:** a `/connect` page in the admin UI with per-client instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients, each with this deployment's MCP URL filled in and a copy button, and a one-click install button wherever the client has an install link (claude.ai, VS Code, Cursor; ChatGPT has none, so its button opens its plugins page with the values ready to paste). The steps follow the deployment's sign-in mode and environment: open-mode warnings and dev API keys, OAuth sign-in steps, and client-ID variants filled in from fields that never leave the browser. claude.ai is flagged when the address isn't public HTTPS. The page is reached from the sidebar, the palette, a `G` then `C` shortcut and `/help`, whose connect section shrinks to the URL and a link. `docs/MCP.md` gains VS Code. No pipeline or MCP server change.
-
-### add-connector-framework
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** ingestion, admin-ui
-- **Depends on:** none
-- **Source:** add-foundation 10.1, 10.7; split from add-confluence-connector
-- **Owner:** `emphilip`
-
-**Problem:** git is hard-wired as the only source, so every new connector would reinvent fetching, change detection, scheduling and status.
-
-**Scope:** a connector interface (`discover`, `fetch`, `list_changes`, `chunk`, `metadata`), scheduled runs with retry and backoff, per-source classification (including a map from a source's own labels), connector status for `/connectors` and the admin UI, and the git connector moved onto it. What the later connectors all need from it: secrets read from the environment or files, an incremental sync cursor saved across restarts, audited tombstones for deletions a source reports, and a CLI command to run one configured source. Fixture-based tests every connector reuses.
-
-### tombstone-deleted-git-files
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** ingestion, observability
-- **Depends on:** none
-- **Source:** add-foundation 10.2; PR #7 review (2026-11-30)
-- **Owner:** `emphilip`
-
-**Problem:** re-ingesting a git repository adds and updates documents but never tombstones those whose files were deleted or renamed, so retrieval keeps serving content that no longer exists in the source.
-
-**Scope:** after a successful run, tombstone (audited, like any other) every live entity from that repository whose file is no longer in the tree, including the chunks under it, every chunk a still-present file no longer produces, and every file the run no longer yields (skipped as too large or not UTF-8, or newly ignored), deleting the vector points of tombstoned chunks; report the count in the run summary. Tests for delete, rename and an unchanged re-run.
 
 ### fix-concept-tombstone-consistency
 
@@ -475,19 +356,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
 
-### upgrade-graphifyy
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** ingestion, knowledge-graph
-- **Depends on:** none
-- **Source:** Dependabot alert 109 (GHSA-pcc4-rvhr-2pr8), PR #22 (2026-12-09)
-- **Owner:** `emphilip`
-
-**Problem:** the pinned graphifyy (`>=0.8,<0.9`) has a Fortran-extractor flaw that lets an untrusted repository read and exfiltrate host files during `make ingest-git`. The fix, 0.9.70, can't be taken as a plain bump: 0.9 builds code-symbol IDs from the absolute path of the temporary checkout, so every re-ingest of the same repository would mint new IDs, adding duplicate chunk entities that keep being served (`test_extract_code_symbol_ids_are_stable` fails).
-
-**Scope:** move to graphifyy `>=0.9.70`, and keep code-symbol IDs stable across checkouts by deriving them from the file's name, never the temporary checkout, keeping today's IDs. If 0.9 can't do that, normalise its IDs before they're stored. Confirm the upgrade blocks the advisory's host-file read with a test fixture repository. Update the `adopt-graphifyy` contract where 0.9's output differs. The stable-ID test and the smoke code-graph check must pass.
-
 ### add-provider-adapters
 
 - **Status:** in-progress
@@ -500,19 +368,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** only Ollama (local and Cloud) adapters exist.
 
 **Scope:** provider protocols, a registry resolving `provider:model`, an OpenAI-compatible adapter with usage accounting, and recorded-response tests. The Anthropic adapter moved to `add-anthropic-adapter`, because the owner decided on 2026-12-07 not to use an Anthropic API key for now.
-
-### add-audit-search
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** entitlement-audit, retrieval-pipeline
-- **Depends on:** none
-- **Source:** add-foundation 12.3, 12.5
-- **Owner:** `emphilip`
-
-**Problem:** the audit API offers only recent rows and lookup by ID. The `legal_hold` flag exists in the schema, but nothing can set it.
-
-**Scope:** filter by correlation ID, principal, time, entity and tool, and add an admin action to set legal hold. API only: the admin query pages are being rebuilt by `redesign-admin-ui` and `redesign-admin-data-pages`, so they can call this API once they settle.
 
 ### filter-audit-reads-by-entitlement
 
@@ -576,19 +431,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Scope:** a list-first concept browser grouped by kind; a concept page with definition, aliases, kind, broader and narrower concepts, links and its lineage trail; kind review (confirm, rename, merge); link editing; and, once `add-ontology-turtle-io` lands, Turtle upload with the dry-run preview. Storybook and e2e coverage.
 
-### add-log-aggregation
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** observability, smoke-testing
-- **Depends on:** none
-- **Source:** add-observability-stack task 9.4a; add-foundation 13.1
-- **Owner:** `emphilip`
-
-**Problem:** traces and metrics are in the overlay, but logs are not, so there is no jump from a trace to its log lines.
-
-**Scope:** structured JSON logs with `trace_id` and `correlation_id` from every service, Loki in the observability overlay, and trace-to-logs links in Grafana.
-
 ### add-intent-classifier
 
 - **Status:** ready
@@ -600,31 +442,6 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 
 **Scope:** classify intent through a provider adapter into a `RetrievalPlan` (sources, weights, graph depth), with skip rules, token accounting and the plan recorded in the audit row.
-
-### add-custom-api-connector
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** ingestion, admin-ui
-- **Depends on:** add-connector-framework
-- **Source:** add-foundation 10.4
-- **Owner:** `emphilip`
-
-**Problem:** internal systems that expose JSON APIs can't be ingested.
-
-**Scope:** a YAML-configured HTTP connector with JSONPath extraction and field mapping, built on the connector framework.
-
-### add-web-indexer
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** ingestion, admin-ui
-- **Depends on:** add-connector-framework
-- **Source:** add-foundation 10.5
-
-**Problem:** public and intranet web pages can't be ingested.
-
-**Scope:** an allow-listed crawler that respects robots.txt and nofollow, resolves canonical URLs and skips binaries.
 
 ### add-background-enrichment
 
