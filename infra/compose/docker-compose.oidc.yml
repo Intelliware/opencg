@@ -15,6 +15,9 @@ x-opencg-oidc-env: &opencg-oidc-env
   OPENCG__AUTH__MODE: oidc
   OPENCG__AUTH__OIDC__ISSUER: ${OPENCG__KEYCLOAK__PUBLIC_URL:-http://localhost:${OPENCG__KEYCLOAK__HOST_PORT:-8380}}/realms/opencg
   OPENCG__AUTH__OIDC__INTERNAL_URL: http://keycloak:8080/realms/opencg
+  # The dev realm's `tenant` claim names the caller's tenant; both tenants are listed.
+  OPENCG__AUTH__OIDC__TENANT_CLAIM: tenant
+  OPENCG__TENANCY__TENANTS: default,acme
 
 x-needs-keycloak: &needs-keycloak
   keycloak: { condition: service_healthy }
