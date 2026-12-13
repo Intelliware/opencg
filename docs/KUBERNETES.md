@@ -186,5 +186,6 @@ Then run `helm test opencg -n opencg` again. Pre-register the MCP clients you ne
 
 - The chart runs from a checkout of this repository. It isn't published to a chart repository or OCI registry yet.
 - NetworkPolicies restrict traffic into the OPA, pipeline and ingestion pods, but not egress. The MCP server and admin UI accept traffic from any pod in the cluster unless you narrow them with `networkPolicy.ingressFrom`.
+- If you turn on `metrics.scrapeAnnotations`, list your Prometheus pods in `networkPolicy.metricsFrom`; otherwise the policies block them from reading `/metrics` on the pipeline and ingestion pods.
 - The registration test checks one identity provider by hand. CI renders the chart and checks its output, but never installs it.
 - The chart doesn't run databases, a model server or an identity provider, and it doesn't back anything up.
