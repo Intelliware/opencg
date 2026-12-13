@@ -613,7 +613,9 @@ def test_json_media_types_are_accepted(content_type):
     assert safe_get("https://api.example.com/", policy, transport=mock(handler)).content == b"{}"
 
 
-@pytest.mark.parametrize("content_type", ["text/x+json", "text/html+json", "application/+json"])
+@pytest.mark.parametrize(
+    "content_type", ["text/x+json", "text/html+json", "application/+json", "application/x/y+json"]
+)
 def test_plus_json_only_matches_application_types(content_type):
     def handler(request):
         return httpx.Response(200, headers={"content-type": content_type}, content=b"{}")

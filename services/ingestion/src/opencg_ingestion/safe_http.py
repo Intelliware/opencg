@@ -436,7 +436,13 @@ def _media_type_ok(content_type: str, accepted: tuple[str, ...]) -> bool:
     for entry in accepted:
         if "/+" in entry:  # "application/+json": any application/<subtype>+json
             top, suffix = entry.split("/", 1)
-            if media.startswith(top + "/") and media.endswith(suffix) and len(media) > len(entry):
+            subtype = media[len(top) + 1 :]
+            if (
+                media.startswith(top + "/")
+                and media.endswith(suffix)
+                and len(media) > len(entry)
+                and "/" not in subtype
+            ):
                 return True
         elif media == entry:
             return True
