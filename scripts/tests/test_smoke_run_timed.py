@@ -30,7 +30,14 @@ def _definitions() -> str:
         match = re.search(rf"^{name}\(\) \{{.*\}}$", text, flags=re.M)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
-    for name in ("in_runner", "stop_timer", "reap_stage_leader", "stop_stage", "interrupted_stage", "run_timed"):
+    for name in (
+        "in_runner",
+        "stop_timer",
+        "reap_stage_leader",
+        "stop_stage",
+        "interrupted_stage",
+        "run_timed",
+    ):
         match = re.search(rf"^{name}\(\) \{{\n.*?\n\}}$", text, flags=re.M | re.S)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
