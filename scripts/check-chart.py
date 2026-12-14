@@ -64,7 +64,9 @@ FORBIDDEN = (
 FORBIDDEN_RE = re.compile(r"^(OPENCG__IDENTITY__|KC_|KEYCLOAK_)|KEYCLOAK")
 # Runtime variables (not openCG settings) the chart sets for read-only root filesystems.
 RUNTIME_ENV = {"HOME", "UV_CACHE_DIR"}
-SECRET_RE = re.compile(r"(^|_)(PASSWORD|SECRET|TOKEN|API_KEY)$|^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$")
+SECRET_RE = re.compile(
+    r"(^|_)(PASSWORD|SECRET|TOKEN|API_KEY)$|^OPENCG__(POSTGRES|QDRANT|VALKEY)__URL$"
+)
 
 
 def _load(file: str, name: str):
