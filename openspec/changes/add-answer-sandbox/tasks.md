@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add the `add-answer-sandbox` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
 - [x] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
-- [ ] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question).
+- [x] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question). (Done 2026-12-14: Ollama Cloud `/api/show` for `gemma4:31b` reports capabilities `completion`, `thinking`, `tools` and `vision`, context length 262,144. A live sandbox question on the verification stack requested reasoning (`reasoning_requested: true`), got reasoning text on both turns, and the model called `retrieve_for_context`.)
 - [x] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
 
 ## 2. One tool list
