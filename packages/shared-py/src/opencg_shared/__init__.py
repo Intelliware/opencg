@@ -6,7 +6,10 @@ from opencg_shared.otel import SanitisingSpanExporter, extract_context, setup_ot
 from opencg_shared.types import (
     AuditRecord,
     CandidateAlias,
+    CommunityListResponse,
+    CommunitySummaryRef,
     Concept,
+    ConceptCommunityResponse,
     ConceptDetail,
     ConceptKind,
     ConceptLink,
@@ -75,7 +78,10 @@ from opencg_shared.types import (
 __all__ = [
     "AuditRecord",
     "CandidateAlias",
+    "CommunityListResponse",
+    "CommunitySummaryRef",
     "Concept",
+    "ConceptCommunityResponse",
     "ConceptDetail",
     "ConceptKind",
     "ConceptLink",

@@ -26,6 +26,9 @@ dependencies = [
   # robots.txt for the web connector: RFC 9309 longest-match rules and wildcards
   # (add-web-indexer, design D6). BSD-3-Clause, pure Python, no dependencies.
   "protego>=0.7,<0.8",
+  # Community detection: seeded Louvain (add-graph-communities, design D2). Already
+  # locked through graphifyy; a direct dependency so a graphifyy change can't drop it.
+  "networkx>=3.4,<4",
 ]
 
 [project.scripts]

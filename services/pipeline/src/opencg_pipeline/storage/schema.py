@@ -46,6 +46,9 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "enrichment_schedule", None): "150_enrichment.sql",
     ("opencg", "usage_feedback", None): "160_usage_feedback.sql",
     ("opencg", "usage_score", None): "160_usage_feedback.sql",
+    ("opencg", "community_run", None): "140_graph_communities.sql",
+    ("opencg", "community_member", None): "140_graph_communities.sql",
+    ("opencg", "community_summary_source", None): "140_graph_communities.sql",
 }
 
 # For scripts that add no table or column: (table, check constraint, a value it

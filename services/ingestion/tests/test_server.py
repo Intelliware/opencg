@@ -942,3 +942,44 @@ def test_readyz_reports_missing_replay_schema(make_client):
     assert "opencg.context_text" in detail
     assert "opencg.audit_log.fragment_provenance" in detail
     assert "118_audit_replay.sql" in detail
+
+
+class _FakeCatalog:
+    def __init__(self, url):
+        self.closed = False
+
+    async def connect(self):
+        pass
+
+    def _require_pool(self):
+        return object()
+
+    async def close(self):
+        self.closed = True
+
+
+async def _lifespan_state(monkeypatch, communities: dict):
+    cfg = openCGConfig.model_validate({"graph": {"communities": communities}})
+    monkeypatch.setattr(srv, "load_config", lambda: cfg)
+    monkeypatch.setattr(srv, "startup_checks", lambda _s: None)
+    monkeypatch.setattr(srv, "setup_otel", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "CatalogStore", _FakeCatalog)
+    monkeypatch.setattr(srv, "SourceStateStore", lambda pool: None)
+    return srv.app
+
+
+@pytest.mark.asyncio
+async def test_lifespan_starts_and_cancels_the_communities_loop(monkeypatch):
+    app = await _lifespan_state(monkeypatch, {"every_minutes": 5})
+    async with srv.lifespan(app):
+        task = app.state.communities_task
+        assert task is not None and not task.done()
+    assert task.cancelled() or task.done()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("communities", [{"every_minutes": 0}, {"enabled": False}])
+async def test_lifespan_has_no_communities_loop_when_off(monkeypatch, communities):
+    app = await _lifespan_state(monkeypatch, communities)
+    async with srv.lifespan(app):
+        assert app.state.communities_task is None

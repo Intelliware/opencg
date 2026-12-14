@@ -39,8 +39,8 @@ from starlette.datastructures import State
 from starlette.routing import Route
 
 from opencg_pipeline import admin_routes, audit_routes, feedback_routes, security
+from opencg_pipeline.graph import community_routes, ontology_routes, ossie_routes
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
-from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, OllamaChat, Reranker
 from opencg_pipeline.registry import build_chat, build_embeddings, build_intent, build_reranker
@@ -217,6 +217,7 @@ app.middleware("http")(request_log_middleware)
 
 app.include_router(admin_routes.router)
 app.include_router(graph_routes.router)
+app.include_router(community_routes.router)
 app.include_router(ontology_routes.router)
 app.include_router(ossie_routes.router)
 app.include_router(graph_lookup_routes.router)

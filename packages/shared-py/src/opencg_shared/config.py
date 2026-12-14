@@ -557,12 +557,35 @@ class OntologyCfg(BaseModel):
     grounding: Literal["annotate", "strict"] = "annotate"
 
 
+class CommunitySummariesCfg(BaseModel):
+    """Optional model-written community summaries (add-graph-communities, D7)."""
+
+    enabled: bool = False
+    max_per_run: int = Field(default=50, ge=0)
+    max_members_in_prompt: int = Field(default=30, ge=1)
+
+
+class CommunitiesCfg(BaseModel):
+    """Scheduled community detection and its reads (add-graph-communities, D9)."""
+
+    enabled: bool = True
+    every_minutes: int = Field(default=360, ge=0)  # 0 turns the schedule off
+    resolution: float = Field(default=1.0, gt=0)
+    seed: int = 42
+    min_size: int = Field(default=3, ge=2)
+    max_members: int = Field(default=500, ge=2)
+    traverse_community_cap: int = Field(default=4, ge=1)
+    list_scan_communities: int = Field(default=20, ge=1)
+    summaries: CommunitySummariesCfg = Field(default_factory=CommunitySummariesCfg)
+
+
 class GraphCfg(BaseModel):
     # Graph lists filter by entitlement in a bounded window of matching rows
     # (add-graph-entitlement, design D7); `total` counts visible rows in it.
     list_scan_limit: int = Field(default=1000, ge=1)
     document_links: DocumentLinksCfg = Field(default_factory=DocumentLinksCfg)
     ontology: OntologyCfg = Field(default_factory=OntologyCfg)
+    communities: CommunitiesCfg = Field(default_factory=CommunitiesCfg)
 
 
 class IngestionGitCfg(BaseModel):
