@@ -2,7 +2,7 @@
 
 from opencg_shared.config import load_config, openCGConfig
 from opencg_shared.metrics import metrics_app, record_request, record_stage_tokens
-from opencg_shared.otel import extract_context, setup_otel, stage_span
+from opencg_shared.otel import SanitisingSpanExporter, extract_context, setup_otel, stage_span
 from opencg_shared.types import (
     AuditRecord,
     CandidateAlias,
@@ -121,6 +121,7 @@ __all__ = [
     "RetrievalResponse",
     "Routing",
     "RoutingStatus",
+    "SanitisingSpanExporter",
     "SourceStatus",
     "StageUsage",
     "TraverseRequest",
