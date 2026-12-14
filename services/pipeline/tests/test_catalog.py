@@ -390,6 +390,9 @@ async def test_tombstone_classification_mismatch_returns_none_and_skips_on_conn(
     )
     assert out is None
     assert called is False
+
+
+@pytest.mark.asyncio
 async def test_tombstone_without_guard_keeps_the_admin_sql():
     conn = _Conn(fetchrow_rows=[None])
     await _store_with(conn).tombstone(tenant="default", entity_id="e1")
