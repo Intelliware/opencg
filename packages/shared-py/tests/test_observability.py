@@ -463,6 +463,8 @@ def test_setup_otel_wraps_otlp_exporter_in_sanitiser(monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     captured: list[TracerProvider] = []
     monkeypatch.setattr(otel.trace, "set_tracer_provider", captured.append)
+    monkeypatch.setattr(otel.trace, "get_tracer_provider", lambda: otel.trace.ProxyTracerProvider())
+    monkeypatch.setattr(otel, "_SETUP_DONE", [])
 
     setup_otel("test-svc", config_endpoint="http://127.0.0.1:4318")
     assert len(captured) == 1

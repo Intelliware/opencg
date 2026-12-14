@@ -90,7 +90,10 @@ class _Catalog:
 
 class _Graph:
     async def list_concepts(self, **_kwargs):
-        return [], 0
+        return []
+
+    async def load_entitlement_inputs(self, **_kwargs):
+        return {}, [], []
 
 
 class _Vector:

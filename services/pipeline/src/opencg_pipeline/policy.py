@@ -36,7 +36,7 @@ def _fail_closed(tool: str, exc: Exception) -> HTTPException:
     log.warning("entitlement policy unavailable for %s: %s", tool, exc)
     span = trace.get_current_span()
     span.set_attribute("error.reason", "policy_unavailable")
-    span.set_attribute("error.detail", str(exc))
+    span.set_attribute("error.type", type(exc).__name__)
     return policy_unavailable()
 
 
