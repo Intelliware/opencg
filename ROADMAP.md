@@ -209,15 +209,22 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redesign-admin-data-pages
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** admin-ui
+- **Capabilities:** admin-ui, retrieval-pipeline, catalog-store
 - **Depends on:** redesign-admin-ui
-- **Source:** redesign-admin-ui (2026-12-02)
+- **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
-**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens, the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge.
+**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens (a query row is 709 px wide on a 390 px phone), the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge. A query's detail page lists its context as raw entity IDs with no titles or links, under labels such as `final_context_hash`. The query list stops at the newest 100 rows with no paging or search, and the entity list has no title search.
 
-**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status, and plain-language labels ("Tombstoned" instead of "RIP", with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list.
+**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status, and plain-language labels ("Tombstoned" instead of "RIP", with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. From the usability audit:
+- the query detail page shows its context as catalogue entities (title, source, classification, a link) and its candidates with their decisions, through a new entitlement-filtered `POST /entities/lookup`, where an entity the viewer may not see looks exactly like a missing one;
+- `GET /audit/recent` gains a keyset cursor and filters (query text, user, outcome, correlation ID), with a trigram index on the query text, so `/queries` pages and searches;
+- `GET /entities` gains a title search (`q`) on the existing title trigram index.
+- at the owner's request (2026-12-10), entities show their description (list rows, the entity page and the query detail), the entity page shows front-matter document details and the graph concepts found in it (an entitled `source_entity_id` filter on `GET /graph/concepts`), clicking a concept opens the shared concept panel (built by whichever of this item and `redesign-admin-graph-and-vectors` lands first) with `?concept=<id>` and the scroll position kept, and a "Related documents" section stays hidden until `add-document-links` lands; the data comes from `add-entity-descriptions` and `add-graph-entitlement`.
+
+The tombstone confirmation and the shared write helper come from `surface-admin-write-errors`, and full entity pages under entitlement from `fix-entitled-list-paging`; this item reuses both.
 
 ### redesign-admin-graph-and-vectors
 
