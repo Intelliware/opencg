@@ -2,6 +2,7 @@ import {
   CircleHelp,
   Database,
   GitBranch,
+  MessageSquareText,
   LayoutDashboard,
   type LucideIcon,
   Plug,
@@ -28,7 +29,7 @@ export interface NavGroup {
 }
 
 /**
- * The seven pages, in the order the spec fixes, grouped for the sidebar. This is
+ * The eight pages, in the order the spec fixes, grouped for the sidebar. This is
  * the one place they are listed: the shortcut map and the command palette read
  * it too, so a new page cannot reach one of the three and miss the others.
  */
@@ -39,6 +40,13 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/graph", label: "Graph", icon: Waypoints, goKey: "g" },
       { href: "/vectors", label: "Vectors", icon: Search, goKey: "v" },
+      {
+        href: "/sandbox",
+        label: "Ask",
+        icon: MessageSquareText,
+        goKey: "a",
+        keywords: ["ask a question", "chat", "sandbox", "answer", "model"],
+      },
       { href: "/entities", label: "Entities", icon: Database, goKey: "e" },
     ],
   },
