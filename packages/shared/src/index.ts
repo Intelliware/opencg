@@ -586,6 +586,8 @@ export interface RetrievalFunnel {
   superseded_removed: number;
   beyond_top_k: number;
   rerank_cut: number;
+  /** Dropped by compression as a near-duplicate of a kept fragment. */
+  duplicate_removed: number;
   budget_cut: number;
   budget_cut_titles: readonly string[];
   returned: number;

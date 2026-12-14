@@ -2,7 +2,8 @@ import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import type { SandboxFragment } from "@opencg/shared";
+import { SelectionReason } from "@/components/SelectionReason";
+import type { FragmentExplanation, SandboxFragment } from "@opencg/shared";
 
 export interface SourceFragmentCardProps {
   fragment: SandboxFragment;
@@ -11,10 +12,14 @@ export interface SourceFragmentCardProps {
   highlighted?: boolean;
   /** The audit record of the retrieval that returned it. */
   auditId?: number | null;
+  /** Why retrieval returned it, when the trace has the explanation. */
+  reason?: FragmentExplanation | null;
+  /** Picks the fragment so the Graph tab can highlight its concepts. */
+  onSelect?: () => void;
 }
 
 /** One fragment the model received: where it came from and whether the answer used it. Text is plain. */
-export function SourceFragmentCard({ fragment, cited, highlighted = false, auditId }: SourceFragmentCardProps) {
+export function SourceFragmentCard({ fragment, cited, highlighted = false, auditId, reason, onSelect }: SourceFragmentCardProps) {
   return (
     <li
       id={`fragment-${fragment.label}`}
@@ -28,6 +33,7 @@ export function SourceFragmentCard({ fragment, cited, highlighted = false, audit
         <span className="min-w-0 flex-1 break-words font-medium">{fragment.title || fragment.source_uri}</span>
         <Badge variant={cited ? "default" : "secondary"}>{cited ? "cited" : "unused"}</Badge>
       </div>
+      {reason ? <SelectionReason explanation={reason} /> : null}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-fg-muted">
         <dt>Source</dt>
         <dd className="break-all">{fragment.source}</dd>
@@ -44,6 +50,17 @@ export function SourceFragmentCard({ fragment, cited, highlighted = false, audit
       </dl>
       <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 text-xs">{fragment.text}</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {onSelect ? (
+          <button
+            type="button"
+            aria-pressed={highlighted}
+            aria-label={`Show in graph: ${fragment.label}`}
+            onClick={onSelect}
+            className="text-primary underline underline-offset-2"
+          >
+            Show in graph
+          </button>
+        ) : null}
         <Link className="text-primary underline underline-offset-2" href={`/entities/${encodeURIComponent(fragment.entity_id)}`}>
           Open entity
         </Link>

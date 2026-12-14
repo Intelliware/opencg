@@ -27,10 +27,16 @@ from opencg_shared import (
     stage_span,
     summarise_by_provider,
 )
-from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
+from opencg_shared.auth import (
+    AuthenticatedIdentity,
+    Authenticator,
+    settings_from_env,
+    startup_checks,
+)
 from opencg_shared.authz import OpaClient, PolicyUnavailable
 from opencg_shared.logs import configure_logging, request_log_middleware
 from opencg_shared.metrics import observe_stage, record_profile_mismatch
+from opencg_shared.types import RetrievalExplanation
 from opentelemetry import trace
 from starlette.routing import Route
 
@@ -54,6 +60,7 @@ from opencg_pipeline.stages import (
     routing,
     supersession,
 )
+from opencg_pipeline.stages.explain import build as build_explanation
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -278,16 +285,22 @@ def _elapsed_ms(t0: float) -> int:
 async def _retrieve(
     req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
 ) -> RetrievalResponse:
-    response, _audit_id = await retrieve_audited(req, request, filters)
+    response, _audit_id, _ = await retrieve_audited(req, request, filters)
     return response
 
 
 async def retrieve_audited(
-    req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
-) -> tuple[RetrievalResponse, int]:
-    """Run retrieval as the request's caller; return the response and its audit row's ID.
+    req: RetrievalRequest,
+    request: Request,
+    filters: dict[str, list[str]],
+    *,
+    explain: bool = False,
+) -> tuple[RetrievalResponse, int, RetrievalExplanation | None]:
+    """Run retrieval as the request's caller; return the response, its audit row's ID and,
+    when `explain` is set, why each fragment was returned (add-answer-sandbox D17).
 
-    `/retrieve` and the answer sandbox's `retrieve_for_context` tool both run this.
+    `/retrieve` and the answer sandbox's `retrieve_for_context` tool both run this. Only
+    in-process callers can ask for the explanation; it never changes the response.
     """
     cfg: openCGConfig = app.state.cfg
     tracer: trace.Tracer = app.state.tracer
@@ -514,6 +527,18 @@ async def retrieve_audited(
         }
         _annotate_decisions(by_id, reranked, compressed)
         decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
+        explanation: RetrievalExplanation | None = None
+        if explain:
+            explanation = build_explanation(
+                candidates=candidates,
+                denied=ent.denied,
+                decisions=decisions,
+                kept=kept,
+                rerank_scores=reranked.scores if reranked else {},
+                sup=sup,
+                tokens_per_char=cfg.retrieval.tokens_per_char,
+                entitlement_removed=(len(ent.denied) if await _may_read_audit(auth) else None),
+            )
 
         # ----- Coverage (answerability; off by default, no model call) -----------
         answerability = None
@@ -627,7 +652,20 @@ async def retrieve_audited(
             coverage=answerability,
             routing=routed.routing,
         )
-        return response, audit_id
+        return response, audit_id, explanation
+
+
+async def _may_read_audit(auth: AuthenticatedIdentity) -> bool:
+    """Whether the caller is allowed `audit.read`, the same decision `/audit` routes use.
+    False when the policy can't say: the entitlement count stays hidden."""
+    try:
+        decision = await app.state.opa.decide(
+            identity=auth.identity, auth_method=auth.auth_method, action="audit.read"
+        )
+    except PolicyUnavailable as exc:
+        log.warning("audit.read check for the retrieval explanation failed: %s", exc)
+        return False
+    return decision.allow
 
 
 def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:

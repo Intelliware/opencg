@@ -47,10 +47,28 @@ The body is `{question, history?}`, where `history` is a list of up to six earli
 | `context` | Sent before every model call: each block the model receives, in order, with its `role`, `kind` (`system`, `history`, `question`, `assistant`, `tool_result`), `tokens` and `text` |
 | `model_turn` | The model's text, its own reasoning text when the provider returns one, the tool calls it asked for, tokens, latency and cost |
 | `tool_call` | `call_id`, the tool and its arguments (or `raw_arguments` when they were not valid JSON) |
-| `tool_result` | `outcome` (`ok` or `error`), `error_code`, the result exactly as the model saw it, and for a retrieval its labelled fragments, `audit_id`, `correlation_id` and usage |
+| `tool_result` | `outcome` (`ok` or `error`), `error_code`, the result exactly as the model saw it, and for a retrieval its labelled fragments, `audit_id`, `correlation_id`, usage and an `explanation` (below) |
+| `graph_context` | The knowledge-graph concepts and relationships involved in the question so far (below) |
 | `usage` | Tokens and estimated cost by stage, including `sandbox_answer` and retrieval's embedding stage |
 | `answer` | The answer text, `citations` (label to entity), `unknown_citations`, `unused` labels and `abstained` |
 | `error` | A `code` (`provider_timeout`, `provider_error`, `rate_limited` or `internal_error`) and a message safe to show |
+
+The `explanation` on a retrieval's `tool_result` says why each fragment was kept. It is computed by the pipeline, never appears in `content` (what the model sees), and covers only what the caller may read.
+
+| Field | Contents |
+|---|---|
+| `fragments` | One per fragment: `label`, `entity_id`, `final_rank`, `dense_rank`, `dense_score`, `lexical_rank`, `lexical_score`, `fused_score`, `rerank_score`, `replaced_superseded` and `tokens` |
+| `funnel` | Candidate counts by stage: `dense`, `lexical`, `fused`, `entitlement_removed` (`null` unless the caller may `audit.read`), `superseded_removed`, `beyond_top_k`, `rerank_cut`, `duplicate_removed`, `budget_cut`, `budget_cut_titles` and `returned` |
+
+A `graph_context` event follows each successful tool call that returned fragments or a traversal. It is cumulative for the question and capped at 40 nodes and 80 edges. Nodes pass the same entitlement as the `/graph` routes, and no extra model call is made.
+
+| Field | Contents |
+|---|---|
+| `nodes` | `concept_id`, `name`, `kind`, `role` (`used`, `retrieval` or `linked`), `call_id`, `start_concept_id`, `depth`, `stage` and `fragments` |
+| `edges` | `edge_id`, `source`, `target`, `type`, `role` and `confirmed` |
+| `omitted_nodes`, `omitted_edges` | How many were left out by the caps |
+
+The exact shapes are in `packages/shared/src/index.ts` (`FragmentExplanation`, `RetrievalFunnel`, `SandboxGraphContextEvent`).
 
 A tool error, such as invalid arguments, an unknown concept, a denied action or a policy outage, goes back to the model as the tool's result and the loop continues. Before streaming starts, the route can refuse with a JSON body `{"detail": {"code", "message"}}`:
 

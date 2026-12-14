@@ -87,7 +87,7 @@ export const COMMANDS: Command[] = [
     group: "Actions",
     keywords: ["chat", "sandbox", "answer", "model", "why"],
     icon: MessageSquareText,
-    href: "/sandbox",
+    href: "/chat",
   },
   {
     id: "start-ingestion",

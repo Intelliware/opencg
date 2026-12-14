@@ -270,6 +270,40 @@ class FakeGraphStore:
                 evidence.append({**row, **self._entity_columns(row["entity_id"])})
         return heads, sources, evidence
 
+    async def concepts_by_evidence(
+        self, *, tenant, entity_ids, known_concept_ids, concept_limit, edge_limit
+    ):
+        self.calls.append(("concepts_by_evidence", {"entity_ids": list(entity_ids)}))
+        found: dict[str, set[str]] = {}
+        for row in self.sources:
+            entity = self.entities[row["entity_id"]]
+            current = (
+                row["entity_content_hash"] == entity["content_hash"]
+                and row["entity_classification"] == entity["classification"]
+            )
+            if (
+                row["entity_id"] in entity_ids
+                and current
+                and self.concepts[row["concept_id"]]["state"] != "tombstoned"
+            ):
+                found.setdefault(row["concept_id"], set()).add(row["entity_id"])
+        ordered = sorted(found, key=lambda c: (-len(found[c]), c))[:concept_limit]
+        concepts = [
+            {**self._list_row(self.concepts[c]), "evidence_entity_ids": sorted(found[c])}
+            for c in ordered
+        ]
+        if not concepts:
+            return [], []
+        ids = {*ordered, *known_concept_ids}
+        edges = [
+            dict(e)
+            for e in self.edges.values()
+            if e["state"] == "confirmed"
+            and e["from_concept_id"] in ids
+            and e["to_concept_id"] in ids
+        ]
+        return concepts, edges[:edge_limit]
+
     def _entity_columns(self, entity_id: str) -> dict[str, Any]:
         entity = self.entities[entity_id]
         return {k: entity[k] for k in ("content_hash", "classification", "source", "source_uri")}

@@ -417,6 +417,78 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin):
                 evidence = [dict(row) for row in rows]
         return heads, sources, evidence
 
+    async def concepts_by_evidence(
+        self,
+        *,
+        tenant: str,
+        entity_ids: list[str],
+        known_concept_ids: list[str],
+        concept_limit: int,
+        edge_limit: int,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Concepts whose current evidence includes any of `entity_ids`, and the confirmed
+        edges among those concepts and `known_concept_ids`; both before entitlement.
+
+        One connection, two queries. Each concept row has the list shape plus
+        `evidence_entity_ids` (the given entities among its current sources), and
+        concepts come most-evidenced first. A source counts only while it still matches
+        its entity's revision, as in graph/entitlement.py.
+        """
+        entity_ids = [e for e in entity_ids if _is_uuid(e)]
+        if not entity_ids:
+            return [], []
+        async with self._require_pool().acquire() as conn:
+            concept_rows = await conn.fetch(
+                """
+                SELECT c.concept_id::text, c.tenant, c.name, c.dedupe_key, c.state,
+                       c.confidence, c.aliases, c.symbol_id, c.symbol_kind, c.updated_at,
+                       c.tombstoned_at, c.kind_id::text,
+                       array_agg(DISTINCT cs.entity_id::text) AS evidence_entity_ids
+                FROM opencg.concept_source cs
+                JOIN opencg.entity e ON e.entity_id = cs.entity_id
+                JOIN opencg.concept c ON c.concept_id = cs.concept_id
+                WHERE c.tenant = $1
+                  AND c.state <> 'tombstoned'
+                  AND cs.entity_id = ANY($2::uuid[])
+                  AND cs.entity_content_hash = e.content_hash
+                  AND cs.entity_classification = e.classification
+                GROUP BY c.concept_id
+                ORDER BY count(DISTINCT cs.entity_id) DESC, c.updated_at DESC, c.concept_id
+                LIMIT $3
+                """,
+                tenant,
+                entity_ids,
+                concept_limit,
+            )
+            concepts = [dict(row) for row in concept_rows]
+            if not concepts:
+                return [], []
+            ids = list(
+                dict.fromkeys(
+                    [c["concept_id"] for c in concepts]
+                    + [c for c in known_concept_ids if _is_uuid(c)]
+                )
+            )
+            edge_rows = await conn.fetch(
+                """
+                SELECT e.edge_id::text, e.tenant, e.type,
+                       e.from_concept_id::text, e.to_concept_id::text,
+                       e.state, e.confidence, e.extractor_version,
+                       e.created_at, e.updated_at, e.tombstoned_at
+                FROM opencg.relationship_edge e
+                WHERE e.tenant = $1
+                  AND e.state = 'confirmed'
+                  AND e.from_concept_id = ANY($2::uuid[])
+                  AND e.to_concept_id = ANY($2::uuid[])
+                ORDER BY e.confidence DESC, e.created_at DESC, e.edge_id
+                LIMIT $3
+                """,
+                tenant,
+                ids,
+                edge_limit,
+            )
+        return concepts, [dict(row) for row in edge_rows]
+
     async def get_concept_row(self, *, tenant: str, concept_id: str) -> dict[str, Any] | None:
         if not _is_uuid(concept_id):
             return None

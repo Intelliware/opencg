@@ -669,6 +669,8 @@ class RetrievalFunnel(BaseModel):
     superseded_removed: int = 0
     beyond_top_k: int = 0
     rerank_cut: int = 0
+    # Dropped by compression as a near-duplicate of a kept fragment.
+    duplicate_removed: int = 0
     budget_cut: int = 0
     budget_cut_titles: list[str] = Field(default_factory=list)
     returned: int

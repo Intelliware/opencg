@@ -99,6 +99,11 @@ class Candidate:
     via: list[str]
     # The dense leg's cosine similarity; `score` is the rank-only fusion score.
     dense_score: float | None = None
+    # 1-based positions in each leg's own result list, before entitlement; they feed
+    # the explanation, which renumbers them over the candidates a caller may read.
+    dense_rank: int | None = None
+    lexical_rank: int | None = None
+    lexical_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -216,7 +221,7 @@ async def run(
 
     # Build a lookup over both result sets so we have full text + metadata.
     lookup: dict[str, Candidate] = {}
-    for h in dense_hits:
+    for rank, h in enumerate(dense_hits, start=1):
         lookup[h.entity_id] = Candidate(
             entity_id=h.entity_id,
             score=fused.get(h.entity_id, 0.0),
@@ -227,10 +232,13 @@ async def run(
             classification=h.payload.get("classification", "internal"),
             via=["dense"],
             dense_score=h.score,
+            dense_rank=rank,
         )
-    for c in lexical_hits:
+    for rank, c in enumerate(lexical_hits, start=1):
         if c.entity_id in lookup:
             lookup[c.entity_id].via.append("lexical")
+            lookup[c.entity_id].lexical_rank = rank
+            lookup[c.entity_id].lexical_score = c.score
             # Prefer Postgres text if Qdrant payload was missing it.
             if not lookup[c.entity_id].text:
                 lookup[c.entity_id].text = c.text
@@ -245,6 +253,8 @@ async def run(
             text=c.text,
             classification=c.classification,
             via=["lexical"],
+            lexical_rank=rank,
+            lexical_score=c.score,
         )
 
     candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:n]

@@ -461,3 +461,55 @@ def test_combine_sources_drops_rows_bound_to_another_revision():
     assert combined["description"] is None
     assert combined["aliases"] == ["fresh"]
     assert combined["entity_content_hash"] == "h2"
+
+
+@pytest.mark.asyncio
+async def test_concepts_by_evidence_is_bounded_and_looks_only_at_current_sources():
+    entity = "11111111-1111-4111-8111-111111111111"
+    concept = {
+        "concept_id": "22222222-2222-4222-8222-222222222222",
+        "evidence_entity_ids": [entity],
+    }
+    conn = _Conn([], fetch_rows=[[concept], [{"edge_id": "e1"}]])
+    concepts, edges = await _store(conn).concepts_by_evidence(
+        tenant="default",
+        entity_ids=[entity, "not-a-uuid"],
+        known_concept_ids=["33333333-3333-4333-8333-333333333333", "also-not"],
+        concept_limit=200,
+        edge_limit=1000,
+    )
+    assert concepts == [concept] and edges == [{"edge_id": "e1"}]
+    (concept_sql, concept_args), (edge_sql, edge_args) = conn.calls
+    assert concept_args == ("default", [entity], 200)
+    assert "cs.entity_content_hash = e.content_hash" in concept_sql
+    assert "cs.entity_classification = e.classification" in concept_sql
+    assert "LIMIT $3" in concept_sql and "LIMIT $3" in edge_sql
+    assert "e.state = 'confirmed'" in edge_sql
+    assert edge_args == (
+        "default",
+        [concept["concept_id"], "33333333-3333-4333-8333-333333333333"],
+        1000,
+    )
+
+
+@pytest.mark.asyncio
+async def test_concepts_by_evidence_without_a_match_runs_no_edge_query():
+    conn = _Conn([], fetch_rows=[[]])
+    assert await _store(conn).concepts_by_evidence(
+        tenant="default",
+        entity_ids=["11111111-1111-4111-8111-111111111111"],
+        known_concept_ids=[],
+        concept_limit=10,
+        edge_limit=10,
+    ) == ([], [])
+    assert len(conn.calls) == 1
+    # No usable entity IDs: no query at all.
+    conn = _Conn([])
+    assert await _store(conn).concepts_by_evidence(
+        tenant="default",
+        entity_ids=["x"],
+        known_concept_ids=[],
+        concept_limit=10,
+        edge_limit=10,
+    ) == ([], [])
+    assert conn.calls == []
