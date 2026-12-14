@@ -259,8 +259,7 @@ Reranking and compression are built and off by default while the benchmark measu
 | Extending openCG: writing a connector or a model provider adapter | [`docs/CONNECTORS.md`](./docs/CONNECTORS.md), [`docs/MODEL_PROVIDERS.md`](./docs/MODEL_PROVIDERS.md) |
 | The benchmark: arms, scoring, running it and reading the scorecard | [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) |
 | The knowledge-graph extraction prompt | [`docs/EXTRACTOR_PROMPT.md`](./docs/EXTRACTOR_PROMPT.md) |
-| Setting up to contribute, tests and pull requests, and how to write openCG's documentation | [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`docs/STYLE.md`](./docs/STYLE.md) |
-| Reporting vulnerabilities and known stopgaps | [`SECURITY.md`](./SECURITY.md) |
+| Contributing (setup, tests, pull requests, documentation style) and reporting vulnerabilities | [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`docs/STYLE.md`](./docs/STYLE.md), [`SECURITY.md`](./SECURITY.md) |
 | Specifications for every capability | [`openspec/specs/`](./openspec/specs/) |
 
 ## Contributing
