@@ -651,15 +651,18 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-background-enrichment
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** L
-- **Capabilities:** new: background-enrichment, catalog-store, knowledge-graph
+- **Owner:** `emphilip`
+- **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
 
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 **Problem:** nothing happens after ingest: freshness is never updated and relationships are only extracted once.
 
-**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference.
+**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference over recently changed documents. Inference across the whole graph is `add-global-relationship-inference`.
 
 ### add-usage-feedback
 
@@ -838,6 +841,18 @@ Status: approved for implementation under the owner's instruction to execute the
 **Scope:** the reference architecture diagram added to the existing `docs/ARCHITECTURE.md`, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`, each guide kept in step with its interface by a test.
 
 ## Later
+
+### add-global-relationship-inference
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** background-enrichment, knowledge-graph
+- **Depends on:** add-background-enrichment
+- **Source:** add-foundation 11.4 (weekly global run); split from add-background-enrichment
+
+**Problem:** relationship inference only looks inside one recently changed document, so relations between concepts that never share a document are never proposed.
+
+**Scope:** a weekly worker schedule that picks candidate concept pairs across documents (shared neighbours or co-mention), asks the chat model for vocabulary relations with a token budget per run, and writes candidate edges with evidence, measured for review load before it is turned on by default.
 
 ### add-sharepoint-connector
 

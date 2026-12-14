@@ -16,6 +16,9 @@ dependencies = [
   # JSONPath for the custom API connector: pure Python, RFC 9535, no eval (D5).
   "python-jsonpath>=2.3,<2.4",
   "click>=8.1",
+  # Valkey client for the enrichment worker: streams, consumer groups and locks
+  # (add-background-enrichment, design D3). Valkey speaks the Redis protocol.
+  "redis>=5.0,<7",
   # Code-side ingestion: graphifyy provides language-aware file discovery
   # (collect_files) + tree-sitter symbol extraction (extract). See
   # openspec/changes/adopt-graphifyy/ for the contract.

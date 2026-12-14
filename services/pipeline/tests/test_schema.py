@@ -70,6 +70,8 @@ FULL = {
     ("concept", "kind_id"),
     ("concept", "kind_provenance_id"),
     ("relationship_evidence", "role"),
+    ("enrichment_job_state", "tenant"),
+    ("enrichment_schedule", "tenant"),
 }
 
 
@@ -113,6 +115,7 @@ async def test_pre_060_volume_names_both_scripts():
         "105_document_links.sql",
         "100_ontology.sql",
         "125_ingestion_runs.sql",
+        "150_enrichment.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -301,3 +304,13 @@ async def test_missing_ingestion_run_table_names_125():
     missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "ingestion_run"}))
     assert missing == {"125_ingestion_runs.sql": ["opencg.ingestion_run"]}
     assert "make db-apply SQL=125_ingestion_runs.sql" in schema.describe(missing)
+
+
+async def test_missing_enrichment_tables_name_150():
+    """add-background-enrichment: /readyz names 150_enrichment.sql until it is applied."""
+    gone = {"enrichment_job_state", "enrichment_schedule"}
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] not in gone}))
+    assert missing == {
+        "150_enrichment.sql": ["opencg.enrichment_job_state", "opencg.enrichment_schedule"]
+    }
+    assert "make db-apply SQL=150_enrichment.sql" in schema.describe(missing)

@@ -33,6 +33,11 @@ The standard metric set (see the `observability` capability):
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
   opencg_audit_replays_total{mode,outcome}
+  opencg_enrichment_events_total{event,outcome}
+  opencg_enrichment_jobs_total{job,outcome}
+  opencg_enrichment_errors_total{job,reason}
+  opencg_enrichment_job_duration_seconds{job}              histogram
+  opencg_freshness_transitions_total{to_state}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -222,6 +227,38 @@ UNDERSTANDING_RATINGS = Counter(
 )
 
 
+ENRICHMENT_EVENTS = Counter(
+    "opencg_enrichment_events_total",
+    "Ingest events published to the enrichment stream, by event and outcome (published, error).",
+    labelnames=("event", "outcome"),
+    registry=REGISTRY,
+)
+ENRICHMENT_JOBS = Counter(
+    "opencg_enrichment_jobs_total",
+    "Enrichment job deliveries by job and outcome (ok, skipped, retry, dead_letter; error for a failed schedule run).",
+    labelnames=("job", "outcome"),
+    registry=REGISTRY,
+)
+ENRICHMENT_ERRORS = Counter(
+    "opencg_enrichment_errors_total",
+    "Enrichment documents that failed for good, by job and reason.",
+    labelnames=("job", "reason"),
+    registry=REGISTRY,
+)
+ENRICHMENT_JOB_DURATION = Histogram(
+    "opencg_enrichment_job_duration_seconds",
+    "Enrichment job handler duration.",
+    labelnames=("job",),
+    registry=REGISTRY,
+)
+FRESHNESS_TRANSITIONS = Counter(
+    "opencg_freshness_transitions_total",
+    "Entities moved between freshness states by the sweep.",
+    labelnames=("to_state",),
+    registry=REGISTRY,
+)
+
+
 KIND_INDUCTION = Counter(
     "opencg_kind_induction_total",
     "Kind induction passes by outcome (ok, skipped, error).",
@@ -387,6 +424,27 @@ def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0
         DOCUMENT_LINKS_CHANGED.labels(change="added").inc(added)
     if removed:
         DOCUMENT_LINKS_CHANGED.labels(change="removed").inc(removed)
+
+
+def record_enrichment_event(event: str, outcome: str) -> None:
+    ENRICHMENT_EVENTS.labels(event=event, outcome=outcome).inc()
+
+
+def record_enrichment_job(job: str, outcome: str) -> None:
+    ENRICHMENT_JOBS.labels(job=job, outcome=outcome).inc()
+
+
+def record_enrichment_error(job: str, reason: str) -> None:
+    ENRICHMENT_ERRORS.labels(job=job, reason=reason).inc()
+
+
+def observe_enrichment_job(job: str, seconds: float) -> None:
+    ENRICHMENT_JOB_DURATION.labels(job=job).observe(seconds)
+
+
+def record_freshness_transition(to_state: str, count: int) -> None:
+    if count:
+        FRESHNESS_TRANSITIONS.labels(to_state=to_state).inc(count)
 
 
 def record_audit_write(log: str, outcome: str, count: int = 1) -> None:

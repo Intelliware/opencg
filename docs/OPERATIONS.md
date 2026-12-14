@@ -577,6 +577,16 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 
 A chunk is skipped when it was already extracted from its current text and classification by the current extractor version. Add `--force` to re-extract every selected chunk anyway. Failures are counted and the command continues with later chunks.
 
+### Background enrichment
+
+The `enrichment-worker` service runs a freshness sweep and, if you turn it on, relationship inference. If your database predates this feature, apply the new tables once: `make db-apply SQL=150_enrichment.sql`. Then `make up-d` starts the worker. Its health check is `http://127.0.0.1:8190/healthz` (200 when Postgres and Valkey answer) and its metrics are on `/metrics`.
+
+**What `stale` means.** Every ingest marks the documents it writes `fresh`. The sweep marks a document `stale` when its source hasn't re-confirmed it for `enrichment.freshness.stale_after_days` (30 by default; set `per_source` for a different number of days for one source). It means "not re-verified lately", not "wrong". Re-ingesting a stale document makes it `fresh` again straight away. Nothing in retrieval reads it yet.
+
+**Relationship inference** is off by default because it spends chat tokens. To turn it on, set `OPENCG__ENRICHMENT__INFERENCE__ENABLED=true` and configure the chat provider. It makes one call per changed document, at most `max_documents_per_run` (200) a day, and writes `candidate` edges that appear in the graph review queue with an `extractor_version` starting `relationship-inference/`. Watch `opencg_tokens_total{stage="relationship_inference"}` and `opencg_enrichment_errors_total`. To run a schedule once by hand: `docker compose -f infra/compose/docker-compose.yml exec enrichment-worker uv run --package opencg-ingestion opencg-ingest enrichment run freshness_sweep`.
+
+To stop all enrichment, set `OPENCG__ENRICHMENT__ENABLED=false`; the worker stays up and idle.
+
 ### Configured sources and schedules
 
 A configured source is a named source in `opencg.yaml` that ingestion keeps in sync. Each one has a connector, a classification for everything it ingests, and optionally a schedule. Ingestion saves each source's position (for git, the last commit it ingested), so a scheduled run of an unchanged repository costs one `git ls-remote` and nothing else.
