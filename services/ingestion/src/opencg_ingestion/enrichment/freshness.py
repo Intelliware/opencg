@@ -18,9 +18,11 @@ log = logging.getLogger("opencg.enrichment.freshness")
 SCHEDULE_NAME = "freshness_sweep"
 
 
-async def freshness_sweep(catalog: Any, *, tenant: str, cfg: EnrichmentFreshnessCfg) -> None:
+async def freshness_sweep(catalog: Any, *, tenant: str, freshness: EnrichmentFreshnessCfg) -> None:
     to_stale, to_fresh = await catalog.sweep_freshness(
-        tenant=tenant, per_source_days=dict(cfg.per_source), default_days=cfg.stale_after_days
+        tenant=tenant,
+        per_source_days=dict(freshness.per_source),
+        default_days=freshness.stale_after_days,
     )
     record_freshness_transition("stale", to_stale)
     record_freshness_transition("fresh", to_fresh)

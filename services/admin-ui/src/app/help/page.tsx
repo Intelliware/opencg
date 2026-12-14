@@ -1,4 +1,5 @@
 import { ExternalLink } from "lucide-react";
+import Link from "next/link";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -7,7 +8,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { ServiceStatus } from "@/components/ServiceStatus";
 import { ShortcutList, SingleKeyToggle } from "@/components/ShortcutsDialog";
 import { serviceStatus } from "@/lib/api";
-import { authMode } from "@/lib/auth/config";
 import { pageRead } from "@/lib/auth/interrupts";
 import { mcpEndpoint } from "@/lib/mcp";
 import { PAGES } from "@/lib/pages";
@@ -26,8 +26,6 @@ const DOCS = "https://github.com/Intelliware/opencg/blob/main/docs";
 export default async function HelpPage() {
   const status = await pageRead(() => serviceStatus());
   const endpoint = mcpEndpoint(process.env.OPENCG__MCP__PUBLIC_URL);
-  const signedIn = authMode() === "oidc";
-  const url = endpoint ?? "<mcp-url>";
 
   return (
     <>
@@ -45,8 +43,7 @@ export default async function HelpPage() {
 
         <Section id="connect" title="Connect an AI tool">
           <p className="text-sm text-fg-muted">
-            AI tools reach the catalogue through the MCP server, over Streamable HTTP. Point the tool at this
-            endpoint:
+            AI tools reach the catalogue through the MCP server, over Streamable HTTP, at this endpoint:
           </p>
           {endpoint ? (
             <CopyValue value={endpoint} label="MCP endpoint" />
@@ -58,31 +55,12 @@ export default async function HelpPage() {
               <code className="font-mono">OPENCG__MCP__PUBLIC_URL</code> for the admin UI to show it here.
             </p>
           )}
-          <Step title="Claude Code">
-            <Code label="Claude Code command">{`claude mcp add --transport http opencg ${url}`}</Code>
-            {signedIn ? (
-              <p>
-                Then run <code className="font-mono">/mcp</code>, choose <strong>opencg → Authenticate</strong>, and
-                sign in.
-              </p>
-            ) : null}
-          </Step>
-          <Step title="Claude Desktop">
-            <p>
-              Claude Desktop reaches a remote server through the <code className="font-mono">mcp-remote</code> bridge,
-              which needs Node.js. Add this entry to <code className="font-mono">claude_desktop_config.json</code>,
-              then restart the app.
-              {signedIn ? " A browser opens for you to sign in the first time it connects." : ""}
-            </p>
-            <Code label="Claude Desktop configuration">{`{ "mcpServers": { "opencg": { "command": "npx", "args": ["mcp-remote", "${url}"] } } }`}</Code>
-          </Step>
-          <Step title="Cursor">
-            <p>
-              Add this entry to <code className="font-mono">~/.cursor/mcp.json</code>, then restart Cursor.
-              {signedIn ? " Cursor asks you to sign in the first time it connects." : ""}
-            </p>
-            <Code label="Cursor configuration">{`{ "mcpServers": { "opencg": { "url": "${url}" } } }`}</Code>
-          </Step>
+          <p className="text-sm">
+            <Link href="/connect" className="text-primary underline underline-offset-2">
+              Step-by-step instructions for your AI tool
+            </Link>
+            , with one-click installs for Claude, VS Code and Cursor.
+          </p>
         </Section>
 
         <Section id="shortcuts" title="Keyboard shortcuts">
@@ -113,29 +91,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
       </h2>
       {children}
     </section>
-  );
-}
-
-function Step({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="space-y-2 text-sm">
-      <h3 className="font-medium">{title}</h3>
-      {children}
-    </div>
-  );
-}
-
-/** A command or snippet. Wider than a phone, it scrolls, so it takes focus for the arrow keys. */
-function Code({ label, children }: { label: string; children: string }) {
-  return (
-    <pre
-      tabIndex={0}
-      role="region"
-      aria-label={label}
-      className="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <code>{children}</code>
-    </pre>
   );
 }
 

@@ -65,27 +65,16 @@ describe("the help page", () => {
       const html = await page();
       expect(html).toContain("http://localhost:8181/mcp");
       expect(html).not.toContain("8181//mcp");
-      expect(html).toContain("claude mcp add --transport http opencg http://localhost:8181/mcp");
     },
   );
 
-  it("lets a keyboard user scroll the snippets, which are wider than a phone", async () => {
+  it("links to the connection page instead of listing each client's configuration", async () => {
     vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
     pipelineWith(async () => Response.json([]));
     const html = await page();
-    for (const label of ["Claude Code command", "Claude Desktop configuration", "Cursor configuration"]) {
-      expect(html).toMatch(new RegExp(`<pre[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="${label}"`));
-    }
-  });
-
-  it("gives Claude Desktop the mcp-remote bridge and Cursor the URL, as docs/DEMO.md does", async () => {
-    vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
-    pipelineWith(async () => Response.json([]));
-    const html = await page();
-    expect(html).toContain(
-      "{ &quot;mcpServers&quot;: { &quot;opencg&quot;: { &quot;command&quot;: &quot;npx&quot;, &quot;args&quot;: [&quot;mcp-remote&quot;, &quot;http://localhost:8181/mcp&quot;] } } }",
-    );
-    expect(html).toContain("{ &quot;mcpServers&quot;: { &quot;opencg&quot;: { &quot;url&quot;: &quot;http://localhost:8181/mcp&quot; } } }");
+    expect(html).toMatch(/href="\/connect"[^>]*>Step-by-step instructions for your AI tool/);
+    expect(html).not.toContain("claude mcp add");
+    expect(html).not.toContain("mcpServers");
   });
 
   it("says where to find the URL when the setting is unset", async () => {
@@ -94,13 +83,6 @@ describe("the help page", () => {
     const html = await page();
     expect(html).toContain("has not been told the MCP server");
     expect(html).toContain("OPENCG__MCP__PUBLIC_URL");
-  });
-
-  it("adds the sign-in step in oidc mode", async () => {
-    vi.stubEnv("OPENCG__AUTH__MODE", "oidc");
-    vi.stubEnv("OPENCG__MCP__PUBLIC_URL", "http://localhost:8181");
-    pipelineWith(async () => Response.json([]));
-    expect(await page()).toContain("Authenticate");
   });
 
   it("lists every keyboard shortcut and marks hosted docs as external", async () => {

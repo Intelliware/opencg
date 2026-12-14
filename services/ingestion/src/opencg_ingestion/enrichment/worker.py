@@ -57,19 +57,17 @@ def _chat_client(cfg: openCGConfig) -> Any | None:
 
 def build_runtime(cfg: openCGConfig, *, valkey: Any, catalog: CatalogStore) -> Runtime:
     """Register every job. With `enrichment.enabled` false nothing is registered."""
-    runtime = Runtime(
-        valkey=valkey, pool=catalog._require_pool(), cfg=cfg.enrichment, tenant=cfg.tenant
-    )
+    runtime = Runtime(valkey=valkey, pool=catalog._require_pool(), cfg=cfg, tenant=cfg.tenant)
     if not cfg.enrichment.enabled:
         return runtime
 
     async def sweep() -> None:
-        await freshness_sweep(catalog, tenant=cfg.tenant, cfg=cfg.enrichment.freshness)
+        await freshness_sweep(catalog, tenant=cfg.tenant, freshness=cfg.enrichment.freshness)
 
     runtime.every(FRESHNESS, timedelta(minutes=cfg.enrichment.freshness.interval_minutes), sweep)
 
     async def score_usage() -> None:
-        await usage_score(catalog._require_pool(), cfg=cfg.usage.score)
+        await usage_score(catalog._require_pool(), score=cfg.usage.score)
 
     # Runs whenever the worker does, so scores exist before anyone turns the boost on.
     runtime.every(USAGE_SCORE, timedelta(minutes=cfg.usage.score.interval_minutes), score_usage)

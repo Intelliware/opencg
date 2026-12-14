@@ -220,6 +220,7 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/` | Overview: recent queries, entity and candidate-edge counts, connectors, top sources |
 | `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
 | `/vectors` | Search the catalogue by meaning, with score, source and snippet |
+| `/sandbox` | Ask a question and see how the answer was built: the model's tool calls, the context it read and the source of each citation |
 | `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
 | `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |

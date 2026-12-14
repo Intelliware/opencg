@@ -407,3 +407,14 @@ usage:
     interval_minutes: 15
     window_days: 90         # only each rater's latest rating inside this window counts
     min_raters: 3           # distinct raters before an entity gets a score
+
+# Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
+# providers.chat; without a configured chat provider it answers 503.
+# Limits are per principal; the action `sandbox.chat` is granted in OPA data.
+sandbox:
+  enabled: true
+  turns_per_hour: 30
+  max_tool_calls: 4
+  max_history_turns: 6
+  max_question_chars: 2000
+  max_history_chars: 20000

@@ -123,7 +123,7 @@ def test_tombstoned_entities_get_no_row():
 async def test_job_replaces_the_tenants_rows_in_one_transaction():
     rows = [_r(E1, p, "useful") for p in "abc"] + [_r(E2, "a", "useful")]
     conn = _Conn(["t1"], {"t1": rows})
-    written = await us.usage_score(_Pool(conn), cfg=CFG, now=NOW)
+    written = await us.usage_score(_Pool(conn), score=CFG, now=NOW)
     assert written == 1
     kinds = [k for k, _, _ in conn.log]
     assert kinds == ["fetch", "begin", "fetch", "execute", "executemany", "commit"]
@@ -138,7 +138,7 @@ async def test_job_replaces_the_tenants_rows_in_one_transaction():
 async def test_a_tenant_whose_ratings_all_aged_out_loses_its_rows():
     # Its usage_score rows keep it in the tenant list; the window query returns nothing.
     conn = _Conn(["t1"], {"t1": []})
-    assert await us.usage_score(_Pool(conn), cfg=CFG, now=NOW) == 0
+    assert await us.usage_score(_Pool(conn), score=CFG, now=NOW) == 0
     kinds = [k for k, _, _ in conn.log]
     assert kinds == ["fetch", "begin", "fetch", "execute", "commit"]  # delete, no insert
 
@@ -148,13 +148,13 @@ async def test_error_rolls_back_and_raises():
     rows = [_r(E1, p, "useful") for p in "abc"]
     conn = _Conn(["t1"], {"t1": rows}, fail_insert=True)
     with pytest.raises(RuntimeError, match="insert failed"):
-        await us.usage_score(_Pool(conn), cfg=CFG, now=NOW)
+        await us.usage_score(_Pool(conn), score=CFG, now=NOW)
     assert conn.log[-1][0] == "rollback"
 
 
 @pytest.mark.asyncio
 async def test_every_tenant_is_processed_separately():
     conn = _Conn(["b", "a"], {"a": [], "b": []})
-    await us.usage_score(_Pool(conn), cfg=CFG, now=NOW)
+    await us.usage_score(_Pool(conn), score=CFG, now=NOW)
     deletes = [a[0] for k, s, a in conn.log if k == "execute"]
     assert deletes == ["a", "b"]

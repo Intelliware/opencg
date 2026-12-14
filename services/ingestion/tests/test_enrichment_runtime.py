@@ -8,7 +8,7 @@ import pytest
 from enrichment_fakes import FakePool, FakeValkey
 from opencg_ingestion.enrichment import state
 from opencg_ingestion.enrichment.runtime import Runtime
-from opencg_shared.config import EnrichmentCfg
+from opencg_shared.config import openCGConfig
 from opencg_shared.metrics import REGISTRY
 
 STREAM, GROUP = "opencg:test:stream", "g"
@@ -22,9 +22,9 @@ def _jobs(job: str, outcome: str) -> float:
 
 
 def _runtime(valkey, pool, *, name="w1") -> Runtime:
-    cfg = EnrichmentCfg()
-    cfg.stream.max_attempts = 3
-    cfg.stream.visibility_timeout_seconds = 300
+    cfg = openCGConfig()
+    cfg.enrichment.stream.max_attempts = 3
+    cfg.enrichment.stream.visibility_timeout_seconds = 300
     return Runtime(valkey=valkey, pool=pool, cfg=cfg, tenant="t", consumer_name=name)
 
 

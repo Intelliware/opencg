@@ -71,10 +71,10 @@ def compute(rows: list[dict[str, Any]], *, min_raters: int) -> dict[str, tuple[f
     }
 
 
-async def usage_score(pool: Any, *, cfg: UsageScoreCfg, now: datetime | None = None) -> int:
+async def usage_score(pool: Any, *, score: UsageScoreCfg, now: datetime | None = None) -> int:
     """Recompute every tenant's scores; returns the number of rows written."""
     now = now or datetime.now(UTC)
-    cutoff = now - timedelta(days=cfg.window_days)
+    cutoff = now - timedelta(days=score.window_days)
     written = 0
     async with pool.acquire() as conn:
         tenants = sorted(r["tenant"] for r in await conn.fetch(TENANTS_SQL))
@@ -82,7 +82,7 @@ async def usage_score(pool: Any, *, cfg: UsageScoreCfg, now: datetime | None = N
         async with pool.acquire() as conn:
             async with conn.transaction():
                 rows = await conn.fetch(RATINGS_SQL, tenant, cutoff)
-                scores = compute([dict(r) for r in rows], min_raters=cfg.min_raters)
+                scores = compute([dict(r) for r in rows], min_raters=score.min_raters)
                 await conn.execute(DELETE_SQL, tenant)
                 if scores:
                     await conn.executemany(

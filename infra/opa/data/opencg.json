@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "5203e19e955a112084cc001469aae83c2d6c2fd2c1d8b4dbbca653831c4a0dfe"
+    "revision": "46fb06d786f8d34e8b7d72cd1e3d1966be8c1b6dc8a573273b795a1cb55efdf4"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -14,6 +14,7 @@
     "entity.read": ["reader", "admin"],
     "graph.read": ["reader", "admin"],
     "ingestion.read": ["reader", "admin"],
+    "sandbox.chat": ["reader", "admin"],
     "entity.tombstone": ["admin"],
     "entity.edit": ["admin"],
     "entity.rate": ["reader", "admin"],
