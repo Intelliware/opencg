@@ -24,6 +24,8 @@ COPY pyproject.toml uv.lock ./
 COPY packages/shared-py /app/packages/shared-py
 COPY services/pipeline /app/services/pipeline
 COPY services/ingestion/pyproject.toml /app/services/ingestion/pyproject.toml
+# The MCP server's tool definitions, offered by the answer sandbox (generated; see the file).
+COPY packages/shared/mcp-tools.json /app/packages/shared/mcp-tools.json
 
 RUN uv sync --frozen --no-dev --package opencg-pipeline
 
