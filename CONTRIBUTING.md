@@ -30,6 +30,8 @@ Every published port binds to `127.0.0.1` and can be moved in `.env` if somethin
 
 `make help` lists every target.
 
+While you edit a service, `make up-hot` runs the dev stack with your `src` folders mounted and a file watcher in each service, so a saved change reloads without a rebuild (edits to `packages/shared` still need `docker compose build`). Run `make up-d` before you open a pull request, since smoke, e2e and CI use built images. To see openCG run the way production does, use `make local-prod-init` and `make up-local-prod` (see [`docs/OPERATIONS.md`](./docs/OPERATIONS.md), "Production-shaped local stack").
+
 ## Picking up work
 
 [`ROADMAP.md`](./ROADMAP.md) is the backlog. Pick an item with status `ready`, preferably from **Now**, and check what it depends on. Its heading is the name of the OpenSpec change you'll create. To suggest something that isn't there, add an item in a pull request or open a feature proposal issue.
@@ -70,14 +72,16 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Storybook accessibility | `make storybook-a11y` | no | Builds Storybook, then runs axe on every story in both themes; accepted findings are listed in `services/admin-ui/e2e/a11y-exceptions.ts` |
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
-| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo, Loki and Grafana, including the log-to-trace links and a check that no log holds the query text |
+| Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Alertmanager, Tempo, Loki and Grafana, including alert rules, watchdog delivery, log-to-trace links and content checks |
+| Dashboards and alerts | `make check-dashboards`, `make check-alerts` | no (Docker for promtool/amtool) | Grafana dashboard metrics/UIDs, Prometheus alert rules, `promtool test rules` and `amtool check-config` |
+| Observability negative | `make smoke-obs-negative` | yes, with `make up-obs` | Injects observability config faults to prove `make smoke-obs` fails, then restores and checks green |
 | Keycloak production check | `make idp-prod-check` | no (Docker only; starts its own throwaway Postgres and Keycloak) | The bundled Keycloak refuses anonymous client registration when its realm is imported for production or with `OPENCG__ENVIRONMENT` unset, and administrators can still register clients |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 | Compose settings | `make check-service-env` | no | Each openCG service in the compose files gets exactly the settings its code reads, and every `.env.example` line reaches something |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
 
-In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly. The `idp-prod-check` workflow runs `make idp-prod-check` only on pull requests that change `infra/keycloak/`, `infra/compose/docker-compose.yml`, Keycloak's database script or the check itself.
+In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly. The `observability-negative` job (`make smoke-obs-negative`) runs nightly and on manual dispatch. The `idp-prod-check` workflow runs `make idp-prod-check` only on pull requests that change `infra/keycloak/`, `infra/compose/docker-compose.yml`, Keycloak's database script or the check itself.
 
 ### Bumping the Keycloak image
 
@@ -111,6 +115,7 @@ Specs live in `services/admin-ui/e2e/`. Locate elements by role, label or a run-
 
 The agent guide ([`AGENTS.md`](./AGENTS.md)) holds the full list. The ones reviewers check most:
 
+- A new connector or model provider adapter follows [`docs/CONNECTORS.md`](./docs/CONNECTORS.md) or [`docs/MODEL_PROVIDERS.md`](./docs/MODEL_PROVIDERS.md), and each guide has a test that fails when it falls behind its interface.
 - Admin UI components live in `services/admin-ui/src/components/`, and each has a `*.stories.tsx` neighbour.
 - Browser code reaches the pipeline only through Next route handlers under `src/app/api/proxy/`.
 - Every model call records token usage on its OTel span and in `opencg_tokens_total`.

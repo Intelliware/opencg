@@ -1,0 +1,4 @@
+# expect: OPENCG__AUTH__API_KEYS_FILE
+settings:
+  mcpServer:
+    OPENCG__AUTH__API_KEYS_FILE: /keys

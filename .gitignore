@@ -24,6 +24,8 @@ htmlcov/
 # Env / secrets
 .env
 .env.keycloak
+.env.local-prod
+.env.local-prod.keycloak
 .env.local
 .env.*.local
 .env.bak*
@@ -33,6 +35,8 @@ htmlcov/
 # Docker / data
 data/
 !infra/opa/data/
+!deploy/helm/opencg/files/opa/data/
+!deploy/helm/opencg/files/opa/data/**
 volumes/
 *.log
 
@@ -70,3 +74,9 @@ demo/.corpus/
 
 # Benchmark run folders (raw results; published archives go to a release)
 bench/results/
+
+# Observability negative-check logs
+tests/smoke/.obs-negative/
+
+# Local Alertmanager configs (may reference operator receiver secrets)
+infra/alertmanager/*.local.yml

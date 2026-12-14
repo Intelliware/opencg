@@ -1,0 +1,10 @@
+# Observability negative-check cases (tab-separated):
+# name<TAB>override_file<TAB>expected_failure_regex<TAB>required_earlier_pass_text
+#
+# Strings match the fail/pass lines in tests/smoke/run.sh:
+#   - tempo-exporter-removed: fail at Tempo trace check (~line 880),
+#     earlier pass at Prometheus targets up (~line 839).
+#   - ingestion-metrics-unscraped: fail at Prometheus targets check (~line 838),
+#     earlier pass at Tempo ready (~line 827).
+tempo-exporter-removed	tests/smoke/faults/tempo-exporter-removed.yml	Tempo trace for correlation_id .* not complete	Prometheus targets up: pipeline ingestion mcp-server otel-collector
+ingestion-metrics-unscraped	tests/smoke/faults/ingestion-metrics-unscraped.yml	Prometheus targets not up within [0-9]+s:.*ingestion	Tempo is ready

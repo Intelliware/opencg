@@ -18,6 +18,9 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "access_audit_log", None): "070_access_audit.sql",
     ("opencg", "audit_log", "auth_method"): "070_access_audit.sql",
     ("opencg", "entity", "search_tsv"): "080_retrieval_fts.sql",
+    ("opencg", "audit_log", "fragment_provenance"): "118_audit_replay.sql",
+    ("opencg", "context_text", None): "118_audit_replay.sql",
+    ("opencg", "audit_replay_log", None): "118_audit_replay.sql",
     ("opencg", "concept_source", None): "085_concept_source.sql",
     ("opencg", "entity_graph_state", None): "085_concept_source.sql",
     ("opencg", "concept", "owner_name"): "085_concept_source.sql",
@@ -28,6 +31,7 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "understanding_rating", None): "097_document_understanding.sql",
     ("opencg", "connector_state", None): "110_connector_state.sql",
     ("opencg", "document_link", None): "105_document_links.sql",
+    ("opencg", "ingestion_run", None): "125_ingestion_runs.sql",
     ("opencg", "concept_kind", None): "100_ontology.sql",
     ("opencg", "kind_label", None): "100_ontology.sql",
     ("opencg", "graph_provenance", None): "100_ontology.sql",
@@ -38,6 +42,13 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "concept", "kind_id"): "100_ontology.sql",
     ("opencg", "concept", "kind_provenance_id"): "100_ontology.sql",
     ("opencg", "relationship_evidence", "role"): "100_ontology.sql",
+    ("opencg", "enrichment_job_state", None): "150_enrichment.sql",
+    ("opencg", "enrichment_schedule", None): "150_enrichment.sql",
+    ("opencg", "usage_feedback", None): "160_usage_feedback.sql",
+    ("opencg", "usage_score", None): "160_usage_feedback.sql",
+    ("opencg", "community_run", None): "140_graph_communities.sql",
+    ("opencg", "community_member", None): "140_graph_communities.sql",
+    ("opencg", "community_summary_source", None): "140_graph_communities.sql",
 }
 
 # For scripts that add no table or column: (table, check constraint, a value it

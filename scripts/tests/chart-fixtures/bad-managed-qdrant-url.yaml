@@ -1,0 +1,4 @@
+# expect: OPENCG__QDRANT__URL
+settings:
+  pipeline:
+    OPENCG__QDRANT__URL: http://q:6333

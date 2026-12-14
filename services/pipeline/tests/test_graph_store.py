@@ -461,3 +461,63 @@ def test_combine_sources_drops_rows_bound_to_another_revision():
     assert combined["description"] is None
     assert combined["aliases"] == ["fresh"]
     assert combined["entity_content_hash"] == "h2"
+
+
+# --- community reads (add-graph-communities) ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_community_reads_skip_non_uuids_and_filter_by_run_and_tenant():
+    conn = _Conn([])
+    store = _store(conn)
+    assert await store.communities_of_concepts(tenant="t", run_id="r", concept_ids=["nope"]) == {}
+    assert conn.calls == []
+    cid = "00000000-0000-4000-8000-000000000001"
+    conn.fetch_rows = [[{"concept_id": cid, "community_id": "s1"}]]
+    found = await store.communities_of_concepts(tenant="t", run_id="r", concept_ids=[cid, "x"])
+    assert found == {cid: "s1"}
+    sql, args = conn.calls[-1]
+    assert "c.tenant = $2" in sql and args == ("r", "t", [cid])
+
+
+@pytest.mark.asyncio
+async def test_load_communities_groups_rows_and_loads_summaries_only_when_enabled():
+    member = {"community_id": "s1", "concept_id": "a", "state": "confirmed"}
+    edge = {"community_id": "s1", "edge_id": "e1", "from_concept_id": "a", "to_concept_id": "b"}
+    conn = _Conn([], fetch_rows=[[{"community_id": "s1", "size": 2}], [member], [edge]])
+    out = await _store(conn).load_communities(
+        tenant="t", run_id="r", community_ids=["s1", "s1"], summaries=False
+    )
+    assert out == {
+        "s1": {
+            "size": 2,
+            "members": [{"concept_id": "a", "state": "confirmed"}],
+            "edges": [{"edge_id": "e1", "from_concept_id": "a", "to_concept_id": "b"}],
+            "summary": None,
+        }
+    }
+    assert len(conn.calls) == 3 and "e.state = 'confirmed'" in conn.calls[2][0]
+    source = {
+        "community_id": "s1",
+        "entity_id": "x",
+        "entity_content_hash": "h",
+        "entity_classification": "",
+    }
+    conn = _Conn(
+        [],
+        fetch_rows=[
+            [{"community_id": "s1", "size": 2}],
+            [],
+            [],
+            [{"community_id": "s1", "summary": "S", "source_count": 1}],
+            [source],
+        ],
+    )
+    out = await _store(conn).load_communities(
+        tenant="t", run_id="r", community_ids=["s1"], summaries=True
+    )
+    assert out["s1"]["summary"] == {
+        "summary": "S",
+        "source_count": 1,
+        "sources": [{"entity_id": "x", "entity_content_hash": "h", "entity_classification": ""}],
+    }

@@ -65,3 +65,9 @@ The user message is the stripped chunk text. Input longer than 8,000 characters 
 ```
 
 Responses are parsed defensively. Unknown relationship names and relationships below `min_confidence` are dropped. In `strict` mode a `kind` that isn't a confirmed kind is ignored, and a generic kind such as "Thing" or "Concept" is always ignored. Provider, timeout, or parse failures are observable but do not fail ingestion.
+
+## Relationship inference prompt
+
+The enrichment worker's relationship inference (when `enrichment.inference.enabled` is true) runs a second, smaller prompt over one document at a time. It sees only concepts the extractor already found in different sections, so it can connect them but never invents one. The system prompt asks for JSON of the form `{"relations": [{"from", "relation", "to", "evidence_span"?, "confidence"}]}`, with `from` and `to` copied exactly from the list and `relation` taken from the same vocabulary as above. The user message lists the document title and up to `enrichment.inference.max_concepts` concepts, each with its description and a snippet of up to 300 characters around its first mention.
+
+The reply is filtered like the extractor's: unknown concepts, unknown relation names, self-loops, relations between concepts that share every chunk, and anything below `providers.extraction.min_confidence` are dropped. A reply that isn't JSON counts as a failed document. New edges are `candidate` edges with `extractor_version` `relationship-inference/v1/<model>`.

@@ -6,7 +6,8 @@ Exposes a small HTTP surface used by the admin UI (via the pipeline proxy):
   GET  /connectors   — supported + deferred connectors, with each configured
                        source's status
   POST /run/git      — start a git ingest in the background
-  GET  /runs/recent  — in-memory history of recent runs
+  GET  /runs         — paged run history (Postgres), filterable by source and status
+  GET  /runs/recent  — the 100 newest runs
 
 The `opencg-ingest` Click CLI still works via `docker compose exec`; both
 share the same `pipeline_runner.run_sync` code path. When configured sources
@@ -31,6 +32,7 @@ from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import (
     ConnectorStatus,
     IngestionRun,
+    IngestionRunPage,
     load_config,
     metrics_app,
     openCGConfig,
@@ -40,6 +42,7 @@ from opencg_shared import (
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, is_valid_classification
 from opencg_shared.logs import configure_logging, correlation_scope, request_log_middleware
+from opencg_shared.metrics import record_ingestion_run, record_run_record_error
 from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
 from starlette.routing import Route
@@ -49,7 +52,7 @@ from opencg_ingestion.connectors.registry import CONNECTORS, DEFERRED
 from opencg_ingestion.pipeline_runner import RunActor
 from opencg_ingestion.pipeline_runner import run as ingest_run
 from opencg_ingestion.repo_url import RepoUrlError, validate_repo_url
-from opencg_ingestion.runs import RunStore
+from opencg_ingestion.runs import STATUSES, InvalidCursor, RunStore
 from opencg_ingestion.scheduler import Scheduler, status_of
 from opencg_ingestion.source_state import SourceStateStore
 from opencg_ingestion.sources import ResolvedSource, resolve_sources
@@ -76,9 +79,11 @@ async def lifespan(app: FastAPI):
     # An invalid source stops startup, naming the source and the field.
     sources = resolve_sources(cfg)
     cfg.warn_if_chat_unset(log)
-    runs = RunStore(cap=100)
     catalog = CatalogStore(cfg.postgres.url)
     await catalog.connect()
+    runs = RunStore(
+        catalog._require_pool(), cfg.tenant, retention_days=cfg.ingestion.runs.retention_days
+    )
     app.state.cfg = cfg
     app.state.runs = runs
     app.state.catalog = catalog
@@ -89,6 +94,7 @@ async def lifespan(app: FastAPI):
     app.state.audit_pool = catalog._require_pool()
     app.state.scheduler = None
     scheduler_task = None
+    await recover_run_history(runs)
     if cfg.ingestion.scheduler.enabled and any(r.source.schedule for r in sources.values()):
         scheduler = Scheduler(
             [r.source for r in sources.values()],
@@ -98,9 +104,22 @@ async def lifespan(app: FastAPI):
         )
         app.state.scheduler = scheduler
         scheduler_task = asyncio.create_task(scheduler.run_forever())
+    communities_task = None
+    if cfg.graph.communities.enabled and cfg.graph.communities.every_minutes > 0:
+        from opencg_ingestion.communities.job import run_on_pool, schedule_loop
+
+        pool = catalog._require_pool()
+        communities_task = asyncio.create_task(
+            schedule_loop(cfg.graph.communities, lambda: run_on_pool(pool, cfg, trigger="schedule"))
+        )
+    app.state.communities_task = communities_task
     try:
         yield
     finally:
+        if communities_task is not None:
+            communities_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await communities_task
         if scheduler_task is not None:
             scheduler_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -110,10 +129,53 @@ async def lifespan(app: FastAPI):
         await app.state.opa.close()
 
 
+class RunRecordUnavailable(RuntimeError):
+    """The run record could not be created, so the run was not started."""
+
+
+async def recover_run_history(runs: RunStore) -> None:
+    """Startup: mark runs a restart cut short `interrupted`, then prune old history.
+
+    Failures are logged and counted and never stop startup (design D4, D5).
+    """
+    try:
+        interrupted = await runs.recover_interrupted()
+    except Exception as exc:
+        record_run_record_error("recover")
+        log.warning("could not mark interrupted runs: %s", type(exc).__name__)
+    else:
+        for connector in interrupted:
+            record_ingestion_run(connector=connector, status="interrupted")
+        if interrupted:
+            log.warning("marked %d run(s) interrupted by a restart", len(interrupted))
+    await prune_run_history(runs)
+
+
+async def prune_run_history(runs: RunStore) -> None:
+    try:
+        await runs.prune()
+    except Exception as exc:
+        record_run_record_error("prune")
+        log.warning("could not prune run history: %s", type(exc).__name__)
+
+
+async def record_update(runs: RunStore, run_id: str, **fields) -> None:
+    """Best-effort update of a run record: the ingest never fails because of it."""
+    try:
+        await runs.update(run_id, **fields)
+    except Exception as exc:
+        record_run_record_error("update")
+        log.warning("could not update run %s: %s", run_id, type(exc).__name__)
+    else:
+        if fields.get("finished"):
+            await prune_run_history(runs)
+
+
 # Every route except health and metrics is authenticated and authorized (design D9):
 # calling port 8100 directly cannot bypass policy.
 ROUTE_ACTIONS = {
     ("GET", "/connectors"): "ingestion.read",
+    ("GET", "/runs"): "ingestion.read",
     ("GET", "/runs/recent"): "ingestion.read",
     ("POST", "/run/git"): "ingestion.run",
     ("POST", "/ontology/induce"): "graph.write",
@@ -225,21 +287,30 @@ async def run_configured(source, trigger: str) -> None:
     cfg: openCGConfig = app.state.cfg
     runs: RunStore = app.state.runs
     # `repo` stays empty: a configured URL is not exposed (design D10).
-    run = await runs.add(
-        connector=source.connector,
-        repo=None,
-        source=source.name,
-        trigger=trigger,
-        classification=source.classification,
-        requested_by=SCHEDULER_ACTOR.principal,
-    )
-    await runs.update(run.run_id, status="running")
+    try:
+        run = await runs.add(
+            connector=source.connector,
+            repo=None,
+            source=source.name,
+            trigger=trigger,
+            classification=source.classification,
+            requested_by=SCHEDULER_ACTOR.principal,
+        )
+    except Exception as exc:
+        # No run without a record: skip this tick, the scheduler tries again later.
+        record_run_record_error("add")
+        log.warning(
+            "run history unavailable, skipped source %r: %s", source.name, type(exc).__name__
+        )
+        raise RunRecordUnavailable(f"run history is unavailable: {type(exc).__name__}") from exc
+    await record_update(runs, run.run_id, status="running")
     try:
         summary = await run_source(source, cfg, run_id=run.run_id, actor=SCHEDULER_ACTOR)
     except Exception as exc:
-        await runs.update(run.run_id, status="failed", error=str(exc), finished=True)
+        await record_update(runs, run.run_id, status="failed", error=str(exc), finished=True)
         raise
-    await runs.update(
+    await record_update(
+        runs,
         run.run_id,
         status="succeeded",
         parents=summary.parents,
@@ -278,12 +349,20 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
         raise HTTPException(
             status_code=422, detail={"code": "repo_url_rejected", "message": str(exc)}
         ) from exc
-    run = await runs.add(
-        connector="git",
-        repo=req.repo_url,
-        classification=req.classification,
-        requested_by=principal_of(request),
-    )
+    try:
+        run = await runs.add(
+            connector="git",
+            repo=req.repo_url,
+            classification=req.classification,
+            requested_by=principal_of(request),
+        )
+    except Exception as exc:
+        record_run_record_error("add")
+        log.warning("run history unavailable, git run refused: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_history_unavailable", "message": "run history is unavailable"},
+        ) from exc
     auth = auth_of(request)
     actor = RunActor(
         principal=auth.identity.principal,
@@ -294,7 +373,7 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
     async def task() -> None:
         with correlation_scope(run.run_id):
             try:
-                await runs.update(run.run_id, status="running")
+                await record_update(runs, run.run_id, status="running")
                 summary = await ingest_run(
                     req.repo_url,
                     cfg,
@@ -302,7 +381,8 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                     classification=req.classification,
                     actor=actor,
                 )
-                await runs.update(
+                await record_update(
+                    runs,
                     run.run_id,
                     status="succeeded",
                     parents=summary.parents,
@@ -319,7 +399,8 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                 # failure while processing a document can quote it. The run
                 # history keeps the error for the admin UI.
                 log.error("git ingest failed for %s: %s", req.repo_url, type(exc).__name__)
-                await runs.update(
+                await record_update(
+                    runs,
                     run.run_id,
                     status="failed",
                     error=str(exc),
@@ -356,6 +437,35 @@ async def induce_kinds(req: KindInduceRequest, bg: BackgroundTasks) -> dict:
 
     bg.add_task(task)
     return {"status": "accepted", "source": prefix}
+
+
+def _bad_query(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": code, "message": message})
+
+
+@app.get("/runs", response_model=IngestionRunPage)
+async def runs_page(
+    limit: str = "50",
+    before: str | None = None,
+    source: str | None = None,
+    status: str | None = None,
+) -> IngestionRunPage:
+    """Run history, newest first, with keyset paging (add-durable-ingestion-runs D6)."""
+    try:
+        size = int(limit)
+    except ValueError:
+        size = 0
+    if not 1 <= size <= 200:
+        raise _bad_query("invalid_limit", "limit must be a whole number from 1 to 200")
+    if status is not None and status not in STATUSES:
+        raise _bad_query("invalid_status", f"status must be one of: {', '.join(STATUSES)}")
+    try:
+        runs, next_before = await app.state.runs.list_page(
+            limit=size, before=before, source=source or None, status=status or None
+        )
+    except InvalidCursor as exc:
+        raise _bad_query("invalid_cursor", str(exc)) from exc
+    return IngestionRunPage(runs=runs, next_before=next_before)
 
 
 @app.get("/runs/recent", response_model=list[IngestionRun])
