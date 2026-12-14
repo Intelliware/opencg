@@ -38,6 +38,8 @@ The standard metric set (see the `observability` capability):
   opencg_enrichment_errors_total{job,reason}
   opencg_enrichment_job_duration_seconds{job}              histogram
   opencg_freshness_transitions_total{to_state}
+  opencg_feedback_total{rating,outcome}
+  opencg_retrieval_usage_boosted_total{outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -255,6 +257,19 @@ FRESHNESS_TRANSITIONS = Counter(
     "opencg_freshness_transitions_total",
     "Entities moved between freshness states by the sweep.",
     labelnames=("to_state",),
+    registry=REGISTRY,
+)
+
+FEEDBACK = Counter(
+    "opencg_feedback_total",
+    "Feedback submissions by rating and outcome (ok, not_found, not_in_retrieval, invalid, error).",
+    labelnames=("rating", "outcome"),
+    registry=REGISTRY,
+)
+USAGE_BOOSTED = Counter(
+    "opencg_retrieval_usage_boosted_total",
+    "Usage boost, per candidate: boosted or unscored; error once per failed score read.",
+    labelnames=("outcome",),
     registry=REGISTRY,
 )
 

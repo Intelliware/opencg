@@ -342,6 +342,20 @@ flowchart LR
 
 Two small tables keep the worker honest. `enrichment_job_state` records the content hash each job last processed, so a duplicate event or the nightly pass costs one read. `enrichment_schedule` records when each schedule last ran, so a restart neither repeats nor skips one.
 
+## Usage feedback
+
+A person or agent can rate a retrieval. The pipeline checks the rating against that person's own retrieval audit row, so only fragments they were given can be rated, and appends one row per fragment to `opencg.usage_feedback`. The enrichment worker turns the log into one score per document, `opencg.usage_score`, and retrieval can use it to reorder fragments the caller may already read. The boost is off by default.
+
+```mermaid
+flowchart LR
+  U[Person or agent] -->|submit_feedback| P[Pipeline /feedback]
+  P -->|own retrieval only| A[(audit_log)]
+  P --> F[(usage_feedback, append-only)]
+  F --> W[Enrichment worker, every 15 minutes]
+  W --> S[(usage_score)]
+  S -.->|optional boost, entitled candidates only| R[Retrieval]
+```
+
 ## Business rules
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.

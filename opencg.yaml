@@ -123,6 +123,11 @@ retrieval:
     timeout_seconds: 30   # past this, retrieval falls back to fused order
   compression:
     enabled: false
+  # Reorder entitled candidates by the usage score from user feedback (a retrieval
+  # change). Off until the `usage-boost` benchmark row is kept.
+  usage_boost:
+    enabled: false
+    weight: 0.2           # 1 + weight x (2 x usage - 1): 0.8x to 1.2x
   # Answerability coverage: which query terms the returned fragments contain, and
   # how strongly they match, in the response and the MCP result the model reads.
   # No model call. Off until its benchmark row is kept.
@@ -425,6 +430,17 @@ enrichment:
     max_documents_per_run: 200
     max_concepts: 40
     timeout_seconds: 60
+
+# User feedback (`submit_feedback`) and the usage score the worker computes from it.
+# Every key has an OPENCG__USAGE__... override.
+usage:
+  feedback:
+    max_age_hours: 168      # a rating must describe a retrieval this recent
+  score:
+    interval_minutes: 15
+    window_days: 90         # only each rater's latest rating inside this window counts
+    min_raters: 3           # distinct raters before an entity gets a score
+
 # Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
 # providers.chat; without a configured chat provider it answers 503.
 # Limits are per principal; the action `sandbox.chat` is granted in OPA data.

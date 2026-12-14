@@ -28,6 +28,25 @@ class RetrievalRequest(BaseModel):
     include_superseded: bool = Field(default=False, strict=True)
 
 
+FeedbackRating = Literal["useful", "partially_useful", "not_useful"]
+
+
+class FeedbackRequest(BaseModel):
+    """POST /feedback (add-usage-feedback). `entity_ids` omitted rates every fragment returned."""
+
+    correlation_id: str
+    identity: IdentityContext
+    rating: FeedbackRating
+    entity_ids: list[str] | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
+    channel: Literal["mcp", "sandbox", "api"] = "mcp"
+
+
+class FeedbackResponse(BaseModel):
+    feedback_id: str
+    rated_entity_ids: list[str]
+
+
 class FragmentVersion(BaseModel):
     """Which version of its document a fragment comes from. Every field but `status`
     is the document's own front matter; `status` is what the catalogue holds."""

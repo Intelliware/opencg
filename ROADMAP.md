@@ -666,11 +666,14 @@ Status: approved for implementation under the owner's instruction to execute the
 
 ### add-usage-feedback
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** M
-- **Capabilities:** mcp-server, catalog-store
+- **Capabilities:** mcp-server, catalog-store, retrieval-pipeline, background-enrichment
 - **Depends on:** add-background-enrichment
 - **Source:** add-foundation 2.2 (usage signals), 4.6, 11.5
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
 

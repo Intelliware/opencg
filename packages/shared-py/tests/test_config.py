@@ -1004,3 +1004,26 @@ def test_intent_endpoint_defaults_to_ollama_and_validates(tmp_path):
             "providers:\n  intent: {adapter: rerank-api, base_url: 'http://r', model: m}\n",
         )
     assert "intent" in str(err.value) and "ollama, openai-compatible" in str(err.value)
+
+
+def test_usage_defaults_and_shipped_yaml(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    for key in list(__import__("os").environ):
+        if key.startswith(("OPENCG__USAGE__", "OPENCG__RETRIEVAL__")):
+            monkeypatch.delenv(key)
+    cfg = load_config(tmp_path / "missing.yaml")
+    assert cfg.retrieval.usage_boost.enabled is False
+    assert cfg.retrieval.usage_boost.weight == 0.2
+    assert (cfg.usage.feedback.max_age_hours, cfg.usage.score.interval_minutes) == (168, 15)
+    assert (cfg.usage.score.window_days, cfg.usage.score.min_raters) == (90, 3)
+    shipped = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    assert shipped.usage == cfg.usage
+    assert shipped.retrieval.usage_boost == cfg.retrieval.usage_boost
+
+
+def test_usage_boost_weight_is_bounded(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  usage_boost:\n    weight: 1.5\n")
+    with pytest.raises(ValidationError, match="weight"):
+        load_config(cfg_file)

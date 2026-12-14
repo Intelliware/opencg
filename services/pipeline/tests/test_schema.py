@@ -72,6 +72,8 @@ FULL = {
     ("relationship_evidence", "role"),
     ("enrichment_job_state", "tenant"),
     ("enrichment_schedule", "tenant"),
+    ("usage_feedback", "id"),
+    ("usage_score", "tenant"),
 }
 
 
@@ -116,6 +118,7 @@ async def test_pre_060_volume_names_both_scripts():
         "100_ontology.sql",
         "125_ingestion_runs.sql",
         "150_enrichment.sql",
+        "160_usage_feedback.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -314,3 +317,11 @@ async def test_missing_enrichment_tables_name_150():
         "150_enrichment.sql": ["opencg.enrichment_job_state", "opencg.enrichment_schedule"]
     }
     assert "make db-apply SQL=150_enrichment.sql" in schema.describe(missing)
+
+
+async def test_missing_usage_tables_name_160():
+    """add-usage-feedback: /readyz names 160_usage_feedback.sql until it is applied."""
+    gone = {"usage_feedback", "usage_score"}
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] not in gone}))
+    assert missing == {"160_usage_feedback.sql": ["opencg.usage_feedback", "opencg.usage_score"]}
+    assert "make db-apply SQL=160_usage_feedback.sql" in schema.describe(missing)

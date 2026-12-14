@@ -33,12 +33,12 @@ from opencg_shared import (
 from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, PolicyUnavailable
 from opencg_shared.logs import configure_logging, request_log_middleware
-from opencg_shared.metrics import observe_stage, record_profile_mismatch
+from opencg_shared.metrics import FEEDBACK, observe_stage, record_profile_mismatch
 from opentelemetry import trace
 from starlette.datastructures import State
 from starlette.routing import Route
 
-from opencg_pipeline import admin_routes, audit_routes, security
+from opencg_pipeline import admin_routes, audit_routes, feedback_routes, security
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
@@ -58,6 +58,7 @@ from opencg_pipeline.stages import (
     rerank,
     routing,
     supersession,
+    usage_boost,
 )
 from opencg_pipeline.storage import audit_partitions, schema
 from opencg_pipeline.storage.audit import AuditStore
@@ -221,6 +222,7 @@ app.include_router(ossie_routes.router)
 app.include_router(graph_lookup_routes.router)
 # Before `GET /audit/{audit_id}` below, which would otherwise capture `/audit/search`.
 app.include_router(audit_routes.router)
+app.include_router(feedback_routes.router)
 app.include_router(sandbox_routes.router)
 
 
@@ -263,6 +265,8 @@ async def _validation_error(request: Request, exc: RequestValidationError) -> JS
     # Count rejected /retrieve calls; keep FastAPI's usual 422 body.
     if request.url.path == "/retrieve":
         record_request(tool="retrieve_for_context", outcome="rejected")
+    elif request.url.path == "/feedback":
+        FEEDBACK.labels(rating="unknown", outcome="invalid").inc()
     return JSONResponse(status_code=422, content={"detail": jsonable_errors(exc)})
 
 
@@ -501,6 +505,27 @@ async def retrieve_core(
         allowed = reranked.kept
         if sup is not None:
             # History mode keeps superseded versions ranked last, after rerank too.
+            allowed, _, _ = supersession.exclude(sup, allowed, [])
+
+    # ----- Stage 5a': usage boost (optional; entitled candidates only) ------
+    if cfg.retrieval.usage_boost.enabled:
+        t0 = time.perf_counter()
+        with stage_span(tracer, "pipeline.usage_boost", correlation_id) as span:
+            boost = await usage_boost.run(
+                pool=state.audit_pool,
+                tenant=ident.tenant,
+                candidates=allowed,
+                weight=cfg.retrieval.usage_boost.weight,
+                base_scores=reranked.scores if reranked is not None and reranked.called else None,
+            )
+            for key, value in boost.span_attributes(cfg.retrieval.usage_boost.weight).items():
+                span.set_attribute(key, value)
+        observe_stage("usage_boost", time.perf_counter() - t0)
+        by_stage.append(StageUsage(stage="usage_boost", latency_ms=_elapsed_ms(t0)))
+        allowed = boost.candidates
+        trace.get_current_span().set_attribute("usage_boosted", boost.boosted)
+        if sup is not None:
+            # History mode keeps superseded versions ranked last, after the boost too.
             allowed, _, _ = supersession.exclude(sup, allowed, [])
 
     # ----- Stage 5b: compress (optional; whole fragments first) --------------

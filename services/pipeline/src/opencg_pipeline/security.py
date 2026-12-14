@@ -71,6 +71,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",
     ("PATCH", "/entities/{entity_id}"): "entity.edit",
     ("POST", "/entities/{entity_id}/understanding/rating"): "entity.rate",
+    ("POST", "/feedback"): "feedback.submit",
     ("POST", "/search/vector"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",

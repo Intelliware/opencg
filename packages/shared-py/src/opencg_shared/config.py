@@ -282,6 +282,17 @@ class RetrievalIntentCfg(BaseModel):
         return self
 
 
+class RetrievalUsageBoostCfg(BaseModel):
+    """Reorder entitled candidates by their usage score (add-usage-feedback, design D7).
+
+    Off until the benchmark row `usage-boost` is kept.
+    """
+
+    enabled: bool = False
+    # A score of 1 multiplies a candidate by 1 + weight, a score of 0 by 1 - weight.
+    weight: float = Field(default=0.2, ge=0, le=1)
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -293,6 +304,7 @@ class RetrievalCfg(BaseModel):
     supersession: RetrievalSupersessionCfg = Field(default_factory=RetrievalSupersessionCfg)
     rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
     compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
+    usage_boost: RetrievalUsageBoostCfg = Field(default_factory=RetrievalUsageBoostCfg)
 
     coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
     intent: RetrievalIntentCfg = Field(default_factory=RetrievalIntentCfg)
@@ -742,6 +754,25 @@ class EnrichmentCfg(BaseModel):
     inference: EnrichmentInferenceCfg = Field(default_factory=EnrichmentInferenceCfg)
 
 
+class UsageFeedbackCfg(BaseModel):
+    # A rating must describe a retrieval this recent (hours).
+    max_age_hours: int = Field(default=168, ge=1)
+
+
+class UsageScoreCfg(BaseModel):
+    interval_minutes: int = Field(default=15, ge=1)
+    window_days: int = Field(default=90, ge=1)
+    # Distinct raters an entity needs before it gets a score.
+    min_raters: int = Field(default=3, ge=1)
+
+
+class UsageCfg(BaseModel):
+    """User feedback and the usage score (add-usage-feedback, design D8)."""
+
+    feedback: UsageFeedbackCfg = Field(default_factory=UsageFeedbackCfg)
+    score: UsageScoreCfg = Field(default_factory=UsageScoreCfg)
+
+
 class SandboxCfg(BaseModel):
     """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8).
 
@@ -776,6 +807,7 @@ class openCGConfig(BaseModel):
 
     graph: GraphCfg = Field(default_factory=GraphCfg)
     enrichment: EnrichmentCfg = Field(default_factory=EnrichmentCfg)
+    usage: UsageCfg = Field(default_factory=UsageCfg)
 
     @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:
