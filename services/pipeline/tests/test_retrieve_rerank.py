@@ -374,7 +374,9 @@ def test_compression_without_rerank_drops_duplicates_and_marks_the_audit_row():
     client, audit, _, _ = _client(hits, compression=True)
     body = client.post("/retrieve", json=_body(5)).json()
     assert [f["entity_id"] for f in body["fragments"]] == ["a", "c"]
-    assert _decisions(audit)["b"] == {"entity_id": "b", "decision": "drop", "reason": "duplicate"}
+    dup = _decisions(audit)["b"]
+    assert isinstance(dup.pop("score"), float)  # replay needs a score on every decision
+    assert dup == {"entity_id": "b", "decision": "drop", "reason": "duplicate"}
     assert audit.rows[-1]["retriever_versions"]["compress"] == "1"
     stage = next(s for s in body["usage"]["by_stage"] if s["stage"] == "compress")
     assert (stage["model"], stage["tokens_in"]) == (None, 0)
