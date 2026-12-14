@@ -50,12 +50,12 @@ def lock_key(tenant: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
-def _parameters(cfg: CommunitiesCfg) -> dict[str, Any]:
+def _parameters(ccfg: CommunitiesCfg) -> dict[str, Any]:
     return {
-        "resolution": cfg.resolution,
-        "seed": cfg.seed,
-        "min_size": cfg.min_size,
-        "max_members": cfg.max_members,
+        "resolution": ccfg.resolution,
+        "seed": ccfg.seed,
+        "min_size": ccfg.min_size,
+        "max_members": ccfg.max_members,
     }
 
 
@@ -77,7 +77,7 @@ async def _previous_communities(conn: Any, tenant: str) -> dict[str, frozenset[s
 
 async def run_job(
     conn: Any,
-    cfg: CommunitiesCfg,
+    ccfg: CommunitiesCfg,
     *,
     tenant: str,
     trigger: str,
@@ -91,7 +91,7 @@ async def run_job(
     run_id = str(uuid.uuid4())
     started = time.monotonic()
     try:
-        return await _run_locked(conn, cfg, tenant, trigger, force, run_id, after_members, started)
+        return await _run_locked(conn, ccfg, tenant, trigger, force, run_id, after_members, started)
     except asyncio.CancelledError:
         # Shutdown mid-run: mark the run failed so no 'running' row is left behind.
         with contextlib.suppress(Exception):
@@ -120,7 +120,7 @@ async def _finish(conn: Any, run_id: str, **fields: Any) -> None:
 
 async def _run_locked(
     conn: Any,
-    cfg: CommunitiesCfg,
+    ccfg: CommunitiesCfg,
     tenant: str,
     trigger: str,
     force: bool,
@@ -137,7 +137,7 @@ async def _run_locked(
         tenant,
         trigger,
         ALGORITHM,
-        json.dumps(_parameters(cfg)),
+        json.dumps(_parameters(ccfg)),
     )
     graph = await read_graph_input(conn, tenant)
     last = await conn.fetchval(
@@ -156,10 +156,10 @@ async def _run_locked(
         detect,
         graph.concepts,
         graph.edges,
-        resolution=cfg.resolution,
-        seed=cfg.seed,
-        min_size=cfg.min_size,
-        max_members=cfg.max_members,
+        resolution=ccfg.resolution,
+        seed=ccfg.seed,
+        min_size=ccfg.min_size,
+        max_members=ccfg.max_members,
     )
     previous = await _previous_communities(conn, tenant)
     ids = match_ids(communities, previous)
@@ -222,7 +222,7 @@ async def _run_locked(
 
 
 async def schedule_loop(
-    cfg: CommunitiesCfg,
+    ccfg: CommunitiesCfg,
     run_once: Callable[[], Awaitable[RunResult]],
     *,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -231,10 +231,10 @@ async def schedule_loop(
 
     Returns at once when disabled or the interval is 0. Cancelled on shutdown.
     """
-    if not cfg.enabled or cfg.every_minutes <= 0:
+    if not ccfg.enabled or ccfg.every_minutes <= 0:
         return
     while True:
-        await sleep(cfg.every_minutes * 60)
+        await sleep(ccfg.every_minutes * 60)
         try:
             await run_once()
         except Exception:  # one bad run never stops the schedule

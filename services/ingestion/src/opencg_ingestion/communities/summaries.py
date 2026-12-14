@@ -259,7 +259,7 @@ async def _generate(chat: Any, tenant: str, community_id: str, prompt: Prompt) -
 
 async def write_summaries(
     conn: Any,
-    cfg: CommunitiesCfg,
+    ccfg: CommunitiesCfg,
     chat: Any,
     *,
     tenant: str,
@@ -267,7 +267,7 @@ async def write_summaries(
     communities: dict[str, frozenset[str]],
 ) -> None:
     """Summarise up to `max_per_run` communities, largest first. Never raises per community."""
-    scfg = cfg.summaries
+    scfg = ccfg.summaries
     ranked = sorted(communities, key=lambda c: (-len(communities[c]), c))
     chosen, over_budget = ranked[: scfg.max_per_run], ranked[scfg.max_per_run :]
     record_community_summary(tenant, "skipped", len(over_budget))
@@ -317,15 +317,15 @@ async def write_summaries(
 
 
 def make_after_members(
-    cfg: CommunitiesCfg, chat: Any, tenant: str
+    ccfg: CommunitiesCfg, chat: Any, tenant: str
 ) -> Callable[[Any, str, dict[str, frozenset[str]]], Awaitable[None]]:
     """The `after_members` hook for `run_job`; a no-op unless summaries are enabled."""
 
     async def hook(conn: Any, run_id: str, communities: dict[str, frozenset[str]]) -> None:
-        if not cfg.summaries.enabled or chat is None:
+        if not ccfg.summaries.enabled or chat is None:
             return
         await write_summaries(
-            conn, cfg, chat, tenant=tenant, run_id=run_id, communities=communities
+            conn, ccfg, chat, tenant=tenant, run_id=run_id, communities=communities
         )
 
     return hook
