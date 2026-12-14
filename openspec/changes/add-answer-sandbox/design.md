@@ -191,7 +191,7 @@ Alternatives considered:
 
 ### D18. Explanations follow "Entitled reads reveal nothing about hidden rows"
 
-Ranks and counts are computed over the candidates the caller may read: a hidden chunk at dense rank 1 makes the first visible hit rank 1, not 2, and leg counts exclude hidden candidates. The funnel's entitlement step, the number of candidates removed because the caller can't read them, appears only when the caller is allowed `audit.read`. Today that means admins, who can already read audit rows. The fused and rerank scores are the values `/retrieve` already returns for each fragment, so the explanation adds nothing a client couldn't see; only ranks and counts are renumbered. Budget-cut titles are safe to show because entitlement runs before the cut, so every cut candidate is one the caller may read. This answers the open question about dropped candidates, for budget cuts.
+Ranks and counts are computed over the candidates the caller may read: a hidden chunk at dense rank 1 makes the first visible hit rank 1, not 2, and leg counts exclude hidden candidates. The funnel's entitlement step, the number of candidates removed because the caller can't read them, appears only when the caller is allowed `audit.search`, which is admin-only by default. `audit.read` was not used because readers hold it by default. The fused and rerank scores are the values `/retrieve` already returns for each fragment, so the explanation adds nothing a client couldn't see; only ranks and counts are renumbered. Budget-cut titles are safe to show because entitlement runs before the cut, so every cut candidate is one the caller may read. This answers the open question about dropped candidates, for budget cuts.
 
 ### D19. Cost of the explanations
 

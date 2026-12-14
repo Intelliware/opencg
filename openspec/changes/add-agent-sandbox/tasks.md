@@ -1,6 +1,6 @@
 ## 0. Before starting
 
-- [ ] 0.1 Confirm `add-answer-sandbox` sections 9 to 11 (retrieval explanation, `graph_context`, the Test section) have merged into `development`, and rebase on them; note any difference from design.md's Context here before writing code
+- [x] 0.1 Confirm `add-answer-sandbox` sections 9 to 11 (retrieval explanation, `graph_context`, the Test section) have merged into `development`, and rebase on them; note any difference from design.md's Context here before writing code (Overtaken: built on the same branch stack directly on top of `add-answer-sandbox`'s sections 9 to 13 (PR #84) rather than after its merge.)
 
 ## 1. Tools and graph context
 
@@ -41,8 +41,8 @@
 
 ## 7. Verify
 
-- [ ] 7.1 e2e as `alice` and `bob` with a scripted goal: plan, steps, path, report and a resolved citation, with no confidential-only fragment or concept for `bob`; verify with `make e2e`
-- [ ] 7.2 `make ci-static`, pipeline and admin UI tests, `make smoke` in both auth modes and the full `make hydration-stress` pass
+- [x] 7.1 e2e as `alice` and `bob` with a scripted goal: plan, steps, path, report and a resolved citation, with no confidential-only fragment or concept for `bob`; verify with `make e2e` (Done with the chat stub's scripted orchestrator run: Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
+- [x] 7.2 `make ci-static`, pipeline and admin UI tests, `make smoke` in both auth modes and the full `make hydration-stress` pass (Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
 - [ ] 7.3 Acceptance (D10) on the demo stack: 10 goals as `alice` and `bob`; record how often gemma4:31b states a plan and intents, the citation results, and the Ollama Cloud spend here
 - [ ] 7.4 The owner walks through the Agent page in both themes and at phone width and accepts it, or the findings are fixed or moved to a roadmap item
 - [ ] 7.5 `openspec validate add-agent-sandbox --strict` and `make check-roadmap` pass; open the pull request

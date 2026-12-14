@@ -12,7 +12,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,6 +23,7 @@ from opencg_shared.config import ProviderEndpoint
 from opencg_shared.metrics import record_sandbox_agent_run, record_sandbox_turn
 from opencg_shared.types import SandboxAgentRequest, SandboxChatRequest, SandboxErrorEvent
 from pydantic import ValidationError
+from starlette.background import BackgroundTask
 
 from opencg_pipeline import security
 from opencg_pipeline.sandbox.agent import run_agent
@@ -139,11 +140,7 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
         finally:
             await limiter.release(lease)
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-    )
+    return _event_stream(stream(), limiter, lease)
 
 
 @router.post("/sandbox/agent")
@@ -227,10 +224,27 @@ async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> Streamin
         finally:
             await limiter.release(lease)
 
+    return _event_stream(stream(), limiter, lease)
+
+
+def _event_stream(events: AsyncGenerator[str, None], limiter: Any, lease: Any) -> StreamingResponse:
+    """Stream `events`; close them and free the in-flight lock even if the client leaves.
+
+    A disconnect stops the response without closing the generator, so its own `finally`
+    would wait for garbage collection and the caller would stay busy until the lock's TTL.
+    """
+
+    async def close() -> None:
+        try:
+            await events.aclose()
+        finally:
+            await limiter.release(lease)
+
     return StreamingResponse(
-        stream(),
+        events,
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        background=BackgroundTask(close),
     )
 
 

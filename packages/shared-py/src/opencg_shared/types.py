@@ -693,7 +693,7 @@ class RetrievalFunnel(BaseModel):
     dense: int
     lexical: int
     fused: int
-    # Only for callers allowed `audit.read`; None otherwise.
+    # Only for callers allowed `audit.search`; None otherwise.
     entitlement_removed: int | None = None
     superseded_removed: int = 0
     beyond_top_k: int = 0

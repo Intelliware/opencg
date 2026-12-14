@@ -605,7 +605,7 @@ export interface RetrievalFunnel {
   dense: number;
   lexical: number;
   fused: number;
-  /** Only for callers allowed `audit.read`; null otherwise. */
+  /** Only for callers allowed `audit.search`; null otherwise. */
   entitlement_removed: number | null;
   superseded_removed: number;
   beyond_top_k: number;

@@ -58,7 +58,7 @@ The `explanation` on a retrieval's `tool_result` says why each fragment was kept
 | Field | Contents |
 |---|---|
 | `fragments` | One per fragment: `label`, `entity_id`, `final_rank`, `dense_rank`, `dense_score`, `lexical_rank`, `lexical_score`, `fused_score`, `rerank_score`, `replaced_superseded` and `tokens` |
-| `funnel` | Candidate counts by stage: `dense`, `lexical`, `fused`, `entitlement_removed` (`null` unless the caller may `audit.read`), `superseded_removed`, `beyond_top_k`, `rerank_cut`, `duplicate_removed`, `budget_cut`, `budget_cut_titles` and `returned` |
+| `funnel` | Candidate counts by stage: `dense`, `lexical`, `fused`, `entitlement_removed` (`null` unless the caller may `audit.search`), `superseded_removed`, `beyond_top_k`, `rerank_cut`, `duplicate_removed`, `budget_cut`, `budget_cut_titles` and `returned` |
 
 A `graph_context` event follows each successful tool call that returned fragments or a traversal. It is cumulative for the question and capped at 40 nodes and 80 edges. Nodes pass the same entitlement as the `/graph` routes, and no extra model call is made.
 

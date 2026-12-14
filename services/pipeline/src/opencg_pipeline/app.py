@@ -656,14 +656,14 @@ async def retrieve_audited(
 
 
 async def _may_read_audit(auth: AuthenticatedIdentity) -> bool:
-    """Whether the caller is allowed `audit.read`, the same decision `/audit` routes use.
+    """Whether the caller is allowed `audit.search` (admins by default), the decision `/audit/search` uses.
     False when the policy can't say: the entitlement count stays hidden."""
     try:
         decision = await app.state.opa.decide(
-            identity=auth.identity, auth_method=auth.auth_method, action="audit.read"
+            identity=auth.identity, auth_method=auth.auth_method, action="audit.search"
         )
     except PolicyUnavailable as exc:
-        log.warning("audit.read check for the retrieval explanation failed: %s", exc)
+        log.warning("audit.search check for the retrieval explanation failed: %s", exc)
         return False
     return decision.allow
 

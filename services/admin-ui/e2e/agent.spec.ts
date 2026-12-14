@@ -5,15 +5,21 @@ import type { Page } from "@playwright/test";
 
 import { BOB_STATE, TEST_AUTH_MODE } from "./env";
 import { expect, test } from "./fixtures";
+import { submitWhenFree } from "./sandbox-busy";
 
 const GOAL = "Find what the amber-context protocol does and report it.";
 const NOT_VERIFIED = "The agent's own account; not verified";
 
 async function runAgent(page: Page) {
-  await page.getByLabel("Goal").fill(GOAL);
-  await page.getByLabel(/^Input/).fill('{"topic":"amber-context protocol"}');
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Orchestration plan" })).toBeVisible();
+  await submitWhenFree(
+    page,
+    async () => {
+      await page.getByLabel("Goal").fill(GOAL);
+      await page.getByLabel(/^Input/).fill('{"topic":"amber-context protocol"}');
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+    },
+    page.getByRole("heading", { name: "Orchestration plan" }),
+  );
 }
 
 async function expectSimulationNotice(page: Page) {
