@@ -35,6 +35,8 @@ htmlcov/
 # Docker / data
 data/
 !infra/opa/data/
+!deploy/helm/opencg/files/opa/data/
+!deploy/helm/opencg/files/opa/data/**
 volumes/
 *.log
 

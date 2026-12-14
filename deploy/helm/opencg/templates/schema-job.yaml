@@ -1,0 +1,65 @@
+{{- if .Values.schema.enabled }}
+{{- $name := printf "%s-schema" (include "opencg.fullname" .) }}
+{{- $ctx := dict "root" . "component" "schema" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  schema-apply.sh: |
+{{ .Files.Get "files/scripts/schema-apply.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {{- include "opencg.selectorLabels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- include "opencg.podSecurityContext" 999 | nindent 8 }}
+      containers:
+        - name: schema
+          image: {{ include "opencg.image" (dict "root" . "name" "postgres") | quote }}
+          command: [sh, /scripts/schema-apply.sh]
+          env: {{- include "opencg.secretEnv" (dict "name" "OPENCG__POSTGRES__URL" "ref" .Values.postgres.urlSecret "label" "postgres.urlSecret") | nindent 12 }}
+          resources: {{- toYaml .Values.schema.resources | nindent 12 }}
+          securityContext: {{- include "opencg.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: scripts
+          configMap: { name: {{ $name }} }
+{{- end }}

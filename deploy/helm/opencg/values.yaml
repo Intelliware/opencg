@@ -1,0 +1,115 @@
+# openCG on Kubernetes. Every value below is documented in docs/KUBERNETES.md.
+# No field holds a secret: Secrets are named by { existingSecret, key } (design D4).
+
+global:
+  # Required. The chart has no default registry: build the images from the
+  # repository's Dockerfiles and push them here (<registry>/opencg/<service>).
+  imageRegistry: ""
+  # Defaults to the chart's appVersion.
+  imageTag: ""
+  imagePullSecrets: []
+
+# Required. The OpenID Connect issuer (https). The chart does not deploy one.
+oidc:
+  issuer: ""
+  audience: ""
+  # In-cluster address of the issuer when the services cannot reach the public one.
+  internalUrl: ""
+
+postgres:
+  # Secret holding the full connection URL (it carries credentials).
+  urlSecret: { existingSecret: "", key: url }
+qdrant:
+  urlSecret: { existingSecret: "", key: url }
+valkey:
+  urlSecret: { existingSecret: "", key: url }
+
+embeddings:
+  # Required. An Ollama-compatible endpoint.
+  baseUrl: ""
+  model: ""
+  apiKeySecret: { existingSecret: "", key: key }
+
+extraction:
+  apiKeySecret: { existingSecret: "", key: key }
+
+pipeline:
+  replicas: 1
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+
+# Fixed at one replica: the job runner and Prometheus multiprocess directory assume one process tree.
+ingestion:
+  replicas: 1
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+
+mcpServer:
+  # Required. https.
+  publicUrl: ""
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+adminUi:
+  # Required. https.
+  publicUrl: ""
+  replicas: 1
+  oidc:
+    clientId: ""
+    clientSecret: { existingSecret: "", key: secret }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+opa:
+  image:
+    repository: openpolicyagent/opa
+    tag: "1.21.4"
+  # Name of a ConfigMap holding your own data.json; replaces the bundled data.
+  dataConfigMap: ""
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# Applies infra/postgres/init/*.sql once each, before install and upgrade.
+schema:
+  enabled: true
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls:
+    secretName: ""
+
+networkPolicy:
+  enabled: true
+  # Extra namespaceSelector/podSelector peers allowed to reach the MCP server and admin UI. Empty means any pod in the cluster.
+  ingressFrom: []
+  # Peers (for example your Prometheus pods) allowed to scrape /metrics on the pipeline, ingestion and MCP server. Used only when metrics.scrapeAnnotations is true.
+  metricsFrom: []
+
+telemetry:
+  # Empty turns OTLP export off on the pipeline, ingestion and MCP server.
+  otlpEndpoint: ""
+metrics:
+  scrapeAnnotations: false
+
+helmTest:
+  image:
+    repository: curlimages/curl
+    tag: "8.11.1"
+
+# Non-secret tuning, per service (design D3). Keys are OPENCG__ names the service reads.
+settings:
+  pipeline: {}
+  ingestion: {}
+  mcpServer: {}
+  adminUi: {}

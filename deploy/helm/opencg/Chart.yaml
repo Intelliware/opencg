@@ -1,0 +1,8 @@
+apiVersion: v2
+name: opencg
+description: Open Context Graph on Kubernetes, against the Postgres, Qdrant, Valkey, embedding endpoint and OIDC issuer you already run.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/Intelliware/opencg

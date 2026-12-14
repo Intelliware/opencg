@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "revision": "1d5fa895051b08c72f6420977e9479b382ec72ef8498aa833971faae34104a88"
+  },
+  "classifications": {
+    "public": ["reader", "admin"],
+    "internal": ["reader", "admin"]
+  },
+  "confidential_domains": ["legal"],
+  "actions": {
+    "retrieve": ["reader", "admin"],
+    "search.vector": ["reader", "admin"],
+    "audit.read": ["reader", "admin"],
+    "entity.read": ["reader", "admin"],
+    "graph.read": ["reader", "admin"],
+    "ingestion.read": ["reader", "admin"],
+    "sandbox.chat": ["reader", "admin"],
+    "entity.tombstone": ["admin"],
+    "entity.edit": ["admin"],
+    "entity.rate": ["reader", "admin"],
+    "graph.write": ["admin"],
+    "graph.import": ["admin"],
+    "vocab.write": ["admin"],
+    "ingestion.run": ["admin"],
+    "audit.search": ["admin"],
+    "audit.legal_hold": ["admin"],
+    "route.structured": ["admin"]
+  }
+}

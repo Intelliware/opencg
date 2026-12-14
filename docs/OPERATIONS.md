@@ -213,6 +213,8 @@ Success is Keycloak's log (`docker compose … logs keycloak`) showing `realm im
 
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
+On Kubernetes, the same settings go in the Helm chart's values; see [Running openCG on Kubernetes](./KUBERNETES.md), including how to turn off anonymous registration in each provider.
+
 Set the public issuer and leave `INTERNAL_URL` unset:
 
 ```bash

@@ -1,0 +1,4 @@
+# expect: OPENCG__ENVIRONMENT
+settings:
+  pipeline:
+    OPENCG__ENVIRONMENT: dev

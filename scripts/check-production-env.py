@@ -2,6 +2,7 @@
 """Refuse an env file that isn't production-shaped (add-local-prod-profile, design D6).
 
     python3 scripts/check-production-env.py [--compose] APP_ENV_FILE [KEYCLOAK_ENV_FILE]
+    python3 scripts/check-production-env.py --target kubernetes [--service NAME] ENV_FILE
 
 Prints one line per violation, never a value, and exits 1 if there are any
 (2 on bad usage). It takes env file paths and knows nothing about compose, so
@@ -11,11 +12,17 @@ the way Compose reads them, by `kenv_get` / `kenv_names` in
 
 The KEYCLOAK_ENV_FILE is optional: its required secrets are checked only when
 it is passed, so a deployment with an external IdP passes the app file alone.
-It is read after the app file, as Compose does, and may hold only Keycloak
-settings: Compose lets it override the app file, so anything else is refused.
-`--compose` also requires Docker Compose v2.24.0 or later (`ports: !reset`)
-and checks the shell's `OPENCG__*` variables, which Compose prefers to both
-files, against the same rules.
+`--target kubernetes` (add-helm-chart, design D7) checks a file rendered from a
+chart (`scripts/render-chart-env.py`): a non-loopback bind is allowed, the issuer
+and public URLs must be https, and the marker `<secret:NAME/KEY>` counts as a
+secret that is set. `--service` (pipeline, ingestion, mcp-server, admin-ui)
+replaces the app file's required-secret list with that service's own; it takes
+no Keycloak file.
+The Keycloak file is read after the app file, as Compose does, and may hold only
+Keycloak settings: Compose lets it override the app file, so anything else is
+refused. `--compose` also requires Docker Compose v2.24.0 or later
+(`ports: !reset`) and checks the shell's `OPENCG__*` variables, which Compose
+prefers to both files, against the same rules.
 """
 
 from __future__ import annotations
@@ -50,6 +57,16 @@ MUST_BE_UNSET = (
 # Required secrets, per file.
 APP_REQUIRED = ("OPENCG__POSTGRES__PASSWORD", "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET")
 KEYCLOAK_REQUIRED = ("OPENCG__KEYCLOAK__DB_PASSWORD", "OPENCG__KEYCLOAK__ADMIN_PASSWORD")
+# Required secrets per service under `--target kubernetes --service` (a pod holds
+# connection URLs from Secrets, not the compose Postgres password).
+SERVICE_REQUIRED = {
+    "pipeline": ("OPENCG__POSTGRES__URL", "OPENCG__QDRANT__URL"),
+    "ingestion": ("OPENCG__POSTGRES__URL", "OPENCG__QDRANT__URL"),
+    "mcp-server": (),
+    "admin-ui": ("OPENCG__VALKEY__URL", "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET"),
+}
+SECRET_MARKER = re.compile(r"^<secret:[^/>\s]+/[^>\s]+>$")
+HTTPS_NAMES = re.compile(r"^(OPENCG__AUTH__OIDC__ISSUER|.*__PUBLIC_URL)$")
 LOOPBACK = ("127.0.0.1", "localhost", "::1", "[::1]")
 SECRET_NAME = re.compile(r"(PASSWORD|SECRET|TOKEN|API_KEY)$")
 MIN_COMPOSE = (2, 24, 0)
@@ -126,7 +143,7 @@ def _value_problems(label: str, name: str, v: str, secrets: dict[str, str]) -> l
     return []
 
 
-def _guard_problems(label: str, values: dict[str, str]) -> list[str]:
+def _guard_problems(label: str, values: dict[str, str], target: str = "local") -> list[str]:
     """Forced values, forbidden names and the bind address, over `values` (stripped)."""
     problems: list[str] = []
     for name, want in FORCED_VALUES.items():
@@ -136,13 +153,19 @@ def _guard_problems(label: str, values: dict[str, str]) -> list[str]:
         if values.get(name):
             problems.append(f"{label}: {name} must be unset in a production-shaped stack")
     bind = values.get("OPENCG__BIND_ADDRESS")
-    if bind and bind not in LOOPBACK:
+    if target == "local" and bind and bind not in LOOPBACK:
         problems.append(f"{label}: OPENCG__BIND_ADDRESS must be a loopback address (no TLS here)")
     return problems
 
 
 def check_file(
-    path: Path, *, is_app: bool, secrets: dict[str, str], earlier: Path | None = None
+    path: Path,
+    *,
+    is_app: bool,
+    secrets: dict[str, str],
+    earlier: Path | None = None,
+    target: str = "local",
+    service: str | None = None,
 ) -> list[str]:
     """One line per violation in `path`; never a value.
 
@@ -172,20 +195,28 @@ def check_file(
             problems.append(
                 f"{label}: {name} is a Keycloak-only setting; move it to the Keycloak env file"
             )
-        problems += _guard_problems(label, values)
+        problems += _guard_problems(label, values, target)
     else:
         # Compose lets this file override the app file, so it may hold nothing else.
         for name in sorted(names - keycloak_only_names()):
             problems.append(
                 f"{label}: {name} is not a Keycloak-only setting; move it to the app env file"
             )
+    if target == "kubernetes":
+        for name in sorted(names):
+            if HTTPS_NAMES.match(name) and values[name] and not values[name].startswith("https://"):
+                problems.append(f"{label}: {name} must be an https URL")
     required = APP_REQUIRED if is_app else KEYCLOAK_REQUIRED
+    if service is not None:
+        required = SERVICE_REQUIRED[service]
     for name in required:
         if not values.get(name):
             problems.append(f"{label}: {name} is required and is unset or empty")
     for name in sorted(names):
-        if values[name]:
-            problems += _value_problems(label, name, values[name], secrets)
+        v = values[name]
+        if not v or (target == "kubernetes" and SECRET_MARKER.match(v)):
+            continue
+        problems += _value_problems(label, name, v, secrets)
     return problems
 
 
@@ -205,16 +236,39 @@ def check_shell(
     return problems
 
 
+def _option(args: list[str], flag: str) -> tuple[list[str], str | None]:
+    """Pop `flag VALUE` or `flag=VALUE` from args."""
+    out: list[str] = []
+    value: str | None = None
+    it = iter(args)
+    for a in it:
+        if a == flag:
+            value = next(it, "")
+        elif a.startswith(flag + "="):
+            value = a.split("=", 1)[1]
+        else:
+            out.append(a)
+    return out, value
+
+
 def main(argv: list[str]) -> int:
     args = [a for a in argv if a != "--compose"]
     want_compose = len(args) != len(argv)
-    if not 1 <= len(args) <= 2:
+    args, target = _option(args, "--target")
+    args, service = _option(args, "--service")
+    target = target or "local"
+    max_files = 1 if target == "kubernetes" else 2
+    if (
+        target not in ("local", "kubernetes")
+        or (service is not None and (target != "kubernetes" or service not in SERVICE_REQUIRED))
+        or not 1 <= len(args) <= max_files
+    ):
         print(__doc__, file=sys.stderr)
         return 2
     secrets = example_secrets()
     app = Path(args[0])
-    problems = check_file(app, is_app=True, secrets=secrets)
-    required = APP_REQUIRED
+    problems = check_file(app, is_app=True, secrets=secrets, target=target, service=service)
+    required = SERVICE_REQUIRED[service] if service else APP_REQUIRED
     if len(args) == 2:
         problems += check_file(Path(args[1]), is_app=False, secrets=secrets, earlier=app)
         required += KEYCLOAK_REQUIRED
