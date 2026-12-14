@@ -168,10 +168,20 @@ stop_stage() {
   fi
 }
 
+# in_runner: true only in the runner's own shell (BASH_SUBSHELL is 0, not a fork). The timers and stages are
+# forks of it that inherit its EXIT/TERM traps until bash resets them; a group
+# TERM landing in that window (an instant stage) would run the cleanup in the
+# fork, which prints "interrupted" and deletes the stage log the runner still
+# has to read. Every trap body is gated on this.
+in_runner() {
+  [ "$BASH_SUBSHELL" = 0 ]
+}
+
 # interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
 # deadline) while a stage is running, stop the stage and report it as
 # run_timed reports a failed one: its log, the resume hint, the time it ran.
 interrupted_stage() {
+  in_runner || return 0
   [ -n "$ACTIVE_PID" ] || return 0
   stop_stage
   if [ -n "$STAGE_LOG" ]; then
@@ -185,6 +195,7 @@ interrupted_stage() {
 
 cleanup() {
   local status=$?
+  in_runner || return "$status"
   interrupted_stage
   stop_stage
   if [ "$PRUNE_PENDING" = 1 ]; then
