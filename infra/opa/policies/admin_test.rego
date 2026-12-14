@@ -3,16 +3,25 @@ package opencg.admin_test
 import data.opencg.admin
 import data.opencg.common
 
-read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read"]
+read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read", "sandbox.chat"]
 
-write_actions := ["entity.tombstone", "graph.write", "vocab.write", "ingestion.run", "audit.legal_hold", "audit.replay"]
+write_actions := ["entity.tombstone", "entity.edit", "graph.write", "graph.import", "vocab.write", "ingestion.run", "audit.legal_hold", "audit.replay"]
 
 # Reads that are not `*.read`, so readers don't get them.
 admin_read_actions := ["audit.search"]
 
+# Writes every role that can read may make (add-document-understanding).
+reader_write_actions := ["entity.rate"]
+
+# Decided by /retrieve before it hints at or forwards to the structured-data server.
+routing_actions := ["route.structured"]
+
 replay_as_actions := ["audit.replay_as"]
 
-all_actions := array.concat(array.concat(array.concat(read_actions, write_actions), admin_read_actions), replay_as_actions)
+all_actions := array.concat(
+	array.concat(read_actions, write_actions),
+	array.concat(array.concat(array.concat(admin_read_actions, reader_write_actions), routing_actions), replay_as_actions),
+)
 
 decide(roles, action) := d if {
 	d := admin.decision with input as {
@@ -48,6 +57,29 @@ test_reader_denied_tombstone if {
 		"package": "opencg.admin",
 		"revision": common.revision,
 	}
+}
+
+test_reader_denied_entity_edit if {
+	decide(["reader"], "entity.edit") == {
+		"allow": false,
+		"reason": "insufficient_role",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.edit").allow == true
+}
+
+test_reader_and_admin_rate_understandings if {
+	decide(["reader"], "entity.rate") == {
+		"allow": true,
+		"reason": "allowed",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["admin"], "entity.rate").allow == true
+	d := decide(["auditor"], "entity.rate")
+	d.allow == false
+	d.reason == "no_role"
 }
 
 test_reader_denied_admin_reads if {
@@ -134,6 +166,17 @@ test_replay_as_checks_guards_before_role_check if {
 	d_role.reason == "insufficient_role"
 }
 
+test_structured_routing_is_admin_only if {
+	decide(["reader"], "route.structured") == {
+		"allow": false,
+		"reason": "insufficient_role",
+		"package": "opencg.admin",
+		"revision": common.revision,
+	}
+	decide(["reader", "legal"], "route.structured").allow == false
+	decide(["admin"], "route.structured").allow == true
+}
+
 test_every_configured_action_is_tested if {
 	configured := {a | some a, _ in data.actions}
 	configured == {a | some a in all_actions}
@@ -180,4 +223,18 @@ test_legal_only_principal_is_known_but_cannot_act if {
 test_no_input_denied_as_unknown_action if {
 	d := admin.decision with input as {}
 	d == {"allow": false, "reason": "unknown_action", "package": "opencg.admin", "revision": common.revision}
+}
+
+test_reader_may_use_the_sandbox if {
+	decide(["reader"], "sandbox.chat").allow == true
+}
+
+test_sandbox_narrowed_in_data_denies_readers if {
+	d := admin.decision with input as {
+		"principal": {"id": "tester", "roles": ["reader"], "tenant": "default", "auth_method": "oidc"},
+		"action": "sandbox.chat",
+	}
+		with data.actions as {"sandbox.chat": ["admin"]}
+	d.allow == false
+	d.reason == "insufficient_role"
 }

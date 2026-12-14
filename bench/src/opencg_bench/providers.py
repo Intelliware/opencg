@@ -50,7 +50,11 @@ class ToolSpec:
 
 SUBMIT_ANSWER = ToolSpec(
     "submit_answer",
-    "Give your final answer. Call this once, when you are done.",
+    (
+        "Give your final answer. Call this once, when you are done. It only records your "
+        "answer: it is not a source of documents or information. If you were given no "
+        "documents or search tools, answer from your own knowledge, or set `abstain` to true."
+    ),
     ANSWER_SCHEMA,
     strict=True,
 )

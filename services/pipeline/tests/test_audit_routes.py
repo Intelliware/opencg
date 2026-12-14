@@ -401,6 +401,12 @@ def _replay_client(
     app.state.audit = audit
 
     class _Catalog:
+        async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+            return {}, {}
+
+        async def live_entity_classifications(self, *, tenant: str, entity_ids: list[str]):
+            return {ENTITY: classification} if ENTITY in entity_ids else {}
+
         async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
             return {ENTITY} & set(entity_ids)
 

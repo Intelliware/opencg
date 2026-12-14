@@ -290,6 +290,14 @@ class _FakeCatalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return {eid for eid in entity_ids if eid in self._live}
 
+    async def live_entity_classifications(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, str]:
+        return {eid: "public" for eid in entity_ids if eid in self._live}
+
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
     async def lexical_search(self, **_kwargs) -> list[CatalogHit]:
         return list(self._lexical)
 

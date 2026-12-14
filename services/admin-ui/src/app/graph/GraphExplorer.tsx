@@ -5,9 +5,11 @@ import type { ConceptDetail as ConceptDetailType } from "@opencg/shared";
 import type { ForceGraphMethods, NodeObject, LinkObject } from "react-force-graph-2d";
 import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptSearch } from "@/components/ConceptSearch";
+import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buildGraphModel, labelVisibility, type GraphNode, type TraverseData } from "./graph-model";
+import { PolicyUnavailableError, isPolicyUnavailable, throwIfPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
 type FgNode = NodeObject<GraphNode>;
@@ -49,6 +51,7 @@ async function fetchTraverse(
   const res = await fetch(`/api/proxy/graph/traverse?${qs}`, { cache: "no-store" });
   const auth = await checkProxyAuth(res, "explore the graph");
   if (auth.kind === "denied") throw new Error(auth.message);
+  await throwIfPolicyUnavailable(res);
   if (!res.ok) throw new Error(`traverse failed (${res.status})`);
   return (await res.json()) as TraverseData;
 }
@@ -56,7 +59,7 @@ async function fetchTraverse(
 async function fetchDetail(conceptId: string): Promise<ConceptDetailType | null> {
   const res = await fetch(`/api/proxy/graph/concepts/${conceptId}`, { cache: "no-store" });
   await checkProxyAuth(res, "view this concept");
-  if (!res.ok) return null;
+  if (!res.ok || (await isPolicyUnavailable(res))) return null;
   return (await res.json()) as ConceptDetailType;
 }
 
@@ -87,6 +90,7 @@ export function GraphExplorer({
   // A focus in the URL means a detail card is on its way from the first render.
   const [detailLoading, setDetailLoading] = useState(Boolean(initialFocus));
   const [error, setError] = useState<string | null>(null);
+  const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -138,12 +142,18 @@ export function GraphExplorer({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for the fetch this effect starts; the result arrives asynchronously
     setLoading(true);
     setError(null);
+    setPolicyUnavailable(false);
     fetchTraverse(focus, depth, includeCandidates)
       .then((traverse) => {
         if (!active) return;
         setData(traverse);
       })
-      .catch((e: unknown) => active && setError(e instanceof Error ? e.message : "traverse failed"))
+      .catch((e: unknown) => {
+        if (!active) return;
+        setData({ nodes: [], edges: [] });
+        if (e instanceof PolicyUnavailableError) setPolicyUnavailable(true);
+        else setError(e instanceof Error ? e.message : "traverse failed");
+      })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
@@ -292,7 +302,11 @@ export function GraphExplorer({
           ref={containerRef}
           className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20"
         >
-          {FG && !error ? (
+          {policyUnavailable ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <PolicyUnavailable />
+            </div>
+          ) : FG && !error ? (
             <FG
               ref={fgRef as unknown as React.Ref<unknown>}
               graphData={graphData}
@@ -324,7 +338,7 @@ export function GraphExplorer({
           )}
         </div>
       </div>
-      {detail ? (
+      {detail && !policyUnavailable ? (
         <aside className="w-full shrink-0 lg:w-80">
           <ConceptDetail concept={detail} onNavigate={focusConcept} />
         </aside>

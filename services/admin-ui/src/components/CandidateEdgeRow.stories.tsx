@@ -6,3 +6,11 @@ type Story = StoryObj<typeof CandidateEdgeRow>;
 export const Default: Story = { args: { edge, evidenceEntityIds: ["chunk-1"] } };
 export const Empty: Story = { args: { edge, evidenceEntityIds: [] } };
 export const Error: Story = { args: { edge: { ...edge, confidence: 0.1 } } };
+/** The Delete confirmation, opened by clicking Delete once rendered. */
+export const DeleteConfirm: Story = {
+  args: { edge, evidenceEntityIds: ["chunk-1"] },
+  play: async ({ canvasElement }) => {
+    const button = Array.from(canvasElement.querySelectorAll("button")).find((item) => item.textContent === "Delete");
+    button?.click();
+  },
+};

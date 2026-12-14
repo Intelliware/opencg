@@ -13,6 +13,7 @@ import {
   secureCookie,
   takePendingSignin,
 } from "@/lib/auth/session";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
       redirectUri,
     );
   } catch (error) {
-    console.warn(`[opencg/admin-ui] code exchange failed: ${(error as Error).message}`);
+    log("warning", `code exchange failed: ${(error as Error).message}`);
     return failed("the authorization code could not be exchanged.", 502);
   }
   const session = await createSession(tokens);

@@ -287,6 +287,9 @@ async def rerun(
         top_k=top_k,
         token_budget=token_budget,
         filters=filters,
+        include_superseded=bool(
+            isinstance(req_settings, dict) and req_settings.get("include_superseded")
+        ),
         stage="audit_replay",
     )
 

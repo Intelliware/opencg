@@ -120,6 +120,31 @@ async def test_lexical_leg_is_unchanged():
     assert [(c.entity_id, c.via) for c in candidates] == [("lex", ["lexical"])]
 
 
+@pytest.mark.asyncio
+async def test_dense_hits_keep_their_cosine_score_and_keyword_hits_have_none():
+    lexical = [
+        CatalogHit(
+            entity_id=eid,
+            source="git",
+            source_uri=f"git://r/{eid}",
+            title=None,
+            text=eid,
+            score=1.0,
+            classification="internal",
+        )
+        for eid in ("a", "lex")
+    ]
+    vector = _Vector([_hit("a", 0.82), _hit("b", 0.41)])
+    candidates, _ = await _run(vector, _Catalog(tombstoned=set(), lexical=lexical))
+    by_id = {c.entity_id: c for c in candidates}
+    assert by_id["a"].dense_score == 0.82
+    assert by_id["a"].via == ["dense", "lexical"]
+    assert by_id["b"].dense_score == 0.41
+    assert by_id["lex"].dense_score is None
+    # The fused score stays rank-based, unrelated to the cosine score.
+    assert by_id["a"].score != 0.82
+
+
 def test_overfetch_limit_is_capped_but_never_below_top_k():
     assert hybrid_retrieval.overfetch_limit(10) == 20
     assert hybrid_retrieval.overfetch_limit(150) == 200

@@ -60,6 +60,8 @@ def readable(doc: Doc, identity_division: str | None) -> bool:
 
 
 def question_divisions(ds: Dataset, q: Question) -> list[str]:
+    if q.a1_divisions:
+        return sorted(set(q.a1_divisions))
     ids = list(q.needed_docs) + ([q.near_doc] if q.near_doc else [])
     return sorted({ds.docs[d].division for d in ids if d in ds.docs})
 
