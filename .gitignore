@@ -70,3 +70,6 @@ demo/.corpus/
 
 # Benchmark run folders (raw results; published archives go to a release)
 bench/results/
+
+# Observability negative-check logs
+tests/smoke/.obs-negative/

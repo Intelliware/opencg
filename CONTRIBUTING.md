@@ -71,13 +71,14 @@ The OpenSpec CLI is pinned in the Makefile (`make openspec-validate` runs it wit
 | Smoke | `make smoke` | yes | Ingests a uniquely named fixture with a deterministic chat stub, then checks retrieval, audit, vector search, tombstoning, the graph and telemetry |
 | End-to-end | `make e2e` | yes (started if needed) | Playwright against the admin UI in Chromium |
 | Observability smoke | `make smoke-obs` | yes, with `make up-obs` | The smoke test plus Prometheus, Tempo, Loki and Grafana, including the log-to-trace links and a check that no log holds the query text |
+| Observability negative | `make smoke-obs-negative` | yes, with `make up-obs` | Injects observability config faults to prove `make smoke-obs` fails, then restores and checks green |
 | Keycloak production check | `make idp-prod-check` | no (Docker only; starts its own throwaway Postgres and Keycloak) | The bundled Keycloak refuses anonymous client registration when its realm is imported for production or with `OPENCG__ENVIRONMENT` unset, and administrators can still register clients |
 | Docs and guides | `make check-docs`, `make check-agent-guides` | no | Documentation rules from [`docs/STYLE.md`](./docs/STYLE.md); the four agent guides match |
 | Compose settings | `make check-service-env` | no | Each openCG service in the compose files gets exactly the settings its code reads, and every `.env.example` line reaches something |
 
 `make ci-static` runs everything that doesn't need Docker services, exactly as CI's `static` job does. `make ci-stack` starts the stack and runs smoke and e2e, like CI's `stack` job. `make ci` runs both.
 
-In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly. The `idp-prod-check` workflow runs `make idp-prod-check` only on pull requests that change `infra/keycloak/`, `infra/compose/docker-compose.yml`, Keycloak's database script or the check itself.
+In CI, `static` and `dependency-review` run on every pull request. The full-stack `stack` job (smoke and e2e) and the `observability` job (`make smoke-obs`) run on pull requests into `main`, on pushes to `main` and nightly. The `observability-negative` job (`make smoke-obs-negative`) runs nightly and on manual dispatch. The `idp-prod-check` workflow runs `make idp-prod-check` only on pull requests that change `infra/keycloak/`, `infra/compose/docker-compose.yml`, Keycloak's database script or the check itself.
 
 ### Bumping the Keycloak image
 

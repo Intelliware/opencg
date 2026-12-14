@@ -1364,6 +1364,14 @@ The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `ma
 - **No logs in Loki**: check that Loki is ready (`curl localhost:3100/ready`) and that the collector loaded all three configs (its log should show the `otlphttp/loki` exporter; run `make up-obs` again if not). A service only ships logs when the overlay set `OPENCG__TELEMETRY__EXPORT_LOGS=true` on it, so a service started with plain `make up-d` ships nothing until you run `make up-obs`. Lines can take a few seconds to appear. Query by label, for example `{service_name="opencg-pipeline"}`, before adding filters.
 - **Grafana port clash**: move it with `OPENCG__GRAFANA__HOST_PORT` in `.env`.
 
+### Proving the checks can fail
+
+`make smoke-obs-negative` (`tests/smoke/obs-negative.sh`) proves the observability smoke checks catch broken configs. For each row in `tests/smoke/faults/cases.tsv` (`tempo-exporter-removed` and `ingestion-metrics-unscraped`), it passes a compose override via `SMOKE_COMPOSE_EXTRA` to `make smoke-obs` and requires the smoke to fail with that check's error message after the preceding check passes. It then runs a clean `make smoke-obs` and requires it to pass.
+
+The runner recreates `otel-collector` and `prometheus` with broken configs while it runs, so avoid running it against a shared stack. An `EXIT`/`INT`/`TERM` trap restores both containers to the clean overlay config on any stop or interrupt. Full logs for each case are written under `tests/smoke/.obs-negative/`.
+
+To add a fault case, add a compose override under `tests/smoke/faults/` and a tab-separated row to `tests/smoke/faults/cases.tsv` naming the override, the expected failure pattern and the preceding pass line from `tests/smoke/run.sh`.
+
 ## Audit log
 
 Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). Two endpoints read recent rows and one full record; search and legal hold follow below.

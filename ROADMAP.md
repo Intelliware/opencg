@@ -770,7 +770,8 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-observability-negative-checks
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** none

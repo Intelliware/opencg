@@ -1,6 +1,6 @@
 # Open Context Graph — Agent guide
 
-> **This file is duplicated from `AGENTS.md` (canonical), along with `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md`, so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
+> **This file is the canonical agent guide. Its body is duplicated to `CLAUDE.md` (Claude Code), `.cursor/rules/opencg.mdc` (Cursor) and `.github/copilot-instructions.md` (GitHub Copilot), so every tool sees the same instructions. If you update one, update all four; `make check-agent-guides` fails if they differ.**
 
 You are working on **Open Context Graph** (openCG) — an open-source, self-hostable enterprise context-engineering pipeline that exposes a private knowledge catalogue to any AI tool through MCP. Read this file before doing anything else.
 
@@ -116,6 +116,7 @@ infra/compose/docker-compose.yml    the v0 dev profile
 infra/compose/docker-compose.oidc.yml  test overlay: every service in oidc mode against the bundled Keycloak (OPENCG_TEST_AUTH_MODE=oidc, the default)
 infra/compose/docker-compose.observability.yml  opt-in Prometheus/Tempo/Loki/Grafana overlay (make up-obs)
 tests/smoke/run.sh                  end-to-end smoke (helpers in tests/smoke/lib.sh); SMOKE_OBS=1 = make smoke-obs
+tests/smoke/obs-negative.sh         observability negative checks (make smoke-obs-negative); fault overrides in tests/smoke/faults/
 scripts/                            check-agent-guides.sh, check-docs.py, check-dashboards.py, check-roadmap.py, check-service-env.py (+ tests/)
 services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hydration-stress.cjs (make hydration-stress)
 demo/                               synthetic demo packs, personas and demo-seed/reset/smoke scripts (docs/DEMO.md)
