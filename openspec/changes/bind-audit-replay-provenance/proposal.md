@@ -1,3 +1,5 @@
+Roadmap item: [`bind-audit-replay-provenance`](../../../ROADMAP.md#bind-audit-replay-provenance)
+
 ## Why
 
 The `bind-audit-replay-provenance` roadmap item closes a disclosure risk in the pending audit replay feature. A text hash identifies content. Two documents with that content can have different titles, source URIs and access rules. The current design stores the first title and URI under the hash and can return them for a different document. A replaced or reclassified document can also have weaker access rules than the historical fragment.

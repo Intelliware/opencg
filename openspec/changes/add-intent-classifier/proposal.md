@@ -1,5 +1,7 @@
 # add-intent-classifier
 
+Roadmap item: [`add-intent-classifier`](../../../ROADMAP.md#add-intent-classifier)
+
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

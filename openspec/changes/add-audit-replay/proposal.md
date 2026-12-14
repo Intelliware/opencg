@@ -1,3 +1,5 @@
+Roadmap item: [`add-audit-replay`](../../../ROADMAP.md#add-audit-replay)
+
 Status: proposed, awaiting the owner's approval. Stacked on `add-audit-search` (PR #51); see design.md D1.
 
 ## Why

@@ -1,5 +1,7 @@
 # add-alerting
 
+Roadmap item: [`add-alerting`](../../../ROADMAP.md#add-alerting)
+
 Status: proposed. Implementation waits for the owner's approval.
 
 ## Why

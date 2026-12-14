@@ -1,3 +1,5 @@
+Roadmap item: [`entitle-entity-tombstone`](../../../ROADMAP.md#entitle-entity-tombstone)
+
 ## Why
 
 Roadmap item `entitle-entity-tombstone` (Next band, size S), found in the code review of `add-ossie-import` (PR #53).

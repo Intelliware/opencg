@@ -211,6 +211,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** redesign-admin-ui
 - **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/redesign-admin-data-pages/proposal.md)
 
 **Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens (a query row is 709 px wide on a 390 px phone), the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge. A query's detail page lists its context as raw entity IDs with no titles or links, under labels such as `final_context_hash`. The query list stops at the newest 100 rows with no paging or search, and the entity list has no title search.
 
@@ -373,6 +374,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Capabilities:** entitlement-audit, catalog-store
 - **Depends on:** none
 - **Source:** code review of `add-ossie-import` (PR #53, 2026-12-11)
+- **Change:** [proposal](./openspec/changes/entitle-entity-tombstone/proposal.md)
 
 **Problem:** `DELETE /entities/{id}` checks only the `entity.tombstone` action (admin). It never asks the entitlement policy whether the caller may read the entity, so an admin without the `legal` role can tombstone a `confidential:legal` document and read its title and classification in the response.
 
@@ -386,6 +388,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Capabilities:** observability
 - **Depends on:** none
 - **Source:** code review of `add-log-aggregation` (PR #54, 2026-12-11)
+- **Change:** [proposal](./openspec/changes/redact-trace-attributes/proposal.md)
 
 **Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
 
@@ -477,6 +480,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Depends on:** add-provider-adapters, add-benchmark-harness
 - **Source:** add-foundation 5.3
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-intent-classifier/proposal.md)
 
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 
@@ -490,6 +494,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
+- **Change:** [proposal](./openspec/changes/add-background-enrichment/proposal.md)
 
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
@@ -505,6 +510,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** mcp-server, catalog-store, retrieval-pipeline, background-enrichment
 - **Depends on:** add-background-enrichment
 - **Source:** add-foundation 2.2 (usage signals), 4.6, 11.5
+- **Change:** [proposal](./openspec/changes/add-usage-feedback/proposal.md)
 
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
@@ -520,6 +526,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Depends on:** add-audit-search
 - **Source:** add-foundation 5.10, 9.4, 12.4, 12.6
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-audit-replay/proposal.md)
 
 **Problem:** audit rows record what was returned, but a decision can't be reconstructed: `vector_snapshot_id` is always null and there is no replay.
 
@@ -533,6 +540,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Depends on:** add-audit-replay
 - **Source:** audit replay implementation review
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/bind-audit-replay-provenance/proposal.md)
 
 **Problem:** two sources can return identical text. If the replay text store also keeps the first title and source URI under that text hash, a replay can attribute a fragment to another source and disclose its metadata. Replacing a restricted fragment with a less restricted version can also make the historical copy visible under a check of the live entity alone.
 
@@ -546,6 +554,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** entitlement-audit
 - **Depends on:** none
 - **Source:** add-foundation 2.2; README known issue
+- **Change:** [proposal](./openspec/changes/add-audit-partitions/proposal.md)
 
 **Problem:** every audit row lands in the default partition.
 
@@ -558,6 +567,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** knowledge-graph, ingestion, admin-ui
 - **Depends on:** add-graph-entitlement
 - **Source:** add-foundation 7.5
+- **Change:** [proposal](./openspec/changes/add-graph-communities/proposal.md)
 
 **Problem:** the graph has no higher-level structure for browsing or summarising.
 
@@ -583,6 +593,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** admin-ui, vector-index
 - **Depends on:** none
 - **Source:** add-foundation 14.4
+- **Change:** [proposal](./openspec/changes/add-vector-projection/proposal.md)
 
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
@@ -598,6 +609,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Depends on:** isolate-service-env, restrict-dynamic-client-registration
 - **Source:** add-foundation 15.2, 15.3
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-local-prod-profile/proposal.md)
 
 **Problem:** compose has a single `dev` profile with built images and no hot reload, and there is no production-shaped local profile.
 
@@ -610,6 +622,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** deployment
 - **Depends on:** add-local-prod-profile
 - **Source:** auto-ontology evaluation (2026-11-27)
+- **Change:** [proposal](./openspec/changes/add-helm-chart/proposal.md)
 
 **Problem:** openCG runs only under Docker Compose.
 
@@ -635,6 +648,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** add-log-aggregation
 - **Source:** add-observability-stack non-goals; README "Not in v0"
+- **Change:** [proposal](./openspec/changes/add-alerting/proposal.md)
 
 **Problem:** dashboards exist but nothing alerts on errors, latency or cost.
 
@@ -648,6 +662,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** none
 - **Source:** add-observability-stack task 7.3
+- **Change:** [proposal](./openspec/changes/add-observability-negative-checks/proposal.md)
 
 **Problem:** the overlay smoke checks were never shown to fail on a broken config.
 
@@ -661,6 +676,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** ingestion, admin-ui
 - **Depends on:** add-connector-framework
 - **Source:** `services/ingestion/src/opencg_ingestion/runs.py`; admin UI ingestion page
+- **Change:** [proposal](./openspec/changes/add-durable-ingestion-runs/proposal.md)
 
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
@@ -687,6 +703,7 @@ Status: approved for implementation under the owner's instruction to execute the
 - **Capabilities:** new: documentation
 - **Depends on:** add-connector-framework, add-provider-adapters
 - **Source:** add-foundation 16.2–16.4, 16.6
+- **Change:** [proposal](./openspec/changes/add-contributor-guides/proposal.md)
 
 **Problem:** the architecture page doesn't show the reference architecture, and there is no guide for adding a connector or a model provider.
 

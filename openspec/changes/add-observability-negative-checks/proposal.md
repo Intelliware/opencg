@@ -1,5 +1,7 @@
 # add-observability-negative-checks
 
+Roadmap item: [`add-observability-negative-checks`](../../../ROADMAP.md#add-observability-negative-checks)
+
 ## Why
 
 Roadmap item `add-observability-negative-checks` (Next band, Size S, capabilities `observability` and `smoke-testing`, no dependencies; source: `add-observability-stack` task 7.3). Its problem: the overlay smoke checks were never shown to fail on a broken config.

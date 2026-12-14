@@ -6,14 +6,14 @@ The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
 
 - `GET /healthz` - liveness, returns `{"status":"ok"}`.
 - `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
-- `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git` MUST have `supported = true`. `confluence`, `custom-api`, and `web` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
+- `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git`, `custom-api` and `web` MUST have `supported = true`. `confluence` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
 - `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
-- `GET /runs/recent` - returns the tenant's 100 most recent runs, newest first, as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, embed_errors, error, classification, requested_by}]`, read from the durable run history, including the runs the scheduler starts.
+- `GET /runs/recent` - returns the tenant's 100 most recent runs, newest first, as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, embed_errors, error, classification, requested_by}]`, read from the durable run history, including the runs the scheduler starts. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
 - `GET /runs` - the paged run history (see `Paged run history`).
 
 `classification` MUST default to `internal` and MUST match `public`, `internal` or `confidential:<domain>` where `<domain>` is lowercase letters, digits and hyphens; any other value MUST be rejected with `400`. Every parent and chunk entity created by the run MUST carry that classification in the catalogue and in the vector payload. The CLI MUST accept the same value through a `--classification` option.
 
-In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors`, `GET /runs/recent` and `GET /runs` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode).
+In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors`, `GET /runs/recent` and `GET /runs` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode). The run's removal-sweep audit rows MUST carry that principal, its roles and its authentication method.
 
 #### Scenario: Health endpoints
 
@@ -24,14 +24,14 @@ In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a va
 #### Scenario: Connectors enumeration
 
 - **WHEN** a client calls `GET /connectors`
-- **THEN** the response contains `git` with `supported = true` and a `sources` list
-- **AND** the response contains `confluence`, `custom-api`, and `web` with `supported = false`, a `reason` field and `sources = []`
+- **THEN** the response contains `git`, `custom-api` and `web` with `supported = true` and a `sources` list
+- **AND** the response contains `confluence` with `supported = false`, a `reason` field and `sources = []`
 
 #### Scenario: Run lifecycle observable via /runs/recent
 
 - **WHEN** a `POST /run/git` triggers a background run that eventually succeeds
 - **THEN** `GET /runs/recent` shows the run progressing through `queued → running → succeeded`
-- **AND** the final entry carries the populated `parents` and `chunks` counts
+- **AND** the final entry carries the populated `parents`, `chunks` and `tombstoned` counts
 
 #### Scenario: Run failure surfaces error
 
@@ -53,6 +53,11 @@ In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a va
 
 - **WHEN** in `oidc` mode a reader-only principal calls `POST /run/git` on port 8100 directly
 - **THEN** the response is `403`, no run is queued, and an `access_audit_log` row records the denial
+
+#### Scenario: Sweep audit rows name the requester
+
+- **WHEN** principal `alice` with role `admin` in `oidc` mode posts a run that tombstones a removed file
+- **THEN** each of the run's `entity.tombstone` audit rows records `principal = "alice"`, `roles` containing `admin`, `auth_method = "oidc"` and `service = "ingestion"`
 
 ## ADDED Requirements
 
