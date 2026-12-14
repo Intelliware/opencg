@@ -110,6 +110,19 @@ async def test_valid_token_maps_identity(issuer):
     assert result.identity.principal == "alice"
     assert result.identity.roles == ("admin", "reader")
     assert result.identity.tenant == "default"
+    assert result.audiences == ("opencg", "account")
+
+
+async def test_single_string_audience(issuer):
+    _mock_issuer(issuer, [JWK1])
+    result = await _auth(_settings(), f"Bearer {_token(aud='opencg')}")
+    assert result.audiences == ("opencg",)
+
+
+async def test_none_mode_has_no_audiences():
+    s = _settings(OPENCG__AUTH__MODE="none", OPENCG__ENVIRONMENT="dev")
+    result = await _auth(s, None)
+    assert (result.auth_method, result.bearer, result.audiences) == ("none", None, ())
 
 
 @pytest.mark.parametrize(
@@ -279,6 +292,7 @@ async def test_api_key_accepted_in_dev_in_oidc_mode(tmp_path):
     assert result.identity.principal == "svc-ci"
     assert result.identity.roles == ("reader",)
     assert result.bearer == f"Bearer {raw}"
+    assert result.audiences == ()
 
 
 async def test_unknown_api_key_rejected(tmp_path):

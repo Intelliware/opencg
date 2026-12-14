@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConceptDetail } from "./ConceptDetail";
 
@@ -73,6 +73,14 @@ describe("ConceptDetail", () => {
     expect(screen.getByRole("button", { name: /concept actions/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^promote$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^delete$/i })).not.toBeInTheDocument();
+  });
+
+  it("the tombstone confirmation opened from the actions menu stays open", () => {
+    render(<ConceptDetail concept={base} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /concept actions/i }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /^tombstone$/i }));
+    const dialog = screen.getByRole("alertdialog", { name: "Tombstone this concept?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
   it("shows per-group counts on the segmented switch", () => {
