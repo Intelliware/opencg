@@ -15,3 +15,20 @@ def test_rrf_combines_rankings():
 def test_rrf_single_list():
     scores = reciprocal_rank_fusion([["x", "y"]])
     assert scores["x"] > scores["y"]
+
+
+def test_weights_of_one_equal_unweighted_fusion():
+    lists = [["a", "b", "c"], ["b", "a", "d"]]
+    assert reciprocal_rank_fusion(lists, weights=[1.0, 1.0]) == reciprocal_rank_fusion(lists)
+
+
+def test_weights_scale_each_list():
+    scores = reciprocal_rank_fusion([["a"], ["b"]], weights=[0.5, 2.0])
+    assert scores["a"] == 0.5 / 61 and scores["b"] == 2.0 / 61
+
+
+def test_weights_need_one_per_list():
+    import pytest
+
+    with pytest.raises(ValueError):
+        reciprocal_rank_fusion([["a"], ["b"]], weights=[1.0])

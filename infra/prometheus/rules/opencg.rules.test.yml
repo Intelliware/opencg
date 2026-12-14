@@ -1,0 +1,282 @@
+rule_files:
+  - opencg.rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # --- OpencgTargetDown ------------------------------------------------------
+  - name: OpencgTargetDown fires after 2m and drops instance label
+    interval: 1m
+    input_series:
+      - series: 'up{job="pipeline",instance="pipeline:8000"}'
+        values: '0 0 0 0'
+      - series: 'up{job="ingestion",instance="ingestion:8100"}'
+        values: '1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: OpencgTargetDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OpencgTargetDown
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgTargetDown
+              severity: critical
+              job: pipeline
+            exp_annotations:
+              summary: "openCG service pipeline is down"
+              description: "Prometheus has been unable to scrape pipeline for more than 2 minutes."
+              runbook: "docs/OPERATIONS.md#opencgtargetdown"
+
+  - name: OpencgTargetDown silent when targets are up
+    interval: 1m
+    input_series:
+      - series: 'up{job="pipeline",instance="pipeline:8000"}'
+        values: '1 1 1 1'
+      - series: 'up{job="ingestion",instance="ingestion:8100"}'
+        values: '1 1 1 1'
+      - series: 'up{job="mcp-server",instance="mcp-server:8080"}'
+        values: '1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OpencgTargetDown
+        exp_alerts: []
+
+  # --- OpencgRequestErrors ---------------------------------------------------
+  - name: OpencgRequestErrors fires above 5% share with >= 10 requests
+    interval: 1m
+    input_series:
+      # 2 errors + 18 ok per 10m -> 20 total, 10% error share.
+      - series: 'opencg_requests_total{job="pipeline",instance="pipeline:8000",tool="retrieve_for_context",outcome="error"}'
+        values: '0+0.2x25'
+      - series: 'opencg_requests_total{job="pipeline",instance="pipeline:8000",tool="retrieve_for_context",outcome="ok"}'
+        values: '0+1.8x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: OpencgRequestErrors
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgRequestErrors
+              severity: warning
+              tool: retrieve_for_context
+            exp_annotations:
+              summary: "High error rate on tool retrieve_for_context"
+              description: "Tool retrieve_for_context error share over the last 10 minutes is 10% (threshold 5%, minimum 10 requests)."
+              runbook: "docs/OPERATIONS.md#opencgrequesterrors"
+
+  - name: OpencgRequestErrors silent on low traffic (1 failed request, 0 ok)
+    interval: 1m
+    input_series:
+      - series: 'opencg_requests_total{job="pipeline",instance="pipeline:8000",tool="retrieve_for_context",outcome="error"}'
+        values: '0+0.1x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: OpencgRequestErrors
+        exp_alerts: []
+
+  - name: OpencgRequestErrors silent when error share is below 5%
+    interval: 1m
+    input_series:
+      # 1 error + 99 ok per 10m -> 1% error share.
+      - series: 'opencg_requests_total{job="pipeline",instance="pipeline:8000",tool="retrieve_for_context",outcome="error"}'
+        values: '0+0.1x25'
+      - series: 'opencg_requests_total{job="pipeline",instance="pipeline:8000",tool="retrieve_for_context",outcome="ok"}'
+        values: '0+9.9x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: OpencgRequestErrors
+        exp_alerts: []
+
+  # --- OpencgProviderErrors --------------------------------------------------
+  - name: OpencgProviderErrors fires on >= 5 errors in 10m and drops extra labels
+    interval: 1m
+    input_series:
+      # +0.6/m = +6 over 10m; extra instance and job labels must be dropped.
+      - series: 'opencg_provider_errors_total{job="pipeline",instance="pipeline:8000",provider="ollama",error_code="timeout"}'
+        values: '0+0.6x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: OpencgProviderErrors
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgProviderErrors
+              severity: warning
+              provider: ollama
+              error_code: timeout
+            exp_annotations:
+              summary: "Model provider ollama errors (timeout)"
+              description: "Provider ollama emitted 6 errors with code timeout over the last 10 minutes (threshold 5)."
+              runbook: "docs/OPERATIONS.md#opencgprovidererrors"
+
+  - name: OpencgProviderErrors silent below 5 errors in 10m
+    interval: 1m
+    input_series:
+      - series: 'opencg_provider_errors_total{job="pipeline",instance="pipeline:8000",provider="ollama",error_code="timeout"}'
+        values: '0+0.3x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: OpencgProviderErrors
+        exp_alerts: []
+
+  # --- OpencgPolicyUnavailable -----------------------------------------------
+  - name: OpencgPolicyUnavailable fires on any 503 policy_unavailable and drops service/instance
+    interval: 1m
+    input_series:
+      - series: 'opencg_policy_unavailable_total{job="pipeline",instance="pipeline:8000",service="pipeline",action="retrieve"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpencgPolicyUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgPolicyUnavailable
+              severity: critical
+              action: retrieve
+            exp_annotations:
+              summary: "Access policy unavailable for action retrieve"
+              description: "openCG answered 5 requests for retrieve with 503 policy_unavailable in the last 5 minutes."
+              runbook: "docs/OPERATIONS.md#opencgpolicyunavailable"
+
+  - name: OpencgPolicyUnavailable silent when count is unchanged
+    interval: 1m
+    input_series:
+      - series: 'opencg_policy_unavailable_total{job="pipeline",instance="pipeline:8000",service="pipeline",action="retrieve"}'
+        values: '0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OpencgPolicyUnavailable
+        exp_alerts: []
+
+  # --- OpencgToolLatencyHigh -------------------------------------------------
+  - name: OpencgToolLatencyHigh fires when p95 > 10s with >= 10 calls
+    interval: 1m
+    input_series:
+      # 2 calls/m (20 calls in 10m), all between 10s and 30s -> linear p95 in (10, 30] = 29s.
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="10"}'
+        values: '0+0x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="30"}'
+        values: '0+2x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="+Inf"}'
+        values: '0+2x30'
+      - series: 'opencg_stage_latency_seconds_count{job="mcp-server",instance="mcp-server:8080",stage="mcp"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: OpencgToolLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgToolLatencyHigh
+              severity: warning
+            exp_annotations:
+              summary: "MCP tool p95 latency above 10s"
+              description: "MCP tool p95 latency over the last 10 minutes is 29s (threshold 10s, minimum 10 calls)."
+              runbook: "docs/OPERATIONS.md#opencgtoollatencyhigh"
+
+  - name: OpencgToolLatencyHigh silent on low traffic (< 10 calls in 10m)
+    interval: 1m
+    input_series:
+      # 0.5 calls/m = 5 calls in 10m -> below 10-call volume guard.
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="10"}'
+        values: '0+0x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="30"}'
+        values: '0+0.5x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="+Inf"}'
+        values: '0+0.5x30'
+      - series: 'opencg_stage_latency_seconds_count{job="mcp-server",instance="mcp-server:8080",stage="mcp"}'
+        values: '0+0.5x30'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: OpencgToolLatencyHigh
+        exp_alerts: []
+
+  - name: OpencgToolLatencyHigh silent when p95 is under 10s
+    interval: 1m
+    input_series:
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="1"}'
+        values: '0+2x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="10"}'
+        values: '0+2x30'
+      - series: 'opencg_stage_latency_seconds_bucket{job="mcp-server",instance="mcp-server:8080",stage="mcp",le="+Inf"}'
+        values: '0+2x30'
+      - series: 'opencg_stage_latency_seconds_count{job="mcp-server",instance="mcp-server:8080",stage="mcp"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: OpencgToolLatencyHigh
+        exp_alerts: []
+
+  # --- OpencgDailyCostHigh ---------------------------------------------------
+  - name: OpencgDailyCostHigh fires across a counter reset and drops tenant/instance
+    interval: 1h
+    input_series:
+      # +12 before reset, then resets to 0 and adds +12 -> 24 over 24h (steady 1/h).
+      - series: 'opencg_cost_usd_total{job="pipeline",instance="pipeline:8000",provider="openai",model="gpt-5",tenant="acme"}'
+        values: '0+1x12 1+1x13'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: OpencgDailyCostHigh
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgDailyCostHigh
+              severity: warning
+            exp_annotations:
+              summary: "Estimated model cost exceeded USD 20 in 24h"
+              description: "Estimated model cost over the rolling 24-hour window is USD 24 (threshold USD 20)."
+              runbook: "docs/OPERATIONS.md#opencgdailycosthigh"
+
+  - name: OpencgDailyCostHigh silent when 24h cost is at or below USD 20
+    interval: 1h
+    input_series:
+      - series: 'opencg_cost_usd_total{job="pipeline",instance="pipeline:8000",provider="openai",model="gpt-5",tenant="acme"}'
+        values: '0+0.5x25'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: OpencgDailyCostHigh
+        exp_alerts: []
+
+  # --- OpencgUnpricedTokens --------------------------------------------------
+  - name: OpencgUnpricedTokens fires on any unpriced tokens in 1h and drops extra labels
+    interval: 5m
+    input_series:
+      # +100 per 5m = +1200 per 1h.
+      - series: 'opencg_cost_unpriced_tokens_total{job="pipeline",instance="pipeline:8000",provider="custom",model="m-1"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 1h20m
+        alertname: OpencgUnpricedTokens
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgUnpricedTokens
+              severity: info
+              provider: custom
+              model: m-1
+            exp_annotations:
+              summary: "Unpriced tokens for custom / m-1"
+              description: "1.2k tokens for custom / m-1 had no price entry over the last hour; daily cost estimates exclude them."
+              runbook: "docs/OPERATIONS.md#opencgunpricedtokens"
+
+  - name: OpencgUnpricedTokens silent when no unpriced tokens occur
+    interval: 5m
+    input_series:
+      - series: 'opencg_cost_unpriced_tokens_total{job="pipeline",instance="pipeline:8000",provider="custom",model="m-1"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1h20m
+        alertname: OpencgUnpricedTokens
+        exp_alerts: []
+
+  # --- OpencgAlertingWatchdog ------------------------------------------------
+  - name: OpencgAlertingWatchdog always fires with severity none
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: OpencgAlertingWatchdog
+        exp_alerts:
+          - exp_labels:
+              alertname: OpencgAlertingWatchdog
+              severity: none
+            exp_annotations:
+              summary: "openCG alerting pipeline watchdog"
+              description: "Always-firing watchdog proving Prometheus evaluates the opencg rule group and delivers to Alertmanager."
+              runbook: "docs/OPERATIONS.md#opencgalertingwatchdog"

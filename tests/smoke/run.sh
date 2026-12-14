@@ -15,6 +15,7 @@ SMOKE_OBS="${SMOKE_OBS:-0}"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://localhost:$(cfg OPENCG__PROMETHEUS__HOST_PORT 9090)}"
 TEMPO_URL="${TEMPO_URL:-http://localhost:$(cfg OPENCG__TEMPO__HOST_PORT 3200)}"
 LOKI_URL="${LOKI_URL:-http://localhost:$(cfg OPENCG__LOKI__HOST_PORT 3100)}"
+ALERTMANAGER_URL="${ALERTMANAGER_URL:-http://localhost:$(cfg OPENCG__ALERTMANAGER__HOST_PORT 9093)}"
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:$(cfg OPENCG__GRAFANA__HOST_PORT 3030)}"
 SMOKE_OBS_WAIT_SECONDS="${SMOKE_OBS_WAIT_SECONDS:-120}"
 if [ "$SMOKE_OBS" = "1" ]; then
@@ -168,10 +169,20 @@ stop_stage() {
   fi
 }
 
+# in_runner: true only in the runner's own shell (BASH_SUBSHELL is 0, not a fork). The timers and stages are
+# forks of it that inherit its EXIT/TERM traps until bash resets them; a group
+# TERM landing in that window (an instant stage) would run the cleanup in the
+# fork, which prints "interrupted" and deletes the stage log the runner still
+# has to read. Every trap body is gated on this.
+in_runner() {
+  [ "$BASH_SUBSHELL" = 0 ]
+}
+
 # interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
 # deadline) while a stage is running, stop the stage and report it as
 # run_timed reports a failed one: its log, the resume hint, the time it ran.
 interrupted_stage() {
+  in_runner || return 0
   [ -n "$ACTIVE_PID" ] || return 0
   stop_stage
   if [ -n "$STAGE_LOG" ]; then
@@ -185,6 +196,7 @@ interrupted_stage() {
 
 cleanup() {
   local status=$?
+  in_runner || return "$status"
   interrupted_stage
   stop_stage
   if [ "$PRUNE_PENDING" = 1 ]; then
@@ -575,6 +587,50 @@ print(sum(item["correlation_id"] == f"smoke-{run_id}" for item in json.load(sys.
 [ "$AUDIT_COUNT" -ge 1 ] || fail "no current-run audit row found"
 pass "current-run retrieval audit row present"
 
+say "Verify weekly audit_log partitions and cloned immutability trigger"
+NEXT_WEEK_PART="$(psql_value "
+  SELECT 'audit_log_p' || to_char(
+    date_trunc('week', now() AT TIME ZONE 'UTC') + interval '7 days',
+    'YYYYMMDD'
+  )
+")"
+NEXT_WEEK_OID="$(psql_value "
+  SELECT c.oid::text
+  FROM pg_inherits i
+  JOIN pg_class c ON c.oid = i.inhrelid
+  WHERE i.inhparent = 'opencg.audit_log'::regclass
+    AND c.relname = '$NEXT_WEEK_PART'
+")"
+[ -n "$NEXT_WEEK_OID" ] || fail "expected weekly partition opencg.$NEXT_WEEK_PART does not exist"
+CLONED_TRIGGER="$(psql_value "
+  SELECT count(*)
+  FROM pg_trigger
+  WHERE tgrelid = '$NEXT_WEEK_OID'::oid
+    AND tgname = 'audit_log_no_update'
+    AND tgparentid <> 0
+")"
+[ "${CLONED_TRIGGER:-0}" -ge 1 ] \
+  || fail "opencg.$NEXT_WEEK_PART lacks cloned audit_log_no_update trigger"
+AUDIT_ROW_PART="$(psql_value "
+  SELECT c.relname
+  FROM opencg.audit_log a
+  JOIN pg_class c ON c.oid = a.tableoid
+  WHERE a.correlation_id = 'smoke-$RUN_ID'
+  ORDER BY a.id DESC
+  LIMIT 1
+")"
+[ -n "$AUDIT_ROW_PART" ] || fail "no audit_log row in Postgres for smoke-$RUN_ID"
+if [ "$AUDIT_ROW_PART" = "audit_log_default" ]; then
+  pass "next-week partition opencg.$NEXT_WEEK_PART has cloned trigger (current week in audit_log_default; DELETE check skipped)"
+else
+  if OUT="$(psql_value "BEGIN; DELETE FROM opencg.audit_log WHERE correlation_id = 'smoke-$RUN_ID'; ROLLBACK;" 2>&1)"; then
+    fail "audit_log partition $AUDIT_ROW_PART allowed DELETE of smoke-$RUN_ID"
+  fi
+  grep -q 'audit_log: DELETE forbidden' <<<"$OUT" \
+    || fail "unexpected error deleting smoke-$RUN_ID from $AUDIT_ROW_PART: $OUT"
+  pass "weekly partition opencg.$NEXT_WEEK_PART has cloned trigger; DELETE rejected on $AUDIT_ROW_PART"
+fi
+
 say "Answer sandbox: one question against the chat stub"
 SANDBOX_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/chat" \
   -H 'content-type: application/json' \
@@ -662,6 +718,63 @@ else
   skip_auth "reader 403 on audit search and legal hold"
 fi
 
+say "Replay the current-run retrieval and verify both audit logs"
+REPLAY_URL="$PIPELINE_URL/audit/$SEARCH_ID/replay"
+for mode in reconstruct rerun; do
+  case "$mode" in
+    reconstruct) expected=verified ;;
+    rerun) expected=same ;;
+  esac
+  replay_cid="smoke-$RUN_ID-$mode"
+  REPLAY_ID="$(acurl -fsS -X POST "$REPLAY_URL" \
+    -H 'content-type: application/json' -H "x-correlation-id: $replay_cid" \
+    -d "{\"mode\":\"$mode\"}" | python3 -c '
+import json, sys
+
+row = json.load(sys.stdin)
+assert row["audit_id"] == int(sys.argv[1]), row["audit_id"]
+assert row["mode"] == sys.argv[2], row["mode"]
+assert row["outcome"] == sys.argv[3], row["outcome"]
+assert any(
+    (fragment.get("source_uri") or "").startswith(sys.argv[4]) and fragment.get("text")
+    for fragment in row["fragments"]
+), "replay did not return the current fixture text and source"
+assert isinstance(row["replay_id"], int) and row["replay_id"] > 0
+print(row["replay_id"])
+' "$SEARCH_ID" "$mode" "$expected" "$SOURCE_PREFIX")" || fail "$mode replay did not return $expected"
+  REPLAY_ROWS="$(psql_value "
+    SELECT count(*) FROM opencg.audit_replay_log r
+    JOIN opencg.access_audit_log a USING (correlation_id, tenant)
+    WHERE r.id = $REPLAY_ID AND r.audit_id = $SEARCH_ID
+      AND r.mode = '$mode' AND r.outcome = '$expected'
+      AND a.action = 'audit.replay' AND a.resource = '$SEARCH_ID' AND a.decision = 'allow'
+  ")"
+  [ "$REPLAY_ROWS" = 1 ] || fail "$mode replay $REPLAY_ID did not write both audit rows"
+done
+if oidc; then
+  CODE="$(acurl_as opencg-smoke-reader -s -o /dev/null -w '%{http_code}' -X POST "$REPLAY_URL")"
+  [ "$CODE" = 403 ] || fail "reader audit replay returned $CODE (want 403)"
+else
+  skip_auth "reader 403 on audit replay"
+fi
+acurl -fsS "$PIPELINE_URL/audit/$SEARCH_ID" | python3 -c '
+import json, sys
+
+row = json.load(sys.stdin)
+assert row["id"] == int(sys.argv[1]), "audit detail returned the wrong row"
+assert "fragment_provenance" not in row, "audit detail exposed private provenance"
+' "$SEARCH_ID" || fail "audit detail exposed private provenance or returned the wrong row"
+pass "historical context verified; rerun matched; both modes audited"
+
+say "Replay tables reject TRUNCATE"
+for table in context_text audit_replay_log; do
+  if OUT="$(psql_value "BEGIN; TRUNCATE opencg.$table; ROLLBACK;" 2>&1)"; then
+    fail "$table accepted TRUNCATE"
+  fi
+  grep -q "$table: TRUNCATE forbidden" <<<"$OUT" || fail "unexpected TRUNCATE error: $OUT"
+done
+pass "replay tables are protected from TRUNCATE"
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
@@ -673,6 +786,24 @@ prefix = sys.argv[1]
 assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), payload
 ' "$SOURCE_PREFIX"
 pass "vector search returned a current-run hit"
+
+say "Vector projection: the map holds the list's hits, in range"
+PROJ_START="$(python3 -c 'import time; print(time.time())')"
+VP="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector/projection" \
+  -H 'content-type: application/json' \
+  -d "{\"query\":\"amber-context protocol $RUN_TOKEN\",\"top_k\":20}")"
+PROJ_MS="$(python3 -c 'import sys, time; print(int((time.time() - float(sys.argv[1])) * 1000))' "$PROJ_START")"
+printf '%s\n%s' "$VS" "$VP" | python3 -c '
+import json, sys
+list_hits = json.loads(sys.stdin.readline())["hits"]
+proj = json.loads(sys.stdin.read())
+assert proj["method"] in ("umap", "pca", "none"), proj["method"]
+assert [p["entity_id"] for p in proj["points"]] == [h["entity_id"] for h in list_hits], "map and list disagree"
+coords = [proj["query_point"]["x"], proj["query_point"]["y"]]
+coords += [c for p in proj["points"] for c in (p["x"], p["y"])]
+assert all(-1 <= c <= 1 for c in coords), "coordinates out of range"
+'
+pass "projection of the same query matched /search/vector (${PROJ_MS} ms, ${#VP} bytes)"
 
 # Supersession (add-supersession-aware-retrieval): fee-schedule-v1.md declares
 # superseded_by, fee-schedule.md declares supersedes. Earlier runs' copies live in
@@ -933,6 +1064,96 @@ assert links == sorted([
     || fail "a document_link audit row was deleted"
   pass "2 document_link audit rows written; UPDATE and DELETE refused"
 
+  # Graph communities (add-graph-communities): a community is built from what the
+  # caller may see. Two internal concepts joined only through a concept that has
+  # confidential:legal sources share a community for the legal persona and not
+  # for the reader, and nothing of the confidential concept reaches the reader.
+  say "Graph communities: seed an internal pair joined through a confidential concept"
+  COMM_INTERNAL_ENTITY="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LINKS_PREFIX}%method.md' AND parent_entity_id IS NULL LIMIT 1
+  ")"
+  COMM_LEGAL_ENTITY="$(psql_value "
+    SELECT entity_id FROM opencg.entity
+    WHERE source_uri LIKE '${LINKS_LEGAL_PREFIX}%schedule.md' AND parent_entity_id IS NULL LIMIT 1
+  ")"
+  [ -n "$COMM_INTERNAL_ENTITY" ] && [ -n "$COMM_LEGAL_ENTITY" ] \
+    || fail "the document-link fixtures left no entity to hang community concepts on"
+  COMM_A="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_B="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_L="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  COMM_A_NAME="Smoke community alpha $RUN_ID"
+  COMM_B_NAME="Smoke community beta $RUN_ID"
+  COMM_L_NAME="Smoke community vault $RUN_ID"
+  COMM_VERSION="smoke-communities-$RUN_ID"
+  psql_value "
+    INSERT INTO opencg.concept (concept_id, tenant, name, dedupe_key, state, confidence, extractor_version, source_entity_id) VALUES
+      ('$COMM_A', 'default', '$COMM_A_NAME', lower('$COMM_A_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_INTERNAL_ENTITY'),
+      ('$COMM_B', 'default', '$COMM_B_NAME', lower('$COMM_B_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_INTERNAL_ENTITY'),
+      ('$COMM_L', 'default', '$COMM_L_NAME', lower('$COMM_L_NAME'), 'confirmed', 1, '$COMM_VERSION', '$COMM_LEGAL_ENTITY');
+    INSERT INTO opencg.relationship_edge (edge_id, tenant, type, from_concept_id, to_concept_id, state, confidence, extractor_version)
+    SELECT gen_random_uuid(), 'default', 'related_to', f, t, 'confirmed', 1, '$COMM_VERSION'
+    FROM (VALUES ('$COMM_A'::uuid, '$COMM_L'::uuid), ('$COMM_L'::uuid, '$COMM_B'::uuid)) AS e(f, t);
+    INSERT INTO opencg.concept_source (tenant, concept_id, entity_id, name, extractor_version, entity_content_hash, entity_classification)
+    SELECT 'default', v.concept_id, en.entity_id, v.name, '$COMM_VERSION', en.content_hash, en.classification
+    FROM (VALUES
+      ('$COMM_A'::uuid, '$COMM_INTERNAL_ENTITY'::uuid, '$COMM_A_NAME'),
+      ('$COMM_B'::uuid, '$COMM_INTERNAL_ENTITY'::uuid, '$COMM_B_NAME'),
+      ('$COMM_L'::uuid, '$COMM_LEGAL_ENTITY'::uuid, '$COMM_L_NAME')
+    ) AS v(concept_id, entity_id, name)
+    JOIN opencg.entity en ON en.entity_id = v.entity_id;
+    INSERT INTO opencg.relationship_evidence (edge_id, entity_id, extractor_version, confidence, entity_content_hash, entity_classification)
+    SELECT ed.edge_id, en.entity_id, '$COMM_VERSION', 1, en.content_hash, en.classification
+    FROM opencg.relationship_edge ed
+    JOIN opencg.entity en ON en.entity_id = '$COMM_LEGAL_ENTITY'
+    WHERE ed.extractor_version = '$COMM_VERSION';
+  " >/dev/null || fail "could not seed the community fixture concepts"
+  COMM_RUN="$("${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force)" \
+    || fail "detect-communities --force failed"
+  pass "detect-communities --force ran over the seeded graph"
+
+  community_of() { # $1 client, $2 concept id
+    acurl_as "$1" -fsS "$PIPELINE_URL/graph/concepts/$2/community"
+  }
+
+  say "Graph communities: opencg-smoke (reader) sees no confidential member, label or summary"
+  READER_COMM_A="$(community_of opencg-smoke "$COMM_A")" || fail "community read as opencg-smoke failed"
+  READER_COMM_LIST="$(acurl_as opencg-smoke -fsS "$PIPELINE_URL/graph/communities?limit=100")" \
+    || fail "community list as opencg-smoke failed"
+  printf '%s\n%s' "$READER_COMM_A" "$READER_COMM_LIST" | python3 -c '
+import sys
+raw = sys.stdin.read()
+vault, vault_id, beta, beta_id = sys.argv[1:5]
+assert vault not in raw and vault_id not in raw, "confidential concept reached the reader"
+' "$COMM_L_NAME" "$COMM_L" "$COMM_B_NAME" "$COMM_B" \
+    || fail "opencg-smoke saw the confidential concept through a community read"
+  printf '%s' "$READER_COMM_A" | python3 -c '
+import json, sys
+community = json.load(sys.stdin)["community"]
+beta_id = sys.argv[1]
+ids = {n["concept_id"] for n in community["nodes"]} if community else set()
+assert beta_id not in ids, "the pair joined only through a confidential concept share a community for the reader"
+' "$COMM_B" || fail "the reader got a community joining two concepts only through a confidential one"
+  pass "reader: no confidential member, label or summary; the pair shares no community"
+
+  say "Graph communities: opencg-smoke-legal (domain persona) sees the pair in one community"
+  LEGAL_COMM_A="$(community_of opencg-smoke-legal "$COMM_A")" || fail "community read as opencg-smoke-legal failed"
+  printf '%s' "$LEGAL_COMM_A" | python3 -c '
+import json, sys
+community = json.load(sys.stdin)["community"]
+alpha, beta, vault = sys.argv[1:4]
+assert community, "no community for the domain persona"
+ids = {n["concept_id"] for n in community["nodes"]}
+assert {alpha, beta, vault} <= ids, ids
+' "$COMM_A" "$COMM_B" "$COMM_L" || fail "opencg-smoke-legal did not see the pair in one community"
+  pass "domain persona: the pair and the confidential concept share a community"
+
+  # Leave no seeded concepts behind (community rows cascade), then refresh the run.
+  psql_value "DELETE FROM opencg.concept WHERE extractor_version = '$COMM_VERSION'" >/dev/null \
+    || fail "could not remove the community fixture concepts"
+  "${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force >/dev/null \
+    || fail "detect-communities --force after cleanup failed"
+
   # Entitled paging (fix-entitled-list-paging): the legal copy is the newest
   # rows, so a per-page filter would leave opencg-smoke short pages. The list
   # filters in Postgres instead: full pages, and a total of visible rows only.
@@ -1085,8 +1306,48 @@ print(detail.get("code"), detail.get("reason"))
   ")"
   [ "${ALLOW_ROW:-0}" -ge 1 ] || fail "no access_audit_log allow row for $SMOKE_PRINCIPAL's tombstone of $ENTITY_ID"
   pass "reader got 403 forbidden (${READER_ERR#* }); entity unchanged; access_audit_log: deny for $READER_PRINCIPAL, allow for $SMOKE_PRINCIPAL"
+
+  say "Entitlement: admin without legal role gets 404 on confidential:legal tombstone, audited as deny"
+  LEGAL_TARGET="${LEGAL_IDS%% *}"
+  [ -n "$LEGAL_TARGET" ] || fail "no confidential:legal entity id available for tombstone entitlement check"
+  LEGAL_TS_BODY="$(mktemp)"
+  LEGAL_TS_CODE="$(acurl -s -o "$LEGAL_TS_BODY" -w '%{http_code}'     -X DELETE "$PIPELINE_URL/entities/$LEGAL_TARGET")"
+  LEGAL_TS_OK="$(python3 -c '
+import json, sys
+print("ok" if json.load(open(sys.argv[1])) == {"detail": "entity not found"} else "bad")
+' "$LEGAL_TS_BODY" 2>/dev/null || echo bad)"
+  LEGAL_TS_RAW="$(cat "$LEGAL_TS_BODY")"
+  rm -f "$LEGAL_TS_BODY"
+  [ "$LEGAL_TS_CODE" = 404 ]     || fail "admin without legal role DELETE /entities/$LEGAL_TARGET returned $LEGAL_TS_CODE (want 404)"
+  [ "$LEGAL_TS_OK" = ok ]     || fail "hidden entity tombstone 404 body is '$LEGAL_TS_RAW' (want {"detail":"entity not found"})"
+  LEGAL_STILL_LIVE="$(psql_value "SELECT tombstoned_at IS NULL FROM opencg.entity WHERE entity_id = '$LEGAL_TARGET'")"
+  [ "$LEGAL_STILL_LIVE" = t ] || fail "denied entitlement tombstone changed $LEGAL_TARGET"
+  LEGAL_DENY_ROW="$(psql_value "
+    SELECT decision || ' ' || reason || ' ' || policy_package
+    FROM opencg.access_audit_log
+    WHERE principal = '$SMOKE_PRINCIPAL'
+      AND action = 'entity.tombstone'
+      AND resource = '$LEGAL_TARGET'
+      AND coalesce(policy_revision, '') <> ''
+    ORDER BY id DESC
+    LIMIT 1
+  ")"
+  case "$LEGAL_DENY_ROW" in
+    "deny "*" opencg.entitlement") ;;
+    *) fail "no access_audit_log entitlement deny row for $SMOKE_PRINCIPAL on $LEGAL_TARGET (got '$LEGAL_DENY_ROW')" ;;
+  esac
+  LEGAL_ALLOW_ROWS="$(psql_value "
+    SELECT count(*)
+    FROM opencg.access_audit_log
+    WHERE principal = '$SMOKE_PRINCIPAL'
+      AND action = 'entity.tombstone'
+      AND resource = '$LEGAL_TARGET'
+      AND decision = 'allow'
+  ")"
+  [ "${LEGAL_ALLOW_ROWS:-0}" -eq 0 ]     || fail "unexpected access_audit_log allow row for $SMOKE_PRINCIPAL on denied $LEGAL_TARGET"
+  pass "admin without legal role got 404 on confidential:legal tombstone; entity unchanged; entitlement deny audited"
 else
-  skip_auth "reader tombstone 403 + access_audit_log deny row"
+  skip_auth "reader tombstone 403 + entitlement tombstone 404 + access_audit_log deny rows"
 fi
 
 say "Verify the tombstoned chunk is no longer retrieved"
@@ -1722,8 +1983,13 @@ if [ "$SMOKE_OBS" = "1" ]; then
     || fail "Loki not ready at $LOKI_URL/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
   pass "Loki is ready"
 
+  say "Observability: Alertmanager ready"
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" sh -c "curl -fsS '$ALERTMANAGER_URL/-/ready' >/dev/null 2>&1" \
+    || fail "Alertmanager not ready at $ALERTMANAGER_URL/-/ready within ${SMOKE_OBS_WAIT_SECONDS}s"
+  pass "Alertmanager is ready"
+
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server otel-collector loki"
+  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki alertmanager"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
@@ -1860,6 +2126,42 @@ print(" ".join(sorted(i["uid"] for i in items if i.get("folderTitle") == "openCG
   WIRING_RESULT="$(grafana_loki_wiring_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
   [ "$WIRING_RESULT" = ok ] || fail "Grafana Loki wiring: $WIRING_RESULT"
   pass "Grafana links Loki lines to Tempo traces and Tempo traces to Loki lines"
+
+  say "Observability: Prometheus alert rules, Alertmanager and watchdog"
+  RULES_RESULT=""
+  rules_loaded() {
+    RULES_RESULT="$(prom_rule_group_check "$PROMETHEUS_URL" opencg 8)"
+    case "$RULES_RESULT" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" rules_loaded \
+    || fail "Prometheus rules check failed: ${RULES_RESULT:-no result}"
+  AM_ACTIVE=""
+  am_active() {
+    AM_ACTIVE="$(prom_alertmanagers_check "$PROMETHEUS_URL")"
+    case "$AM_ACTIVE" in ok\ *) return 0 ;; *) return 1 ;; esac
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" am_active \
+    || fail "Prometheus alertmanagers check failed: ${AM_ACTIVE:-no result}"
+  WATCHDOG_RESULT=""
+  watchdog_active() {
+    WATCHDOG_RESULT="$(am_watchdog_check "$ALERTMANAGER_URL")"
+    [ "$WATCHDOG_RESULT" = ok ]
+  }
+  wait_until "$SMOKE_OBS_WAIT_SECONDS" watchdog_active \
+    || fail "Alertmanager watchdog check failed: ${WATCHDOG_RESULT:-no result}"
+  pass "Prometheus loaded ${RULES_RESULT#ok } healthy opencg rules, ${AM_ACTIVE#ok } active Alertmanager, watchdog firing"
+
+  say "Observability: alerts carry no query text or bearer token"
+  AM_LEAK_RESULT="$(am_leak_check "$ALERTMANAGER_URL" "amber-context protocol")"
+  case "$AM_LEAK_RESULT" in
+    ok\ *) pass "alert content check: none of ${AM_LEAK_RESULT#ok } active alert(s) holds query text or a bearer token" ;;
+    *) fail "alert content check: $AM_LEAK_RESULT" ;;
+  esac
+
+  say "Observability: Grafana Alertmanager datasource"
+  AM_DS_RESULT="$(grafana_alertmanager_check "$GRAFANA_URL" "$GRAFANA_PASSWORD")"
+  [ "$AM_DS_RESULT" = ok ] || fail "Grafana Alertmanager datasource: $AM_DS_RESULT"
+  pass "Grafana provisions opencg-alertmanager pointing at Alertmanager"
 fi
 
 TOTAL_SECONDS=$((SECONDS - START_SECONDS))

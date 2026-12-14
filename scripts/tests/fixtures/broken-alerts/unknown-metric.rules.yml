@@ -1,0 +1,11 @@
+groups:
+  - name: opencg
+    rules:
+      - alert: OpencgGoodAlert
+        expr: sum(increase(opencg_not_a_metric_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "bad"
+          description: "bad"
+          runbook: "docs/OPERATIONS.md#opencggoodalert"

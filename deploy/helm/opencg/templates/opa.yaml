@@ -1,0 +1,46 @@
+{{- $name := printf "%s-opa" (include "opencg.fullname" .) -}}
+{{- $ctx := dict "root" . "component" "opa" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-policies
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+data:
+{{ (.Files.Glob "files/opa/policies/*").AsConfig | indent 2 }}
+{{- if not .Values.opa.dataConfigMap }}
+{{- if not (.Files.Glob "files/opa/data/*") }}{{- fail "files/opa/data/ is empty: run `make chart-sync` (OPA would deny every decision)" }}{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-data
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+data:
+{{ (.Files.Glob "files/opa/data/*").AsConfig | indent 2 }}
+{{- end }}
+---
+{{ include "opencg.workload" (dict
+  "root" .
+  "component" "opa"
+  "image" (printf "%s:%s" .Values.opa.image.repository .Values.opa.image.tag)
+  "uid" 65532
+  "port" 8181
+  "replicas" 1
+  "resources" .Values.opa.resources
+  "checksum" ((.Files.Glob "files/opa/*/*").AsConfig | sha256sum)
+  "env" "[]"
+  "command" (include "opencg.opa.command" .)
+  "mounts" "- { name: policies, mountPath: /policy/policies, readOnly: true }\n- { name: data, mountPath: /policy/data, readOnly: true }"
+  "volumes" (printf "- name: policies\n  configMap: { name: %s-policies }\n- name: data\n  configMap: { name: %s }" $name (default (printf "%s-data" $name) .Values.opa.dataConfigMap))
+  "live" "/health"
+  "ready" "/health") }}
+{{- define "opencg.opa.command" -}}
+- /opa
+- run
+- --server
+- --addr=0.0.0.0:8181
+- --authorization=basic
+- --log-level=info
+- /policy/policies
+- /policy/data
+{{- end -}}

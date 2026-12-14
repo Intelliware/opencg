@@ -252,3 +252,29 @@ test("the map shows a policy outage instead of an empty graph", async ({ page, p
   await page.getByLabel("Search concepts").fill(run.id);
   await expect(page.getByRole("listitem").filter({ hasText: "Access policy unavailable" })).toBeVisible();
 });
+
+test("the map shows a community legend after a run, and a shared ?community= link renders", async ({ page, pipeline, run }) => {
+  const { catalogue } = await pipeline.runConcepts(run.id);
+  // Communities come from the detect-communities job; the route answers with
+  // whatever the current run holds, so stub it to keep this about the UI.
+  await page.route("**/api/proxy/graph/concepts/*/community", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        community: {
+          id: "e2e-community",
+          label: "E2E community",
+          size: 1,
+          member_ids: [catalogue.concept_id],
+          summary: null,
+          nodes: [{ concept_id: catalogue.concept_id, tenant: "e2e", name: catalogue.name, state: "confirmed", aliases: [], updated_at: "2026-12-01T00:00:00Z" }],
+          edges: [],
+        },
+      }),
+    }),
+  );
+  await page.goto(`/graph?tab=map&community=${catalogue.concept_id}`);
+  await expect(page.getByRole("list", { name: "Communities in view" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /E2E community/ })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`community=${catalogue.concept_id}`));
+});

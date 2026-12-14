@@ -11,14 +11,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
 from opencg_ingestion import pipeline_runner, sync
 from opencg_ingestion.connectors import registry
 from opencg_ingestion.connectors.testing import FixturePlan, fixture_connector
+from opencg_ingestion.runs import (
+    INTERRUPTED_ERROR,
+    MAX_ERROR_CHARS,
+    RECENT_LIMIT,
+    decode_cursor,
+    encode_cursor,
+)
 from opencg_pipeline.providers import EmbeddingResult
-from opencg_shared import openCGConfig
+from opencg_shared import IngestionRun, openCGConfig
 
 _LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -262,3 +270,110 @@ def fixture_plan(monkeypatch) -> FixturePlan:
     plan = FixturePlan()
     monkeypatch.setitem(registry.CONNECTORS, "fixture", fixture_connector(plan))
     return plan
+
+
+class MemoryRunStore:
+    """The Postgres `RunStore` interface over a list, standing in for the table.
+
+    Two stores built on the same `rows` list model two service processes on one
+    database. `fail` makes a method raise, to test the best-effort paths.
+    """
+
+    def __init__(
+        self, rows: list[IngestionRun] | None = None, *, fail: dict[str, Exception] | None = None
+    ) -> None:
+        self.rows: list[IngestionRun] = rows if rows is not None else []
+        self.fail: dict[str, Exception] = fail if fail is not None else {}
+        self.calls: list[str] = []
+        self.pruned = 0
+
+    def _enter(self, method: str) -> None:
+        self.calls.append(method)
+        if method in self.fail:
+            raise self.fail[method]
+
+    async def add(
+        self,
+        *,
+        connector: str,
+        repo: str | None,
+        classification: str = "internal",
+        requested_by: str | None = None,
+        source: str | None = None,
+        trigger: str = "manual",
+    ) -> IngestionRun:
+        self._enter("add")
+        run = IngestionRun(
+            run_id=str(uuid4()),
+            connector=connector,
+            repo=repo,
+            started_at=datetime.now(UTC),
+            status="queued",
+            classification=classification,
+            requested_by=requested_by,
+            source=source,
+            trigger=trigger,  # type: ignore[arg-type]
+        )
+        self.rows.append(run)
+        return run
+
+    async def update(
+        self, run_id: str, *, finished: bool = False, error: str | None = None, **fields: Any
+    ) -> IngestionRun | None:
+        self._enter("update")
+        for i, run in enumerate(self.rows):
+            if run.run_id == run_id:
+                changes = {k: v for k, v in fields.items() if v is not None}
+                if error is not None:
+                    changes["error"] = error[:MAX_ERROR_CHARS]
+                if finished:
+                    changes["finished_at"] = datetime.now(UTC)
+                self.rows[i] = run.model_copy(update=changes)
+                return self.rows[i]
+        return None
+
+    async def list_page(
+        self,
+        *,
+        limit: int = 50,
+        before: str | None = None,
+        source: str | None = None,
+        status: str | None = None,
+    ) -> tuple[list[IngestionRun], str | None]:
+        self._enter("list_page")
+        ordered = sorted(self.rows, key=lambda r: (r.started_at, r.run_id), reverse=True)
+        if before is not None:
+            stamp, last_id = decode_cursor(before)
+            ordered = [r for r in ordered if (r.started_at, r.run_id) < (stamp, str(last_id))]
+        if source is not None:
+            ordered = [r for r in ordered if r.source == source]
+        if status is not None:
+            ordered = [r for r in ordered if r.status == status]
+        page = ordered[:limit]
+        more = len(ordered) > limit
+        return page, encode_cursor(page[-1].started_at, page[-1].run_id) if more else None
+
+    async def list_recent(self) -> list[IngestionRun]:
+        self._enter("list_recent")
+        runs, _ = await self.list_page(limit=RECENT_LIMIT)
+        return runs
+
+    async def recover_interrupted(self) -> list[str]:
+        self._enter("recover_interrupted")
+        recovered = []
+        for i, run in enumerate(self.rows):
+            if run.status in ("queued", "running"):
+                self.rows[i] = run.model_copy(
+                    update={
+                        "status": "interrupted",
+                        "finished_at": datetime.now(UTC),
+                        "error": INTERRUPTED_ERROR,
+                    }
+                )
+                recovered.append(run.connector)
+        return recovered
+
+    async def prune(self) -> int:
+        self._enter("prune")
+        self.pruned += 1
+        return 0

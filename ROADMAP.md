@@ -205,15 +205,22 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redesign-admin-data-pages
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** admin-ui
+- **Capabilities:** admin-ui, retrieval-pipeline, catalog-store
 - **Depends on:** redesign-admin-ui
-- **Source:** redesign-admin-ui (2026-12-02)
+- **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
-**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens, the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge.
+**Problem:** the entity, query and ingestion lists use fixed-pixel grid columns that crush or overflow on narrow screens (a query row is 709 px wide on a 390 px phone), the query list has no column headers or dates, filters are bare inputs, the entity tombstone uses the browser's `confirm()`, and recent ingestion runs only update on reload. A pipeline that answers with an error still shows "No entities match", and tombstoned entities carry a bare "RIP" badge. A query's detail page lists its context as raw entity IDs with no titles or links, under labels such as `final_context_hash`. The query list stops at the newest 100 rows with no paging or search, and the entity list has no title search.
 
-**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status, and plain-language labels ("Tombstoned" instead of "RIP", with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list.
+**Scope:** `/entities`, `/entities/[id]`, `/queries`, `/queries/[id]` and `/ingestion` on the new design system: one data table component (headers, responsive columns, row keyboard navigation), URL-driven filter bars, empty states that tell "nothing here" from "could not load", confirmation dialogs instead of browser dialogs, a run-now dialog and live run status, and plain-language labels ("Tombstoned" instead of "RIP", with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. From the usability audit:
+- the query detail page shows its context as catalogue entities (title, source, classification, a link) and its candidates with their decisions, through a new entitlement-filtered `POST /entities/lookup`, where an entity the viewer may not see looks exactly like a missing one;
+- `GET /audit/recent` gains a keyset cursor and filters (query text, user, outcome, correlation ID), with a trigram index on the query text, so `/queries` pages and searches;
+- `GET /entities` gains a title search (`q`) on the existing title trigram index.
+- at the owner's request (2026-12-10), entities show their description (list rows, the entity page and the query detail), the entity page shows front-matter document details and the graph concepts found in it (an entitled `source_entity_id` filter on `GET /graph/concepts`), clicking a concept opens the shared concept panel (built by whichever of this item and `redesign-admin-graph-and-vectors` lands first) with `?concept=<id>` and the scroll position kept, and a "Related documents" section stays hidden until `add-document-links` lands; the data comes from `add-entity-descriptions` and `add-graph-entitlement`.
+
+The tombstone confirmation and the shared write helper come from `surface-admin-write-errors`, and full entity pages under entitlement from `fix-entitled-list-paging`; this item reuses both.
 
 ### redesign-admin-graph-and-vectors
 
@@ -360,7 +367,8 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### entitle-entity-tombstone
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** entitlement-audit, catalog-store
 - **Depends on:** none
@@ -372,7 +380,8 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### redact-trace-attributes
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** observability
 - **Depends on:** none
@@ -380,7 +389,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
 
-**Scope:** strip query strings from request-span URLs and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
+**Scope:** strip query strings and raw paths from request-span URLs (paths hold entity IDs and concept names; `http.route` stays) and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
 
 ### add-provider-adapters
 
@@ -462,11 +471,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-intent-classifier
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
-- **Depends on:** none
+- **Depends on:** add-provider-adapters, add-benchmark-harness
 - **Source:** add-foundation 5.3
+- **Owner:** `emphilip`
 
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 
@@ -474,23 +484,29 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-background-enrichment
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** L
-- **Capabilities:** new: background-enrichment, catalog-store, knowledge-graph
+- **Owner:** `emphilip`
+- **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
 - **Depends on:** none
 - **Source:** add-foundation 8.3, 11.1–11.4, 11.6
 
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
+
 **Problem:** nothing happens after ingest: freshness is never updated and relationships are only extracted once.
 
-**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference.
+**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference over recently changed documents. Inference across the whole graph is `add-global-relationship-inference`.
 
 ### add-usage-feedback
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** M
-- **Capabilities:** mcp-server, catalog-store
+- **Capabilities:** mcp-server, catalog-store, retrieval-pipeline, background-enrichment
 - **Depends on:** add-background-enrichment
 - **Source:** add-foundation 2.2 (usage signals), 4.6, 11.5
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
 
@@ -498,19 +514,34 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-audit-replay
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** entitlement-audit, vector-index
-- **Depends on:** none
+- **Capabilities:** entitlement-audit, retrieval-pipeline, vector-index
+- **Depends on:** add-audit-search
 - **Source:** add-foundation 5.10, 9.4, 12.4, 12.6
+- **Owner:** `emphilip`
 
 **Problem:** audit rows record what was returned, but a decision can't be reconstructed: `vector_snapshot_id` is always null and there is no replay.
 
-**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence.
+**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence. The snapshot is a fingerprint of what the index returned plus the returned text, stored by hash, not a Qdrant collection snapshot. A replay as the original caller needs a policy decision, shows the replayer only text they may read, and is always audited.
+
+### bind-audit-replay-provenance
+
+- **Status:** in-progress
+- **Size:** S
+- **Capabilities:** entitlement-audit
+- **Depends on:** add-audit-replay
+- **Source:** audit replay implementation review
+- **Owner:** `emphilip`
+
+**Problem:** two sources can return identical text. If the replay text store also keeps the first title and source URI under that text hash, a replay can attribute a fragment to another source and disclose its metadata. Replacing a restricted fragment with a less restricted version can also make the historical copy visible under a check of the live entity alone.
+
+**Scope:** retain fragment provenance and its entitlement inputs per retrieval. Use them alongside the live entitlement decision to guard replayed historical text and metadata. Keep the text deduplicated per tenant and its integrity checks intact. Land the two replay changes together.
 
 ### add-audit-partitions
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** entitlement-audit
 - **Depends on:** none
@@ -518,19 +549,19 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 **Problem:** every audit row lands in the default partition.
 
-**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`).
+**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`). Retention must also keep the stored fragment text (`opencg.context_text`, `add-audit-replay`) that retained or held rows refer to.
 
 ### add-graph-communities
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
-- **Capabilities:** knowledge-graph, admin-ui
-- **Depends on:** none
+- **Capabilities:** knowledge-graph, ingestion, admin-ui
+- **Depends on:** add-graph-entitlement
 - **Source:** add-foundation 7.5
 
 **Problem:** the graph has no higher-level structure for browsing or summarising.
 
-**Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map.
+**Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map, and optional, entitlement-safe model summaries.
 
 ### add-fibo-seed
 
@@ -546,11 +577,14 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-vector-projection
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** M
 - **Capabilities:** admin-ui, vector-index
 - **Depends on:** none
 - **Source:** add-foundation 14.4
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** vector neighbourhoods are shown only as ranked lists.
 
@@ -558,11 +592,12 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-local-prod-profile
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: deployment
-- **Depends on:** none
+- **Depends on:** isolate-service-env, restrict-dynamic-client-registration
 - **Source:** add-foundation 15.2, 15.3
+- **Owner:** `emphilip`
 
 **Problem:** compose has a single `dev` profile with built images and no hot reload, and there is no production-shaped local profile.
 
@@ -570,31 +605,45 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-helm-chart
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** L
-- **Capabilities:** new: deployment
+- **Capabilities:** deployment
 - **Depends on:** add-local-prod-profile
 - **Source:** auto-ontology evaluation (2026-11-27)
 
 **Problem:** openCG runs only under Docker Compose.
 
-**Scope:** a Helm chart for Kubernetes with external Postgres, Qdrant, Valkey and OIDC, published from CI.
+**Scope:** a Helm chart for Kubernetes with external Postgres, Qdrant, Valkey, embeddings and OIDC, fail-safe production settings, secrets only by reference, and offline lint, template and kubeconform checks in CI, packaged as a CI artifact. Publishing to a registry is `publish-helm-chart`.
 
-### add-alerting
+### publish-helm-chart
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** observability
+- **Capabilities:** deployment
+- **Depends on:** add-helm-chart
+- **Source:** add-helm-chart design D1
+
+**Problem:** the chart installs only from the repository, and no openCG image is published, so every operator builds and hosts their own images.
+
+**Scope:** on a release tag, build and push the five openCG images and the chart to a registry the owner chooses, with provenance and signatures, one version for chart and images, and the chart's default image registry set to it.
+
+### add-alerting
+
+- **Status:** in-progress
+- **Owner:** `emphilip`
+- **Size:** M
+- **Capabilities:** observability, smoke-testing
 - **Depends on:** add-log-aggregation
 - **Source:** add-observability-stack non-goals; README "Not in v0"
 
 **Problem:** dashboards exist but nothing alerts on errors, latency or cost.
 
-**Scope:** Prometheus alert rules and Grafana contact points in the overlay for provider errors, policy-unavailable responses, latency and daily cost.
+**Scope:** Prometheus alert rules, tested offline, in the overlay for provider errors, policy-unavailable responses, latency and daily cost, plus scrape-target-down and request-error alerts so a dead or failing service isn't silent, an unpriced-tokens alert because the cost alert is blind to tokens the price table can't price, and an always-firing watchdog that proves delivery; Alertmanager in the overlay with safe default receivers, shown in Grafana (Alertmanager receivers replace Grafana contact points so rules stay testable with `promtool`).
 
 ### add-observability-negative-checks
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** observability, smoke-testing
 - **Depends on:** none
@@ -606,11 +655,14 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-durable-ingestion-runs
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** ingestion, admin-ui
-- **Depends on:** none
+- **Depends on:** add-connector-framework
 - **Source:** `services/ingestion/src/opencg_ingestion/runs.py`; admin UI ingestion page
+
+Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 **Problem:** ingestion run history is kept in memory and lost on restart.
 
@@ -630,17 +682,29 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-contributor-guides
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** S
 - **Capabilities:** new: documentation
-- **Depends on:** none
+- **Depends on:** add-connector-framework, add-provider-adapters
 - **Source:** add-foundation 16.2–16.4, 16.6
 
-**Problem:** there is no architecture narrative and no guide for adding a connector or a model provider.
+**Problem:** the architecture page doesn't show the reference architecture, and there is no guide for adding a connector or a model provider.
 
-**Scope:** `docs/ARCHITECTURE.md` with the reference architecture diagram, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`.
+**Scope:** the reference architecture diagram added to the existing `docs/ARCHITECTURE.md`, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`, each guide kept in step with its interface by a test.
 
 ## Later
+
+### add-global-relationship-inference
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** background-enrichment, knowledge-graph
+- **Depends on:** add-background-enrichment
+- **Source:** add-foundation 11.4 (weekly global run); split from add-background-enrichment
+
+**Problem:** relationship inference only looks inside one recently changed document, so relations between concepts that never share a document are never proposed.
+
+**Scope:** a weekly worker schedule that picks candidate concept pairs across documents (shared neighbours or co-mention), asks the chat model for vocabulary relations with a token budget per run, and writes candidate edges with evidence, measured for review load before it is turned on by default.
 
 ### add-sharepoint-connector
 

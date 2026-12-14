@@ -1,0 +1,75 @@
+# Opt-in hot reload for the `dev` profile (add-local-prod-profile, design D7).
+#
+#   make up-hot
+#
+# Mounts each openCG service's `src` read-only and runs it under a file watcher,
+# so a saved change reloads without an image rebuild. The default `dev` stack,
+# smoke, e2e, CI and the benchmark keep using built images; use this only while
+# editing. Edits to `packages/shared` (@opencg/shared) still need
+# `docker compose build`: its built `dist/` is what the Node services import, so
+# it is not mounted. File watchers poll because bind-mount events do not reach
+# Linux containers on macOS.
+
+services:
+  pipeline:
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ../../services/pipeline/src:/app/services/pipeline/src:ro
+      - ../../packages/shared-py/src:/app/packages/shared-py/src:ro
+    command:
+      - uv
+      - run
+      - --package
+      - opencg-pipeline
+      - uvicorn
+      - opencg_pipeline.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --reload
+      - --reload-dir
+      - /app/services/pipeline/src
+      - --reload-dir
+      - /app/packages/shared-py/src
+
+  ingestion:
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ../../services/ingestion/src:/app/services/ingestion/src:ro
+      - ../../packages/shared-py/src:/app/packages/shared-py/src:ro
+    # The base command clears the Prometheus multiprocess directory first; keep it.
+    command:
+      - sh
+      - -c
+      - >-
+        rm -rf "$${PROMETHEUS_MULTIPROC_DIR:?}"/* &&
+        exec uv run --package opencg-ingestion uvicorn opencg_ingestion.server:app
+        --host 0.0.0.0 --port 8100 --reload
+        --reload-dir /app/services/ingestion/src --reload-dir /app/packages/shared-py/src
+
+  # The Node services run from the Dockerfile's `build` stage (dev dependencies
+  # and a built packages/shared/dist), under their own development servers.
+  mcp-server:
+    build:
+      target: build
+    image: opencg/mcp-server:hot
+    working_dir: /app/services/mcp-server
+    command: ["pnpm", "exec", "tsx", "watch", "src/index.ts"]
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ../../services/mcp-server/src:/app/services/mcp-server/src:ro
+
+  admin-ui:
+    build:
+      target: build
+    image: opencg/admin-ui:hot
+    working_dir: /app/services/admin-ui
+    command: ["pnpm", "exec", "next", "dev", "-H", "0.0.0.0", "-p", "3000"]
+    environment:
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ../../services/admin-ui/src:/app/services/admin-ui/src:ro

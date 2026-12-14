@@ -7,6 +7,24 @@ export interface IdentityContext {
   tenant: string;
 }
 
+export type FeedbackRating = "useful" | "partially_useful" | "not_useful";
+
+export interface FeedbackRequest {
+  correlation_id: string;
+  identity: IdentityContext;
+  rating: FeedbackRating;
+  /** Default: every fragment the retrieval returned. 1 to 200 entries. */
+  entity_ids?: string[];
+  /** Up to 1,000 characters. */
+  notes?: string;
+  channel?: "mcp" | "sandbox" | "api";
+}
+
+export interface FeedbackResponse {
+  feedback_id: string;
+  rated_entity_ids: string[];
+}
+
 export interface RetrievalRequest {
   correlation_id: string;
   identity: IdentityContext;
@@ -298,6 +316,36 @@ export interface VectorSearchResponse {
   usage?: UsageEnvelope;
 }
 
+// --- Admin: vector projection ----------------------------------------------
+
+export interface VectorProjectionRequest {
+  query: string;
+  /** 1-100, default 50. */
+  top_k?: number;
+  filters?: Record<string, unknown> | null;
+}
+
+/** A vector hit with its place on the map; coordinates are in [-1, 1]. */
+export interface VectorProjectionPoint extends VectorSearchHit {
+  parent_entity_id?: string | null;
+  chunk_index?: number | null;
+  /** 1-based position in the list `/search/vector` returns. */
+  rank: number;
+  x: number;
+  y: number;
+}
+
+export interface VectorProjectionResponse {
+  method: "umap" | "pca" | "none";
+  query_point: { x: number; y: number };
+  points: readonly VectorProjectionPoint[];
+  model: string;
+  provider: string;
+  tokens_in: number;
+  cost_usd?: number | null;
+  usage?: UsageEnvelope;
+}
+
 // --- Admin: ingestion ------------------------------------------------------
 
 export type SourceRunStatus = "scheduled" | "running" | "retrying" | "failed" | "manual";
@@ -325,7 +373,12 @@ export interface ConnectorStatus {
   sources?: SourceStatus[];
 }
 
-export type IngestionRunStatus = "queued" | "running" | "succeeded" | "failed";
+export type IngestionRunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "interrupted";
 export type IngestionRunTrigger = "manual" | "schedule" | "retry";
 
 export interface IngestionRun {
@@ -348,6 +401,13 @@ export interface IngestionRun {
   kinds_created?: number | null;
   kinds_reused?: number | null;
   concepts_kinded?: number | null;
+}
+
+/** One page of run history, newest first. */
+export interface IngestionRunPage {
+  runs: IngestionRun[];
+  /** Opaque cursor for the next page; null on the last page. */
+  next_before: string | null;
 }
 
 // --- Knowledge graph -------------------------------------------------------
@@ -373,6 +433,8 @@ export interface ConceptListItem {
   symbol_kind?: string | null;
   // The concept's kind as this caller may see it; null when unkinded or hidden.
   kind_id?: string | null;
+  // The caller's view community (add-graph-communities, design D6); null on list routes.
+  community_id?: string | null;
   updated_at: string;
   tombstoned_at?: string | null;
 }
@@ -405,9 +467,37 @@ export interface Neighbour {
   evidence_entity_ids: readonly string[];
 }
 
+/** A view community as a legend or detail panel names it (add-graph-communities, D10). */
+export interface CommunitySummaryRef {
+  id: string;
+  label: string;
+  size: number;
+}
+
+export interface Community extends CommunitySummaryRef {
+  member_ids: readonly string[];
+  summary: string | null;
+}
+
+export interface CommunityListResponse {
+  items: readonly Community[];
+  has_more: boolean;
+  run: { finished_at: string } | null;
+}
+
+export interface ConceptCommunity extends Community {
+  nodes: readonly ConceptListItem[];
+  edges: readonly RelationshipEdge[];
+}
+
+export interface ConceptCommunityResponse {
+  community: ConceptCommunity | null;
+}
+
 export interface ConceptDetail extends Concept {
   neighbours_confirmed: readonly Neighbour[];
   neighbours_candidate: readonly Neighbour[];
+  community?: CommunitySummaryRef | null;
 }
 
 export interface TraverseRequest {
@@ -421,6 +511,7 @@ export interface TraverseRequest {
 export interface TraverseResponse {
   nodes: readonly ConceptListItem[];
   edges: readonly RelationshipEdge[];
+  communities?: readonly CommunitySummaryRef[];
 }
 
 /** A document as a graph lookup shows it (add-document-links, design D7). */
@@ -493,6 +584,73 @@ export interface GraphAuditRow {
   after?: Record<string, unknown> | null;
 }
 
+// --- Audit replay ----------------------------------------------------------
+
+export type ReplayMode = "reconstruct" | "rerun";
+export type ReplayOutcome = "verified" | "same" | "diverged" | "unverifiable";
+
+export interface AuditReplayRequest {
+  mode?: ReplayMode;
+}
+
+export interface ReplayedFragment {
+  entity_id: string;
+  text_sha256?: string | null;
+  decision: string;
+  score?: number | null;
+  text?: string | null;
+  title?: string | null;
+  source_uri?: string | null;
+  text_withheld: boolean;
+}
+
+export interface RankMove {
+  entity_id: string;
+  before: number;
+  after: number;
+}
+
+export interface DecisionChange {
+  entity_id: string;
+  before_decision?: string | null;
+  before_reason?: string | null;
+  after_decision?: string | null;
+  after_reason?: string | null;
+}
+
+export interface TextChange {
+  entity_id: string;
+  before_sha256: string;
+  after_sha256: string;
+}
+
+export interface ReplayDiff {
+  fingerprint: {
+    recorded: string | null;
+    current: string | null;
+  };
+  added: readonly string[];
+  removed: readonly string[];
+  moved: readonly RankMove[];
+  decision_changes: readonly DecisionChange[];
+  text_changes: readonly TextChange[];
+  settings: Record<string, { recorded: unknown; current: unknown }>;
+  policy_revisions: {
+    recorded: string | null;
+    current: string | null;
+  };
+}
+
+export interface AuditReplayResponse {
+  replay_id: number;
+  audit_id: number;
+  mode: ReplayMode;
+  outcome: ReplayOutcome;
+  recorded_context_hash: string;
+  recomputed_context_hash?: string | null;
+  fragments: readonly ReplayedFragment[];
+  diff?: ReplayDiff | null;
+}
 // --- Answer sandbox (add-answer-sandbox, design D6) ------------------------
 // `POST /sandbox/chat` takes a SandboxChatRequest and streams server-sent
 // events: the `event:` line names one of SandboxEventName and the `data:` line

@@ -38,6 +38,10 @@ Rules:
   `extractor_version` come from those evidence rows only.
 - Nothing in a projection says that anything was withheld.
 
+`add-graph-communities` adds the tool `graph.communities` and reads the
+`entity_ids` rows (now with `content_hash`) through `entity_allowed` and
+`entity_revision`, to gate community summaries on their recorded sources.
+
 `add-domain-ontology` extends the same call (keyword arguments `kind_ids`,
 `links`, `provenance_ids`, `entity_ids`, `merged_concept_ids`; existing callers
 are unchanged). Its inputs join the one decision: link evidence and target
@@ -89,6 +93,7 @@ GRAPH_TOOLS = frozenset(
         "graph.kinds",
         "graph.links",
         "graph.lineage",
+        "graph.communities",
     }
 )
 
@@ -196,6 +201,22 @@ class GraphView:
     def entity_entitled(self, entity_id: str | None) -> bool:
         """Whether the decision allowed this entity (add-domain-ontology's name)."""
         return entity_id is not None and str(entity_id) in self._entitlement.allowed
+
+    def entity_allowed(self, entity_id: str | None) -> bool:
+        """Whether the decision allowed this entity (add-graph-communities, D5)."""
+        return self.entity_entitled(entity_id)
+
+    def entity_revision(self, entity_id: str | None) -> tuple[str | None, str] | None:
+        """The entity's current `(content_hash, classification)`, or None when not loaded.
+
+        Only entities passed as `entity_ids` are loaded. A null classification
+        reads as `''`, as `community_summary_source` stores it (its column is
+        NOT NULL), so a recorded revision compares equal to an unchanged entity.
+        """
+        row = self._entities.get(str(entity_id)) if entity_id is not None else None
+        if row is None:
+            return None
+        return (row.get("content_hash"), row.get("classification") or "")
 
     def concept_exists(self, concept_id: str) -> bool:
         return str(concept_id) in self._heads

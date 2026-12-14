@@ -54,4 +54,68 @@ describe("GraphExplorer", () => {
     expect(await screen.findByText("Payments API")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("shows the legend for the communities a traversal returns", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("/traverse")
+          ? Response.json({
+              nodes: [
+                { concept_id: "c1", name: "Payments API", state: "confirmed", community_id: "k1" },
+                { concept_id: "c2", name: "Login", state: "confirmed", community_id: "k2" },
+              ],
+              edges: [],
+              communities: [
+                { id: "k1", label: "Payments", size: 1 },
+                { id: "k2", label: "Identity", size: 1 },
+              ],
+            })
+          : Response.json({ detail: "concept not found" }, { status: 404 }),
+      ),
+    );
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+
+    expect(await screen.findByRole("button", { name: /Payments/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Identity/ })).toBeInTheDocument();
+  });
+
+  it("renders a shared ?community= link from the community route, not a traversal", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes("/community")
+        ? Response.json({
+            community: {
+              id: "k1",
+              label: "Payments",
+              size: 1,
+              member_ids: ["c1"],
+              summary: null,
+              nodes: [{ concept_id: "c1", name: "Payments API", state: "confirmed" }],
+              edges: [],
+            },
+          })
+        : Response.json({ detail: "concept not found" }, { status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} initialCommunity="c1" />);
+
+    expect(await screen.findByText("Payments API")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Payments\s*1/ })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/traverse"))).toBe(false);
+  });
+
+  it("shows Access policy unavailable when the community read returns 503", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("/community")
+          ? Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 })
+          : Response.json({ detail: "concept not found" }, { status: 404 }),
+      ),
+    );
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} initialCommunity="c1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Access policy unavailable.");
+    expect(screen.queryByTestId("force-graph")).not.toBeInTheDocument();
+  });
 });

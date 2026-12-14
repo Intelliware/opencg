@@ -1,0 +1,4 @@
+# expect: OPENCG__OPA__URL
+settings:
+  pipeline:
+    OPENCG__OPA__URL: http://o:8181

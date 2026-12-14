@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -32,11 +32,14 @@ def policy_unavailable() -> HTTPException:
     return HTTPException(status_code=503, detail=dict(POLICY_UNAVAILABLE))
 
 
-def _fail_closed(tool: str, exc: Exception) -> HTTPException:
+def _fail_closed(request: Request, tool: str, exc: Exception) -> HTTPException:
+    from opencg_pipeline import security  # local: security imports this module
+
+    security.record_policy_unavailable(security.SERVICE, security.route_action_of(request))
     log.warning("entitlement policy unavailable for %s: %s", tool, exc)
     span = trace.get_current_span()
     span.set_attribute("error.reason", "policy_unavailable")
-    span.set_attribute("error.detail", str(exc))
+    span.set_attribute("error.type", type(exc).__name__)
     return policy_unavailable()
 
 
@@ -51,6 +54,8 @@ class Entitlement:
     allowed: frozenset[str]
     package: str = "opencg.entitlement"
     revision: str = ""
+    # Every decided entity id to OPA's reason, allowed or not; an id OPA gave no decision for is absent.
+    reasons: Mapping[str, str] = field(default_factory=dict)
 
 
 async def entitle_entities(
@@ -86,11 +91,12 @@ async def entitle_entities(
             candidates=cands,
         )
     except PolicyUnavailable as exc:
-        raise _fail_closed(tool, exc) from None
+        raise _fail_closed(request, tool, exc) from None
     return Entitlement(
         allowed=frozenset(eid for eid, d in result.decisions.items() if d.allow),
         package=result.package,
         revision=result.revision,
+        reasons={eid: d.reason for eid, d in result.decisions.items()},
     )
 
 
@@ -111,4 +117,4 @@ async def entitled_classifications(
             request={"tool": tool, "correlation_id": _correlation_id(request, correlation_id)},
         )
     except PolicyUnavailable as exc:
-        raise _fail_closed(tool, exc) from None
+        raise _fail_closed(request, tool, exc) from None

@@ -30,91 +30,33 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from obs_helpers import (  # noqa: E402
+    COMPOSE_OBSERVABILITY,
+    METRIC_NAME_RE,
+    ROOT,
+    compose_image,
+    known_metric_names,
+)
+
 DEFAULT_DASHBOARD_DIR = ROOT / "infra" / "grafana" / "dashboards"
 PROMETHEUS_CONFIG = ROOT / "infra" / "prometheus" / "prometheus.yml"
-COMPOSE_OBSERVABILITY = ROOT / "infra" / "compose" / "docker-compose.observability.yml"
 
 ALLOWED_DATASOURCE_UIDS = frozenset({"opencg-prometheus", "opencg-tempo", "opencg-loki"})
 # Grafana's built-in pseudo-datasources (annotations, panel reuse, mixed).
 BUILTIN_DATASOURCE_UIDS = frozenset({"grafana", "-- Grafana --", "-- Dashboard --", "-- Mixed --"})
 
-# Families the MCP server (TypeScript, prom-client) exposes. They share their
-# names with families in opencg_shared.metrics, but list them explicitly so the
-# lint still accepts them if the Python module ever drops one.
-MCP_SERVER_FAMILIES = {
-    "opencg_requests_total": "counter",
-    "opencg_stage_latency_seconds": "histogram",
-}
-
-SAMPLE_SUFFIXES = {
-    "counter": ("_total", "_created"),
-    "histogram": ("_bucket", "_count", "_sum", "_created"),
-    "summary": ("_count", "_sum", "_created"),
-    "gauge": ("",),
-    "info": ("_info",),
-    "stateset": ("",),
-    "enum": ("",),
-    "unknown": ("",),
-}
-
-METRIC_NAME_RE = re.compile(r"\bopencg_[A-Za-z0-9_]+")
 # Keys whose string values hold PromQL in Grafana dashboard JSON.
 EXPR_KEYS = frozenset({"expr", "query", "definition"})
-
-
-def _family_base(family: str, mtype: str) -> str:
-    if mtype == "counter" and family.endswith("_total"):
-        return family[: -len("_total")]
-    return family
-
-
-def _sample_names(family: str, mtype: str) -> set[str]:
-    """The sample names Prometheus exposes for a family of `mtype`."""
-    base = _family_base(family, mtype)
-    return {base + suffix for suffix in SAMPLE_SUFFIXES.get(mtype, ("",))}
-
-
-def known_metric_names() -> set[str]:
-    """Every sample name defined by opencg_shared.metrics plus the MCP server."""
-    import opencg_shared.metrics as metrics_module
-    from prometheus_client import CollectorRegistry
-    from prometheus_client.metrics import MetricWrapperBase
-
-    names: set[str] = set()
-    # Counter and histogram families have no sample under their bare name, so
-    # a query on one would always be empty; reject it.
-    bare: set[str] = set()
-
-    def add(family: str, mtype: str) -> None:
-        names.update(_sample_names(family, mtype))
-        if mtype in ("counter", "histogram", "summary"):
-            bare.add(_family_base(family, mtype))
-
-    registries: list[CollectorRegistry] = []
-    for value in vars(metrics_module).values():
-        if isinstance(value, MetricWrapperBase):
-            add(value._name, getattr(value, "_type", "unknown"))
-        elif isinstance(value, CollectorRegistry):
-            registries.append(value)
-        elif isinstance(value, dict):
-            # Metrics kept in a dict (for example built per registry mode).
-            for item in value.values():
-                if isinstance(item, MetricWrapperBase):
-                    add(item._name, getattr(item, "_type", "unknown"))
-    for registry in registries:
-        # Maps every exposed sample name (with suffixes) to its collector.
-        names.update(getattr(registry, "_names_to_collectors", {}))
-    for family, mtype in MCP_SERVER_FAMILIES.items():
-        add(family, mtype)
-    return {n for n in names - bare if n.startswith("opencg_")}
 
 
 def _walk(node: object, path: str = "$") -> Iterator[tuple[str, str | None, object]]:
@@ -202,10 +144,7 @@ def check_dashboards(paths: Iterable[Path], known: set[str]) -> list[str]:
 
 
 def _prometheus_image() -> str | None:
-    if not COMPOSE_OBSERVABILITY.exists():
-        return None
-    match = re.search(r"image:\s*(prom/prometheus:\S+)", COMPOSE_OBSERVABILITY.read_text())
-    return match.group(1) if match else None
+    return compose_image("prom/prometheus", COMPOSE_OBSERVABILITY)
 
 
 def run_promtool() -> list[str]:

@@ -2,6 +2,49 @@
 
 This page explains how openCG is built: the retrieval pipeline, the services and stores, the data model, and the rules the system enforces. Read it to understand the design or before changing it. To run the stack, see [`OPERATIONS.md`](./OPERATIONS.md); for every endpoint, see [`API.md`](./API.md).
 
+## The reference architecture
+
+openCG was designed against a layered reference architecture for enterprise context engineering: the idea that an AI tool needs more than a vector database, and that each layer between your sources and the model should have its own contract, telemetry and owner. The diagram shows the layers; the table says which openCG component implements each one, and whether it is built yet.
+
+```mermaid
+flowchart TB
+  src["Sources and ingestion"]
+  stores["Catalogue, vectors and graph"]
+  idn["Identity"]
+  ret["Retrieval, entitlement and assembly"]
+  aud["Audit"]
+  mdl["Model providers"]
+  obs["Observability"]
+  mcp["MCP surface"]
+  enr["Background enrichment"]
+  ai["AI tools"]
+  src --> stores
+  enr --> stores
+  stores --> ret
+  idn --> ret
+  ret --> aud
+  ret --> mcp
+  mcp --> ai
+  mdl -.-> src
+  mdl -.-> ret
+  obs -.-> src
+  obs -.-> ret
+  obs -.-> mcp
+```
+
+| Layer | What it is for | In openCG | State |
+|---|---|---|---|
+| Sources and ingestion | Pull documents from where they live and cut them into chunks with metadata | The ingestion service and its connectors; Git, custom API and web are built, more are on the roadmap | Built: Git, custom API, web. Planned: [`ROADMAP.md`](../ROADMAP.md#add-sharepoint-connector) |
+| Catalogue, vectors and graph | Store what was ingested so it can be searched and reasoned over | Postgres (catalogue and full text), Apache AGE (graph) and Qdrant (vectors) | Built |
+| Identity | Say who is asking | OIDC access tokens, or a stub identity in `none` mode | Built |
+| Retrieval, entitlement and assembly | Find relevant passages, remove what the caller may not see, fit the rest to a token budget | The pipeline service's stages, with OPA deciding entitlement; the intent stage is not built | Built. Planned: [`ROADMAP.md`](../ROADMAP.md#add-intent-classifier) |
+| Audit | Record what was returned and why | The append-only audit log in Postgres | Built |
+| Model providers | Supply embeddings, chat and reranking from interchangeable servers | Ollama, an OpenAI-compatible server and a rerank API; see [`MODEL_PROVIDERS.md`](./MODEL_PROVIDERS.md) | Built |
+| Observability | Show what each stage did, how long it took and what it cost | OpenTelemetry in every service; Prometheus, Tempo and Grafana in an opt-in overlay | Built |
+| MCP surface | Give any AI tool one standard way in | The MCP server | Built |
+| Background enrichment | Keep the graph and metadata fresh without a new ingest | Ingest-time extraction exists; the continuous worker is not built | Planned: [`ROADMAP.md`](../ROADMAP.md#add-background-enrichment) |
+| Cache and event streams | Speed up repeat work and carry events between services | Valkey holds admin UI sessions only; cache and streams are not used | Not planned: nothing yet needs them, and each adds an operational burden |
+
 ## The retrieval pipeline
 
 Every request from an AI tool runs the same stages in order. Each stage answers one question, and each is independently testable, observable and replaceable.
@@ -9,6 +52,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Stage | Question it answers | In openCG today |
 |---|---|---|
 | Identity | Who is asking? | The OIDC access token in `oidc` mode, or the stub identity in `none` mode |
+| Intent (optional) | How to search? | Off by default. A short chat-model call picks one of five labels for the question, and configuration turns the label into search weights. If it fails, the question is searched as usual |
 | Hybrid retrieval | What is relevant? | Dense search in Qdrant and English full-text search over chunks in Postgres, run in parallel and fused by reciprocal rank fusion. It fetches three times `top_k` candidates, up to 200, so the next stage can replace the ones it removes |
 | Supersession | Which version is current? | Candidates from a document that a newer live version replaces are moved after the current ones, then left out after entitlement, unless the request asks for history. Documents declare their versions in front matter |
 | Entitle | What may they see? | One OPA call decides every candidate, based on its classification and the caller's roles. Denied candidates are removed and the first `top_k` allowed ones are kept, so a caller with less access still gets a full set where one exists |
@@ -19,7 +63,7 @@ Every request from an AI tool runs the same stages in order. Each stage answers 
 | Routing | Would a database answer it? | Off by default. When coverage is weak and the question asks for a figure, and OPA allows it, names a configured structured-data MCP server or asks it as the caller. No model call |
 | Audit | What happened? | One append-only audit row with every candidate's decision, the policy revision, tokens and cost |
 
-Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification is a planned stage; see [`ROADMAP.md`](../ROADMAP.md).
+Rerank and compress are off by default (see [`OPERATIONS.md`](./OPERATIONS.md#reranking-and-compression)). With rerank on, the entitle stage keeps the reranker's larger pool rather than `top_k`. The reranker only reads candidates access control allowed. Intent classification, off by default, runs before retrieval and only changes how the two searches are weighted; see [`OPERATIONS.md`](./OPERATIONS.md#intent-classification).
 
 ## Services and stores
 
@@ -41,6 +85,7 @@ flowchart LR
     vk[("Valkey: cache, sessions")]
     ol["Ollama: embeddings"]
     opa["OPA: policy"]
+    proj["Projector (FastAPI, no host port)"]
   end
   idp["OIDC issuer: bundled Keycloak or your own"]
   chat["Chat model: Ollama Cloud (graph extraction, understandings)"]
@@ -53,6 +98,7 @@ flowchart LR
   pipe --> qd
   pipe --> ol
   pipe --> opa
+  pipe -- "vectors only" --> proj
   pipe -- "proxy runs" --> ing
   ing --> pg
   ing --> qd
@@ -69,6 +115,7 @@ flowchart LR
 | MCP server | TypeScript, `@modelcontextprotocol/sdk` | Exposes openCG's tools over stdio or Streamable HTTP (`/mcp`) | 8181 |
 | Pipeline | Python 3.12, FastAPI, asyncpg | Retrieval, admin APIs, graph APIs, proxy to ingestion | 8000 |
 | Ingestion | Python 3.12, FastAPI, Click CLI | Clone, chunk, embed and store sources; extract the knowledge graph | 8100 |
+| Projector | Python 3.12, FastAPI, UMAP | Turns a set of vectors into 2D coordinates for the map on `/vectors`; receives numbers only, holds no data | none (compose-internal) |
 | Admin UI | Next.js 16, React 19 | Inspect queries, vectors, entities, ingestion and the graph | 3000 |
 | Postgres + Apache AGE | PostgreSQL 16 | Catalogue, audit logs, knowledge graph | 5432 |
 | Qdrant | Qdrant | Vector store | 6333 |
@@ -79,6 +126,8 @@ flowchart LR
 | OTel Collector | OpenTelemetry | Receives traces from every service | 4318 |
 
 Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPERATIONS.md`](./OPERATIONS.md#network-exposure-and-host-ports).
+
+**The projector.** The map view of a vector search needs the hits' vectors laid out in two dimensions. The pipeline keeps only the hits the caller may read, fetches their vectors and sends the projector those numbers and nothing else: no IDs, titles, text or identity. The projector therefore holds nothing an access decision protects, takes no secrets and has no `env_file`. If it's down, only the map fails.
 
 **Trust boundary.** In `oidc` mode every service checks the caller's access token on every route except health and metrics, and OPA authorises each action. In `none` mode nothing is authenticated, so the services refuse to start on a non-loopback bind address. Postgres, Qdrant, Valkey and Ollama have no openCG authentication; keep them on loopback or a private network.
 
@@ -133,7 +182,7 @@ Each run stamps one classification on everything it ingests: `public`, `internal
 
 ### PostgreSQL 16 + Apache AGE
 
-The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `100_ontology`, `105_document_links`, `110_connector_state`, `115_audit_search`, `120_ossie_import`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
+The init scripts in `infra/postgres/init/` run once, when the Postgres volume is first created, in file order: `010_extensions`, `020_catalog`, `030_audit`, `040_graph`, `050_graph_audit`, `060_audit_cost`, `070_access_audit`, `080_retrieval_fts`, `085_concept_source`, `090_grants`, `095_supersession_index`, `096_entity_description`, `097_document_understanding`, `100_ontology`, `105_document_links`, `110_connector_state`, `115_audit_search`, `118_audit_replay`, `120_ossie_import`. They start at `010_` so Apache AGE's bundled `00-create-extension-age.sql` runs first. There is no migration framework yet. A schema change means a new numbered file; existing volumes need `make down-v` or `make db-apply SQL=<file>`.
 
 Extensions: `age`, `pg_trgm`, `unaccent`, `uuid-ossp`. An AGE graph named `opencg` holds a `Concept` vertex label and one edge label per vocabulary name. All tables live in the `opencg` schema, and every grant goes to the configured application role (`OPENCG__POSTGRES__USER`).
 
@@ -172,11 +221,15 @@ Common `metadata` keys:
 
 **`opencg.understanding_rating`** keeps every rating of a document's understanding: `rating_id`, `tenant`, `entity_id`, `understanding_hash` (the SHA-256 of the exact text rated), `principal_id`, `score` (1 to 5), `comment` (at most 500 characters), `correlation_id`, `created_at`. A rating and the recomputed `quality_score` share one transaction, under a lock on the entity row. When the understanding is regenerated with different text, the score restarts from ratings of the new text; older rows stay. The trigger `understanding_rating_no_modify` rejects every `UPDATE` and `DELETE` (`TRUNCATE` too). An index on `(tenant, quality_score DESC NULLS LAST)` over documents serves the quality sort.
 
-**`opencg.audit_log`** has one row per retrieval. It is range-partitioned on `created_at`; only the `audit_log_default` partition exists so far, and weekly partitions are planned. The primary key is `(id, created_at)`.
+**`opencg.audit_log`** has one row per retrieval. It is range-partitioned by UTC week on `created_at` (`opencg.audit_log_pYYYYMMDD`, Monday 00:00 UTC to next Monday 00:00 UTC), with `audit_log_default` as a fallback. `130_audit_partitions.sql` defines `opencg.ensure_audit_partitions(weeks_ahead)` (called at init and periodically by the pipeline under a transaction-scoped advisory lock) and the read-only `opencg.audit_partitions(retention_days)` report used by the retention procedure in [`OPERATIONS.md`](./OPERATIONS.md#retention-of-the-retrieval-audit-log). The primary key is `(id, created_at)`.
 
 - **Columns:** `correlation_id`, `tenant`, `principal`, `roles text[]`, `tool`, `query`, `intent_plan`, `retriever_versions`, `model_versions` (`jsonb`), `vector_collection`, `vector_snapshot_id`, `candidate_ids uuid[]`, `candidate_decisions jsonb`, `final_entity_ids uuid[]`, `final_context_hash`, `tokens_in`, `tokens_out`, `latency_ms`, `outcome` (`ok` or `error`), `error_code`, `legal_hold boolean`, `auth_method`, and the cost columns.
 - **Immutability:** the trigger `audit_log_no_update` rejects every `DELETE`, and every `UPDATE` except setting `legal_hold`, which can never be cleared once set. `POST /audit/{id}/legal-hold` is the only code that sets it.
 - **Indexes:** `correlation_id`; `(principal, created_at desc)`; `(tenant, created_at desc)`; GIN on `candidate_ids` (`115_audit_search`, for the audit search entity filter).
+
+**`opencg.context_text`** stores returned fragment bodies once per tenant and text hash. The pipeline inserts them in the same transaction as the original retrieval audit row. That row stores each entity's original title, source, URI and classification in an internal column used only for replay.
+
+**`opencg.audit_replay_log`** records each completed replay with its audit row ID, actor, mode and outcome. The replay entry and the access audit entry share a transaction. Both replay tables reject updates, deletes and truncation. See [Replaying a retrieval](./OPERATIONS.md#replaying-a-retrieval).
 
 **`opencg.access_audit_log`** records every denied request and every allowed state-changing action. See [`OPERATIONS.md`](./OPERATIONS.md#access-audit-log).
 
@@ -277,6 +330,37 @@ The payload holds `tenant`, `entity_id`, `parent_entity_id`, `source`, `source_u
 
 Valkey holds admin UI sessions in `oidc` mode. Its cache role is provisioned but not used yet.
 
+## Background enrichment
+
+Ingest finishes quickly and does only the work a document needs to be searchable. A separate `enrichment-worker` service does the slower follow-up work. Ingestion adds a `document_created` or `document_updated` event to a Valkey stream whenever a document is new or its content changed, and nothing for an unchanged re-ingest. The worker reads the stream, runs a freshness sweep every hour, and, when you turn it on, asks the chat model for relationships between concepts that sit in different sections of one changed document.
+
+```mermaid
+flowchart LR
+  ING[Ingestion] -->|new or changed document| S[(Valkey stream)]
+  S --> W[Enrichment worker]
+  W -->|hourly| F[Freshness sweep]
+  W -->|per changed document| R[Relationship inference]
+  F --> E[(opencg.entity freshness_state)]
+  R --> G[(Candidate edges and evidence)]
+  W --> T[(enrichment_job_state, enrichment_schedule)]
+```
+
+Two small tables keep the worker honest. `enrichment_job_state` records the content hash each job last processed, so a duplicate event or the nightly pass costs one read. `enrichment_schedule` records when each schedule last ran, so a restart neither repeats nor skips one.
+
+## Usage feedback
+
+A person or agent can rate a retrieval. The pipeline checks the rating against that person's own retrieval audit row, so only fragments they were given can be rated, and appends one row per fragment to `opencg.usage_feedback`. The enrichment worker turns the log into one score per document, `opencg.usage_score`, and retrieval can use it to reorder fragments the caller may already read. The boost is off by default.
+
+```mermaid
+flowchart LR
+  U[Person or agent] -->|submit_feedback| P[Pipeline /feedback]
+  P -->|own retrieval only| A[(audit_log)]
+  P --> F[(usage_feedback, append-only)]
+  F --> W[Enrichment worker, every 15 minutes]
+  W --> S[(usage_score)]
+  S -.->|optional boost, entitled candidates only| R[Retrieval]
+```
+
 ## Business rules
 
 - **Retrieval.** The dense and lexical legs run in parallel and are fused by reciprocal rank fusion. One OPA call decides every candidate: `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the `<domain>` role; anything else is denied. Denied candidates are removed before the token budget, and assembly keeps what fits.
@@ -345,6 +429,8 @@ A concept such as "Payments API" can be mentioned by a public runbook and by a c
 - **Hidden means missing.** A hidden concept or edge gets the same response as one that doesn't exist, on reads and on writes. Traversal walks only visible items, so a hidden concept never joins two visible ones.
 - **Current rows only.** A row written for an older version or classification of its document doesn't count, so a document reclassified to `confidential:legal` stops contributing to readers straight away.
 - **Document links.** A link between two documents is shown only to a caller who may read both. A link to or from a document you can't read is simply absent: the response never names that document, its title or its classification, and never says a link was left out.
+- **Communities.** A scheduled job groups confirmed concepts that confirmed, evidenced edges link closely (seeded Louvain, so the same graph gives the same groups, with oversized groups split). Each read then shows you the connected pieces of a stored group that you can see: members and edges you can't read are dropped, and a group you see in two pieces is two communities. Two visible concepts joined only through a hidden one therefore share no community for you, while a caller who can read the hidden one sees them together. Names, labels and summaries are built from the documents you can read, and a summary is shown only when every document it used is readable by you.
+- **Communities: the residual signal.** The job draws group boundaries over the whole graph, so where a line falls between two concepts you can see can depend on edges you can't. You learn that two linked concepts sit in different communities, never which hidden concept, text or group caused it.
 - **No admin bypass.** `admin` reviews the graph but sees confidential concepts only with the matching domain role.
 
 The ontology follows the same rule: everything it adds shows only when the documents it came from are readable.
