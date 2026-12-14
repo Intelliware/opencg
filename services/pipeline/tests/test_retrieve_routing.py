@@ -98,7 +98,8 @@ def test_off_by_default():
     assert body["coverage"]["level"] == "weak"
     assert _routing_decisions(opa) == [] and fake.requests == []
     assert "routing" not in _stages(body)
-    assert audit.rows[-1]["intent_plan"] == {"mvp": "hybrid_only"}
+    assert "routing" not in audit.rows[-1]["intent_plan"]
+    assert audit.rows[-1]["intent_plan"]["mvp"] == "hybrid_only"
     assert embeddings.calls == 1
 
 
@@ -109,7 +110,8 @@ def test_not_triggered_leaves_the_response_and_audit_row_alone():
     assert body["routing"] is None
     assert _routing_decisions(opa) == []
     assert "routing" not in _stages(body)
-    assert audit.rows[-1]["intent_plan"] == {"mvp": "hybrid_only"}
+    assert "routing" not in audit.rows[-1]["intent_plan"]
+    assert audit.rows[-1]["intent_plan"]["mvp"] == "hybrid_only"
 
 
 def test_hint_for_an_entitled_caller():

@@ -32,6 +32,7 @@ The standard metric set (see the `observability` capability):
   opencg_retrieval_superseded_total{tenant,action}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
+  opencg_audit_replays_total{mode,outcome}
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -263,12 +264,24 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+AUDIT_REPLAYS = Counter(
+    "opencg_audit_replays_total",
+    "Audit replay calls by mode (reconstruct, rerun) and outcome.",
+    labelnames=("mode", "outcome"),
+    registry=REGISTRY,
+)
+
+
 SANDBOX_TURNS = Counter(
     "opencg_sandbox_turns_total",
     "Answer sandbox questions by outcome (answered, abstained, error, rate_limited).",
     labelnames=("outcome",),
     registry=REGISTRY,
 )
+
+
+def record_audit_replay(mode: str, outcome: str) -> None:
+    AUDIT_REPLAYS.labels(mode=mode, outcome=outcome).inc()
 
 
 COVERAGE = Counter(

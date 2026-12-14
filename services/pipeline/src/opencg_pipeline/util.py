@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Iterable
 
 
 def estimate_tokens(text: str, *, tokens_per_char: float = 0.25) -> int:
@@ -33,3 +34,30 @@ def hash_context(fragments: list[dict]) -> str:
         h.update(f.get("text", "").encode())
         h.update(b"\x1e")
     return h.hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    """Lowercase 64-character hex SHA-256 of UTF-8 fragment text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def snapshot_fingerprint(
+    profile_fingerprint: str | None,
+    collections: Iterable[str],
+    candidates: Iterable[tuple[str, float]],
+) -> str:
+    """Deterministic `rs1:<sha256>` fingerprint of the retrieval's candidate list."""
+    h = hashlib.sha256()
+    h.update(b"rs1\0")
+    h.update((profile_fingerprint or "").encode("utf-8"))
+    h.update(b"\x1e")
+    for coll in sorted(set(collections)):
+        h.update(coll.encode("utf-8"))
+        h.update(b"\0")
+    h.update(b"\x1e")
+    for entity_id, score in candidates:
+        h.update(str(entity_id).encode("utf-8"))
+        h.update(b"\0")
+        h.update(str(float(score)).encode("utf-8"))
+        h.update(b"\x1e")
+    return f"rs1:{h.hexdigest()}"

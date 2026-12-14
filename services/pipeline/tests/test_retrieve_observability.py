@@ -107,7 +107,7 @@ class _Audit:
         self.fail = fail
         self.error_message = error_message
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
         if self.fail:
             raise RuntimeError(self.error_message)
         self.rows.append(row)

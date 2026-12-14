@@ -51,6 +51,7 @@ STATE_CHANGING = frozenset(
         "vocab.write",
         "ingestion.run",
         "audit.legal_hold",
+        "audit.replay",
     }
 )
 
@@ -63,6 +64,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/audit/{audit_id}"): "audit.read",
     ("GET", "/audit/search"): "audit.search",
     ("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold",
+    ("POST", "/audit/{audit_id}/replay"): "audit.replay",
     ("GET", "/entities"): "entity.read",
     ("GET", "/entities/sources"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
@@ -160,6 +162,11 @@ async def write_access_row(pool: Any, row: dict[str, Any]) -> None:
         record_audit_write("access", "error")
         log.exception("could not write access_audit_log row for %s", row.get("action"))
         raise
+
+
+def peek_pending_access_row() -> dict[str, Any] | None:
+    """Inspect the pending allow row without claiming it."""
+    return _pending.get()
 
 
 def take_pending_access_row() -> dict[str, Any] | None:
