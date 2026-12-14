@@ -619,6 +619,21 @@ class ProjectorCfg(BaseModel):
     timeout_s: float = Field(default=10.0, gt=0)
 
 
+class SandboxCfg(BaseModel):
+    """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8).
+
+    On by default; it still answers 503 `sandbox_unavailable` when no chat
+    provider is configured.
+    """
+
+    enabled: bool = True
+    turns_per_hour: int = Field(default=30, ge=1)
+    max_tool_calls: int = Field(default=4, ge=1, le=16)
+    max_history_turns: int = Field(default=6, ge=0)
+    max_question_chars: int = Field(default=2000, ge=1)
+    max_history_chars: int = Field(default=20000, ge=0)
+
+
 class openCGConfig(BaseModel):
     tenant: str = "default"
     identity: IdentityCfg = Field(default_factory=IdentityCfg)
@@ -635,6 +650,7 @@ class openCGConfig(BaseModel):
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
     projector: ProjectorCfg = Field(default_factory=ProjectorCfg)
+    sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
 
     @model_validator(mode="after")

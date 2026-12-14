@@ -54,6 +54,7 @@ STATE_CHANGING = frozenset(
 # tests/test_security.py::test_every_route_has_an_action.
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
+    ("POST", "/sandbox/chat"): "sandbox.chat",
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
     ("GET", "/audit/search"): "audit.search",

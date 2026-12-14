@@ -377,3 +377,15 @@ graph:
     front_matter_keys:     # front-matter key -> link type (refers_to or related_to)
       refers_to: refers_to
       related: related_to
+
+
+# Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
+# providers.chat; without a configured chat provider it answers 503.
+# Limits are per principal; the action `sandbox.chat` is granted in OPA data.
+sandbox:
+  enabled: true
+  turns_per_hour: 30
+  max_tool_calls: 4
+  max_history_turns: 6
+  max_question_chars: 2000
+  max_history_chars: 20000
