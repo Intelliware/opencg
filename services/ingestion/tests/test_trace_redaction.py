@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from conftest import MemoryRunStore
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
-from opencg_ingestion.runs import RunStore
 from opencg_shared import openCGConfig
 from opencg_shared.otel import CorrelationIdSpanProcessor, SanitisingSpanExporter, stage_span
 from opencg_shared.testing import install
@@ -56,7 +56,7 @@ def _client(*, runs=None) -> TestClient:
     app.state.cfg = openCGConfig.model_validate(
         {"ingestion": {"git": {"allowed_hosts": ["example.com"]}}}
     )
-    app.state.runs = runs if runs is not None else RunStore(cap=10)
+    app.state.runs = runs if runs is not None else MemoryRunStore()
     install(app)
     return TestClient(app, raise_server_exceptions=False)
 
