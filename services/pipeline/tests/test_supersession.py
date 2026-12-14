@@ -306,7 +306,9 @@ def test_the_superseded_version_is_left_out_and_audited():
     [row] = audit.rows
     assert row["candidate_ids"] == ["old-0", "new-0", "other"]  # fused order
     assert [d["entity_id"] for d in row["candidate_decisions"]] == ["old-0", "new-0", "other"]
-    assert _decisions(row)["old-0"] == {
+    old = _decisions(row)["old-0"]
+    assert isinstance(old.pop("score"), float)  # replay needs a score on every decision
+    assert old == {
         "entity_id": "old-0",
         "decision": "drop",
         "reason": "superseded",
