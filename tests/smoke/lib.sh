@@ -1478,7 +1478,7 @@ except Exception:
     print("could not decode Prometheus /api/v1/rules response")
     raise SystemExit(0)
 if data.get("status") != "success":
-    print(f"Prometheus rules API status={data.get(\"status\")!r}")
+    print("Prometheus rules API status=%r" % (data.get("status"),))
     raise SystemExit(0)
 groups = (data.get("data") or {}).get("groups") or []
 matches = [g for g in groups if g.get("name") == group_name]
@@ -1490,7 +1490,7 @@ if len(rules) != expected:
     print(f"rule group {group_name!r} has {len(rules)} rules, expected {expected}")
     raise SystemExit(0)
 unhealthy = [
-    f"{r.get(\"name\")}:{r.get(\"health\")}"
+    "%s:%s" % (r.get("name"), r.get("health"))
     for r in rules
     if r.get("health") != "ok"
 ]
@@ -1514,7 +1514,7 @@ except Exception:
     print("could not decode Prometheus /api/v1/alertmanagers response")
     raise SystemExit(0)
 if data.get("status") != "success":
-    print(f"Prometheus alertmanagers API status={data.get(\"status\")!r}")
+    print("Prometheus alertmanagers API status=%r" % (data.get("status"),))
     raise SystemExit(0)
 active = (data.get("data") or {}).get("activeAlertmanagers") or []
 if not active:
@@ -1602,13 +1602,13 @@ except Exception:
     raise SystemExit(0)
 jd = ds.get("jsonData") or {}
 if ds.get("uid") != "opencg-alertmanager":
-    print(f"unexpected datasource uid {ds.get(\"uid\")!r}")
+    print("unexpected datasource uid %r" % (ds.get("uid"),))
 elif ds.get("type") != "alertmanager":
-    print(f"opencg-alertmanager type is {ds.get(\"type\")!r}, want alertmanager")
+    print("opencg-alertmanager type is %r, want alertmanager" % (ds.get("type"),))
 elif ds.get("url") != "http://alertmanager:9093":
-    print(f"opencg-alertmanager url is {ds.get(\"url\")!r}, want http://alertmanager:9093")
+    print("opencg-alertmanager url is %r, want http://alertmanager:9093" % (ds.get("url"),))
 elif jd.get("implementation") != "prometheus":
-    print(f"opencg-alertmanager implementation is {jd.get(\"implementation\")!r}, want prometheus")
+    print("opencg-alertmanager implementation is %r, want prometheus" % (jd.get("implementation"),))
 elif jd.get("handleGrafanaManagedAlerts") is not False:
     print("opencg-alertmanager must set handleGrafanaManagedAlerts=false")
 else:
