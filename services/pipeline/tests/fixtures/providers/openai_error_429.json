@@ -1,0 +1,12 @@
+{
+  "source": "transcribed by hand from the shape in OpenAI's API reference, not captured; no request was sent to a hosted provider",
+  "status": 429,
+  "body": {
+    "error": {
+      "message": "Rate limit reached for gpt-4o-mini on requests per min (RPM): Limit 3, Used 3, Requested 1.",
+      "type": "requests",
+      "param": null,
+      "code": "rate_limit_exceeded"
+    }
+  }
+}

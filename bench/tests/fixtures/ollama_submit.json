@@ -1,0 +1,9 @@
+{
+  "model": "gemma4:31b", "created_at": "2026-12-10T00:00:00Z", "done": true, "done_reason": "stop",
+  "message": {"role": "assistant", "content": "",
+              "tool_calls": [{"function": {"name": "submit_answer",
+                                           "arguments": {"answer": "The five-year special rate is 4.54%.",
+                                                         "abstain": false,
+                                                         "citations": ["mortgage-params"]}}}]},
+  "prompt_eval_count": 1950, "eval_count": 42
+}

@@ -7,7 +7,11 @@ call, 2 on bad usage, 143 on SIGTERM.
 
   prune.py tombstone --base URL --kind entities|graph/concepts|graph/edges \
       [--header-file FILE] [--reason TEXT] [--timeout SECONDS] [--expect-updated-at]
+      [--not-found-file FILE]
       DELETE <base>/<kind>/<id> for each ID (graph kinds send {"reason": ...}).
+      With --not-found-file (graph kinds only), an ID that answers 404, a graph
+      item the caller may not see, is appended to FILE instead of failing the
+      run; lib.sh then tombstones it with `graph-direct`.
       With --expect-updated-at (entities), each line is `<id>|<updated_at in
       microseconds since the epoch>` as the prune selected it. The tombstone
       returns the row's updated_at from the same UPDATE, so a row an ingest
@@ -24,6 +28,13 @@ call, 2 on bad usage, 143 on SIGTERM.
       the pipeline container, against the pipeline's own Qdrant URL, read as
       qdrant-client reads it (`host:port` is http, the port defaults to 6333);
       --tag only marks that process so it can be found and stopped.
+
+  prune.py graph-direct --kind graph/concepts|graph/edges --tenant NAME \
+      --actor TEXT [--reason TEXT] [--tag TEXT]
+      Tombstone each ID through the pipeline's GraphStore, the code the API
+      calls after its entitlement check: the same state change, audit row and
+      graph mirror update (fix-legal-fixture-prune, design D4). Runs only in the
+      pipeline container, where opencg_pipeline and OPENCG__POSTGRES__URL are.
 
 One keep-alive connection per invocation; on RemoteDisconnected,
 ConnectionResetError or BrokenPipeError (a server closed an idle socket) it
@@ -198,6 +209,10 @@ def tombstone(args, lines: list[str]) -> int:
         for entity_id, expected in items:
             path = f"/{args.kind}/{urllib.parse.quote(entity_id, safe='')}"
             status, payload = client.request("DELETE", path, body)
+            if status == 404 and args.not_found_file and args.kind.startswith("graph/"):
+                with open(args.not_found_file, "a", encoding="utf-8") as hidden:
+                    hidden.write(entity_id + "\n")
+                continue
             if not 200 <= status < 300:
                 raise CallFailed(f"DELETE {path}: HTTP {status} {payload[:200]!r}")
             done += 1
@@ -302,6 +317,39 @@ def qdrant(args, lines: list[str]) -> int:
     return deleted
 
 
+def graph_direct(args, lines: list[str]) -> int:
+    import asyncio
+    import os
+
+    from opencg_pipeline.storage.graph import GraphStore
+
+    dsn = os.environ.get("OPENCG__POSTGRES__URL")
+    if not dsn:
+        raise CallFailed(
+            "OPENCG__POSTGRES__URL is not set; run graph-direct in the pipeline container"
+        )
+
+    async def run() -> int:
+        store = GraphStore(dsn)
+        await store.connect()
+        done = 0
+        try:
+            for item_id in lines:
+                common = {"tenant": args.tenant, "state": "tombstoned", "actor": args.actor}
+                if args.kind == "graph/edges":
+                    row = await store.transition_edge(edge_id=item_id, reason=args.reason, **common)
+                else:
+                    row = await store.transition_concept(
+                        concept_id=item_id, reason=args.reason, **common
+                    )
+                done += row is not None
+        finally:
+            await store.close()
+        return done
+
+    return asyncio.run(run())
+
+
 def positive_int(text: str) -> int:
     value = int(text)
     if value <= 0:
@@ -329,6 +377,13 @@ def main(argv: list[str] | None = None) -> int:
     tomb.add_argument("--reason", default="smoke: prune earlier runs")
     tomb.add_argument("--timeout", type=positive_float, default=30)
     tomb.add_argument("--expect-updated-at", action="store_true")
+    tomb.add_argument("--not-found-file")
+    direct = sub.add_parser("graph-direct")
+    direct.add_argument("--kind", required=True, choices=["graph/concepts", "graph/edges"])
+    direct.add_argument("--tenant", required=True)
+    direct.add_argument("--actor", required=True)
+    direct.add_argument("--reason", default="smoke: prune earlier runs")
+    direct.add_argument("--tag")
     qd = sub.add_parser("qdrant")
     qd.add_argument("--base", required=True)
     qd.add_argument("--collection", required=True)
@@ -340,7 +395,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         lines = read_ids(sys.stdin)
-        count = tombstone(args, lines) if args.command == "tombstone" else qdrant(args, lines)
+        commands = {"tombstone": tombstone, "qdrant": qdrant, "graph-direct": graph_direct}
+        count = commands[args.command](args, lines)
     except CallFailed as exc:
         print(f"prune.py {args.command}: {exc}", file=sys.stderr)
         return 1

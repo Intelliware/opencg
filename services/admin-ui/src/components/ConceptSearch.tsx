@@ -3,6 +3,7 @@
 import type { ConceptListItem } from "@opencg/shared";
 import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { isPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
 export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => void }) {
@@ -11,6 +12,7 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [policyUnavailable, setPolicyUnavailable] = useState(false);
 
   useEffect(() => {
     const q = query.trim();
@@ -27,11 +29,13 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
       fetch(`/api/proxy/graph/concepts?search=${encodeURIComponent(q)}&limit=10`, { cache: "no-store" })
         .then(async (r) => {
           if (r.status === 401) await checkProxyAuth(r, "search concepts");
-          return r.ok ? r.json() : { items: [] };
+          const unavailable = await isPolicyUnavailable(r);
+          return { unavailable, data: r.ok ? await r.json() : { items: [] } };
         })
-        .then((data) => {
+        .then(({ unavailable, data }) => {
           if (!active) return;
-          setResults(data.items ?? []);
+          setPolicyUnavailable(unavailable);
+          setResults(unavailable ? [] : (data.items ?? []));
           setSearched(true);
           setOpen(true);
         })
@@ -82,7 +86,9 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
               </li>
             ))
           ) : searched && !loading ? (
-            <li className="px-3 py-2 text-muted-foreground">No matches</li>
+            <li className="px-3 py-2 text-muted-foreground">
+              {policyUnavailable ? "Access policy unavailable" : "No matches"}
+            </li>
           ) : null}
         </ul>
       ) : null}
