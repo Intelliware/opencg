@@ -127,7 +127,7 @@ services/admin-ui/e2e/              Playwright e2e suite (make e2e); scripts/hyd
 demo/                               synthetic demo packs, personas and demo-seed/reset/smoke scripts (docs/DEMO.md)
 infra/compose/docker-compose.demo.yml  demo overlay: packs mounted into ingestion, persona API keys file
 .github/                            CI workflow, Dependabot, ruleset, templates
-docs/                               README's reference: ARCHITECTURE, API, MCP, OPERATIONS (runbook), ADMIN_UI (using the admin UI), DEMO, STYLE (doc rules)
+docs/                               README's reference: ARCHITECTURE, API, MCP, OPERATIONS (runbook), ADMIN_UI (using the admin UI), DEMO, CONNECTORS and MODEL_PROVIDERS (extension guides), STYLE (doc rules)
 ```
 
 ## Secrets
