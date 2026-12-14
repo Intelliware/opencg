@@ -337,6 +337,7 @@ COPIED = (
     "packages/shared-py/src",
     "services/pipeline/src",
     "services/ingestion/src",
+    "services/projector/src",
     "services/mcp-server/src",
     "services/admin-ui/src",
     "bench/src",

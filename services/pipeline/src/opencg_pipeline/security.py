@@ -73,6 +73,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/entities/{entity_id}/understanding/rating"): "entity.rate",
     ("POST", "/feedback"): "feedback.submit",
     ("POST", "/search/vector"): "search.vector",
+    ("POST", "/search/vector/projection"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",
     ("GET", "/ingestion/runs"): "ingestion.read",

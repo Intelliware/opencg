@@ -361,6 +361,11 @@ telemetry:
   service_namespace: opencg
   export_logs: false  # the observability overlay turns it on (Loki)
 
+# The projector sidecar behind the map on /vectors (docs/OPERATIONS.md).
+projector:
+  url: http://projector:8000
+  timeout_s: 10
+
 ingestion:
   git:
     repos: []  # populated at runtime via the ingestion CLI or admin UI

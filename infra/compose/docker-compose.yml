@@ -326,6 +326,27 @@ services:
   # -----------------------------------------------------------------------
   # Application services (built in Phase D/E/F/G)
   # -----------------------------------------------------------------------
+  # Projector sidecar (add-vector-projection): a 2D map of a set of vectors. It
+  # receives numbers only and holds no catalogue data, so it gets no env_file and
+  # no secrets: its whole environment is the two keys below.
+  projector:
+    build:
+      context: ../..
+      dockerfile: services/projector/Dockerfile
+    image: opencg/projector:local
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+    depends_on:
+      otel-collector: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    profiles: [dev]
+
   pipeline:
     build:
       context: ../..
@@ -334,6 +355,8 @@ services:
     environment:
       <<: [*opencg-auth-env, *opencg-caller-env, *opencg-python-env]
       OPENCG__INGESTION__URL:
+      OPENCG__PROJECTOR__URL:
+      OPENCG__PROJECTOR__TIMEOUT_S:
       OPENCG__RETRIEVAL__DEFAULT_TOP_K:
       OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET:
       OPENCG__RETRIEVAL__TOKENS_PER_CHAR:
@@ -435,6 +458,8 @@ services:
       ollama:   { condition: service_healthy }
       otel-collector: { condition: service_healthy }
       opa:      { condition: service_healthy }
+      # Started, not healthy: without the projector only the map fails.
+      projector: { condition: service_started }
     ports:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__PIPELINE__HOST_PORT:-8000}:8000"
     healthcheck:

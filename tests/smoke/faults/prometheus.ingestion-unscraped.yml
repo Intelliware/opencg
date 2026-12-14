@@ -25,6 +25,11 @@ scrape_configs:
     static_configs:
       - targets: ["pipeline:8000"]
 
+  # The projector sidecar (add-vector-projection); only runs in the dev profile.
+  - job_name: projector
+    static_configs:
+      - targets: ["projector:8000"]
+
   # Ingestion serves a multiprocess registry, so one-shot CLI runs
   # (`make ingest-git`, the smoke) are counted too.
   - job_name: ingestion

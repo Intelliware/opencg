@@ -70,12 +70,16 @@ PY_PACKAGES = {
     "opencg_shared": Path("packages/shared-py/src/opencg_shared"),
     "opencg_pipeline": Path("services/pipeline/src/opencg_pipeline"),
     "opencg_ingestion": Path("services/ingestion/src/opencg_ingestion"),
+    "opencg_projector": Path("services/projector/src/opencg_projector"),
 }
 
 
 @dataclass(frozen=True)
 class PythonService:
     entries: tuple[str, ...]
+    # Modules the import scan reaches only through a lazy import the service never
+    # runs (config.py's authz import), so their settings aren't the service's.
+    skip: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,7 @@ SERVICES: dict[str, PythonService | NodeService] = {
     "pipeline": PythonService(entries=("opencg_pipeline.app",)),
     # The CLI runs in the same container (`docker compose exec ingestion ...`).
     "ingestion": PythonService(entries=("opencg_ingestion.server", "opencg_ingestion.cli")),
+    "projector": PythonService(entries=("opencg_projector.app",), skip=("opencg_shared.authz",)),
     "mcp-server": NodeService(src=Path("services/mcp-server/src")),
     "admin-ui": NodeService(src=Path("services/admin-ui/src")),
 }
@@ -283,14 +288,14 @@ def _parents(module: str) -> list[str]:
     return [".".join(parts[:i]) for i in range(1, len(parts))]
 
 
-def python_modules(root: Path, entries: tuple[str, ...]) -> list[Path]:
+def python_modules(root: Path, entries: tuple[str, ...], skip: tuple[str, ...] = ()) -> list[Path]:
     """First-party modules reachable by import from the entry points."""
     seen: set[str] = set()
     files: list[Path] = []
     todo = list(entries)
     while todo:
         module = todo.pop()
-        if module in seen or module.split(".")[0] not in PY_PACKAGES:
+        if module in seen or module in skip or module.split(".")[0] not in PY_PACKAGES:
             continue
         seen.add(module)
         path = _module_file(root, module)
@@ -342,7 +347,7 @@ def strip_python_comments(text: str) -> str:
 def python_reads(root: Path, service: PythonService, model: type[BaseModel]) -> Reads:
     names: set[str] = set()
     problems: list[str] = []
-    for path in python_modules(root, service.entries):
+    for path in python_modules(root, service.entries, service.skip):
         rel = path.relative_to(root)
         text = strip_python_comments(path.read_text())
         names |= {m.group(2) for m in PY_QUOTED.finditer(text)}

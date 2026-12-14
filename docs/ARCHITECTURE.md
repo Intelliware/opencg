@@ -85,6 +85,7 @@ flowchart LR
     vk[("Valkey: cache, sessions")]
     ol["Ollama: embeddings"]
     opa["OPA: policy"]
+    proj["Projector (FastAPI, no host port)"]
   end
   idp["OIDC issuer: bundled Keycloak or your own"]
   chat["Chat model: Ollama Cloud (graph extraction, understandings)"]
@@ -97,6 +98,7 @@ flowchart LR
   pipe --> qd
   pipe --> ol
   pipe --> opa
+  pipe -- "vectors only" --> proj
   pipe -- "proxy runs" --> ing
   ing --> pg
   ing --> qd
@@ -113,6 +115,7 @@ flowchart LR
 | MCP server | TypeScript, `@modelcontextprotocol/sdk` | Exposes openCG's tools over stdio or Streamable HTTP (`/mcp`) | 8181 |
 | Pipeline | Python 3.12, FastAPI, asyncpg | Retrieval, admin APIs, graph APIs, proxy to ingestion | 8000 |
 | Ingestion | Python 3.12, FastAPI, Click CLI | Clone, chunk, embed and store sources; extract the knowledge graph | 8100 |
+| Projector | Python 3.12, FastAPI, UMAP | Turns a set of vectors into 2D coordinates for the map on `/vectors`; receives numbers only, holds no data | none (compose-internal) |
 | Admin UI | Next.js 16, React 19 | Inspect queries, vectors, entities, ingestion and the graph | 3000 |
 | Postgres + Apache AGE | PostgreSQL 16 | Catalogue, audit logs, knowledge graph | 5432 |
 | Qdrant | Qdrant | Vector store | 6333 |
@@ -123,6 +126,8 @@ flowchart LR
 | OTel Collector | OpenTelemetry | Receives traces from every service | 4318 |
 
 Every port binds to `127.0.0.1` by default and can be moved in `.env`. See [`OPERATIONS.md`](./OPERATIONS.md#network-exposure-and-host-ports).
+
+**The projector.** The map view of a vector search needs the hits' vectors laid out in two dimensions. The pipeline keeps only the hits the caller may read, fetches their vectors and sends the projector those numbers and nothing else: no IDs, titles, text or identity. The projector therefore holds nothing an access decision protects, takes no secrets and has no `env_file`. If it's down, only the map fails.
 
 **Trust boundary.** In `oidc` mode every service checks the caller's access token on every route except health and metrics, and OPA authorises each action. In `none` mode nothing is authenticated, so the services refuse to start on a non-loopback bind address. Postgres, Qdrant, Valkey and Ollama have no openCG authentication; keep them on loopback or a private network.
 

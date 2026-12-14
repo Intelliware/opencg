@@ -103,6 +103,7 @@ The route requires `audit.replay`, and rerunning also requires `audit.replay_as`
 | `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent); answers `404` when the entity is missing or the caller may not see it |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
+| `POST /search/vector/projection` | A 2D map of the hits `/search/vector` returns for the same query: `{query, top_k ≤ 100 (default 50), filters?}`. Returns `method` (`umap`, `pca` or `none`), `query_point` and `points` (each hit plus `rank`, `x` and `y`, in [-1, 1]). Same entitlement as the list; no audit row; `503` with `code` `projection_unavailable` when the projector is down |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 
 Every entity in the list and the detail carries three short fields, each `null` when absent:

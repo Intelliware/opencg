@@ -124,6 +124,9 @@ async def lifespan(app: FastAPI):
     intent_client = build_intent_for(cfg)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
+    projector_client = httpx.AsyncClient(
+        base_url=cfg.projector.url, timeout=cfg.projector.timeout_s
+    )
     await catalog.connect()
     await audit.connect()
     await graph.connect()
@@ -145,6 +148,7 @@ async def lifespan(app: FastAPI):
     app.state.reranker = reranker
     app.state.intent = intent_client
     app.state.ingestion_client = ingestion_client
+    app.state.projector_client = projector_client
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
@@ -180,6 +184,7 @@ async def lifespan(app: FastAPI):
         if intent_client is not None:
             await intent_client.close()
         await ingestion_client.aclose()
+        await projector_client.aclose()
         await authenticator.close()
         await opa.close()
 

@@ -316,6 +316,36 @@ export interface VectorSearchResponse {
   usage?: UsageEnvelope;
 }
 
+// --- Admin: vector projection ----------------------------------------------
+
+export interface VectorProjectionRequest {
+  query: string;
+  /** 1-100, default 50. */
+  top_k?: number;
+  filters?: Record<string, unknown> | null;
+}
+
+/** A vector hit with its place on the map; coordinates are in [-1, 1]. */
+export interface VectorProjectionPoint extends VectorSearchHit {
+  parent_entity_id?: string | null;
+  chunk_index?: number | null;
+  /** 1-based position in the list `/search/vector` returns. */
+  rank: number;
+  x: number;
+  y: number;
+}
+
+export interface VectorProjectionResponse {
+  method: "umap" | "pca" | "none";
+  query_point: { x: number; y: number };
+  points: readonly VectorProjectionPoint[];
+  model: string;
+  provider: string;
+  tokens_in: number;
+  cost_usd?: number | null;
+  usage?: UsageEnvelope;
+}
+
 // --- Admin: ingestion ------------------------------------------------------
 
 export type SourceRunStatus = "scheduled" | "running" | "retrying" | "failed" | "manual";

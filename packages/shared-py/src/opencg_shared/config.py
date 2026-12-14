@@ -796,6 +796,13 @@ class UsageCfg(BaseModel):
     score: UsageScoreCfg = Field(default_factory=UsageScoreCfg)
 
 
+class ProjectorCfg(BaseModel):
+    """The projector sidecar the pipeline calls for the `/vectors` map (add-vector-projection)."""
+
+    url: str = "http://projector:8000"
+    timeout_s: float = Field(default=10.0, gt=0)
+
+
 class SandboxCfg(BaseModel):
     """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8).
 
@@ -826,8 +833,8 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+    projector: ProjectorCfg = Field(default_factory=ProjectorCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
-
     graph: GraphCfg = Field(default_factory=GraphCfg)
     enrichment: EnrichmentCfg = Field(default_factory=EnrichmentCfg)
     usage: UsageCfg = Field(default_factory=UsageCfg)
