@@ -1374,7 +1374,9 @@ To add a fault case, add a compose override under `tests/smoke/faults/` and a ta
 
 ## Audit log
 
-Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). Two endpoints read recent rows and one full record; search and legal hold follow below.
+Every retrieval writes a row to `opencg.audit_log` (range-partitioned by UTC week on `created_at`, append-only enforced by trigger). On fresh volumes, `infra/postgres/init/130_audit_partitions.sql` creates weekly partitions (`opencg.audit_log_pYYYYMMDD`, Monday 00:00 UTC to next Monday 00:00 UTC) for the current week and the next four weeks. The pipeline runs `opencg.ensure_audit_partitions(audit.partitions.weeks_ahead)` at startup and then every `audit.partitions.check_interval_hours` under a transaction-scoped Postgres advisory lock.
+
+Two endpoints read recent rows and one full record; search and legal hold follow below.
 
 ```bash
 # Both are scoped to the caller's tenant: another tenant's row is a 404.
@@ -1415,9 +1417,45 @@ curl -X POST -H "Authorization: Bearer <token>" "http://localhost:8000/audit/<au
 
 Each hold writes an `access_audit_log` row with your principal, `action = "audit.legal_hold"` and the row ID as `resource`, in the same transaction as the hold. Holding a held row returns `changed: false` and is recorded too. The smoke test holds the audit row of its own retrieval each run, so a stack you smoke-test keeps one held row per run.
 
+On an existing volume created before `130_audit_partitions.sql`, apply the script once and restart the pipeline:
+
+```bash
+make db-apply SQL=130_audit_partitions.sql
+```
+
+Rows already in `opencg.audit_log_default` are never moved or deleted; if the current week already has rows in `audit_log_default`, `ensure_audit_partitions` skips that week and starts creating partitions from next week. To pre-create additional weeks by hand, run:
+
+```sql
+SELECT * FROM opencg.ensure_audit_partitions(8);
+```
+
+### Retention of the retrieval audit log
+
+openCG never drops, detaches or deletes audit data on its own. Retention is an operator procedure guided by the read-only report `opencg.audit_partitions(<retention_days>)` (pass your configured `audit.retention_days` value; passing `0` marks nothing as past retention):
+
+1. Inspect the partitions:
+
+```sql
+SELECT * FROM opencg.audit_partitions(90);
+```
+
+2. For each partition with `past_retention = true` and `has_legal_hold = false`, detach it concurrently as its own statement outside any transaction block (do not wrap multiple detaches in `BEGIN`/`COMMIT`), and wait for it to return before moving on:
+
+```sql
+ALTER TABLE opencg.audit_log DETACH PARTITION opencg.audit_log_p20260105 CONCURRENTLY;
+```
+
+3. Archive the detached table if your records policy requires it, for example with `pg_dump -t opencg.audit_log_p20260105`.
+4. Only after the detach has returned, drop the detached table:
+
+```sql
+DROP TABLE opencg.audit_log_p20260105;
+```
+
+Never detach or drop a partition where `has_legal_hold = true`, and never drop `opencg.audit_log_default`.
+
 ## Known issues
 
-- **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
 - **CLI runs are not in the run history.** `opencg-ingest git` and `opencg-ingest source` (including `make demo-seed`) don't appear on `/ingestion`. Runs started from the admin UI, the HTTP API or a schedule are kept in Postgres.
 - **One scheduler per deployment.** The scheduler runs inside the ingestion service, and you run one ingestion service per tenant (see [One ingestion replica](#troubleshooting)), so each tenant has one scheduler. A second replica would start a second scheduler and mark the first one's live runs `interrupted`.

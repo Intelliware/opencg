@@ -371,6 +371,9 @@ services:
       OPENCG__SANDBOX__MAX_HISTORY_TURNS:
       OPENCG__SANDBOX__MAX_QUESTION_CHARS:
       OPENCG__SANDBOX__MAX_HISTORY_CHARS:
+      # Weekly audit_log partition maintenance.
+      OPENCG__AUDIT__PARTITIONS__WEEKS_AHEAD:
+      OPENCG__AUDIT__PARTITIONS__CHECK_INTERVAL_HOURS:
       # The sandbox's per-user limits live in Valkey.
       OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
       OPENCG__RETRIEVAL__RERANK__CANDIDATES:

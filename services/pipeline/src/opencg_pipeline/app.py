@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -54,7 +55,7 @@ from opencg_pipeline.stages import (
     routing,
     supersession,
 )
-from opencg_pipeline.storage import schema
+from opencg_pipeline.storage import audit_partitions, schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.graph import GraphStore
@@ -131,9 +132,16 @@ async def lifespan(app: FastAPI):
     )
     # Tests replace this with an in-process fake MCP server.
     app.state.structured_transport = None
+    partition_task = asyncio.create_task(
+        audit_partitions.maintain(app.state.audit_pool, cfg.audit.partitions),
+        name="audit-partition-maintenance",
+    )
     try:
         yield
     finally:
+        partition_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await partition_task
         if sandbox_chat is not None:
             await sandbox_chat.close()
         await limit_store.close()

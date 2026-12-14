@@ -686,7 +686,8 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-audit-partitions
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** `emphilip`
 - **Size:** S
 - **Capabilities:** entitlement-audit
 - **Depends on:** none
