@@ -6,7 +6,7 @@ This page explains how to find your way around openCG's admin UI, the web app at
 
 Every page has the same frame, so you always know where to look:
 
-- **The sidebar** on the left lists the seven pages in three groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect). The current page is highlighted.
+- **The sidebar** on the left lists the eight pages in three groups: Overview, then Explore (Graph, Vectors, Ask, Entities), then Operate (Queries, Ingestion, Connect). The current page is highlighted.
 - **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
 - **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
 - **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
@@ -20,6 +20,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
 | Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
+| Ask (`/sandbox`) | Ask a question in plain language and see how the answer was built: the tools the model called, the context it read and which document each citation came from |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
 | Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
 | Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
@@ -27,6 +28,29 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
+
+## Asking a question
+
+The Ask page shows how openCG builds an answer, so you can check where it came from. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
+
+Before your first question the page offers three examples. Pick one, or write your own. The page shows these states instead of an answer when something stops it:
+
+- **Not set up:** the answer sandbox needs a chat model that supports tool calling. [`OPERATIONS.md`](./OPERATIONS.md#answer-sandbox) says how to turn it on.
+- **Hourly limit reached:** the page says how long to wait.
+- **Already running:** you can have one question in flight at a time.
+- **The model didn't answer:** the provider failed or timed out. Ask again.
+
+Answers are plain text. Markup in an answer shows as characters, never as formatting or links. Answers come from a model and can be wrong, so check the sources.
+
+Each answer has an inspector with three tabs. On a phone it opens as a full-screen sheet from the **Inspect** button.
+
+| Tab | What it shows |
+|---|---|
+| Reasoning | Each model turn, tool call and tool result, in order. Open a step for its arguments and the exact text the model received. If the model returns its own reasoning, it appears here; openCG never writes one for it. |
+| Context window | Every block of the model's last call in order, with tokens by kind. |
+| Sources | The fragments the tools returned, grouped by tool call: label, title, source, URI, classification, score and tokens, marked cited or unused. Each links to its entity and to the audit record of the retrieval. |
+
+Click a citation such as `F1` in an answer to open Sources with that fragment highlighted. A citation with no matching fragment is marked with a question mark. Under each answer you see the model, tokens, estimated cost and time, and **Copy trace** copies every event as JSON. **New conversation** clears the history. The conversation lives in your browser tab only, so a reload clears it. The pipeline keeps the audit rows of the retrievals and no transcript.
 
 ## Connecting an AI tool
 
@@ -64,6 +88,7 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `G` then `O` | Go to Overview |
 | `G` then `G` | Go to Graph |
 | `G` then `V` | Go to Vectors |
+| `G` then `A` | Go to Ask |
 | `G` then `E` | Go to Entities |
 | `G` then `Q` | Go to Queries |
 | `G` then `I` | Go to Ingestion |

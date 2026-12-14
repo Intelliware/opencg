@@ -98,8 +98,7 @@ def _link_problems(where: str, item: Item, proposal: Path) -> list[str]:
     m = LINK_RE.search(item.fields.get("Change", ""))
     if not m or m["target"] != change_link(item.id):
         problems.append(
-            f"{where}: link the proposal: "
-            f"'- **Change:** [proposal]({change_link(item.id)})'"
+            f"{where}: link the proposal: " f"'- **Change:** [proposal]({change_link(item.id)})'"
         )
     rel = f"openspec/changes/{item.id}/proposal.md"
     if not proposal.is_file():
