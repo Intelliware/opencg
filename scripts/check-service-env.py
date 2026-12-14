@@ -58,6 +58,14 @@ BASE_COMPOSE = COMPOSE_DIR / "docker-compose.yml"
 ENV_EXAMPLE = Path(".env.example")
 KEYCLOAK_EXAMPLE = Path(".env.keycloak.example")
 
+# File-watcher settings the hot-reload overlay gives the services; their code never
+# reads them (uvicorn, Next.js and tsx do). Allowed in that overlay only.
+OVERLAY_ALLOWED = {
+    "docker-compose.hot-reload.yml": frozenset(
+        {"WATCHFILES_FORCE_POLLING", "WATCHPACK_POLLING", "CHOKIDAR_USEPOLLING"}
+    ),
+}
+
 PY_PACKAGES = {
     "opencg_shared": Path("packages/shared-py/src/opencg_shared"),
     "opencg_pipeline": Path("services/pipeline/src/opencg_pipeline"),
@@ -158,8 +166,24 @@ def environment_keys(service: dict) -> list[str]:
     return [str(item).split("=", 1)[0] for item in env]
 
 
+class ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Compose's `!reset` and `!override` tags (v2.24.0+)."""
+
+
+def _tagged(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node) if node.value else None
+
+
+ComposeLoader.add_constructor("!reset", _tagged)
+ComposeLoader.add_constructor("!override", _tagged)
+
+
 def load_compose(path: Path) -> dict:
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.load(path.read_text(), Loader=ComposeLoader) or {}
     return data.get("services") or {}
 
 
@@ -171,7 +195,7 @@ def duplicate_keys(path: Path) -> list[tuple[str, int]]:
     """
     found: list[tuple[str, int]] = []
 
-    class Loader(yaml.SafeLoader):
+    class Loader(ComposeLoader):
         pass
 
     def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -425,7 +449,7 @@ def check(root: Path) -> list[str]:
                         f"{rel}: `{name}` is given {key}, a bundled Keycloak secret from "
                         f"{KEYCLOAK_EXAMPLE}; no openCG service may receive it"
                     )
-                elif key not in reads.names:
+                elif key not in reads.names and key not in OVERLAY_ALLOWED.get(path.name, ()):
                     problems.append(
                         f"{rel}: `{name}` is given {key}, which its code doesn't read; "
                         "remove it from the service's environment:"

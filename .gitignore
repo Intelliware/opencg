@@ -24,6 +24,8 @@ htmlcov/
 # Env / secrets
 .env
 .env.keycloak
+.env.local-prod
+.env.local-prod.keycloak
 .env.local
 .env.*.local
 .env.bak*

@@ -17,6 +17,44 @@ Prometheus, Tempo, Loki and Grafana are **not** started by `make up-d`. They are
 
 First start downloads the Postgres+AGE image, the Qdrant image, the Valkey image, and the Ollama image, and then pulls the configured embedding model (~270 MB for `nomic-embed-text`). Expect 3–5 minutes on a typical laptop.
 
+## Production-shaped local stack
+
+Use this profile, `local-prod`, to see openCG run the way it must run in production, on your own machine: sign-in through OIDC only, no API keys, no dev users, and no data store reachable from the host. It is for trying and checking openCG, not a deployment: it has no TLS, no backups and no external identity provider. Banks that trial openCG usually ask to see this shape first.
+
+`local-prod` is the same compose file as `dev` plus an overlay, run as its own project (`opencg-local-prod`) with its own volumes. Its Keycloak imports the realm fresh in production mode, so it never inherits a dev realm, users or registered clients. It needs Docker Compose v2.24.0 or later and Compose service images built from your checkout.
+
+What it forces, whatever your env file says:
+
+- `OPENCG__ENVIRONMENT=production` on every openCG service and on Keycloak.
+- `OPENCG__AUTH__MODE=oidc` against the bundled Keycloak on the pipeline, ingestion, MCP server and admin UI.
+- An empty API-keys file and no MCP bearer token on the pipeline, ingestion and MCP server.
+- Keycloak starts first: the other services wait until it is healthy.
+- Only the admin UI (`3300`), the MCP server (`8481`) and Keycloak (`8580`) publish a port, on `OPENCG__BIND_ADDRESS`. Postgres, Qdrant, Valkey, Ollama, the OTel collector, OPA, the pipeline and ingestion are reachable only on the compose network. Use `docker compose -p opencg-local-prod exec ingestion ...` to run the ingestion CLI.
+- No Prometheus, Tempo or Grafana.
+
+The default host ports differ from `dev`'s, so both stacks can run side by side.
+
+Start it:
+
+1. Run `make local-prod-init`. It writes `.env.local-prod` and `.env.local-prod.keycloak` from their templates with fresh random secrets and mode `600`. It never overwrites a file and never prints a secret. The stack reads only these two files, never `.env` or `.env.keycloak`.
+2. Run `make up-local-prod`. A preflight (`scripts/check-production-env.py`) first refuses an env file that is not production-shaped, one line per problem and never a value: a `dev-only-*` value, a secret left at its public default, a missing secret, an API-keys file, a Keycloak-only setting in the app file, or a non-loopback bind address. Then it builds, starts and waits until every service is healthy.
+3. Open `http://localhost:3300` and sign in. In production mode the realm has no users: create one in the Keycloak admin console at `http://localhost:8580/admin` (user `admin`, password `OPENCG__KEYCLOAK__ADMIN_PASSWORD` from `.env.local-prod.keycloak`).
+
+Check it:
+
+- `make check-local-prod` renders the profile and fails if a guard, a port restriction or a no-source-mount rule is lost. It needs no running stack and runs in CI.
+- `make smoke-local-prod` checks the running stack: the forced settings in each container, no published port on the eight internal services, the dev users absent, `401` for a missing token or an API key, anonymous client registration refused, and a successful MCP `retrieve` with a temporary client that it creates and always deletes.
+
+Stop it with `make down-local-prod`; add `V=1` to delete its volumes too.
+
+Because it uses plain HTTP, `local-prod` keeps the bind address on loopback and the admin UI's session cookie is not marked `Secure`. A real deployment needs TLS in front of it, an identity provider you operate, and backups. Pointing `local-prod` at an external identity provider is not supported.
+
+## Hot reload
+
+`make up-hot` starts the `dev` stack with each service's `src` folder mounted read-only and run under a file watcher, so a saved change shows up without rebuilding an image. The pipeline and ingestion service restart under `uvicorn --reload`; the MCP server runs under `tsx watch` and the admin UI under `next dev`. Use it only while editing: `make up-d`, smoke, e2e, CI and the benchmark all run built images.
+
+Edits to the shared TypeScript package (`packages/shared`) still need a rebuild, because the Node services import its built output: run `docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.hot-reload.yml --profile dev build` and then `make up-hot` again. A change that works under `next dev` can still fail `next build`, so run `make up-d` before you open a pull request.
+
 ## Demo packs
 
 `make demo-up`, `make demo-seed`, `make demo-reset` and `make demo-smoke` run the wealth, payments and retail showcase: synthetic content in `demo/packs/`, demo personas in the bundled Keycloak, and per-persona scripts. All of it works only with `OPENCG__ENVIRONMENT=dev`. See [`docs/DEMO.md`](./DEMO.md).
@@ -1639,6 +1677,12 @@ SELECT pg_size_pretty(pg_total_relation_size('opencg.context_text')) AS context_
 - **`make test` can't find `pytest`, or `make lint` can't find `ruff`**: run `make bootstrap`, which installs the root `dev` dependency group (pytest, pytest-asyncio, respx, ruff) from `uv.lock`.
 - **`make e2e` says Chromium is missing**: `make bootstrap` installs it, or run `pnpm --filter @opencg/admin-ui exec playwright install chromium`. On Linux add `--with-deps` for the system libraries.
 - **Images rebuild slowly or the build context is huge**: the repo-root `.dockerignore` keeps `node_modules`, `.venv` and build output out of the context. If you vendor something large, add it there.
+
+### Production-shaped local stack
+
+- **`make up-local-prod` prints lines such as `.env.local-prod: OPENCG__POSTGRES__PASSWORD is required…`**: the preflight refuses the file before anything starts. Fix each named setting, or run `make local-prod-init` for a fresh pair of files. It never prints a value.
+- **`docker compose: v2.24.0 or later is required`**: the profile resets ports with `!reset`, which older Compose versions don't understand. Upgrade Docker Compose.
+- **`make local-prod-init` says a file already exists**: it never overwrites. Delete the file you want regenerated, and `make down-local-prod V=1` first if the stack already ran with the old secrets.
 
 ### Bundled Keycloak
 
