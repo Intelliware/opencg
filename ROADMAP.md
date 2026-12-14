@@ -385,6 +385,19 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ## Next
 
+### add-answer-sandbox
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** new: answer-sandbox, admin-ui, model-providers
+- **Depends on:** none
+- **Source:** owner request (2026-12-10)
+- **Owner:** `emphilip`
+
+**Problem:** openCG builds the context window an AI tool answers from, but nobody can watch that happen inside openCG. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used or how it reached its answer.
+
+**Scope:** an "Ask" page in the admin UI where a signed-in user chats with the configured chat model, which calls the MCP server's implemented tools in the pipeline as that user. A streamed trace shows the model's turns and tool calls, its reasoning text when the provider returns one, the exact context window with token counts, the answer with each citation tied to a fragment, and the fragments' sources with links to their entities and audit records. Rate limits, a `sandbox.chat` action and token accounting; no stored transcripts and no impersonation.
+
 ### add-preregistered-mcp-clients
 
 - **Status:** ready
@@ -396,6 +409,19 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 **Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
 
 **Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
+
+### add-mcp-connect-page
+
+- **Status:** in-progress
+- **Size:** M
+- **Capabilities:** admin-ui
+- **Depends on:** redesign-admin-ui, restrict-dynamic-client-registration
+- **Source:** owner request (2026-12-13)
+- **Owner:** `emphilip`
+
+**Problem:** connecting an AI tool is the first thing a new user does, and the admin UI covers it in one short section of `/help`: three clients, the URL, no client-ID steps and nothing for claude.ai or VS Code. The full steps live in `docs/MCP.md`, which the admin UI can't serve (it may run air-gapped), and the user has to work out which of its variants fits their deployment's sign-in mode, environment and address.
+
+**Scope:** a `/connect` page in the admin UI with per-client instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients, each with this deployment's MCP URL filled in and a copy button, and a one-click install button wherever the client has an install link (claude.ai, VS Code, Cursor; ChatGPT has none, so its button opens its plugins page with the values ready to paste). The steps follow the deployment's sign-in mode and environment: open-mode warnings and dev API keys, OAuth sign-in steps, and client-ID variants filled in from fields that never leave the browser. claude.ai is flagged when the address isn't public HTTPS. The page is reached from the sidebar, the palette, a `G` then `C` shortcut and `/help`, whose connect section shrinks to the URL and a link. `docs/MCP.md` gains VS Code. No pipeline or MCP server change.
 
 ### add-connector-framework
 
