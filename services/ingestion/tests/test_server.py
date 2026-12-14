@@ -898,6 +898,7 @@ def test_runs_requires_ingestion_read_in_oidc_mode(make_client):
     assert client.get("/runs").status_code == 403
     assert client.get("/runs/recent").status_code == 403
 
+
 def test_readyz_reports_missing_replay_schema(make_client):
     class _Conn:
         async def execute(self, _sql):

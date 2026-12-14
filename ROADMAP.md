@@ -613,11 +613,12 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-intent-classifier
 
-- **Status:** ready
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** retrieval-pipeline, model-providers
-- **Depends on:** none
+- **Depends on:** add-provider-adapters, add-benchmark-harness
 - **Source:** add-foundation 5.3
+- **Owner:** `emphilip`
 
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 

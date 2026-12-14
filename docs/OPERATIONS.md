@@ -1021,17 +1021,17 @@ Until then, retrieval works but ranks worse. Each pipeline process logs one warn
 
 ## Choosing model providers
 
-openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn it on, a reranker. Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat` and `rerank`. This section is for operators who want to run one of them somewhere other than the default.
+openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn them on, a reranker and an intent classifier ([Intent classification](#intent-classification)). Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat`, `rerank` and `intent`. This section is for operators who want to run one of them somewhere other than the default.
 
 Each endpoint has two names. The **provider** is a label: tokens, cost, errors and traces are counted under it, and prices are looked up by provider and model. The **adapter** is the client that speaks to the server. One adapter can serve many labels, so a vLLM server and OpenAI can both use the OpenAI-compatible adapter under the labels `vllm` and `openai`.
 
 | Adapter | Serves | Speaks to |
 |---|---|---|
-| `ollama` | embeddings, chat | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
-| `openai-compatible` | embeddings, chat | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
+| `ollama` | embeddings, chat, intent | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
+| `openai-compatible` | embeddings, chat, intent | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
 | `rerank-api` | rerank | `/v1/rerank`, as served by the bundled llama.cpp reranker |
 
-With no `adapter` set, embeddings and chat use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
+With no `adapter` set, embeddings, chat and intent use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
 
 **What leaves your network.** Every ingested chunk is sent to the embeddings endpoint, of every classification, confidential included, and so is every query. Chunks sent for extraction go to the chat endpoint. Point either at a hosted provider only if your data may go there. The ingestion service's `/readyz` also makes one small embedding call each time it is checked; compose's own health checks use `/healthz`, so it runs only when you or your monitoring call it.
 
@@ -1076,6 +1076,47 @@ It is off by default while the benchmark measures it. It makes no model call: it
 Two thresholds set the `weak` level. `MIN_TERM_COVERAGE` (default `0.5`) is the share of the question's words that must appear in some fragment. `MIN_DENSE_SCORE` (default `0.5`) is the closest fragment's cosine similarity. Set `MIN_DENSE_SCORE` to an empty value or `null` to turn that test off, which you must do if `qdrant.distance` is `dot`.
 
 Each retrieval adds a `pipeline.coverage` span and a `coverage` entry to the usage envelope. If the coverage query fails, the retrieval still succeeds without `coverage`, and the counter records `level="unavailable"`. To turn coverage off, remove the line from `.env` and run `make up-d` again.
+
+## Intent classification
+
+Intent classification lets a short chat-model call decide how a question is searched. A question for one exact figure leans on keyword search, and a question about a concept leans on meaning-based search. This section is for operators who want to try it.
+
+It is off by default while the benchmark measures it, and with it off no model is called and retrieval is unchanged. When it is on, every question is sent to the model you name under `providers.intent`, in addition to the embeddings endpoint. If that is a hosted model, the questions leave your network. The classifier never falls back to the `chat` endpoint, so a hosted chat model never receives questions you didn't choose to send. A local model keeps them inside the deployment.
+
+The model sees only the question and the labels and source descriptions in your configuration. It never sees fragments, who is asking or any audit data. It picks one of five labels, `lookup`, `conceptual`, `code`, `relational` or `general`, and your configuration turns the label into a plan. The plan only reorders fragments the caller may already read. Access control is unchanged, and a request's `filters` are never widened.
+
+1. Add the endpoint to `.env`: `OPENCG__PROVIDERS__INTENT__PROVIDER`, `OPENCG__PROVIDERS__INTENT__BASE_URL` and `OPENCG__PROVIDERS__INTENT__MODEL`, plus `OPENCG__PROVIDERS__INTENT__API_KEY` for a hosted one. Any chat adapter works ([Choosing model providers](#choosing-model-providers)).
+2. Add `OPENCG__RETRIEVAL__INTENT__ENABLED=true` to `.env`.
+3. Restart the pipeline with `make up-d`. With the switch on and no `providers.intent`, the pipeline refuses to start and names the setting.
+4. Ask a question through `retrieve_for_context`. Success is an `intent` entry in the result's usage, and a growing `opencg_intent_classifications_total` on the pipeline's `/metrics`.
+
+The plan table `retrieval.intent.plans` in `opencg.yaml` gives each label a `dense` and a `keyword` weight (0 to 4) and an advisory `graph_depth` (0 to 2). The weights multiply each search's contribution when the two rankings are combined. A weight of `0` skips that search, and skipping the dense one also skips the embedding call. Both weights can't be `0`.
+
+| Label | `dense` | `keyword` | `graph_depth` |
+|---|---|---|---|
+| `lookup` | 0.7 | 1.3 | 0 |
+| `conceptual` | 1.3 | 0.7 | 0 |
+| `code` | 0.8 | 1.2 | 0 |
+| `relational` | 1.0 | 1.0 | 1 |
+| `general` | 1.0 | 1.0 | 0 |
+
+`graph_depth` is recorded in the audit row for a later graph search to read; this release adds no graph lookups. `retrieval.intent.sources` maps a source label to a one-line description, and the model may name sources that probably hold the answer. Those sources get their scores multiplied by `source_boost` (default 1.5). Nothing is removed, and a request's `source` filter turns the boost off.
+
+Skip rules decide the label without a model call. List them in `retrieval.intent.rules`, in order, each with a regular expression `pattern` and an `intent`; the first match wins. For example, to send anything that looks like a code identifier to the `code` plan:
+
+```yaml
+retrieval:
+  intent:
+    rules:
+      - pattern: '\w+\.\w+\(|::|\.py\b'
+        intent: code
+```
+
+A question longer than `max_query_chars` (default 2000) skips the model too. A bad pattern or an unknown intent stops the service at start-up.
+
+If the model is slow, fails or replies with something unusable, the question is searched exactly as it is with the classifier off. A call that takes longer than `timeout_seconds` (default 5) counts as a failure. The retrieval never fails because of the classifier. The audit row's `intent_plan` records the outcome (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error` or `fallback_invalid`), the label, the weights and the model that classified, and `opencg_intent_classifications_total{tenant,intent,outcome}` counts them. The **Intent classification** row of the stage dashboard charts the outcomes. A warning in the pipeline log names the outcome and the endpoint, never the question.
+
+To turn the classifier off, remove `OPENCG__RETRIEVAL__INTENT__ENABLED` from `.env` (or set it to `false`) and restart the pipeline with `make up-d`. There is nothing to migrate back.
 
 ## Structured-data routing
 
@@ -1325,6 +1366,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
+| `opencg_intent_classifications_total` | `tenant`, `intent` (a label, or `none`), `outcome` (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error`, `fallback_invalid`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 | `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |

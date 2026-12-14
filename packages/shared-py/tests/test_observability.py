@@ -536,3 +536,19 @@ def test_document_link_counters():
     assert _sample("opencg_document_link_writes_total", {"outcome": "stale"}) >= 1
     assert _sample("opencg_document_links_changed_total", {"change": "added"}) == before_added + 3
     assert _sample("opencg_document_links_changed_total", {"change": "removed"}) >= 1
+
+
+def test_record_intent_classification_only_labels_a_configured_intent():
+    def count(intent: str) -> float:
+        return _sample(
+            "opencg_intent_classifications_total",
+            {"tenant": "intent-test", "intent": intent, "outcome": "classified"},
+        )
+
+    lookup, none, billing = count("lookup"), count("none"), count("billing")
+    metrics.record_intent_classification("intent-test", "lookup", "classified")
+    metrics.record_intent_classification("intent-test", "billing", "classified")
+    metrics.record_intent_classification("intent-test", None, "classified")
+    assert count("lookup") == lookup + 1
+    assert count("none") == none + 2
+    assert count("billing") == billing

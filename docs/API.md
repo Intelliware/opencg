@@ -29,6 +29,8 @@ Superseded document versions are left out unless the body sets `include_supersed
 
 The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
 
+With intent classification turned on ([`OPERATIONS.md`](./OPERATIONS.md#intent-classification)), `usage.by_stage` also has an `intent` entry with the classifier's model, provider and tokens (zero tokens and no model when a skip rule or a long question skipped the call). Nothing else in the request or the response changes.
+
 It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
 
 ### Answer sandbox

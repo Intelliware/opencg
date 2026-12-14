@@ -14,12 +14,24 @@ def estimate_tokens(text: str, *, tokens_per_char: float = 0.25) -> int:
     return max(1, math.ceil(len(text) * tokens_per_char))
 
 
-def reciprocal_rank_fusion(ranked_lists: list[list[str]], *, k: int = 60) -> dict[str, float]:
-    """RRF fusion: combine multiple ranked lists into a single score map."""
+def reciprocal_rank_fusion(
+    ranked_lists: list[list[str]], *, k: int = 60, weights: list[float] | None = None
+) -> dict[str, float]:
+    """RRF fusion: combine multiple ranked lists into a single score map.
+
+    `weights` (one per list, default all 1.0) multiplies each list's contribution;
+    with none, or all 1.0, the scores are those of unweighted fusion.
+    """
+    if weights is not None and len(weights) != len(ranked_lists):
+        raise ValueError("weights must have one entry per ranked list")
     scores: dict[str, float] = {}
-    for ranking in ranked_lists:
+    for i, ranking in enumerate(ranked_lists):
+        weight = 1.0 if weights is None else weights[i]
         for rank, eid in enumerate(ranking):
-            scores[eid] = scores.get(eid, 0.0) + 1.0 / (k + rank + 1)
+            contribution = 1.0 / (k + rank + 1)
+            scores[eid] = scores.get(eid, 0.0) + (
+                contribution if weight == 1.0 else weight * contribution
+            )
     return scores
 
 

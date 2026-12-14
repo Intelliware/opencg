@@ -137,6 +137,17 @@ class CoverageTerm(BaseModel):
     fragments: int
 
 
+class RetrievalPlan(BaseModel):
+    """How one query is retrieved (add-intent-classifier): fusion weights per leg
+    (0 skips the leg), preferred sources (a soft boost) and an advisory graph depth.
+    The defaults are today's retrieval. Pipeline-internal, not on the wire."""
+
+    dense: float = 1.0
+    keyword: float = 1.0
+    sources: list[str] = []
+    graph_depth: int = 0
+
+
 class Coverage(BaseModel):
     """How well the returned fragments support the query (add-answerability-check)."""
 

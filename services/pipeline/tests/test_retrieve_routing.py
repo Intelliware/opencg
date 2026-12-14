@@ -226,3 +226,34 @@ def test_policy_outage_on_routing_keeps_the_retrieval():
     assert body["fragments"]
     assert fake.requests == []
     assert audit.rows[-1]["outcome"] == "ok"
+
+
+def test_classifier_keys_replace_mvp_and_routing_is_kept():
+    from opencg_pipeline.providers import ChatResult
+
+    class _Chat:
+        model, provider = "gemma3:4b", "ollama"
+
+        async def chat(self, *, system, user, response_schema=None):
+            return ChatResult(
+                content='{"intent": "lookup"}',
+                tokens_in=10,
+                tokens_out=3,
+                model=self.model,
+                provider=self.provider,
+            )
+
+    client, audit, _, _ = _client(routing=ROUTING)
+    client.app.state.cfg = openCGConfig(
+        retrieval={"coverage": {"enabled": True}, "intent": {"enabled": True}},
+        routing={"structured": ROUTING},
+    )
+    client.app.state.intent = _Chat()
+    try:
+        _post(client)
+    finally:
+        client.app.state.intent = None
+    plan = audit.rows[-1]["intent_plan"]
+    assert plan["intent"] == "lookup" and plan["outcome"] == "classified"
+    assert plan["routing"] == {"mode": "hint", "outcome": "suggested", "server": "auto-ontology"}
+    assert "mvp" not in plan

@@ -1,9 +1,10 @@
 """Stage 3 (thin MVP): hybrid retrieval = dense (Qdrant) + lexical (Postgres FTS),
 fused with Reciprocal Rank Fusion.
 
-There is no intent classification or rerank yet. With entitlement backfill
-(improve-retrieval-basics, design D5) this stage returns more than top_k fused
-candidates and the entitle stage keeps the first top_k allowed ones.
+The intent stage's plan sets the dense and keyword leg weights and boosts fragments
+from its preferred sources; the default plan is plain RRF. Rerank runs later. With
+entitlement backfill (improve-retrieval-basics, design D5) this stage returns more
+than top_k fused candidates and the entitle stage keeps the first top_k allowed ones.
 """
 
 from __future__ import annotations
@@ -111,6 +112,12 @@ class RetrievalOptions:
     profile_name: str | None = None
     profile_fingerprint: str | None = None
     filters: dict[str, list[str]] = field(default_factory=dict)
+    # The intent plan (add-intent-classifier): fusion weights per leg (0 skips the leg)
+    # and a soft boost for preferred sources. Defaults are today's retrieval.
+    dense_weight: float = 1.0
+    keyword_weight: float = 1.0
+    boost_sources: frozenset[str] = frozenset()
+    source_boost: float = 1.0
 
 
 FILTER_KEYS = ("source", "classification")
@@ -188,6 +195,8 @@ async def run(
     # Dense leg: embed query, search Qdrant. Lexical leg: Postgres FTS+trgm.
     # Both run in parallel.
     async def dense_leg() -> tuple[list[VectorHit], int, list[str], int, str, str, float | None]:
+        if opts.dense_weight <= 0:  # the plan skips this leg: no embedding, no search
+            return [], 0, [], 0, embeddings.model, embeddings.provider, None
         emb = await embeddings.embed(f"{opts.query_prefix}{query}")
         hits = await vector.search(
             sources=None, vector=emb.vector, limit=overfetch_limit(n), filters=vector_filters
@@ -200,6 +209,8 @@ async def run(
         return kept, dropped, collections, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
 
     async def lexical_leg() -> list[CatalogHit]:
+        if opts.keyword_weight <= 0:
+            return []
         return await catalog.lexical_search(
             tenant=tenant,
             query=query,
@@ -224,7 +235,11 @@ async def run(
 
     dense_ranking = [h.entity_id for h in dense_hits]
     lexical_ranking = [h.entity_id for h in lexical_hits]
-    fused = reciprocal_rank_fusion([dense_ranking, lexical_ranking])
+    weighted = (opts.dense_weight, opts.keyword_weight) != (1.0, 1.0)
+    fused = reciprocal_rank_fusion(
+        [dense_ranking, lexical_ranking],
+        weights=[opts.dense_weight, opts.keyword_weight] if weighted else None,
+    )
 
     # Build a lookup over both result sets so we have full text + metadata.
     lookup: dict[str, Candidate] = {}
@@ -258,6 +273,13 @@ async def run(
             classification=c.classification,
             via=["lexical"],
         )
+
+    # A preferred source only reorders: no candidate is removed, and a caller's
+    # `source` filter always wins over the plan's preference.
+    if opts.boost_sources and "source" not in opts.filters:
+        for c in lookup.values():
+            if c.source in opts.boost_sources:
+                c.score *= opts.source_boost
 
     candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:n]
 

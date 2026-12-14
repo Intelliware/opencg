@@ -42,8 +42,8 @@ from opencg_pipeline import admin_routes, audit_routes, security
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import EmbeddingProvider, OllamaChat, Reranker
-from opencg_pipeline.registry import build_chat, build_embeddings, build_reranker
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, OllamaChat, Reranker
+from opencg_pipeline.registry import build_chat, build_embeddings, build_intent, build_reranker
 from opencg_pipeline.sandbox import routes as sandbox_routes
 from opencg_pipeline.sandbox.limits import SandboxLimiter, ValkeyLimitStore
 from opencg_pipeline.sandbox.valkey import Valkey
@@ -54,6 +54,7 @@ from opencg_pipeline.stages import (
     entitle,
     hybrid_retrieval,
     identity,
+    intent,
     rerank,
     routing,
     supersession,
@@ -70,6 +71,24 @@ configure_logging("opencg-pipeline")
 log = logging.getLogger(__name__)
 
 _VERSION = "0.0.0"
+
+
+def build_intent_for(cfg: openCGConfig) -> ChatProvider | None:
+    """The intent client when the classifier is on; None when it is off.
+
+    Raises at start-up when it is on and `providers.intent` is unset: falling back to
+    `providers.chat` would send every query to that (often hosted) endpoint unasked.
+    """
+    if not cfg.retrieval.intent.enabled:
+        return None
+    endpoint = cfg.endpoint_for("intent")
+    if endpoint is None:
+        raise RuntimeError(
+            "retrieval.intent.enabled is true but providers.intent is not set; set "
+            "OPENCG__PROVIDERS__INTENT__BASE_URL and OPENCG__PROVIDERS__INTENT__MODEL "
+            "(the classifier never uses providers.chat)"
+        )
+    return build_intent(endpoint, cfg.retrieval.intent.timeout_seconds)
 
 
 @asynccontextmanager
@@ -101,6 +120,7 @@ async def lifespan(app: FastAPI):
     )
     embeddings = build_embeddings(cfg)
     reranker = build_reranker(cfg.endpoint_for("rerank"), cfg.retrieval.rerank)
+    intent_client = build_intent_for(cfg)
     ingestion_url = os.environ.get("OPENCG__INGESTION__URL", "http://ingestion:8100")
     ingestion_client = httpx.AsyncClient(base_url=ingestion_url, timeout=30.0)
     await catalog.connect()
@@ -122,6 +142,7 @@ async def lifespan(app: FastAPI):
     app.state.vector = vector
     app.state.embeddings = embeddings
     app.state.reranker = reranker
+    app.state.intent = intent_client
     app.state.ingestion_client = ingestion_client
     app.state.authenticator = authenticator
     app.state.opa = opa
@@ -155,6 +176,8 @@ async def lifespan(app: FastAPI):
         await embeddings.close()
         if reranker is not None:
             await reranker.close()
+        if intent_client is not None:
+            await intent_client.close()
         await ingestion_client.aclose()
         await authenticator.close()
         await opa.close()
@@ -325,6 +348,7 @@ async def retrieve_core(
     filters: dict[str, list[str]],
     include_superseded: bool = False,
     stage: str = "hybrid_retrieval",
+    plan: intent.RetrievalPlan | None = None,
 ) -> RetrievalCoreResult:
     """Run hybrid retrieval -> entitle -> assemble without writing an audit row."""
     cfg: openCGConfig = state.cfg
@@ -365,6 +389,16 @@ async def retrieve_core(
                 profile_name=profile.name,
                 profile_fingerprint=profile.document_fingerprint,
                 filters=filters,
+                **(
+                    {
+                        "dense_weight": plan.dense,
+                        "keyword_weight": plan.keyword,
+                        "boost_sources": frozenset(plan.sources),
+                        "source_boost": cfg.retrieval.intent.source_boost,
+                    }
+                    if plan
+                    else {}
+                ),
             ),
         )
         span.set_attribute("dense_count", retr_tel["dense_count"])
@@ -635,6 +669,19 @@ async def retrieve_audited(
         observe_stage("identity", time.perf_counter() - t0)
         by_stage.append(StageUsage(stage="identity", latency_ms=_elapsed_ms(t0)))
 
+        # ----- Stage 2: intent (off by default; fails open to today's retrieval) ---
+        intent_out: intent.IntentOutcome | None = None
+        if cfg.retrieval.intent.enabled:
+            intent_out, intent_usage = await intent.stage(
+                tracer=tracer,
+                correlation_id=cid,
+                tenant=ident.tenant,
+                client=getattr(app.state, "intent", None),
+                settings=cfg.retrieval.intent,
+                query=req.query,
+            )
+            by_stage.append(intent_usage)
+
         try:
             core = await retrieve_core(
                 app.state,
@@ -648,10 +695,17 @@ async def retrieve_audited(
                 filters=filters,
                 include_superseded=req.include_superseded,
                 stage="hybrid_retrieval",
+                plan=intent_out.plan if intent_out else None,
             )
         except _EntitlePolicyUnavailable as exc:
             await _write_error_audit(
-                audit, req, auth.auth_method, "policy_unavailable", request_start, exc.candidates
+                audit,
+                req,
+                auth.auth_method,
+                "policy_unavailable",
+                request_start,
+                exc.candidates,
+                intent_out,
             )
             raise security.policy_unavailable_response(
                 security.SERVICE, security.route_action_of(request)
@@ -707,17 +761,19 @@ async def retrieve_audited(
             "tool": req.tool,
             "query": req.query,
             "intent_plan": {
-                "mvp": "hybrid_only",
+                **_intent_plan(intent_out, routed.audit),
                 "request": {
                     "top_k": core.top_k,
                     "token_budget": core.token_budget,
                     "filters": core.filters,
                     "include_superseded": req.include_superseded,
                 },
-                **({"routing": routed.audit} if routed.audit else {}),
             },
             "retriever_versions": core.retriever_versions,
-            "model_versions": core.model_versions,
+            "model_versions": {
+                **core.model_versions,
+                **({"intent": intent_out.model} if intent_out and intent_out.used_model else {}),
+            },
             "vector_collection": core.vector_collection,
             "vector_snapshot_id": core.vector_snapshot_id,
             "candidate_ids": [c.entity_id for c in core.candidates],
@@ -793,6 +849,15 @@ def _annotate_decisions(
             decision["original_tokens"] = compressed.truncated[entity_id]
 
 
+def _intent_plan(intent_out: intent.IntentOutcome | None, routing: dict | None = None) -> dict:
+    """The audit row's `intent_plan`, built once (design D9, D11): the classifier's keys
+    replace the `mvp` marker when the stage ran, and `routing` is added when it triggered."""
+    plan = intent_out.audit() if intent_out else {"mvp": "hybrid_only"}
+    if routing:
+        plan["routing"] = routing
+    return plan
+
+
 async def _write_error_audit(
     audit: AuditStore,
     req: RetrievalRequest,
@@ -800,8 +865,11 @@ async def _write_error_audit(
     error_code: str,
     started: float,
     candidates: list | None = None,
+    intent_out: intent.IntentOutcome | None = None,
 ) -> None:
-    """Fail-closed retrieval still leaves an audit row (outcome = error, no fragments)."""
+    """Fail-closed retrieval still leaves an audit row (outcome = error, no fragments).
+
+    `intent_out` is set only for rows written after the intent stage ran."""
     await audit.write(
         {
             "correlation_id": req.correlation_id,
@@ -810,8 +878,13 @@ async def _write_error_audit(
             "roles": list(req.identity.roles),
             "tool": req.tool,
             "query": req.query,
-            "intent_plan": {"mvp": "hybrid_only"},
+            "intent_plan": _intent_plan(intent_out),
             "retriever_versions": _retriever_versions(app.state.cfg, req),
+            **(
+                {"model_versions": {"intent": intent_out.model}}
+                if intent_out and intent_out.used_model
+                else {}
+            ),
             "candidate_ids": [c.entity_id for c in candidates or []],
             "candidate_decisions": [],
             "final_entity_ids": [],
