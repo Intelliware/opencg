@@ -339,7 +339,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 
 ### add-agent-sandbox
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** new: agent-sandbox, answer-sandbox, admin-ui
 - **Depends on:** add-answer-sandbox
