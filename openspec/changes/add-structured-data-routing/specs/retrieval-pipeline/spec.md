@@ -275,8 +275,9 @@ When routing triggered, the `/retrieve` audit row's `intent_plan` SHALL include 
 
 #### Scenario: Not triggered
 
-- **WHEN** routing is enabled and does not trigger
+- **WHEN** routing is enabled and does not trigger, and `retrieval.intent.enabled` is false
 - **THEN** the audit row's `intent_plan` is `{"mvp": "hybrid_only"}`
+- **AND** with `retrieval.intent.enabled` true, `intent_plan` holds the classifier's keys and no `routing`
 
 ### Requirement: Routing tracing, usage and counter
 

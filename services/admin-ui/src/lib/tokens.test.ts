@@ -122,6 +122,8 @@ function contrast(theme: Record<string, string>, fg: string, bg: string): number
  *  hover surface (`--accent`), so text keeps its ratio while hovered. */
 const SURFACES = ["bg", "bg-subtle", "panel", "elevated"];
 
+const COMMUNITY_TOKENS = Array.from({ length: 8 }, (_, i) => `community-${i + 1}`);
+
 /** [foreground, backgrounds, minimum ratio, why]. */
 const PAIRS: Array<[string, string[], number, string]> = [
   // Body text
@@ -154,6 +156,12 @@ const PAIRS: Array<[string, string[], number, string]> = [
   ["chart-3", ["bg", "panel"], 3, "chart series"],
   ["chart-4", ["bg", "panel"], 3, "chart series"],
   ["chart-5", ["bg", "panel"], 3, "chart series"],
+  // Graph communities: each fill against the map's surface, and the colour
+  // that reads on it (legend chip text, node border).
+  ...COMMUNITY_TOKENS.flatMap((n): Array<[string, string[], number, string]> => [
+    [n, ["bg", "panel"], 3, "community fill on the map surface"],
+    [`${n}-fg`, [n], 3, "community label and border on its fill"],
+  ]),
 ];
 
 const THEMES: Array<[string, Record<string, string>]> = [

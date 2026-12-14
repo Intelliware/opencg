@@ -48,7 +48,7 @@ function GraphTabs({ tab }: { tab: string }) {
   );
 }
 
-export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; concept?: string; search?: string; focus?: string; depth?: string; candidates?: string }> }) {
+export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; concept?: string; search?: string; focus?: string; community?: string; depth?: string; candidates?: string }> }) {
   const params = await searchParams;
   // `concept` is the short form the Chat page links with.
   const conceptId = params.concept_id || params.concept;
@@ -109,9 +109,10 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
           <div>
             <h2 className="mb-2 text-lg font-semibold">Map</h2>
             <GraphExplorer
-              initialFocus={params.focus || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
+              initialFocus={params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
               initialDepth={depth}
               initialCandidates={includeCandidates}
+              initialCommunity={params.community || null}
             />
           </div>
         ) : (

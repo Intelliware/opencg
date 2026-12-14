@@ -1,0 +1,11 @@
+groups:
+  - name: opencg
+    rules:
+      - alert: OpencgGoodAlert
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "missing"
+          description: "missing"
+          runbook: "docs/OPERATIONS.md#does-not-exist"

@@ -8,12 +8,15 @@ The standard metric set (see the `observability` capability):
   opencg_cost_unpriced_tokens_total{provider,model}
   opencg_provider_errors_total{provider,error_code}
   opencg_audit_writes_total{log,outcome}
+  opencg_audit_partitions_created_total
+  opencg_audit_partition_errors_total{reason}
   opencg_ingestion_runs_total{connector,status}
   opencg_ingestion_documents_total{connector}
   opencg_ingestion_chunks_total{connector}
   opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_ingestion_retries_total{connector}
+  opencg_ingestion_run_record_errors_total{op}
   opencg_ingestion_skipped_total{connector,reason}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
@@ -23,12 +26,24 @@ The standard metric set (see the `observability` capability):
   opencg_understanding_errors_total{reason}
   opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
+  opencg_policy_unavailable_total{service,action}
   opencg_retrieval_profile_mismatch_total{tenant}
   opencg_sandbox_turns_total{outcome}
   opencg_sandbox_agent_runs_total{outcome}
   opencg_retrieval_superseded_total{tenant,action}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
+  opencg_audit_replays_total{mode,outcome}
+  opencg_enrichment_events_total{event,outcome}
+  opencg_enrichment_jobs_total{job,outcome}
+  opencg_enrichment_errors_total{job,reason}
+  opencg_enrichment_job_duration_seconds{job}              histogram
+  opencg_freshness_transitions_total{to_state}
+  opencg_feedback_total{rating,outcome}
+  opencg_retrieval_usage_boosted_total{outcome}
+  opencg_projection_requests_total{method,outcome}         projector sidecar
+  opencg_projection_seconds{method}                        histogram, projector sidecar
+  opencg_projection_calls_total{outcome}                   pipeline: ok, empty, unavailable
 
 Multiprocess mode: when `PROMETHEUS_MULTIPROC_DIR` is set (the ingestion
 container sets it so one-shot CLI runs are counted), every process writes its
@@ -56,6 +71,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from opencg_shared import pricing
+from opencg_shared.config import INTENT_LABELS
 
 MULTIPROC_ENV = "PROMETHEUS_MULTIPROC_DIR"
 
@@ -104,6 +120,17 @@ AUDIT_WRITES = Counter(
     labelnames=("log", "outcome"),
     registry=REGISTRY,
 )
+AUDIT_PARTITIONS_CREATED = Counter(
+    "opencg_audit_partitions_created_total",
+    "Weekly retrieval audit_log partitions created by scheduled maintenance.",
+    registry=REGISTRY,
+)
+AUDIT_PARTITION_ERRORS = Counter(
+    "opencg_audit_partition_errors_total",
+    "Retrieval audit_log partition maintenance failures by reason.",
+    labelnames=("reason",),
+    registry=REGISTRY,
+)
 INGESTION_RUNS = Counter(
     "opencg_ingestion_runs_total",
     "Ingestion runs by connector and final status.",
@@ -141,6 +168,12 @@ INGESTION_RETRIES = Counter(
     labelnames=("connector",),
     registry=REGISTRY,
 )
+INGESTION_RUN_RECORD_ERRORS = Counter(
+    "opencg_ingestion_run_record_errors_total",
+    "Failed writes to the ingestion run history, by operation (add, update, recover, prune).",
+    labelnames=("op",),
+    registry=REGISTRY,
+)
 INGESTION_SKIPPED = Counter(
     "opencg_ingestion_skipped_total",
     "Source items an ingestion run skipped, by reason.",
@@ -151,6 +184,12 @@ AUTH_FAILURES = Counter(
     "opencg_auth_failures_total",
     "Failed authentications by service and reason.",
     labelnames=("service", "reason"),
+    registry=REGISTRY,
+)
+POLICY_UNAVAILABLE = Counter(
+    "opencg_policy_unavailable_total",
+    "Requests answered 503 policy_unavailable by service and route action.",
+    labelnames=("service", "action"),
     registry=REGISTRY,
 )
 EXTRACTOR_EDGES = Counter(
@@ -194,6 +233,51 @@ UNDERSTANDING_RATINGS = Counter(
 )
 
 
+ENRICHMENT_EVENTS = Counter(
+    "opencg_enrichment_events_total",
+    "Ingest events published to the enrichment stream, by event and outcome (published, error).",
+    labelnames=("event", "outcome"),
+    registry=REGISTRY,
+)
+ENRICHMENT_JOBS = Counter(
+    "opencg_enrichment_jobs_total",
+    "Enrichment job deliveries by job and outcome (ok, skipped, retry, dead_letter; error for a failed schedule run).",
+    labelnames=("job", "outcome"),
+    registry=REGISTRY,
+)
+ENRICHMENT_ERRORS = Counter(
+    "opencg_enrichment_errors_total",
+    "Enrichment documents that failed for good, by job and reason.",
+    labelnames=("job", "reason"),
+    registry=REGISTRY,
+)
+ENRICHMENT_JOB_DURATION = Histogram(
+    "opencg_enrichment_job_duration_seconds",
+    "Enrichment job handler duration.",
+    labelnames=("job",),
+    registry=REGISTRY,
+)
+FRESHNESS_TRANSITIONS = Counter(
+    "opencg_freshness_transitions_total",
+    "Entities moved between freshness states by the sweep.",
+    labelnames=("to_state",),
+    registry=REGISTRY,
+)
+
+FEEDBACK = Counter(
+    "opencg_feedback_total",
+    "Feedback submissions by rating and outcome (ok, not_found, not_in_retrieval, invalid, error).",
+    labelnames=("rating", "outcome"),
+    registry=REGISTRY,
+)
+USAGE_BOOSTED = Counter(
+    "opencg_retrieval_usage_boosted_total",
+    "Usage boost, per candidate: boosted or unscored; error once per failed score read.",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
 KIND_INDUCTION = Counter(
     "opencg_kind_induction_total",
     "Kind induction passes by outcome (ok, skipped, error).",
@@ -206,6 +290,36 @@ KIND_ASSIGNMENTS = Counter(
     labelnames=("mode", "outcome"),
     registry=REGISTRY,
 )
+PROJECTION_REQUESTS = Counter(
+    "opencg_projection_requests_total",
+    "Projector sidecar requests by method (umap, pca, none) and outcome "
+    "(ok, invalid, error); the method is empty for invalid.",
+    labelnames=("method", "outcome"),
+    registry=REGISTRY,
+)
+PROJECTION_SECONDS = Histogram(
+    "opencg_projection_seconds",
+    "Projector sidecar time to project one request, by method.",
+    labelnames=("method",),
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+    registry=REGISTRY,
+)
+PROJECTION_CALLS = Counter(
+    "opencg_projection_calls_total",
+    "Pipeline vector projections by outcome (ok, empty, unavailable).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
+def record_projection_request(method: str, outcome: str, seconds: float | None = None) -> None:
+    PROJECTION_REQUESTS.labels(method=method, outcome=outcome).inc()
+    if seconds is not None:
+        PROJECTION_SECONDS.labels(method=method).observe(seconds)
+
+
+def record_projection_call(outcome: str) -> None:
+    PROJECTION_CALLS.labels(outcome=outcome).inc()
 
 
 def record_kind_induction(outcome: str) -> None:
@@ -215,6 +329,29 @@ def record_kind_induction(outcome: str) -> None:
 def record_kind_assignment(mode: str, outcome: str, count: int = 1) -> None:
     if count > 0:
         KIND_ASSIGNMENTS.labels(mode=mode, outcome=outcome).inc(count)
+
+
+COMMUNITY_RUNS = Counter(
+    "opencg_community_runs_total",
+    "Community detection runs by tenant and outcome (succeeded, skipped, failed).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+COMMUNITY_SUMMARIES = Counter(
+    "opencg_community_summaries_total",
+    "Community summaries by tenant and outcome (generated, reused, skipped, error).",
+    labelnames=("tenant", "outcome"),
+    registry=REGISTRY,
+)
+
+
+def record_community_run(tenant: str, outcome: str) -> None:
+    COMMUNITY_RUNS.labels(tenant=tenant, outcome=outcome).inc()
+
+
+def record_community_summary(tenant: str, outcome: str, count: int = 1) -> None:
+    if count > 0:
+        COMMUNITY_SUMMARIES.labels(tenant=tenant, outcome=outcome).inc(count)
 
 
 OSSIE_IMPORTS = Counter(
@@ -237,6 +374,14 @@ PROFILE_MISMATCH = Counter(
 )
 
 
+AUDIT_REPLAYS = Counter(
+    "opencg_audit_replays_total",
+    "Audit replay calls by mode (reconstruct, rerun) and outcome.",
+    labelnames=("mode", "outcome"),
+    registry=REGISTRY,
+)
+
+
 SANDBOX_TURNS = Counter(
     "opencg_sandbox_turns_total",
     "Answer sandbox questions by outcome (answered, abstained, error, rate_limited).",
@@ -253,10 +398,24 @@ SANDBOX_AGENT_RUNS = Counter(
 )
 
 
+def record_audit_replay(mode: str, outcome: str) -> None:
+    AUDIT_REPLAYS.labels(mode=mode, outcome=outcome).inc()
+
+
 COVERAGE = Counter(
     "opencg_retrieval_coverage_total",
     "Retrievals by answerability coverage level (unavailable: the coverage query failed).",
     labelnames=("tenant", "level"),
+    registry=REGISTRY,
+)
+
+
+INTENT_CLASSIFICATIONS = Counter(
+    "opencg_intent_classifications_total",
+    "Intent classifications by label and outcome (classified, rule, skipped_long, "
+    "fallback_timeout, fallback_error, fallback_invalid). intent is a configured label, "
+    "or none on every fallback and skipped_long.",
+    labelnames=("tenant", "intent", "outcome"),
     registry=REGISTRY,
 )
 
@@ -301,6 +460,13 @@ def record_coverage(tenant: str, level: str) -> None:
     COVERAGE.labels(tenant=tenant, level=level).inc()
 
 
+def record_intent_classification(tenant: str, intent: str | None, outcome: str) -> None:
+    """Count one classification. Only a configured label is a label value, so the
+    model's raw text can never create a series."""
+    label = intent if intent in INTENT_LABELS else "none"
+    INTENT_CLASSIFICATIONS.labels(tenant=tenant, intent=label, outcome=outcome).inc()
+
+
 def record_structured_routing(tenant: str, outcome: str) -> None:
     STRUCTURED_ROUTING.labels(tenant=tenant, outcome=outcome).inc()
 
@@ -331,6 +497,10 @@ def record_auth_failure(service: str, reason: str) -> None:
     AUTH_FAILURES.labels(service=service, reason=reason).inc()
 
 
+def record_policy_unavailable(service: str, action: str) -> None:
+    POLICY_UNAVAILABLE.labels(service=service, action=action).inc()
+
+
 def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0) -> None:
     """One document's link import: its outcome and the links it added and removed."""
     DOCUMENT_LINK_WRITES.labels(outcome=outcome).inc()
@@ -338,6 +508,27 @@ def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0
         DOCUMENT_LINKS_CHANGED.labels(change="added").inc(added)
     if removed:
         DOCUMENT_LINKS_CHANGED.labels(change="removed").inc(removed)
+
+
+def record_enrichment_event(event: str, outcome: str) -> None:
+    ENRICHMENT_EVENTS.labels(event=event, outcome=outcome).inc()
+
+
+def record_enrichment_job(job: str, outcome: str) -> None:
+    ENRICHMENT_JOBS.labels(job=job, outcome=outcome).inc()
+
+
+def record_enrichment_error(job: str, reason: str) -> None:
+    ENRICHMENT_ERRORS.labels(job=job, reason=reason).inc()
+
+
+def observe_enrichment_job(job: str, seconds: float) -> None:
+    ENRICHMENT_JOB_DURATION.labels(job=job).observe(seconds)
+
+
+def record_freshness_transition(to_state: str, count: int) -> None:
+    if count:
+        FRESHNESS_TRANSITIONS.labels(to_state=to_state).inc(count)
 
 
 def record_audit_write(log: str, outcome: str, count: int = 1) -> None:
@@ -367,6 +558,10 @@ def record_ingestion_run(
 def record_ingestion_skip(*, connector: str, reason: str, count: int = 1) -> None:
     if count:
         INGESTION_SKIPPED.labels(connector=connector, reason=reason).inc(count)
+
+
+def record_run_record_error(op: str) -> None:
+    INGESTION_RUN_RECORD_ERRORS.labels(op=op).inc()
 
 
 def record_ingestion_retry(*, connector: str) -> None:

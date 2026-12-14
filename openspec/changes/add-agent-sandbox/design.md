@@ -81,7 +81,7 @@ The roles from the Chat page still apply. A node reached by `lookup_graph` or `t
 
 ### D7. `lookup_graph` joins the sandbox
 
-`lookup_graph` resolves a name or document to graph IDs, under entitlement. Without it, an agent can only reach the graph from IDs it already has, so it can't start from the input's words. Adding its handler to the sandbox's executor, with the same OPA action as the MCP server, also offers it on the Chat page. That is intended: both pages offer what an MCP client gets.
+`lookup_graph` resolves a name or document to graph IDs, under entitlement. Without it, an agent can only reach the graph from IDs it already has, so it can't start from the input's words. Adding its handler to the sandbox's executor, with the same OPA action as the MCP server, also offers it on the Chat page. That is intended: both pages offer what an MCP client gets, with one exception. `submit_feedback` is implemented but never offered: it writes usage signals that feed ranking, so a model calling it on a test page would change what retrieval returns for everyone.
 
 ### D8. Access and limits
 

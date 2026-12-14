@@ -360,3 +360,116 @@ async def load_vocabulary(catalog: CatalogStore, tenant: str) -> list[str]:
             list(IMPORT_ONLY_TYPES),
         )
     return [r["name"] for r in rows]
+
+
+INFERRED_ACTOR = "enrichment-worker"
+
+
+async def write_inferred_edges(
+    *,
+    catalog: CatalogStore,
+    tenant: str,
+    relations: list[Any],
+    extractor_version: str,
+    chunks: dict[str, tuple[str, str]],
+) -> tuple[int, int]:
+    """Write cross-chunk relations between existing concepts (add-background-enrichment D7).
+
+    Creates no concepts. A new edge is a `candidate` with its AGE reflection and
+    a graph audit row (actor `enrichment-worker`). An existing edge, in any
+    state, only gains evidence: its state, confidence and `extractor_version`
+    stay as they are, and it gets no reflection or audit row. `chunks` maps each
+    chunk id to its (content_hash, classification). Returns (new_edges,
+    evidence_rows_added). One transaction, so a failure writes nothing.
+    """
+    from opencg_pipeline.storage.graph import _insert_graph_audit
+    from opencg_shared.metrics import record_audit_write
+
+    new_edges = evidence_added = 0
+    async with catalog._require_pool().acquire() as conn, conn.transaction():
+        for r in relations:
+            edge_id = _edge_uuid(tenant, r.from_concept_id, r.relation, r.to_concept_id)
+            inserted = await conn.fetchval(
+                """
+                INSERT INTO opencg.relationship_edge (
+                  edge_id, tenant, type, from_concept_id, to_concept_id,
+                  state, confidence, extractor_version
+                ) VALUES ($1, $2, $3, $4, $5, 'candidate', $6, $7)
+                ON CONFLICT (tenant, from_concept_id, type, to_concept_id) DO NOTHING
+                RETURNING edge_id::text
+                """,
+                edge_id,
+                tenant,
+                r.relation,
+                r.from_concept_id,
+                r.to_concept_id,
+                float(r.confidence),
+                extractor_version,
+            )
+            if inserted is not None:
+                new_edges += 1
+                await reflect_edge(
+                    conn,
+                    edge_id=inserted,
+                    tenant=tenant,
+                    relationship_type=r.relation,
+                    from_concept_id=r.from_concept_id,
+                    to_concept_id=r.to_concept_id,
+                    state="candidate",
+                    confidence=float(r.confidence),
+                )
+                await _insert_graph_audit(
+                    conn,
+                    actor=INFERRED_ACTOR,
+                    tenant=tenant,
+                    target_kind="edge",
+                    target_id=inserted,
+                    from_state=None,
+                    to_state="candidate",
+                    reason="relationship inference",
+                    before=None,
+                    after={
+                        "type": r.relation,
+                        "from_concept_id": r.from_concept_id,
+                        "to_concept_id": r.to_concept_id,
+                        "confidence": float(r.confidence),
+                        "extractor_version": extractor_version,
+                    },
+                )
+                record_audit_write("graph", "ok")
+                stored_id = inserted
+            else:
+                stored_id = await conn.fetchval(
+                    """SELECT edge_id::text FROM opencg.relationship_edge
+                       WHERE tenant = $1 AND from_concept_id = $2 AND type = $3
+                         AND to_concept_id = $4""",
+                    tenant,
+                    r.from_concept_id,
+                    r.relation,
+                    r.to_concept_id,
+                )
+            for chunk_id in r.chunk_ids:
+                content_hash, classification = chunks[chunk_id]
+                added = await conn.fetchval(
+                    """
+                    INSERT INTO opencg.relationship_evidence (
+                      edge_id, entity_id, span, extractor_version, confidence,
+                      entity_content_hash, entity_classification
+                    )
+                    SELECT $1, $2, $3, $4, $5, $6, $7
+                    WHERE NOT EXISTS (
+                      SELECT 1 FROM opencg.relationship_evidence
+                      WHERE edge_id = $1 AND entity_id = $2 AND extractor_version = $4
+                        AND entity_content_hash = $6)
+                    RETURNING 1
+                    """,
+                    stored_id,
+                    chunk_id,
+                    r.evidence_span,
+                    extractor_version,
+                    float(r.confidence),
+                    content_hash,
+                    classification,
+                )
+                evidence_added += 1 if added else 0
+    return new_edges, evidence_added

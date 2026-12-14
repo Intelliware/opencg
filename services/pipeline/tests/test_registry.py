@@ -154,6 +154,72 @@ async def test_self_contained_embeddings_endpoint(monkeypatch):
     )
 
 
+# --- the intent client ------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_intent_client_is_a_local_ollama_chat(monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "gemma3:4b")
+    client = await _closed(app_module.build_intent_for(load_config(SHIPPED)))
+    assert type(client) is OllamaChat
+    assert (client.provider, client.model, client._base) == (
+        "ollama",
+        "gemma3:4b",
+        "http://ollama:11434",
+    )
+
+
+@pytest.mark.asyncio
+async def test_intent_client_on_an_openai_compatible_server(monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__ADAPTER", "openai-compatible")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__PROVIDER", "vllm")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "http://vllm:8000/v1")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "qwen3-8b")
+    client = await _closed(app_module.build_intent_for(load_config(SHIPPED)))
+    assert type(client) is OpenAICompatibleChat
+    assert (client.provider, client.model, client._base) == (
+        "vllm",
+        "qwen3-8b",
+        "http://vllm:8000/v1",
+    )
+
+
+def test_classifier_on_without_an_endpoint_refuses_to_start_even_with_chat_set(monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    cfg = load_config(SHIPPED)
+    assert cfg.endpoint_for("chat") is not None  # the chat endpoint must not stand in
+    with pytest.raises(RuntimeError, match="providers.intent"):
+        app_module.build_intent_for(cfg)
+
+
+def test_no_intent_client_while_the_classifier_is_off(monkeypatch):
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "gemma3:4b")
+    assert app_module.build_intent_for(load_config(SHIPPED)) is None
+
+
+@pytest.mark.asyncio
+async def test_intent_logs_its_own_line_even_with_the_chat_model(monkeypatch, caplog):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__PROVIDER", "ollama-cloud")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "https://ollama.com")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "gemma4:31b")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__API_KEY", KEY)
+    cfg = load_config(SHIPPED)
+    with caplog.at_level(logging.INFO, logger="opencg_pipeline.registry"):
+        await _closed(registry.build_chat(cfg.endpoint_for("chat")))
+        await _closed(app_module.build_intent_for(cfg))
+    lines = [r.getMessage() for r in caplog.records if r.name == "opencg_pipeline.registry"]
+    assert lines == [
+        "chat: ollama-cloud:gemma4:31b (adapter ollama)",
+        "intent: ollama-cloud:gemma4:31b (adapter ollama)",
+    ]
+    assert all(KEY not in line for line in lines)
+
+
 # --- the log line ----------------------------------------------------------------
 
 
@@ -249,3 +315,13 @@ async def test_readyz_reports_a_self_contained_embeddings_client(monkeypatch):
     )
     text = repr(body)
     assert "http://" not in text and KEY not in text
+
+
+@pytest.mark.asyncio
+async def test_intent_client_timeout_outlasts_the_classifier_timeout(monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__TIMEOUT_SECONDS", "90")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("OPENCG__PROVIDERS__INTENT__MODEL", "gemma3:4b")
+    client = await _closed(app_module.build_intent_for(load_config(SHIPPED)))
+    assert client._client.timeout.read >= 90

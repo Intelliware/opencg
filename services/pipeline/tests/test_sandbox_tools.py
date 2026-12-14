@@ -26,7 +26,11 @@ def test_offers_exactly_the_implemented_mcp_tools_with_their_definitions():
 
 def test_does_not_offer_implemented_tools_it_cannot_run(monkeypatch):
     doc = json.loads(tools.tools_file().read_text())
-    assert set(tools.TOOL_ACTIONS) == set(doc["implemented"])
+    # Every implemented tool is either runnable or deliberately not offered, so a newly
+    # implemented MCP tool fails here until someone decides.
+    assert set(tools.TOOL_ACTIONS) | tools.NOT_OFFERED == set(doc["implemented"])
+    assert not set(tools.TOOL_ACTIONS) & tools.NOT_OFFERED
+    assert "submit_feedback" not in [t.name for t in tools.offered_tools()]
     monkeypatch.delitem(tools.TOOL_ACTIONS, "lookup_graph")
     tools.offered_tools.cache_clear()
     try:

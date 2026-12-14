@@ -22,6 +22,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |
 | `GET /audit/search?correlation_id=&principal=&tool=&entity_id=&since=&until=&limit=&before=` | Search retrieval audit rows, newest first, a page at a time (admin only by default; below) |
 | `POST /audit/{id}/legal-hold` | Place a legal hold on one retrieval audit row (admin only by default); a hold can't be cleared |
+| `POST /feedback` | Rate fragments of one of your own recent retrievals (body below) |
 
 `POST /retrieve` takes `{correlation_id, identity, tool, query, top_k?, token_budget?, filters?, include_superseded?}`. In `oidc` mode the identity comes from the token, not the body. `top_k` is an integer from 1 to 200 (default 20); any other value returns `422`. `filters` narrows the search with `source` and `classification`, each a string or a list of strings; any other key returns `422` with `code: invalid_arguments`. Access control still applies to every result.
 
@@ -29,7 +30,11 @@ Superseded document versions are left out unless the body sets `include_supersed
 
 The response also has `coverage`: `null` unless coverage is turned on, and otherwise an object saying which words of the query appear in the returned fragments and how strongly they match. [`MCP.md`](./MCP.md#coverage-when-the-catalogue-may-not-answer) describes its fields.
 
+With intent classification turned on ([`OPERATIONS.md`](./OPERATIONS.md#intent-classification)), `usage.by_stage` also has an `intent` entry with the classifier's model, provider and tokens (zero tokens and no model when a skip rule or a long question skipped the call). Nothing else in the request or the response changes.
+
 It also has `routing`: `null` unless a structured-data server is configured and the question looks like one for it, and otherwise an object naming the server, or carrying its answer. [`MCP.md`](./MCP.md#routing-when-a-database-may-answer) describes its fields.
+
+`POST /feedback` takes `{correlation_id, identity, rating, entity_ids?, notes?, channel?}`. `rating` is `useful`, `partially_useful` or `not_useful`; `entity_ids` (1 to 200) defaults to every fragment the retrieval returned; `notes` is at most 1,000 characters; `channel` is `mcp` (the default), `sandbox` or `api`. As with `/retrieve`, the identity comes from the token in `oidc` mode. The response is `{feedback_id, rated_entity_ids}`. The `correlation_id` must belong to a successful retrieval by the same principal in the same tenant, no older than `usage.feedback.max_age_hours`; otherwise the answer is `404` with `code: retrieval_not_found`, whichever of those is the reason. An entity that retrieval didn't return is `422` with `code: entity_not_in_retrieval`, and a malformed body is `422`. OPA authorises it as the `feedback.submit` action, which `reader` and `admin` have. No route returns ratings or scores.
 
 ### Answer sandbox
 
@@ -121,7 +126,18 @@ The response is `{items, next_cursor}`, where `next_cursor` is `null` on the las
 
 Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 
-### Catalogue and ingestion
+#`POST /audit/{id}/replay` revisits a retrieval in your tenant. Send `{"mode":"reconstruct"}` to verify the historical context from stored text. This is the default if you omit the body. Send `{"mode":"rerun"}` to repeat the retrieval with today's index and policy using the recorded identity.
+
+| Mode | Outcomes |
+|---|---|
+| `reconstruct` | `verified` if the context hash matches, `diverged` if it differs or stored text is missing, or `unverifiable` if the row lacks replay data |
+| `rerun` | `same` if candidate membership, order, decisions and included text match, or `diverged` if any of those changed. Score changes alone keep the outcome `same` |
+
+The response includes `replay_id`, `audit_id`, `mode`, `outcome`, the recorded and recomputed context hashes, `fragments`, and a `diff` for a rerun. The diff covers result membership, order, decisions, text hashes, settings and policy revisions. Older records may show `unknown` for the original request settings. Text, titles and source URIs are returned only for fragments you can read today. Reconstruction also checks access to the recorded source and classification. When that information is missing or access is denied, the fragment carries `text_withheld: true` alongside its ID, hash and decision.
+
+The route requires `audit.replay`, and rerunning also requires `audit.replay_as`. A denied action returns `403`, a missing or foreign row returns `404`, and an invalid ID or mode returns `422`. If policy is unavailable the route returns `503`. If either audit insert fails it returns `500` without replay results. See [Replaying a retrieval](./OPERATIONS.md#replaying-a-retrieval).
+
+## Catalogue and ingestion
 
 | Method and path | Purpose |
 |---|---|
@@ -130,9 +146,10 @@ Both routes return `403` with `code: forbidden` when the policy denies the actio
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
 | `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
 | `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
-| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
+| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent); answers `404` when the entity is missing or the caller may not see it |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
-| `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
+| `POST /search/vector/projection` | A 2D map of the hits `/search/vector` returns for the same query: `{query, top_k ≤ 100 (default 50), filters?}`. Returns `method` (`umap`, `pca` or `none`), `query_point` and `points` (each hit plus `rank`, `x` and `y`, in [-1, 1]). Same entitlement as the list; no audit row; `503` with `code` `projection_unavailable` when the projector is down |
+| `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 
 Every entity in the list and the detail carries three short fields, each `null` when absent:
 
@@ -188,6 +205,7 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | `GET /graph/link-vocab` · `POST /graph/link-vocab` | Link types; adding one needs the vocabulary permission |
 | `GET /graph/lineage/{target_kind}/{id}` | Lineage of a `concept`, `kind`, `kind_label`, `edge` or `link`: each activity, its agent, and the documents it used as they stood then; rows from merged-away elements carry `via` |
 | `POST /graph/import/ossie` | Import one Apache Ossie semantic model `{document, classification, source_revision?}` as confirmed concepts, edges and links (see below) |
+| `GET /graph/communities?limit=&offset=` · `GET /graph/concepts/{id}/community` | Communities: groups of closely linked confirmed concepts, as you may see them. The list is paged by `limit` and `offset` with `has_more` and the time of the last run, and has no total; one concept's community returns its `nodes`, `edges`, `label` and `summary`, or `community: null` when it has none |
 | `GET /graph/lookup?q=&limit=` | Turn a concept name or a document reference into graph IDs, with the document's concepts and declared links (`limit` 1–50, default 10) |
 
 What each caller gets:
@@ -196,6 +214,7 @@ What each caller gets:
 - **Hidden items.** A concept or edge you can't see answers exactly as a missing one: `404` on `GET /graph/concepts/{id}` and on traversal from it. A traversal never passes through a hidden concept.
 - **Kinds, links and lineage.** A kind you can't see is a `404`, and a concept whose kind assignment you can't see has `kind_id: null`. Links and lineage rows that cite a document you can't read are left out, with no count or marker; `total` counts what you can see.
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
+- **Communities.** `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` carry `community_id`, a view ID that belongs to your view of the community and is not stored anywhere. Traversal also returns `communities: [{id, label, size}]` for the groups its nodes belong to, and concept detail returns `community: {id, label, size} | null`. Size counts only the members you can see, and no route returns a total. A `summary` is `null` unless summaries are on and every document behind it is readable by you. A hidden or missing concept gives the same `404` as `GET /graph/concepts/{id}`.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
 
 **Importing a semantic model.** `POST /graph/import/ossie` needs the `graph.import` permission (admin only by default). Send the model's YAML or JSON text as `document` and a `classification`, which has no default; you must be able to read that classification, and the model's current one if it was imported before. [`ARCHITECTURE.md`](./ARCHITECTURE.md#importing-a-semantic-model) explains what each part of the model becomes.
@@ -230,12 +249,15 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
 | `GET /connectors` | Available connectors (`git`, `custom-api` and `web` supported; Confluence deferred), each with its configured sources |
 | `POST /run/git` | Start a one-off git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs, with `parents`, `chunks` and `tombstoned` counts |
+| `GET /runs` | Run history from Postgres, newest first, one page at a time (see below) |
+| `GET /runs/recent` | The 100 newest runs, including scheduled runs, with `parents`, `chunks` and `tombstoned` counts |
 | `POST /ontology/induce` | Kind induction for `{source}`, as `POST /graph/kinds/induce` forwards it (`graph.write`); returns `202` |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
 Each `/connectors` entry has `name`, `supported`, `reason` (for deferred connectors) and `sources`. A source entry gives its `name`, `classification`, `every_minutes`, `status` (`scheduled`, `running`, `retrying`, `failed` or `manual`), `last_run_at`, `last_status`, `last_error`, `next_run_at`, `error_count` (failures in a row) and `embed_errors` (chunks whose embedding failed in the last run). It never includes the source's options or secrets. If the saved state can't be read, the state fields are `null`.
+
+Run history survives restarts. `GET /runs` (the pipeline serves it as `GET /ingestion/runs`, `ingestion.read`) takes `limit` (1 to 200, default 50), `before`, `source` and `status`, and returns `{runs, next_before}`. To read the next page, pass the previous answer's `next_before` as `before`; it is `null` on the last page. An unknown `status`, a bad `limit` or a malformed `before` returns `400`. A run's `status` is `queued`, `running`, `succeeded`, `failed` or `interrupted` (the service stopped before the run's last status was recorded). `POST /run/git` returns `503` with code `run_history_unavailable`, and starts nothing, when the run record can't be created.
 
 Each `/runs/recent` entry also has `source` (the configured source, or `null` for a one-off run), `trigger` (`manual`, `schedule` or `retry`), `tombstoned` and `embed_errors`. Scheduled runs have no `repo` and are requested by `opencg-scheduler`.
 

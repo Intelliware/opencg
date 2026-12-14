@@ -84,7 +84,7 @@ class _Audit:
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], **_: Any) -> int:
         self.rows.append(row)
         return len(self.rows)
 

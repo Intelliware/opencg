@@ -30,7 +30,14 @@ def _definitions() -> str:
         match = re.search(rf"^{name}\(\) \{{.*\}}$", text, flags=re.M)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
-    for name in ("stop_timer", "reap_stage_leader", "stop_stage", "interrupted_stage", "run_timed"):
+    for name in (
+        "in_runner",
+        "stop_timer",
+        "reap_stage_leader",
+        "stop_stage",
+        "interrupted_stage",
+        "run_timed",
+    ):
         match = re.search(rf"^{name}\(\) \{{\n.*?\n\}}$", text, flags=re.M | re.S)
         assert match, f"{name} not found in run.sh"
         parts.append(match.group(0))
@@ -43,7 +50,7 @@ START_SECONDS=$SECONDS
 ACTIVE_PID="" ACTIVE_NAME="" ACTIVE_HINT="" ACTIVE_STARTED=0 STAGE_TIMER="" STAGE_LOG=""
 {definitions}
 # As run.sh's cleanup() and traps.
-trap 'interrupted_stage; stop_stage; if [ -n "$STAGE_LOG" ]; then rm -f "$STAGE_LOG"; fi' EXIT
+trap 'if in_runner; then interrupted_stage; stop_stage; if [ -n "$STAGE_LOG" ]; then rm -f "$STAGE_LOG"; fi; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 {body}
