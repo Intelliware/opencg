@@ -236,7 +236,7 @@ async def test_duplicate_event_is_skipped_with_no_model_call():
         status="ok",
     )
     valkey = FakeValkey()
-    rt = Runtime(valkey=valkey, pool=pool, cfg=cfg.enrichment, tenant="default", consumer_name="w")
+    rt = Runtime(valkey=valkey, pool=pool, cfg=cfg, tenant="default", consumer_name="w")
     rt.consume(
         INGEST_STREAM,
         "g",
@@ -315,7 +315,7 @@ async def test_stream_entry_failing_three_times_counts_one_error():
     cfg = openCGConfig()
     chat = _Chat(error=TimeoutError())
     catalog = _Catalog(pool)
-    rt = Runtime(valkey=valkey, pool=pool, cfg=cfg.enrichment, tenant="default", consumer_name="w")
+    rt = Runtime(valkey=valkey, pool=pool, cfg=cfg, tenant="default", consumer_name="w")
     rt.consume(
         INGEST_STREAM,
         "g",

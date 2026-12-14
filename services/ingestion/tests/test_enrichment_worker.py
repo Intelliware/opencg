@@ -42,7 +42,7 @@ async def test_sweep_passes_thresholds_and_counts_transitions():
     )
     catalog = _Catalog(result=(12, 3))
     stale, fresh = _count("stale"), _count("fresh")
-    await freshness_sweep(catalog, tenant="default", cfg=cfg.enrichment.freshness)
+    await freshness_sweep(catalog, tenant="default", freshness=cfg.enrichment.freshness)
     assert catalog.sweeps == [
         {"tenant": "default", "per_source_days": {"git": 14}, "default_days": 30}
     ]

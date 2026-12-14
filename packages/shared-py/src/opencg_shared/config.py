@@ -649,6 +649,7 @@ class EnrichmentCfg(BaseModel):
     freshness: EnrichmentFreshnessCfg = Field(default_factory=EnrichmentFreshnessCfg)
     inference: EnrichmentInferenceCfg = Field(default_factory=EnrichmentInferenceCfg)
 
+
 class SandboxCfg(BaseModel):
     """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8).
 

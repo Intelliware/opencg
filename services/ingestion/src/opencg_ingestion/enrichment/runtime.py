@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from opencg_shared.config import EnrichmentCfg
+from opencg_shared.config import openCGConfig
 from opencg_shared.metrics import observe_enrichment_job, record_enrichment_job
 
 from opencg_ingestion.enrichment import state
@@ -69,14 +69,14 @@ class Runtime:
         *,
         valkey: Any,
         pool: Any,
-        cfg: EnrichmentCfg,
+        cfg: openCGConfig,
         tenant: str,
         consumer_name: str | None = None,
         poll_seconds: float = POLL_SECONDS,
     ) -> None:
         self._valkey = valkey
         self._pool = pool
-        self._cfg = cfg
+        self.cfg = cfg
         self._tenant = tenant
         self._name = consumer_name or f"worker-{uuid.uuid4().hex[:8]}"
         self._poll = poll_seconds
@@ -150,7 +150,7 @@ class Runtime:
                 await self._deliver(c, entry_id, fields, attempts=1)
 
     async def _reclaim(self, c: _Consumer) -> None:
-        idle_ms = self._cfg.stream.visibility_timeout_seconds * 1000
+        idle_ms = self.cfg.enrichment.stream.visibility_timeout_seconds * 1000
         result = await self._valkey.xautoclaim(
             c.stream, c.group, self._name, min_idle_time=idle_ms, start_id="0-0", count=READ_COUNT
         )
@@ -165,7 +165,7 @@ class Runtime:
             await self._deliver(c, entry_id, fields, attempts=attempts)
 
     async def _deliver(self, c: _Consumer, entry_id: str, fields: dict[str, str], *, attempts: int):
-        max_attempts = self._cfg.stream.max_attempts
+        max_attempts = self.cfg.enrichment.stream.max_attempts
         if attempts > max_attempts:  # workers kept dying on it: give up without running
             await self._dead_letter(c, entry_id, fields, "delivery limit reached", attempts - 1)
             return
