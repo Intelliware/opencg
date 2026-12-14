@@ -168,6 +168,70 @@ check_keycloak_secret_isolation() {
   return "$status"
 }
 
+# check_service_env: the container of every running service in the compose
+# configuration holds only the variables its image sets or its compose
+# `environment:` gives a value (an unset bare key gives none), and holds every one
+# compose gives a value. A mismatch means a stale container. Orphans from another
+# overlay are skipped; all four openCG services must be judged. A HOSTNAME the
+# container holds is allowed: Docker sets it, and it is never a secret. Names
+# only: compose's resolved configuration, values included, goes straight into a
+# filter on stdin that prints `service<TAB>name`.
+check_service_env() {
+  local expected services svc id image image_names names allowed valued hit judged="" status=0
+  expected="$(
+    set -o pipefail
+    "${COMPOSE[@]}" config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin).get("services") or {}
+for service, spec in services.items():
+    env = spec.get("environment") or {}
+    if isinstance(env, list):
+        env = {item.split("=", 1)[0]: ("=" in item) or None for item in env}
+    print(service, "", sep="\t")
+    for key, value in env.items():
+        if value is not None:
+            print(service, key, sep="\t")
+'
+  )" || { echo "could not read the compose configuration" >&2; return 1; }
+  services="$("${COMPOSE[@]}" ps --services --status running)" ||
+    { echo "could not list the running services" >&2; return 1; }
+  while IFS= read -r svc; do
+    printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s { f = 1 } END { exit !f }' || continue
+    judged+="$svc"$'\n'
+    names="$(container_env_names "$svc")" || return 1
+    id="$("${COMPOSE[@]}" ps -q "$svc" | head -n 1)"
+    image="$(docker inspect --format '{{.Image}}' "$id")" ||
+      { echo "could not read the image of $svc's container" >&2; return 1; }
+    image_names="$(
+      set -o pipefail
+      docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" |
+        sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'
+    )" || { echo "could not read the image environment of $svc" >&2; return 1; }
+    valued="$(printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s && $2 != "" { print $2 }' | LC_ALL=C sort -u)"
+    allowed="$(printf '%s\n' "$valued" "$image_names" HOSTNAME | LC_ALL=C sort -u)"
+    hit="$(LC_ALL=C comm -23 <(printf '%s\n' "$names") <(printf '%s\n' "$allowed") | sed '/^$/d')"
+    if [ -n "$hit" ]; then
+      echo "$svc holds variables neither its compose environment nor its image sets: $(printf '%s' "$hit" | tr '\n' ' ')" >&2
+      status=1
+    fi
+    hit="$(LC_ALL=C comm -23 <(printf '%s\n' "$valued") <(printf '%s\n' "$names") | sed '/^$/d')"
+    if [ -n "$hit" ]; then
+      echo "$svc lacks variables its compose environment gives it (a stale container; run make up-d): $(printf '%s' "$hit" | tr '\n' ' ')" >&2
+      status=1
+    fi
+  done <<<"$services"
+  for svc in pipeline ingestion mcp-server admin-ui; do
+    case $'\n'"$judged" in
+      *$'\n'"$svc"$'\n'*) ;;
+      *)
+        echo "$svc is not running, so its environment can't be checked" >&2
+        status=1
+        ;;
+    esac
+  done
+  return "$status"
+}
+
 # ---------------------------------------------------------------------------
 # Tokens (oidc mode). Client-credentials grant against the bundled Keycloak's
 # host-published port; the token's `iss` is the public issuer the services
@@ -187,6 +251,7 @@ client_secret_var() {
     opencg-smoke) echo OPENCG__SMOKE__CLIENT_SECRET ;;
     opencg-smoke-reader) echo OPENCG__SMOKE_READER__CLIENT_SECRET ;;
     opencg-smoke-legal) echo OPENCG__SMOKE_LEGAL__CLIENT_SECRET ;;
+    opencg-smoke-prune) echo OPENCG__SMOKE_PRUNE__CLIENT_SECRET ;;
     *) return 1 ;;
   esac
 }
@@ -243,6 +308,95 @@ auth_cleanup() {
   if [ -n "$AUTH_HEADER_DIR" ]; then
     rm -rf "$AUTH_HEADER_DIR"
   fi
+}
+
+# ---------------------------------------------------------------------------
+# Anonymous dynamic client registration (oidc mode, bundled Keycloak). Bodies
+# and registration access tokens stay in AUTH_HEADER_DIR (mode 700), never on a
+# command line.
+# ---------------------------------------------------------------------------
+
+# idp_registration_setting: what infra/keycloak/entrypoint.sh logged the realm
+# import sets ("off", "on for local URIs, max 200 clients"), from the whole
+# container log: the line is written once per container start. Empty when the
+# container predates that line.
+idp_registration_setting() {
+  "${COMPOSE[@]}" logs --no-color keycloak 2>/dev/null |
+    sed -n 's/.*keycloak-entrypoint: realm import sets anonymous client registration \(.*\) (applies on first import only.*/\1/p' |
+    tail -n 1
+}
+
+# idp_registration_verdict SETTING: `pass`, `skip` or `fail` for what the dev
+# smoke expects from idp_registration_setting. No line at all is a container
+# that predates it: skipped locally, but a failure in CI (CI=true), which always
+# starts Keycloak fresh.
+idp_registration_verdict() {
+  case "$1" in
+    "on for local URIs"*) echo pass ;;
+    "") if [ "${CI:-}" = true ]; then echo fail; else echo skip; fi ;;
+    *) echo fail ;;
+  esac
+}
+
+# dcr_register NAME REDIRECT_URI: anonymously register a public client on the
+# OpenID Connect registration endpoint; print the HTTP status. The response
+# body is kept as $AUTH_HEADER_DIR/dcr-NAME.json.
+dcr_register() {
+  local name="$1" uri="$2"
+  [ -n "$AUTH_HEADER_DIR" ] || { echo "auth_init has not run" >&2; return 1; }
+  (umask 077 && curl -sS --max-time 15 -o "$AUTH_HEADER_DIR/dcr-$name.json" -w '%{http_code}' \
+    -H 'content-type: application/json' \
+    -d "{\"client_name\":\"opencg-smoke-dcr-$name\",\"redirect_uris\":[\"$uri\"],\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}" \
+    "$OIDC_ISSUER/clients-registrations/openid-connect") || true
+}
+
+# dcr_client_id NAME: the client_id in dcr_register's response, or nothing.
+dcr_client_id() {
+  python3 -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("client_id") or "")
+except Exception:
+    pass
+' "$AUTH_HEADER_DIR/dcr-$1.json"
+}
+
+# dcr_delete NAME: delete the client dcr_register created, with its registration
+# access token; print the HTTP status.
+dcr_delete() {
+  local name="$1" client header="$AUTH_HEADER_DIR/dcr-$1.header"
+  client="$(dcr_client_id "$name")"
+  [ -n "$client" ] || { echo "no client_id in the registration response" >&2; return 1; }
+  (umask 077 && python3 -c '
+import json, sys
+print("authorization: Bearer " + json.load(open(sys.argv[1]))["registration_access_token"])
+' "$AUTH_HEADER_DIR/dcr-$name.json" >"$header") || return 1
+  local code
+  code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X DELETE -H "@$header" \
+    "$OIDC_ISSUER/clients-registrations/openid-connect/$client" || true)"
+  rm -f "$header"
+  # Deleted: the response (and its token) is no longer needed by dcr_cleanup.
+  [ "$code" != 204 ] || rm -f "$AUTH_HEADER_DIR/dcr-$name.json"
+  printf '%s' "$code"
+}
+
+# dcr_cleanup: delete every probe client dcr_register created that is still
+# registered (a probe that unexpectedly succeeded, or a run interrupted before
+# its delete), each with its own registration access token. The exit trap
+# runs it before auth_cleanup, which removes the responses holding those
+# tokens. Best effort and quiet.
+dcr_cleanup() {
+  local file name
+  [ -n "$AUTH_HEADER_DIR" ] && [ -d "$AUTH_HEADER_DIR" ] || return 0
+  for file in "$AUTH_HEADER_DIR"/dcr-*.json; do
+    [ -f "$file" ] || continue
+    name="${file##*/dcr-}"
+    name="${name%.json}"
+    if [ -n "$(dcr_client_id "$name")" ]; then
+      dcr_delete "$name" >/dev/null 2>&1 || true
+    fi
+    rm -f "$file"
+  done
 }
 
 # acurl_as CLIENT_ID CURL_ARGS...: curl with CLIENT_ID's bearer token in oidc
@@ -354,6 +508,7 @@ fixture_ingest() {
   local max_documents max_chunks
   if [ "$mode" = "stub" ]; then
     args+=(
+      -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama
       -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434
       -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama
       -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat
@@ -373,6 +528,25 @@ fixture_ingest() {
     --classification "$classification"
 }
 
+# fixture_new RUN_ID, fixture_put RUN_ID NAME CONTENT, fixture_commit RUN_ID:
+# build a small fixture repository file by file (the document-link fixtures).
+fixture_new() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'rm -rf "$1" && mkdir -p "$1"' sh "$(fixture_dir "$1")"
+}
+fixture_put() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'printf "%s\n" "$3" >"$1/$2"' sh "$(fixture_dir "$1")" "$2" "$3"
+}
+fixture_commit() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    git -C "$1" init -q
+    git -C "$1" config user.name "openCG Smoke"
+    git -C "$1" config user.email "smoke@localhost"
+    git -C "$1" add .
+    git -C "$1" commit -qm "smoke fixture"
+  ' sh "$(fixture_dir "$1")"
+}
+
 # fixture_add_phrase RUN_ID: append a privileged-legal line carrying the copy's
 # run token to the fixture's README and commit, for the confidential:legal copy.
 fixture_add_phrase() {
@@ -385,6 +559,22 @@ fixture_add_phrase() {
     git -C "$1" rev-parse HEAD
   ' sh "$(fixture_dir "$1")" "$(fixture_token "$1")")" || return
   fixture_register "$1" "$(tail -n 1 <<<"$revision")"
+}
+
+# fixture_add_versions RUN_ID PHRASE: add a superseded and a current version of one
+# document, declared in front matter, with PHRASE so retrieval can single them out.
+fixture_add_versions() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    printf "%s\n" "---" "id: smoke-fee-schedule-v1" "version: 1" \
+      "superseded_by: smoke-fee-schedule" "---" "# Smoke fee schedule (superseded)" "" \
+      "The $2 returned-item fee was 13 dollars." >"$1/fee-schedule-v1.md"
+    printf "%s\n" "---" "id: smoke-fee-schedule" "version: 2" \
+      "supersedes: [smoke-fee-schedule-v1]" "---" "# Smoke fee schedule" "" \
+      "The $2 returned-item fee is 15 dollars." >"$1/fee-schedule.md"
+    git -C "$1" add fee-schedule-v1.md fee-schedule.md
+    git -C "$1" commit -qm "two versions"
+  ' sh "$(fixture_dir "$1")" "$2"
 }
 
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
@@ -430,6 +620,7 @@ PRUNE_TENANT=""
 PRUNE_COLLECTION=""
 PRUNE_QDRANT_URL=""
 PRUNE_AUTH_MODE=""
+PRUNE_CLIENT=opencg-smoke
 
 # _prune_settings: tenant, Qdrant URL and collection prefix from the running
 # pipeline's load_config(), and its auth mode from OPENCG__AUTH__MODE (default
@@ -593,15 +784,39 @@ _prune_tombstone() {
 }
 
 _prune_tombstone_batch() {
-  local kind="$1" batch="$2" file
+  local kind="$1" batch="$2" file hidden="" count direct=0
   shift 2
-  local header=()
+  local header=() extra=()
   if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
-    file="$(auth_header_file opencg-smoke)" || return 1
+    file="$(auth_header_file "$PRUNE_CLIENT")" || return 1
     header=(--header-file "$file")
   fi
-  printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
-    ${header[@]+"${header[@]}"} "$@"
+  # A graph item the prune's identity may not see answers 404 (graph
+  # entitlement); those IDs are tombstoned directly (fix-legal-fixture-prune D4).
+  case "$kind" in
+    graph/*)
+      hidden="$(mktemp "${TMPDIR:-/tmp}/opencg-prune-hidden.XXXXXX")" || return 1
+      extra=(--not-found-file "$hidden")
+      ;;
+  esac
+  count="$(printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" \
+    --kind "$kind" ${header[@]+"${header[@]}"} ${extra[@]+"${extra[@]}"} "$@")" \
+    || { [ -z "$hidden" ] || rm -f "$hidden"; return 1; }
+  if [ -n "$hidden" ]; then
+    if [ -s "$hidden" ]; then
+      direct="$(_prune_graph_direct "$kind" <"$hidden")" || { rm -f "$hidden"; return 1; }
+    fi
+    rm -f "$hidden"
+  fi
+  printf '%s' "$((count + direct))"
+}
+
+# _prune_graph_direct KIND: tombstone the graph IDs on stdin through the
+# pipeline's GraphStore, in its container (prune.py graph-direct).
+_prune_graph_direct() {
+  "${COMPOSE[@]}" exec -T pipeline uv run --no-sync --package opencg-pipeline \
+    python -c "$(cat "$PRUNE_PY")" graph-direct --tag "$PRUNE_HELPER_TAG" --kind "$1" \
+    --tenant "$PRUNE_TENANT" --actor "opencg-smoke-prune (direct)"
 }
 
 # _prune_select [IDS...]: which copies (all, or only IDS) to prune now, oldest
@@ -730,6 +945,15 @@ fixture_prune() {
   }
   PRUNE_KEEP=" $* "
   _prune_settings || return 1
+  # Decided here, in the caller's shell, so every batch's subshell sees it.
+  PRUNE_CLIENT=opencg-smoke
+  if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
+    if auth_header_file opencg-smoke-prune >/dev/null 2>&1; then
+      PRUNE_CLIENT=opencg-smoke-prune
+    else
+      echo "prune: no token for opencg-smoke-prune; using opencg-smoke (graph items it may not see are tombstoned directly)" >&2
+    fi
+  fi
 
   registry="$(psql_value "-- prune: registry
     SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
@@ -916,21 +1140,21 @@ print(f"{total:g}")
 # MCP over Streamable HTTP: initialize, call one tool, close the session.
 # ---------------------------------------------------------------------------
 
-# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context over HTTP and
-# print the result's correlation_id. In oidc mode it sends the opencg-smoke
-# service account's token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set
-# (in the environment or .env). The token is never printed.
-mcp_retrieve() {
+# mcp_tool_call MCP_URL TOOL ARGS_JSON: call one tool over HTTP and print the
+# text of its result. In oidc mode it sends the opencg-smoke service account's
+# token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set (in the environment
+# or .env). The token is never printed.
+mcp_tool_call() {
   local token
   if [ "$TEST_AUTH_MODE" = "oidc" ]; then
     token="$(bearer_token opencg-smoke)" || { echo "no token for opencg-smoke" >&2; return 1; }
   else
     token="$(cfg OPENCG__MCP__HTTP_TOKEN "")"
   fi
-  MCP_TOKEN="$token" python3 - "$1" "$2" <<'PY'
+  MCP_TOKEN="$token" python3 - "$1" "$2" "$3" <<'PY'
 import json, os, sys, urllib.error, urllib.request
 
-url, query = sys.argv[1], sys.argv[2]
+url, tool, arguments = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 token = os.environ.get("MCP_TOKEN", "").strip()
 session = None
 
@@ -978,18 +1202,27 @@ result_for(post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
 }}), 1)
 post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 result = result_for(post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-    "name": "opencg/retrieve_for_context",
-    "arguments": {"query": query, "top_k": 5, "token_budget": 1000},
+    "name": tool,
+    "arguments": arguments,
 }}), 2)
 if result.get("isError"):
     raise SystemExit(f"tool call failed: {result['content'][0]['text']}")
-payload = json.loads(result["content"][0]["text"])
 try:
     post(None, method="DELETE")
 except SystemExit:
     pass  # closing the session is best effort
-print(payload["correlation_id"])
+print(result["content"][0]["text"])
 PY
+}
+
+# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context as opencg-smoke
+# and print the result's correlation ID.
+mcp_retrieve() {
+  local text
+  text="$(mcp_tool_call "$1" opencg/retrieve_for_context \
+    "$(python3 -c 'import json, sys; print(json.dumps({"query": sys.argv[1], "top_k": 5, "token_budget": 1000}))' "$2")")" \
+    || return 1
+  printf '%s' "$text" | python3 -c 'import json, sys; print(json.load(sys.stdin)["correlation_id"])'
 }
 
 # ---------------------------------------------------------------------------
@@ -1079,4 +1312,153 @@ elif missing_cid:
 else:
     print(f"ok {trace_id} spans={len(names)}")
 ' "$@"
+}
+
+# ----- Loki (observability overlay) ------------------------------------------
+#
+# Loki's OTLP path keeps `service_name` as a stream label and `trace_id`,
+# `span_id` and the record attributes (`correlation_id`, ...) as structured
+# metadata. Every helper asks for categorised labels and merges the stream
+# labels with each entry's metadata, so it reads the same either way.
+
+# loki_entries LOKI_URL QUERY START_NS LIMIT: print a JSON list of
+# {"line", "labels"} objects (labels = stream labels + metadata), or nothing
+# when the query fails.
+loki_entries() {
+  local loki="$1" query="$2" start="$3" limit="$4"
+  curl -fsS -G "$loki/loki/api/v1/query_range" \
+    -H 'X-Loki-Response-Encoding-Flags: categorize-labels' \
+    --data-urlencode "query=$query" \
+    --data-urlencode "start=$start" \
+    --data-urlencode "end=$(( $(date +%s) + 300 ))000000000" \
+    --data-urlencode "limit=$limit" \
+    --data-urlencode "direction=forward" \
+    2>/dev/null | python3 -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)["data"]["result"]
+except Exception:
+    raise SystemExit(0)
+entries = []
+for stream in result:
+    base = dict(stream.get("stream") or {})
+    for value in stream.get("values") or []:
+        labels = dict(base)
+        if len(value) > 2 and isinstance(value[2], dict):
+            # Categorised ({"structuredMetadata": {...}, "parsed": {...}}) or flat.
+            for key, group in value[2].items():
+                if isinstance(group, dict):
+                    labels.update(group)
+                else:
+                    labels[key] = group
+        entries.append({"line": value[1], "labels": labels})
+print(json.dumps(entries))
+'
+}
+
+# loki_call_check LOKI_URL CORRELATION_ID TRACE_ID START_NS: prints "ok <n>"
+# when the call's lines come from both the MCP server and the pipeline and all
+# carry TRACE_ID (compared as 32 lower-case hex digits); otherwise why not.
+loki_call_check() {
+  local loki="$1" cid="$2" trace_id="$3" start="$4"
+  loki_entries "$loki" "{service_name=~\"opencg-.+\"} | correlation_id=\"$cid\"" "$start" 1000 \
+    | python3 -c '
+import json, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+norm = lambda t: (t or "").lower().zfill(32)
+want = norm(sys.argv[1])
+services = {e["labels"].get("service_name") for e in entries}
+missing = {"opencg-mcp-server", "opencg-pipeline"} - services
+traces = {norm(e["labels"].get("trace_id")) for e in entries}
+if missing:
+    print(f"no lines from {sorted(missing)} (found {sorted(s for s in services if s)})")
+elif traces != {want}:
+    print(f"lines carry trace ids {sorted(traces)}, want {want}")
+else:
+    print(f"ok {len(entries)}")
+' "$trace_id"
+}
+
+# loki_has_lines LOKI_URL SERVICE START_NS: true when SERVICE has a line since START_NS.
+loki_has_lines() {
+  local count
+  count="$(loki_entries "$1" "{service_name=\"$2\"}" "$3" 1 \
+    | python3 -c 'import json, sys; raw = sys.stdin.read().strip(); print(len(json.loads(raw)) if raw else 0)')"
+  [ "${count:-0}" -gt 0 ]
+}
+
+# loki_leak_check LOKI_URL START_NS TEXT: prints "ok <n>" when no line since
+# START_NS contains TEXT or a bearer token, in its text, labels or metadata.
+# Fails on a full page (5000, Loki's default max_entries_limit_per_query), so a
+# truncated window can't pass.
+loki_leak_check() {
+  local loki="$1" start="$2" text="$3"
+  loki_entries "$loki" '{service_name=~"opencg-.+"}' "$start" 5000 | python3 -c '
+import json, re, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+if len(entries) >= 5000:
+    print(f"{len(entries)} lines: the window was truncated, cannot prove no leak")
+    raise SystemExit(0)
+text = sys.argv[1].lower()
+bearer = re.compile(r"(?i)bearer [a-z0-9._~+/=-]{20,}")
+for entry in entries:
+    blob = entry["line"] + " " + json.dumps(entry["labels"], ensure_ascii=False)
+    service = entry["labels"].get("service_name")
+    if text in blob.lower():
+        print(f"{service} logged the query text (a line or its metadata)")
+        raise SystemExit(0)
+    if bearer.search(blob):
+        print(f"{service} logged a bearer token")
+        raise SystemExit(0)
+print(f"ok {len(entries)}")
+' "$text"
+}
+
+# grafana_loki_wiring_check GRAFANA_URL PASSWORD: prints "ok" when the Loki
+# datasource links trace_id to Tempo with the literal ${__value.raw}, and Tempo
+# links traces to Loki with a custom query holding the literal ${__trace.traceId}.
+grafana_loki_wiring_check() {
+  local grafana="$1" password="$2" loki tempo
+  loki="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-loki" 2>/dev/null || true)"
+  tempo="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-tempo" 2>/dev/null || true)"
+  LOKI_DS="$loki" TEMPO_DS="$tempo" python3 -c '
+import json, os
+try:
+    loki = json.loads(os.environ["LOKI_DS"])
+    tempo = json.loads(os.environ["TEMPO_DS"])
+except Exception:
+    print("could not read the opencg-loki or opencg-tempo datasource")
+    raise SystemExit(0)
+fields = (loki.get("jsonData") or {}).get("derivedFields") or []
+link = [
+    f for f in fields
+    if f.get("matcherType") == "label"
+    and f.get("matcherRegex") == "trace_id"
+    and f.get("datasourceUid") == "opencg-tempo"
+]
+t2l = (tempo.get("jsonData") or {}).get("tracesToLogsV2") or {}
+if not link:
+    print("opencg-loki has no trace_id label-matcher link to opencg-tempo")
+elif link[0].get("url") != "${__value.raw}":
+    url = link[0].get("url")
+    print(f"opencg-loki trace link url is {url!r}, want the literal ${{__value.raw}}")
+elif t2l.get("datasourceUid") != "opencg-loki":
+    print("opencg-tempo has no traces-to-logs link to opencg-loki")
+elif t2l.get("customQuery") is not True or t2l.get("filterByTraceID") is not False:
+    custom, by_trace = t2l.get("customQuery"), t2l.get("filterByTraceID")
+    print(f"opencg-tempo traces-to-logs: customQuery={custom} filterByTraceID={by_trace}")
+elif "${__trace.traceId}" not in (t2l.get("query") or ""):
+    query = t2l.get("query")
+    print(f"opencg-tempo traces-to-logs query lacks the literal ${{__trace.traceId}}: {query!r}")
+else:
+    print("ok")
+'
 }

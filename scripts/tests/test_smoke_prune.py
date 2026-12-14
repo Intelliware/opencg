@@ -6,6 +6,7 @@ records every request, so the tests see exactly what it sends.
 
 from __future__ import annotations
 
+import argparse
 import http.client
 import importlib.util
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -239,6 +241,62 @@ def test_non_2xx_fails(make_stub):
     assert result.returncode == 1
     assert "HTTP 404" in result.stderr
     assert [p for _, p, _, _ in stub.requests] == ["/entities/a", "/entities/b"]
+
+
+@pytest.mark.parametrize("kind", ["graph/concepts", "graph/edges"])
+def test_graph_not_found_goes_to_the_not_found_file(make_stub, tmp_path, kind):
+    stub = make_stub(
+        lambda m, p, b: (404, {"detail": "not found"}) if p.endswith("/b") else ok(m, p, b)
+    )
+    hidden = tmp_path / "hidden"
+    result = run_prune(
+        "tombstone",
+        "--base",
+        stub.base,
+        "--kind",
+        kind,
+        "--not-found-file",
+        str(hidden),
+        ids=["a", "b", "c"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "2"
+    assert hidden.read_text() == "b\n"
+    assert [p for _, p, _, _ in stub.requests] == [f"/{kind}/a", f"/{kind}/b", f"/{kind}/c"]
+
+
+def test_entity_not_found_fails_even_with_a_not_found_file(make_stub, tmp_path):
+    stub = make_stub(lambda m, p, b: (404, {"detail": "entity not found"}))
+    hidden = tmp_path / "hidden"
+    result = run_prune(
+        "tombstone",
+        "--base",
+        stub.base,
+        "--kind",
+        "entities",
+        "--not-found-file",
+        str(hidden),
+        ids=["a"],
+    )
+    assert result.returncode == 1
+    assert "HTTP 404" in result.stderr
+    assert not hidden.exists()
+
+
+def test_graph_errors_other_than_404_still_fail(make_stub, tmp_path):
+    stub = make_stub(lambda m, p, b: (403, {"detail": "forbidden"}))
+    result = run_prune(
+        "tombstone",
+        "--base",
+        stub.base,
+        "--kind",
+        "graph/edges",
+        "--not-found-file",
+        str(tmp_path / "hidden"),
+        ids=["a"],
+    )
+    assert result.returncode == 1
+    assert "HTTP 403" in result.stderr
 
 
 def test_request_timeout_fails(make_stub):
@@ -657,3 +715,86 @@ def test_non_positive_batch_or_timeout_is_refused(args):
     result = run_prune(*args, ids=["a"])
     assert result.returncode == 2
     assert "greater than 0" in result.stderr
+
+
+# --- graph-direct --------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_graph_store(monkeypatch):
+    """A stand-in opencg_pipeline.storage.graph that records transitions."""
+    calls: list[tuple] = []
+
+    class GraphStore:
+        def __init__(self, dsn):
+            calls.append(("init", dsn))
+
+        async def connect(self):
+            calls.append(("connect",))
+
+        async def close(self):
+            calls.append(("close",))
+
+        async def transition_concept(self, **kw):
+            calls.append(("concept", kw))
+            return None if kw["concept_id"] == "gone" else {"id": kw["concept_id"]}
+
+        async def transition_edge(self, **kw):
+            calls.append(("edge", kw))
+            return {"id": kw["edge_id"]}
+
+    module = types.ModuleType("opencg_pipeline.storage.graph")
+    module.GraphStore = GraphStore
+    for name in ("opencg_pipeline", "opencg_pipeline.storage"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "opencg_pipeline.storage.graph", module)
+    monkeypatch.setenv("OPENCG__POSTGRES__URL", "postgresql://db/opencg")
+    return calls
+
+
+def _direct(kind: str):
+    return argparse.Namespace(
+        kind=kind,
+        tenant="default",
+        actor="opencg-smoke-prune (direct)",
+        reason="smoke: prune earlier runs",
+        tag=None,
+    )
+
+
+def test_graph_direct_tombstones_concepts_with_an_audited_actor(fake_graph_store):
+    assert prune.graph_direct(_direct("graph/concepts"), ["c1", "gone"]) == 1
+    concepts = [kw for name, *rest in fake_graph_store if name == "concept" for kw in rest]
+    assert concepts == [
+        {
+            "tenant": "default",
+            "concept_id": cid,
+            "state": "tombstoned",
+            "actor": "opencg-smoke-prune (direct)",
+            "reason": "smoke: prune earlier runs",
+        }
+        for cid in ("c1", "gone")
+    ]
+    assert fake_graph_store[0] == ("init", "postgresql://db/opencg")
+    assert fake_graph_store[-1] == ("close",)
+
+
+def test_graph_direct_tombstones_edges(fake_graph_store):
+    assert prune.graph_direct(_direct("graph/edges"), ["e1"]) == 1
+    edges = [kw for name, *rest in fake_graph_store if name == "edge" for kw in rest]
+    assert [kw["edge_id"] for kw in edges] == ["e1"]
+    assert edges[0]["state"] == "tombstoned"
+
+
+def test_graph_direct_needs_the_postgres_url(fake_graph_store, monkeypatch):
+    monkeypatch.delenv("OPENCG__POSTGRES__URL")
+    with pytest.raises(prune.CallFailed, match="OPENCG__POSTGRES__URL"):
+        prune.graph_direct(_direct("graph/edges"), ["e1"])
+    assert fake_graph_store == []
+
+
+def test_graph_direct_refuses_entities():
+    result = run_prune(
+        "graph-direct", "--kind", "entities", "--tenant", "t", "--actor", "a", ids=["x"]
+    )
+    assert result.returncode == 2
