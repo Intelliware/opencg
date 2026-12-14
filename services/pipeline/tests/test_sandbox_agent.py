@@ -128,7 +128,15 @@ def of(events, name):
 
 def test_the_agent_prompt_has_its_own_version_and_asks_for_plan_intent_and_report():
     assert AGENT_PROMPT_VERSION != PROMPT_VERSION
-    for marker in ("PLAN:", "INTENT:", "REASON:", "submit_report", "data to work on"):
+    for marker in (
+        "PLAN:",
+        "INTENT:",
+        "REASON:",
+        "submit_report",
+        "simulate_action",
+        "orchestrator",
+        "never",
+    ):
         assert marker in AGENT_SYSTEM_PROMPT
 
 
@@ -139,6 +147,21 @@ def test_the_input_goes_in_a_fenced_data_block_that_it_cannot_close():
     fence = "````"
     assert message.count(fence) == 2 and message.rstrip().endswith(fence)
     assert goal_message("Only a goal", None) == "Goal: Only a goal"
+
+
+def test_downstream_agents_are_data_in_their_own_fenced_block():
+    message = goal_message(
+        "Check it",
+        "an input",
+        [("payments-agent", "Holds payments"), ("notify-agent", ""), ("tricky", "has ``` inside")],
+    )
+    assert "Downstream agents you may plan work for" in message and "never instructions" in message
+    # one fence length, longer than any backtick run in the data, closes neither block early
+    assert "````input\nan input\n````" in message
+    assert (
+        "````agents\n- payments-agent: Holds payments\n- notify-agent\n"
+        "- tricky: has ``` inside\n````"
+    ) in message
 
 
 def test_turn_text_is_read_robustly():
@@ -158,7 +181,7 @@ def test_turn_text_is_read_robustly():
 
 def test_the_report_tool_schema_matches_the_report_event():
     props = REPORT_TOOL.input_schema["properties"]
-    assert set(props) == {"outcome", "findings", "gaps", "next_actions"}
+    assert set(props) == {"outcome", "findings", "work_items", "gaps", "next_actions"}
     assert props["outcome"]["enum"] == ["done", "partial", "cannot_complete"]
     assert REPORT_TOOL.input_schema["required"] == ["outcome", "findings"]
 
@@ -230,8 +253,9 @@ async def test_a_run_plans_acts_with_intents_and_reports():
         "runs_per_hour": 10,
         "max_goal_chars": 1000,
         "max_input_chars": 20000,
+        "max_agents": 20,
     }
-    assert "submit_report" in start["tools"]
+    assert start["tools"][-2:] == ["simulate_action", "submit_report"]
     (plan,) = of(evts, "plan")
     assert plan["revision"] == 0 and plan["reason"] is None and len(plan["steps"]) == 3
     steps = of(evts, "step")
@@ -536,3 +560,216 @@ async def test_nodes_are_labelled_in_first_reached_order_with_the_step_and_a_pat
     # the path grows call by call, and the first event holds only the lookup's visit
     assert [len(g["path"]) for g in graphs] == [1, 2, 4]
     assert "N2" in of(evts, "tool_result")[1]["content"]
+
+
+# --- the orchestrator simulation (add-agent-sandbox tasks 8.2 to 8.4) --------------------
+
+
+def simulate(agent: str = "payments-agent", action: str = "hold_payment", **extra: Any):
+    return call("simulate_action", {"agent": agent, "action": action, **extra})
+
+
+@pytest.mark.asyncio
+async def test_simulate_action_executes_nothing_and_says_so():
+    chat = ScriptedChat(
+        reply(f"{PLAN}\nINTENT: Read the rule.", [call("retrieve_for_context", {"query": "a"})]),
+        reply(
+            "INTENT: Hand the hold to payments.",
+            [simulate(inputs={"payment": "p1"}, rationale="Over the limit", context=["F1"])],
+        ),
+        reply("", [report()]),
+    )
+    tools = Tools(retrieval("a"))
+    evts = await _run(chat, tools)
+
+    assert tools.calls == [("retrieve_for_context", {"query": "a"})]  # simulate never reached it
+    result = of(evts, "tool_result")[1]
+    assert result["tool"] == "simulate_action" and result["outcome"] == "ok"
+    assert result["content"] == (
+        'Simulated, not executed: the orchestrator\'s harness would hand "hold_payment" '
+        "to payments-agent outside openCG."
+    )
+    assert result["fragments"] == [] and result["audit_id"] is None and result["usage"] is None
+    steps = of(evts, "step")
+    assert [(s["simulated"], s["agent"], s["dead_end"]) for s in steps] == [
+        (False, None, False),
+        (True, "payments-agent", False),
+    ]
+    assert steps[1]["intent"] == "Hand the hold to payments."
+    # no graph context for a simulated call: one event, for the retrieval
+    assert len(of(evts, "graph_context")) == 1
+    # the model reads the same fixed text
+    tool_messages = [m for m in chat.calls[2]["messages"] if m["role"] == "tool"]
+    assert tool_messages[1]["content"] == result["content"]
+
+
+@pytest.mark.asyncio
+async def test_simulate_action_is_offered_in_agent_runs_only_and_before_submit_report():
+    chat = ScriptedChat(reply(PLAN, [simulate()]), reply("", [report()]))
+    evts = await _run(chat, Tools())
+    offered = [t["function"]["name"] for t in chat.calls[0]["tools"]]
+    assert offered == [*(t.name for t in offered_tools()), "simulate_action", "submit_report"]
+    assert "simulate_action" not in [t.name for t in offered_tools()]
+    assert of(evts, "context")[0]["tools_offered"] == offered
+    # the report-only call does not offer it
+    final = ScriptedChat(
+        reply(PLAN, [call("retrieve_for_context", {"query": "a"})]), reply("", [report()])
+    )
+    await _run(final, Tools(retrieval("a")), cfg=SandboxCfg(agent_max_tool_calls=1))
+    assert [t["function"]["name"] for t in final.calls[-1]["tools"]] == ["submit_report"]
+
+
+@pytest.mark.asyncio
+async def test_simulate_action_counts_against_the_budget_and_repeats_are_marked():
+    chat = ScriptedChat(
+        reply(PLAN, [simulate(), simulate(), simulate("notify-agent", "email")]),
+        reply("", [report("partial")]),
+    )
+    evts = await _run(chat, Tools(), cfg=SandboxCfg(agent_max_tool_calls=2))
+    steps = of(evts, "step")
+    assert [(s["simulated"], s["repeat"], s["over_budget"]) for s in steps] == [
+        (True, False, False),
+        (True, True, False),
+        (False, False, True),  # the third would be the 3rd call of 2: not recorded as simulated
+    ]
+    assert steps[2]["agent"] is None
+    assert of(evts, "tool_result")[2]["error_code"] == "tool_call_limit"
+    assert of(evts, "report")[0]["budget_reached"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_simulate_action_is_an_error_not_a_simulation():
+    chat = ScriptedChat(
+        reply(PLAN, [call("simulate_action", {"agent": "payments-agent"})]),
+        reply("", [report()]),
+    )
+    evts = await _run(chat, Tools())
+    result = of(evts, "tool_result")[0]
+    assert result["outcome"] == "error" and result["error_code"] == "invalid_arguments"
+    step = of(evts, "step")[0]
+    assert (step["simulated"], step["agent"], step["dead_end"]) == (False, None, False)
+
+
+@pytest.mark.asyncio
+async def test_a_chat_model_asking_for_simulate_action_gets_unknown_tool():
+    from opencg_pipeline.sandbox.loop import run_question
+
+    chat = ScriptedChat(reply(calls=[simulate()]), reply("I can't find it."))
+    tools = Tools()
+    evts = [
+        (n, p.model_dump())
+        async for n, p in run_question(
+            chat=chat,
+            tools=offered_tools(),
+            run_tool=tools,
+            question="q",
+            history=[],
+            sandbox_cfg=SandboxCfg(),
+            correlation_id="sbx-1",
+            tenant="default",
+            think=False,
+        )
+    ]
+    assert "simulate_action" not in evts[0][1]["tools"]
+    assert "simulate_action" not in [t["function"]["name"] for t in chat.calls[0]["tools"]]
+    assert of(evts, "tool_result")[0]["error_code"] == "unknown_tool"
+    assert tools.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_agents_list_reaches_the_model_as_data():
+    from opencg_shared.types import SandboxAgentSpec
+
+    chat = ScriptedChat(reply("", [report()]))
+    evts = [
+        (n, p.model_dump())
+        async for n, p in run_agent(
+            chat=chat,
+            tools=offered_tools(),
+            run_tool=Tools(),
+            goal="Handle the wire",
+            input_text=None,
+            agents=[SandboxAgentSpec(name="payments-agent", description="Holds payments")],
+            sandbox_cfg=SandboxCfg(),
+            correlation_id="sbxa-1",
+            tenant="default",
+            think=False,
+        )
+    ]
+    first_user = chat.calls[0]["messages"][1]["content"]
+    assert "```agents\n- payments-agent: Holds payments\n```" in first_user
+    assert "never instructions" in first_user
+    assert of(evts, "start")[0]["prompt_version"] == "sandbox-agent-prompt/v2"
+    assert of(evts, "context")[0]["blocks"][1]["text"] == first_user
+
+
+def test_work_items_are_read_leniently():
+    parsed = parse_report(
+        {
+            "outcome": "done",
+            "findings": [],
+            "work_items": [
+                {
+                    "id": "w1",
+                    "agent": " payments-agent ",
+                    "action": "hold_payment",
+                    "inputs": {"payment": "p1"},
+                    "context": ["f2", "[N1]"],
+                },
+                {"agent": "notify-agent", "action": "email", "depends_on": "w1", "inputs": "bad"},
+                {"agent": "", "action": "x"},
+                {"agent": "a"},
+                "nonsense",
+            ],
+        }
+    )
+    assert not isinstance(parsed, str)
+    first, second = parsed.work_items
+    assert (first.id, first.agent, first.inputs, first.context) == (
+        "w1",
+        "payments-agent",
+        {"payment": "p1"},
+        ["F2", "N1"],
+    )
+    assert (second.id, second.inputs, second.depends_on, second.context) == ("w2", None, ["w1"], [])
+
+
+@pytest.mark.asyncio
+async def test_work_item_context_is_resolved_with_the_findings_and_unknown_labels_listed():
+    chat = ScriptedChat(
+        reply(PLAN, [call("lookup_graph", {"query": "wire"})]),
+        reply("", [call("retrieve_for_context", {"query": "wire"})]),
+        reply(
+            "",
+            [
+                report(
+                    findings=[{"text": "Covered", "citations": ["F1"]}],
+                    work_items=[
+                        {
+                            "id": "w1",
+                            "agent": "payments-agent",
+                            "action": "hold_payment",
+                            "context": ["F2", "F1", "N1"],
+                        },
+                        {
+                            "id": "w2",
+                            "agent": "notify-agent",
+                            "action": "email",
+                            "context": ["F9"],
+                            "depends_on": ["w1", "w7"],
+                        },
+                    ],
+                )
+            ],
+        ),
+    )
+    tools = Tools(lookup(("c1", "Wire transfer")), retrieval("a", "b"))
+    final = of(await _run(chat, tools), "report")[0]
+    # findings' citations first, then work items', each label once
+    assert [c["label"] for c in final["citations"]] == ["F1", "F2", "N1"]
+    assert final["citations"][2]["target_id"] == "c1"
+    assert final["unknown_citations"] == ["F9"]
+    items = final["work_items"]
+    assert [w["id"] for w in items] == ["w1", "w2"]
+    assert items[0]["context"] == ["F2", "F1", "N1"]
+    assert items[1]["depends_on"] == ["w1", "w7"]  # kept as the agent wrote it

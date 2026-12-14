@@ -87,8 +87,9 @@ def sandbox_message(request: dict) -> dict | None:
 def agent_message(request: dict) -> dict | None:
     """The agent sandbox's scripted run, or None when `submit_report` is not offered.
 
-    Plan and look up the goal's name, retrieve for the goal, then report citing [F1]. A
-    request offering only `submit_report` (the final call) reports at once.
+    Plan and look up the goal's name, retrieve for the goal, simulate one action for a
+    downstream agent, then report citing [F1] with one work item. A request offering only
+    `submit_report` (the final call) reports at once.
     """
     names = [(t.get("function") or {}).get("name") for t in request.get("tools") or []]
     if "submit_report" not in names:
@@ -101,7 +102,7 @@ def agent_message(request: dict) -> dict | None:
     def call(name: str, arguments: dict) -> dict:
         return {"function": {"name": name, "arguments": arguments}}
 
-    if names == ["submit_report"] or results >= 2:
+    if names == ["submit_report"] or results >= 3:
         return {
             "role": "assistant",
             "content": "",
@@ -114,6 +115,16 @@ def agent_message(request: dict) -> dict | None:
                             {
                                 "text": "The smoke fixture describes the amber-context protocol.",
                                 "citations": ["F1"],
+                            }
+                        ],
+                        "work_items": [
+                            {
+                                "id": "w1",
+                                "agent": "smoke-agent",
+                                "action": "summarise_protocol",
+                                "inputs": {"topic": "amber-context protocol"},
+                                "context": ["F1"],
+                                "depends_on": [],
                             }
                         ],
                         "gaps": [],
@@ -130,6 +141,23 @@ def agent_message(request: dict) -> dict | None:
                 "3. Report\nINTENT: Resolve the protocol's name in the knowledge graph."
             ),
             "tool_calls": [call("lookup_graph", {"query": "amber-context protocol"})],
+        }
+    if results == 2:
+        return {
+            "role": "assistant",
+            "content": "INTENT: Hand the summary to a downstream agent.",
+            "tool_calls": [
+                call(
+                    "simulate_action",
+                    {
+                        "agent": "smoke-agent",
+                        "action": "summarise_protocol",
+                        "inputs": {"topic": "amber-context protocol"},
+                        "rationale": "The catalogue describes it.",
+                        "context": ["F1"],
+                    },
+                )
+            ],
         }
     return {
         "role": "assistant",

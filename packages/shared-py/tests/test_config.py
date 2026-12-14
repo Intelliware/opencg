@@ -894,6 +894,7 @@ def test_agent_sandbox_defaults_env_overrides_and_bounds(tmp_path, monkeypatch):
     cfg_file.write_text("tenant: acme\n")
     sandbox = load_config(cfg_file).sandbox
     assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (10, 12)
+    assert sandbox.max_agents == 20
     assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
         180,
         1000,
@@ -904,7 +905,9 @@ def test_agent_sandbox_defaults_env_overrides_and_bounds(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_SECONDS", "60")
     monkeypatch.setenv("OPENCG__SANDBOX__MAX_GOAL_CHARS", "200")
     monkeypatch.setenv("OPENCG__SANDBOX__MAX_INPUT_CHARS", "500")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_AGENTS", "5")
     sandbox = load_config(cfg_file).sandbox
+    assert sandbox.max_agents == 5
     assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (3, 24)
     assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
         60,

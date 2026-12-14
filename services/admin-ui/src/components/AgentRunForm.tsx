@@ -10,15 +10,29 @@ export interface AgentExample {
   input?: string;
 }
 
-/** First-visit examples: generic ones, and a payment-approval one in the style of the demo packs. */
+/** First-visit examples: orchestration goals, the last in the style of the demo packs. */
 export const AGENT_EXAMPLES: readonly AgentExample[] = [
-  { goal: "Find the documents that describe our onboarding process and summarise the steps, citing each source." },
-  { goal: "Map how our main integrations relate to each other in the knowledge graph, and list what is missing." },
+  { goal: "Staff report a data-handling incident. Plan the work: which policies apply, who must be told, and which agents should do what?" },
+  { goal: "Plan the onboarding of a new corporate client: which documents, checks and approvals apply, and which agents should do what?" },
   {
-    goal: "Decide whether this payment needs enhanced due diligence, and cite the rule and the fee that apply.",
-    input: '{\n  "type": "wire",\n  "amount_usd": 12500,\n  "destination": "overseas",\n  "customer_risk": "standard"\n}',
+    goal: "A client asked to move $250,000 from their wealth account to an external bank. Plan the work: which checks, approvals and fees apply, and which agents should do what?",
+    input: '{\n  "type": "wire",\n  "amount_usd": 250000,\n  "from": "wealth account",\n  "to": "external bank",\n  "client_risk": "standard"\n}',
   },
 ];
+
+export interface AgentSpec {
+  name: string;
+  description: string;
+}
+
+/** The downstream agents the form starts with; the user edits the list. */
+export const DEFAULT_AGENTS: readonly AgentSpec[] = [
+  { name: "payments-agent", description: "Can hold, release or flag payments." },
+  { name: "notify-agent", description: "Can send notifications to staff or clients." },
+  { name: "case-agent", description: "Can open and update cases." },
+];
+
+export const MAX_AGENTS = 20;
 
 export interface AgentRunFormProps {
   goal: string;
@@ -28,6 +42,8 @@ export interface AgentRunFormProps {
   onInputChange: (input: string) => void;
   onRun: () => void;
   onStop: () => void;
+  agents?: readonly AgentSpec[];
+  onAgentsChange?: (agents: AgentSpec[]) => void;
   examples?: readonly AgentExample[];
   maxGoalChars?: number;
   maxInputChars?: number;
@@ -45,6 +61,8 @@ export function AgentRunForm({
   onInputChange,
   onRun,
   onStop,
+  agents = DEFAULT_AGENTS,
+  onAgentsChange,
   examples = AGENT_EXAMPLES,
   maxGoalChars = 1000,
   maxInputChars = 20000,
@@ -93,6 +111,56 @@ export function AgentRunForm({
           The input is used only for this run and is not stored. The agent’s searches may quote it, so those queries appear in the audit log.
         </p>
       </div>
+      <fieldset className="space-y-2" disabled={running}>
+        <legend className="text-sm font-medium">Downstream agents</legend>
+        <p className="text-xs text-fg-muted">
+          The agents the orchestrator may plan work for. They are data for the model, not tools: nothing is sent to them.
+        </p>
+        <ul className="space-y-2">
+          {agents.map((agent, i) => (
+            <li key={i} className="grid gap-2 rounded-md border p-2 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
+              <div className="space-y-1">
+                <label htmlFor={`agent-name-${i}`} className="text-xs font-medium">
+                  {`Agent ${i + 1} name`}
+                </label>
+                <input
+                  id={`agent-name-${i}`}
+                  value={agent.name}
+                  maxLength={80}
+                  onChange={(e) => onAgentsChange?.(agents.map((a, j) => (j === i ? { ...a, name: e.target.value } : a)))}
+                  className={FIELD}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor={`agent-description-${i}`} className="text-xs font-medium">
+                  {`Agent ${i + 1} description`}
+                </label>
+                <input
+                  id={`agent-description-${i}`}
+                  value={agent.description}
+                  maxLength={300}
+                  onChange={(e) => onAgentsChange?.(agents.map((a, j) => (j === i ? { ...a, description: e.target.value } : a)))}
+                  className={FIELD}
+                />
+              </div>
+              <Button type="button" variant="ghost" size="sm" onClick={() => onAgentsChange?.(agents.filter((_, j) => j !== i))}>
+                Remove
+                <span className="sr-only">{` agent ${i + 1}${agent.name ? `, ${agent.name}` : ""}`}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={agents.length >= MAX_AGENTS}
+          onClick={() => onAgentsChange?.([...agents, { name: "", description: "" }])}
+        >
+          Add agent
+        </Button>
+        {agents.length >= MAX_AGENTS ? <p className="text-xs text-fg-muted">{`At most ${MAX_AGENTS} agents.`}</p> : null}
+      </fieldset>
       <div className="flex flex-wrap gap-2">
         {running ? (
           <Button type="button" variant="outline" onClick={onStop}>

@@ -506,6 +506,9 @@ The same page group has an agent: `POST /sandbox/agent` (see [`API.md`](./API.md
 | `OPENCG__SANDBOX__AGENT_MAX_SECONDS` | `180` | Wall-clock limit for a run. |
 | `OPENCG__SANDBOX__MAX_GOAL_CHARS` | `1000` | Longest goal accepted. |
 | `OPENCG__SANDBOX__MAX_INPUT_CHARS` | `20000` | Longest input accepted. |
+| `OPENCG__SANDBOX__MAX_AGENTS` | `20` | Most downstream agents a request may list; over it the route returns `422 invalid_arguments`. |
+
+The agent simulates an orchestrator: its lookups are real, but its actions for other agents are simulated. A simulated action calls no other system, executes nothing and writes no audit row, and it counts against the tool-call budget. Only the lookups leave audit rows.
 
 A person can have one Chat or Agent request in flight, so a second gets `409 sandbox_busy`.
 

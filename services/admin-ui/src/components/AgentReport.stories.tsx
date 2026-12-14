@@ -14,3 +14,5 @@ export const CannotComplete: Story = {
   args: { report: { ...AGENT_REPORT, outcome: "cannot_complete", findings: [], citations: [], unknown_citations: [], gaps: [], next_actions: [], reason: "no report submitted", budget_reached: true } },
 };
 export const BudgetReached: Story = { args: { report: { ...AGENT_REPORT, budget_reached: true } } };
+export const OrchestrationPlan: Story = { args: { known: new Set(["F1", "F2", "F4", "N1", "N2"]) } };
+export const NoWorkItems: Story = { args: { report: { ...AGENT_REPORT, work_items: [], outcome: "cannot_complete" } } };

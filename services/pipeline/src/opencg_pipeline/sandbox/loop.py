@@ -144,9 +144,9 @@ async def run_question(
                     raw_arguments=call.raw_arguments,
                 ),
             )
-            refusal = None
+            preset = None
             if calls_run >= sandbox_cfg.max_tool_calls:
-                refusal = ToolOutcome(
+                preset = ToolOutcome(
                     ok=False,
                     error_code="tool_call_limit",
                     content=(
@@ -156,7 +156,7 @@ async def run_question(
                 )
             else:
                 calls_run += 1
-            executed = await session.execute(call, refusal=refusal)
+            executed = await session.execute(call, preset=preset)
             yield "tool_result", executed.result
             graph_event = await session.graph_event(executed)
             if graph_event is not None:

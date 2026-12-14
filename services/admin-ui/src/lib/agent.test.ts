@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AGENT_EVENTS, AGENT_GRAPH, AGENT_REPORT } from "@/components/fixtures-agent";
-import { agentFailure, agentView, citationKind, conceptOfLabel, labelOfConcept, resultSummary, visitNumbers } from "./agent";
+import { agentFailure, agentView, citationKind, conceptOfLabel, contextUse, gatheredContext, inputsSummary, isSimulated, labelOfConcept, resultSummary, visitNumbers } from "./agent";
 import { SandboxEventParser } from "./sandbox";
 
 const view = agentView(AGENT_EVENTS);
@@ -13,18 +13,19 @@ describe("agentView", () => {
   });
 
   it("joins each step to its tool call and result", () => {
-    expect(view.steps).toHaveLength(5);
-    expect(view.steps[0].call?.arguments).toEqual({ query: "wire approval fees" });
-    expect(view.steps[0].result?.fragments).toHaveLength(2);
-    expect(view.steps[4].result).toBeNull();
+    expect(view.steps).toHaveLength(8);
+    expect(view.steps[0].call?.arguments).toEqual({ query: "external wire approval policy and fees" });
+    expect(view.steps[0].result?.fragments).toHaveLength(3);
+    expect(view.steps[7].result).toBeNull();
   });
 
   it("keeps the latest graph, its path, the report, usage and budget", () => {
-    expect(view.path).toHaveLength(5);
+    expect(view.path).toHaveLength(7);
+    expect(view.workItems.map((w) => w.id)).toEqual(["W1", "W2", "W3"]);
     expect(view.report?.outcome).toBe("partial");
     expect(view.usage?.total_tokens_in).toBe(2400);
     expect(view.contexts).toHaveLength(2);
-    expect(view.budget).toEqual({ used: 4, max: 12, maxSeconds: 180 });
+    expect(view.budget).toEqual({ used: 7, max: 12, maxSeconds: 180 });
   });
 
   it("does not count submit_report against the budget", () => {
@@ -48,9 +49,10 @@ describe("agentView", () => {
 
 describe("resultSummary", () => {
   it("names fragments, dead ends, over-budget calls and pending results from what came back", () => {
-    expect(resultSummary(view.steps[0])).toBe("2 fragments: F1, F2");
-    expect(resultSummary(view.steps[3])).toBe("Found nothing");
-    expect(resultSummary(view.steps[4])).toBe("Not run: over the budget");
+    expect(resultSummary(view.steps[0])).toBe("3 fragments: F1, F2, F3");
+    expect(resultSummary(view.steps[4])).toBe("Found nothing");
+    expect(resultSummary(view.steps[7])).toBe("Not run: over the budget");
+    expect(resultSummary(view.steps[5])).toBe("Simulated, not executed: the harness would hand this to payments-agent outside openCG");
     expect(resultSummary({ ...view.steps[1], result: null })).toBe("Running…");
     expect(resultSummary(view.steps[1])).toBe("Wire transfer -> Enhanced due diligence");
   });
@@ -58,7 +60,7 @@ describe("resultSummary", () => {
 
 describe("path helpers", () => {
   it("numbers each node's visits", () => {
-    expect(visitNumbers(AGENT_GRAPH)).toEqual(new Map([["c-wire", [3, 5]], ["c-edd", [4]]]));
+    expect(visitNumbers(AGENT_GRAPH)).toEqual(new Map([["c-wire", [4, 7]], ["c-edd", [5]]]));
     expect(visitNumbers(null).size).toBe(0);
   });
 
@@ -72,6 +74,53 @@ describe("path helpers", () => {
     expect(citationKind(AGENT_REPORT, "F1")).toBe("fragment");
     expect(citationKind(AGENT_REPORT, "N2")).toBe("node");
     expect(citationKind(AGENT_REPORT, "F9")).toBeNull();
+  });
+});
+
+describe("simulated steps", () => {
+  it("tells a simulated action from an openCG lookup", () => {
+    expect(view.steps.filter((s) => isSimulated(s.step)).map((s) => s.step.agent)).toEqual(["payments-agent", "notify-agent"]);
+    expect(isSimulated({ ...view.steps[0].step, tool: "simulate_action", simulated: undefined })).toBe(true);
+    expect(isSimulated(view.steps[0].step)).toBe(false);
+  });
+});
+
+describe("contextUse", () => {
+  const use = contextUse(AGENT_REPORT);
+
+  it("maps each label to the work items and findings that rely on it", () => {
+    expect(use.get("F1")).toEqual({ workItems: ["W1"], findings: [1] });
+    expect(use.get("N2")).toEqual({ workItems: ["W1", "W3"], findings: [] });
+    expect(use.get("F2")).toEqual({ workItems: ["W2"], findings: [2] });
+  });
+
+  it("leaves unused context out, and copes with no report", () => {
+    expect(use.has("F3")).toBe(false);
+    expect(contextUse(null).size).toBe(0);
+  });
+});
+
+describe("gatheredContext", () => {
+  const groups = gatheredContext(view);
+
+  it("groups new fragments and first-reached nodes by the step that retrieved them", () => {
+    expect(groups.map((g) => [g.step.step.step, g.fragments.map((f) => f.label), g.nodes.map((n) => n.label)])).toEqual([
+      [1, ["F1", "F2", "F3"], []],
+      [2, [], ["N1", "N2"]],
+      [3, ["F4"], []],
+    ]);
+  });
+
+  it("is empty before anything is retrieved", () => {
+    expect(gatheredContext(agentView([]))).toEqual([]);
+  });
+});
+
+describe("inputsSummary", () => {
+  it("is one line, truncated when long", () => {
+    expect(inputsSummary({ amount_usd: 250000, reason: "edd" })).toBe("amount_usd: 250000, reason: edd");
+    expect(inputsSummary(null)).toBe("none");
+    expect(inputsSummary({ a: "x".repeat(200) })).toHaveLength(121);
   });
 });
 

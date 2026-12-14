@@ -392,3 +392,4 @@ sandbox:
   agent_max_seconds: 180
   max_goal_chars: 1000
   max_input_chars: 20000
+  max_agents: 20            # downstream agents a run may list

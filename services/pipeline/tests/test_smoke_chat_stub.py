@@ -82,11 +82,20 @@ def test_smoke_chat_stub_scripts_the_agent_run():
         {"function": {"name": "retrieve_for_context", "arguments": {"query": "Find the protocol"}}}
     ]
 
-    results = [*goal, {"role": "tool"}, {"role": "tool"}]
+    third = module.agent_message(
+        {"tools": tools, "messages": [*goal, {"role": "tool"}, {"role": "tool"}]}
+    )
+    (simulated,) = third["tool_calls"]
+    assert simulated["function"]["name"] == "simulate_action"
+    assert simulated["function"]["arguments"]["agent"] == "smoke-agent"
+    assert simulated["function"]["arguments"]["context"] == ["F1"]
+
+    results = [*goal, {"role": "tool"}, {"role": "tool"}, {"role": "tool"}]
     report = module.agent_message({"tools": tools, "messages": results})
     (call,) = report["tool_calls"]
     assert call["function"]["name"] == "submit_report"
     assert call["function"]["arguments"]["findings"][0]["citations"] == ["F1"]
+    assert call["function"]["arguments"]["work_items"][0]["context"] == ["F1"]
     # the final, report-only call reports at once; chat requests and extraction are not the agent's
     only = module.agent_message({"tools": tools[-1:], "messages": goal})
     assert only["tool_calls"][0]["function"]["name"] == "submit_report"

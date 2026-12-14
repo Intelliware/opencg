@@ -282,12 +282,12 @@ class Session:
     # --- tool calls ----------------------------------------------------------------
 
     async def execute(
-        self, call: ToolCall, *, step: int | None = None, refusal: ToolOutcome | None = None
+        self, call: ToolCall, *, step: int | None = None, preset: ToolOutcome | None = None
     ) -> Executed:
-        """Run one tool call as the caller (or record `refusal` in its place), label what
+        """Run one tool call as the caller (or record `preset` in its place), label what
         it returned, add it to the window and build its `tool_result` event."""
-        if refusal is not None:
-            outcome = refusal
+        if preset is not None:
+            outcome = preset
         elif call.arguments is None:
             outcome = ToolOutcome(
                 ok=False,

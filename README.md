@@ -223,7 +223,7 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
 | `/chat` | Test: ask a question and see how the answer was built: the model's tool calls, the context it read, why each source was chosen, the graph behind it and the source of each citation |
-| `/agent` | Test: give a goal and watch the model work towards it with openCG's tools: its plan, the path it took and its final report |
+| `/agent` | Test: simulate an orchestrator agent. Give it a goal and see how it finds context in openCG and plans work for other agents; lookups are real, actions are simulated |
 | `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
 
 Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.

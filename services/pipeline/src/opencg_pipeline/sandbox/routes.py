@@ -171,6 +171,13 @@ async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> Streamin
             f"Input is limited to {sandbox_cfg.max_input_chars} characters.",
         )
 
+    if len(body.agents) > sandbox_cfg.max_agents:
+        raise _refuse(
+            422,
+            "invalid_arguments",
+            f"At most {sandbox_cfg.max_agents} downstream agents can be listed.",
+        )
+
     ident = security.auth_of(request).identity
     lease = await _admit(
         request,
@@ -200,6 +207,7 @@ async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> Streamin
                 run_tool=run_tool,
                 goal=body.goal,
                 input_text=body.input,
+                agents=body.agents,
                 sandbox_cfg=sandbox_cfg,
                 correlation_id=cid,
                 tenant=ident.tenant,

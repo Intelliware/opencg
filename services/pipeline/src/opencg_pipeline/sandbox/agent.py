@@ -20,6 +20,7 @@ from opencg_shared.config import SandboxCfg
 from opencg_shared.metrics import record_sandbox_agent_run
 from opencg_shared.types import (
     SandboxAgentLimits,
+    SandboxAgentSpec,
     SandboxErrorEvent,
     SandboxLimits,
     SandboxPlanEvent,
@@ -29,6 +30,7 @@ from opencg_shared.types import (
     SandboxStartEvent,
     SandboxStepEvent,
     SandboxToolCallEvent,
+    SandboxWorkItem,
 )
 from opentelemetry import trace
 from pydantic import BaseModel
@@ -57,6 +59,7 @@ log = logging.getLogger(__name__)
 
 STAGE = "sandbox_agent"
 REPORT_TOOL_NAME = "submit_report"
+SIMULATE_TOOL_NAME = "simulate_action"
 NO_REPORT = "no report submitted"
 
 Event = tuple[str, BaseModel]
@@ -66,7 +69,8 @@ REPORT_TOOL = ToolSpec(
     description=(
         "Submit your final report and end the run. Give an outcome (done: the goal is met; "
         "partial: part of it is; cannot_complete: it is not), findings that each cite the "
-        "labels they rest on, gaps (what you could not find) and next_actions."
+        "labels they rest on, work_items (the work you would hand to downstream agents, each "
+        "grounded in context labels), gaps (what you could not find) and next_actions."
     ),
     input_schema={
         "type": "object",
@@ -90,10 +94,61 @@ REPORT_TOOL = ToolSpec(
                     "required": ["text", "citations"],
                 },
             },
+            "work_items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "description": "A short id, such as w1."},
+                        "agent": {"type": "string", "description": "The downstream agent."},
+                        "action": {"type": "string"},
+                        "inputs": {"type": "object"},
+                        "context": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "description": "A fragment or graph node label it relies on.",
+                            },
+                        },
+                        "depends_on": {
+                            "type": "array",
+                            "items": {"type": "string", "description": "A work item id."},
+                        },
+                    },
+                    "required": ["id", "agent", "action", "context"],
+                },
+            },
             "gaps": {"type": "array", "items": {"type": "string"}},
             "next_actions": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["outcome", "findings"],
+        "additionalProperties": False,
+    },
+)
+
+SIMULATE_TOOL = ToolSpec(
+    name=SIMULATE_TOOL_NAME,
+    description=(
+        "Record an action you would hand to a downstream agent. It is never executed and "
+        "nothing outside this conversation is called: use it to show the work you would "
+        "delegate, grounded in the context labels you retrieved."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "agent": {"type": "string", "description": "The downstream agent."},
+            "action": {"type": "string", "description": "What it would be asked to do."},
+            "inputs": {"type": "object", "description": "The arguments it would be given."},
+            "rationale": {"type": "string", "description": "Why this action."},
+            "context": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "description": "A fragment or graph node label it relies on.",
+                },
+            },
+        },
+        "required": ["agent", "action"],
         "additionalProperties": False,
     },
 )
@@ -106,6 +161,7 @@ _BRACKETED = re.compile(r"\[\s*([FN]\d+)\s*\]", re.IGNORECASE)
 class ReportArgs(BaseModel):
     outcome: str
     findings: list[SandboxReportFinding]
+    work_items: list[SandboxWorkItem] = []
     gaps: list[str]
     next_actions: list[str]
 
@@ -120,6 +176,33 @@ def normalise_label(raw: str) -> str:
     """`[f2]`, `F 2` and `f2` all read as `F2`; anything else is kept as written."""
     match = _LABEL.fullmatch(raw.strip().strip("[]()").strip())
     return f"{match.group(1).upper()}{match.group(2)}" if match else raw.strip()
+
+
+def _work_items(raw: Any) -> list[SandboxWorkItem]:
+    items: list[SandboxWorkItem] = []
+    for n, item in enumerate(raw if isinstance(raw, list) else [], start=1):
+        if not isinstance(item, dict):
+            continue
+        agent, action = item.get("agent"), item.get("action")
+        if not isinstance(agent, str) or not agent.strip():
+            continue
+        if not isinstance(action, str) or not action.strip():
+            continue
+        item_id = item.get("id")
+        inputs = item.get("inputs")
+        items.append(
+            SandboxWorkItem(
+                id=str(item_id).strip() if item_id not in (None, "") else f"w{n}",
+                agent=agent.strip(),
+                action=action.strip(),
+                inputs=inputs if isinstance(inputs, dict) else None,
+                context=list(
+                    dict.fromkeys(normalise_label(c) for c in _strings(item.get("context")))
+                ),
+                depends_on=_strings(item.get("depends_on")),
+            )
+        )
+    return items
 
 
 def parse_report(args: dict[str, Any] | None) -> ReportArgs | str:
@@ -142,6 +225,7 @@ def parse_report(args: dict[str, Any] | None) -> ReportArgs | str:
     return ReportArgs(
         outcome=outcome,
         findings=findings,
+        work_items=_work_items(args.get("work_items")),
         gaps=_strings(args.get("gaps")),
         next_actions=_strings(args.get("next_actions")),
     )
@@ -157,7 +241,14 @@ def build_report(
         )
     citations: list[SandboxReportCitation] = []
     unknown: list[str] = []
-    for label in dict.fromkeys(c for f in report.findings for c in f.citations):
+    ids = {w.id for w in report.work_items}
+    for item in report.work_items:
+        if missing := [d for d in item.depends_on if d not in ids]:
+            # Kept as written; the page shows the dependency the agent stated.
+            log.info("sandbox agent work item %s depends on unknown ids %s", item.id, missing)
+    cited = [c for f in report.findings for c in f.citations]
+    cited += [c for w in report.work_items for c in w.context]
+    for label in dict.fromkeys(cited):
         if label[:1] == "F" and (frag := session.labels.get(label)) is not None:
             citations.append(
                 SandboxReportCitation(
@@ -173,12 +264,47 @@ def build_report(
     return SandboxReportEvent(
         outcome=report.outcome,  # type: ignore[arg-type]
         findings=report.findings,
+        work_items=report.work_items,
         gaps=report.gaps,
         next_actions=report.next_actions,
         citations=citations,
         unknown_citations=unknown,
         reason=reason,
         budget_reached=budget_reached,
+    )
+
+
+def simulate(call: ToolCall) -> tuple[ToolOutcome, str | None]:
+    """A `simulate_action` call, recorded and never executed: the fixed result and the
+    downstream agent, or an argument error and no agent. Calls nothing and audits nothing."""
+    args = call.arguments
+    agent = args.get("agent") if isinstance(args, dict) else None
+    action = args.get("action") if isinstance(args, dict) else None
+    if (
+        not isinstance(agent, str)
+        or not agent.strip()
+        or not isinstance(action, str)
+        or not action.strip()
+    ):
+        return (
+            ToolOutcome(
+                ok=False,
+                error_code="invalid_arguments",
+                content="Error (invalid_arguments): agent and action are required strings. "
+                "Not simulated.",
+            ),
+            None,
+        )
+    agent, action = agent.strip(), action.strip()
+    return (
+        ToolOutcome(
+            ok=True,
+            content=(
+                f'Simulated, not executed: the orchestrator\'s harness would hand "{action}" '
+                f"to {agent} outside openCG."
+            ),
+        ),
+        agent,
     )
 
 
@@ -212,6 +338,7 @@ async def run_agent(
     correlation_id: str,
     tenant: str,
     think: bool,
+    agents: list[SandboxAgentSpec] | None = None,
     tokens_per_char: float = 0.25,
     graph_lookup: LinkLookup | None = None,
     tracer: trace.Tracer | None = None,
@@ -243,6 +370,7 @@ async def run_agent(
             tools=tools,
             goal=goal,
             input_text=input_text,
+            agents=agents or [],
             sandbox_cfg=sandbox_cfg,
             correlation_id=correlation_id,
             think=think,
@@ -265,6 +393,7 @@ async def _run(
     tools: tuple[ToolSpec, ...],
     goal: str,
     input_text: str | None,
+    agents: list[SandboxAgentSpec],
     sandbox_cfg: SandboxCfg,
     correlation_id: str,
     think: bool,
@@ -273,8 +402,8 @@ async def _run(
     chat = session.chat
     window = session.window
     tool_names = [t.name for t in tools]
-    offered_all = [*tool_names, REPORT_TOOL_NAME]
-    ollama_all = [t.ollama() for t in tools] + [REPORT_TOOL.ollama()]
+    offered_all = [*tool_names, SIMULATE_TOOL_NAME, REPORT_TOOL_NAME]
+    ollama_all = [t.ollama() for t in tools] + [SIMULATE_TOOL.ollama(), REPORT_TOOL.ollama()]
     ollama_report = [REPORT_TOOL.ollama()]
     started = clock()
 
@@ -300,12 +429,13 @@ async def _run(
                 runs_per_hour=sandbox_cfg.agent_runs_per_hour,
                 max_goal_chars=sandbox_cfg.max_goal_chars,
                 max_input_chars=sandbox_cfg.max_input_chars,
+                max_agents=sandbox_cfg.max_agents,
             ),
         ),
     )
 
     window.add({"role": "system", "content": AGENT_SYSTEM_PROMPT}, "system", AGENT_SYSTEM_PROMPT)
-    first = goal_message(goal, input_text)
+    first = goal_message(goal, input_text, [(a.name, a.description) for a in agents])
     window.add({"role": "user", "content": first}, "question", first)
 
     calls_run = 0  # tool calls that ran; the budget counts these
@@ -432,9 +562,10 @@ async def _run(
             )
             refused = final or over_budget()
             budget_reached = budget_reached or refused
-            refusal = None
+            preset = None
+            simulated_for: str | None = None
             if refused:
-                refusal = ToolOutcome(
+                preset = ToolOutcome(
                     ok=False,
                     error_code="tool_call_limit",
                     content="Not run: the tool-call or time budget for this run was reached. "
@@ -442,7 +573,9 @@ async def _run(
                 )
             else:
                 calls_run += 1
-            executed = await session.execute(call, step=step_no, refusal=refusal)
+                if call.name == SIMULATE_TOOL_NAME:
+                    preset, simulated_for = simulate(call)
+            executed = await session.execute(call, step=step_no, preset=preset)
             yield "tool_result", executed.result
             yield (
                 "step",
@@ -451,9 +584,13 @@ async def _run(
                     call_id=call.id,
                     tool=call.name,
                     intent=intent,
-                    dead_end=not refused and not _found_something(executed),
+                    dead_end=not refused
+                    and call.name != SIMULATE_TOOL_NAME
+                    and not _found_something(executed),
                     repeat=repeat,
                     over_budget=refused,
+                    simulated=simulated_for is not None,
+                    agent=simulated_for,
                 ),
             )
             graph_event = await session.graph_event(executed)

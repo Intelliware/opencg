@@ -1,7 +1,7 @@
 import type { SandboxPlanEvent } from "@opencg/shared";
 
 import { Badge } from "@/components/ui/badge";
-import { resultSummary, type AgentStepView } from "@/lib/agent";
+import { inputsSummary, isSimulated, resultSummary, type AgentStepView } from "@/lib/agent";
 
 export interface StepTimelineProps {
   plans: readonly SandboxPlanEvent[];
@@ -52,13 +52,28 @@ export function StepTimeline({ plans, steps }: StepTimelineProps) {
         </h3>
         {steps.length ? (
           <ol className="space-y-2">
-            {steps.map((item) => (
-              <li key={item.step.step} id={`step-${item.step.step}`} className="rounded-md border p-3 text-sm">
+            {steps.map((item) => {
+              const simulated = isSimulated(item.step);
+              const args = item.call?.arguments;
+              return (
+              <li
+                key={item.step.step}
+                id={`step-${item.step.step}`}
+                data-simulated={simulated || undefined}
+                className={simulated ? "rounded-md border border-dashed bg-muted/40 p-3 text-sm" : "rounded-md border p-3 text-sm"}
+              >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{`Step ${item.step.step}`}</span>
                   <Badge variant="outline" className="font-mono">
                     {item.step.tool}
                   </Badge>
+                  {simulated ? (
+                    <Badge variant="secondary" className="border-dashed">
+                      Simulated, not executed
+                    </Badge>
+                  ) : item.step.tool !== "submit_report" ? (
+                    <Badge variant="outline">openCG lookup</Badge>
+                  ) : null}
                   {item.step.dead_end ? <Badge variant="secondary">Dead end</Badge> : null}
                   {item.step.repeat ? <Badge variant="secondary">Repeat</Badge> : null}
                   {item.step.over_budget ? <Badge variant="destructive">Over budget</Badge> : null}
@@ -70,6 +85,26 @@ export function StepTimeline({ plans, steps }: StepTimelineProps) {
                 <p className="mt-1 text-xs text-fg-muted">
                   {resultSummary(item)} <span>(Computed by openCG)</span>
                 </p>
+                {simulated ? (
+                  <div className="mt-1 text-xs">
+                    <p>
+                      <span className="text-fg-muted">For agent: </span>
+                      <span className="font-medium break-words">{item.step.agent ?? "unnamed"}</span>
+                    </p>
+                    {typeof args?.action === "string" ? (
+                      <p className="break-words">
+                        <span className="text-fg-muted">Action: </span>
+                        {args.action}
+                      </p>
+                    ) : null}
+                    {args?.inputs ? (
+                      <p className="break-words">
+                        <span className="text-fg-muted">Inputs: </span>
+                        {inputsSummary(args.inputs as Record<string, unknown>)}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
                 {item.call ? (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-xs text-primary underline underline-offset-2">Arguments</summary>
@@ -79,7 +114,8 @@ export function StepTimeline({ plans, steps }: StepTimelineProps) {
                   </details>
                 ) : null}
               </li>
-            ))}
+              );
+            })}
           </ol>
         ) : (
           <p className="text-sm text-fg-muted">No steps yet.</p>

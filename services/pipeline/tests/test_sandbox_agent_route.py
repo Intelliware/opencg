@@ -268,3 +268,86 @@ def test_lookup_graph_checks_its_arguments():
     )
     results = of(events(ask_agent(s)), "tool_result")
     assert [r["error_code"] for r in results] == ["invalid_arguments"] * 3
+
+
+# --- the orchestrator simulation (tasks 8.2, 8.3) -----------------------------------------
+
+
+def test_simulate_action_makes_no_opa_call_no_audit_row_and_no_outbound_request():
+    s = Setup(
+        reply(
+            f"{PLAN}\nINTENT: Hand it over.",
+            [
+                call(
+                    "simulate_action",
+                    {"agent": "payments-agent", "action": "hold_payment", "context": ["F1"]},
+                )
+            ],
+        ),
+        reply(
+            "",
+            [
+                call(
+                    "submit_report",
+                    {
+                        "outcome": "done",
+                        "findings": [],
+                        "work_items": [
+                            {
+                                "id": "w1",
+                                "agent": "payments-agent",
+                                "action": "hold_payment",
+                                "context": ["F1"],
+                            }
+                        ],
+                    },
+                )
+            ],
+        ),
+    )
+    audit_pool = s.client.app.state.audit_pool
+    evts = events(ask_agent(s))
+    step = of(evts, "step")[0]
+    assert (step["simulated"], step["agent"], step["tool"]) == (
+        True,
+        "payments-agent",
+        "simulate_action",
+    )
+    assert of(evts, "tool_result")[0]["content"].startswith("Simulated, not executed")
+    assert of(evts, "report")[0]["work_items"][0]["agent"] == "payments-agent"
+    # the only OPA decision of the run is the guard's own, for sandbox.agent
+    assert [c["action"] for c in s.opa.decide_calls] == ["sandbox.agent"]
+    assert s.opa.entitle_calls == []
+    assert s.audit.rows == [] and audit_pool.rows == []
+
+
+def test_too_many_downstream_agents_is_422_before_any_model_call():
+    s = Setup(*_script(), sandbox=SandboxCfg(max_agents=2))
+    agents = [{"name": f"agent-{i}", "description": "d"} for i in range(3)]
+    resp = s.client.post("/sandbox/agent", json={"goal": "g", "agents": agents})
+    assert resp.status_code == 422 and resp.json()["detail"]["code"] == "invalid_arguments"
+    assert s.chat.calls == [] and s.store.locks == {}
+    ok = s.client.post("/sandbox/agent", json={"goal": "g", "agents": agents[:2]})
+    assert ok.status_code == 200
+
+
+def test_field_lengths_of_the_agents_are_checked_by_the_request_model():
+    s = Setup(*_script())
+    for agent in ({"name": ""}, {"name": "n" * 81}, {"name": "n", "description": "d" * 501}):
+        resp = s.client.post("/sandbox/agent", json={"goal": "g", "agents": [agent]})
+        assert resp.status_code == 422
+    assert s.chat.calls == []
+
+
+def test_the_agents_reach_the_model_in_a_data_block_and_not_the_audit_rows():
+    s = Setup(*_script(), hits=[_hit("a")])
+    agents = [{"name": "payments-agent", "description": "Holds ZEBRA-PAYMENTS-77"}]
+    resp = s.client.post("/sandbox/agent", json={"goal": "Check the wire", "agents": agents})
+    assert resp.status_code == 200
+    first_user = s.chat.calls[0]["messages"][1]["content"]
+    assert "```agents\n- payments-agent: Holds ZEBRA-PAYMENTS-77\n```" in first_user
+    assert "ZEBRA-PAYMENTS-77" not in json.dumps(s.audit.rows, default=str)
+    assert (
+        "agent_limits" in events(resp)[0][1]
+        and events(resp)[0][1]["agent_limits"]["max_agents"] == 20
+    )

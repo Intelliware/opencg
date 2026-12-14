@@ -632,6 +632,7 @@ class SandboxCfg(BaseModel):
     agent_max_seconds: int = Field(default=180, ge=1)
     max_goal_chars: int = Field(default=1000, ge=1)
     max_input_chars: int = Field(default=20000, ge=0)
+    max_agents: int = Field(default=20, ge=0)
 
 
 class openCGConfig(BaseModel):

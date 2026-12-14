@@ -25,7 +25,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
 | Connect (`/connect`) | Add openCG to your AI tool: one-click installs for Claude, VS Code and Cursor, and step-by-step instructions for every client |
 | Chat (`/chat`) | Ask a question in plain language and see how the answer was built: the tools the model called, the context it read, the graph behind it and which document each citation came from |
-| Agent (`/agent`) | Give a goal and watch the chat model work towards it with openCG's tools: its plan, each step's stated intent, the path it took through documents and the graph, and its final report |
+| Agent (`/agent`) | Simulate an orchestrator agent: give a goal, see how it finds context in openCG and turns it into a plan of work for other agents (lookups real, actions simulated) |
 | Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
@@ -76,23 +76,34 @@ Beside the map, a list of the same concepts works with the keyboard; each entry 
 
 ## Running an agent
 
-The Agent page lets you hand openCG a goal instead of a question. The chat model works towards it by calling openCG's tools as you (`retrieve_for_context`, `traverse_graph` and `lookup_graph`), so it sees only what your account may read. Open it at `/agent`, with `G` then `A`, or with "Run an agent" in the palette.
+The Agent page simulates the orchestrator agent that would sit outside openCG: it takes a goal, finds the right context in openCG and turns it into a plan of work for other agents. Use it to see how well openCG's context serves such an orchestrator. The lookups are real. The actions are simulated and never executed.
+
+A banner on the page says so. Here is what is real and what isn't:
+
+| Part | What happens |
+|---|---|
+| openCG lookups (`retrieve_for_context`, `traverse_graph`, `lookup_graph`) | Run for real as you, with the same access rules and audit rows as an AI tool's calls |
+| Actions for other agents | Simulated. Nothing is executed, no other system is called and no audit row is written |
+
+Open the page at `/agent`, with `G` then `A`, or with "Run an agent" in the palette.
 
 To run one:
 
 1. Write the goal, up to 1,000 characters.
 2. Optionally add an input, text or JSON, up to 20,000 characters. It is used for this run only and is never stored or written to audit rows, although the agent's searches may quote it.
-3. Press **Run**. Success is a numbered plan appearing, then steps arriving as the agent works.
+3. Check the list of downstream agents, which the orchestrator may hand work to. It starts with `payments-agent`, `notify-agent` and `case-agent`. Edit, add or remove entries: each has a name (1 to 80 characters) and a description (up to 500), and the list holds at most 20 by default. The model reads them as data.
+4. Press **Run**. Success is a numbered plan appearing, then steps arriving as the agent works.
 
-A run stops after 12 tool calls or 180 seconds by default; your administrator can raise the call limit to 24. The page shows the same "not set up", "hourly limit" and "already running" states as Chat, and you can have one Chat or Agent request in flight at a time.
+A run stops after 12 tool calls or 180 seconds by default, and simulated actions count against the call limit. Your administrator can raise the call limit to 24. The page shows the same "not set up", "hourly limit" and "already running" states as Chat, and you can have one Chat or Agent request in flight at a time.
 
-Read a run in this order:
+The inspector has four tabs, in this order:
 
-- **Plan:** the agent's numbered plan, and each revision with its reason.
-- **Steps:** a stated intent before each tool call, or "No intent stated" when the agent gave none. Steps are flagged when they are dead ends, repeats of an earlier call, or over budget.
-- **Report:** the agent's final report: an outcome (done, partial or cannot complete), findings that cite sources as `F1` or graph concepts as `N1`, gaps and next actions. If the agent submits no report, the outcome is cannot complete with the reason "no report submitted".
+- **Context gathered:** start here. It shows everything retrieved for the goal, grouped by step, with the reason each piece was chosen, which work items and findings rely on it, and a "Not used in the plan" group for the rest. It answers whether openCG gave the orchestrator the right context.
+- **Plan and steps:** the agent's numbered plan and its revisions with reasons, then each step with the intent stated before it, or "No intent stated". Reads are marked "openCG lookup". Simulated actions are marked "Simulated, not executed" and name the agent they were for. Steps are also flagged as dead ends, repeats or over budget.
+- **Navigation:** the graph with the path of visits numbered in order, fragments as `F1` and graph concepts as `N1`, with an ordered list beside it.
+- **Context window:** every block of the model call you pick.
 
-The inspector has four tabs. Navigation draws the graph with the path of visits numbered in order, fragments as `F1` and graph concepts as `N1`, with an ordered list beside it. Sources has each fragment with the reason it was chosen. Context window shows the model call you pick. Reasoning shows each model turn and tool result. The footer shows steps used, tokens, estimated cost and time, and **Copy trace** copies every event as JSON.
+The report appears as an orchestration plan. It has an outcome (done, partial or cannot complete), findings citing `F1` or `N1`, gaps and next actions. Its work items each show the agent, the action, the inputs, chips for the context they rely on and the work items they depend on. If the agent submits no report, the outcome is cannot complete with the reason "no report submitted". The footer shows steps used, tokens, estimated cost and time, and **Copy trace** copies every event as JSON.
 
 Two labels tell you who wrote what. "The agent's own account; not verified" marks the plan, the intents and the report: the model wrote them, and openCG hasn't checked them. "Computed by openCG" marks the path, the sources, the reasons and the graph roles, which openCG works out from what the tools returned.
 

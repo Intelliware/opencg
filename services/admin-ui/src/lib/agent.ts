@@ -2,6 +2,7 @@
 // folded into what the page shows. Pure functions, so they can be tested.
 
 import type {
+  GraphContextNode,
   GraphPathVisit,
   SandboxContextEvent,
   SandboxEvent,
@@ -13,6 +14,7 @@ import type {
   SandboxStepEvent,
   SandboxToolCallEvent,
   SandboxToolResultEvent,
+  SandboxWorkItem,
   RetrievalExplanation,
 } from "@opencg/shared";
 
@@ -39,6 +41,7 @@ export interface AgentRunView {
   graph: SandboxGraphContextEvent | null;
   path: readonly GraphPathVisit[];
   report: SandboxReportEvent | null;
+  workItems: readonly SandboxWorkItem[];
   usage: SandboxTurnView["usage"];
   error: SandboxTurnView["error"];
   model: string | null;
@@ -76,6 +79,7 @@ export function agentView(events: readonly SandboxEvent[]): AgentRunView {
     graph: base.graph,
     path: base.graph?.path ?? [],
     report,
+    workItems: report?.work_items ?? [],
     usage: base.usage,
     error: base.error,
     model: base.model,
@@ -90,9 +94,15 @@ export function agentView(events: readonly SandboxEvent[]): AgentRunView {
   };
 }
 
+/** A `simulate_action` call: recorded and never executed (add-agent-sandbox D11). */
+export function isSimulated(step: SandboxStepEvent): boolean {
+  return step.simulated === true || step.tool === "simulate_action";
+}
+
 /** One line for a step's result, built from what came back and never from the model's words. */
 export function resultSummary(item: AgentStepView): string {
   if (item.step.over_budget) return "Not run: over the budget";
+  if (isSimulated(item.step)) return `Simulated, not executed: the harness would hand this to ${item.step.agent ?? "another agent"} outside openCG`;
   const result = item.result;
   if (!result) return "Running…";
   if (result.outcome === "error") return `Error: ${result.error_code ?? "unknown"}`;
@@ -143,4 +153,55 @@ export function agentFailure(status: number, code: string | undefined, message: 
   if (status === 409) return { kind: "busy" as const };
   if (status === 401 || status === 403) return { kind: "refused" as const, message };
   return { kind: "provider_error" as const, message };
+}
+
+/** What relies on one piece of retrieved context: work item IDs, and the numbers of the findings citing it. */
+export interface ContextUse {
+  workItems: string[];
+  findings: number[];
+}
+
+/** Context label -> what relies on it, from the report's work items and findings. */
+export function contextUse(report: SandboxReportEvent | null): Map<string, ContextUse> {
+  const out = new Map<string, ContextUse>();
+  const entry = (label: string) => {
+    let use = out.get(label);
+    if (!use) out.set(label, (use = { workItems: [], findings: [] }));
+    return use;
+  };
+  for (const item of report?.work_items ?? []) for (const label of item.context) entry(label).workItems.push(item.id);
+  report?.findings.forEach((finding, i) => {
+    for (const label of finding.citations) entry(label).findings.push(i + 1);
+  });
+  return out;
+}
+
+/** The context a step retrieved: new fragments and the graph nodes first reached at it. */
+export interface GatheredGroup {
+  step: AgentStepView;
+  fragments: SandboxFragment[];
+  nodes: GraphContextNode[];
+}
+
+/** Every fragment and labelled graph node the run retrieved, grouped by the step that retrieved it. */
+export function gatheredContext(view: AgentRunView): GatheredGroup[] {
+  const seen = new Set<string>();
+  const nodeStep = (node: GraphContextNode) =>
+    node.first_step ?? view.steps.find((s) => s.step.call_id === node.call_id)?.step.step ?? null;
+  const labelled = (view.graph?.nodes ?? []).filter((n) => n.label);
+  const groups = view.steps.map((item): GatheredGroup => {
+    const fragments = (item.result?.fragments ?? []).filter((f) => !seen.has(f.label));
+    fragments.forEach((f) => seen.add(f.label));
+    return { step: item, fragments, nodes: labelled.filter((n) => nodeStep(n) === item.step.step) };
+  });
+  return groups.filter((g) => g.fragments.length || g.nodes.length);
+}
+
+/** One line for a work item's inputs, for the plan's table. */
+export function inputsSummary(inputs: Record<string, unknown> | null): string {
+  if (!inputs || !Object.keys(inputs).length) return "none";
+  const text = Object.entries(inputs)
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join(", ");
+  return text.length > 120 ? `${text.slice(0, 120)}…` : text;
 }

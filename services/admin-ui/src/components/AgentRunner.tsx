@@ -5,22 +5,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SandboxEvent } from "@opencg/shared";
 
 import { AgentReport } from "@/components/AgentReport";
-import { AgentRunForm, type AgentExample } from "@/components/AgentRunForm";
+import { AgentRunForm, DEFAULT_AGENTS, type AgentExample, type AgentSpec } from "@/components/AgentRunForm";
+import { ContextGathered } from "@/components/ContextGathered";
 import { ContextWindowView } from "@/components/ContextWindowView";
 import { CostValue } from "@/components/CostValue";
 import { NavigationPath } from "@/components/NavigationPath";
 import { SandboxStates, type SandboxStateKind } from "@/components/SandboxStates";
-import { SourceFragmentCard } from "@/components/SourceFragmentCard";
 import { StepTimeline } from "@/components/StepTimeline";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { agentFailure, agentView, conceptOfLabel, type AgentRunView } from "@/lib/agent";
+import { agentFailure, agentView, conceptOfLabel, contextUse, gatheredContext, type AgentRunView } from "@/lib/agent";
 import { summarizeCost } from "@/lib/cost";
-import { fragmentExplanations, readSandboxStream, retryAfterSeconds, traceJson } from "@/lib/sandbox";
+import { readSandboxStream, retryAfterSeconds, traceJson } from "@/lib/sandbox";
 import { useCopy } from "@/lib/use-copy";
 
-type Tab = "steps" | "navigation" | "sources" | "context";
+type Tab = "gathered" | "steps" | "navigation" | "context";
 type Status = "idle" | "running" | "done" | "stopped" | "failed";
 
 /** The inspector is a full-screen sheet below the `lg` breakpoint, and a side column above it. */
@@ -35,7 +35,8 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
   const [events, setEvents] = useState<SandboxEvent[]>(initialEvents ?? []);
   const [status, setStatus] = useState<Status>(initialStatus ?? "idle");
   const [failure, setFailure] = useState<{ kind: SandboxStateKind; retryAfter?: number | null; message?: string } | null>(null);
-  const [tab, setTab] = useState<Tab>("steps");
+  const [tab, setTab] = useState<Tab>("gathered");
+  const [agents, setAgents] = useState<AgentSpec[]>([...DEFAULT_AGENTS]);
   const [citedFragment, setCitedFragment] = useState<string | null>(null);
   const [citedNode, setCitedNode] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
@@ -65,12 +66,12 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
     setCitedNode(null);
     setSelectedNode(null);
     setCallIndex(null);
-    setTab("steps");
+    setTab("gathered");
     try {
       const response = await fetch("/api/proxy/sandbox/agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ goal: text, input: input.trim() ? input : null }),
+        body: JSON.stringify({ goal: text, input: input.trim() ? input : null, agents: agents.filter((a) => a.name.trim()).map((a) => ({ name: a.name.trim(), description: a.description.trim() })) }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -98,13 +99,13 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
     } finally {
       abort.current = null;
     }
-  }, [goal, input]);
+  }, [goal, input, agents]);
 
   const cite = (label: string, kind: "fragment" | "node") => {
     if (kind === "fragment") {
       setCitedFragment(label);
       setCitedNode(null);
-      setTab("sources");
+      setTab("gathered");
     } else {
       setCitedNode(label);
       setCitedFragment(null);
@@ -113,14 +114,28 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
     setSheetOpen(isNarrow());
   };
 
+  const use = contextUse(view.report);
+  const gathered = gatheredContext(view);
+  const known = new Set([...view.fragments.map((f) => f.label), ...(view.graph?.nodes ?? []).flatMap((n) => (n.label ? [n.label] : []))]);
+
   const inspector = events.length ? (
     <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="space-y-3">
       <TabsList>
+        <TabsTrigger value="gathered">Context gathered</TabsTrigger>
         <TabsTrigger value="steps">Plan and steps</TabsTrigger>
         <TabsTrigger value="navigation">Navigation</TabsTrigger>
-        <TabsTrigger value="sources">Sources</TabsTrigger>
         <TabsTrigger value="context">Context window</TabsTrigger>
       </TabsList>
+      <TabsContent value="gathered">
+        <ContextGathered
+          groups={gathered}
+          use={use}
+          explanations={view.explanations}
+          allNodes={view.graph?.nodes ?? []}
+          highlighted={citedFragment ?? citedNode}
+          planned={Boolean(view.report)}
+        />
+      </TabsContent>
       <TabsContent value="steps">
         <StepTimeline plans={view.plans} steps={view.steps} />
       </TabsContent>
@@ -137,9 +152,6 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
           onSelectFragment={(label) => cite(label, "fragment")}
         />
       </TabsContent>
-      <TabsContent value="sources">
-        <Sources view={view} highlighted={citedFragment} cited={new Set(view.report?.citations.map((c) => c.label))} />
-      </TabsContent>
       <TabsContent value="context">
         <ContextTab view={view} index={callIndex} onIndex={setCallIndex} />
       </TabsContent>
@@ -151,7 +163,13 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]">
       <section aria-label="Run" className="min-w-0 space-y-4">
-        <p className="text-xs text-fg-muted">An agent’s report comes from a model and may be wrong. Check the sources.</p>
+        <div role="note" className="space-y-1 rounded-md border bg-surface-subtle p-3 text-sm">
+          <p className="font-medium">This simulates an orchestrator agent.</p>
+          <p className="text-fg-muted">
+            openCG lookups run for real, as you. Actions are simulated: they are recorded and never executed, because the harness that would carry them out sits outside openCG. What to watch is how the agent finds the right context for the goal and turns it into a plan.
+          </p>
+        </div>
+        <p className="text-xs text-fg-muted">An agent’s plan comes from a model and may be wrong. Check the context it relied on.</p>
         <AgentRunForm
           goal={goal}
           input={input}
@@ -160,6 +178,8 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
           onInputChange={setInput}
           onRun={() => void run()}
           onStop={() => abort.current?.abort()}
+          agents={agents}
+          onAgentsChange={setAgents}
           examples={examples}
         />
         {failure ? <SandboxStates kind={failure.kind} retryAfterSeconds={failure.retryAfter} message={failure.message} subject="run" /> : null}
@@ -170,7 +190,7 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
             {`Stopped by you after ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}. The steps so far are in the inspector.`}
           </p>
         ) : null}
-        {view.report ? <AgentReport report={view.report} onCite={cite} /> : null}
+        {view.report ? <AgentReport report={view.report} onCite={cite} known={known} /> : null}
         {events.length ? (
           <>
             <Footer view={view} trace={traceJson(events)} />
@@ -219,41 +239,6 @@ function Footer({ view, trace }: { view: AgentRunView; trace: string }) {
         {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
         Copy trace
       </Button>
-    </div>
-  );
-}
-
-function Sources({ view, highlighted, cited }: { view: AgentRunView; highlighted: string | null; cited: ReadonlySet<string> }) {
-  const reasons = fragmentExplanations(view.explanations.values());
-  const groups = view.steps.flatMap((s) => (s.result && s.result.fragments.length ? [s.result] : []));
-  const seen = new Set<string>();
-  if (!groups.length) return <p className="text-sm text-fg-muted">No fragments were retrieved.</p>;
-  return (
-    <div className="space-y-4">
-      {groups.map((group) => {
-        const fresh = group.fragments.filter((f) => !seen.has(f.label));
-        fresh.forEach((f) => seen.add(f.label));
-        if (!fresh.length) return null;
-        return (
-          <section key={group.call_id} aria-label={`Fragments from ${group.tool} ${group.call_id}`} className="space-y-2">
-            <h3 className="text-sm font-semibold">
-              {group.tool} <span className="font-mono text-xs font-normal text-fg-muted">{group.call_id}</span>
-            </h3>
-            <ul className="space-y-2">
-              {fresh.map((f) => (
-                <SourceFragmentCard
-                  key={f.label}
-                  fragment={f}
-                  cited={cited.has(f.label)}
-                  highlighted={highlighted === f.label}
-                  auditId={group.audit_id}
-                  reason={reasons.get(f.label)}
-                />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
     </div>
   );
 }
