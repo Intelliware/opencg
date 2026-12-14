@@ -48,3 +48,26 @@ def test_include_superseded_is_a_strict_boolean():
     for value in ("true", "yes", 1):
         with pytest.raises(ValidationError):
             RetrievalRequest(**base, include_superseded=value)
+
+
+def test_community_wire_types_default_to_no_community():
+    from datetime import UTC, datetime
+
+    from opencg_shared import CommunityListResponse
+    from opencg_shared.types import ConceptDetail, ConceptListItem, TraverseResponse
+
+    now = datetime.now(UTC)
+    item = ConceptListItem(concept_id="c", tenant="t", name="n", state="confirmed", updated_at=now)
+    assert item.community_id is None
+    detail = ConceptDetail(
+        concept_id="c",
+        tenant="t",
+        name="n",
+        state="confirmed",
+        updated_at=now,
+        dedupe_key="k",
+        created_at=now,
+    )
+    assert detail.community is None
+    assert TraverseResponse().communities == []
+    assert CommunityListResponse().run is None

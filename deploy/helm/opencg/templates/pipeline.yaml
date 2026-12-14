@@ -1,0 +1,32 @@
+{{- define "opencg.pipeline.env" -}}
+{{ include "opencg.forcedEnv" . }}
+{{ include "opencg.oidcEnv" . }}
+{{ include "opencg.otelEnv" . }}
+{{ include "opencg.pythonEnv" . }}
+- name: OPENCG__OPA__URL
+  value: {{ include "opencg.url" (dict "root" . "name" "opa") | quote }}
+- name: OPENCG__INGESTION__URL
+  value: {{ include "opencg.url" (dict "root" . "name" "ingestion") | quote }}
+- name: OPENCG__OLLAMA__BASE_URL
+  value: {{ .Values.embeddings.baseUrl | quote }}
+{{- with .Values.embeddings.model }}
+- name: OPENCG__OLLAMA__EMBEDDING_MODEL
+  value: {{ . | quote }}
+{{- end }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__POSTGRES__URL" "ref" .Values.postgres.urlSecret "label" "postgres.urlSecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__QDRANT__URL" "ref" .Values.qdrant.urlSecret "label" "qdrant.urlSecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__OLLAMA__API_KEY" "ref" .Values.embeddings.apiKeySecret "label" "embeddings.apiKeySecret") }}
+{{- include "opencg.settingsEnv" (dict "root" . "svc" "pipeline") }}
+{{- end -}}
+{{ include "opencg.workload" (dict
+  "root" .
+  "component" "pipeline"
+  "image" (include "opencg.image" (dict "root" . "name" "pipeline"))
+  "uid" 10001
+  "port" 8000
+  "replicas" .Values.pipeline.replicas
+  "resources" .Values.pipeline.resources
+  "env" (include "opencg.pipeline.env" .)
+  "live" "/healthz"
+  "ready" "/readyz"
+  "scrape" true) }}

@@ -60,6 +60,22 @@ describe("IngestionRunRow", () => {
     expect(screen.getByText("repository unavailable")).toBeInTheDocument();
   });
 
+  it("renders an interrupted run with its error as a tooltip", () => {
+    render(
+      <IngestionRunRow
+        run={{
+          ...base,
+          status: "interrupted",
+          error: "no terminal status was recorded",
+        }}
+      />,
+    );
+    expect(screen.getByText("interrupted")).toHaveAttribute(
+      "title",
+      "no terminal status was recorded",
+    );
+  });
+
   it("shows the source name for a scheduled run with no repository", () => {
     render(
       <IngestionRunRow

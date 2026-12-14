@@ -175,7 +175,8 @@ The MCP server exposes these tools:
 | Find context for a question | `opencg/retrieve_for_context` |
 | Walk the knowledge graph from a concept | `opencg/traverse_graph` |
 | Find a concept's ID, or follow the links a document declares | `opencg/lookup_graph` |
-| Planned: search by ID, fetch an entity, rate an answer | `opencg/search`, `opencg/get_entity`, `opencg/submit_feedback` (they return `not_implemented_in_mvp`) |
+| Rate a retrieval you were given | `opencg/submit_feedback` |
+| Planned: search by ID, fetch an entity | `opencg/search`, `opencg/get_entity` (they return `not_implemented_in_mvp`) |
 
 **Claude Code** (stdio, using the running stack's image):
 
@@ -240,7 +241,7 @@ openCG is early. Version 0.1.0 was its first public release, and `main` has move
 - a domain ontology on the knowledge graph (since 2026-12-10): concepts sorted into kinds a chat model proposes and you review, links from concepts to the documents and code behind them, `implemented_by` edges from concepts to matching code symbols, and lineage for every graph fact, all under the same entitlement. This adds a database script, `100_ontology.sql`, with tables for kinds and their labels, links, and an append-only lineage log. A stack created before then needs that script; see [concept kinds, links and lineage](./docs/OPERATIONS.md#concept-kinds-links-and-lineage);
 - import of Apache Ossie semantic models (since 2026-12-11): datasets, fields, metrics and relationships become confirmed concepts and edges, visible only to people who may read the model's classification. This adds a database script, `120_ossie_import.sql`; see [importing an Apache Ossie semantic model](./docs/OPERATIONS.md#importing-an-apache-ossie-semantic-model);
 - OIDC sign-in with any provider, and OPA policy;
-- the admin UI, structured JSON logs from every service, and optional Prometheus, Tempo, Loki and Grafana for metrics, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
+- the admin UI, structured JSON logs from every service, and optional Prometheus, Alertmanager, Tempo, Loki and Grafana for metrics, alert rules, traces and searchable logs (`make up-obs`; the [runbook](./docs/OPERATIONS.md#observability) has the Grafana address and the extra RAM).
 
 Reranking and compression are built and off by default while the benchmark measures them ([`docs/OPERATIONS.md`](./docs/OPERATIONS.md#reranking-and-compression)). Not built yet: connectors beyond git and JSON APIs, intent classification, background enrichment, multi-tenancy and a production deployment profile. [`ROADMAP.md`](./ROADMAP.md) has the prioritised backlog. Current limitations are listed under [known issues](./docs/OPERATIONS.md#known-issues).
 
@@ -254,11 +255,11 @@ Reranking and compression are built and off by default while the benchmark measu
 | Every HTTP endpoint | [`docs/API.md`](./docs/API.md) |
 | Running the stack: ports, sign-in, policy, ingestion, observability, troubleshooting | [`docs/OPERATIONS.md`](./docs/OPERATIONS.md) |
 | The banking demo and its scripts | [`docs/DEMO.md`](./docs/DEMO.md) |
+| Installing openCG on Kubernetes with the Helm chart | [`docs/KUBERNETES.md`](./docs/KUBERNETES.md) |
+| Extending openCG: writing a connector or a model provider adapter | [`docs/CONNECTORS.md`](./docs/CONNECTORS.md), [`docs/MODEL_PROVIDERS.md`](./docs/MODEL_PROVIDERS.md) |
 | The benchmark: arms, scoring, running it and reading the scorecard | [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) |
 | The knowledge-graph extraction prompt | [`docs/EXTRACTOR_PROMPT.md`](./docs/EXTRACTOR_PROMPT.md) |
-| How to write openCG's documentation | [`docs/STYLE.md`](./docs/STYLE.md) |
-| Setting up to contribute, tests and pull requests | [`CONTRIBUTING.md`](./CONTRIBUTING.md) |
-| Reporting vulnerabilities and known stopgaps | [`SECURITY.md`](./SECURITY.md) |
+| Contributing (setup, tests, pull requests, documentation style) and reporting vulnerabilities | [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`docs/STYLE.md`](./docs/STYLE.md), [`SECURITY.md`](./SECURITY.md) |
 | Specifications for every capability | [`openspec/specs/`](./openspec/specs/) |
 
 ## Contributing

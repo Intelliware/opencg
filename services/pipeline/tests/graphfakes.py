@@ -245,6 +245,10 @@ class FakeGraphStore:
             ],
         }
 
+    async def current_community_run(self, *, tenant):
+        # No community run stored (FakeCommunityStore adds them).
+        return None
+
     async def load_entitlement_inputs(self, *, tenant, concept_ids, edge_ids):
         self.calls.append(
             ("load_entitlement_inputs", {"concept_ids": concept_ids, "edge_ids": edge_ids})
@@ -774,3 +778,90 @@ class OntologyFakeStore(FakeGraphStore):
                         (kind, absorbed, {"element_kind": kind, "element_id": absorbed})
                     )
         return out[:limit]
+
+
+class FakeCommunityStore(OntologyFakeStore):
+    """`OntologyFakeStore` plus stored community runs, members and summaries."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.run: dict[str, Any] | None = None
+        self.communities: dict[str, dict[str, Any]] = {}
+
+    def add_run(self, run_id: str = "run-1") -> None:
+        self.run = {"run_id": run_id, "finished_at": T0}
+
+    def add_community(
+        self,
+        community_id: str,
+        members: list[str],
+        *,
+        summary: str | None = None,
+        sources: list[str] | None = None,
+        source_count: int | None = None,
+    ) -> None:
+        """Store a community; `sources` are recorded at the entities' current revision."""
+        stored_summary = None
+        if summary is not None:
+            recorded = [
+                {
+                    "entity_id": e,
+                    "entity_content_hash": self.entities[e]["content_hash"],
+                    "entity_classification": self.entities[e]["classification"] or "",
+                }
+                for e in dict.fromkeys(sources or [])
+            ]
+            stored_summary = {
+                "summary": summary,
+                "source_count": source_count if source_count is not None else len(recorded),
+                "sources": recorded,
+            }
+        self.communities[community_id] = {
+            "size": len(members),
+            "members": list(members),
+            "summary": stored_summary,
+        }
+
+    async def current_community_run(self, *, tenant):
+        return dict(self.run) if self.run else None
+
+    async def community_window(self, *, tenant, run_id, limit):
+        return sorted(self.communities)[:limit]
+
+    async def communities_of_concepts(self, *, tenant, run_id, concept_ids):
+        self.calls.append(("communities_of_concepts", {"concept_ids": list(concept_ids)}))
+        return {
+            m: cid for cid, c in self.communities.items() for m in c["members"] if m in concept_ids
+        }
+
+    async def load_communities(self, *, tenant, run_id, community_ids, summaries):
+        self.calls.append(
+            ("load_communities", {"community_ids": list(community_ids), "summaries": summaries})
+        )
+        out = {}
+        for cid in community_ids:
+            c = self.communities.get(cid)
+            if c is None:
+                continue
+            members = [m for m in c["members"] if m in self.concepts]  # deleted cascade away
+            summary = None
+            if summaries and c["summary"] is not None:
+                summary = {
+                    **c["summary"],
+                    "sources": [
+                        dict(s) for s in c["summary"]["sources"] if s["entity_id"] in self.entities
+                    ],
+                }
+            out[cid] = {
+                "size": c["size"],
+                "members": [self._list_row(self.concepts[m]) for m in members],
+                "edges": [
+                    dict(e)
+                    for e in self.edges.values()
+                    if e["state"] == "confirmed"
+                    and e["from_concept_id"] in members
+                    and e["to_concept_id"] in members
+                ],
+                "summary": summary,
+            }
+        return out

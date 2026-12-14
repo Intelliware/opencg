@@ -32,8 +32,9 @@ CREATE INDEX audit_log_correlation_ix ON opencg.audit_log (correlation_id);
 CREATE INDEX audit_log_principal_ix   ON opencg.audit_log (principal, created_at DESC);
 CREATE INDEX audit_log_tenant_ix      ON opencg.audit_log (tenant, created_at DESC);
 
--- Default partition catches rows outside an explicit weekly partition. A
--- future enrichment job pre-creates next-week partitions.
+-- Default partition catches rows outside an explicit weekly partition.
+-- Weekly partitions are pre-created by 130_audit_partitions.sql and the
+-- pipeline's scheduled partition maintenance task.
 CREATE TABLE opencg.audit_log_default PARTITION OF opencg.audit_log DEFAULT;
 
 -- Immutability: forbid DELETE entirely; allow UPDATE only when the sole change

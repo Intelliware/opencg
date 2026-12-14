@@ -28,6 +28,25 @@ class RetrievalRequest(BaseModel):
     include_superseded: bool = Field(default=False, strict=True)
 
 
+FeedbackRating = Literal["useful", "partially_useful", "not_useful"]
+
+
+class FeedbackRequest(BaseModel):
+    """POST /feedback (add-usage-feedback). `entity_ids` omitted rates every fragment returned."""
+
+    correlation_id: str
+    identity: IdentityContext
+    rating: FeedbackRating
+    entity_ids: list[str] | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
+    channel: Literal["mcp", "sandbox", "api"] = "mcp"
+
+
+class FeedbackResponse(BaseModel):
+    feedback_id: str
+    rated_entity_ids: list[str]
+
+
 class FragmentVersion(BaseModel):
     """Which version of its document a fragment comes from. Every field but `status`
     is the document's own front matter; `status` is what the catalogue holds."""
@@ -135,6 +154,17 @@ class CoverageTerm(BaseModel):
     # fragments contain it (title or text).
     term: str
     fragments: int
+
+
+class RetrievalPlan(BaseModel):
+    """How one query is retrieved (add-intent-classifier): fusion weights per leg
+    (0 skips the leg), preferred sources (a soft boost) and an advisory graph depth.
+    The defaults are today's retrieval. Pipeline-internal, not on the wire."""
+
+    dense: float = 1.0
+    keyword: float = 1.0
+    sources: list[str] = []
+    graph_depth: int = 0
 
 
 class Coverage(BaseModel):
@@ -353,6 +383,41 @@ class VectorSearchResponse(BaseModel):
     usage: UsageEnvelope | None = None
 
 
+# --- Admin: vector projection (add-vector-projection) ----------------------
+
+
+class VectorProjectionRequest(BaseModel):
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=50, ge=1, le=100)
+    filters: dict[str, Any] | None = None
+
+
+class VectorProjectionPoint(VectorSearchHit):
+    """A vector hit with its place on the map; `rank` is its 1-based list position."""
+
+    parent_entity_id: str | None = None
+    chunk_index: int | None = None
+    rank: int
+    x: float
+    y: float
+
+
+class VectorProjectionQueryPoint(BaseModel):
+    x: float
+    y: float
+
+
+class VectorProjectionResponse(BaseModel):
+    method: Literal["umap", "pca", "none"]
+    query_point: VectorProjectionQueryPoint
+    points: list[VectorProjectionPoint]
+    model: str
+    provider: str
+    tokens_in: int
+    cost_usd: float | None = None
+    usage: UsageEnvelope | None = None
+
+
 # --- Admin: ingestion ------------------------------------------------------
 
 
@@ -385,7 +450,7 @@ class ConnectorStatus(BaseModel):
     sources: list[SourceStatus] = Field(default_factory=list)
 
 
-IngestionRunStatus = Literal["queued", "running", "succeeded", "failed"]
+IngestionRunStatus = Literal["queued", "running", "succeeded", "failed", "interrupted"]
 IngestionRunTrigger = Literal["manual", "schedule", "retry"]
 
 
@@ -415,6 +480,14 @@ class IngestionRun(BaseModel):
     concepts_kinded: int | None = None
 
 
+class IngestionRunPage(BaseModel):
+    """One page of run history, newest first (add-durable-ingestion-runs D6)."""
+
+    runs: list[IngestionRun]
+    # Opaque cursor for the next page; None on the last page.
+    next_before: str | None = None
+
+
 # --- Knowledge graph ------------------------------------------------------
 
 
@@ -440,6 +513,8 @@ class ConceptListItem(BaseModel):
     symbol_kind: str | None = None
     # The concept's kind as this caller may see it; None when unkinded or hidden.
     kind_id: str | None = None
+    # The caller's view community (add-graph-communities, D6); None on list routes.
+    community_id: str | None = None
     updated_at: datetime
     tombstoned_at: datetime | None = None
 
@@ -472,9 +547,36 @@ class Neighbour(BaseModel):
     evidence_entity_ids: list[str] = Field(default_factory=list)
 
 
+class CommunitySummaryRef(BaseModel):
+    """A view community as a legend or detail panel names it (add-graph-communities, D10)."""
+
+    id: str
+    label: str
+    size: int
+
+
+class Community(BaseModel):
+    id: str
+    label: str
+    size: int
+    member_ids: list[str] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class CommunityRun(BaseModel):
+    finished_at: datetime
+
+
+class CommunityListResponse(BaseModel):
+    items: list[Community] = Field(default_factory=list)
+    has_more: bool = False
+    run: CommunityRun | None = None
+
+
 class ConceptDetail(Concept):
     neighbours_confirmed: list[Neighbour] = Field(default_factory=list)
     neighbours_candidate: list[Neighbour] = Field(default_factory=list)
+    community: CommunitySummaryRef | None = None
 
 
 class TraverseRequest(BaseModel):
@@ -488,6 +590,16 @@ class TraverseRequest(BaseModel):
 class TraverseResponse(BaseModel):
     nodes: list[ConceptListItem] = Field(default_factory=list)
     edges: list[RelationshipEdge] = Field(default_factory=list)
+    communities: list[CommunitySummaryRef] = Field(default_factory=list)
+
+
+class ConceptCommunity(Community):
+    nodes: list[ConceptListItem] = Field(default_factory=list)
+    edges: list[RelationshipEdge] = Field(default_factory=list)
+
+
+class ConceptCommunityResponse(BaseModel):
+    community: ConceptCommunity | None = None
 
 
 class LookupDocumentRef(BaseModel):
@@ -557,6 +669,69 @@ class GraphAuditRow(BaseModel):
     reason: str | None = None
     before: dict[str, object] | None = None
     after: dict[str, object] | None = None
+
+
+# --- Audit replay ----------------------------------------------------------
+
+ReplayMode = Literal["reconstruct", "rerun"]
+ReplayOutcome = Literal["verified", "same", "diverged", "unverifiable"]
+
+
+class AuditReplayRequest(BaseModel):
+    mode: ReplayMode = "reconstruct"
+
+
+class ReplayedFragment(BaseModel):
+    entity_id: str
+    text_sha256: str | None = None
+    decision: str
+    score: float | None = None
+    text: str | None = None
+    title: str | None = None
+    source_uri: str | None = None
+    text_withheld: bool = False
+
+
+class RankMove(BaseModel):
+    entity_id: str
+    before: int
+    after: int
+
+
+class DecisionChange(BaseModel):
+    entity_id: str
+    before_decision: str | None = None
+    before_reason: str | None = None
+    after_decision: str | None = None
+    after_reason: str | None = None
+
+
+class TextChange(BaseModel):
+    entity_id: str
+    before_sha256: str
+    after_sha256: str
+
+
+class ReplayDiff(BaseModel):
+    fingerprint: dict[str, str | None]
+    added: list[str] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+    moved: list[RankMove] = Field(default_factory=list)
+    decision_changes: list[DecisionChange] = Field(default_factory=list)
+    text_changes: list[TextChange] = Field(default_factory=list)
+    settings: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    policy_revisions: dict[str, str | None] = Field(default_factory=dict)
+
+
+class AuditReplayResponse(BaseModel):
+    replay_id: int
+    audit_id: int
+    mode: ReplayMode
+    outcome: ReplayOutcome
+    recorded_context_hash: str
+    recomputed_context_hash: str | None = None
+    fragments: list[ReplayedFragment] = Field(default_factory=list)
+    diff: ReplayDiff | None = None
 
 
 # --- Answer sandbox (add-answer-sandbox, design D6) ------------------------
@@ -664,7 +839,7 @@ class RetrievalFunnel(BaseModel):
     dense: int
     lexical: int
     fused: int
-    # Only for callers allowed `audit.read`; None otherwise.
+    # Only for callers allowed `audit.search`; None otherwise.
     entitlement_removed: int | None = None
     superseded_removed: int = 0
     beyond_top_k: int = 0

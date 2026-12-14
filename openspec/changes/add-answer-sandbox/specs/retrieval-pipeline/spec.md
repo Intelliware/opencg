@@ -40,7 +40,7 @@ The explanation SHALL give a funnel for the request: the candidates from each le
 
 ### Requirement: Explanations reveal nothing about hidden rows
 
-Every rank, count and title in an explanation SHALL be computed over the candidates the caller may read, so no part of it depends on rows hidden from the caller. Only when the caller is allowed `audit.read` MUST the funnel also report how many candidates entitlement removed.
+Every rank, count and title in an explanation SHALL be computed over the candidates the caller may read, so no part of it depends on rows hidden from the caller. Only when the caller is allowed `audit.search` MUST the funnel also report how many candidates entitlement removed.
 
 #### Scenario: A reader's ranks skip hidden candidates
 
@@ -50,7 +50,7 @@ Every rank, count and title in an explanation SHALL be computed over the candida
 
 #### Scenario: Admins see the entitlement step
 
-- **WHEN** a principal allowed `audit.read` retrieves, and entitlement removes three candidates
+- **WHEN** a principal allowed `audit.search` retrieves, and entitlement removes three candidates
 - **THEN** the funnel reports three removed by entitlement
 
 #### Scenario: Readers don't see the entitlement step

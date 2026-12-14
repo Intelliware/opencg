@@ -1,0 +1,3 @@
+# expect: replicas
+ingestion:
+  replicas: 2

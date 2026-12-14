@@ -3,7 +3,8 @@
   "implemented": [
     "retrieve_for_context",
     "lookup_graph",
-    "traverse_graph"
+    "traverse_graph",
+    "submit_feedback"
   ],
   "tools": [
     {
@@ -184,12 +185,13 @@
     {
       "name": "submit_feedback",
       "mcp_name": "opencg/submit_feedback",
-      "description": "Submit usage feedback for a prior retrieval. (Not implemented in thin MVP.)",
+      "description": "Rate how useful a prior retrieval was, using the correlation_id that retrieve_for_context returned. Rates every fragment it returned, or only entity_ids. You can rate only your own recent retrievals, and only fragments you were given.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "correlation_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The correlation_id of your retrieval."
           },
           "rating": {
             "type": "string",
@@ -199,8 +201,19 @@
               "not_useful"
             ]
           },
+          "entity_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Rate only these fragments (default: every fragment returned)."
+          },
           "notes": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 1000
           }
         },
         "required": [

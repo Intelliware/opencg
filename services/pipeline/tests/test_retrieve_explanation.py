@@ -84,7 +84,7 @@ class _Audit:
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], **_: Any) -> int:
         self.rows.append(row)
         return len(self.rows)
 
@@ -291,7 +291,7 @@ async def test_a_version_that_replaced_an_older_one_says_so():
 
 
 def _reader_opa() -> FakeOpa:
-    return FakeOpa(deny_classifications={CONF}, deny_actions={"audit.read"})
+    return FakeOpa(deny_classifications={CONF}, deny_actions={"audit.search"})
 
 
 @pytest.mark.asyncio
@@ -339,7 +339,7 @@ async def test_hidden_candidates_are_not_counted_in_any_leg():
 
 
 @pytest.mark.asyncio
-async def test_only_a_caller_allowed_audit_read_gets_the_entitlement_count():
+async def test_only_a_caller_allowed_audit_search_gets_the_entitlement_count():
     hits = dict(
         dense=[_dense("S", 0.99, CONF), _dense("A", 0.8)],
         lexical=[_lex("T", 3.0, CONF), _lex("U", 2.0, CONF), _lex("A", 1.0)],
@@ -347,7 +347,7 @@ async def test_only_a_caller_allowed_audit_read_gets_the_entitlement_count():
     admin_opa = _setup(**hits, opa=FakeOpa(deny_classifications={CONF}))
     _, _, admin = await _retrieve(explain=True)
     assert admin is not None and admin.funnel.entitlement_removed == 3
-    assert {"principal": "p", "action": "audit.read", "resource": None} in admin_opa.decide_calls
+    assert {"principal": "p", "action": "audit.search", "resource": None} in admin_opa.decide_calls
 
     _setup(**hits, opa=_reader_opa())
     _, _, reader = await _retrieve(explain=True)
@@ -357,7 +357,7 @@ async def test_only_a_caller_allowed_audit_read_gets_the_entitlement_count():
 
 
 @pytest.mark.asyncio
-async def test_entitlement_count_stays_hidden_when_the_audit_read_check_fails():
+async def test_entitlement_count_stays_hidden_when_the_audit_search_check_fails():
     _setup(dense=[], lexical=[_lex("A", 1.0)])
     app_module.app.state.opa.unavailable = False
 

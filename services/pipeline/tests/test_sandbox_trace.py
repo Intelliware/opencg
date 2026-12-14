@@ -395,7 +395,7 @@ def test_a_caller_who_may_read_the_confidential_entity_sees_the_concept():
 
 
 def test_the_trace_has_the_explanation_and_the_graph_in_order_with_three_model_calls():
-    s = _setup(FakeOpa(deny_classifications={CONF}, deny_actions={"audit.read"}))
+    s = _setup(FakeOpa(deny_classifications={CONF}, deny_actions={"audit.search"}))
     evts = events(s.ask())
     assert _names(evts) == [
         "start",

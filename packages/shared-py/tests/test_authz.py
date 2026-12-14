@@ -217,3 +217,41 @@ async def test_entitled_classifications_transport_error_fails_closed():
     respx.post(CLS).mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(PolicyUnavailable):
         await _classifications()
+
+
+@respx.mock
+async def test_admin_decision_passes_optional_target():
+    route = respx.post(ADM).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "result": {
+                    "allow": False,
+                    "reason": "role_escalation",
+                    "package": "opencg.admin",
+                    "revision": "r1",
+                }
+            },
+        )
+    )
+    client = OpaClient(OPA)
+    try:
+        d = await client.decide(
+            identity=ALICE,
+            auth_method="oidc",
+            action="audit.replay_as",
+            resource="default/bob",
+            target={"tenant": "default", "principal": "bob", "roles": ["reader", "legal"]},
+        )
+    finally:
+        await client.close()
+    assert d.allow is False
+    assert d.reason == "role_escalation"
+    import json
+
+    sent = json.loads(route.calls[0].request.read())["input"]
+    assert sent["target"] == {
+        "tenant": "default",
+        "principal": "bob",
+        "roles": ["reader", "legal"],
+    }

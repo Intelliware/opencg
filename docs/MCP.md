@@ -22,9 +22,9 @@ The stack must be running (`make up-d`) for any of this to work. If it is down, 
 | `opencg/lookup_graph` | Live | Turns a concept name, or a document's ID, URI or front-matter `id`, into graph IDs, and lists the document's concepts and the links it declares |
 | `opencg/search` | Planned | Lightweight search returning entity IDs and scores |
 | `opencg/get_entity` | Planned | Fetches one entity by ID |
-| `opencg/submit_feedback` | Planned | Rates a past retrieval as useful or not |
+| `opencg/submit_feedback` | Live | Rates a retrieval of yours as useful, partly useful or not useful |
 
-Planned tools are advertised but return `not_implemented_in_mvp`.
+`opencg/search` and `opencg/get_entity` are planned: they are advertised but return `not_implemented_in_mvp`.
 
 ### What `retrieve_for_context` returns
 
@@ -125,6 +125,16 @@ In hint mode, `routing` names the server and the tool to ask. In forward mode, o
 - `result`: the server's text answer, or `null`. `truncated` is `true` when it was cut short.
 
 The forwarded answer is not a fragment: it doesn't count against the token budget.
+
+### Rating a retrieval with `submit_feedback`
+
+Rate a retrieval when you know whether it helped. openCG records the rating and, in the background, turns many people's ratings into a usage score for each document. Pass the `correlation_id` that `retrieve_for_context` returned, and a `rating` of `useful`, `partially_useful` or `not_useful`. Optionally pass `entity_ids` to rate only some of the fragments (otherwise every returned fragment is rated, up to 200) and `notes` of up to 1,000 characters.
+
+```json
+{ "correlation_id": "c-1f2e", "rating": "not_useful", "entity_ids": ["<entity-id>"] }
+```
+
+The result is `{feedback_id, rated_entity_ids}`. You can rate only your own retrievals, and only the fragments you were given, so feedback never names a document you couldn't see. A correlation ID that is unknown, someone else's or older than `usage.feedback.max_age_hours` (168) returns `retrieval_not_found`; a fragment that retrieval didn't return returns `entity_not_in_retrieval`. Rating again adds a new rating; each person's latest one counts. Nothing returns ratings, notes or scores to any caller. See [Usage feedback](./OPERATIONS.md#usage-feedback).
 
 ### What `lookup_graph` returns
 
