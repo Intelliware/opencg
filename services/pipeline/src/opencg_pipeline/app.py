@@ -38,8 +38,11 @@ from opencg_pipeline import admin_routes, audit_routes, security
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import ontology_routes, ossie_routes
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import EmbeddingProvider, Reranker
-from opencg_pipeline.registry import build_embeddings, build_reranker
+from opencg_pipeline.providers import EmbeddingProvider, OllamaChat, Reranker
+from opencg_pipeline.registry import build_chat, build_embeddings, build_reranker
+from opencg_pipeline.sandbox import routes as sandbox_routes
+from opencg_pipeline.sandbox.limits import SandboxLimiter, ValkeyLimitStore
+from opencg_pipeline.sandbox.valkey import Valkey
 from opencg_pipeline.stages import (
     assemble,
     compress,
@@ -119,11 +122,21 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
+    sandbox_chat, sandbox_think = await build_sandbox_chat(cfg)
+    app.state.sandbox_chat = sandbox_chat
+    app.state.sandbox_think = sandbox_think
+    limit_store = ValkeyLimitStore(Valkey(cfg.valkey.url))
+    app.state.sandbox_limiter = SandboxLimiter(
+        limit_store, turns_per_hour=cfg.sandbox.turns_per_hour
+    )
     # Tests replace this with an in-process fake MCP server.
     app.state.structured_transport = None
     try:
         yield
     finally:
+        if sandbox_chat is not None:
+            await sandbox_chat.close()
+        await limit_store.close()
         await catalog.close()
         await audit.close()
         await graph.close()
@@ -134,6 +147,24 @@ async def lifespan(app: FastAPI):
         await ingestion_client.aclose()
         await authenticator.close()
         await opa.close()
+
+
+async def build_sandbox_chat(cfg: openCGConfig) -> tuple[OllamaChat | None, bool]:
+    """The answer sandbox's chat client from `providers.chat`, and whether to request
+    reasoning text. None when the sandbox is off or no chat provider is configured."""
+    endpoint = cfg.endpoint_for("chat")
+    if not cfg.sandbox.enabled or not sandbox_routes.chat_configured(endpoint):
+        log.info("answer sandbox unavailable: disabled or no chat provider configured")
+        return None, False
+    chat = build_chat(endpoint)
+    if not isinstance(chat, OllamaChat):
+        # Tool calling is built on Ollama's /api/chat; other adapters can't serve it yet.
+        log.info("answer sandbox unavailable: providers.chat adapter has no tool-calling support")
+        if chat is not None:
+            await chat.close()
+        return None, False
+    think = "thinking" in await chat.capabilities()
+    return chat, think
 
 
 app = FastAPI(
@@ -156,6 +187,7 @@ app.include_router(ossie_routes.router)
 app.include_router(graph_lookup_routes.router)
 # Before `GET /audit/{audit_id}` below, which would otherwise capture `/audit/search`.
 app.include_router(audit_routes.router)
+app.include_router(sandbox_routes.router)
 
 
 @app.get("/healthz")
@@ -246,6 +278,17 @@ def _elapsed_ms(t0: float) -> int:
 async def _retrieve(
     req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
 ) -> RetrievalResponse:
+    response, _audit_id = await retrieve_audited(req, request, filters)
+    return response
+
+
+async def retrieve_audited(
+    req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
+) -> tuple[RetrievalResponse, int]:
+    """Run retrieval as the request's caller; return the response and its audit row's ID.
+
+    `/retrieve` and the answer sandbox's `retrieve_for_context` tool both run this.
+    """
     cfg: openCGConfig = app.state.cfg
     tracer: trace.Tracer = app.state.tracer
     catalog: CatalogStore = app.state.catalog
@@ -564,11 +607,11 @@ async def _retrieve(
             "estimated_cost_usd": estimated_cost,
             "usage_by_provider": [p.model_dump() for p in by_provider],
         }
-        await audit.write(audit_row)
+        audit_id = await audit.write(audit_row)
 
         record_request(tool=req.tool, outcome="ok")
 
-        return RetrievalResponse(
+        response = RetrievalResponse(
             correlation_id=cid,
             fragments=fragments,
             usage=UsageEnvelope(
@@ -584,6 +627,7 @@ async def _retrieve(
             coverage=answerability,
             routing=routed.routing,
         )
+        return response, audit_id
 
 
 def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:

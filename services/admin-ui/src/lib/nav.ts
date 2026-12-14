@@ -2,8 +2,10 @@ import {
   CircleHelp,
   Database,
   GitBranch,
+  MessageSquareText,
   LayoutDashboard,
   type LucideIcon,
+  Plug,
   ScrollText,
   Search,
   Waypoints,
@@ -16,6 +18,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** The second key of the `G` chord that goes here (design D6). */
   goKey: string;
+  /** Extra words the command palette matches. */
+  keywords?: string[];
 }
 
 export interface NavGroup {
@@ -25,7 +29,7 @@ export interface NavGroup {
 }
 
 /**
- * The six pages, in the order the spec fixes, grouped for the sidebar. This is
+ * The eight pages, in the order the spec fixes, grouped for the sidebar. This is
  * the one place they are listed: the shortcut map and the command palette read
  * it too, so a new page cannot reach one of the three and miss the others.
  */
@@ -36,6 +40,13 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/graph", label: "Graph", icon: Waypoints, goKey: "g" },
       { href: "/vectors", label: "Vectors", icon: Search, goKey: "v" },
+      {
+        href: "/sandbox",
+        label: "Ask",
+        icon: MessageSquareText,
+        goKey: "a",
+        keywords: ["ask a question", "chat", "sandbox", "answer", "model"],
+      },
       { href: "/entities", label: "Entities", icon: Database, goKey: "e" },
     ],
   },
@@ -44,6 +55,13 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/queries", label: "Queries", icon: ScrollText, goKey: "q" },
       { href: "/ingestion", label: "Ingestion", icon: GitBranch, goKey: "i" },
+      {
+        href: "/connect",
+        label: "Connect",
+        icon: Plug,
+        goKey: "c",
+        keywords: ["mcp", "ai tool", "claude", "chatgpt", "vs code", "cursor", "install"],
+      },
     ],
   },
 ];
@@ -52,7 +70,7 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /**
  * Help is reachable by `G H` and from the palette, but it is not a sidebar
- * link: the sidebar holds exactly the six pages.
+ * link: the sidebar holds exactly the seven pages.
  */
 export const HELP_ITEM: NavItem = { href: "/help", label: "Help and status", icon: CircleHelp, goKey: "h" };
 
