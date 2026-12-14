@@ -21,11 +21,12 @@ max_usd: 50
 # A1 keeps this many tokens free for the conversation (D3).
 a1_reserve_tokens: 16000
 
-# How retrieval arms get their final answer: "tool" (a strict submit_answer tool,
-# offered alike in A2, A2b and A3) or "structured" (structured outputs alongside
-# tools). "tool" until task 3.1 shows Ollama Cloud accepts structured outputs with
-# tools for gemma4:31b (D4).
-retrieval_final_answer: tool
+# How every arm gets its final answer (D4): "tool", a strict submit_answer tool,
+# offered alone in A0, A1 and the final turn and beside the tools in A2, A2b and A3;
+# or "structured", structured outputs with no submit_answer offered. The runner
+# refuses "structured" for Ollama Cloud, which ignores `format` (task 3.1), and
+# for any provider but anthropic.
+final_answer: tool
 
 # The pre-registered plan's answering models, and the default when MODELS isn't given
 # (decided by the owner, 2026-12-07: gemma4:31b only). Any other model below runs only
@@ -57,3 +58,15 @@ planning:
     A2: {input: 18000, output: 1500}
     A2b: {input: 18000, output: 1500}
     A3: {input: 18000, output: 1500}
+
+# Public datasets (add-public-benchmarks D4, D6, D11). The sample seed is fixed before
+# any public run; a different seed or size is a different, non-comparable question set.
+public:
+  sample_seed: "2a92ea91cd8c555a"
+  per_type: 100
+  # MultiHop-RAG's categories fill gemma's window, so A1 plans for the whole window
+  # (262,144 tokens less the 16,000-token reserve) instead of a Juniper Bay division.
+  planning:
+    multihop-rag:
+      tokens_per_conversation:
+        A1: {input: 246000, cached_fraction: 0.0, output: 800}

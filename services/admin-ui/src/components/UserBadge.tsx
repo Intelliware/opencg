@@ -4,28 +4,35 @@ export interface UserBadgeProps {
   /** The signed-in principal (preferred_username, or sub). */
   principal: string;
   roles: string[];
+  /** Avatar only, for the 52 px rail. The name and roles move to the tooltip. */
+  compact?: boolean;
   className?: string;
 }
 
-/** The signed-in user, shown in the sidebar footer in `oidc` mode. */
-export function UserBadge({ principal, roles, className }: UserBadgeProps) {
-  const roleText = roles.length > 0 ? roles.join(", ") : "no roles";
+export const rolesText = (roles: string[]): string => (roles.length > 0 ? roles.join(", ") : "no roles");
+
+/**
+ * The signed-in user, shown inside the user menu's trigger. It is presentational:
+ * the accessible name belongs to the button around it, because a label on this
+ * `div` names nothing (axe `aria-prohibited-attr`) and would not reach the
+ * button anyway (design D4).
+ */
+export function UserBadge({ principal, roles, compact = false, className }: UserBadgeProps) {
+  const roleText = rolesText(roles);
   return (
-    <div className={cn("flex min-w-0 items-center gap-2", className)} aria-label={`Signed in as ${principal}`}>
+    <span className={cn("flex min-w-0 items-center gap-2", className)}>
       <span
         aria-hidden
         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold uppercase text-foreground"
       >
         {principal.slice(0, 1) || "?"}
       </span>
-      <span className="min-w-0">
-        <span className="block truncate text-xs font-medium text-foreground" title={principal}>
-          {principal}
+      {compact ? null : (
+        <span className="min-w-0 text-left">
+          <span className="block truncate text-xs font-medium text-foreground">{principal}</span>
+          <span className="block truncate text-xs text-fg-muted">{roleText}</span>
         </span>
-        <span className="block truncate text-[11px] text-muted-foreground" title={roleText}>
-          {roleText}
-        </span>
-      </span>
-    </div>
+      )}
+    </span>
   );
 }

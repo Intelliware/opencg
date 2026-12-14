@@ -59,4 +59,13 @@ describe("IngestionRunRow", () => {
     );
     expect(screen.getByText("repository unavailable")).toBeInTheDocument();
   });
+
+  it("shows the source name for a scheduled run with no repository", () => {
+    render(
+      <IngestionRunRow
+        run={{ ...base, repo: null, source: "handbook", trigger: "schedule" }}
+      />,
+    );
+    expect(screen.getByText("handbook")).toBeInTheDocument();
+  });
 });
