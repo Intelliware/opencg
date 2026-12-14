@@ -186,6 +186,12 @@ def test_ingestion_run_and_audit_helpers():
     assert _sample("opencg_provider_errors_total", {"provider": "ollama-test", "error_code": "503"})
 
 
+def test_run_record_errors_are_counted_by_operation():
+    before = _sample("opencg_ingestion_run_record_errors_total", {"op": "prune"}) or 0
+    metrics.record_run_record_error("prune")
+    assert _sample("opencg_ingestion_run_record_errors_total", {"op": "prune"}) == before + 1
+
+
 def test_record_coverage_counts_by_tenant_and_level():
     labels = {"tenant": "coverage-test", "level": "partial"}
     before = _sample("opencg_retrieval_coverage_total", labels)

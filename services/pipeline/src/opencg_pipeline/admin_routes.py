@@ -426,17 +426,30 @@ async def _visible_hits(
 # --- Ingestion proxies -----------------------------------------------------
 
 
-async def proxy_ingestion(request: Request, method: str, path: str, json: Any | None = None) -> Any:
+async def proxy_ingestion(
+    request: Request,
+    method: str,
+    path: str,
+    json: Any | None = None,
+    *,
+    params: dict[str, str] | None = None,
+    pass_503: bool = False,
+) -> Any:
+    """Call the ingestion service. `pass_503` forwards an upstream 503 (with its body)
+    instead of folding it into 502, so a client can tell "run history is unavailable,
+    retry later" from "ingestion is unreachable"."""
     client: httpx.AsyncClient = request.app.state.ingestion_client
     try:
         # Forward the caller's credentials: ingestion authorizes on its own (D9).
         resp = await client.request(
-            method, path, json=json, headers=security.forward_headers(request)
+            method, path, json=json, params=params, headers=security.forward_headers(request)
         )
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502, detail={"upstream": "unreachable", "error": str(exc)}
         ) from exc
+    if pass_503 and resp.status_code == 503:
+        raise HTTPException(status_code=503, detail=_json_or_text(resp))
     if resp.status_code >= 500:
         raise HTTPException(
             status_code=502,
@@ -448,6 +461,13 @@ async def proxy_ingestion(request: Request, method: str, path: str, json: Any | 
     return resp.json()
 
 
+def _json_or_text(resp: httpx.Response) -> Any:
+    try:
+        return resp.json()
+    except ValueError:
+        return resp.text[:2000]
+
+
 @router.get("/ingestion/connectors")
 async def proxy_connectors(request: Request) -> Any:
     return await proxy_ingestion(request, "GET", "/connectors")
@@ -455,7 +475,18 @@ async def proxy_connectors(request: Request) -> Any:
 
 @router.post("/ingestion/git/run")
 async def proxy_run_git(request: Request, body: dict[str, Any]) -> Any:
-    return await proxy_ingestion(request, "POST", "/run/git", json=body)
+    return await proxy_ingestion(request, "POST", "/run/git", json=body, pass_503=True)
+
+
+@router.get("/ingestion/runs")
+async def proxy_runs(request: Request) -> Any:
+    """Paged run history: `limit`, `before`, `source` and `status` go to ingestion as given."""
+    params = {
+        key: value
+        for key in ("limit", "before", "source", "status")
+        if (value := request.query_params.get(key)) is not None
+    }
+    return await proxy_ingestion(request, "GET", "/runs", params=params)
 
 
 @router.get("/ingestion/runs/recent")

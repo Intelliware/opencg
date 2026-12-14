@@ -325,7 +325,12 @@ export interface ConnectorStatus {
   sources?: SourceStatus[];
 }
 
-export type IngestionRunStatus = "queued" | "running" | "succeeded" | "failed";
+export type IngestionRunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "interrupted";
 export type IngestionRunTrigger = "manual" | "schedule" | "retry";
 
 export interface IngestionRun {
@@ -348,6 +353,13 @@ export interface IngestionRun {
   kinds_created?: number | null;
   kinds_reused?: number | null;
   concepts_kinded?: number | null;
+}
+
+/** One page of run history, newest first. */
+export interface IngestionRunPage {
+  runs: IngestionRun[];
+  /** Opaque cursor for the next page; null on the last page. */
+  next_before: string | null;
 }
 
 // --- Knowledge graph -------------------------------------------------------

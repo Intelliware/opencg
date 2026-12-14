@@ -1236,6 +1236,73 @@ def test_proxy_forwards_4xx_as_is():
     assert resp.json()["detail"] == {"error": "bad repo url"}
 
 
+def test_proxy_runs_passes_paging_and_filters_through():
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["path"] = request.url.path
+        captured["query"] = dict(request.url.params)
+        return httpx.Response(200, json={"runs": [], "next_before": None})
+
+    client = _mount(ingestion_client=_ingestion_client_with(handler))
+    resp = client.get(
+        "/ingestion/runs",
+        params={"limit": "20", "before": "abc", "source": "handbook", "status": "failed", "x": "1"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"runs": [], "next_before": None}
+    assert captured["path"] == "/runs"
+    assert captured["query"] == {
+        "limit": "20",
+        "before": "abc",
+        "source": "handbook",
+        "status": "failed",
+    }
+
+
+def test_proxy_runs_forwards_a_bad_query_as_400():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"code": "invalid_cursor"})
+
+    client = _mount(ingestion_client=_ingestion_client_with(handler))
+    assert client.get("/ingestion/runs", params={"before": "x"}).status_code == 400
+
+
+def test_run_history_unavailable_503_reaches_the_client_as_503():
+    body = {"detail": {"code": "run_history_unavailable", "message": "run history is unavailable"}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json=body)
+
+    client = _mount(ingestion_client=_ingestion_client_with(handler))
+    resp = client.post("/ingestion/git/run", json={"repo_url": "https://github.com/a/b"})
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == body
+
+
+def test_other_upstream_5xx_still_become_502_on_run_start():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    client = _mount(ingestion_client=_ingestion_client_with(handler))
+    assert client.post("/ingestion/git/run", json={"repo_url": "https://x"}).status_code == 502
+
+
+def test_run_history_needs_ingestion_read():
+    called = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called.append(request)
+        return httpx.Response(200, json={"runs": [], "next_before": None})
+
+    client = _mount(
+        ingestion_client=_ingestion_client_with(handler),
+        opa=FakeOpa(deny_actions={"ingestion.read"}),
+    )
+    assert client.get("/ingestion/runs").status_code == 403
+    assert called == []
+
+
 def _mount_ontology(ingestion_client: httpx.AsyncClient) -> TestClient:
     from opencg_pipeline.graph import ontology_routes
 

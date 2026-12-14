@@ -595,10 +595,17 @@ class IngestionSchedulerCfg(BaseModel):
     enabled: bool = True
 
 
+class IngestionRunsCfg(BaseModel):
+    """Run history kept in Postgres (add-durable-ingestion-runs D5)."""
+
+    retention_days: int = Field(default=90, ge=1, le=3650)
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
     understanding: UnderstandingCfg = Field(default_factory=UnderstandingCfg)
     scheduler: IngestionSchedulerCfg = Field(default_factory=IngestionSchedulerCfg)
+    runs: IngestionRunsCfg = Field(default_factory=IngestionRunsCfg)
     sources: list[IngestionSourceCfg] = Field(default_factory=list)
 
     @field_validator("sources")

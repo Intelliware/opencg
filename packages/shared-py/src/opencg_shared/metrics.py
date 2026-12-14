@@ -14,6 +14,7 @@ The standard metric set (see the `observability` capability):
   opencg_ingestion_tombstoned_total{connector}
   opencg_ingestion_run_duration_seconds{connector}         histogram
   opencg_ingestion_retries_total{connector}
+  opencg_ingestion_run_record_errors_total{op}
   opencg_ingestion_skipped_total{connector,reason}
   opencg_extractor_edges_total{relation,state}
   opencg_extractor_errors_total{reason}
@@ -138,6 +139,12 @@ INGESTION_RETRIES = Counter(
     "opencg_ingestion_retries_total",
     "Retries of a failed configured-source run started by the scheduler.",
     labelnames=("connector",),
+    registry=REGISTRY,
+)
+INGESTION_RUN_RECORD_ERRORS = Counter(
+    "opencg_ingestion_run_record_errors_total",
+    "Failed writes to the ingestion run history, by operation (add, update, recover, prune).",
+    labelnames=("op",),
     registry=REGISTRY,
 )
 INGESTION_SKIPPED = Counter(
@@ -354,6 +361,10 @@ def record_ingestion_run(
 def record_ingestion_skip(*, connector: str, reason: str, count: int = 1) -> None:
     if count:
         INGESTION_SKIPPED.labels(connector=connector, reason=reason).inc(count)
+
+
+def record_run_record_error(op: str) -> None:
+    INGESTION_RUN_RECORD_ERRORS.labels(op=op).inc()
 
 
 def record_ingestion_retry(*, connector: str) -> None:

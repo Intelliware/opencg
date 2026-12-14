@@ -385,7 +385,7 @@ class ConnectorStatus(BaseModel):
     sources: list[SourceStatus] = Field(default_factory=list)
 
 
-IngestionRunStatus = Literal["queued", "running", "succeeded", "failed"]
+IngestionRunStatus = Literal["queued", "running", "succeeded", "failed", "interrupted"]
 IngestionRunTrigger = Literal["manual", "schedule", "retry"]
 
 
@@ -413,6 +413,14 @@ class IngestionRun(BaseModel):
     kinds_created: int | None = None
     kinds_reused: int | None = None
     concepts_kinded: int | None = None
+
+
+class IngestionRunPage(BaseModel):
+    """One page of run history, newest first (add-durable-ingestion-runs D6)."""
+
+    runs: list[IngestionRun]
+    # Opaque cursor for the next page; None on the last page.
+    next_before: str | None = None
 
 
 # --- Knowledge graph ------------------------------------------------------

@@ -521,7 +521,17 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 
 URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checked before cloning. They must be `https://`, `ssh://`, `git://` or `user@host:path`, must not embed a password or start with `-`, and must resolve to a public address. Local paths are refused unless they sit under a directory in `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. `OPENCG__INGESTION__GIT__ALLOWED_HOSTS` lists internal git hosts that may resolve to private addresses. The CLI (options 1 and 4) is operator-driven and not restricted. Configured git sources go through the same checks before every run, because the scheduler runs them with nobody watching.
 
-Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
+Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history is kept in Postgres (see [Run history](#run-history)).
+
+### Run history
+
+The ingestion service records every run it starts (admin UI, HTTP API or schedule) in `opencg.ingestion_run`, so the list on `/ingestion` survives restarts. Runs started with the CLI (`opencg-ingest git`, `opencg-ingest source`) are not recorded.
+
+- **Existing volumes** need the table before you start the new ingestion image: `make db-apply SQL=125_ingestion_runs.sql`. Until then `/readyz` on the pipeline and ingestion services reports it missing, and every new run is refused with `503`.
+- **Retention.** Finished runs older than `ingestion.runs.retention_days` (default 90, 1 to 3650; `OPENCG__INGESTION__RUNS__RETENTION_DAYS`) are deleted when the service starts and when a run finishes. Runs still queued or running are never deleted.
+- **`interrupted`.** When the service starts, it marks every run still `queued` or `running` as `interrupted`, because the process that was running it is gone. The run may have finished anyway: if only its last status update failed, the entities and the source's saved state show the result. Nothing needs fixing for the source; a scheduled source runs again at its next interval, and a one-off run needs "Run now" again.
+- **Failures to record.** `opencg_ingestion_run_record_errors_total{op}` counts failed writes (`add`, `update`, `recover`, `prune`). Only a failed `add` stops a run; the others are logged and the ingest carries on.
+- **One ingestion replica.** A second replica starting would mark the first one's live runs `interrupted`. Run one ingestion service per tenant.
 
 ### What re-ingest does with removed files
 
@@ -1401,8 +1411,8 @@ Each hold writes an `access_audit_log` row with your principal, `action = "audit
 
 - **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
-- **Run history is in memory.** The ingestion run list clears when the service restarts. Each configured source's position and last-run state are kept in Postgres.
-- **One scheduler per deployment.** Each ingestion service runs its own scheduler. If you run more than one ingestion replica, set `OPENCG__INGESTION__SCHEDULER__ENABLED=false` on all but one.
+- **CLI runs are not in the run history.** `opencg-ingest git` and `opencg-ingest source` (including `make demo-seed`) don't appear on `/ingestion`. Runs started from the admin UI, the HTTP API or a schedule are kept in Postgres.
+- **One scheduler per deployment.** The scheduler runs inside the ingestion service, and you run one ingestion service per tenant (see [One ingestion replica](#troubleshooting)), so each tenant has one scheduler. A second replica would start a second scheduler and mark the first one's live runs `interrupted`.
 - **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 

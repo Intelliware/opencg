@@ -55,6 +55,7 @@ FULL = {
     ("entity", "understanding"),
     ("understanding_rating", "rating_id"),
     ("connector_state", "tenant"),
+    ("ingestion_run", "run_id"),
     ("document_link", "link_id"),
     ("concept_kind", "kind_id"),
     ("kind_label", "label_id"),
@@ -107,6 +108,7 @@ async def test_pre_060_volume_names_both_scripts():
         "110_connector_state.sql",
         "105_document_links.sql",
         "100_ontology.sql",
+        "125_ingestion_runs.sql",
     }
     detail = schema.describe(missing)
     assert detail.index("060_audit_cost.sql") < detail.index("070_access_audit.sql")
@@ -271,3 +273,9 @@ def test_document_links_script_is_idempotent_and_keeps_the_union():
     assert check is not None
     kinds = {k.strip().strip("'") for k in check.group(1).split(",")}
     assert kinds == {"concept", "edge", "vocab", "kind", "link", "document_link"}
+
+
+async def test_missing_ingestion_run_table_names_125():
+    missing = await schema.missing_schema(_Conn({c for c in FULL if c[0] != "ingestion_run"}))
+    assert missing == {"125_ingestion_runs.sql": ["opencg.ingestion_run"]}
+    assert "make db-apply SQL=125_ingestion_runs.sql" in schema.describe(missing)

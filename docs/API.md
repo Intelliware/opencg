@@ -87,7 +87,7 @@ Both routes return `403` with `code: forbidden` when the policy denies the actio
 | `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
-| `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
+| `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 
 Every entity in the list and the detail carries three short fields, each `null` when absent:
 
@@ -185,12 +185,15 @@ Every graph write accepts an optional `{"reason": "…"}` and records a row in `
 | `GET /healthz` · `GET /readyz` | Liveness and readiness |
 | `GET /connectors` | Available connectors (`git`, `custom-api` and `web` supported; Confluence deferred), each with its configured sources |
 | `POST /run/git` | Start a one-off git ingest `{repo_url, classification?}` in the background |
-| `GET /runs/recent` | In-memory run history (cleared on restart), including scheduled runs, with `parents`, `chunks` and `tombstoned` counts |
+| `GET /runs` | Run history from Postgres, newest first, one page at a time (see below) |
+| `GET /runs/recent` | The 100 newest runs, including scheduled runs, with `parents`, `chunks` and `tombstoned` counts |
 | `POST /ontology/induce` | Kind induction for `{source}`, as `POST /graph/kinds/induce` forwards it (`graph.write`); returns `202` |
 
 `classification` is `public`, `internal` (the default) or `confidential:<domain>`. The URL is checked first; the rules are in [`ARCHITECTURE.md`](./ARCHITECTURE.md#business-rules).
 
 Each `/connectors` entry has `name`, `supported`, `reason` (for deferred connectors) and `sources`. A source entry gives its `name`, `classification`, `every_minutes`, `status` (`scheduled`, `running`, `retrying`, `failed` or `manual`), `last_run_at`, `last_status`, `last_error`, `next_run_at`, `error_count` (failures in a row) and `embed_errors` (chunks whose embedding failed in the last run). It never includes the source's options or secrets. If the saved state can't be read, the state fields are `null`.
+
+Run history survives restarts. `GET /runs` (the pipeline serves it as `GET /ingestion/runs`, `ingestion.read`) takes `limit` (1 to 200, default 50), `before`, `source` and `status`, and returns `{runs, next_before}`. To read the next page, pass the previous answer's `next_before` as `before`; it is `null` on the last page. An unknown `status`, a bad `limit` or a malformed `before` returns `400`. A run's `status` is `queued`, `running`, `succeeded`, `failed` or `interrupted` (the service stopped before the run's last status was recorded). `POST /run/git` returns `503` with code `run_history_unavailable`, and starts nothing, when the run record can't be created.
 
 Each `/runs/recent` entry also has `source` (the configured source, or `null` for a one-off run), `trigger` (`manual`, `schedule` or `retry`), `tombstoned` and `embed_errors`. Scheduled runs have no `repo` and are requested by `opencg-scheduler`.
 

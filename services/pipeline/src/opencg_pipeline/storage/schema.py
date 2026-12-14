@@ -28,6 +28,7 @@ REQUIRED: dict[tuple[str, str, str | None], str] = {
     ("opencg", "understanding_rating", None): "097_document_understanding.sql",
     ("opencg", "connector_state", None): "110_connector_state.sql",
     ("opencg", "document_link", None): "105_document_links.sql",
+    ("opencg", "ingestion_run", None): "125_ingestion_runs.sql",
     ("opencg", "concept_kind", None): "100_ontology.sql",
     ("opencg", "kind_label", None): "100_ontology.sql",
     ("opencg", "graph_provenance", None): "100_ontology.sql",

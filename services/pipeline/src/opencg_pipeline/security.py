@@ -68,6 +68,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/search/vector"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",
+    ("GET", "/ingestion/runs"): "ingestion.read",
     ("GET", "/ingestion/runs/recent"): "ingestion.read",
     ("GET", "/graph/vocab"): "graph.read",
     ("GET", "/graph/concepts"): "graph.read",
