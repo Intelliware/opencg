@@ -118,7 +118,7 @@ async def run_once(pool: asyncpg.Pool, weeks_ahead: int) -> list[dict[str, str]]
 
 async def maintain(
     pool: asyncpg.Pool,
-    cfg: AuditPartitionsCfg,
+    partitions: AuditPartitionsCfg,
     *,
     interval_seconds: float | None = None,
 ) -> None:
@@ -126,8 +126,8 @@ async def maintain(
     sleep_s = (
         interval_seconds
         if interval_seconds is not None
-        else float(cfg.check_interval_hours) * 3600.0
+        else float(partitions.check_interval_hours) * 3600.0
     )
     while True:
-        await run_once(pool, cfg.weeks_ahead)
+        await run_once(pool, partitions.weeks_ahead)
         await asyncio.sleep(sleep_s)
