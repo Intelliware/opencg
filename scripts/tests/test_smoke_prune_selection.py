@@ -31,6 +31,7 @@ import pytest
 
 LIB = Path(__file__).resolve().parent.parent.parent / "tests" / "smoke" / "lib.sh"
 TOKEN = "tok-secret-123"
+PRUNE_TOKEN = "tok-prune-456"
 # QDRANT_URL (the host-published port) must never be used by the prune.
 UNUSED_URL = "http://127.0.0.1:9"
 
@@ -57,6 +58,16 @@ if service == "pipeline" and rest[:2] == ["python3", "-c"]:
     # prune.py, run inside the pipeline container: run the shipped code here.
     log(["qdrant-helper", rest[3:]])
     sys.exit(subprocess.run([sys.executable, "-c", rest[2], *rest[3:]]).returncode)
+elif service == "pipeline" and rest[:5] == ["uv", "run", "--no-sync", "--package", "opencg-pipeline"]:
+    # prune.py graph-direct needs opencg_pipeline: record what it would tombstone.
+    assert rest[5:7] == ["python", "-c"] and rest[8] == "graph-direct", rest
+    ids = [line.strip() for line in sys.stdin if line.strip()]
+    if state.get("graph_direct_fails"):
+        sys.exit(1)
+    log(["graph-direct", rest[9:], ids])
+    with open(os.environ["FAKE_TOMBSTONED"], "a") as f:
+        f.writelines(i + "\n" for i in ids)
+    print(len(ids))
 elif service == "pipeline" and rest[:2] == ["sh", "-c"]:
     log(["kill-helpers", rest[3:]])
 elif service == "pipeline":
@@ -192,7 +203,8 @@ class Stub:
     Each successful tombstone is appended to `tombstoned` (the fake `docker`
     leaves those rows out of later queries, as Postgres would). `rewritten`
     entities reply with a newer updated_at: an ingest wrote them again after
-    the prune's check.
+    the prune's check. `hidden` graph IDs answer 404 unless the request carries
+    the opencg-smoke-prune token (graph entitlement hides them from opencg-smoke).
     """
 
     def __init__(
@@ -203,6 +215,7 @@ class Stub:
         slow_path: str | None = None,
         tombstoned: Path | None = None,
         rewritten: frozenset[str] = frozenset(),
+        hidden: frozenset[str] = frozenset(),
     ):
         stub = self
         self.calls: list[dict] = []
@@ -248,6 +261,12 @@ class Stub:
                     self._reply(500, {"detail": "boom"})
                     return
                 row_id = self.path.rsplit("/", 1)[1]
+                if (
+                    row_id in hidden
+                    and self.headers.get("authorization") != f"Bearer {PRUNE_TOKEN}"
+                ):
+                    self._reply(404, {"detail": "not found"})
+                    return
                 if tombstoned is not None:
                     with tombstoned.open("a") as f:
                         f.write(row_id + "\n")
@@ -262,7 +281,8 @@ class Stub:
                 body = self._body()
                 self._record(body)
                 if self.path.endswith("/protocol/openid-connect/token"):
-                    self._reply(200, {"access_token": TOKEN})
+                    prune = "client_id=opencg-smoke-prune" in str(body)
+                    self._reply(200, {"access_token": PRUNE_TOKEN if prune else TOKEN})
                 elif fail_path and fail_path in self.path:
                     self._reply(500, {"status": "boom"})
                 elif self.path.endswith("/points"):
@@ -354,11 +374,15 @@ def env(tmp_path):
         fail_path: str | None = None,
         qdrant_scheme: bool = True,
         rewritten: frozenset[str] = frozenset(),
+        hidden: frozenset[str] = frozenset(),
+        prune_secret: bool = False,
     ):
         log.write_text("")
         tombstoned.write_text("")
         points = {c for v in st["copies"] for c in v["chunks"]}
-        stub = Stub(log, points, fail_path, tombstoned=tombstoned, rewritten=rewritten)
+        stub = Stub(
+            log, points, fail_path, tombstoned=tombstoned, rewritten=rewritten, hidden=hidden
+        )
         stubs.append(stub)
         qdrant_url = stub.base if qdrant_scheme else stub.base.removeprefix("http://")
         st = {"qdrant_url": qdrant_url, **st}
@@ -384,6 +408,7 @@ def env(tmp_path):
                 "FAKE_TOMBSTONED": str(tombstoned),
                 "FAKE_MICROS": str(MICROS),
                 "SMOKE_PRUNE_MAX_AGE_SECONDS": max_age,
+                **({"OPENCG__SMOKE_PRUNE__CLIENT_SECRET": "prune-secret"} if prune_secret else {}),
             },
             capture_output=True,
             text=True,
@@ -850,6 +875,53 @@ def test_oidc_mode_sends_the_token_and_never_prints_it(env):
     # Qdrant needs no token, and the token never reaches the output.
     assert all(c["auth"] is None for c in stub.calls if c["path"].startswith("/collections/"))
     assert TOKEN not in result.stdout and TOKEN not in result.stderr
+
+
+def test_oidc_mode_prunes_as_the_prune_account_when_it_has_a_secret(env):
+    hidden = frozenset({"edge-legal", "concept-legal-a"})
+    result, events, stub = env(
+        state([copy("legal", 0)], [], auth_mode="oidc"), hidden=hidden, prune_secret=True
+    )
+    assert result.returncode == 0, result.stderr
+    api_calls = [c for c in stub.calls if c["method"] == "DELETE"]
+    assert api_calls and all(c["auth"] == f"Bearer {PRUNE_TOKEN}" for c in api_calls)
+    assert {"edge-legal", "concept-legal-a"} <= set(
+        deletes(stub, "graph/edges") + deletes(stub, "graph/concepts")
+    )
+    assert not [e for e in events if e[0] == "graph-direct"]
+    assert "using opencg-smoke" not in result.stderr
+    assert PRUNE_TOKEN not in result.stdout and PRUNE_TOKEN not in result.stderr
+
+
+def test_without_the_prune_account_hidden_graph_items_are_tombstoned_directly(env):
+    hidden = frozenset({"edge-legal", "concept-legal-a"})
+    result, events, stub = env(state([copy("legal", 0)], [], auth_mode="oidc"), hidden=hidden)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count("using opencg-smoke") == 1
+    api_calls = [c for c in stub.calls if c["method"] == "DELETE"]
+    assert api_calls and all(c["auth"] == f"Bearer {TOKEN}" for c in api_calls)
+    direct = [e for e in events if e[0] == "graph-direct"]
+    assert [(e[1][e[1].index("--kind") + 1], e[2]) for e in direct] == [
+        ("graph/edges", ["edge-legal"]),
+        ("graph/concepts", ["concept-legal-a"]),
+    ]
+    for _, args, _ in direct:
+        assert args[args.index("--tenant") + 1] == "default"
+        assert args[args.index("--actor") + 1] == "opencg-smoke-prune (direct)"
+    # Counted with the API's tombstones; the copy's entities still go through the API.
+    assert "2 concepts, 1 edges" in result.stdout
+    assert pruned_copies(stub) == {"legal"}
+    # Only IDs the API refused are tombstoned directly.
+    assert "concept-legal-b" in deletes(stub, "graph/concepts")
+
+
+def test_a_failed_direct_tombstone_stops_before_entities(env):
+    result, _, stub = env(
+        state([copy("legal", 0)], [], auth_mode="oidc", graph_direct_fails=True),
+        hidden=frozenset({"edge-legal"}),
+    )
+    assert result.returncode == 1
+    assert pruned_copies(stub) == set()
 
 
 # --- the work predicate ------------------------------------------------------------

@@ -68,6 +68,9 @@ class _Embeddings:
 
 
 class _Catalog:
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return []
 
@@ -302,9 +305,11 @@ def test_no_hard_coded_provider_labels():
     for root in roots:
         for path in root.rglob("*.py"):
             if path.name == "providers.py":
-                continue  # adapter defaults, overridden from config by every caller
+                continue  # Ollama and rerank adapter defaults; the registry always passes one
             text = path.read_text()
-            for match in re.finditer(r'provider\s*=\s*"(ollama|ollama-cloud)"', text):
+            for match in re.finditer(
+                r'provider\s*=\s*"(ollama|ollama-cloud|llama-cpp|openai|vllm)"', text
+            ):
                 offenders.append(f"{path}:{match.group(0)}")
     assert offenders == []
 

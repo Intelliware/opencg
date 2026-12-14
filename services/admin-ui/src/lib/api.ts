@@ -8,6 +8,7 @@ import type {
   Entity,
   EntityListItem,
   EntityListResponse,
+  EntitySourceCountsResponse,
   IngestionRun,
   ConceptDetail,
   ConceptListItem,
@@ -23,6 +24,7 @@ import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
 import { pipelineAuthHeaders } from "@/lib/auth/request";
 import { log, newTraceContext, traceparent } from "@/lib/log";
+import { throwIfPolicyUnavailable } from "@/lib/policy";
 
 export const PIPELINE_URL =
   process.env.OPENCG__PIPELINE__URL || "http://pipeline:8000";
@@ -141,6 +143,10 @@ export interface ListEntitiesParams {
   source?: string;
   classification?: string;
   freshness_state?: string;
+  /** `updated` (newest first, the default) or `quality` (highest first, unrated last). */
+  sort?: "updated" | "quality";
+  /** Only documents whose quality score is at or below this. */
+  quality_max?: number;
   limit?: number;
   offset?: number;
 }
@@ -159,17 +165,56 @@ export async function listEntities(
   return (await res.json()) as EntityListResponse;
 }
 
-/** Cached per request, as getAudit is: one read for the page and its title. */
+/**
+ * Visible entity counts per source, sorted by count (`GET /entities/sources`).
+ * Null when the read fails, so the caller can show its error state.
+ */
+export async function listEntitySources(): Promise<EntitySourceCountsResponse | null> {
+  const res = await readPage("/entities/sources", "view entities");
+  if (!res.ok) return null;
+  return (await res.json()) as EntitySourceCountsResponse;
+}
+
+/** The overview's top-sources rows, linked to the Entities page filtered by source. */
+export function topSources(
+  sources: EntitySourceCountsResponse | null,
+  limit = 5,
+): { label: string; value: number; href: string }[] {
+  return (sources?.items ?? []).slice(0, limit).map(({ source, count }) => ({
+    label: source,
+    value: count,
+    href: `/entities?source=${encodeURIComponent(source)}`,
+  }));
+}
+
 export const getEntity = cache(async (entityId: string): Promise<Entity | null> => {
   const res = await readPage(`/entities/${entityId}`, "view this entity");
   if (!res.ok) return null;
   return (await res.json()) as Entity;
 });
 
-export async function tombstoneEntity(entityId: string): Promise<EntityListItem | null> {
-  const res = await pipelineFetch(`/entities/${entityId}`, "tombstone this entity", { method: "DELETE" });
-  if (!res.ok) return null;
-  return (await res.json()) as EntityListItem;
+/** A proxied write's outcome: the pipeline's status and JSON body, or 502 when unreachable. */
+export interface PipelineWriteResult<T> {
+  status: number;
+  body: T | Record<string, unknown>;
+}
+
+/** Tombstone an entity; a 401 or 403 still throws PipelineAuthError. */
+export async function tombstoneEntity(entityId: string): Promise<PipelineWriteResult<EntityListItem>> {
+  let res: Response;
+  try {
+    res = await pipelineFetch(`/entities/${entityId}`, "tombstone this entity", { method: "DELETE" });
+  } catch (error) {
+    if (error instanceof PipelineAuthError) throw error;
+    return { status: 502, body: { error: "Pipeline is unreachable." } };
+  }
+  const text = await res.text();
+  try {
+    return { status: res.status, body: JSON.parse(text) as EntityListItem | Record<string, unknown> };
+  } catch {
+    // Non-JSON body: keep the status, describe it in the admin UI's own shape.
+    return { status: res.status, body: { error: `The pipeline answered HTTP ${res.status}.` } };
+  }
 }
 
 // --- Vector search ---------------------------------------------------------
@@ -280,24 +325,39 @@ export async function serviceStatus(): Promise<ServiceStatusResult> {
 }
 
 // --- Knowledge graph ------------------------------------------------------
+// Graph reads throw PolicyUnavailableError on 503 policy_unavailable, so a
+// policy outage never renders as an empty graph.
+
+/** `total` counts rows the caller may see in the pipeline's scan window. */
+export interface GraphList<T> {
+  items: T[];
+  total: number;
+  has_more?: boolean;
+}
+
+async function graphRead(path: string, action: string): Promise<Response> {
+  const res = await readPage(path, action);
+  await throwIfPolicyUnavailable(res);
+  return res;
+}
 
 export async function listGraphConcepts(params: {
   state?: string;
   search?: string;
   limit?: number;
   offset?: number;
-} = {}): Promise<{ items: ConceptListItem[]; total: number }> {
+} = {}): Promise<GraphList<ConceptListItem>> {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") qs.set(key, String(value));
   }
-  const res = await readPage(`/graph/concepts?${qs}`, "view concepts");
+  const res = await graphRead(`/graph/concepts?${qs}`, "view concepts");
   if (!res.ok) return { items: [], total: 0 };
-  return (await res.json()) as { items: ConceptListItem[]; total: number };
+  return (await res.json()) as GraphList<ConceptListItem>;
 }
 
 export async function getGraphConcept(id: string): Promise<ConceptDetail | null> {
-  const res = await readPage(`/graph/concepts/${id}`, "view this concept");
+  const res = await graphRead(`/graph/concepts/${id}`, "view this concept");
   if (!res.ok) return null;
   return (await res.json()) as ConceptDetail;
 }
@@ -311,14 +371,14 @@ export async function listGraphEdges(params: {
   type?: string;
   limit?: number;
   offset?: number;
-} = {}): Promise<{ items: GraphEdgeItem[]; total: number }> {
+} = {}): Promise<GraphList<GraphEdgeItem>> {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") qs.set(key, String(value));
   }
-  const res = await readPage(`/graph/edges?${qs}`, "view relationships");
+  const res = await graphRead(`/graph/edges?${qs}`, "view relationships");
   if (!res.ok) return { items: [], total: 0 };
-  return (await res.json()) as { items: GraphEdgeItem[]; total: number };
+  return (await res.json()) as GraphList<GraphEdgeItem>;
 }
 
 export interface TraverseParams {
@@ -339,13 +399,13 @@ export function traverseQuery(params: TraverseParams): string {
 }
 
 export async function traverseGraph(params: TraverseParams): Promise<TraverseResponse> {
-  const res = await readPage(`/graph/traverse?${traverseQuery(params)}`, "explore the graph");
+  const res = await graphRead(`/graph/traverse?${traverseQuery(params)}`, "explore the graph");
   if (!res.ok) return { nodes: [], edges: [] };
   return (await res.json()) as TraverseResponse;
 }
 
 export async function listGraphVocabulary(): Promise<RelationshipType[]> {
-  const res = await readPage("/graph/vocab", "view relationship types");
+  const res = await graphRead("/graph/vocab", "view relationship types");
   if (!res.ok) return [];
   const body = (await res.json()) as { items: RelationshipType[] };
   return body.items;

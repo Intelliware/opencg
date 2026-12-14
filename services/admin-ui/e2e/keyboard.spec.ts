@@ -88,13 +88,13 @@ test.describe("the command palette", () => {
     await page.goto("/queries");
     await runFromPalette(page, "ingestion run");
     await expect(page).toHaveURL(`${ADMIN_URL}/ingestion#run-now`);
-    await expect(page.getByLabel("Repository URL")).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Repository URL" })).toBeFocused();
   });
 
   test("Start a git ingestion run focuses the repository field when already on /ingestion", async ({ page }) => {
     await page.goto("/ingestion");
     await runFromPalette(page, "ingestion run");
-    await expect(page.getByLabel("Repository URL")).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Repository URL" })).toBeFocused();
     await expect(page).toHaveURL(`${ADMIN_URL}/ingestion#run-now`);
   });
 
@@ -180,8 +180,11 @@ test.describe("the command palette", () => {
     test("Sign out from the palette ends the session at the IdP", async ({ page }) => {
       await page.goto("/");
       await signInThroughIdp(page, USERS.alice.username, USERS.alice.password());
-      await expect(page).toHaveURL(`${ADMIN_URL}/`);
-      await runFromPalette(page, "sign out");
+      await page.waitForURL(`${ADMIN_URL}/`);
+      await sidebarSearch(page).click();
+      await expect(paletteInput(page)).toBeFocused();
+      await paletteInput(page).fill("sign out");
+      await palette(page).getByRole("option", { name: "Sign out", exact: true }).click();
       await expect(page).toHaveURL((url) => url.href.startsWith(`${OIDC_ISSUER}/`));
       await expect(page.locator("#username")).toBeVisible();
     });

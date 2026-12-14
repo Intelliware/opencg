@@ -81,9 +81,16 @@ async def test_unparseable_answer_is_missing_not_wrong() -> None:
     assert res.missing_reason == "unparseable"
 
 
-async def test_closed_book_offers_no_tools_and_uses_structured_output() -> None:
+async def test_closed_book_offers_only_submit_answer_and_still_reads_a_json_reply() -> None:
     c = ScriptedClient([json_turn("from memory")])
     res = await run(c, None)
+    assert res.answer.answer == "from memory"
+    assert c.offered == [["submit_answer"]] and c.structured == [False]
+
+
+async def test_structured_mode_offers_no_answer_tool() -> None:
+    c = ScriptedClient([json_turn("from memory")])
+    res = await run(c, None, final_mode="structured")
     assert res.answer.answer == "from memory"
     assert c.offered == [[]] and c.structured == [True]
 

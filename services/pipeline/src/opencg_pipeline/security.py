@@ -11,7 +11,8 @@
    the handler succeeds is written on its own. Register the guard with
    `Depends(guard, scope="function")` so that write happens before the response
    is sent: a failed write is then a 500, never a 200 with no audit row.
-OPA failures fail closed with 503 `policy_unavailable`, except on `/retrieve`,
+OPA failures fail closed with 503 `policy_unavailable` and a generic message (the
+detail goes to the log), except on `/retrieve`,
 which must still write an `outcome = "error"` audit row: there the guard flags
 `request.state.policy_unavailable` and the handler responds.
 """
@@ -34,21 +35,40 @@ from opencg_shared.metrics import (
     record_policy_unavailable,
 )
 
+from opencg_pipeline.policy import policy_unavailable
+
 log = logging.getLogger(__name__)
 
 SERVICE = "pipeline"
 OPEN_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
-STATE_CHANGING = frozenset({"entity.tombstone", "graph.write", "vocab.write", "ingestion.run"})
+STATE_CHANGING = frozenset(
+    {
+        "entity.tombstone",
+        "entity.edit",
+        "entity.rate",
+        "graph.write",
+        "graph.import",
+        "vocab.write",
+        "ingestion.run",
+        "audit.legal_hold",
+    }
+)
 
 # (method, route template) -> action. A route missing here fails
 # tests/test_security.py::test_every_route_has_an_action.
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
+    ("POST", "/sandbox/chat"): "sandbox.chat",
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
+    ("GET", "/audit/search"): "audit.search",
+    ("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold",
     ("GET", "/entities"): "entity.read",
+    ("GET", "/entities/sources"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",
+    ("PATCH", "/entities/{entity_id}"): "entity.edit",
+    ("POST", "/entities/{entity_id}/understanding/rating"): "entity.rate",
     ("POST", "/search/vector"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",
@@ -58,6 +78,7 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("GET", "/graph/concepts/{concept_id}"): "graph.read",
     ("GET", "/graph/edges"): "graph.read",
     ("GET", "/graph/traverse"): "graph.read",
+    ("GET", "/graph/lookup"): "graph.read",
     ("POST", "/graph/concepts/{concept_id}/promote"): "graph.write",
     ("POST", "/graph/concepts/{concept_id}/demote"): "graph.write",
     ("DELETE", "/graph/concepts/{concept_id}"): "graph.write",
@@ -70,6 +91,30 @@ ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/graph/vocab"): "vocab.write",
     ("PATCH", "/graph/vocab/{name}"): "vocab.write",
     ("POST", "/graph/vocab/{name}/deprecate"): "vocab.write",
+    # add-domain-ontology (D12): kinds, links and lineage reuse the graph actions.
+    ("GET", "/graph/kinds"): "graph.read",
+    ("GET", "/graph/kinds/{kind_id}"): "graph.read",
+    ("POST", "/graph/kinds"): "graph.write",
+    ("PATCH", "/graph/kinds/{kind_id}"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/promote"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/demote"): "graph.write",
+    ("DELETE", "/graph/kinds/{kind_id}"): "graph.write",
+    ("POST", "/graph/kinds/merge"): "graph.write",
+    ("POST", "/graph/kinds/{kind_id}/aliases/{label_id}/promote"): "graph.write",
+    ("DELETE", "/graph/kinds/{kind_id}/aliases/{label_id}"): "graph.write",
+    ("POST", "/graph/kinds/induce"): "graph.write",
+    ("GET", "/graph/concepts/{concept_id}/links"): "graph.read",
+    ("POST", "/graph/concepts/{concept_id}/links"): "graph.write",
+    ("PATCH", "/graph/links/{link_id}"): "graph.write",
+    ("POST", "/graph/links/{link_id}/promote"): "graph.write",
+    ("POST", "/graph/links/{link_id}/demote"): "graph.write",
+    ("DELETE", "/graph/links/{link_id}"): "graph.write",
+    ("GET", "/graph/lineage/{target_kind}/{target_id}"): "graph.read",
+    ("GET", "/graph/link-vocab"): "graph.read",
+    ("POST", "/graph/link-vocab"): "vocab.write",
+    # add-ossie-import (D11): its own action, because an import also creates a
+    # catalogue entity and sets its classification.
+    ("POST", "/graph/import/ossie"): "graph.import",
 }
 
 # The pending allow row for the current request's state-changing action.
@@ -145,8 +190,10 @@ def _correlation_id(request: Request) -> str:
 
 
 def _resource(request: Request) -> str | None:
+    # The raw path segment; Postgres text can't hold NUL, so a deny row for
+    # `/audit/%00/legal-hold` would otherwise fail to insert.
     params = request.path_params
-    return str(next(iter(params.values()))) if params else None
+    return str(next(iter(params.values()))).replace("\x00", "\\x00") if params else None
 
 
 def route_action_of(
@@ -162,14 +209,14 @@ def route_action_of(
 def policy_unavailable_response(
     service: str,
     action: str,
-    message: str = "the access policy could not be evaluated",
+    message: str | None = None,
 ) -> HTTPException:
-    """Count a fail-closed 503 `policy_unavailable` response and build the error."""
+    """Count a fail-closed 503 `policy_unavailable` response and build the error.
+
+    The body stays the generic `policy_unavailable()` one; `message` is ignored.
+    """
     record_policy_unavailable(service, action)
-    return HTTPException(
-        status_code=503,
-        detail={"code": "policy_unavailable", "message": message},
-    )
+    return policy_unavailable()
 
 
 def make_guard(
@@ -216,7 +263,7 @@ def make_guard(
                 request.state.policy_unavailable = True
                 yield
                 return
-            raise policy_unavailable_response(service, action, str(exc)) from None
+            raise policy_unavailable_response(service, action) from None
 
         row = access_audit_row(
             correlation_id=_correlation_id(request),

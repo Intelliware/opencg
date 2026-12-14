@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
-from opencg_ingestion import cli, pipeline_runner
+from opencg_ingestion import cli, pipeline_runner, sync
+from opencg_ingestion.connectors.base import stable_entity_id
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.pipeline_runner import IngestionSummary
 from opencg_shared.logs import configure_logging
@@ -56,6 +57,8 @@ def test_cli_keeps_stdout_for_the_summary(monkeypatch, restore_root):
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines() == [
         "Ingested 1 files / 2 chunks from https://example.com/repo.git truncated=none"
+        " tombstoned=skipped",
+        "Understandings: generated=0 skipped=0 failed=0",
     ]
     (line,) = [json.loads(x) for x in result.stderr.splitlines() if x.startswith("{")]
     assert line["service"] == "opencg-ingestion"
@@ -64,7 +67,7 @@ def test_cli_keeps_stdout_for_the_summary(monkeypatch, restore_root):
 
 def _doc(path: str = "README.md", body: str = "hello") -> GitDocument:
     return GitDocument(
-        entity_id="parent",
+        entity_id=stable_entity_id("default", f"git://repo/{path}"),
         title=path,
         body=body,
         source="git",
@@ -81,6 +84,16 @@ def _cfg():
     return openCGConfig()
 
 
+@pytest.fixture(autouse=True)
+def _no_database_clock(monkeypatch):
+    from datetime import UTC, datetime
+
+    async def now(cfg):
+        return datetime(2026, 12, 10, tzinfo=UTC)
+
+    monkeypatch.setattr(sync, "_database_now", now)
+
+
 @pytest.mark.asyncio
 async def test_run_lines_carry_the_run_id_from_clone_to_finish(monkeypatch, lines):
     import opencg_ingestion.connectors.git as git
@@ -95,7 +108,7 @@ async def test_run_lines_carry_the_run_id_from_clone_to_finish(monkeypatch, line
         return IngestionSummary(parents=1, chunks=3)
 
     monkeypatch.setattr(git, "ingest_repo", fake_repo)
-    monkeypatch.setattr(pipeline_runner, "ingest_documents", fake_ingest)
+    monkeypatch.setattr(sync, "ingest_documents", fake_ingest)
     await pipeline_runner.run(
         "https://user:fake-pw@git.example.com/org/repo.git", _cfg(), run_id="ingest-r1"
     )
