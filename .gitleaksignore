@@ -1,2 +1,10 @@
 # False positive: a set of SQL script names in a test assertion matched generic-api-key.
 c003ee4fae87dc9b15ce3522ab100b353f353373:services/pipeline/tests/test_schema.py:generic-api-key:63
+# False positive: made-up test token in a smoke-prune selection test (scripts/tests/test_smoke_prune_selection.py).
+3208b042937bb8de5865e925b62620bfabddace3:scripts/tests/test_smoke_prune_selection.py:generic-api-key:34
+# False positive: made-up test token in custom API connector tests (services/ingestion/tests/test_custom_api_connector.py).
+7ee0d7fee672e4313889e1748c97b8ae68dec129:services/ingestion/tests/test_custom_api_connector.py:generic-api-key:25
+# False positive: made-up test tokens and error strings in sync tests (services/ingestion/tests/test_sync.py).
+c8f3a707a784c48cfa5ecf4fcf923cffee8a53be:services/ingestion/tests/test_sync.py:generic-api-key:446
+c8f3a707a784c48cfa5ecf4fcf923cffee8a53be:services/ingestion/tests/test_sync.py:generic-api-key:447
+c8f3a707a784c48cfa5ecf4fcf923cffee8a53be:services/ingestion/tests/test_sync.py:generic-api-key:461
