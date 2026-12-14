@@ -51,8 +51,10 @@ def repo(tmp_path: Path):
         for name in in_flight:
             change = tmp_path / "openspec" / "changes" / name
             change.mkdir(exist_ok=True)
-            text = proposal if proposal is not None else (
-                f"Roadmap item: [`{name}`](../../../ROADMAP.md#{name})\n\n## Why\n\nw\n"
+            text = (
+                proposal
+                if proposal is not None
+                else (f"Roadmap item: [`{name}`](../../../ROADMAP.md#{name})\n\n## Why\n\nw\n")
             )
             if text:
                 (change / "proposal.md").write_text(text)
@@ -128,7 +130,9 @@ def test_capability_from_in_flight_change_is_allowed(repo, tmp_path):
     ],
 )
 def test_started_item_without_change_link_fails(repo, extra, expected):
-    problems = repo("## Now\n\n" + item("add-a", status="proposed", extra=extra), in_flight=["add-a"])
+    problems = repo(
+        "## Now\n\n" + item("add-a", status="proposed", extra=extra), in_flight=["add-a"]
+    )
     assert any(expected in p for p in problems), problems
 
 
