@@ -311,6 +311,7 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - **Depends on:** none
 - **Source:** owner request (2026-12-10)
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-answer-sandbox/proposal.md)
 
 **Problem:** openCG builds the context window an AI tool answers from, but nobody can watch that happen inside openCG. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used or how it reached its answer.
 

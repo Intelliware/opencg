@@ -1,3 +1,5 @@
+Roadmap item: [`add-answer-sandbox`](../../../ROADMAP.md#add-answer-sandbox)
+
 ## Why
 
 Roadmap item `add-answer-sandbox` (Next band), added in this pull request at the owner's request (2026-12-10). openCG's output is a context window that someone else's AI tool turns into an answer. Today nobody can see that happen inside openCG. To find out what an agent would be told, an operator must wire up an MCP client, ask a question, then open `/queries/<id>` and read raw entity IDs. Nothing shows which fragments the model used, which it ignored, or how it got from the question to the answer.
