@@ -138,8 +138,8 @@ def test_admin_password_read_like_compose_with_private_files(root: Path):
         CURL_STUB.replace(
             'args="$*"\n',
             'args="$*"\nfor a in "$@"; do case "$a" in password@*) f="${a#password@}"; '
-            'cat "$f" > "$SEEN"; stat -f %Lp "$f" 2>/dev/null >> "$SEEN.mode" '
-            '|| stat -c %a "$f" >> "$SEEN.mode";; esac; done\n',
+            'cat "$f" > "$SEEN"; stat -c %a "$f" 2>/dev/null >> "$SEEN.mode" '
+            '|| stat -f %Lp "$f" >> "$SEEN.mode";; esac; done\n',
         )
     )
     log = root / "stub.log"
