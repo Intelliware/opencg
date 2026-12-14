@@ -73,3 +73,6 @@ bench/results/
 
 # Observability negative-check logs
 tests/smoke/.obs-negative/
+
+# Local Alertmanager configs (may reference operator receiver secrets)
+infra/alertmanager/*.local.yml

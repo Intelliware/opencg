@@ -32,7 +32,10 @@ def policy_unavailable() -> HTTPException:
     return HTTPException(status_code=503, detail=dict(POLICY_UNAVAILABLE))
 
 
-def _fail_closed(tool: str, exc: Exception) -> HTTPException:
+def _fail_closed(request: Request, tool: str, exc: Exception) -> HTTPException:
+    from opencg_pipeline import security  # local: security imports this module
+
+    security.record_policy_unavailable(security.SERVICE, security.route_action_of(request))
     log.warning("entitlement policy unavailable for %s: %s", tool, exc)
     span = trace.get_current_span()
     span.set_attribute("error.reason", "policy_unavailable")
@@ -88,7 +91,7 @@ async def entitle_entities(
             candidates=cands,
         )
     except PolicyUnavailable as exc:
-        raise _fail_closed(tool, exc) from None
+        raise _fail_closed(request, tool, exc) from None
     return Entitlement(
         allowed=frozenset(eid for eid, d in result.decisions.items() if d.allow),
         package=result.package,
@@ -114,4 +117,4 @@ async def entitled_classifications(
             request={"tool": tool, "correlation_id": _correlation_id(request, correlation_id)},
         )
     except PolicyUnavailable as exc:
-        raise _fail_closed(tool, exc) from None
+        raise _fail_closed(request, tool, exc) from None

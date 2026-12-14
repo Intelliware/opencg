@@ -485,6 +485,18 @@ def test_setup_otel_wraps_otlp_exporter_in_sanitiser(monkeypatch):
         provider.shutdown()
 
 
+def test_policy_unavailable_counter_records_service_and_action():
+    before = _sample(
+        "opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"}
+    )
+    metrics.record_policy_unavailable("pipeline", "retrieve")
+    assert (
+        _sample("opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"})
+        == before + 1.0
+    )
+    assert metrics.POLICY_UNAVAILABLE._labelnames == ("service", "action")
+
+
 def test_connector_counters(tmp_path, monkeypatch):
     metrics.record_ingestion_run(connector="fixture-m", status="succeeded", tombstoned=3)
     metrics.record_ingestion_skip(connector="fixture-m", reason="fetch_error")

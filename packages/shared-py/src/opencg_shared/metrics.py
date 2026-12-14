@@ -26,6 +26,7 @@ The standard metric set (see the `observability` capability):
   opencg_understanding_errors_total{reason}
   opencg_understanding_ratings_total{tenant,score}
   opencg_auth_failures_total{service,reason}
+  opencg_policy_unavailable_total{service,action}
   opencg_retrieval_profile_mismatch_total{tenant}
   opencg_sandbox_turns_total{outcome}
   opencg_retrieval_superseded_total{tenant,action}
@@ -170,6 +171,12 @@ AUTH_FAILURES = Counter(
     "opencg_auth_failures_total",
     "Failed authentications by service and reason.",
     labelnames=("service", "reason"),
+    registry=REGISTRY,
+)
+POLICY_UNAVAILABLE = Counter(
+    "opencg_policy_unavailable_total",
+    "Requests answered 503 policy_unavailable by service and route action.",
+    labelnames=("service", "action"),
     registry=REGISTRY,
 )
 EXTRACTOR_EDGES = Counter(
@@ -336,6 +343,10 @@ def record_provider_error(provider: str | None, error_code: str | int) -> None:
 
 def record_auth_failure(service: str, reason: str) -> None:
     AUTH_FAILURES.labels(service=service, reason=reason).inc()
+
+
+def record_policy_unavailable(service: str, action: str) -> None:
+    POLICY_UNAVAILABLE.labels(service=service, action=action).inc()
 
 
 def record_document_link_write(outcome: str, *, added: int = 0, removed: int = 0) -> None:
