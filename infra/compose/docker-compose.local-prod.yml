@@ -69,6 +69,17 @@ services:
     ports: !reset []
     restart: unless-stopped
 
+  projector:
+    restart: unless-stopped
+
+  # Background enrichment worker: no sign-in, so no Keycloak dependency; its
+  # metrics port stays on the compose network.
+  enrichment-worker:
+    environment:
+      <<: [*forced-guards, *no-api-keys]
+    ports: !reset []
+    restart: unless-stopped
+
   mcp-server:
     environment:
       <<: [*forced-guards, *no-api-keys]
