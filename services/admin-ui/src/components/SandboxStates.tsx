@@ -16,6 +16,8 @@ export interface SandboxStatesProps {
   /** `empty`: example questions; picking one asks it. */
   examples?: readonly string[];
   onExample?: (question: string) => void;
+  /** The Agent page words the refusals for runs rather than questions. */
+  subject?: "question" | "run";
 }
 
 /** The generic first-visit questions, used when no demo pack is seeded. */
@@ -33,7 +35,7 @@ function wait(seconds: number | null | undefined): string {
 }
 
 /** Every state the page shows besides a conversation (design D11). */
-export function SandboxStates({ kind, retryAfterSeconds, message, examples = GENERIC_EXAMPLES, onExample }: SandboxStatesProps) {
+export function SandboxStates({ kind, retryAfterSeconds, message, examples = GENERIC_EXAMPLES, onExample, subject = "question" }: SandboxStatesProps) {
   if (kind === "empty") {
     return (
       <EmptyState
@@ -67,13 +69,16 @@ export function SandboxStates({ kind, retryAfterSeconds, message, examples = GEN
     },
     rate_limited: {
       icon: Clock,
-      title: "You’ve asked a lot of questions",
+      title: subject === "run" ? "You’ve run a lot of agents" : "You’ve asked a lot of questions",
       body: `The hourly limit is reached. Try again in ${wait(retryAfterSeconds)}.`,
     },
     busy: {
       icon: Users,
-      title: "A question is already running",
-      body: "You can have one question in flight at a time. Wait for it to finish, or stop it, then ask again.",
+      title: subject === "run" ? "A run is already in progress" : "A question is already running",
+      body:
+        subject === "run"
+          ? "You can have one chat question or agent run in flight at a time. Wait for it to finish, or stop it, then run again."
+          : "You can have one question in flight at a time. Wait for it to finish, or stop it, then ask again.",
     },
     refused: {
       icon: TriangleAlert,

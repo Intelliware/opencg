@@ -21,7 +21,7 @@ The benchmark learned that gemma4:31b ignores a requested output `format`, so a 
 
 **Non-Goals:**
 
-- Agents that act outside openCG (send email, change records). The only tools are openCG's read tools and `submit_report`.
+- Executing actions. Actions are simulated (D11); the only tools that execute are openCG's read tools.
 - Running as another person. Every run is the signed-in caller; impersonating a persona is a separate, security-reviewed item if wanted.
 - Saving, sharing or replaying runs on the server. "Copy trace" gives the JSON.
 - Multi-agent orchestration, or choosing a different model per run.
@@ -121,6 +121,20 @@ The acceptance runs use 10 demo goals with inputs, run as `alice` and as `bob`. 
 
 Finally, the owner's walkthrough asks: "From the page alone, can you tell how the agent got from the input to its conclusion, and which documents and concepts it relied on?"
 
+### D11. An orchestrator simulation (owner direction, 2026-12-13)
+
+The page simulates the orchestrator agent that would sit outside openCG, plan the work and hand it to other agents. Its value is in showing how that orchestrator finds the right context for a goal in openCG and turns it into a plan, so:
+
+- **openCG reads are real.** `retrieve_for_context`, `traverse_graph` and `lookup_graph` run as the caller, with entitlement and audit, exactly as an MCP client's would.
+- **Actions are simulated.** A sandbox-only `simulate_action` tool takes a downstream agent, an action, inputs, a rationale and the context labels it relies on. The sandbox records it, executes nothing, calls no other system and writes no audit row. The result tells the model "Simulated, not executed: the orchestrator's harness would hand this to <agent> outside openCG." Simulated actions count against the tool-call budget, so a run stays bounded.
+- **Downstream agents are data.** The request may list the agents available (a name and a description each; at most 20). The page prefills generic examples (a payments agent, a notifications agent, a case-management agent) that the user can edit. They reach the model in a data block, like the input. Without a list, the model may name agents, and the page marks those names as the agent's own.
+- **The report is an orchestration plan.** Besides findings and gaps, `submit_report` carries work items: an ID, a downstream agent, an action, inputs, the context labels it relies on and the work items it depends on. The page draws them as an ordered plan, and the Context gathered tab shows which retrieved context each work item uses and which context went unused.
+
+Alternatives considered:
+
+- Execute actions against stub agents. Rejected: it implies openCG runs actions, and stubs would need their own design. The simulation shows the planning, which is the point.
+- Hide actions entirely. Rejected: the owner wants to see how the orchestrator would use the context, and the delegated work is that use.
+
 ## Risks / Trade-offs
 
 - **[The model skips the plan or the intents]** → the prompt asks for them and the page shows their absence plainly. Acceptance records how often gemma4:31b complies; if it rarely does, a follow-up can try a planning tool call like `submit_report`.
@@ -128,6 +142,7 @@ Finally, the owner's walkthrough asks: "From the page alone, can you tell how th
 - **[Runs are expensive]** → a lower hourly limit than Chat, the step and time budget, token accounting, a run counter and a dashboard panel. `docs/OPERATIONS.md` gives the cost of a typical run.
 - **[Prompt injection through the input]** → data block, tools as the caller, entitlement, and a unit test with an injected instruction.
 - **[Long runs hit the model's context size]** → each retrieval is bounded by its token budget, the step budget bounds the count, and the context window tab shows the size per step.
+- **[A simulated action is mistaken for a real one]** → the tool result, the step marker and the page all say "Simulated, not executed", and nothing outside the pipeline is called.
 - **[Agents loop on the same call]** → a repeated identical call is still run but marked "repeat" in its step, and counts against the budget.
 
 ## Migration Plan

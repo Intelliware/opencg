@@ -6,7 +6,7 @@ This page explains how to find your way around openCG's admin UI, the web app at
 
 Every page has the same frame, so you always know where to look:
 
-- **The sidebar** on the left lists the eight pages in four groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect), then Test (Chat). The current page is highlighted.
+- **The sidebar** on the left lists the nine pages in four groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect), then Test (Chat, Agent). The current page is highlighted.
 - **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
 - **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
 - **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
@@ -25,13 +25,14 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
 | Connect (`/connect`) | Add openCG to your AI tool: one-click installs for Claude, VS Code and Cursor, and step-by-step instructions for every client |
 | Chat (`/chat`) | Ask a question in plain language and see how the answer was built: the tools the model called, the context it read, the graph behind it and which document each citation came from |
+| Agent (`/agent`) | Give a goal and watch the chat model work towards it with openCG's tools: its plan, each step's stated intent, the path it took through documents and the graph, and its final report |
 | Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
 ## Asking a question in Chat
 
-The Chat page shows how openCG builds an answer, so you can check where it came from. It is the only page in the Test group of the sidebar. Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
+The Chat page shows how openCG builds an answer, so you can check where it came from. It is the first page in the Test group of the sidebar, before [Agent](#running-an-agent). Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
 
 Before your first question the page offers three examples. Pick one, or write your own. The page shows these states instead of an answer when something stops it:
 
@@ -72,6 +73,28 @@ The Graph tab draws the concepts and relationships behind an answer. Each concep
 | Linked to your sources (not used to build this answer) | Concepts whose evidence is one of the fragments in the context. They show what the graph knows about your sources, not what shaped the answer |
 
 Beside the map, a list of the same concepts works with the keyboard; each entry links to that concept on the Graph page. Concepts and relationships follow the same access rules as the Graph page, and a very large result is trimmed with a note saying how many were left out.
+
+## Running an agent
+
+The Agent page lets you hand openCG a goal instead of a question. The chat model works towards it by calling openCG's tools as you (`retrieve_for_context`, `traverse_graph` and `lookup_graph`), so it sees only what your account may read. Open it at `/agent`, with `G` then `A`, or with "Run an agent" in the palette.
+
+To run one:
+
+1. Write the goal, up to 1,000 characters.
+2. Optionally add an input, text or JSON, up to 20,000 characters. It is used for this run only and is never stored or written to audit rows, although the agent's searches may quote it.
+3. Press **Run**. Success is a numbered plan appearing, then steps arriving as the agent works.
+
+A run stops after 12 tool calls or 180 seconds by default; your administrator can raise the call limit to 24. The page shows the same "not set up", "hourly limit" and "already running" states as Chat, and you can have one Chat or Agent request in flight at a time.
+
+Read a run in this order:
+
+- **Plan:** the agent's numbered plan, and each revision with its reason.
+- **Steps:** a stated intent before each tool call, or "No intent stated" when the agent gave none. Steps are flagged when they are dead ends, repeats of an earlier call, or over budget.
+- **Report:** the agent's final report: an outcome (done, partial or cannot complete), findings that cite sources as `F1` or graph concepts as `N1`, gaps and next actions. If the agent submits no report, the outcome is cannot complete with the reason "no report submitted".
+
+The inspector has four tabs. Navigation draws the graph with the path of visits numbered in order, fragments as `F1` and graph concepts as `N1`, with an ordered list beside it. Sources has each fragment with the reason it was chosen. Context window shows the model call you pick. Reasoning shows each model turn and tool result. The footer shows steps used, tokens, estimated cost and time, and **Copy trace** copies every event as JSON.
+
+Two labels tell you who wrote what. "The agent's own account; not verified" marks the plan, the intents and the report: the model wrote them, and openCG hasn't checked them. "Computed by openCG" marks the path, the sources, the reasons and the graph roles, which openCG works out from what the tools returned.
 
 ## Connecting an AI tool
 
@@ -114,6 +137,7 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `G` then `I` | Go to Ingestion |
 | `G` then `C` | Go to Connect |
 | `G` then `T` | Go to Chat |
+| `G` then `A` | Go to Agent |
 | `G` then `H` | Go to Help and status |
 | `/` | Focus the page's search field |
 | `[` | Collapse or expand the sidebar |

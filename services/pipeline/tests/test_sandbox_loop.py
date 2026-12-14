@@ -103,7 +103,7 @@ async def test_a_tool_call_then_an_answer():
     ]
     start = events[0][1]
     assert start["prompt_version"] == PROMPT_VERSION
-    assert start["tools"] == ["retrieve_for_context", "traverse_graph"]
+    assert start["tools"] == ["retrieve_for_context", "traverse_graph", "lookup_graph"]
     assert tools.calls == [("retrieve_for_context", {"query": "amber"})]
     result = _one(events, "tool_result")[0]
     assert result["outcome"] == "ok" and result["audit_id"] == 7
@@ -142,7 +142,11 @@ async def test_context_event_lists_blocks_in_order():
     assert second["blocks"][0]["text"] == SYSTEM_PROMPT
     assert "retrieve_for_context" in second["blocks"][4]["text"]
     assert second["total_tokens"] == sum(b["tokens"] for b in second["blocks"])
-    assert first["tools_offered"] == ["retrieve_for_context", "traverse_graph"]
+    assert first["tools_offered"] == [
+        "retrieve_for_context",
+        "traverse_graph",
+        "lookup_graph",
+    ]
     # history carries question and answer text only, never earlier tool results
     assert [m["role"] for m in chat.calls[0]["messages"]] == ["system", "user", "assistant", "user"]
 

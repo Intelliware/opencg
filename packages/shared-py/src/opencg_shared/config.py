@@ -613,7 +613,8 @@ class IngestionCfg(BaseModel):
 
 
 class SandboxCfg(BaseModel):
-    """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8).
+    """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8), and
+    its agent, `POST /sandbox/agent` (add-agent-sandbox).
 
     On by default; it still answers 503 `sandbox_unavailable` when no chat
     provider is configured.
@@ -625,6 +626,12 @@ class SandboxCfg(BaseModel):
     max_history_turns: int = Field(default=6, ge=0)
     max_question_chars: int = Field(default=2000, ge=1)
     max_history_chars: int = Field(default=20000, ge=0)
+    # The agent, `POST /sandbox/agent` (add-agent-sandbox D4, D8).
+    agent_runs_per_hour: int = Field(default=10, ge=1)
+    agent_max_tool_calls: int = Field(default=12, ge=1, le=24)
+    agent_max_seconds: int = Field(default=180, ge=1)
+    max_goal_chars: int = Field(default=1000, ge=1)
+    max_input_chars: int = Field(default=20000, ge=0)
 
 
 class openCGConfig(BaseModel):

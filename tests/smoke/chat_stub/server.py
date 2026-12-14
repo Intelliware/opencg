@@ -84,6 +84,60 @@ def sandbox_message(request: dict) -> dict | None:
     }
 
 
+def agent_message(request: dict) -> dict | None:
+    """The agent sandbox's scripted run, or None when `submit_report` is not offered.
+
+    Plan and look up the goal's name, retrieve for the goal, then report citing [F1]. A
+    request offering only `submit_report` (the final call) reports at once.
+    """
+    names = [(t.get("function") or {}).get("name") for t in request.get("tools") or []]
+    if "submit_report" not in names:
+        return None
+    messages = request.get("messages") or []
+    results = sum(1 for m in messages if m.get("role") == "tool")
+    goal_message = next((m.get("content", "") for m in messages if m.get("role") == "user"), "")
+    goal = goal_message.removeprefix("Goal: ").split("\n", 1)[0]
+
+    def call(name: str, arguments: dict) -> dict:
+        return {"function": {"name": name, "arguments": arguments}}
+
+    if names == ["submit_report"] or results >= 2:
+        return {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                call(
+                    "submit_report",
+                    {
+                        "outcome": "done",
+                        "findings": [
+                            {
+                                "text": "The smoke fixture describes the amber-context protocol.",
+                                "citations": ["F1"],
+                            }
+                        ],
+                        "gaps": [],
+                        "next_actions": [],
+                    },
+                )
+            ],
+        }
+    if results == 0:
+        return {
+            "role": "assistant",
+            "content": (
+                "PLAN:\n1. Look up the protocol in the graph\n2. Retrieve what the catalogue says\n"
+                "3. Report\nINTENT: Resolve the protocol's name in the knowledge graph."
+            ),
+            "tool_calls": [call("lookup_graph", {"query": "amber-context protocol"})],
+        }
+    return {
+        "role": "assistant",
+        "content": "INTENT: Read what the catalogue says about the protocol.",
+        "tool_calls": [call("retrieve_for_context", {"query": goal})],
+    }
+
+
 def build_understanding(user_text: str) -> str:
     """A fixed understanding for the document-understanding prompt (add-document-understanding)."""
     match = re.search(r"Smoke run:\s*([A-Za-z0-9_-]+)", user_text)
@@ -147,12 +201,16 @@ class Handler(BaseHTTPRequestHandler):
         )
         with _lock:
             _stats["requests"] += 1
-        message = sandbox_message(request) or {
-            "role": "assistant",
-            "content": build_understanding(user_text)
-            if is_understanding_request(messages)
-            else build_content(user_text),
-        }
+        message = (
+            agent_message(request)
+            or sandbox_message(request)
+            or {
+                "role": "assistant",
+                "content": build_understanding(user_text)
+                if is_understanding_request(messages)
+                else build_content(user_text),
+            }
+        )
         self._json(
             200,
             {

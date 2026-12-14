@@ -604,13 +604,22 @@ class SandboxAgentLimits(BaseModel):
     runs_per_hour: int
     max_goal_chars: int
     max_input_chars: int
+    max_agents: int = 20
+
+
+class SandboxAgentSpec(BaseModel):
+    """A downstream agent the simulated orchestrator may plan work for (D11)."""
+
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
 
 
 class SandboxAgentRequest(BaseModel):
-    """`POST /sandbox/agent` (add-agent-sandbox); `input` is data, never instructions."""
+    """`POST /sandbox/agent` (add-agent-sandbox); `input` and `agents` are data, never instructions."""
 
     goal: str = Field(min_length=1)
     input: str | None = None
+    agents: list[SandboxAgentSpec] = Field(default_factory=list)
 
 
 class SandboxStartEvent(BaseModel):
@@ -773,6 +782,10 @@ class SandboxStepEvent(BaseModel):
     dead_end: bool = False
     repeat: bool = False
     over_budget: bool = False
+    # A simulate_action call: recorded, never executed (D11).
+    simulated: bool = False
+    # The downstream agent a simulated action is for.
+    agent: str | None = None
 
 
 class SandboxReportFinding(BaseModel):
@@ -788,9 +801,22 @@ class SandboxReportCitation(BaseModel):
     title: str | None = None
 
 
+class SandboxWorkItem(BaseModel):
+    """One piece of work the orchestrator would hand to a downstream agent (D11)."""
+
+    id: str
+    agent: str
+    action: str
+    inputs: dict[str, Any] | None = None
+    # The context labels (F#, N#) it relies on.
+    context: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
+
+
 class SandboxReportEvent(BaseModel):
     outcome: Literal["done", "partial", "cannot_complete"]
     findings: list[SandboxReportFinding] = Field(default_factory=list)
+    work_items: list[SandboxWorkItem] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
     citations: list[SandboxReportCitation] = Field(default_factory=list)

@@ -18,7 +18,11 @@ from typing import Any
 
 TOOLS_FILE_ENV = "OPENCG_MCP_TOOLS_FILE"
 # MCP tool name -> the action OPA is asked about; the tools the sandbox can run.
-TOOL_ACTIONS = {"retrieve_for_context": "retrieve", "traverse_graph": "graph.read"}
+TOOL_ACTIONS = {
+    "retrieve_for_context": "retrieve",
+    "lookup_graph": "graph.read",
+    "traverse_graph": "graph.read",
+}
 _RELATIVE = Path("packages/shared/mcp-tools.json")
 
 

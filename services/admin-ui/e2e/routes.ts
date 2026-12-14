@@ -43,6 +43,7 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   { key: "/queries/[id]", path: ({ auditId }) => `/queries/${auditId}` },
   fixed("/ingestion"),
   fixed("/chat"),
+  fixed("/agent"),
   fixed("/connect"),
   fixed("/connect?client=claude-desktop"),
   fixed("/help"),

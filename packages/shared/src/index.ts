@@ -523,12 +523,20 @@ export interface SandboxAgentLimits {
   runs_per_hour: number;
   max_goal_chars: number;
   max_input_chars: number;
+  max_agents?: number;
 }
 
-/** `POST /sandbox/agent` (add-agent-sandbox); `input` is data, never instructions. */
+/** A downstream agent the simulated orchestrator may plan work for (D11). */
+export interface SandboxAgentSpec {
+  name: string;
+  description: string;
+}
+
+/** `POST /sandbox/agent` (add-agent-sandbox); `input` and `agents` are data, never instructions. */
 export interface SandboxAgentRequest {
   goal: string;
   input?: string | null;
+  agents?: readonly SandboxAgentSpec[];
 }
 
 export interface SandboxStartEvent {
@@ -682,6 +690,10 @@ export interface SandboxStepEvent {
   dead_end: boolean;
   repeat: boolean;
   over_budget: boolean;
+  /** A simulate_action call: recorded, never executed (D11). */
+  simulated?: boolean;
+  /** The downstream agent a simulated action is for. */
+  agent?: string | null;
 }
 
 export interface SandboxReportFinding {
@@ -697,9 +709,21 @@ export interface SandboxReportCitation {
   title: string | null;
 }
 
+/** One piece of work the orchestrator would hand to a downstream agent (D11). */
+export interface SandboxWorkItem {
+  id: string;
+  agent: string;
+  action: string;
+  inputs: Record<string, unknown> | null;
+  /** The context labels (F#, N#) it relies on. */
+  context: readonly string[];
+  depends_on: readonly string[];
+}
+
 export interface SandboxReportEvent {
   outcome: "done" | "partial" | "cannot_complete";
   findings: readonly SandboxReportFinding[];
+  work_items?: readonly SandboxWorkItem[];
   gaps: readonly string[];
   next_actions: readonly string[];
   citations: readonly SandboxReportCitation[];

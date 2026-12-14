@@ -10,6 +10,8 @@ from typing import Protocol
 from opencg_pipeline.sandbox.valkey import Valkey, ValkeyError
 
 LOCK_TTL_SECONDS = 120
+# An agent run holds the lock for its time budget plus this, for the last model call.
+AGENT_LOCK_MARGIN_SECONDS = 120
 WINDOW_SECONDS = 3600
 
 _RELEASE = (
@@ -107,23 +109,34 @@ class SandboxLimiter:
     def _key(tenant: str, principal: str, kind: str) -> str:
         return f"opencg:sandbox:{tenant}:{principal}:{kind}"
 
-    async def admit(self, tenant: str, principal: str) -> Lease:
-        """Take the in-flight lock, then count the turn. Raises Busy, RateLimited or
+    async def admit(
+        self,
+        tenant: str,
+        principal: str,
+        *,
+        kind: str = "turns",
+        limit: int | None = None,
+        lock_ttl: int = LOCK_TTL_SECONDS,
+    ) -> Lease:
+        """Take the in-flight lock, then count the turn (or, with `kind`, another counter
+        such as agent runs, against `limit`). The lock is shared by every kind, so one
+        sandbox request is in flight per principal. Raises Busy, RateLimited or
         LimiterUnavailable; on success the caller must `release` the lease."""
         lease = Lease(self._key(tenant, principal, "inflight"), uuid.uuid4().hex)
+        allowed = self._turns_per_hour if limit is None else limit
         try:
-            if not await self._store.acquire(lease.key, lease.token, LOCK_TTL_SECONDS):
+            if not await self._store.acquire(lease.key, lease.token, lock_ttl):
                 raise Busy()
             try:
                 count, ttl = await self._store.hit(
-                    self._key(tenant, principal, "turns"), WINDOW_SECONDS
+                    self._key(tenant, principal, kind), WINDOW_SECONDS
                 )
             except BaseException:
                 await self._store.release(lease.key, lease.token)
                 raise
         except ValkeyError as exc:
             raise LimiterUnavailable(str(exc)) from None
-        if count > self._turns_per_hour:
+        if count > allowed:
             await self.release(lease)
             raise RateLimited(retry_after=max(1, ttl))
         return lease

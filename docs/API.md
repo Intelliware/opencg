@@ -70,6 +70,20 @@ A `graph_context` event follows each successful tool call that returned fragment
 
 The exact shapes are in `packages/shared/src/index.ts` (`FragmentExplanation`, `RetrievalFunnel`, `SandboxGraphContextEvent`).
 
+Chat offers `retrieve_for_context`, `traverse_graph` and `lookup_graph`. `graph_context` nodes also carry `label` (`N1`, `N2`, …) and `first_step`, and the event carries a `path` of visits `{order, kind (fragment or node), label, call_id, step}`.
+
+#### Agent runs
+
+`POST /sandbox/agent` runs the same loop with a goal instead of a question (action `sandbox.agent`). The body is `{goal, input?}`: `goal` is up to 1,000 characters, and `input` is optional text or JSON up to 20,000 characters, used for the run only and never stored or written to audit rows. The model works within a budget of 12 tool calls and 180 seconds by default, using the three tools above plus a sandbox-only `submit_report` tool. The route streams the events above (`start` with `mode: "agent"` and `agent_limits`, `model_turn`, `tool_call`, `tool_result`, `graph_context`, `context`, `usage`, `error`) plus three more:
+
+| Event | Data |
+|---|---|
+| `plan` | `revision`, `turn`, `steps` and `reason` for a revision; the agent's own account |
+| `step` | `step`, `call_id`, `tool`, `intent` (or `null`), `dead_end`, `repeat` and `over_budget` |
+| `report` | `outcome` (`done`, `partial` or `cannot_complete`), `findings` (`text`, `citations`), `gaps`, `next_actions`, `citations` (`label`, `kind`, `target_id`, `title`), `unknown_citations`, `reason` and `budget_reached` |
+
+For each tool call the order is `tool_call`, `tool_result`, `step`, `graph_context`. If the agent submits no report, the run ends with outcome `cannot_complete` and reason "no report submitted". The retrievals write audit rows with tool `sandbox-agent`, all sharing the run's correlation ID. The errors are those of `/sandbox/chat`, with `422` codes for an over-long goal or input.
+
 A tool error, such as invalid arguments, an unknown concept, a denied action or a policy outage, goes back to the model as the tool's result and the loop continues. Before streaming starts, the route can refuse with a JSON body `{"detail": {"code", "message"}}`:
 
 | Status | Code | When |

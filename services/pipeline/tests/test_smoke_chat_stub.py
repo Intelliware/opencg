@@ -61,6 +61,39 @@ def test_smoke_chat_stub_scripts_the_sandbox_exchange():
     assert module.sandbox_message({"messages": [{"role": "user", "content": "x"}]}) is None
 
 
+def test_smoke_chat_stub_scripts_the_agent_run():
+    module = _load_stub_module()
+    tools = [
+        {"type": "function", "function": {"name": "retrieve_for_context"}},
+        {"type": "function", "function": {"name": "lookup_graph"}},
+        {"type": "function", "function": {"name": "submit_report"}},
+    ]
+    goal = [{"role": "system"}, {"role": "user", "content": "Goal: Find the protocol\n\nInput..."}]
+
+    first = module.agent_message({"tools": tools, "messages": goal})
+    assert first["content"].startswith("PLAN:") and "INTENT:" in first["content"]
+    assert first["tool_calls"][0]["function"]["name"] == "lookup_graph"
+
+    second = module.agent_message(
+        {"tools": tools, "messages": [*goal, {"role": "tool", "content": "{}"}]}
+    )
+    assert second["content"].startswith("INTENT:")
+    assert second["tool_calls"] == [
+        {"function": {"name": "retrieve_for_context", "arguments": {"query": "Find the protocol"}}}
+    ]
+
+    results = [*goal, {"role": "tool"}, {"role": "tool"}]
+    report = module.agent_message({"tools": tools, "messages": results})
+    (call,) = report["tool_calls"]
+    assert call["function"]["name"] == "submit_report"
+    assert call["function"]["arguments"]["findings"][0]["citations"] == ["F1"]
+    # the final, report-only call reports at once; chat requests and extraction are not the agent's
+    only = module.agent_message({"tools": tools[-1:], "messages": goal})
+    assert only["tool_calls"][0]["function"]["name"] == "submit_report"
+    assert module.agent_message({"tools": tools[:2], "messages": goal}) is None
+    assert module.agent_message({"messages": goal}) is None
+
+
 def test_smoke_chat_stub_keeps_the_confidential_copy_in_its_own_kind():
     module = _load_stub_module()
 

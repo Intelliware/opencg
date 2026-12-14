@@ -1,12 +1,12 @@
 ## Purpose
 
-Run a goal-driven agent on the configured chat model with openCG's tools, as the signed-in caller, and stream how it plans, navigates the catalogue and the knowledge graph, and reports, so a user can watch and test how an agent uses openCG.
+Simulate an orchestrator agent on the configured chat model: given a goal, it retrieves context from openCG as the signed-in caller, then plans work for downstream agents through simulated actions that never execute. The trace shows how it found the right context for the goal and how it used that context to plan.
 
 ## ADDED Requirements
 
 ### Requirement: Agent route
 
-The pipeline SHALL serve `POST /sandbox/agent`, which takes a `goal` and an optional `input` and answers with a `text/event-stream` trace. The route MUST map to the `sandbox.agent` action, MUST run the sandbox's tools in-process as the caller, and MUST NOT store the run.
+The pipeline SHALL serve `POST /sandbox/agent`, which takes a `goal`, an optional `input` and an optional list of downstream `agents` (each a name and a description), and answers with a `text/event-stream` trace. The route MUST map to the `sandbox.agent` action, MUST run openCG's read tools in-process as the caller, and MUST NOT store the run.
 
 #### Scenario: A reader runs an agent
 
@@ -17,6 +17,11 @@ The pipeline SHALL serve `POST /sandbox/agent`, which takes a `goal` and an opti
 
 - **WHEN** OPA denies `sandbox.agent` for the caller
 - **THEN** the route returns `403` with `code = "forbidden"` and no model call is made
+
+#### Scenario: Downstream agents are offered as data
+
+- **WHEN** the request lists agents `payments-agent` and `notify-agent` with descriptions
+- **THEN** the model receives them as a list of agents it may plan work for, inside a data block
 
 ### Requirement: Agent plan
 
@@ -48,7 +53,7 @@ Each tool call SHALL be preceded by the agent's one-sentence intent, emitted in 
 
 ### Requirement: Agent report
 
-The agent SHALL end by calling a `submit_report` tool, which the sandbox offers to the agent only and never sends to openCG. The report MUST give an outcome (`done`, `partial` or `cannot_complete`), findings each citing at least one fragment or graph node label, gaps, and next actions, and MUST be emitted as a `report` event. Citations to labels the run never produced MUST be listed as unknown.
+The agent SHALL end by calling a `submit_report` tool, which the sandbox offers to the agent only and never sends to openCG. The report MUST give an outcome (`done`, `partial` or `cannot_complete`), findings, work items, gaps and next actions, and MUST be emitted as a `report` event. Citations in findings and work items to labels the run never produced MUST be listed as unknown.
 
 #### Scenario: Report with citations
 
@@ -59,6 +64,15 @@ The agent SHALL end by calling a `submit_report` tool, which the sandbox offers 
 
 - **WHEN** a finding cites `[F9]` and the run produced no `F9`
 - **THEN** the `report` event lists `F9` as unknown
+
+### Requirement: Work items in the report
+
+Each work item in a report SHALL name a downstream agent, an action, its inputs, the context labels it relies on and the IDs of the work items it depends on. The `report` event MUST resolve each work item's context labels as it does for findings.
+
+#### Scenario: Work item grounded in context
+
+- **WHEN** a work item assigns `hold_payment` to `payments-agent` relying on `F2` and depending on work item `w1`
+- **THEN** the `report` event carries that work item with `F2` resolved and its dependency on `w1`
 
 ### Requirement: Missing agent report
 
@@ -133,3 +147,23 @@ The smoke suite SHALL run one scripted agent run against the chat stub and check
 
 - **WHEN** `make smoke` runs
 - **THEN** the agent check passes
+
+### Requirement: Simulated actions
+
+The sandbox SHALL offer the agent a `simulate_action` tool taking a downstream agent, an action, inputs, a rationale and the context labels it relies on. The sandbox MUST NOT execute it, call any other system or write an audit row for it. Its tool result MUST say that the action was simulated and not executed, and its `step` event MUST be marked simulated with the downstream agent's name. Simulated actions MUST count against the tool-call budget.
+
+#### Scenario: Nothing is executed
+
+- **WHEN** the agent calls `simulate_action` for `payments-agent` to `hold_payment`
+- **THEN** the tool result says the action was simulated and not executed
+- **AND** the `step` event has `simulated` true and agent `payments-agent`
+- **AND** no audit row and no outbound request is made for it
+
+### Requirement: Only openCG reads execute
+
+The only tools the sandbox executes for an agent run SHALL be openCG's read tools that the MCP server implements. Every other tool the agent is offered (`simulate_action`, `submit_report`) MUST be handled inside the sandbox without side effects.
+
+#### Scenario: No action tools
+
+- **WHEN** an agent run starts
+- **THEN** the tools offered are openCG's read tools, `simulate_action` and `submit_report`, and no other

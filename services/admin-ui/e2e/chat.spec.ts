@@ -52,7 +52,7 @@ async function expectGraphTab(page: Page) {
   await expect(legend.getByText("Linked to your sources (not used to build this answer)")).toBeVisible();
   await expect(page.getByText(/Retrieval doesn't add graph context yet/)).toBeVisible();
   // Which concepts exist depends on what the run's packs extracted; each listed one must link to the graph page.
-  for (const link of await page.getByRole("link", { name: /on the graph page$/ }).all()) {
+  for (const link of await page.getByRole("link", { name: /^Open on the graph page/ }).all()) {
     await expect(link).toHaveAttribute("href", /^\/graph\?concept=.+/);
   }
 }
