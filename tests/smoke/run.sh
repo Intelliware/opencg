@@ -1217,6 +1217,8 @@ assert {alpha, beta, vault} <= ids, ids
   pass "domain persona: the pair and the confidential concept share a community"
 
   # Leave no seeded concepts behind (community rows cascade), then refresh the run.
+  psql_value "DELETE FROM opencg.relationship_edge WHERE extractor_version = '$COMM_VERSION'" >/dev/null \
+    || fail "could not remove the community fixture edges"
   psql_value "DELETE FROM opencg.concept WHERE extractor_version = '$COMM_VERSION'" >/dev/null \
     || fail "could not remove the community fixture concepts"
   "${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force >/dev/null \
