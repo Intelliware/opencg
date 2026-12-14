@@ -112,12 +112,13 @@ Fragments can carry text written to steer a model. The design limits what that t
 
 ### D11. The page
 
-`/sandbox`, titled "Ask", is in the sidebar's Explore group after Vectors, with the command palette entry "Ask a question" and the shortcut `G A`.
+`/chat`, titled "Chat", is in the sidebar's Test group (D14), with the command palette entry "Ask a question" and the shortcut `G T`. It was first built at `/sandbox` as "Ask" in the Explore group; that address now redirects.
 
 - **Left, the chat:** questions and answers. Answers show citation chips (`F3`); a chip opens the Sources tab with that fragment highlighted. A Stop button aborts the stream. "New conversation" clears the tab's history.
-- **Right, the inspector,** for the selected answer, with three tabs:
+- **Right, the inspector,** for the selected answer, with four tabs:
   - **Reasoning:** a vertical timeline of `model_turn`, `tool_call` and `tool_result` events, each expandable.
   - **Context window:** the blocks of the final model call in order, with a stacked bar of tokens by kind and the model's context size when known.
+  - **Graph:** the nodes and edges involved in the answer (D15, D16).
   - **Sources:** fragments grouped by tool call, each with its label, title, source, URI, classification badge, score, tokens and a cited or unused marker, linking to `/entities/<id>` and to `/queries/<audit_id>`.
 - **Footer of each answer:** model, tokens, estimated cost, latency, and "Copy trace" (the events as JSON).
 - **States:** not configured (503), rate limited (with the time to retry), busy, provider error, a policy outage during a tool call (shown in the timeline as the tool's error), and an empty first visit with three example questions taken from the demo packs when they're seeded, or generic ones otherwise.
@@ -135,6 +136,67 @@ This proposal can be approved now. Implementation starts when `redesign-admin-ui
 - **Usability:** a first-time user can answer "which document did this answer come from?" from the page alone. The owner checks this on the demo stack.
 - **Cost:** spend for the acceptance run is recorded in `tasks.md`.
 
+### Folded in: the Test section, the graph and the reasons (2026-12-13)
+
+The owner asked on 2026-12-13 for a Test section with a Chat page that also shows how the graph is used and why each source was chosen, first proposed as a follow-up change and then merged into this one at the owner's direction ("they're one and the same"). D14 to D19 cover it. The agent test page, a goal-driven run on the same engine, is the separate change `add-agent-sandbox`.
+
+### D14. The Test section and the Chat page
+
+The sidebar gains a **Test** group after Operate with one link, **Chat**, at `/chat`. The page keeps the sandbox's layout and gets the title "Chat". `/sandbox` answers with a permanent redirect to `/chat`, so links from the sandbox era keep working. The shortcut is `G T` (T for Test; `G C` is Connect). The palette entry stays "Ask a question", now pointing at `/chat`. The pipeline route keeps its name, `POST /sandbox/chat`; only the page moves.
+
+Test is a group rather than a single link: the Agent page (`add-agent-sandbox`) joins it next, and `add-comparison-demo`'s side-by-side view can join it later. Placing it last keeps the everyday Explore and Operate pages where people already find them.
+
+Alternative: Chat inside Explore, as the sandbox planned. Rejected because the owner asked for a separate Test section, and it marks the page as a place to try openCG rather than to browse the catalogue.
+
+### D15. How the graph is used, stated honestly
+
+The Graph tab shows three roles, and never blurs them:
+
+1. **Used by the model:** the concepts and edges in the results of the model's own `traverse_graph` calls. This is the only way the graph reaches an answer today.
+2. **Added by retrieval:** concepts retrieval brings in through the graph. Retrieval adds none today, so the role is empty and the tab says so. `add-graph-enriched-retrieval` fills it by reporting the concepts it adds, with no change to this page.
+3. **Linked to your sources:** concepts whose evidence is the entity of a fragment in the context, with the confirmed edges between them. They show what the graph knows about the sources, labelled "not used to build this answer".
+
+The pipeline builds this as a `graph_context` event after each tool call. After a retrieval it queries concepts by evidence entity for the returned fragments; after a traversal it takes the result's nodes and edges. Both go through `graph/entitlement.py` for the caller, so the view matches what the caller would see on `/graph`. The event is cumulative for the question and capped at 40 nodes and 80 edges, ordered used, then retrieval, then linked, with a count of what was left out.
+
+Alternatives considered:
+
+- The browser fetches each fragment's concepts from `/graph`. No route filters concepts by evidence entity, and it would be one call per fragment.
+- A new public route such as `GET /graph/evidence`. It would need an OPA action, a `ROUTE_ACTIONS` entry and its own tests, for a view only the sandbox needs. It can be added later if another page wants it.
+
+### D16. Drawing the graph
+
+The Graph tab draws the event with `react-force-graph-2d`, already a dependency through `/graph`, in a small `ContextGraph` component. Node colour comes from the design tokens by role, with a legend; the pattern also differs by role so colour isn't the only cue. Beside it, a list of the same nodes grouped by role is the keyboard and screen-reader path. Each item gives the reason ("The model asked for neighbours of Fee schedule, depth 1"; "Supported by F2 and F5") and links to `/graph?concept=<id>`. Selecting a node highlights its fragments in Sources, and selecting a fragment highlights its nodes.
+
+### D17. Selection reasons come from retrieval
+
+Retrieval gains an explanation that only in-process callers can request: a keyword argument on the retrieval function, not a field of `RetrievalRequest`. The sandbox's tool runner asks for it, removes it from what the model sees and puts it in the trace. `POST /retrieve` and the MCP tool are unchanged.
+
+The leg ranks and scores are recorded while fusion runs, so the explanation describes the ranking that actually happened. For each fragment it gives:
+
+- dense rank and similarity, or "not found by meaning";
+- keyword rank and score, or "no keyword match";
+- fused score and final rank;
+- rerank score when rerank is on;
+- the supersession note when a newer version replaced an older one;
+- tokens counted against the budget.
+
+For the request it gives a funnel: candidates per leg, after fusion, removed as superseded, cut for budget (with titles), and returned. It also gives the entitlement step's count, for admins only (D18). `add-answerability-check`'s coverage signal can join the funnel when it ships.
+
+The page turns each fragment's explanation into one sentence, such as "2nd by meaning (0.81), 1st by keywords; kept within the budget", with the numbers on demand. A row of stages titled "How this context was built" heads the Context window tab. These are labelled "Computed by openCG", separate from the model's own reasoning text, which D7 shows only when the provider returns it.
+
+Alternatives considered:
+
+- Ask the model why it chose each source. Rejected: the model didn't choose the sources, retrieval did, and a model-written reason is unverified (D7).
+- Put the leg scores on every `ContextFragment`. Rejected: it widens the public contract and the model's context for every MCP client.
+
+### D18. Explanations follow "Entitled reads reveal nothing about hidden rows"
+
+Ranks and counts are computed over the candidates the caller may read: a hidden chunk at dense rank 1 makes the first visible hit rank 1, not 2, and leg counts exclude hidden candidates. The funnel's entitlement step, the number of candidates removed because the caller can't read them, appears only when the caller is allowed `audit.read`. Today that means admins, who can already read audit rows. Budget-cut titles are safe to show because entitlement runs before the cut, so every cut candidate is one the caller may read. This answers the open question about dropped candidates, for budget cuts.
+
+### D19. Cost of the explanations
+
+No extra model calls. The explanation reuses ranks retrieval already computes. The graph context adds one entitled query per tool call, bounded by the fragment count and the node cap. No new metric family: the work is inside the sandbox turn, which the sandbox already counts.
+
 ## Risks / Trade-offs
 
 - **[The model doesn't call a tool and answers from memory]** → the system prompt requires retrieval first, the trace makes a tool-less answer obvious, and the answer is shown as having no citations. The sandbox is for seeing this, not hiding it.
@@ -144,6 +206,10 @@ This proposal can be approved now. Implementation starts when `redesign-admin-ui
 - **[Readers learn more than they could through MCP]** → they can't: the same tools, identity and entitlement, and no more fragments than `/retrieve` returns.
 - **[Long questions with many tool calls hit the model's context size]** → history excludes earlier tool results, each retrieval is bounded by its token budget (4,000 by default), and the context tab shows the total against the model's size.
 - **[Server-sent events through the Next route handler buffer or time out]** → the handler streams the body through without buffering and sets `Cache-Control: no-store`; the e2e test asserts events arrive before the answer.
+- **[A reader takes "linked" nodes for nodes the answer used]** → separate colour and pattern, a legend, the "not used to build this answer" label, and an explicit empty "Added by retrieval" section.
+- **[The explanation drifts from the real ranking]** → recorded inside fusion, not recomputed, with a unit test that its final ranks equal the result order with and without explaining.
+- **[Counts or ranks leak hidden rows]** → computed over entitled candidates only (D18), with reader tests modelled on the existing hidden-rows tests.
+- **[Large graph neighbourhoods]** → the 40-node and 80-edge cap, used nodes first, and "N more" with a link to `/graph`.
 
 ## Migration Plan
 
@@ -152,4 +218,3 @@ Additive. No schema change. A new OPA action and a new policy revision; a new op
 ## Open Questions
 
 - Does gemma4:31b on Ollama Cloud report a `thinking` capability? If not, the Reasoning tab shows steps only until a model that does is configured. Checked in task 1.3.
-- Should admins see the retrieval's dropped candidates (those cut for budget) in Sources? `/queries/<id>` shows only counts today. This change shows what `/retrieve` returns and the audit row's counts; showing dropped candidates is left to a follow-up.

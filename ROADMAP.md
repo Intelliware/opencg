@@ -319,39 +319,44 @@ It modifies the `admin-ui` requirement "Overview dashboard at /", and removes `/
 - Unit tests for each format, a smoke check that uploads a fixture and retrieves it, an e2e test that uploads through the admin UI, and a section in `docs/` on uploading.
 - Not in scope: keeping the original file. Only the extracted text is stored, as for every other connector; storing originals for later download is `store-uploaded-originals`.
 
-### add-test-chat
-
-- **Status:** proposed
-- **Size:** M
-- **Capabilities:** answer-sandbox, retrieval-pipeline, admin-ui
-- **Depends on:** redesign-admin-ui
-- **Source:** owner request (2026-12-13): "view the benefits of opencg right in the tool"
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-test-chat/proposal.md)
-
-**Problem:** nothing in the admin UI shows what openCG adds to an answer. `add-answer-sandbox` (PR #29) lets a user ask a question and see the tool calls, context window and cited sources, but it sits among the Explore pages, shows graph use only as raw tool output, and gives each source one score with no reason. A new user can't see which parts of the knowledge graph were involved, or why each source was chosen. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
-
-**Scope:** on top of `add-answer-sandbox` (implementation waits for it to merge):
-- a **Test** section in the sidebar with a **Chat** page at `/chat` (the sandbox page, moved and renamed; `/sandbox` redirects);
-- a Graph tab drawing the nodes and edges involved in an answer, in three labelled roles: used by the model through `traverse_graph`, added by retrieval (empty until `add-graph-enriched-retrieval`), and linked to the answer's sources;
-- selection reasons computed by retrieval, never by a model: each source's ranks by meaning and by keywords, fused score and budget, and a funnel of how the context was built;
-- every count, rank and node limited to what the caller may read; no extra model calls.
-
-## Next
-
 ### add-answer-sandbox
 
 - **Status:** in-progress
 - **Size:** M
-- **Capabilities:** new: answer-sandbox, admin-ui, model-providers
+- **Capabilities:** new: answer-sandbox, admin-ui, model-providers, retrieval-pipeline
 - **Depends on:** none
-- **Source:** owner request (2026-12-10)
+- **Source:** owner request (2026-12-10); the Test section, graph view and selection reasons merged in from `add-test-chat` (2026-12-13): "view the benefits of opencg right in the tool"
 - **Owner:** `emphilip`
 - **Change:** [proposal](./openspec/changes/add-answer-sandbox/proposal.md)
 
-**Problem:** openCG builds the context window an AI tool answers from, but nobody can watch that happen inside openCG. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used or how it reached its answer.
+**Problem:** nothing in the admin UI shows what openCG adds to an answer. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used, which parts of the knowledge graph were involved, or why each source was chosen. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
 
-**Scope:** an "Ask" page in the admin UI where a signed-in user chats with the configured chat model, which calls the MCP server's implemented tools in the pipeline as that user. A streamed trace shows the model's turns and tool calls, its reasoning text when the provider returns one, the exact context window with token counts, the answer with each citation tied to a fragment, and the fragments' sources with links to their entities and audit records. Rate limits, a `sandbox.chat` action and token accounting; no stored transcripts and no impersonation.
+**Scope:** a **Chat** page, the first page of a new **Test** section in the sidebar, where a signed-in user asks questions of the configured chat model, which calls openCG's tools as that user. The route, its streamed trace and a first page (at `/sandbox`, "Ask") are built; what remains:
+- move the page to `/chat` in the Test section (`/sandbox` redirects);
+- a Graph tab drawing the nodes and edges involved, in three labelled roles: used by the model through `traverse_graph`, added by retrieval (empty until `add-graph-enriched-retrieval`), and linked to the answer's sources;
+- selection reasons computed by retrieval, never by a model: each source's ranks by meaning and by keywords, fused score and budget, and a funnel of how the context was built;
+- every count, rank and node limited to what the caller may read, with no extra model calls; then the acceptance checks.
+
+### add-agent-sandbox
+
+- **Status:** proposed
+- **Size:** M
+- **Capabilities:** new: agent-sandbox, answer-sandbox, admin-ui
+- **Depends on:** add-answer-sandbox
+- **Source:** owner request (2026-12-13): "an agent test interface, where we can see how an agent, given a goal and input, uses opencg to reason through how to navigate"
+- **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-agent-sandbox/proposal.md)
+
+**Problem:** the Chat page shows one question answered. The agents openCG serves through MCP work differently: they get a goal and some input, such as a payment to check or a client request to handle, and must decide what to look up, follow links between documents and concepts, notice what is missing and decide when they know enough. Nothing shows how an agent navigates openCG to reach a goal, so its value for agentic work can't be seen or tested. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
+
+**Scope:** an **Agent** page in the Test section, on the Chat page's engine:
+- a goal, an optional input (text or JSON), and a run that the configured chat model carries out with openCG's tools as the signed-in user, within a step budget;
+- the agent's plan, a stated intent before each tool call, and plan revisions, labelled as the agent's own words;
+- a navigation map: the documents and graph concepts it reached, in order, as a numbered path over the graph, with dead ends;
+- a final report with an outcome, findings cited to sources and graph nodes, and gaps;
+- `lookup_graph` added to the tools both pages offer; its own action, limits and token accounting; nothing stored.
+
+## Next
 
 ### store-uploaded-originals
 
