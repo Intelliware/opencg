@@ -85,7 +85,7 @@ Both routes return `403` with `code: forbidden` when the policy denies the actio
 | `GET /entities/{id}` | One entity with body, metadata, lineage (parent and chunks) and recent audit appearances; a denied entity is a `404` |
 | `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
 | `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
-| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent) |
+| `DELETE /entities/{id}` | Tombstone (soft delete; idempotent); answers `404` when the entity is missing or the caller may not see it |
 | `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 

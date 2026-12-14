@@ -1,10 +1,11 @@
 """Admin-side HTTP endpoints for the pipeline service.
 
 These power the admin UI (`/vectors`, `/entities`, `/ingestion`). They are
-read-mostly: entity list/detail are pure reads, tombstone is a soft-delete,
-vector search uses the same embeddings client the retrieve path uses but
-writes no audit row, and the ingestion endpoints are thin proxies to the
-ingestion service over the compose network.
+read-mostly: entity list/detail are pure reads, tombstone is an entitlement-
+checked soft-delete (denied entities answer 404 and record an access audit
+deny row), vector search uses the same embeddings client the retrieve path
+uses but writes no audit row, and the ingestion endpoints are thin proxies to
+the ingestion service over the compose network.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from opencg_shared import (
     record_stage_tokens,
     summarise_by_provider,
 )
+from opencg_shared.authz import AdminDecision, access_audit_row
 from opencg_shared.metrics import UNDERSTANDING_RATINGS, observe_stage
 from pydantic import BaseModel, Field, ValidationError
 
@@ -281,8 +283,50 @@ async def rate_understanding(
 @router.delete("/entities/{entity_id}", response_model=EntityListItem)
 async def tombstone_entity(request: Request, entity_id: str) -> EntityListItem:
     cfg = request.app.state.cfg
+    fields = await request.app.state.catalog.get_entity_access_fields(
+        tenant=cfg.tenant, entity_id=entity_id
+    )
+    if fields is None:
+        raise HTTPException(status_code=404, detail="entity not found")
+
+    correlation_id = request.headers.get("x-correlation-id") or f"req-{uuid.uuid4()}"
+    result = await entitle_entities(
+        request, [fields], tool="entity.tombstone", correlation_id=correlation_id
+    )
+    eid = str(fields["entity_id"])
+    if eid not in result.reasons:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "policy_unavailable",
+                "message": f"OPA gave no decision for candidate {eid}",
+            },
+        )
+    if eid not in result.allowed:
+        auth = security.auth_of(request)
+        deny_row = access_audit_row(
+            correlation_id=correlation_id,
+            service=security.SERVICE,
+            identity=auth.identity,
+            auth_method=auth.auth_method,
+            action="entity.tombstone",
+            resource=eid,
+            decision=AdminDecision(
+                allow=False,
+                reason=result.reasons[eid],
+                package=result.package,
+                revision=result.revision,
+            ),
+        )
+        await security.write_access_row(request.app.state.audit_pool, deny_row)
+        raise HTTPException(status_code=404, detail="entity not found")
+
+    judged_classification = str(fields.get("classification") or "internal")
     row = await request.app.state.catalog.tombstone(
-        tenant=cfg.tenant, entity_id=entity_id, on_conn=security.insert_pending_access_row
+        tenant=cfg.tenant,
+        entity_id=entity_id,
+        expected_classification=judged_classification,
+        on_conn=security.insert_pending_access_row,
     )
     if row is None:
         raise HTTPException(status_code=404, detail="entity not found")

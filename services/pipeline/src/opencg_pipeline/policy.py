@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -51,6 +51,8 @@ class Entitlement:
     allowed: frozenset[str]
     package: str = "opencg.entitlement"
     revision: str = ""
+    # Every decided entity id to OPA's reason, allowed or not; an id OPA gave no decision for is absent.
+    reasons: Mapping[str, str] = field(default_factory=dict)
 
 
 async def entitle_entities(
@@ -91,6 +93,7 @@ async def entitle_entities(
         allowed=frozenset(eid for eid, d in result.decisions.items() if d.allow),
         package=result.package,
         revision=result.revision,
+        reasons={eid: d.reason for eid, d in result.decisions.items()},
     )
 
 

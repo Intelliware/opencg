@@ -473,7 +473,8 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### entitle-entity-tombstone
 
-- **Status:** ready
+- **Status:** in-progress
+- **Owner:** emphilip
 - **Size:** S
 - **Capabilities:** entitlement-audit, catalog-store
 - **Depends on:** none
