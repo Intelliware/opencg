@@ -64,7 +64,7 @@ The policies SHALL define two packages: `opencg.entitlement` (retrieval candidat
 
 ### Requirement: OPA-backed entitlement policy
 
-The retrieval pipeline SHALL submit every retrieved candidate to `opencg.entitlement` with the input `{ principal, request, candidates }`, where `principal` carries `id`, `roles`, `tenant` and `auth_method`, and each candidate carries `entity_id`, `classification`, `source` and `source_uri`. The policy MUST return `{allow, reason}` per `entity_id`. Decisions MUST be requested once per request and MUST NOT be cached across requests.
+Retrieval, `GET /entities/{id}` and the graph entitlement helper SHALL submit every candidate to `opencg.entitlement` with the input `{ principal, request, candidates }`, where `principal` carries `id`, `roles`, `tenant` and `auth_method`, and each candidate carries `entity_id`, `classification`, `source`, `source_uri` and `tenant`, the tenant taken from the candidate's database row. The policy MUST return `{allow, reason}` per `entity_id`. `/search/vector` and `GET /entities` SHALL instead ask OPA once per request for the caller's entitled classifications (`entitled_classifications`, which applies `tenant_mismatch` through the principal's tenant) and filter by them in the query (`classification_filter`); `/search/vector` then drops other-tenant and stale hits with `keep_visible_live`. Decisions MUST be requested once per request, never cached across requests.
 
 #### Scenario: Policy denies access
 
@@ -79,7 +79,7 @@ The retrieval pipeline SHALL submit every retrieved candidate to `opencg.entitle
 
 ### Requirement: Default entitlement rules
 
-The default policy SHALL allow `public` and `internal` candidates to principals with `reader` or `admin`, and MUST allow `confidential:<domain>` candidates only to principals holding the role `<domain>`. It MUST deny any other classification with `reason = "unknown_classification"`, and MUST deny every candidate to a principal with no recognised role with `reason = "no_role"`. The mapping MUST live in `infra/opa/data/opencg.json` so operators change it without editing Rego.
+The policy MUST first deny with `reason = "tenant_mismatch"` a candidate whose `tenant` is missing or not the principal's. It SHALL then allow `public` and `internal` candidates to `reader` or `admin` principals, and `confidential:<domain>` candidates only to principals holding the role `<domain>`. Other classifications MUST get `unknown_classification`, and a principal with no recognised role `no_role`. The mapping MUST live in `infra/opa/data/opencg.json`.
 
 #### Scenario: Confidential content needs the matching role
 
@@ -91,6 +91,21 @@ The default policy SHALL allow `public` and `internal` candidates to principals 
 
 - **WHEN** a candidate is classified `secret` and the default data defines no rule for it
 - **THEN** the candidate is denied with `reason = "unknown_classification"`, whatever the principal's roles
+
+#### Scenario: Mismatched candidate tenant
+
+- **WHEN** an `admin` principal in tenant `acme` is asked about a `public` candidate with tenant `default`
+- **THEN** the decision is `{"allow": false, "reason": "tenant_mismatch"}`
+
+#### Scenario: Missing candidate tenant precedes unknown classification
+
+- **WHEN** a candidate classified `secret` has no `tenant` field
+- **THEN** the decision is `{"allow": false, "reason": "tenant_mismatch"}`, not `unknown_classification`
+
+#### Scenario: Matching tenant falls through to the existing rules
+
+- **WHEN** a `reader` principal in tenant `acme` is asked about an `internal` candidate with tenant `acme`
+- **THEN** the decision is `{"allow": true, "reason": "allowed"}`
 
 ### Requirement: Fail-closed policy evaluation
 
@@ -123,7 +138,7 @@ A new append-only table `opencg.access_audit_log` SHALL record API authorization
 
 ### Requirement: What the access audit log records
 
-A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed read actions and authentication failures MUST NOT be written to this table.
+A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed reads and authentication failures MUST NOT be written; a `tenant_unknown` or `vocab_deployment_only` refusal is a deny and MUST be.
 
 #### Scenario: Denied tombstone is recorded
 
@@ -151,9 +166,19 @@ A row SHALL be written to `access_audit_log` for every `deny` and for every `all
 - **WHEN** an admin places a legal hold on an audit row
 - **THEN** an `access_audit_log` row records `action = "audit.legal_hold"` and `decision = "allow"`, written in the hold's transaction
 
+#### Scenario: Allowed replay is recorded
+
+- **WHEN** an admin replays an audit row
+- **THEN** an `access_audit_log` row records `action = "audit.replay"`, `resource = <audit id>` and `decision = "allow"`, written in the replay log's transaction
+
+#### Scenario: Unlisted tenant is recorded as a deny
+
+- **WHEN** a valid token whose tenant is not listed calls `GET /entities`
+- **THEN** the response is `403` and an `access_audit_log` row records the principal, `action = "authenticate"`, `decision = "deny"`, `reason = "tenant_unknown"`
+
 ### Requirement: Policy decisions in the retrieval audit record
 
-Every `opencg.audit_log` row written by `/retrieve` SHALL record, for each candidate in `candidate_decisions`, the `decision` (`include`, `deny` or `drop`), the `reason`, and for policy decisions the `policy_package` and `policy_revision`. The row MUST record `auth_method` (`oidc`, `none` or `api_key`) and the principal and roles derived by the pipeline, never values from the request body in `oidc` mode.
+Every `opencg.audit_log` row written by `/retrieve` SHALL record, for each candidate in `candidate_decisions`, the `decision` (`include`, `deny` or `drop`), the `reason`, the fused `score`, and for policy decisions the `policy_package` and `policy_revision`. The row MUST record `auth_method` (`oidc`, `none` or `api_key`) and the principal and roles derived by the pipeline, never values from the request body in `oidc` mode.
 
 #### Scenario: Denied and budget-dropped candidates are distinguishable
 
@@ -358,3 +383,351 @@ The pipeline SHALL expose `POST /audit/{audit_id}/legal-hold`, which sets `legal
 
 - **WHEN** the hold's `access_audit_log` insert fails inside the transaction
 - **THEN** the response is `500` and the row's `legal_hold` is unchanged
+
+### Requirement: Replay record on each retrieval
+
+Every `opencg.audit_log` row written by a successful `/retrieve` SHALL record `vector_collection` (the sorted collections searched), `vector_snapshot_id` (`rs1:` plus a SHA-256 over the embedding profile fingerprint, the collections and the ordered candidate IDs and scores), the request's `top_k`, `token_budget` and `filters` under `intent_plan.request`, and the retrieval settings and policy revision under `retriever_versions`.
+
+#### Scenario: Snapshot fields are filled
+
+- **WHEN** a reader retrieves and the request succeeds
+- **THEN** the audit row's `vector_snapshot_id` starts with `rs1:` and `vector_collection` is not null
+- **AND** `intent_plan.request` holds the request's `top_k`, `token_budget` and `filters`
+
+#### Scenario: Equal candidate lists give equal fingerprints
+
+- **WHEN** two retrievals return the same candidates with the same scores from the same collections and embedding profile
+- **THEN** their `vector_snapshot_id` values are equal
+
+### Requirement: Scores and text hashes in candidate decisions
+
+Each entry of `candidate_decisions` SHALL carry the candidate's fused `score`, and each `include` entry MUST carry `text_sha256`, the SHA-256 of the fragment text returned. Audit rows MUST still hold no document text.
+
+#### Scenario: Included fragments are hashed
+
+- **WHEN** a retrieval returns 3 fragments
+- **THEN** the 3 `include` entries each hold a `score` and a 64-character hex `text_sha256`
+- **AND** no column of the row holds any fragment's text
+
+### Requirement: Fragment text store
+
+The body of every returned fragment SHALL be stored once per tenant in `opencg.context_text`, keyed by `(tenant, text_sha256)`, with one batched insert in the same transaction as the `audit_log` row. A text already stored MUST NOT be written again. The table MUST refuse `UPDATE` and `DELETE` by row trigger and `TRUNCATE` by statement trigger.
+
+#### Scenario: Text is stored with the audit row
+
+- **WHEN** a retrieval returns a fragment whose text is not yet stored
+- **THEN** after the response a `context_text` row holds that text under its hash and the request's tenant
+
+#### Scenario: Store and audit row fail together
+
+- **WHEN** the `context_text` insert fails
+- **THEN** no `audit_log` row is written for the request and the response is `500`
+
+#### Scenario: Stored text cannot change
+
+- **WHEN** any code path runs `UPDATE`, `DELETE` or `TRUNCATE` on `opencg.context_text`
+- **THEN** the database raises an error and the rows are unchanged
+
+### Requirement: Replay route
+
+The pipeline SHALL expose `POST /audit/{audit_id}/replay` with body `{"mode": "reconstruct" | "rerun"}`, default `reconstruct`, for a row in the caller's tenant. A missing row or another tenant's row MUST answer `404`. Replay MUST NOT write to `opencg.audit_log`.
+
+#### Scenario: Foreign row is not found
+
+- **WHEN** an admin in tenant `acme` replays a row of tenant `default`
+- **THEN** the response is `404`, no `audit_replay_log` row is written and the pending `audit.replay` allow row is dropped, so no `access_audit_log` row is written
+
+#### Scenario: Unknown mode is rejected
+
+- **WHEN** an admin sends `{"mode": "rewind"}`
+- **THEN** the response is `422`
+
+### Requirement: Reconstruct mode
+
+`reconstruct` SHALL rebuild the returned fragments in order from the row's `final_entity_ids`, recorded scores and `context_text`, recompute the context hash, and answer `verified` when it equals `final_context_hash`, `diverged` when it differs or an included text is missing, and `unverifiable` only when the row predates the snapshot (no `rs1:` snapshot ID, or decisions without `score`). A row that included nothing is checked against `hash_context([])`. It MUST NOT call a model or Qdrant.
+
+#### Scenario: Unchanged record verifies
+
+- **WHEN** an admin reconstructs a row written after this change, after the source documents were re-ingested with new text
+- **THEN** the outcome is `verified` and the fragments hold the text as originally returned
+
+#### Scenario: Old rows are unverifiable
+
+- **WHEN** an admin reconstructs a row written before this change
+- **THEN** the outcome is `unverifiable` and no fragment text is returned
+
+#### Scenario: A retrieval that returned nothing verifies
+
+- **WHEN** an admin reconstructs a row written after this change whose candidates were all denied or dropped
+- **THEN** the outcome is `verified`, because the recomputed empty-list hash equals `final_context_hash`, and no fragments are returned
+
+### Requirement: Rerun mode
+
+`rerun` SHALL run the recorded query, tool, `top_k`, `token_budget` and `filters` (current defaults, reported as `unknown`, for any not recorded) through the same retrieval code as `/retrieve`, with entitlement decided by OPA for the recorded principal, tenant, roles and auth method. It MUST write no `audit_log` row and MUST count its embedding tokens under stage `audit_replay`.
+
+#### Scenario: Rerun uses the recorded identity
+
+- **WHEN** an admin reruns a row recorded for `bob` with roles `["reader"]`
+- **THEN** the entitlement input for every candidate names principal `bob` with roles `["reader"]`, not the admin
+
+#### Scenario: Rerun leaves no retrieval row
+
+- **WHEN** an admin reruns any row
+- **THEN** the number of `audit_log` rows is unchanged
+
+#### Scenario: A row without recorded settings reruns with current defaults
+
+- **WHEN** an admin reruns a row written before this change, which has no `intent_plan.request`
+- **THEN** the recorded query and tool run with the current defaults for `top_k`, `token_budget` and `filters`
+- **AND** the report lists those settings as `unknown` and no `audit_log` row is written
+
+### Requirement: Divergence report
+
+A `rerun` SHALL answer `same` or `diverged` with the recorded and current `vector_snapshot_id`, candidates `added`, `removed` and `moved`, `decision_changes` with old and new decision and reason, `text_changes` by `text_sha256`, and differing settings and policy revisions. Score changes alone, with equal order and decisions, MUST NOT count as divergence.
+
+#### Scenario: A newly denied document is reported
+
+- **WHEN** a document returned to `bob` has since been reclassified `confidential:legal` and an admin reruns that row
+- **THEN** the outcome is `diverged` and `decision_changes` lists the entity going from `include` to `deny` with the policy's reason
+
+#### Scenario: Unchanged corpus is the same
+
+- **WHEN** nothing changed since the recorded retrieval and an admin reruns it
+- **THEN** the outcome is `same` and `added`, `removed`, `decision_changes` and `text_changes` are empty
+
+### Requirement: Replay authorisation
+
+`POST /audit/{audit_id}/replay` SHALL be authorised as the state-changing action `audit.replay`. `rerun` MUST also be allowed `audit.replay_as` by `opencg.admin`, with the recorded tenant, principal and roles as the target. The policy MUST deny `cross_tenant` when the target tenant differs from the replayer's and `role_escalation` when a target role isn't the replayer's.
+
+#### Scenario: Reader may not replay
+
+- **WHEN** a principal with roles `["reader"]` replays a row
+- **THEN** the response is `403` and an `access_audit_log` row records `action = "audit.replay"` and `decision = "deny"`
+
+#### Scenario: Replay as a more privileged identity is refused
+
+- **WHEN** an admin without role `legal` reruns a row recorded with roles `["reader", "legal"]`
+- **THEN** the response is `403` with reason `role_escalation` and no retrieval runs
+- **AND** an `access_audit_log` row records `action = "audit.replay_as"` and `decision = "deny"`
+
+#### Scenario: Replay into another tenant is refused
+
+- **WHEN** an admin in tenant `acme` reruns a row whose recorded tenant is `default`
+- **THEN** the response is `403` with reason `cross_tenant` and no retrieval runs
+
+### Requirement: Replay text follows the replayer's entitlement
+
+In both modes, disclosure of a fragment's text, title and source URI SHALL require entitlement to the live entity. Reconstruction SHALL also enforce entitlement to the recorded provenance. Any other fragment MUST carry only its entity ID, `text_sha256`, decision and `text_withheld: true`. Outcomes and diffs MUST be computed on the full text either way.
+
+#### Scenario: Confidential text is withheld from an admin without access
+
+- **WHEN** an admin without role `legal` reconstructs a row that returned a `confidential:legal` fragment
+- **THEN** that fragment has `text_withheld: true` and none of its text, title or source URI
+- **AND** the outcome is the same as when a replayer with access reconstructs it
+
+### Requirement: Replay log
+
+Every allowed replay SHALL write one row to `opencg.audit_replay_log`, which refuses `UPDATE`, `DELETE` and `TRUNCATE` by trigger, with the actor, actor roles, audit row ID, mode, the identity replayed as, the outcome, a divergence summary and the policy revision, in the same transaction as its `access_audit_log` allow row. If either insert fails, the response MUST be `500` with no replay result.
+
+#### Scenario: A rerun is recorded
+
+- **WHEN** `alice` reruns row 42 recorded for `bob`
+- **THEN** an `audit_replay_log` row records `actor = "alice"`, `audit_id = 42`, `mode = "rerun"`, `as_principal = "bob"` and the outcome
+
+#### Scenario: Failed log write returns nothing
+
+- **WHEN** the `audit_replay_log` insert fails
+- **THEN** the response is `500` and contains no fragments
+
+#### Scenario: The replay log cannot be emptied
+
+- **WHEN** any code path runs `TRUNCATE opencg.audit_replay_log`
+- **THEN** the database raises an error and the rows remain
+
+### Requirement: Fragment provenance is specific to the retrieval
+
+Successful retrievals SHALL store the original title, source, source URI and classification by included entity ID, atomically with the audit row and deduplicated bodies. Ordinary audit responses SHALL omit this provenance. Reconstruction MUST use the provenance recorded for that entity in that retrieval.
+
+#### Scenario: Identical bodies have independent provenance
+
+- **WHEN** two returned fragments in one tenant share a text hash and have distinct titles or source URIs
+- **THEN** one body is stored for the tenant and hash
+- **AND** replay of an entitled fragment returns the metadata recorded for its own entity and retrieval
+
+#### Scenario: Provenance is absent from ordinary audit responses
+
+- **WHEN** a caller reads an audit row through recent, search or detail
+- **THEN** the response omits provenance for every fragment
+
+### Requirement: Historical disclosure requires provenance entitlement
+
+Reconstruction MUST require current policy approval of both the recorded provenance and the live entity before returning any historical fragment text or metadata. Missing provenance and missing or tombstoned entities MUST cause withholding. Withholding SHALL preserve the replay outcome.
+
+#### Scenario: Current access cannot reveal a restricted historical version
+
+- **WHEN** an entity's live classification allows the replayer but current policy evaluated on its recorded classification denies the replayer
+- **THEN** reconstruction withholds its historical text, title and source URI
+- **AND** an intact record can still return `verified`
+
+#### Scenario: Interim record has no provenance
+
+- **WHEN** an audit row contains replay hashes and scores but omits the fragment's recorded provenance
+- **THEN** replay can verify the record's body and score
+- **AND** the fragment's text, title and source URI are withheld
+
+### Requirement: Audit rows carry the caller's tenant
+
+Every retrieval, access and graph audit row written for a request SHALL carry the caller's tenant, and audit reads MUST return only rows of the caller's tenant.
+
+#### Scenario: Graph write by a second tenant
+
+- **WHEN** an `acme` admin promotes an `acme` concept
+- **THEN** the `graph_audit_log` row has tenant `acme`
+
+#### Scenario: Audit read across tenants
+
+- **WHEN** an `acme` caller calls `GET /audit/{id}` with the ID of a `default` row
+- **THEN** the response is `404`
+
+### Requirement: Entitlement on entity tombstone
+
+`DELETE /entities/{id}` SHALL submit the entity to the `opencg.entitlement` policy, with `request.tool = "entity.tombstone"`, after the `entity.tombstone` action is allowed and before the entity is changed. The route MUST use the same entitlement helper as `GET /entities/{id}`. When the policy is unavailable or returns no decision, the route MUST respond `503` with `code = "policy_unavailable"` and MUST NOT tombstone the entity.
+
+#### Scenario: Entitled admin tombstones an entity
+
+- **WHEN** a principal with roles `["admin", "reader", "legal"]` calls `DELETE /entities/{id}` on a `confidential:legal` entity
+- **THEN** the response is `200` with the tombstoned entity
+- **AND** an `access_audit_log` row records `action = "entity.tombstone"`, `decision = "allow"`
+
+#### Scenario: Policy down blocks the tombstone
+
+- **WHEN** OPA is unreachable and an admin calls `DELETE /entities/{id}` on an existing entity
+- **THEN** the response is `503` with `code = "policy_unavailable"`
+- **AND** the entity's `tombstoned_at` is unchanged
+
+### Requirement: Hidden entity tombstone answers as missing
+
+When the entitlement policy denies the entity, `DELETE /entities/{id}` SHALL respond `404` with the same body as for an entity ID that does not exist. It MUST NOT set `tombstoned_at`, MUST NOT write an `allow` row for the action, and MUST NOT return any of the entity's fields.
+
+#### Scenario: Admin without the classification's role is refused as missing
+
+- **WHEN** a principal with roles `["admin", "reader"]` calls `DELETE /entities/{id}` on a `confidential:legal` entity
+- **THEN** the response is `404` with `detail = "entity not found"`
+- **AND** the body contains no title, source URI or classification
+- **AND** the entity's `tombstoned_at` is unchanged
+
+#### Scenario: Missing and hidden answers match
+
+- **WHEN** the same admin calls `DELETE /entities/{id}` once on a hidden entity and once on an ID that does not exist
+- **THEN** both responses have the same status code and body
+
+### Requirement: Denied entity tombstone is audited
+
+A tombstone denied by the entitlement policy SHALL write one `access_audit_log` row with `action = "entity.tombstone"`, `resource = <id>`, `decision = "deny"`, the policy's reason, `policy_package = "opencg.entitlement"` and the policy revision. The row MUST be written before the response is sent; if the write fails the response MUST be `500`.
+
+#### Scenario: Denial is recorded with the entitlement decision
+
+- **WHEN** a principal with roles `["admin", "reader"]` is refused a tombstone on a `confidential:legal` entity
+- **THEN** an `access_audit_log` row records the principal, `action = "entity.tombstone"`, `resource = <id>`, `decision = "deny"` and `policy_package = "opencg.entitlement"`
+- **AND** no `allow` row is written for that request
+
+#### Scenario: A missing entity writes no row
+
+- **WHEN** an admin calls `DELETE /entities/{id}` on an ID that does not exist
+- **THEN** the response is `404`
+- **AND** no `access_audit_log` row is written for that request
+
+### Requirement: Weekly retrieval audit partitions
+
+The database SHALL provide `opencg.ensure_audit_partitions(weeks_ahead int)`, which creates one partition of `opencg.audit_log` per UTC week, from Monday 00:00 UTC to the next Monday, for the current week and the next `weeks_ahead` weeks (clamped to 0–52). Each partition MUST be named `audit_log_pYYYYMMDD` after its Monday. The function MUST return one row per week with `action` `created`, `exists` or `skipped_default_rows`.
+
+#### Scenario: Fresh volume starts with weekly partitions
+
+- **WHEN** Postgres initialises a new volume
+- **THEN** `130_audit_partitions.sql` has created partitions for the current week and the next four weeks
+- **AND** a row inserted into `opencg.audit_log` with `created_at = now()` is stored in the current week's partition, not in `audit_log_default`
+
+#### Scenario: Re-running is harmless
+
+- **WHEN** `ensure_audit_partitions(4)` runs twice in a row
+- **THEN** the second run returns `exists` for every week and creates nothing
+
+### Requirement: Partition creation never moves or deletes audit rows
+
+`ensure_audit_partitions` MUST NOT move, delete or rewrite any row. When `audit_log_default` already holds a row inside a week's range, the function SHALL skip that week, return `skipped_default_rows` for it, and continue with the later weeks. Rows already in the default partition SHALL stay there.
+
+#### Scenario: Existing volume keeps the current week in the default partition
+
+- **GIVEN** `audit_log_default` holds a row written this week
+- **WHEN** `ensure_audit_partitions(4)` runs
+- **THEN** the current week returns `skipped_default_rows`
+- **AND** the next four weeks return `created`
+- **AND** the row count of `audit_log_default` is unchanged
+
+### Requirement: New partitions keep the append-only guarantee
+
+Every partition of `opencg.audit_log` SHALL enforce the same immutability as the parent: `DELETE` MUST fail, an `UPDATE` that clears `legal_hold` MUST fail, and an `UPDATE` that changes any column other than `legal_hold` MUST fail.
+
+#### Scenario: Delete on a weekly partition is refused
+
+- **WHEN** a client runs `DELETE` against a row in a weekly partition, directly or through `opencg.audit_log`
+- **THEN** the database raises `audit_log: DELETE forbidden` and the row remains
+
+#### Scenario: Legal hold can be set on a weekly partition row
+
+- **WHEN** a client sets `legal_hold = true` on a row in a weekly partition
+- **THEN** the update succeeds
+- **AND** a later update setting it back to false fails
+
+### Requirement: Scheduled partition maintenance
+
+The pipeline SHALL call `ensure_audit_partitions(audit.partitions.weeks_ahead)` (default 4) at startup and then every `audit.partitions.check_interval_hours` (default 24). Each run MUST take a transaction-scoped Postgres advisory lock and call the function on the same connection and transaction, so only one replica runs it at a time and the lock ends with the run. It SHALL add the number of created partitions to `opencg_audit_partitions_created_total`.
+
+#### Scenario: Only one replica runs maintenance
+
+- **GIVEN** two pipeline replicas start together
+- **WHEN** both reach a maintenance run
+- **THEN** only the replica holding the advisory lock calls `ensure_audit_partitions`
+- **AND** the other skips that run without error
+
+#### Scenario: Created partitions are counted
+
+- **WHEN** a maintenance run returns two `created` rows
+- **THEN** `opencg_audit_partitions_created_total` increases by 2
+
+### Requirement: Partition maintenance failures are contained
+
+A failed maintenance run MUST NOT stop the pipeline, fail a request or change `/readyz`. The pipeline SHALL log it and increment `opencg_audit_partition_errors_total{reason}`, with `reason` `missing_function` when the function does not exist, `lock_timeout` when Postgres times out waiting for a lock, and `error` otherwise.
+
+#### Scenario: Script not yet applied on an existing volume
+
+- **GIVEN** an existing volume without `130_audit_partitions.sql`
+- **WHEN** the pipeline starts
+- **THEN** `/readyz` reports ready and `/retrieve` writes its audit row to the default partition
+- **AND** `opencg_audit_partition_errors_total{reason="missing_function"}` increases
+- **AND** the log names `make db-apply SQL=130_audit_partitions.sql`
+
+### Requirement: Audit partition report
+
+The database SHALL provide `opencg.audit_partitions(retention_days int)`, a read-only function returning one row per partition of `opencg.audit_log` with `partition`, `range_from`, `range_to`, `has_legal_hold` and `past_retention`. `past_retention` MUST be false for the default partition and, when `retention_days` is 0, for every partition.
+
+#### Scenario: A held partition is flagged
+
+- **GIVEN** a weekly partition older than 90 days holding one row with `legal_hold = true`
+- **WHEN** an operator runs `SELECT * FROM opencg.audit_partitions(90)`
+- **THEN** that partition's row has `past_retention = true` and `has_legal_hold = true`
+
+#### Scenario: The report changes nothing
+
+- **WHEN** `opencg.audit_partitions(90)` runs
+- **THEN** no partition is created, detached or dropped and no row changes
+
+### Requirement: Documented retention keeps rows under legal hold
+
+openCG SHALL NOT drop, detach or delete audit data on its own. `docs/OPERATIONS.md` SHALL document retention as an operator procedure that detaches and drops only partitions the report marks `past_retention` and not `has_legal_hold`, and that never drops the default partition.
+
+#### Scenario: The runbook excludes held partitions
+
+- **WHEN** a reader follows the retention section of `docs/OPERATIONS.md`
+- **THEN** each step uses `opencg.audit_partitions` to choose partitions
+- **AND** the procedure states that a partition with `has_legal_hold = true` and the default partition are never dropped

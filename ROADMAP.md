@@ -281,13 +281,13 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark, ingestion, model-providers, entitlement-audit, observability
+- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark, ingestion, model-providers, entitlement-audit, observability, knowledge-graph, deployment, documentation, answer-sandbox, agent-sandbox
 - **Depends on:** none
-- **Source:** carried from the archived changes' unticked verification tasks (2026-12-08, 2026-12-13)
+- **Source:** carried from the archived changes' unticked verification tasks (2026-12-08, 2026-12-13, 2026-12-15)
 
-**Problem:** several changes shipped and were archived with checks still owed: runs against a live stack, two paid benchmark runs and an owner walkthrough that needs an interactive sign-in. No code is missing for any of them, but nobody has run them, and the archived task lists no longer track them.
+**Problem:** several changes shipped and were archived with checks still owed: runs against a live stack, paid benchmark and acceptance runs, and owner walkthroughs, one of which needs an interactive sign-in. No code is missing for any of them, but nobody has run them, and the archived task lists no longer track them.
 
-**Scope:** run each check below, record its result in the pull request that closes this item, and fix or add a roadmap item for anything that fails. The `improve-retrieval-basics` checks (8.1–8.4) need `add-benchmark-harness`'s published baseline and reference row, and the corpus version it pins; everything else can run now. Plain `make smoke` and `make e2e` runs are not listed: the combined `development` stack passed both, in both auth modes, with every change below merged.
+**Scope:** run each check below, record its result in the pull request that closes this item, and fix or add a roadmap item for anything that fails. The `improve-retrieval-basics` checks (8.1–8.4) need `add-benchmark-harness`'s published baseline and reference row, and the corpus version it pins; everything else can run now. Plain `make smoke` and `make e2e` runs are not listed: the combined `development` stack passed both, in both auth modes, with every change below merged up to 2026-12-13, and CI run 49646261738 on `development` at `1956ec0d` (2026-12-15) passed `make smoke`, `make e2e`, `make demo-smoke` (`oidc` mode), `make smoke-obs` and `make smoke-obs-negative` with the rest merged.
 - `split-keycloak-env` 6.2: on a fresh clone, run `cp .env.example .env` and nothing else, then `make up-d` (`none` mode, no `.env.keycloak`), `make smoke`, `make e2e`, `make demo-up` and `make demo-smoke`. All pass in `oidc` mode, including smoke's container-environment checks.
 - `split-keycloak-env` 6.3: on a stack seeded with `make demo-seed CORPUS=juniper-bay`, `make demo-corpus-smoke` passes and `demo/scripts/client-token.sh` still prints only the token.
 - `split-keycloak-env` 6.4: with no `.env.keycloak`, `OPENCG_TEST_AUTH_MODE=none make e2e` passes and its restore succeeds.
@@ -309,7 +309,18 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - `tombstone-deleted-git-files` 6.2: the scratch-repository check in its archived `tasks.md`. Ingest twice (the second summary ends `tombstoned=0`), delete and rename a file, ingest again, and confirm the tombstone count, one `correlation_id` on the audit rows, no Qdrant points for the swept chunks, and retrieval returning the renamed file.
 - `add-log-aggregation` 9.1 and 9.3–9.5: `make up-obs && make smoke-obs` passes, including the Loki, redaction and Grafana Loki checks. In Grafana (http://localhost:3030), "Logs for this span" on an MCP call's trace opens its log lines, and a Loki line's trace link opens the trace. With the overlay up, `make ingest-git REPO=<repo-url>` puts the CLI run's lines in Loki under its run ID. Loki's resident memory after `make smoke-obs` matches the RAM figures in the docs; correct them if not.
 - `isolate-service-env` 7.2–7.4: `make demo-up && make demo-smoke` and `make up-obs && make smoke-obs` pass. With `OPENCG__PROVIDERS__CHAT__API_KEY` set in `.env`, `docker inspect` lists that name (names only, as in its archived task 7.3) in the ingestion container only, and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only in `admin-ui` and `keycloak`. With `OPENCG__ADMIN_UI__PASSWORD=x` in `.env`, `make up-d` exits non-zero and the pipeline and admin UI stop with their stopgap messages; remove the line and run `make up-d` again.
-- CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`.
+- `add-audit-partitions` 1.3: against a throwaway Postgres (`docker run` of the `infra/postgres` image on a spare port, never a shared stack), apply all init scripts and check every scenario in the `entitlement-audit` partition requirements: fresh partitions, a re-run, the default-rows skip, `DELETE` refused, a legal hold set and not cleared, and the report flags, including `audit_partitions(0)` returning `past_retention = false` for every row and `false`, not NULL, for the default partition.
+- `add-audit-partitions` 4.1: on an existing volume, `make db-apply SQL=130_audit_partitions.sql`, restart the pipeline, and check its log and `/metrics` for the partition maintenance counters.
+- `add-graph-communities` 7.3: on an existing volume, `make db-apply SQL=140_graph_communities.sql`, seed the showcase packs, run the community job twice and confirm identical partitions and IDs. Record the run time and the traverse p95 against its design's D12.
+- `redact-trace-attributes` 5.2: call `GET /graph/concepts?search=<marker>` and a failing MCP tool call, then confirm the collector's `debug` log (and Tempo, with the overlay) has no `<marker>`.
+- `add-alerting` 6.2 and 6.3: with the overlay up, the watchdog shows in Grafana's alert list through `opencg-alertmanager`. On a non-shared stack, stop OPA briefly: `OpencgPolicyUnavailable` fires after about two minutes and resolves after OPA returns.
+- `add-local-prod-profile` 0.2: confirm the realm's smoke clients stay disabled in production and that the Keycloak admin API can create a confidential client with the `opencg` reader role (its design D9); record the calls in its archived `design.md`.
+- `add-local-prod-profile` 5.3 and 7.2: `make up-hot`, then save a change in each service and see it served without a rebuild. Beside a running `dev` stack, `make local-prod-init && make up-local-prod && make smoke-local-prod`, then `make down-local-prod V=1`.
+- `add-helm-chart` 7.2 and 7.3: the kind sequence in its archived `tasks.md`, on a throwaway cluster: load locally built images, run the data stores and Keycloak as test pods, create the Secrets, `helm install` with a kind values file kept out of the repo, and `helm test`. Then `helm upgrade` with an extra no-op init file applies only that file. Delete the cluster.
+- `add-contributor-guides` 5.2: walk `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md` end to end against the code and fix any step that doesn't match.
+- `add-answer-sandbox` 8.2–8.6 and 15.3 (paid, Ollama Cloud): on the demo stack, for 10 questions the Chat page's Sources equal `/retrieve`'s fragments for the same query and identity and the audit rows match; 10 questions as `demo-reader` near confidential topics show no confidential fragment in any event; every `[Fn]` resolves or is listed as unknown. Record the spend. The owner checks that "which document did this answer come from?" is answerable from the page alone, and walks through the page in both themes and at phone width.
+- `add-agent-sandbox` 7.3 and 7.4 (paid, Ollama Cloud): on the demo stack, 10 goals as `alice` and `bob`; record how often gemma4:31b states a plan and intents, the citation results and the spend. The owner walks through the Agent page in both themes and at phone width.
+- CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`. A dispatched run on `development` at `1956ec0d` (run 49646261738, 2026-12-15) already passed them.
 
 ### add-document-upload
 
@@ -328,43 +339,6 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - An upload form on `/ingestion`, beside Run now: drag and drop or a file picker, a classification picker, and a result per file. Files go through an admin UI proxy route to ingestion, and the run appears in recent runs with `upload` as its connector, which `/connectors` lists as supported. If `redesign-admin-data-pages` lands first, the form follows its dialog pattern.
 - Unit tests for each format, a smoke check that uploads a fixture and retrieves it, an e2e test that uploads through the admin UI, and a section in `docs/` on uploading.
 - Not in scope: keeping the original file. Only the extracted text is stored, as for every other connector; storing originals for later download is `store-uploaded-originals`.
-
-### add-answer-sandbox
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** new: answer-sandbox, admin-ui, model-providers, retrieval-pipeline
-- **Depends on:** none
-- **Source:** owner request (2026-12-10); the Test section, graph view and selection reasons merged in from `add-test-chat` (2026-12-13): "view the benefits of opencg right in the tool"
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-answer-sandbox/proposal.md)
-
-**Problem:** nothing in the admin UI shows what openCG adds to an answer. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used, which parts of the knowledge graph were involved, or why each source was chosen. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
-
-**Scope:** a **Chat** page, the first page of a new **Test** section in the sidebar, where a signed-in user asks questions of the configured chat model, which calls openCG's tools as that user. The route, its streamed trace and a first page (at `/sandbox`, "Ask") are built; what remains:
-- move the page to `/chat` in the Test section (`/sandbox` redirects);
-- a Graph tab drawing the nodes and edges involved, in three labelled roles: used by the model through `traverse_graph`, added by retrieval (empty until `add-graph-enriched-retrieval`), and linked to the answer's sources;
-- selection reasons computed by retrieval, never by a model: each source's ranks by meaning and by keywords, fused score and budget, and a funnel of how the context was built;
-- every count, rank and node limited to what the caller may read, with no extra model calls; then the acceptance checks.
-
-### add-agent-sandbox
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** new: agent-sandbox, answer-sandbox, admin-ui
-- **Depends on:** add-answer-sandbox
-- **Source:** owner request (2026-12-13): "an agent test interface, where we can see how an agent, given a goal and input, uses opencg to reason through how to navigate"
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-agent-sandbox/proposal.md)
-
-**Problem:** the Chat page shows one question answered. The agents openCG serves through MCP work differently: they get a goal and some input, such as a payment to check or a client request to handle, and must decide what to look up, follow links between documents and concepts, notice what is missing and decide when they know enough. Nothing shows how an agent navigates openCG to reach a goal, so its value for agentic work can't be seen or tested. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
-
-**Scope:** an **Agent** page in the Test section, on the Chat page's engine:
-- a goal, an optional input (text or JSON), and a run that the configured chat model carries out with openCG's tools as the signed-in user, within a step budget;
-- the agent's plan, a stated intent before each tool call, and plan revisions, labelled as the agent's own words;
-- a navigation map: the documents and graph concepts it reached, in order, as a numbered path over the graph, with dead ends;
-- a final report with an outcome, findings cited to sources and graph nodes, and gaps;
-- `lookup_graph` added to the tools both pages offer; its own action, limits and token accounting; nothing stored.
 
 ## Next
 
@@ -420,34 +394,6 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - Re-ingest: decide whether re-ingesting brings a tombstoned code concept back or leaves it tombstoned, and make the Postgres row and the graph store agree either way, along with its edges.
 - Concept tombstone: tombstone the concept's live edges with it (audited, like any other), or have the edge lists and traversal skip edges with a tombstoned endpoint.
 - Tests for both, through the code and text writers and the review API.
-
-### entitle-entity-tombstone
-
-- **Status:** in-progress
-- **Owner:** emphilip
-- **Size:** S
-- **Capabilities:** entitlement-audit, catalog-store
-- **Depends on:** none
-- **Source:** code review of `add-ossie-import` (PR #53, 2026-12-11)
-- **Change:** [proposal](./openspec/changes/entitle-entity-tombstone/proposal.md)
-
-**Problem:** `DELETE /entities/{id}` checks only the `entity.tombstone` action (admin). It never asks the entitlement policy whether the caller may read the entity, so an admin without the `legal` role can tombstone a `confidential:legal` document and read its title and classification in the response.
-
-**Scope:** run the entity through the entitlement decision before tombstoning, answer 404 when it is denied (the same answer as a missing entity), audit the decision, and test it with an admin who lacks the classification's role.
-
-### redact-trace-attributes
-
-- **Status:** in-progress
-- **Owner:** emphilip
-- **Size:** S
-- **Capabilities:** observability
-- **Depends on:** none
-- **Source:** code review of `add-log-aggregation` (PR #54, 2026-12-11)
-- **Change:** [proposal](./openspec/changes/redact-trace-attributes/proposal.md)
-
-**Problem:** FastAPI's automatic request spans record the full URL including its query string, and MCP server spans record upstream error messages, so search text and error bodies can reach Tempo. The baseline scenario that `pipeline.retrieve` is the root span is also out of date: FastAPI now opens a request span above it.
-
-**Scope:** strip query strings and raw paths from request-span URLs (paths hold entity IDs and concept names; `http.route` stays) and keep error-message text out of span attributes (status and error type only), with tests that fail if a query or error body reaches a span. Correct the root-span scenario in the observability spec.
 
 ### add-provider-adapters
 
@@ -573,61 +519,6 @@ Status: approved for implementation under the owner's instruction to execute the
 
 **Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking. Document quality scores from `add-document-understanding` are one of the signals.
 
-### add-audit-replay
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** entitlement-audit, retrieval-pipeline, vector-index
-- **Depends on:** add-audit-search
-- **Source:** add-foundation 5.10, 9.4, 12.4, 12.6
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-audit-replay/proposal.md)
-
-**Problem:** audit rows record what was returned, but a decision can't be reconstructed: `vector_snapshot_id` is always null and there is no replay.
-
-**Scope:** record vector snapshots per request, and add a replay endpoint that rebuilds the context from stored versions and reports any divergence. The snapshot is a fingerprint of what the index returned plus the returned text, stored by hash, not a Qdrant collection snapshot. A replay as the original caller needs a policy decision, shows the replayer only text they may read, and is always audited.
-
-### bind-audit-replay-provenance
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** entitlement-audit
-- **Depends on:** add-audit-replay
-- **Source:** audit replay implementation review
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/bind-audit-replay-provenance/proposal.md)
-
-**Problem:** two sources can return identical text. If the replay text store also keeps the first title and source URI under that text hash, a replay can attribute a fragment to another source and disclose its metadata. Replacing a restricted fragment with a less restricted version can also make the historical copy visible under a check of the live entity alone.
-
-**Scope:** retain fragment provenance and its entitlement inputs per retrieval. Use them alongside the live entitlement decision to guard replayed historical text and metadata. Keep the text deduplicated per tenant and its integrity checks intact. Land the two replay changes together.
-
-### add-audit-partitions
-
-- **Status:** in-progress
-- **Owner:** `emphilip`
-- **Size:** S
-- **Capabilities:** entitlement-audit
-- **Depends on:** none
-- **Source:** add-foundation 2.2; README known issue
-- **Change:** [proposal](./openspec/changes/add-audit-partitions/proposal.md)
-
-**Problem:** every audit row lands in the default partition.
-
-**Scope:** pre-create weekly partitions on a schedule and document retention. Dropping a partition must keep rows under legal hold (`add-audit-search`). Retention must also keep the stored fragment text (`opencg.context_text`, `add-audit-replay`) that retained or held rows refer to.
-
-### add-graph-communities
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** knowledge-graph, ingestion, admin-ui
-- **Depends on:** add-graph-entitlement
-- **Source:** add-foundation 7.5
-- **Change:** [proposal](./openspec/changes/add-graph-communities/proposal.md)
-
-**Problem:** the graph has no higher-level structure for browsing or summarising.
-
-**Scope:** a scheduled community-detection job over confirmed edges, with stored assignments shown in the graph map, and optional, entitlement-safe model summaries.
-
 ### add-fibo-seed
 
 - **Status:** ready
@@ -656,33 +547,6 @@ Status: approved for implementation under the owner's instruction to execute the
 
 **Scope:** a 2D projection (for example UMAP) of a neighbourhood in `/vectors`, computed by a small sidecar.
 
-### add-local-prod-profile
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** new: deployment
-- **Depends on:** isolate-service-env, restrict-dynamic-client-registration
-- **Source:** add-foundation 15.2, 15.3
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-local-prod-profile/proposal.md)
-
-**Problem:** compose has a single `dev` profile with built images and no hot reload, and there is no production-shaped local profile.
-
-**Scope:** a source-mounted `dev` profile with hot reload, and a `local-prod` profile with built images, restricted ports and production guards on.
-
-### add-helm-chart
-
-- **Status:** in-progress
-- **Size:** L
-- **Capabilities:** deployment
-- **Depends on:** add-local-prod-profile
-- **Source:** auto-ontology evaluation (2026-11-27)
-- **Change:** [proposal](./openspec/changes/add-helm-chart/proposal.md)
-
-**Problem:** openCG runs only under Docker Compose.
-
-**Scope:** a Helm chart for Kubernetes with external Postgres, Qdrant, Valkey, embeddings and OIDC, fail-safe production settings, secrets only by reference, and offline lint, template and kubeconform checks in CI, packaged as a CI artifact. Publishing to a registry is `publish-helm-chart`.
-
 ### publish-helm-chart
 
 - **Status:** ready
@@ -694,20 +558,6 @@ Status: approved for implementation under the owner's instruction to execute the
 **Problem:** the chart installs only from the repository, and no openCG image is published, so every operator builds and hosts their own images.
 
 **Scope:** on a release tag, build and push the five openCG images and the chart to a registry the owner chooses, with provenance and signatures, one version for chart and images, and the chart's default image registry set to it.
-
-### add-alerting
-
-- **Status:** in-progress
-- **Owner:** `emphilip`
-- **Size:** M
-- **Capabilities:** observability, smoke-testing
-- **Depends on:** add-log-aggregation
-- **Source:** add-observability-stack non-goals; README "Not in v0"
-- **Change:** [proposal](./openspec/changes/add-alerting/proposal.md)
-
-**Problem:** dashboards exist but nothing alerts on errors, latency or cost.
-
-**Scope:** Prometheus alert rules, tested offline, in the overlay for provider errors, policy-unavailable responses, latency and daily cost, plus scrape-target-down and request-error alerts so a dead or failing service isn't silent, an unpriced-tokens alert because the cost alert is blind to tokens the price table can't price, and an always-firing watchdog that proves delivery; Alertmanager in the overlay with safe default receivers, shown in Grafana (Alertmanager receivers replace Grafana contact points so rules stay testable with `promtool`).
 
 ### add-observability-negative-checks
 
@@ -739,20 +589,6 @@ Status: approved for implementation under the owner's instruction to execute the
 
 **Scope:** store runs in Postgres and show their history in `/ingestion`.
 
-### add-multi-tenancy-foundations
-
-- **Status:** in-progress
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-multi-tenancy-foundations/proposal.md)
-- **Size:** M
-- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, admin-ui
-- **Depends on:** add-graph-entitlement
-- **Source:** README "Not in v0"; narrowed from add-multi-tenancy by the owner (2026-12-13)
-
-**Problem:** a tenant comes from the token, but most routes and stores use the single deployment tenant instead, so data is not isolated per tenant.
-
-**Scope:** every pipeline and ingestion route and store scoped to the caller's tenant through one helper (single tenant by default), a configured tenant list with `403 tenant_unknown`, deployment-only vocabulary writes, the Qdrant tenant filter, the OPA `tenant_mismatch` backstop, ingestion's `--tenant`, the admin UI's tenant display, and two-tenant unit suites proving no route crosses tenants. Composite database keys, a second tenant in the dev realm, per-tenant run history, live second-tenant checks and multi-tenant operations docs are `add-multi-tenancy`'s.
-
 ### add-tenant-administration
 
 - **Status:** ready
@@ -776,19 +612,6 @@ Status: approved for implementation under the owner's instruction to execute the
 **Problem:** the tenant boundary in Postgres rests on application scoping (and, once `add-multi-tenancy` lands, composite foreign keys on writes); the database does not itself refuse a read of another tenant's rows.
 
 **Scope:** row-level security with `FORCE ROW LEVEL SECURITY` on every tenant table, a non-owner application role, the tenant set per transaction, and tests proving that a query without the tenant setting returns nothing.
-
-### add-contributor-guides
-
-- **Status:** in-progress
-- **Size:** S
-- **Capabilities:** new: documentation
-- **Depends on:** add-connector-framework, add-provider-adapters
-- **Source:** add-foundation 16.2–16.4, 16.6
-- **Change:** [proposal](./openspec/changes/add-contributor-guides/proposal.md)
-
-**Problem:** the architecture page doesn't show the reference architecture, and there is no guide for adding a connector or a model provider.
-
-**Scope:** the reference architecture diagram added to the existing `docs/ARCHITECTURE.md`, `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md`, each guide kept in step with its interface by a test.
 
 ## Later
 

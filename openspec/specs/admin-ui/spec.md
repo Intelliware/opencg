@@ -229,7 +229,7 @@ All existing routes (`/`, `/queries`, `/queries/[id]`, `/entities`, `/entities/[
 
 ### Requirement: Interactive graph exploration view
 
-The `/graph` page SHALL provide a force-directed graph exploration view ("Map" tab) that renders concepts as nodes and relationships as edges, seeded from a focused concept and expandable by navigation. The Map view SHALL be the **default** view of the `/graph` page when no `tab` query parameter is given. The view SHALL consume the existing `GET /graph/traverse` endpoint via the graph proxy and MUST NOT require any new pipeline route, schema, or wire-type change. The existing Concepts, Candidate review, and Vocabulary tabs and their behaviour MUST remain unchanged and reachable.
+The `/graph` page SHALL provide a force-directed graph exploration view ("Map" tab) that renders concepts as nodes and relationships as edges, seeded from a focused concept and expandable by navigation. The Map view SHALL be the **default** view of the `/graph` page when no `tab` query parameter is given. The view SHALL consume `GET /graph/traverse` via the graph proxy, and MAY read the community fields and routes of the knowledge graph through the same proxy. The existing Concepts, Candidate review, and Vocabulary tabs and their behaviour MUST remain unchanged and reachable.
 
 #### Scenario: Map is the default graph view
 
@@ -271,6 +271,11 @@ The `/graph` page SHALL provide a force-directed graph exploration view ("Map" t
 - **WHEN** there is no concept to focus on, or the traverse request fails or returns no nodes
 - **THEN** the Map view shows a clear empty/error state (e.g. a prompt to pick a concept) instead of a blank canvas or an unhandled error
 
+#### Scenario: Nodes show their community
+
+- **WHEN** the traversal returns nodes with a `community_id`
+- **THEN** each such node is filled with that community's colour, and nodes with a null `community_id` keep the neutral fill
+
 ### Requirement: Map concept search
 
 The Map view SHALL provide a concept search control in its toolbar so an operator can jump to any concept without clicking through the graph. The control MUST query the existing `GET /graph/concepts?search=` endpoint (debounced) via the graph proxy and MUST NOT require any new pipeline route or wire-type change. Selecting a result SHALL make that concept the focus — refetching the traversal, re-centering the graph, and loading its detail — exactly as clicking a node does.
@@ -292,7 +297,7 @@ The Map view SHALL provide a concept search control in its toolbar so an operato
 
 ### Requirement: Map detail panel content and navigation
 
-The Map detail panel SHALL present the selected concept with a readable, information-rich layout sourced from the existing `GET /graph/concepts/{id}` (`ConceptDetail`) payload, and MUST NOT require a new pipeline route or wire-type change. The panel MUST show the concept name, state, and description, a metadata block (aliases, a link to the source entity when `source_entity_id` is present, and neighbour degree), and a footer with `extractor_version` and creation date when present. Confirmed and candidate neighbours MUST be presented under a segmented Confirmed/Candidate switch with per-group counts.
+The Map detail panel SHALL present the selected concept with a readable, information-rich layout sourced from the existing `GET /graph/concepts/{id}` (`ConceptDetail`) payload, and MUST NOT require a new pipeline route or wire-type change other than the `community_id` and `community` fields on `ConceptDetail` and the `GET /graph/concepts/{id}/community` route that the Community section and "Show community" use. The panel MUST show the concept name, state, and description, a metadata block (aliases, a link to the source entity when `source_entity_id` is present, and neighbour degree), a Community section, and a footer with `extractor_version` and creation date when present. Confirmed and candidate neighbours MUST be presented under a segmented Confirmed/Candidate switch with per-group counts.
 
 Each neighbour MUST be rendered by its **peer concept name** (from `Neighbour.peer`), never a raw concept UUID, alongside its relationship type, confidence, and evidence link(s) to the supporting entities. Selecting a neighbour SHALL re-focus the graph on that peer concept, so the operator can walk the graph from the panel.
 
@@ -317,6 +322,11 @@ Concept-level review actions (promote, demote, merge, tombstone) SHALL be availa
 
 - **WHEN** an operator opens the detail panel's actions menu
 - **THEN** promote, demote, merge, and tombstone actions for the selected concept are available, AND no neighbour row exposes promote/demote/edit/delete controls
+
+#### Scenario: The panel shows the concept's community
+
+- **WHEN** the selected concept's `ConceptDetail` carries a non-null `community`
+- **THEN** the panel's Community section shows its label and visible size, read from that payload
 
 ### Requirement: Graph page tab order
 
@@ -784,3 +794,270 @@ A run in the `/ingestion` recent-runs list that has no repository MUST show its 
 
 - **WHEN** the recent-runs list contains a run with `source = "handbook"` and no `repo`
 - **THEN** its row shows `handbook` where the repository would be
+
+### Requirement: Signed-in caller's tenant is shown
+
+The admin UI SHALL map the tenant claim named by `OPENCG__AUTH__OIDC__TENANT_CLAIM` (else the deployment tenant) from the signed-in user's token, and the sidebar and the vectors page MUST show that tenant instead of the deployment tenant reported by `/readyz`. In `none` mode (no session), the UI SHALL continue to show the deployment tenant reported by `/readyz`.
+
+#### Scenario: Second-tenant admin sees its own tenant
+
+- **WHEN** an admin whose token's tenant claim is `acme` signs in while the deployment tenant is `default`
+- **THEN** the sidebar and the vectors page show tenant `acme`
+
+### Requirement: Map community colours and legend
+
+The Map SHALL fill each node with one of eight token-based community colours chosen from its `community_id`, keep candidate styling on top, and show a `CommunityLegend` listing the communities in view with label and visible size, read from the response's `communities` list. Choosing a legend entry SHALL highlight its nodes. `CommunityLegend` MUST have a story.
+
+#### Scenario: Legend lists communities in view
+
+- **WHEN** the Map renders nodes from two communities
+- **THEN** the legend shows two entries with each community's label and visible size, and choosing one highlights its nodes
+
+#### Scenario: Colours work in both themes
+
+- **WHEN** the Map renders community colours in light and dark themes
+- **THEN** a vitest asserts that each of the eight community token pairs (fill and label/border colour) has a WCAG contrast ratio of at least 3:1 in both themes
+
+### Requirement: Community in the map detail panel
+
+The Map detail panel SHALL show a Community section with the selected concept's community label, visible size and summary when present, and a "Show community" control. When the concept has no community, the section SHALL say so.
+
+#### Scenario: Summary shown only when returned
+
+- **WHEN** the concept's community response has `summary: null`
+- **THEN** the panel shows the label and size with no summary text and no hint that one exists
+
+#### Scenario: No community
+
+- **WHEN** the selected concept's `community` is null
+- **THEN** the Community section says the concept is not in a community yet
+
+### Requirement: Show community view
+
+"Show community" SHALL load `GET /graph/concepts/{id}/community` through the graph proxy, render its nodes and edges on the Map, and put `community=<concept id>` in the URL so the view can be shared.
+
+#### Scenario: Opening a shared community link
+
+- **WHEN** an operator opens `/graph?tab=map&community=<concept id>`
+- **THEN** the Map renders that concept's community as returned for the operator
+
+#### Scenario: Community unavailable
+
+- **WHEN** the community request returns `503 policy_unavailable`
+- **THEN** the Map shows "Access policy unavailable" instead of an empty community
+
+### Requirement: Sandbox page
+
+The admin UI SHALL serve the sandbox at `/chat`, titled "Chat", as the first link in a **Test** group of the sidebar after the Operate group, with the palette entry "Ask a question" and the shortcut `G T`. `/sandbox` MUST redirect permanently to `/chat`, and the Explore group MUST NOT list the page. The page MUST reach the pipeline only through a route handler under `src/app/api/proxy/sandbox/` that streams events without buffering.
+
+#### Scenario: Asking from the page
+
+- **WHEN** `bob` opens `/chat` and submits a question
+- **THEN** steps appear in the Reasoning tab before the answer appears
+
+#### Scenario: Chat is in the Test section
+
+- **WHEN** a signed-in user opens any page
+- **THEN** the sidebar shows a Test group after Operate with a Chat link to `/chat`
+- **AND** the Explore group lists Graph, Vectors and Entities only
+
+#### Scenario: Old address redirects
+
+- **WHEN** a user opens `/sandbox`
+- **THEN** the browser lands on `/chat`
+
+#### Scenario: Shortcut
+
+- **WHEN** a user presses `G` then `T` outside a text field
+- **THEN** the browser navigates to `/chat`
+
+### Requirement: Sandbox inspector
+
+The page SHALL show, for the selected answer, an inspector with four tabs: Reasoning (model turns, tool calls and results in order), Context window (each block with its token count and a bar of tokens by kind), Sources (fragments by tool call, each with label, title, source, URI, classification, score, tokens and a cited or unused marker), and Graph (the nodes and edges involved in the answer).
+
+#### Scenario: Citation opens its source
+
+- **WHEN** a user selects the `F2` chip in an answer
+- **THEN** the Sources tab opens with fragment `F2` highlighted
+
+#### Scenario: Links to the catalogue and audit
+
+- **WHEN** the Sources tab shows a fragment from a retrieval
+- **THEN** it links to `/entities/<entity_id>` and to `/queries/<audit_id>`
+
+#### Scenario: Reasoning text is labelled
+
+- **WHEN** a `model_turn` event carries reasoning text
+- **THEN** the Reasoning tab shows it under the label "The model's own account; not verified"
+
+### Requirement: Sandbox states
+
+The page SHALL show distinct states for not configured (503 `sandbox_unavailable`), rate limited (with the time to retry), busy, provider error, and a first visit with example questions. Model and fragment text MUST be rendered as plain text, never as HTML.
+
+#### Scenario: Not configured
+
+- **WHEN** the route returns 503 `sandbox_unavailable`
+- **THEN** the page explains that a chat provider must be configured and links to the help page
+
+#### Scenario: Markup in an answer
+
+- **WHEN** an answer contains `<img src=x onerror=alert(1)>`
+- **THEN** the text is shown literally and no element is created from it
+
+### Requirement: Sandbox page coverage
+
+Every new shared component on the Chat page SHALL have a story, including `ContextGraph` (with an empty retrieval role and a capped graph), `ContextFunnel` and `SelectionReason`. The page MUST pass the accessibility and layout gates with no exception for `/chat`. An e2e spec MUST ask a question as `alice` and as `bob` against the chat stub, checking the answer, a resolved citation, the Sources links, a reason under each source, the funnel, and the Graph tab's roles and list.
+
+#### Scenario: e2e
+
+- **WHEN** `make e2e` runs
+- **THEN** the Chat spec passes for `alice` and `bob`, and `bob`'s Graph tab contains no concept that has only confidential evidence
+
+### Requirement: Chat graph view
+
+The Chat inspector SHALL have a **Graph** tab that draws the selected answer's latest `graph_context`, with nodes coloured and patterned by role and a legend naming each role: used by the model, added by retrieval, and linked to your sources. Linked nodes MUST be labelled as not used to build the answer. When no node has the retrieval role, the tab MUST say that retrieval doesn't add graph context yet. When nodes were left out, it MUST say how many.
+
+#### Scenario: Roles are drawn with a legend
+
+- **WHEN** an answer's trace has two `used` nodes and five `linked` nodes
+- **THEN** the Graph tab draws seven nodes in two role styles with a legend
+
+#### Scenario: Retrieval doesn't use the graph yet
+
+- **WHEN** no node has the `retrieval` role
+- **THEN** the tab says that retrieval doesn't add graph context yet
+
+### Requirement: Chat graph node list
+
+The Graph tab SHALL list the drawn nodes grouped by role, reachable by keyboard, each item giving the node's reason and linking to the concept on `/graph`. Choosing a node MUST highlight the fragments it is linked to, and choosing a fragment MUST highlight its linked nodes.
+
+#### Scenario: Grouped and labelled
+
+- **WHEN** an answer's trace has two `used` nodes and five `linked` nodes
+- **THEN** the list groups them under "Used by the model" and "Linked to your sources (not used to build this answer)"
+
+#### Scenario: Keyboard path
+
+- **WHEN** a keyboard user tabs into the Graph tab
+- **THEN** focus reaches the node list, and each item names its role and reason and links to `/graph`
+
+#### Scenario: Fragment and node highlight each other
+
+- **WHEN** a user selects node `Wire transfer`, linked to `F2`
+- **THEN** `F2` is highlighted in the Sources tab
+
+### Requirement: Chat source reasons
+
+The Sources tab SHALL show, under each fragment, one plain-language sentence built from retrieval's explanation, for example "2nd by meaning, 1st by keywords; kept within the budget", with the ranks and scores behind it on demand. The reasons MUST be labelled as computed by openCG, separately from the model's own reasoning text.
+
+#### Scenario: A reason under each source
+
+- **WHEN** an answer's retrieval returned four fragments with explanations
+- **THEN** each of the four fragments in Sources shows a reason sentence, and expanding it shows its dense and keyword ranks and scores
+
+### Requirement: Chat context funnel
+
+The Context window tab SHALL open with "How this context was built": the explanation's funnel as a row of stages with their counts, including the budget cuts by title. The entitlement step MUST appear only when the trace contains it.
+
+#### Scenario: The funnel heads the context window
+
+- **WHEN** a user opens the Context window tab
+- **THEN** it begins with "How this context was built" and the funnel's stages and counts
+
+#### Scenario: Readers see no entitlement step
+
+- **WHEN** `bob` (role `reader`) asks a question
+- **THEN** the funnel shows no entitlement step
+
+### Requirement: Agent page
+
+The admin UI SHALL serve `/agent`, titled "Agent", as the second link of the sidebar's Test group after Chat, with the palette entry "Run an agent" and the shortcut `G A`. It MUST show the report as an orchestration plan of work items, and reach the pipeline only through a route handler under `src/app/api/proxy/sandbox/agent/` that streams events without buffering.
+
+#### Scenario: Agent is in the Test section
+
+- **WHEN** a signed-in user opens any page
+- **THEN** the sidebar's Test group lists Chat, then Agent
+
+#### Scenario: Running from the page
+
+- **WHEN** `bob` enters a goal and an input and selects Run
+- **THEN** the plan appears, then steps one by one, then the orchestration plan
+
+#### Scenario: Stopping a run
+
+- **WHEN** a user selects Stop during a run
+- **THEN** the stream is closed and the page shows the steps so far and that the run was stopped
+
+### Requirement: Agent run form
+
+The page SHALL say that it simulates an orchestrator: openCG lookups run for real and actions are simulated, never executed. The form MUST offer a goal field, an input field, an editable list of downstream agents (each a name and a description) prefilled with examples, example goals, and Run and Stop buttons.
+
+#### Scenario: Simulation is stated
+
+- **WHEN** a user opens `/agent`
+- **THEN** the page says that openCG lookups are real and actions are simulated, not executed
+
+#### Scenario: Downstream agents are editable
+
+- **WHEN** a user removes an example agent and adds `kyc-agent` with a description
+- **THEN** the next run sends the edited list
+
+### Requirement: Agent inspector
+
+The page SHALL show an inspector with four tabs: Context gathered, Plan and steps, Navigation and Context window. Plan and steps MUST show each plan revision and each step with its intent, tool call, result and dead-end marker, and show simulated actions as "Simulated, not executed" with the downstream agent. Navigation MUST draw the run's graph with the path numbered over it and list the visits in order by keyboard. Context window MUST show the blocks of the model call the user selects.
+
+#### Scenario: Simulated action is marked
+
+- **WHEN** a step is a simulated action for `payments-agent`
+- **THEN** Plan and steps shows it as "Simulated, not executed" with `payments-agent`
+
+#### Scenario: Path on the graph
+
+- **WHEN** a run's path has five visits
+- **THEN** the Navigation tab numbers them 1 to 5 on the graph and lists them in that order
+
+#### Scenario: Citation opens its source or node
+
+- **WHEN** a user selects `F2` or `N4` in the report
+- **THEN** Context gathered highlights `F2`, or the Navigation tab highlights `N4`
+
+### Requirement: Agent context gathered
+
+The Context gathered tab SHALL list every fragment and graph node the run retrieved, grouped by the step that retrieved it, each with its selection reason and the work items that rely on it, and mark context that no work item or finding uses.
+
+#### Scenario: Context gathered for the goal
+
+- **WHEN** a run retrieved `F1` to `F4` and its work items rely on `F1` and `F3`
+- **THEN** Context gathered lists all four with reasons, shows which work items use `F1` and `F3`, and marks `F2` and `F4` as unused
+
+### Requirement: Agent words are labelled
+
+The page SHALL label the agent's plan, intents and report as "The agent's own account; not verified", and show what openCG computed (sources, selection reasons, graph roles, the path) under "Computed by openCG". Goal, input, model and fragment text MUST be rendered as plain text, never as HTML.
+
+#### Scenario: Labels
+
+- **WHEN** a run completes
+- **THEN** the plan, each intent and the report carry the "not verified" label, and the path and selection reasons carry "Computed by openCG"
+
+#### Scenario: Markup in the input
+
+- **WHEN** the input contains `<img src=x onerror=alert(1)>`
+- **THEN** the text is shown literally and no element is created from it
+
+### Requirement: Agent states
+
+The page SHALL show distinct states for not configured, rate limited (with the time to retry), busy, provider error, a run stopped by its budget, and a first visit with example goals taken from the demo packs when they are seeded.
+
+#### Scenario: Budget reached
+
+- **WHEN** a run stops at its tool-call budget
+- **THEN** the page says the budget was reached and shows the report the agent submitted
+
+### Requirement: Agent page coverage
+
+`AgentRunForm`, `AgentReport`, `StepTimeline` and `NavigationPath` SHALL each have a story with the states they render. The page MUST pass the accessibility and layout gates with no exception for `/agent`. An e2e spec MUST run a scripted goal as `alice` and as `bob` against the chat stub and check the plan, the steps, the path, the report and a resolved citation.
+
+#### Scenario: e2e
+
+- **WHEN** `make e2e` runs
+- **THEN** the Agent spec passes for `alice` and `bob`, and `bob`'s run contains no fragment or concept that has only confidential evidence
