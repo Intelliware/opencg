@@ -18,7 +18,13 @@ import pytest
 from authfakes import guarded_app
 from fastapi.testclient import TestClient
 from opencg_pipeline import admin_routes
-from opencg_pipeline.graph import lookup_routes, ontology_routes, ossie_routes, routes
+from opencg_pipeline.graph import (
+    community_routes,
+    lookup_routes,
+    ontology_routes,
+    ossie_routes,
+    routes,
+)
 from opencg_pipeline.security import ROUTE_ACTIONS
 from opencg_shared import openCGConfig
 from opencg_shared.testing import authenticator
@@ -53,8 +59,6 @@ ELSEWHERE = {
     ("POST", "/feedback"): "test_feedback.py (the rating is written for ident.tenant)",
     ("POST", "/sandbox/chat"): "test_sandbox_route.py (every call uses ident.tenant)",
     ("POST", "/sandbox/agent"): "test_sandbox_agent_route.py (every call uses ident.tenant)",
-    ("GET", "/graph/communities"): "test_graph_communities.py (tenant_of(request))",
-    ("GET", "/graph/concepts/{concept_id}/community"): "test_graph_communities.py",
 }
 
 
@@ -79,9 +83,17 @@ def _wrap(store):
 
 def _app(monkeypatch):
     app = guarded_app(auth=_AcmeAuth())  # type: ignore[arg-type]
-    for module in (admin_routes, routes, ontology_routes, lookup_routes, ossie_routes):
+    for module in (
+        admin_routes,
+        routes,
+        community_routes,
+        ontology_routes,
+        lookup_routes,
+        ossie_routes,
+    ):
         app.include_router(module.router)
     app.state.cfg = openCGConfig(tenancy={"tenants": ["default", "acme"]})
+    app.state.cfg.graph.communities.enabled = True
     app.state.tracer = FakeTracer()
     app.state.embeddings = FakeEmbeddings()
     graph = TenantGraph()

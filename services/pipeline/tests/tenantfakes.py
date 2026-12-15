@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from graphfakes import OntologyFakeStore
+from graphfakes import FakeCommunityStore, OntologyFakeStore
 from opencg_pipeline.storage.ossie import ImportOutcome
 
 DEFAULT_MARKER = "DEFAULT-SECRET"
@@ -37,7 +37,7 @@ SHARED = {  # path parameters that name a row both tenants hold
 }
 
 
-class TenantStore(OntologyFakeStore):
+class TenantStore(FakeCommunityStore):
     """OntologyFakeStore plus the kind-create and OSSIE-import writes."""
 
     async def create_kind(self, *, tenant, actor, name, definition, parent_kind_id, iri, state):
@@ -123,12 +123,15 @@ def _seed(store: OntologyFakeStore, tenant: str) -> None:
     store.add_label("k1", "alias", "Acct")  # label_id k1-alias-3
     store.add_link("l1", "c1", entity_id="pub", evidence=["pub"])
     store.add_provenance("concept", "c1", entity_ids=["pub"])
+    store.add_run(f"run-{tenant}")
+    store.add_community("s1", ["c1", "c2"])
     if tenant == "default":
         store.add_entity("d-pub")
         store.add_concept("d-c1", "Default Only", source_entity_id="d-pub", description=note)
         store.add_edge("d-e1", "c1", "d-c1", evidence=[("d-pub", 0.9)])
         store.add_kind("d-k1", "Default Kind", definition=note, inputs=["d-pub"])
         store.add_link("d-l1", "d-c1", entity_id="d-pub", evidence=["d-pub"])
+        store.add_community("d-s2", ["d-c1"])
     for table in (
         store.concepts,
         store.edges,
