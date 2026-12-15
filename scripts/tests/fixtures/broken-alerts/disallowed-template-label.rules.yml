@@ -1,0 +1,11 @@
+groups:
+  - name: opencg
+    rules:
+      - alert: OpencgGoodAlert
+        expr: sum(increase(opencg_cost_usd_total[24h])) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cost high for {{ $labels.tenant }}"
+          description: "Cost {{ $value }}"
+          runbook: "docs/OPERATIONS.md#opencggoodalert"

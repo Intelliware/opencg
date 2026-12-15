@@ -1,0 +1,45 @@
+# Everything optional switched on, for the second render.
+global:
+  imageRegistry: registry.example.com
+  imageTag: "0.1.0"
+oidc:
+  issuer: https://idp.example.com/realms/opencg
+  audience: opencg
+postgres:
+  urlSecret: { existingSecret: opencg-postgres, key: url }
+qdrant:
+  urlSecret: { existingSecret: opencg-qdrant, key: url }
+valkey:
+  urlSecret: { existingSecret: opencg-valkey, key: url }
+embeddings:
+  baseUrl: https://ollama.example.com
+  model: nomic-embed-text
+  apiKeySecret: { existingSecret: opencg-embeddings, key: key }
+extraction:
+  apiKeySecret: { existingSecret: opencg-extraction, key: key }
+pipeline: { replicas: 2 }
+mcpServer:
+  publicUrl: https://mcp.example.com
+  replicas: 2
+adminUi:
+  publicUrl: https://admin.example.com
+  replicas: 2
+  oidc:
+    clientId: opencg-admin
+    clientSecret: { existingSecret: opencg-admin-oidc, key: secret }
+ingress:
+  enabled: true
+  className: nginx
+  tls: { secretName: opencg-tls }
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+telemetry:
+  otlpEndpoint: http://otel-collector.observability:4318
+metrics:
+  scrapeAnnotations: true
+settings:
+  pipeline:
+    OPENCG__RETRIEVAL__DEFAULT_TOP_K: 8
+  ingestion:
+    OPENCG__INGESTION__GIT__ALLOWED_HOSTS: github.com

@@ -4,9 +4,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from opencg_ingestion.connectors import git as git_connector
 from opencg_ingestion.connectors.git import (
+    DiscoveryError,
     GitDocument,
     _stable_id,
+    repo_prefix,
     walk_repo,
 )
 
@@ -196,3 +199,334 @@ def test_non_markdown_keeps_the_path_as_title(tmp_path: Path):
     assert docs["notes.txt"].title == "notes.txt"
     assert docs["guide.md"].title == "The Guide"
     assert docs["guide.md"].source_uri == "git://x/guide.md"
+
+
+# --- front-matter `id` as `doc_id` (add-document-links, design D10) -------------
+
+from opencg_ingestion.connectors.git import document_id  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("front", "expected"),
+    [
+        ('id: "  heloc-methodology "', "heloc-methodology"),
+        ("id: heloc-methodology", "heloc-methodology"),
+        ("id: ~", None),
+        ("id: null", None),
+        ("id: NULL", None),
+        ("id: [a, b]", None),
+        ("id: {a: b}", None),
+        ('id: "a\\0b"', None),
+        ('id: "a\\tb"', None),
+        (f"id: {'x' * 201}", None),
+        (f"id: {'x' * 200}", "x" * 200),
+        ('id: ""', None),
+        ("title: no id", None),
+    ],
+)
+def test_document_id(front, expected):
+    assert document_id(f"---\n{front}\n---\n# T\n") == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# No front matter\n\nid: looks-like-one\n", "---\nid: [unclosed\n---\n# T\n", "---\nid: x\n"],
+)
+def test_no_or_invalid_front_matter_gives_no_document_id(text):
+    assert document_id(text) is None
+
+
+def test_walk_records_doc_id_for_markdown_only(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("---\nid: alpha\ntitle: Alpha\n---\n# Alpha\n")
+    (repo / "b.md").write_text("# Beta\n")
+    (repo / "notes.yaml").write_text("---\nid: notes\n---\n")
+    for content_titles in (True, False):
+        docs = {
+            d.metadata["path"]: d
+            for d in walk_repo(
+                tenant="t",
+                repo_url="https://example.com/handbook.git",
+                repo_path=repo,
+                revision="r",
+                content_titles=content_titles,
+            )
+        }
+        assert docs["a.md"].metadata["doc_id"] == "alpha"
+        assert "doc_id" not in docs["b.md"].metadata
+        assert "doc_id" not in docs["notes.yaml"].metadata
+        assert not set(docs["b.md"].metadata) & set(VERSION_KEYS)
+
+
+# --- descriptions (add-entity-descriptions) -----------------------------------
+
+import hashlib  # noqa: E402
+
+from opencg_ingestion import describe  # noqa: E402
+
+_FRONT = (
+    "---\ntitle: Whistleblower\nsummary: How employees report suspected wrongdoing.\n"
+    "owner: Chief Human Resources Officer\nclassification: confidential:hr\n"
+    "doc_type: policy\nrelated: [a, b]\n---\n# Whistleblower\n\nBody text.\n"
+)
+
+
+def test_walk_repo_sets_description_owner_and_front_matter(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    (repo / "data.json").write_text('{"a": 1}')
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    policy = docs["policy.md"]
+    assert policy.description == "How employees report suspected wrongdoing."
+    assert policy.owner == "Chief Human Resources Officer"
+    assert policy.metadata["description_source"] == "front_matter"
+    assert policy.metadata["description_derived"] == policy.description
+    assert policy.metadata["front_matter"] == {"doc_type": "policy", "related": ["a", "b"]}
+    # content_hash stays the SHA-256 of the file's bytes (design D10).
+    assert policy.content_hash == hashlib.sha256(_FRONT.encode()).hexdigest()
+    assert policy.body == _FRONT
+    data = docs["data.json"]
+    assert data.description is None
+    assert "description_source" not in data.metadata
+
+
+def test_descriptions_do_not_depend_on_the_document_profile_switch(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "policy.md").write_text(_FRONT)
+    [doc] = walk_repo(
+        tenant="t",
+        repo_url="https://example.com/x.git",
+        repo_path=repo,
+        revision="r",
+        content_titles=False,
+    )
+    assert doc.description == "How employees report suspected wrongdoing."
+
+
+def test_a_description_error_does_not_stop_the_walk(tmp_path: Path, monkeypatch, caplog):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for i in range(10):
+        (repo / f"doc{i}.md").write_text(
+            f"# Doc {i}\n\nA paragraph long enough to be the description of doc {i}.\n"
+        )
+    real = describe.describe
+
+    def flaky(text, path, *, front_matter):
+        if path == "doc3.md":
+            raise RuntimeError("bad rule")
+        return real(text, path, front_matter=front_matter)
+
+    monkeypatch.setattr(describe, "describe", flaky)
+    docs = {
+        d.metadata["path"]: d
+        for d in walk_repo(
+            tenant="t", repo_url="https://example.com/x.git", repo_path=repo, revision="r"
+        )
+    }
+    assert len(docs) == 10
+    assert docs["doc3.md"].description is None
+    assert "front_matter" not in docs["doc3.md"].metadata
+    assert docs["doc4.md"].description.startswith("A paragraph long enough")
+    assert "git://x/doc3.md" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "prefix"),
+    [
+        ("https://example.com/org/docs.git", "git://docs/"),
+        ("https://example.com/org/docs/", "git://docs/"),
+        ("/tmp/opencg-demo-wealth-public", "git://opencg-demo-wealth-public/"),
+        ("git@example.com:org/my_repo.git", "git://my_repo/"),
+    ],
+)
+def test_repo_prefix_matches_the_walks_source_uris(tmp_path: Path, url, prefix):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.md").write_text("# A\n")
+    [doc] = walk_repo(tenant="t", repo_url=url, repo_path=repo, revision="r")
+    assert repo_prefix(url) == prefix
+    assert doc.source_uri == f"{prefix}a.md"
+
+
+def test_discovery_failure_raises_instead_of_yielding_nothing(tmp_path: Path, monkeypatch):
+    def broken(path):
+        raise RuntimeError("tree-sitter exploded")
+
+    monkeypatch.setattr(git_connector, "collect_files", broken)
+    with pytest.raises(DiscoveryError, match="file discovery failed"):
+        list(
+            walk_repo(
+                tenant="t", repo_url="https://example.com/x.git", repo_path=tmp_path, revision="r"
+            )
+        )
+
+
+def test_unreadable_file_is_reported_and_the_walk_continues(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ok.md").write_text("# OK\n")
+    (repo / "locked.md").write_text("# Locked\n")
+    real_read = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "locked.md":
+            raise PermissionError("denied")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    assert [d.metadata["path"] for d in docs] == ["ok.md"]
+    assert unreadable == {_stable_id("t", "git://x/locked.md")}
+
+
+def test_oversize_and_non_utf8_files_are_skipped_not_reported_unreadable(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "big.md").write_text("x" * (git_connector.MAX_FILE_BYTES + 1))
+    (repo / "latin1.md").write_bytes("caf\xe9\n".encode("latin-1"))
+    unreadable: set[str] = set()
+    docs = list(
+        walk_repo(
+            tenant="t",
+            repo_url="https://example.com/x.git",
+            repo_path=repo,
+            revision="r",
+            unreadable=unreadable,
+        )
+    )
+    # Their content changed, so the removal sweep must treat them as gone.
+    assert docs == [] and unreadable == set()
+
+
+# --- Declared versions (add-supersession-aware-retrieval, design D2) ----------------
+
+from opencg_ingestion.connectors.git import version_metadata  # noqa: E402
+from opencg_pipeline.storage.catalog import VERSION_KEYS  # noqa: E402
+
+_OLD = """---
+title: "Fee Schedule (superseded)"
+id: fee-schedule-v1
+version: "1.3"
+effective: 2025-11-03
+superseded_by: fee-schedule
+---
+# Fee Schedule (superseded)
+"""
+
+_NEW = """---
+id: fee-schedule
+supersedes: [fee-schedule-v1, fee-schedule-v0]
+---
+# Fee Schedule
+"""
+
+
+def test_version_metadata_of_a_superseded_version():
+    assert version_metadata(_OLD) == {
+        "doc_id": "fee-schedule-v1",
+        "version": "1.3",
+        "effective": "2025-11-03",
+        "superseded_by": ["fee-schedule"],
+    }
+
+
+def test_version_metadata_of_a_current_version():
+    assert version_metadata(_NEW) == {
+        "doc_id": "fee-schedule",
+        "supersedes": ["fee-schedule-v1", "fee-schedule-v0"],
+    }
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "supersedes: {a: b}",
+        "supersedes: []",
+        "supersedes: [ok, {a: b}]",
+        "supersedes: [ok, '']",
+        f"supersedes: [{', '.join(f'd{i}' for i in range(51))}]",
+        f"supersedes: {'x' * 201}",
+        f"id: {'x' * 201}",
+        "id: ''",
+        "version: [1, 2]",
+        "effective: {year: 2026}",
+        "superseded_by: null",
+        "superseded_by: ~",
+        "superseded_by:",
+        "supersedes: [ok, NULL]",
+        "id: Null",
+    ],
+)
+def test_invalid_version_declarations_are_left_out(front):
+    assert version_metadata(f"---\n{front}\n---\n# T\n") == {}
+
+
+def test_version_strings_are_stripped():
+    meta = version_metadata('---\nid: "  fee  "\nsuperseded_by: ["  fee-v2 "]\n---\n')
+    assert meta == {"doc_id": "fee", "superseded_by": ["fee-v2"]}
+
+
+def test_version_metadata_limits_are_inclusive():
+    links = [f"d{i}" for i in range(50)]
+    meta = version_metadata(f"---\nid: {'x' * 200}\nsupersedes: [{', '.join(links)}]\n---\n")
+    assert meta == {"doc_id": "x" * 200, "supersedes": links}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# No front matter\n\nid: looks-like-one\n",
+        "---\nid: [unclosed\n---\n# T\n",
+        "---\nid: x\n# never closed\n",
+        '---\nid: "\\U00110000"\n---\n',
+    ],
+)
+def test_no_or_invalid_front_matter_gives_no_version_metadata(text):
+    assert version_metadata(text) == {}
+
+
+def test_walk_repo_records_versions_for_markdown_only(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "fee-schedule-v1.md").write_text(_OLD)
+    (repo / "fee-schedule.markdown").write_text(_NEW)
+    (repo / "notes.yaml").write_text("---\nid: notes\nsupersedes: [old]\n---\n")
+    (repo / "plain.md").write_text("# Plain\n")
+    (repo / "broken.md").write_text("---\nid: [unclosed\n---\n# Broken\n")
+    for content_titles in (True, False):
+        docs = {
+            d.metadata["path"]: d
+            for d in walk_repo(
+                tenant="t",
+                repo_url="https://example.com/x.git",
+                repo_path=repo,
+                revision="abc",
+                content_titles=content_titles,
+            )
+        }
+        assert docs["fee-schedule-v1.md"].metadata["superseded_by"] == ["fee-schedule"]
+        assert docs["fee-schedule-v1.md"].metadata["doc_id"] == "fee-schedule-v1"
+        assert docs["fee-schedule.markdown"].metadata["supersedes"] == [
+            "fee-schedule-v1",
+            "fee-schedule-v0",
+        ]
+        for path in ("notes.yaml", "plain.md", "broken.md"):
+            assert not set(docs[path].metadata) & set(VERSION_KEYS), path

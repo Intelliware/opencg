@@ -1,13 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ConceptDetail as ConceptDetailType } from "@opencg/shared";
+import type { ConceptCommunityResponse, ConceptDetail as ConceptDetailType } from "@opencg/shared";
 import type { ForceGraphMethods, NodeObject, LinkObject } from "react-force-graph-2d";
+import { CommunityLegend } from "@/components/CommunityLegend";
 import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptSearch } from "@/components/ConceptSearch";
+import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { buildGraphModel, labelVisibility, type GraphNode, type TraverseData } from "./graph-model";
+import {
+  COMMUNITY_COLOURS,
+  buildGraphModel,
+  communitySlot,
+  labelVisibility,
+  type GraphNode,
+  type TraverseData,
+} from "./graph-model";
+import { PolicyUnavailableError, isPolicyUnavailable, throwIfPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
 type FgNode = NodeObject<GraphNode>;
@@ -28,15 +38,20 @@ const CANVAS_TOKENS = {
   ring: "ring",
 } as const;
 
-type Palette = Record<keyof typeof CANVAS_TOKENS, string>;
+type Palette = Record<keyof typeof CANVAS_TOKENS, string> & {
+  // Index 0 is community slot 1: a fill and the colour that reads on it.
+  community: { fill: string; edge: string }[];
+};
 
 function readPalette(): Palette {
   const styles = getComputedStyle(document.documentElement);
-  const entries = Object.entries(CANVAS_TOKENS).map(([role, token]) => [
-    role,
-    `hsl(${styles.getPropertyValue(`--${token}`).trim()})`,
-  ]);
-  return Object.fromEntries(entries) as Palette;
+  const hsl = (token: string) => `hsl(${styles.getPropertyValue(`--${token}`).trim()})`;
+  const entries = Object.entries(CANVAS_TOKENS).map(([role, token]) => [role, hsl(token)]);
+  const community = Array.from({ length: COMMUNITY_COLOURS }, (_, i) => ({
+    fill: hsl(`community-${i + 1}`),
+    edge: hsl(`community-${i + 1}-fg`),
+  }));
+  return { ...(Object.fromEntries(entries) as Omit<Palette, "community">), community };
 }
 
 async function fetchTraverse(
@@ -49,24 +64,38 @@ async function fetchTraverse(
   const res = await fetch(`/api/proxy/graph/traverse?${qs}`, { cache: "no-store" });
   const auth = await checkProxyAuth(res, "explore the graph");
   if (auth.kind === "denied") throw new Error(auth.message);
+  await throwIfPolicyUnavailable(res);
   if (!res.ok) throw new Error(`traverse failed (${res.status})`);
   return (await res.json()) as TraverseData;
+}
+
+// The whole community of a concept, shaped like a traversal so the Map draws it
+// the same way. A concept with no community comes back as an empty view.
+async function fetchCommunity(conceptId: string): Promise<ConceptCommunityResponse> {
+  const res = await fetch(`/api/proxy/graph/concepts/${conceptId}/community`, { cache: "no-store" });
+  const auth = await checkProxyAuth(res, "view this community");
+  if (auth.kind === "denied") throw new Error(auth.message);
+  await throwIfPolicyUnavailable(res);
+  if (!res.ok) throw new Error(`community failed (${res.status})`);
+  return (await res.json()) as ConceptCommunityResponse;
 }
 
 async function fetchDetail(conceptId: string): Promise<ConceptDetailType | null> {
   const res = await fetch(`/api/proxy/graph/concepts/${conceptId}`, { cache: "no-store" });
   await checkProxyAuth(res, "view this concept");
-  if (!res.ok) return null;
+  if (!res.ok || (await isPolicyUnavailable(res))) return null;
   return (await res.json()) as ConceptDetailType;
 }
 
-function syncUrl(focus: string, depth: number, includeCandidates: boolean) {
+function syncUrl(focus: string, depth: number, includeCandidates: boolean, community: string | null) {
   const qs = new URLSearchParams(window.location.search);
   qs.set("tab", "map");
   qs.set("focus", focus);
   qs.set("depth", String(depth));
   if (includeCandidates) qs.set("candidates", "1");
   else qs.delete("candidates");
+  if (community) qs.set("community", community);
+  else qs.delete("community");
   window.history.replaceState(null, "", `${window.location.pathname}?${qs}`);
 }
 
@@ -74,19 +103,27 @@ export function GraphExplorer({
   initialFocus,
   initialDepth,
   initialCandidates,
+  initialCommunity = null,
 }: {
   initialFocus: string | null;
   initialDepth: number;
   initialCandidates: boolean;
+  /** A concept id whose whole community the Map opens on (the shared link). */
+  initialCommunity?: string | null;
 }) {
   const [focus, setFocus] = useState<string | null>(initialFocus);
   const [depth, setDepth] = useState(initialDepth);
   const [includeCandidates, setIncludeCandidates] = useState(initialCandidates);
+  // The concept whose whole community the Map shows, instead of a neighbourhood.
+  const [communityOf, setCommunityOf] = useState<string | null>(initialCommunity);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [communitySummary, setCommunitySummary] = useState<string | null>(null);
   const [data, setData] = useState<TraverseData>({ nodes: [], edges: [] });
   const [detail, setDetail] = useState<ConceptDetailType | null>(null);
   // A focus in the URL means a detail card is on its way from the first render.
   const [detailLoading, setDetailLoading] = useState(Boolean(initialFocus));
   const [error, setError] = useState<string | null>(null);
+  const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -133,22 +170,36 @@ export function GraphExplorer({
     if (!focus) return;
     // Sync before fetching: a replaceState that lands after a slow traverse can
     // override a sidebar navigation the user started in the meantime.
-    syncUrl(focus, depth, includeCandidates);
+    syncUrl(focus, depth, includeCandidates, communityOf);
     let active = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for the fetch this effect starts; the result arrives asynchronously
     setLoading(true);
     setError(null);
-    fetchTraverse(focus, depth, includeCandidates)
+    setPolicyUnavailable(false);
+    const load: Promise<TraverseData> = communityOf
+      ? fetchCommunity(communityOf).then(({ community }) => ({
+          nodes: (community?.nodes ?? []).map((n) => ({ ...n, community_id: n.community_id ?? community?.id })),
+          edges: community?.edges ?? [],
+          communities: community ? [{ id: community.id, label: community.label, size: community.size }] : [],
+        }))
+      : fetchTraverse(focus, depth, includeCandidates);
+    load
       .then((traverse) => {
         if (!active) return;
+        setHighlightId(null);
         setData(traverse);
       })
-      .catch((e: unknown) => active && setError(e instanceof Error ? e.message : "traverse failed"))
+      .catch((e: unknown) => {
+        if (!active) return;
+        setData({ nodes: [], edges: [] });
+        if (e instanceof PolicyUnavailableError) setPolicyUnavailable(true);
+        else setError(e instanceof Error ? e.message : "traverse failed");
+      })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
     };
-  }, [focus, depth, includeCandidates]);
+  }, [focus, depth, includeCandidates, communityOf]);
 
   // Load the detail card for the selected concept.
   useEffect(() => {
@@ -170,6 +221,24 @@ export function GraphExplorer({
       active = false;
     };
   }, [selectedId]);
+
+  // The summary comes with the community read, not the detail payload. It is
+  // best effort: a failed read just leaves the panel without one.
+  const communityId = detail?.community?.id ?? null;
+  useEffect(() => {
+    if (!selectedId || !communityId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears a summary that belongs to the previous selection
+      setCommunitySummary(null);
+      return;
+    }
+    let active = true;
+    fetchCommunity(selectedId)
+      .then(({ community }) => active && setCommunitySummary(community?.summary ?? null))
+      .catch(() => active && setCommunitySummary(null));
+    return () => {
+      active = false;
+    };
+  }, [selectedId, communityId]);
 
   const model = useMemo(() => buildGraphModel(data, focus), [data, focus]);
 
@@ -199,13 +268,30 @@ export function GraphExplorer({
       const x = node.x ?? 0;
       const y = node.y ?? 0;
       const radius = node.isFocus ? 7 : 3 + Math.min(node.degree, 8) * 0.6;
-      const dim = neighbours && node.id !== hoverId && !neighbours.has(node.id);
+      const hoverDim = neighbours && node.id !== hoverId && !neighbours.has(node.id);
+      const legendDim = highlightId !== null && node.communityId !== highlightId;
+      const slot = communitySlot(node.communityId);
+      const colours = slot ? palette.community[slot - 1] : null;
 
-      ctx.globalAlpha = dim ? 0.25 : 1;
+      ctx.globalAlpha = hoverDim || legendDim ? 0.25 : 1;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, 2 * Math.PI);
-      ctx.fillStyle = node.state === "candidate" ? palette.candidate : palette.confirmed;
+      // A community fills the node; no community keeps today's neutral fill.
+      ctx.fillStyle = colours ? colours.fill : node.state === "candidate" ? palette.candidate : palette.confirmed;
       ctx.fill();
+      if (colours) {
+        ctx.lineWidth = 1 / globalScale;
+        ctx.strokeStyle = colours.edge;
+        ctx.stroke();
+      }
+      // Candidate styling stays on top of the community fill: a dashed amber ring.
+      if (node.state === "candidate" && colours) {
+        ctx.lineWidth = 1.5 / globalScale;
+        ctx.strokeStyle = palette.candidate;
+        ctx.setLineDash([2 / globalScale, 2 / globalScale]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       if (node.isFocus) {
         ctx.lineWidth = 2 / globalScale;
         ctx.strokeStyle = palette.ring;
@@ -222,7 +308,7 @@ export function GraphExplorer({
       }
       ctx.globalAlpha = 1;
     },
-    [baseLabels, neighbours, hoverId, palette],
+    [baseLabels, neighbours, hoverId, palette, highlightId],
   );
 
   const linkColor = useCallback(
@@ -241,9 +327,14 @@ export function GraphExplorer({
   const focusConcept = useCallback((conceptId: string) => {
     setSelectedId(conceptId);
     setFocus(conceptId);
+    setCommunityOf(null);
   }, []);
 
-  const onNodeClick = useCallback((node: FgNode) => focusConcept(node.id), [focusConcept]);
+  // In a community view a click selects, so the view stays on the community.
+  const onNodeClick = useCallback(
+    (node: FgNode) => (communityOf ? setSelectedId(node.id) : focusConcept(node.id)),
+    [communityOf, focusConcept],
+  );
 
   const onEngineStop = useCallback(() => {
     // The simulation itself settles the layout and is not decoration, so it
@@ -282,17 +373,31 @@ export function GraphExplorer({
           >
             {includeCandidates ? "Candidates: on" : "Candidates: off"}
           </Button>
+          {communityOf ? (
+            <Button size="sm" variant="outline" onClick={() => setCommunityOf(null)}>
+              Back to neighbourhood
+            </Button>
+          ) : null}
           {loading ? <span className="text-xs text-muted-foreground">Loading…</span> : null}
           {error ? <span className="text-xs text-danger-fg">{error}</span> : null}
           <div className="ml-auto">
             <ConceptSearch onSelect={focusConcept} />
           </div>
         </div>
+        <CommunityLegend
+          communities={data.communities ?? []}
+          activeId={highlightId}
+          onSelect={setHighlightId}
+        />
         <div
           ref={containerRef}
           className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20"
         >
-          {FG && !error ? (
+          {policyUnavailable ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <PolicyUnavailable />
+            </div>
+          ) : FG && !error ? (
             <FG
               ref={fgRef as unknown as React.Ref<unknown>}
               graphData={graphData}
@@ -324,9 +429,17 @@ export function GraphExplorer({
           )}
         </div>
       </div>
-      {detail ? (
+      {detail && !policyUnavailable ? (
         <aside className="w-full shrink-0 lg:w-80">
-          <ConceptDetail concept={detail} onNavigate={focusConcept} />
+          <ConceptDetail
+            concept={detail}
+            onNavigate={focusConcept}
+            communitySummary={communitySummary}
+            onShowCommunity={() => {
+              setFocus(detail.concept_id);
+              setCommunityOf(detail.concept_id);
+            }}
+          />
         </aside>
       ) : detailLoading ? (
         // Hold the card's column while it loads, from the first render when

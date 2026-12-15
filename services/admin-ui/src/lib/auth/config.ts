@@ -26,6 +26,7 @@ export const KEYCLOAK_ONLY_VARIABLES: readonly string[] = [
   "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
   "OPENCG__KEYCLOAK__DB_PASSWORD",
   "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+  "OPENCG__SMOKE_PRUNE__CLIENT_SECRET",
   "OPENCG__SMOKE_READER__CLIENT_SECRET",
   "OPENCG__SMOKE__CLIENT_SECRET",
 ];
@@ -42,8 +43,8 @@ function keycloakOnlyMessage(names: string[], environment: string): string {
     : "Refusing to start";
   return (
     `${names.join(", ")} reached this service, which never uses them: they are the bundled ` +
-    `Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env into every ` +
-    `service). Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
+    `Keycloak's secrets and belong in .env.keycloak, which only Keycloak and Postgres read, ` +
+    `not in .env. Without the bundled Keycloak, delete these lines from .env; with it, move them ` +
     `to .env.keycloak. ${action} (OPENCG__ENVIRONMENT=${environment}). ` +
     `See ${KEYCLOAK_ENV_MIGRATION_DOC}.`
   );

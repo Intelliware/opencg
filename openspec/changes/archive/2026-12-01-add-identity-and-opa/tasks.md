@@ -140,7 +140,7 @@
 - [x] 15.5 Admin UI refresh: keep a session another instance already refreshed; end it only on `invalid_grant`; keep it through IdP outages while the access token is valid
 - [x] 15.6 Issuer compared exactly as configured (trailing slash kept); unused `make_auth_dependency` / `auth.OPEN_PATHS` removed
 - [x] 15.7 `entitle.run` skips OPA for an empty candidate list
-- [ ] 15.8 Follow-up change: Keycloak-only secrets in their own env file instead of the shared `.env` every service loads
+- [x] 15.8 Follow-up change: Keycloak-only secrets in their own env file instead of the shared `.env` every service loads (Closed by `split-keycloak-env`, merged as #17 and archived on 2026-12-10.)
 - [ ] 15.9 Follow-up change: anonymous dynamic client registration off (or capped and documented) in staging/production
 - [ ] 15.10 Follow-up: check whether `/graph/*` exposes concepts extracted from confidential entities to readers
 
@@ -149,8 +149,8 @@
 | Task | Disposition |
 |---|---|
 | 11.3, 14.7 CI jobs on a PR to `main` | Done: `static`, `stack`, `observability` and `dependency-review` pass on `main` |
-| 13.3 Claude Code over OAuth against the bundled IdP | Carried by `add-showcase-seed-packs` 5.3, the owner's walkthrough, which covers it |
+| 13.3 Claude Code over OAuth against the bundled IdP | Carried by `add-showcase-seed-packs` 5.3, the owner's walkthrough, which covers it; since 2026-12-10, roadmap `run-live-stack-checks` |
 | 13.6 Commit, push, open the PR | Done: merged |
-| 15.8 Keycloak-only env file | Roadmap `split-keycloak-env` |
+| 15.8 Keycloak-only env file | Roadmap `split-keycloak-env`; done: archived as `2026-12-10-split-keycloak-env` |
 | 15.9 Dynamic client registration | Roadmap `restrict-dynamic-client-registration` |
 | 15.10 Concepts from confidential entities in `/graph/*` | Roadmap `add-graph-entitlement` |

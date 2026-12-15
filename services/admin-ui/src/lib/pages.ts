@@ -17,6 +17,16 @@ export const PAGES = {
     description:
       "Search the embedded catalogue. Every request reuses the pipeline's embeddings client; vector search is admin-only and does not write an audit row.",
   },
+  chat: {
+    title: "Chat",
+    description:
+      "Ask a question and see exactly what the model was given: the tools it called, the context it read and the fragments it cited.",
+  },
+  agent: {
+    title: "Agent",
+    description:
+      "Give an agent a goal and some input, then watch it plan, search the catalogue and the graph, and report what it found.",
+  },
   entities: { title: "Entities" },
   queries: {
     title: "Queries",
@@ -28,7 +38,11 @@ export const PAGES = {
   ingestion: {
     title: "Ingestion",
     description:
-      "Connectors configured in this deploy. Run history is in-memory and will clear on service restart (durable history lands with a follow-up change).",
+      "Connectors configured in this deploy.",
+  },
+  connect: {
+    title: "Connect an AI tool",
+    description: "Add openCG to Claude, ChatGPT, VS Code, Cursor or any MCP client, with this deployment's address filled in.",
   },
   help: {
     title: "Help and status",

@@ -1,0 +1,2 @@
+{{- /* Renders nothing; fails the render when a value is missing or forbidden. */ -}}
+{{- include "opencg.validate" . -}}

@@ -186,6 +186,50 @@ def test_ingestion_run_and_audit_helpers():
     assert _sample("opencg_provider_errors_total", {"provider": "ollama-test", "error_code": "503"})
 
 
+def test_run_record_errors_are_counted_by_operation():
+    before = _sample("opencg_ingestion_run_record_errors_total", {"op": "prune"}) or 0
+    metrics.record_run_record_error("prune")
+    assert _sample("opencg_ingestion_run_record_errors_total", {"op": "prune"}) == before + 1
+
+
+def test_record_coverage_counts_by_tenant_and_level():
+    labels = {"tenant": "coverage-test", "level": "partial"}
+    before = _sample("opencg_retrieval_coverage_total", labels)
+    metrics.record_coverage("coverage-test", "partial")
+    assert _sample("opencg_retrieval_coverage_total", labels) == before + 1
+    assert b"opencg_retrieval_coverage_total" in metrics.render_latest()
+
+
+def test_record_structured_routing_counts_by_tenant_and_outcome():
+    labels = {"tenant": "routing-test", "outcome": "no_credential"}
+    before = _sample("opencg_structured_routing_total", labels)
+    metrics.record_structured_routing("routing-test", "no_credential")
+    assert _sample("opencg_structured_routing_total", labels) == before + 1
+    assert b"opencg_structured_routing_total" in metrics.render_latest()
+
+
+def test_ingestion_tombstoned_counter_counts_swept_entities():
+    labels = {"connector": "git-tombstone-test"}
+    before = _sample("opencg_ingestion_tombstoned_total", labels)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=7)
+    metrics.record_ingestion_run(connector="git-tombstone-test", status="succeeded", tombstoned=0)
+    assert _sample("opencg_ingestion_tombstoned_total", labels) == before + 7
+
+
+def test_record_superseded_counts_by_action_and_skips_zero():
+    labels = {"tenant": "sup-test", "action": "excluded"}
+    before = _sample("opencg_retrieval_superseded_total", labels)
+    metrics.record_superseded("sup-test", "excluded", 2)
+    metrics.record_superseded("sup-test", "demoted", 0)
+    assert _sample("opencg_retrieval_superseded_total", labels) == before + 2
+    assert (
+        metrics.REGISTRY.get_sample_value(
+            "opencg_retrieval_superseded_total", {"tenant": "sup-test", "action": "demoted"}
+        )
+        is None
+    )
+
+
 def test_multiprocess_counters_survive_the_writing_process(tmp_path, monkeypatch):
     """A counter bumped by a short-lived process shows up in the server's scrape."""
     env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
@@ -257,3 +301,254 @@ def test_endpoint_falls_back_to_config(monkeypatch):
     assert resolve_endpoint("http://collector:4318") == "http://collector:4318"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "none")
     assert resolve_endpoint("http://collector:4318") == "none"
+
+
+def span_text(span) -> str:
+    """Serialise every user-visible text field of a ReadableSpan for leak assertions."""
+    parts = [span.name]
+    if span.attributes:
+        parts.extend(f"{k}={v}" for k, v in span.attributes.items())
+    for event in span.events:
+        parts.append(event.name)
+        if event.attributes:
+            parts.extend(f"{k}={v}" for k, v in event.attributes.items())
+    for link in span.links:
+        if link.attributes:
+            parts.extend(f"{k}={v}" for k, v in link.attributes.items())
+    if span.status and span.status.description:
+        parts.append(span.status.description)
+    return "\n".join(parts)
+
+
+def test_sanitising_exporter_strips_urls_errors_and_preserves_fields():
+    import inspect
+
+    from opencg_shared.otel import SanitisingSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.trace import Link, SpanKind, Status, StatusCode
+
+    marker = "LEAK_MARKER_UNIT_9481"
+    raw_exporter = InMemorySpanExporter()
+    sanitised_exporter = InMemorySpanExporter()
+    provider = TracerProvider(resource=Resource.create({"service.name": "unit-svc"}))
+    provider.add_span_processor(SimpleSpanProcessor(raw_exporter))
+    provider.add_span_processor(SimpleSpanProcessor(SanitisingSpanExporter(sanitised_exporter)))
+    tracer = provider.get_tracer("unit-tracer")
+
+    with tracer.start_as_current_span("parent") as parent_span:
+        link = Link(
+            parent_span.get_span_context(),
+            attributes={
+                "url.path": f"/entities/{marker}",
+                "http.target": f"/x?q={marker}",
+                "exception.stacktrace": f"trace {marker}",
+                "kept_link": "yes",
+            },
+        )
+        with tracer.start_as_current_span(
+            "GET /graph/concepts", kind=SpanKind.SERVER, links=[link]
+        ) as span:
+            span.set_attribute("http.route", "/graph/concepts")
+            span.set_attribute("http.response.status_code", 500)
+            span.set_attribute("correlation_id", "c-san")
+            span.set_attribute("error.type", "ValueError")
+            span.set_attribute("url.query", f"search={marker}")
+            span.set_attribute("url.full", f"http://pipeline:8000/graph/concepts?search={marker}")
+            span.set_attribute("url.path", f"/entities/{marker}")
+            span.set_attribute("http.url", f"http://pipeline:8000/entities/{marker}")
+            span.set_attribute("http.target", f"/entities/{marker}?q={marker}")
+            span.set_attribute("exception.message", f"attr {marker}")
+            span.set_attribute("exception.stacktrace", f"attr-tb {marker}")
+            span.record_exception(ValueError(f"boom {marker}"), attributes={"extra": marker})
+            span.add_event(
+                "custom",
+                attributes={
+                    "url.query": f"q={marker}",
+                    "exception.message": f"ev {marker}",
+                    "kept": "ok",
+                },
+            )
+            span.set_status(Status(StatusCode.ERROR, f"status failed: {marker}"))
+
+    raw = next(s for s in raw_exporter.get_finished_spans() if s.name == "GET /graph/concepts")
+    san = next(
+        s for s in sanitised_exporter.get_finished_spans() if s.name == "GET /graph/concepts"
+    )
+
+    assert marker in span_text(raw)
+    assert marker not in span_text(san)
+
+    assert dict(san.attributes) == {
+        "http.route": "/graph/concepts",
+        "http.response.status_code": 500,
+        "correlation_id": "c-san",
+        "error.type": "ValueError",
+    }
+    assert san.status.status_code == StatusCode.ERROR
+    assert san.status.description is None
+
+    exc_event = next(e for e in san.events if e.name == "exception")
+    assert set(exc_event.attributes.keys()) <= {"exception.type", "exception.escaped"}
+    assert exc_event.attributes["exception.type"] == "ValueError"
+
+    custom_event = next(e for e in san.events if e.name == "custom")
+    assert dict(custom_event.attributes) == {"kept": "ok"}
+
+    assert len(san.links) == 1
+    assert san.links[0].context == raw.links[0].context
+    assert dict(san.links[0].attributes) == {"kept_link": "yes"}
+
+    # Every other ReadableSpan field is copied unchanged.
+    assert san.name == raw.name
+    assert san.context == raw.context
+    assert san.parent == raw.parent
+    assert san.resource == raw.resource
+    assert san.kind == raw.kind
+    assert san.start_time == raw.start_time
+    assert san.end_time == raw.end_time
+    assert san.instrumentation_scope == raw.instrumentation_scope
+    assert [e.timestamp for e in san.events] == [e.timestamp for e in raw.events]
+    assert [e.name for e in san.events] == [e.name for e in raw.events]
+
+    # Guard against an OTel SDK upgrade adding a constructor field silently dropped by sanitise_span.
+    expected_params = {
+        "name",
+        "context",
+        "parent",
+        "resource",
+        "attributes",
+        "events",
+        "links",
+        "kind",
+        "status",
+        "start_time",
+        "end_time",
+        "instrumentation_scope",
+    }
+    actual_params = set(inspect.signature(ReadableSpan.__init__).parameters) - {
+        "self",
+        "instrumentation_info",
+    }
+    assert actual_params == expected_params
+
+
+def test_sanitising_exporter_delegates_shutdown_and_force_flush():
+    from opencg_shared.otel import SanitisingSpanExporter
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+    class _Inner(SpanExporter):
+        def __init__(self) -> None:
+            self.shutdown_called = False
+            self.flush_timeout: int | None = None
+
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self) -> None:
+            self.shutdown_called = True
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:
+            self.flush_timeout = timeout_millis
+            return True
+
+    inner = _Inner()
+    wrapper = SanitisingSpanExporter(inner)
+    assert wrapper.force_flush(1234) is True
+    assert inner.flush_timeout == 1234
+    wrapper.shutdown()
+    assert inner.shutdown_called is True
+
+
+def test_setup_otel_wraps_otlp_exporter_in_sanitiser(monkeypatch):
+    from opencg_shared import otel
+    from opencg_shared.otel import SanitisingSpanExporter, setup_otel
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    captured: list[TracerProvider] = []
+    monkeypatch.setattr(otel.trace, "set_tracer_provider", captured.append)
+    monkeypatch.setattr(otel.trace, "get_tracer_provider", lambda: otel.trace.ProxyTracerProvider())
+    monkeypatch.setattr(otel, "_SETUP_DONE", [])
+
+    setup_otel("test-svc", config_endpoint="http://127.0.0.1:4318")
+    assert len(captured) == 1
+    provider = captured[0]
+    try:
+        processors = provider._active_span_processor._span_processors
+        batch = [p for p in processors if isinstance(p, BatchSpanProcessor)]
+        assert len(batch) == 1
+        assert isinstance(batch[0].span_exporter, SanitisingSpanExporter)
+        assert isinstance(batch[0].span_exporter.inner, OTLPSpanExporter)
+    finally:
+        provider.shutdown()
+
+
+def test_policy_unavailable_counter_records_service_and_action():
+    before = _sample(
+        "opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"}
+    )
+    metrics.record_policy_unavailable("pipeline", "retrieve")
+    assert (
+        _sample("opencg_policy_unavailable_total", {"service": "pipeline", "action": "retrieve"})
+        == before + 1.0
+    )
+    assert metrics.POLICY_UNAVAILABLE._labelnames == ("service", "action")
+
+
+def test_connector_counters(tmp_path, monkeypatch):
+    metrics.record_ingestion_run(connector="fixture-m", status="succeeded", tombstoned=3)
+    metrics.record_ingestion_skip(connector="fixture-m", reason="fetch_error")
+    metrics.record_ingestion_skip(connector="fixture-m", reason="unsupported", count=2)
+    metrics.record_ingestion_retry(connector="fixture-m")
+    assert _sample("opencg_ingestion_tombstoned_total", {"connector": "fixture-m"}) == 3
+    assert (
+        _sample(
+            "opencg_ingestion_skipped_total", {"connector": "fixture-m", "reason": "unsupported"}
+        )
+        == 2
+    )
+    assert _sample("opencg_ingestion_retries_total", {"connector": "fixture-m"}) == 1
+
+    env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
+    code = (
+        "from opencg_shared import metrics as m;"
+        "m.record_ingestion_skip(connector='git', reason='outside_prefix');"
+        "m.record_ingestion_retry(connector='git');"
+        "m.record_ingestion_run(connector='git', status='succeeded', tombstoned=2)"
+    )
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    body = metrics.render_latest().decode()
+    assert 'opencg_ingestion_skipped_total{connector="git",reason="outside_prefix"} 1.0' in body
+    assert 'opencg_ingestion_retries_total{connector="git"} 1.0' in body
+    assert 'opencg_ingestion_tombstoned_total{connector="git"} 2.0' in body
+
+
+def test_document_link_counters():
+    """add-document-links D4: one import outcome, plus the links it added and removed."""
+    before_ok = _sample("opencg_document_link_writes_total", {"outcome": "ok"}) or 0
+    before_added = _sample("opencg_document_links_changed_total", {"change": "added"}) or 0
+    metrics.record_document_link_write("ok", added=3, removed=1)
+    metrics.record_document_link_write("stale")
+    assert _sample("opencg_document_link_writes_total", {"outcome": "ok"}) == before_ok + 1
+    assert _sample("opencg_document_link_writes_total", {"outcome": "stale"}) >= 1
+    assert _sample("opencg_document_links_changed_total", {"change": "added"}) == before_added + 3
+    assert _sample("opencg_document_links_changed_total", {"change": "removed"}) >= 1
+
+
+def test_record_intent_classification_only_labels_a_configured_intent():
+    def count(intent: str) -> float:
+        return _sample(
+            "opencg_intent_classifications_total",
+            {"tenant": "intent-test", "intent": intent, "outcome": "classified"},
+        )
+
+    lookup, none, billing = count("lookup"), count("none"), count("billing")
+    metrics.record_intent_classification("intent-test", "lookup", "classified")
+    metrics.record_intent_classification("intent-test", "billing", "classified")
+    metrics.record_intent_classification("intent-test", None, "classified")
+    assert count("lookup") == lookup + 1
+    assert count("none") == none + 2
+    assert count("billing") == billing
