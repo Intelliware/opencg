@@ -741,7 +741,15 @@ class AuditReplayResponse(BaseModel):
 
 SandboxBlockKind = Literal["system", "history", "question", "assistant", "tool_result"]
 SandboxEventName = Literal[
-    "start", "model_turn", "tool_call", "tool_result", "context", "answer", "usage", "error"
+    "start",
+    "model_turn",
+    "tool_call",
+    "tool_result",
+    "graph_context",
+    "context",
+    "answer",
+    "usage",
+    "error",
 ]
 
 
@@ -805,6 +813,85 @@ class SandboxFragment(ContextFragment):
     label: str
 
 
+class FragmentExplanation(BaseModel):
+    """Why retrieval returned one fragment (add-answer-sandbox D17).
+
+    Ranks count only candidates the caller may read (D18), from 1.
+    """
+
+    label: str
+    entity_id: str
+    final_rank: int
+    dense_rank: int | None = None
+    dense_score: float | None = None
+    lexical_rank: int | None = None
+    lexical_score: float | None = None
+    fused_score: float
+    rerank_score: float | None = None
+    # True when a newer version of this document replaced an older one in the result.
+    replaced_superseded: bool = False
+    tokens: int
+
+
+class RetrievalFunnel(BaseModel):
+    """Candidates through each retrieval stage, counted over what the caller may read."""
+
+    dense: int
+    lexical: int
+    fused: int
+    # Only for callers allowed `audit.search`; None otherwise.
+    entitlement_removed: int | None = None
+    superseded_removed: int = 0
+    beyond_top_k: int = 0
+    rerank_cut: int = 0
+    # Dropped by compression as a near-duplicate of a kept fragment.
+    duplicate_removed: int = 0
+    budget_cut: int = 0
+    budget_cut_titles: list[str] = Field(default_factory=list)
+    returned: int
+
+
+class RetrievalExplanation(BaseModel):
+    fragments: list[FragmentExplanation]
+    funnel: RetrievalFunnel
+
+
+GraphContextRole = Literal["used", "retrieval", "linked"]
+
+
+class GraphContextNode(BaseModel):
+    concept_id: str
+    name: str
+    kind: str | None = None
+    role: GraphContextRole
+    # used: the traverse_graph call that returned it, its start concept and depth.
+    call_id: str | None = None
+    start_concept_id: str | None = None
+    depth: int | None = None
+    # retrieval: the stage that added it.
+    stage: str | None = None
+    # linked: the labels of the fragments whose entities are its evidence.
+    fragments: list[str] = Field(default_factory=list)
+
+
+class GraphContextEdge(BaseModel):
+    edge_id: str
+    source: str
+    target: str
+    type: str
+    role: GraphContextRole
+    confirmed: bool
+
+
+class SandboxGraphContextEvent(BaseModel):
+    """The graph involved in the question so far (D15); capped at 40 nodes and 80 edges."""
+
+    nodes: list[GraphContextNode]
+    edges: list[GraphContextEdge]
+    omitted_nodes: int = 0
+    omitted_edges: int = 0
+
+
 class SandboxToolResultEvent(BaseModel):
     call_id: str
     tool: str
@@ -817,6 +904,8 @@ class SandboxToolResultEvent(BaseModel):
     audit_id: int | None = None
     correlation_id: str | None = None
     usage: UsageEnvelope | None = None
+    # Retrieval's explanation; for the trace only, never in `content` (D17).
+    explanation: RetrievalExplanation | None = None
 
 
 class SandboxContextBlock(BaseModel):

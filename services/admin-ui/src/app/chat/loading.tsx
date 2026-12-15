@@ -5,7 +5,7 @@ import { PAGES } from "@/lib/pages";
 export default function Loading() {
   return (
     <>
-      <PageHeader {...PAGES.sandbox} />
+      <PageHeader {...PAGES.chat} />
       <PageSkeleton variant="detail" />
     </>
   );

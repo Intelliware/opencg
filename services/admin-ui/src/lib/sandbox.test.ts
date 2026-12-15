@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { SandboxEvent, SandboxFragment } from "@opencg/shared";
 
-import { SandboxEventParser, answerSegments, fragmentsOf, readSandboxStream } from "./sandbox";
+import { EVENTS, EXPLANATIONS, GRAPH_ALL_ROLES, GRAPH_TYPICAL, READER_FUNNEL } from "@/components/fixtures-sandbox";
+import {
+  SandboxEventParser,
+  answerSegments,
+  fragmentExplanations,
+  fragmentsOf,
+  fragmentsOfNode,
+  nodeReason,
+  nodesOfFragment,
+  ordinal,
+  readSandboxStream,
+  selectionSentence,
+  turnView,
+} from "./sandbox";
 
 const frag = (label: string, entity_id: string): SandboxFragment => ({
   label,
@@ -88,5 +101,83 @@ describe("fragmentsOf", () => {
     });
     const events = [result([frag("F1", "a"), frag("F2", "b")]), result([frag("F2", "b"), frag("F3", "c")])];
     expect(fragmentsOf(events).map((f) => f.label)).toEqual(["F1", "F2", "F3"]);
+  });
+});
+
+describe("graph_context and explanations", () => {
+  const graph = { nodes: [], edges: [], omitted_nodes: 0, omitted_edges: 0 };
+
+  it("parses a graph_context event", () => {
+    const parser = new SandboxEventParser();
+    expect(parser.push(`event: graph_context\ndata: ${JSON.stringify(graph)}\n\n`)).toEqual([{ event: "graph_context", data: graph }]);
+  });
+
+  it("keeps the latest graph_context and each tool result's explanation", () => {
+    const first = { ...graph, omitted_nodes: 1 };
+    const view = turnView([
+      { event: "tool_result", data: { ...(EVENTS[3] as Extract<SandboxEvent, { event: "tool_result" }>).data, call_id: "t1" } },
+      { event: "graph_context", data: first },
+      { event: "graph_context", data: graph },
+    ]);
+    expect(view.graph).toEqual(graph);
+    expect([...view.explanations.keys()]).toEqual(["t1"]);
+    expect(turnView([]).graph).toBeNull();
+  });
+
+  it("indexes fragment explanations by label, first retrieval winning", () => {
+    const a = { ...EXPLANATIONS.bothLegs, final_rank: 1 };
+    const b = { ...EXPLANATIONS.bothLegs, final_rank: 2 };
+    const out = fragmentExplanations([{ fragments: [a], funnel: READER_FUNNEL }, { fragments: [b], funnel: READER_FUNNEL }]);
+    expect(out.get("F1")?.final_rank).toBe(1);
+  });
+});
+
+describe("ordinal", () => {
+  it.each([[1, "1st"], [2, "2nd"], [3, "3rd"], [4, "4th"], [11, "11th"], [12, "12th"], [21, "21st"], [112, "112th"]])("%i is %s", (n, text) => {
+    expect(ordinal(n)).toBe(text);
+  });
+});
+
+describe("selectionSentence", () => {
+  it("names both legs", () => {
+    expect(selectionSentence(EXPLANATIONS.bothLegs)).toBe("2nd by meaning (0.81), 1st by keywords; kept within the budget");
+  });
+
+  it("says what a missing leg means", () => {
+    expect(selectionSentence(EXPLANATIONS.denseOnly)).toBe("1st by meaning (0.88), no keyword match; kept within the budget");
+    expect(selectionSentence(EXPLANATIONS.keywordOnly)).toBe("Not found by meaning, 3rd by keywords; kept within the budget");
+  });
+
+  it("mentions the rerank and the superseded version", () => {
+    expect(selectionSentence(EXPLANATIONS.reranked)).toContain("reranked to 1st (0.94)");
+    expect(selectionSentence(EXPLANATIONS.superseded)).toContain("replaced an older version");
+  });
+});
+
+describe("nodeReason", () => {
+  const nodes = GRAPH_ALL_ROLES.nodes;
+  const byId = (id: string) => nodes.find((n) => n.concept_id === id)!;
+
+  it("resolves the start concept's name for a used node", () => {
+    expect(nodeReason(byId("c-laptop"), nodes)).toBe("The model asked for neighbours of Onboarding (depth 1)");
+  });
+
+  it("lists supporting fragments for a linked node", () => {
+    expect(nodeReason(byId("c-fees"), nodes)).toBe("Supported by F2 and F5");
+    expect(nodeReason(byId("c-checklist"), nodes)).toBe("Supported by F1 and F2");
+    expect(nodeReason(byId("c-wire"), nodes)).toBe("Supported by F2");
+  });
+
+  it("names the stage for a retrieval node", () => {
+    expect(nodeReason(byId("c-payroll"), nodes)).toBe("Added by retrieval (expansion)");
+  });
+});
+
+describe("node and fragment links", () => {
+  it("maps both ways", () => {
+    expect(nodesOfFragment(GRAPH_TYPICAL, "F2")).toEqual(["c-checklist", "c-wire", "c-fees"]);
+    expect(fragmentsOfNode(GRAPH_TYPICAL, "c-fees")).toEqual(["F2", "F5"]);
+    expect(nodesOfFragment(null, "F2")).toEqual([]);
+    expect(fragmentsOfNode(GRAPH_TYPICAL, "nope")).toEqual([]);
   });
 });

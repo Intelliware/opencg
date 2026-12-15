@@ -718,6 +718,78 @@ export interface SandboxFragment extends ContextFragment {
   label: string;
 }
 
+/** Why retrieval returned one fragment (D17). Ranks count only what the caller may read, from 1. */
+export interface FragmentExplanation {
+  label: string;
+  entity_id: string;
+  final_rank: number;
+  dense_rank: number | null;
+  dense_score: number | null;
+  lexical_rank: number | null;
+  lexical_score: number | null;
+  fused_score: number;
+  rerank_score: number | null;
+  /** True when a newer version of this document replaced an older one in the result. */
+  replaced_superseded: boolean;
+  tokens: number;
+}
+
+/** Candidates through each retrieval stage, counted over what the caller may read. */
+export interface RetrievalFunnel {
+  dense: number;
+  lexical: number;
+  fused: number;
+  /** Only for callers allowed `audit.search`; null otherwise. */
+  entitlement_removed: number | null;
+  superseded_removed: number;
+  beyond_top_k: number;
+  rerank_cut: number;
+  /** Dropped by compression as a near-duplicate of a kept fragment. */
+  duplicate_removed: number;
+  budget_cut: number;
+  budget_cut_titles: readonly string[];
+  returned: number;
+}
+
+export interface RetrievalExplanation {
+  fragments: readonly FragmentExplanation[];
+  funnel: RetrievalFunnel;
+}
+
+export type GraphContextRole = "used" | "retrieval" | "linked";
+
+export interface GraphContextNode {
+  concept_id: string;
+  name: string;
+  kind: string | null;
+  role: GraphContextRole;
+  /** used: the traverse_graph call that returned it, its start concept and depth. */
+  call_id: string | null;
+  start_concept_id: string | null;
+  depth: number | null;
+  /** retrieval: the stage that added it. */
+  stage: string | null;
+  /** linked: the labels of the fragments whose entities are its evidence. */
+  fragments: readonly string[];
+}
+
+export interface GraphContextEdge {
+  edge_id: string;
+  source: string;
+  target: string;
+  type: string;
+  role: GraphContextRole;
+  confirmed: boolean;
+}
+
+/** The graph involved in the question so far (D15); capped at 40 nodes and 80 edges. */
+export interface SandboxGraphContextEvent {
+  nodes: readonly GraphContextNode[];
+  edges: readonly GraphContextEdge[];
+  omitted_nodes: number;
+  omitted_edges: number;
+}
+
 export interface SandboxToolResultEvent {
   call_id: string;
   tool: string;
@@ -730,6 +802,8 @@ export interface SandboxToolResultEvent {
   audit_id: number | null;
   correlation_id: string | null;
   usage: UsageEnvelope | null;
+  /** Retrieval's explanation; for the trace only, never in `content` (D17). */
+  explanation?: RetrievalExplanation | null;
 }
 
 export interface SandboxContextBlock {
@@ -775,6 +849,7 @@ export type SandboxEvent =
   | { event: "model_turn"; data: SandboxModelTurnEvent }
   | { event: "tool_call"; data: SandboxToolCallEvent }
   | { event: "tool_result"; data: SandboxToolResultEvent }
+  | { event: "graph_context"; data: SandboxGraphContextEvent }
   | { event: "context"; data: SandboxContextEvent }
   | { event: "answer"; data: SandboxAnswerEvent }
   | { event: "usage"; data: SandboxUsageEvent }

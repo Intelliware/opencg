@@ -95,6 +95,7 @@ async def test_a_tool_call_then_an_answer():
         "model_turn",
         "tool_call",
         "tool_result",
+        "graph_context",
         "context",
         "model_turn",
         "usage",

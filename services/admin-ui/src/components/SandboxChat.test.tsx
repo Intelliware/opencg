@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTS } from "./fixtures-sandbox";
 import { SandboxChat } from "./SandboxChat";
 
+vi.mock("react-force-graph-2d", () => ({ default: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
 const sse = (events: typeof EVENTS) => events.map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`).join("");
@@ -80,5 +81,31 @@ describe("SandboxChat", () => {
     render(<SandboxChat />);
     await ask("hello");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  });
+
+  it("shows a reason under each source and the funnel at the top of the context window", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    render(<SandboxChat />);
+    await ask("How does onboarding work?");
+    fireEvent.click(await screen.findByRole("button", { name: "Show source F1" }));
+    expect(await screen.findByTestId("selection-reason")).toHaveTextContent("2nd by meaning (0.81), 1st by keywords");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Context window" }));
+    expect(await screen.findByRole("heading", { name: "How this context was built" })).toBeInTheDocument();
+  });
+
+  it("highlights a concept's fragments, and a fragment's concepts", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    render(<SandboxChat />);
+    await ask("How does onboarding work?");
+    await screen.findByTestId("answer-text");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Graph" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Buddy programme/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Sources" }));
+    await waitFor(() => expect(document.getElementById("fragment-F1")).toHaveAttribute("data-highlighted", "true"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show in graph: F1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Graph" }));
+    expect((await screen.findByRole("button", { name: /^Buddy programme/ })).closest("li")).toHaveAttribute("data-highlighted", "true");
+    expect(screen.getByRole("button", { name: /^Laptop policy/ }).closest("li")).not.toHaveAttribute("data-highlighted");
   });
 });

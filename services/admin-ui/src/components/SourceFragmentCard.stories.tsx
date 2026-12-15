@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 
-import { FRAGMENT } from "./fixtures-sandbox";
+import { EXPLANATIONS, FRAGMENT } from "./fixtures-sandbox";
 import { SourceFragmentCard } from "./SourceFragmentCard";
 
 const meta: Meta<typeof SourceFragmentCard> = {
@@ -18,3 +18,4 @@ export const Highlighted: Story = { args: { highlighted: true } };
 export const LongUri: Story = {
   args: { fragment: { ...FRAGMENT, source_uri: "git://example/a/very/long/path/that/keeps/going/and/going/and/going/handbook/onboarding.md" } },
 };
+export const WithReason: Story = { args: { reason: EXPLANATIONS.bothLegs, onSelect: () => {} } };

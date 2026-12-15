@@ -278,6 +278,18 @@ describe("toolResult (improve-retrieval-basics D7)", () => {
     expect(result._meta).toEqual({ "opencg/usage": usage, "opencg/final_context_hash": "h" });
   });
 
+  it("never carries a retrieval explanation to the model or _meta (add-answer-sandbox D17)", async () => {
+    const { toolResult } = await import("./server.js");
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [{ entity_id: "e1", text: "t" }],
+      explanation: { fragments: [], funnel: { dense: 1 } },
+      usage: { total_tokens_in: 3 },
+      final_context_hash: "h",
+    });
+    expect(JSON.stringify(result)).not.toContain("explanation");
+  });
+
   it("puts the pipeline's coverage in the text the model reads (add-answerability-check)", async () => {
     const { toolResult } = await import("./server.js");
     const usage = { total_tokens_in: 3, total_tokens_out: 0, total_latency_ms: 9, by_stage: [] };

@@ -117,7 +117,7 @@ async function main() {
     );
     process.exit(2);
   }
-  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/sandbox", "/connect", "/help"];
+  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/chat", "/connect", "/help"];
 
   const started = Date.now();
   await Promise.all(

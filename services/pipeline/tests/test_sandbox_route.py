@@ -70,6 +70,9 @@ class _Graph:
     async def traverse(self, **_kwargs):
         return None
 
+    async def concepts_by_evidence(self, **_kwargs):
+        return [], []
+
 
 class Setup:
     def __init__(
@@ -79,6 +82,7 @@ class Setup:
         opa: FakeOpa | None = None,
         sandbox: SandboxCfg | None = None,
         chat: bool = True,
+        graph: Any = None,
     ) -> None:
         app = app_module.app
         cfg = openCGConfig()
@@ -93,7 +97,7 @@ class Setup:
         app.state.vector = _Vector()
         app.state.embeddings = _Embeddings()
         app.state.audit = self.audit
-        app.state.graph = _Graph()
+        app.state.graph = graph or _Graph()
         app.state.sandbox_chat = self.chat
         app.state.sandbox_think = False
         app.state.sandbox_limiter = SandboxLimiter(

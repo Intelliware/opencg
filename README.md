@@ -220,10 +220,10 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/` | Overview: recent queries, entity and candidate-edge counts, connectors, top sources |
 | `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
 | `/vectors` | Search the catalogue by meaning, with score, source and snippet |
-| `/sandbox` | Ask a question and see how the answer was built: the model's tool calls, the context it read and the source of each citation |
 | `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
 | `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
+| `/chat` | Test: ask a question and see how the answer was built: the model's tool calls, the context it read, why each source was chosen, the graph behind it and the source of each citation |
 | `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
 
 Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.

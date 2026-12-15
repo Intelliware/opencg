@@ -6,7 +6,7 @@ This page explains how to find your way around openCG's admin UI, the web app at
 
 Every page has the same frame, so you always know where to look:
 
-- **The sidebar** on the left lists the eight pages in three groups: Overview, then Explore (Graph, Vectors, Ask, Entities), then Operate (Queries, Ingestion, Connect). The current page is highlighted.
+- **The sidebar** on the left lists the eight pages in four groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect), then Test (Chat). The current page is highlighted.
 - **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
 - **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
 - **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
@@ -20,37 +20,58 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
 | Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
-| Ask (`/sandbox`) | Ask a question in plain language and see how the answer was built: the tools the model called, the context it read and which document each citation came from |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
 | Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
 | Ingestion (`/ingestion`) | Check the connectors, follow recent runs and start a git ingestion run |
 | Connect (`/connect`) | Add openCG to your AI tool: one-click installs for Claude, VS Code and Cursor, and step-by-step instructions for every client |
+| Chat (`/chat`) | Ask a question in plain language and see how the answer was built: the tools the model called, the context it read, the graph behind it and which document each citation came from |
 | Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
-## Asking a question
+## Asking a question in Chat
 
-The Ask page shows how openCG builds an answer, so you can check where it came from. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
+The Chat page shows how openCG builds an answer, so you can check where it came from. It is the only page in the Test group of the sidebar. Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
 
 Before your first question the page offers three examples. Pick one, or write your own. The page shows these states instead of an answer when something stops it:
 
-- **Not set up:** the answer sandbox needs a chat model that supports tool calling. [`OPERATIONS.md`](./OPERATIONS.md#answer-sandbox) says how to turn it on.
+- **Not set up:** the chat page needs a chat model that supports tool calling. [`OPERATIONS.md`](./OPERATIONS.md#answer-sandbox) says how to turn it on.
 - **Hourly limit reached:** the page says how long to wait.
 - **Already running:** you can have one question in flight at a time.
 - **The model didn't answer:** the provider failed or timed out. Ask again.
 
 Answers are plain text. Markup in an answer shows as characters, never as formatting or links. Answers come from a model and can be wrong, so check the sources.
 
-Each answer has an inspector with three tabs. On a phone it opens as a full-screen sheet from the **Inspect** button.
+Each answer has an inspector with four tabs. On a phone it opens as a full-screen sheet from the **Inspect** button.
 
 | Tab | What it shows |
 |---|---|
 | Reasoning | Each model turn, tool call and tool result, in order. Open a step for its arguments and the exact text the model received. If the model returns its own reasoning, it appears here; openCG never writes one for it. |
-| Context window | Every block of the model's last call in order, with tokens by kind. |
-| Sources | The fragments the tools returned, grouped by tool call: label, title, source, URI, classification, score and tokens, marked cited or unused. Each links to its entity and to the audit record of the retrieval. |
+| Context window | How this context was built, then every block of the model's last call in order, with tokens by kind. |
+| Sources | The fragments the tools returned, grouped by tool call: label, title, source, URI, classification, score and tokens, marked cited or unused. Each has a one-sentence reason it was chosen. Each links to its entity and to the audit record of the retrieval. |
+| Graph | The knowledge-graph concepts and relationships involved in the answer, drawn as a map. |
 
 Click a citation such as `F1` in an answer to open Sources with that fragment highlighted. A citation with no matching fragment is marked with a question mark. Under each answer you see the model, tokens, estimated cost and time, and **Copy trace** copies every event as JSON. **New conversation** clears the history. The conversation lives in your browser tab only, so a reload clears it. The pipeline keeps the audit rows of the retrievals and no transcript.
+
+### Why a source was chosen
+
+Under each source in the Sources tab, one sentence says why retrieval kept it, for example "2nd by meaning (0.81), 1st by keywords; kept within the budget". The sentence is labelled "Computed by openCG": openCG writes it from the retrieval's own ranks and scores, and the model never sees it or writes it.
+
+### How this context was built
+
+At the top of the Context window tab, a funnel counts the candidates at each retrieval stage, from the searches by meaning and by keywords, through merging, to what was returned. It also counts what was dropped and why: replaced by a newer version, beyond the top results, cut by reranking, near-duplicates, and cut to fit the token budget (with the titles). A count for content removed by access rules appears only if you are an administrator. Every count covers only what your account may read, so no number reveals content you can't see.
+
+### Reading the Graph tab
+
+The Graph tab draws the concepts and relationships behind an answer. Each concept has one of three roles, labelled in the tab:
+
+| Role | What it means |
+|---|---|
+| Used by the model | Concepts the model's own graph-traversal calls returned |
+| Added by retrieval | Concepts retrieval added by itself. This is always empty today, because retrieval doesn't use the graph yet |
+| Linked to your sources (not used to build this answer) | Concepts whose evidence is one of the fragments in the context. They show what the graph knows about your sources, not what shaped the answer |
+
+Beside the map, a list of the same concepts works with the keyboard; each entry links to that concept on the Graph page. Concepts and relationships follow the same access rules as the Graph page, and a very large result is trimmed with a note saying how many were left out.
 
 ## Connecting an AI tool
 
@@ -88,11 +109,11 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `G` then `O` | Go to Overview |
 | `G` then `G` | Go to Graph |
 | `G` then `V` | Go to Vectors |
-| `G` then `A` | Go to Ask |
 | `G` then `E` | Go to Entities |
 | `G` then `Q` | Go to Queries |
 | `G` then `I` | Go to Ingestion |
 | `G` then `C` | Go to Connect |
+| `G` then `T` | Go to Chat |
 | `G` then `H` | Go to Help and status |
 | `/` | Focus the page's search field |
 | `[` | Collapse or expand the sidebar |

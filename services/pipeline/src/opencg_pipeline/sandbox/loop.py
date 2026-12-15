@@ -17,9 +17,11 @@ from opencg_shared import ContextFragment, StageUsage, UsageEnvelope, summarise_
 from opencg_shared.config import SandboxCfg
 from opencg_shared.metrics import record_sandbox_turn, record_stage_tokens
 from opencg_shared.types import (
+    RetrievalExplanation,
     SandboxContextBlock,
     SandboxContextEvent,
     SandboxErrorEvent,
+    SandboxFragment,
     SandboxHistoryTurn,
     SandboxLimits,
     SandboxModelTurnEvent,
@@ -33,6 +35,7 @@ from pydantic import BaseModel
 
 from opencg_pipeline.providers import ChatTurn, ToolCall
 from opencg_pipeline.sandbox.citations import FragmentLabels, build_answer, render_fragments
+from opencg_pipeline.sandbox.graph_context import GraphContext, LinkLookup, TraversalResult
 from opencg_pipeline.sandbox.prompt import FINAL_INSTRUCTION, PROMPT_VERSION, SYSTEM_PROMPT
 from opencg_pipeline.sandbox.tools import ToolSpec
 from opencg_pipeline.util import estimate_tokens
@@ -70,6 +73,10 @@ class ToolOutcome:
     audit_id: int | None = None
     correlation_id: str | None = None
     usage: UsageEnvelope | None = None
+    # For the trace only: retrieval's explanation (keyed by entity; the loop adds the
+    # labels) and a traversal's start, depth and entitled result.
+    explanation: RetrievalExplanation | None = None
+    traversal: TraversalResult | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -130,6 +137,7 @@ async def run_question(
     tenant: str,
     think: bool,
     tokens_per_char: float = 0.25,
+    graph_lookup: LinkLookup | None = None,
 ) -> AsyncIterator[Event]:
     """Yield `(event name, payload)` pairs; the first is `start`, the last `answer` or `error`."""
     tool_names = [t.name for t in tools]
@@ -161,6 +169,7 @@ async def run_question(
     window.add({"role": "user", "content": question}, "question", question)
 
     labels = FragmentLabels()
+    graph = GraphContext(graph_lookup)
     model_stages: list[StageUsage] = []
     tool_stages: dict[str, StageUsage] = {}
     calls_run = 0
@@ -313,10 +322,13 @@ async def run_question(
                     outcome = await run_tool(call.name, call.arguments)
 
             fragments = []
+            explanation = None
             content = outcome.content
             if outcome.ok and outcome.fragments is not None:
                 fragments = labels.label(outcome.fragments)
                 content = render_fragments(fragments)
+                if outcome.explanation is not None:
+                    explanation = _labelled(outcome.explanation, fragments)
             if outcome.usage is not None:
                 for st in outcome.usage.by_stage:
                     _add_stage(tool_stages, st)
@@ -336,10 +348,33 @@ async def run_question(
                     audit_id=outcome.audit_id,
                     correlation_id=outcome.correlation_id,
                     usage=outcome.usage,
+                    explanation=explanation,
                 ),
             )
+            if outcome.ok and (fragments or outcome.traversal is not None):
+                yield (
+                    "graph_context",
+                    await graph.add(
+                        call_id=call.id, fragments=fragments, traversal=outcome.traversal
+                    ),
+                )
         if calls_run >= sandbox_cfg.max_tool_calls:
             offer_tools = False
+
+
+def _labelled(
+    explanation: RetrievalExplanation, fragments: list[SandboxFragment]
+) -> RetrievalExplanation:
+    """The explanation with each fragment's label from the sandbox's own labelling."""
+    label_of = {f.entity_id: f.label for f in fragments}
+    return explanation.model_copy(
+        update={
+            "fragments": [
+                f.model_copy(update={"label": label_of.get(f.entity_id, f.label)})
+                for f in explanation.fragments
+            ]
+        }
+    )
 
 
 def _add_stage(acc: dict[str, StageUsage], st: StageUsage) -> None:

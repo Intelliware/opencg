@@ -40,13 +40,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/graph", label: "Graph", icon: Waypoints, goKey: "g" },
       { href: "/vectors", label: "Vectors", icon: Search, goKey: "v" },
-      {
-        href: "/sandbox",
-        label: "Ask",
-        icon: MessageSquareText,
-        goKey: "a",
-        keywords: ["ask a question", "chat", "sandbox", "answer", "model"],
-      },
       { href: "/entities", label: "Entities", icon: Database, goKey: "e" },
     ],
   },
@@ -64,13 +57,25 @@ export const NAV_GROUPS: NavGroup[] = [
       },
     ],
   },
+  {
+    label: "Test",
+    items: [
+      {
+        href: "/chat",
+        label: "Chat",
+        icon: MessageSquareText,
+        goKey: "t",
+        keywords: ["ask a question", "chat", "ask", "sandbox", "answer", "model"],
+      },
+    ],
+  },
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /**
  * Help is reachable by `G H` and from the palette, but it is not a sidebar
- * link: the sidebar holds exactly the seven pages.
+ * link: the sidebar holds exactly the eight pages.
  */
 export const HELP_ITEM: NavItem = { href: "/help", label: "Help and status", icon: CircleHelp, goKey: "h" };
 

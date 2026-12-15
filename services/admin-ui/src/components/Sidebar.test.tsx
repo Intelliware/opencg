@@ -8,7 +8,7 @@ vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme: vi
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const PAGES = ["Overview", "Graph", "Vectors", "Ask", "Entities", "Queries", "Ingestion", "Connect"];
+const PAGES = ["Overview", "Graph", "Vectors", "Entities", "Queries", "Ingestion", "Connect", "Chat"];
 
 function show(props: SidebarProps = {}) {
   return render(
@@ -26,10 +26,11 @@ describe("Sidebar navigation", () => {
     expect(linkNames()).toEqual(PAGES);
   });
 
-  it("groups them under Explore and Operate without adding a link", () => {
+  it("groups them under Explore, Operate and Test without adding a link", () => {
     show();
     expect(screen.getByRole("list", { name: "Explore" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Operate" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Test" })).toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(PAGES.length);
   });
 

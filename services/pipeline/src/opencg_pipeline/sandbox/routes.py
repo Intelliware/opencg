@@ -24,6 +24,8 @@ from opencg_shared.types import SandboxChatRequest, SandboxErrorEvent
 from pydantic import ValidationError
 
 from opencg_pipeline import security
+from opencg_pipeline.sandbox.graph_context import TraversalResult
+from opencg_pipeline.sandbox.graph_links import linked_graph
 from opencg_pipeline.sandbox.limits import Busy, LimiterUnavailable, RateLimited
 from opencg_pipeline.sandbox.loop import ToolOutcome, run_question
 from opencg_pipeline.sandbox.tools import TOOL_ACTIONS, offered_tools
@@ -115,6 +117,9 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
     async def run_tool(name: str, args: dict[str, Any]) -> ToolOutcome:
         return await _run_tool(request, cid, name, args)
 
+    async def graph_lookup(entity_ids: list[str], known_concept_ids: list[str]):
+        return await linked_graph(request, entity_ids, known_concept_ids)
+
     async def stream() -> AsyncIterator[str]:
         try:
             async for name, payload in run_question(
@@ -128,6 +133,7 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
                 tenant=ident.tenant,
                 think=bool(getattr(state, "sandbox_think", False)),
                 tokens_per_char=state.cfg.retrieval.tokens_per_char,
+                graph_lookup=graph_lookup,
             ):
                 yield _sse(name, payload)
         except Exception:
@@ -240,7 +246,9 @@ async def _retrieve_tool(request: Request, cid: str, args: dict[str, Any]) -> To
             record_request(tool=TOOL, outcome="error")
         return denied
     try:
-        response, audit_id = await app_module.retrieve_audited(req, request, filters)
+        response, audit_id, explanation = await app_module.retrieve_audited(
+            req, request, filters, explain=True
+        )
     except HTTPException as exc:
         record_request(tool=TOOL, outcome="error")
         detail = exc.detail if isinstance(exc.detail, dict) else {}
@@ -254,6 +262,7 @@ async def _retrieve_tool(request: Request, cid: str, args: dict[str, Any]) -> To
         audit_id=audit_id,
         correlation_id=response.correlation_id,
         usage=response.usage,
+        explanation=explanation,
     )
 
 
@@ -301,4 +310,11 @@ async def _traverse_tool(request: Request, cid: str, args: dict[str, Any]) -> To
         if exc.status_code == 404:
             return _error("concept_not_found", f"concept not found: {concept_id}")
         return _error("invalid_arguments", str(exc.detail))
-    return ToolOutcome(ok=True, content=json.dumps(result.model_dump(mode="json"), indent=1))
+    dumped = result.model_dump(mode="json")
+    return ToolOutcome(
+        ok=True,
+        content=json.dumps(dumped, indent=1),
+        traversal=TraversalResult(
+            start_concept_id=concept_id, depth=depth, nodes=dumped["nodes"], edges=dumped["edges"]
+        ),
+    )

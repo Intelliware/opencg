@@ -34,6 +34,7 @@ from opencg_shared.auth import Authenticator, settings_from_env, startup_checks
 from opencg_shared.authz import OpaClient, PolicyUnavailable
 from opencg_shared.logs import configure_logging, request_log_middleware
 from opencg_shared.metrics import FEEDBACK, observe_stage, record_profile_mismatch
+from opencg_shared.types import RetrievalExplanation
 from opentelemetry import trace
 from starlette.datastructures import State
 from starlette.routing import Route
@@ -60,6 +61,7 @@ from opencg_pipeline.stages import (
     supersession,
     usage_boost,
 )
+from opencg_pipeline.stages.explain import build as build_explanation
 from opencg_pipeline.storage import audit_partitions, schema
 from opencg_pipeline.storage.audit import AuditStore
 from opencg_pipeline.storage.catalog import CatalogStore
@@ -337,6 +339,8 @@ class RetrievalCoreResult:
     filters: dict[str, list[str]]
     context_hash: str
     model_versions: dict
+    # Why each fragment was returned, when the in-process caller asked (add-answer-sandbox D17).
+    explanation: RetrievalExplanation | None = None
 
 
 class _EntitlePolicyUnavailable(PolicyUnavailable):
@@ -359,6 +363,7 @@ async def retrieve_core(
     include_superseded: bool = False,
     stage: str = "hybrid_retrieval",
     plan: intent.RetrievalPlan | None = None,
+    explain: bool = False,
 ) -> RetrievalCoreResult:
     """Run hybrid retrieval -> entitle -> assemble without writing an audit row."""
     cfg: openCGConfig = state.cfg
@@ -579,6 +584,19 @@ async def retrieve_core(
     }
     _annotate_decisions(by_id, reranked, compressed)
     decisions = _ordered_decisions(by_id, candidates)
+    explanation: RetrievalExplanation | None = None
+    if explain:
+        may_search = await _may_search_audit(state, ident, auth_method)
+        explanation = build_explanation(
+            candidates=candidates,
+            denied=ent.denied,
+            decisions=decisions,
+            kept=kept,
+            rerank_scores=reranked.scores if reranked else {},
+            sup=sup,
+            tokens_per_char=cfg.retrieval.tokens_per_char,
+            entitlement_removed=len(ent.denied) if may_search else None,
+        )
 
     fragments = [
         ContextFragment(
@@ -638,22 +656,43 @@ async def retrieve_core(
         filters=filters,
         context_hash=context_hash,
         model_versions=model_versions,
+        explanation=explanation,
     )
+
+
+async def _may_search_audit(state: State, ident: IdentityContext, auth_method: str) -> bool:
+    """Whether the caller is allowed `audit.search` (admins by default), the decision
+    `/audit/search` uses. False when the policy can't say: the entitlement count stays
+    hidden."""
+    try:
+        decision = await state.opa.decide(
+            identity=ident, auth_method=auth_method, action="audit.search"
+        )
+    except PolicyUnavailable as exc:
+        log.warning("audit.search check for the retrieval explanation failed: %s", exc)
+        return False
+    return decision.allow
 
 
 async def _retrieve(
     req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
 ) -> RetrievalResponse:
-    response, _audit_id = await retrieve_audited(req, request, filters)
+    response, _audit_id, _ = await retrieve_audited(req, request, filters)
     return response
 
 
 async def retrieve_audited(
-    req: RetrievalRequest, request: Request, filters: dict[str, list[str]]
-) -> tuple[RetrievalResponse, int]:
-    """Run retrieval as the request's caller; return the response and its audit row's ID.
+    req: RetrievalRequest,
+    request: Request,
+    filters: dict[str, list[str]],
+    *,
+    explain: bool = False,
+) -> tuple[RetrievalResponse, int, RetrievalExplanation | None]:
+    """Run retrieval as the request's caller; return the response, its audit row's ID and,
+    when `explain` is set, why each fragment was returned (add-answer-sandbox D17).
 
-    `/retrieve` and the answer sandbox's `retrieve_for_context` tool both run this.
+    `/retrieve` and the answer sandbox's `retrieve_for_context` tool both run this. Only
+    in-process callers can ask for the explanation; it never changes the response.
     """
     cfg: openCGConfig = app.state.cfg
     catalog: CatalogStore = app.state.catalog
@@ -727,6 +766,7 @@ async def retrieve_audited(
                 include_superseded=req.include_superseded,
                 stage="hybrid_retrieval",
                 plan=intent_out.plan if intent_out else None,
+                explain=explain,
             )
         except _EntitlePolicyUnavailable as exc:
             await _write_error_audit(
@@ -853,7 +893,7 @@ async def retrieve_audited(
             coverage=answerability,
             routing=routed.routing,
         )
-        return response, audit_id
+        return response, audit_id, core.explanation
 
 
 def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:

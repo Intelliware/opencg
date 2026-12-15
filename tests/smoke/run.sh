@@ -651,8 +651,20 @@ assert "F1" in cited, answer
 results = [data for name, data in events if name == "tool_result" and data["outcome"] == "ok"]
 f1 = [f for r in results for f in r["fragments"] if f["label"] == "F1"]
 assert f1 and f1[0]["entity_id"] == cited["F1"]["entity_id"], (f1, cited)
+# Retrieval explains itself in the trace, by fragment label; the smoke corpus may link no concepts.
+explanation = results[0]["explanation"]
+assert explanation, results[0]
+assert [f["label"] for f in explanation["fragments"]] == [f["label"] for f in results[0]["fragments"]]
+assert explanation["fragments"][0]["final_rank"] == 1, explanation
+assert explanation["funnel"]["returned"] == len(results[0]["fragments"]), explanation
+assert "explanation" not in results[0]["content"] and "funnel" not in results[0]["content"]
+graph = [data for name, data in events if name == "graph_context"]
+assert graph, names
+assert set(graph[0]) >= {"nodes", "edges", "omitted_nodes", "omitted_edges"}, graph[0]
+assert not any(n["role"] == "retrieval" for n in graph[0]["nodes"]), graph[0]
+assert names.index("graph_context") == names.index("tool_result") + 1, names
 print(results[0]["audit_id"], events[0][1]["correlation_id"])
-')" || fail "sandbox trace did not end in an answer whose F1 resolves"
+')" || fail "sandbox trace did not end in an answer whose F1 resolves, with an explanation and a graph_context event"
 read -r SANDBOX_AUDIT_ID SANDBOX_CID <<<"$SANDBOX_AUDIT"
 acurl -fsS "$PIPELINE_URL/audit/$SANDBOX_AUDIT_ID" | python3 -c '
 import json, sys
@@ -660,7 +672,7 @@ row = json.load(sys.stdin)
 assert row["tool"] == "sandbox", row["tool"]
 assert row["correlation_id"] == sys.argv[1], (row["correlation_id"], sys.argv[1])
 ' "$SANDBOX_CID" || fail "sandbox retrieval audit row missing or not tagged tool=sandbox"
-pass "sandbox answered citing [F1]; its retrieval is audited with tool=sandbox ($SANDBOX_CID)"
+pass "sandbox answered citing [F1] with an explained retrieval and a graph_context event; its retrieval is audited with tool=sandbox ($SANDBOX_CID)"
 
 say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
 SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
