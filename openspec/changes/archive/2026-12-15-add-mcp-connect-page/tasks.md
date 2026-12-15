@@ -33,5 +33,13 @@
 ## 6. Archive
 
 - [ ] 6.1 Get the owner's acceptance of a walkthrough of the page in both modes and both themes, at 1440 px and 360 px
-- [ ] 6.2 After `redesign-admin-ui` is archived, turn "Reaching the connection page" into MODIFIED deltas of "App shell with sidebar navigation", "Every primary action is in the command palette" and "Documented keyboard shortcuts". Verify with `openspec validate add-mcp-connect-page --strict`
-- [ ] 6.3 Run `openspec archive add-mcp-connect-page` and delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap`
+- [x] 6.2 After `redesign-admin-ui` is archived, turn "Reaching the connection page" into MODIFIED deltas of "App shell with sidebar navigation", "Every primary action is in the command palette" and "Documented keyboard shortcuts". Verify with `openspec validate add-mcp-connect-page --strict` (Done: "Reaching the connection page" became MODIFIED blocks of "App shell with sidebar navigation", "Every primary action is in the command palette" and "Documented keyboard shortcuts", plus "Help and status page" for its `/help` clause; `openspec validate add-mcp-connect-page --strict` passes.)
+- [x] 6.3 Run `openspec archive add-mcp-connect-page` and delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap` (Done: archived on 2026-12-15.)
+
+## Disposition at archive (2026-12-15)
+
+| Task | Disposition |
+|---|---|
+| 6.1 Owner walkthrough in both modes and themes, at 1440 px and 360 px | Carried to roadmap `run-live-stack-checks` |
+| 6.2 MODIFIED deltas after `redesign-admin-ui`'s archive | "Reaching the connection page" became MODIFIED blocks of "App shell with sidebar navigation", "Every primary action is in the command palette" and "Documented keyboard shortcuts", plus "Help and status page" for its `/help` clause; `openspec validate add-mcp-connect-page --strict` passes |
+| 6.3 Archive | Done |

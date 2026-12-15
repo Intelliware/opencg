@@ -160,29 +160,6 @@ This item runs gemma4:31b only (the owner decided on 2026-12-07 not to use an An
 
 **Scope:** configure an external MCP server for structured data. Return a routing hint, or forward the question, when coverage shows a data question. Identity is propagated; nothing is forwarded without configuration. Shown as a joint demo with auto-ontology, not a contest: SQL accuracy is its lane.
 
-### redesign-admin-ui
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** admin-ui
-- **Depends on:** add-identity-and-opa, upgrade-admin-ui-next-16
-- **Source:** owner request (2026-12-02): "make sure the UI for the admin is modern, sleek, and intuitive to use"; Linear as the look-and-feel reference
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/redesign-admin-ui/proposal.md)
-
-**Problem:** the admin UI works but does not feel finished. Page titles are three different sizes (three pages render theirs as body text, and both detail pages have none), no page shows anything while it loads, a stopped pipeline looks like an empty catalogue, empty states point to `make` commands, and there is no keyboard path through the app. Colours are hard-coded in two separate palettes, so the themes drift. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it, and the comparison demo is shown in this UI.
-
-**Scope:** the first of five slices of the redesign:
-- design tokens for both themes;
-- a slim app shell with the openCG logo, a command palette and keyboard shortcuts;
-- one page frame for every route (header, loading skeleton, error and not-found states);
-- a compact mode banner and user menu;
-- an offline help and status page;
-- small label, target-size and overflow fixes on the other pages;
-- accessibility (WCAG 2.2 AA), layout-stability and responsive checks in e2e and Storybook.
-
-Page bodies keep their layout until the follow-up slices; the overview only gets the page header and a loading skeleton. Accessibility exceptions for those bodies may sit in a checked-in list that the follow-ups empty.
-
 ### redesign-admin-overview
 
 - **Status:** ready
@@ -281,7 +258,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 - **Status:** ready
 - **Size:** M
-- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark, ingestion, model-providers, entitlement-audit, observability, knowledge-graph, deployment, documentation, answer-sandbox, agent-sandbox
+- **Capabilities:** identity-access, retrieval-pipeline, showcase-packs, demo-corpus, benchmark, ingestion, model-providers, entitlement-audit, observability, knowledge-graph, deployment, documentation, answer-sandbox, agent-sandbox, admin-ui
 - **Depends on:** none
 - **Source:** carried from the archived changes' unticked verification tasks (2026-12-08, 2026-12-13, 2026-12-15)
 
@@ -320,6 +297,8 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - `add-contributor-guides` 5.2: walk `docs/CONNECTORS.md` and `docs/MODEL_PROVIDERS.md` end to end against the code and fix any step that doesn't match.
 - `add-answer-sandbox` 8.2–8.6 and 15.3 (paid, Ollama Cloud): on the demo stack, for 10 questions the Chat page's Sources equal `/retrieve`'s fragments for the same query and identity and the audit rows match; 10 questions as `demo-reader` near confidential topics show no confidential fragment in any event; every `[Fn]` resolves or is listed as unknown. Record the spend. The owner checks that "which document did this answer come from?" is answerable from the page alone, and walks through the page in both themes and at phone width.
 - `add-agent-sandbox` 7.3 and 7.4 (paid, Ollama Cloud): on the demo stack, 10 goals as `alice` and `bob`; record how often gemma4:31b states a plan and intents, the citation results and the spend. The owner walks through the Agent page in both themes and at phone width.
+- `redesign-admin-ui` 8.2, 5.6 and 8.3: `OPENCG_TEST_AUTH_MODE=none make smoke` and `make e2e` pass, including the user-menu and keyboard specs; the full `make hydration-stress` (7 × 30) exits 0 against the production admin UI image on a seeded stack, with half the browsers collapsed. Attach its JSON summary.
+- `redesign-admin-ui` 8.5 and `add-mcp-connect-page` 6.1: the owner walks through the shell, palette, shortcuts, page frame, help page and the Connect page (both auth modes) in both themes, at 1440 px and at phone width, and accepts them or moves the findings to roadmap items.
 - CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`. A dispatched run on `development` at `1956ec0d` (run 49646261738, 2026-12-15) already passed them.
 
 ### add-document-upload
@@ -365,20 +344,6 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 **Problem:** outside `dev` and `test` the bundled Keycloak refuses anonymous client registration, so every operator creates MCP clients by hand. claude.ai can't register itself even in `dev`, because its callback isn't a local address, and some MCP clients can't be given a client ID at all.
 
 **Scope:** ship pre-registered MCP clients in the committed realm, off by default: a public client for local tools (Claude Code, Cursor) and a confidential one for claude.ai and Claude Desktop's connectors, with standard flow only, PKCE `S256` and full scope off. An operator turns one on and sets its redirect URIs and, for claude.ai, its secret. Document which MCP clients can use them, and update the manual steps in OPERATIONS and MCP.
-
-### add-mcp-connect-page
-
-- **Status:** in-progress
-- **Size:** M
-- **Capabilities:** admin-ui
-- **Depends on:** redesign-admin-ui, restrict-dynamic-client-registration
-- **Source:** owner request (2026-12-13)
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-mcp-connect-page/proposal.md)
-
-**Problem:** connecting an AI tool is the first thing a new user does, and the admin UI covers it in one short section of `/help`: three clients, the URL, no client-ID steps and nothing for claude.ai or VS Code. The full steps live in `docs/MCP.md`, which the admin UI can't serve (it may run air-gapped), and the user has to work out which of its variants fits their deployment's sign-in mode, environment and address.
-
-**Scope:** a `/connect` page in the admin UI with per-client instructions for Claude Code, Claude Desktop, Cursor, VS Code, claude.ai, ChatGPT and other MCP clients, each with this deployment's MCP URL filled in and a copy button, and a one-click install button wherever the client has an install link (claude.ai, VS Code, Cursor; ChatGPT has none, so its button opens its plugins page with the values ready to paste). The steps follow the deployment's sign-in mode and environment: open-mode warnings and dev API keys, OAuth sign-in steps, and client-ID variants filled in from fields that never leave the browser. claude.ai is flagged when the address isn't public HTTPS. The page is reached from the sidebar, the palette, a `G` then `C` shortcut and `/help`, whose connect section shrinks to the URL and a link. `docs/MCP.md` gains VS Code. No pipeline or MCP server change.
 
 ### fix-concept-tombstone-consistency
 

@@ -72,7 +72,7 @@
   - Write stories for both modes.
 
   Verify with vitest for the mode-specific items and the form `action`
-- [ ] 3.5 Update the tests for the user menu:
+- [x] 3.5 Update the tests for the user menu: (Done: the tests are updated, and `auth.spec.ts`, `navigation.spec.ts` and `Sidebar.test.tsx` passed in `oidc` mode in CI run 49646261738; the `none`-mode e2e run is carried with 8.2.)
   - `e2e/auth.spec.ts:39,84,103` and `e2e/global-setup.ts:44` keep `getByLabel("Signed in as …")`, now matching only the trigger. Check that each resolves to exactly one element;
   - `Sidebar.test.tsx` opens the menu before asserting Sign out and the form;
   - `e2e/auth.spec.ts:57` opens the user menu, then chooses Sign out;
@@ -102,7 +102,7 @@
   - `data-page-search` goes on the vector query input, the map's `ConceptSearch` input and the Concepts tab's search.
 
   Verified by 4.7
-- [ ] 4.7 Add `e2e/keyboard.spec.ts`, verified with `make e2e`. It checks:
+- [x] 4.7 Add `e2e/keyboard.spec.ts`, verified with `make e2e`. It checks: (Done: all of `keyboard.spec.ts`, including Sign out from the palette, passed in `oidc` mode in CI run 49646261738; the `none`-mode run is carried with 8.2.)
   - **the palette:** open, filter and run; `Esc` restores focus; `⌘K` works in a field; no network request of any kind (document, script, fetch or prefetch) when it opens and filters; focus isn't returned to the opener after a command; "Start a git ingestion run" focuses the field from another page and from `/ingestion`; two vector hand-offs in a row from `/vectors` each show their own results; a repeated hand-off replaces a search typed in the form since; the palette's Close button closes it and restores focus; "Keyboard shortcuts" from the palette, then `Esc`, returns focus to the sidebar button; each hand-off lands as the spec says; Sign out from the palette (`oidc`);
   - **shortcuts:** each `G` sequence, including `G H`; `/` on `/vectors` and on `/graph` (map tab); `?`; `[`, with a collapsed reload and no hydration warning;
   - **safety:** typing `ge` in a field doesn't navigate; the off switch survives a reload.
@@ -198,10 +198,10 @@ Left for phase 8 (8.2), because the shared stack is in use for the owner's hands
 
 ## 8. Verification
 
-- [ ] 8.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout. Compare `.next/diagnostics/route-bundle-stats.json` with the same file built from `main` (Next 16 no longer prints per-route First Load JS), and explain any route's growth over 10% in the pull request
+- [x] 8.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout. Compare `.next/diagnostics/route-bundle-stats.json` with the same file built from `main` (Next 16 no longer prints per-route First Load JS), and explain any route's growth over 10% in the pull request (Done: lint, typecheck, test and `build-storybook` (via `storybook-a11y`) passed in CI run 49646261738, and `next build` succeeded from a clean checkout on 2026-12-15. Against `main` just before the redesign merged (`bf51fb78`), first-load JS grew on every route by about 130 KB uncompressed, 44 KB gzipped (`/entities` 554 to 684 KB, +23%; `/` 957 to 1087 KB, +14%; `/graph` 628 to 741 KB, +18%). The growth is the shell itself: the statically imported command palette (`cmdk` in a Radix Dialog, about 67 KB, imported statically by design D5 so that opening it makes no network request, which `keyboard.spec.ts` asserts), the user menu (Radix DropdownMenu with its popper, about 50 KB), the shortcuts dialog and the shell components. The rest of `development` adds under 1% beyond current `main`.)
 - [ ] 8.2 `make smoke` and `make e2e` pass against a live stack in the default `oidc` test mode and with `OPENCG_TEST_AUTH_MODE=none`
 - [ ] 8.3 The full `make hydration-stress` (7 browsers × 30 cycles) exits 0 against the production admin UI image again: no hydration or console errors, and no stuck sidebar or row navigations
-- [ ] 8.4 `make check-docs`, `make check-roadmap`, `make check-agent-guides` and `openspec validate redesign-admin-ui --strict` pass
+- [x] 8.4 `make check-docs`, `make check-roadmap`, `make check-agent-guides` and `openspec validate redesign-admin-ui --strict` pass (Done: `check-docs`, `check-roadmap`, `check-agent-guides` and `openspec-validate` passed in CI run 49646261738.)
 - [ ] 8.5 The owner walks through the shell, palette, shortcuts, page frame and help page in both themes and at phone width, and accepts it, or the findings are fixed or moved to a follow-up item
 
 ## Workflow follow-up
@@ -209,3 +209,16 @@ Left for phase 8 (8.2), because the shared stack is in use for the owner's hands
 - Archive this change after `add-identity-and-opa` and `upgrade-admin-ui-next-16` are archived. This change modifies two of `add-identity-and-opa`'s admin-ui requirements and `upgrade-admin-ui-next-16`'s e2e-suite requirement, and `openspec archive` refuses it until they are in the baseline.
 - The pull request that runs `openspec archive redesign-admin-ui` deletes the `redesign-admin-ui` item from `ROADMAP.md`.
 - After it ships, `redesign-admin-overview`, `redesign-admin-data-pages`, `redesign-admin-graph-and-vectors` and `add-permission-aware-admin-actions` can start, in any order. The three redesign slices empty their routes from `e2e/a11y-exceptions.ts`, and `redesign-admin-overview` also removes `BreakdownCard`'s story entries.
+
+## Disposition at archive (2026-12-15)
+
+| Task | Disposition |
+|---|---|
+| 3.5 User-menu test updates | The tests are updated, and `auth.spec.ts`, `navigation.spec.ts` and `Sidebar.test.tsx` passed in `oidc` mode in CI run 49646261738; the `none`-mode e2e run is carried with 8.2 |
+| 4.7 `e2e/keyboard.spec.ts` | All of `keyboard.spec.ts`, including Sign out from the palette, passed in `oidc` mode in CI run 49646261738; the `none`-mode run is carried with 8.2 |
+| 5.6 Hydration-stress checkpoint on the production image | Script changes done and the 7 × 30 run passed on a stub; the run against the production image on a seeded stack is carried to roadmap `run-live-stack-checks` with 8.3 |
+| 8.1 Clean-checkout builds and bundle comparison | Lint, typecheck, test and `build-storybook` (via `storybook-a11y`) passed in CI run 49646261738, and `next build` succeeded from a clean checkout on 2026-12-15. Against `main` just before the redesign merged (`bf51fb78`), first-load JS grew on every route by about 130 KB uncompressed, 44 KB gzipped (`/entities` 554 to 684 KB, +23%; `/` 957 to 1087 KB, +14%; `/graph` 628 to 741 KB, +18%). The growth is the shell itself: the statically imported command palette (`cmdk` in a Radix Dialog, about 67 KB, imported statically by design D5 so that opening it makes no network request, which `keyboard.spec.ts` asserts), the user menu (Radix DropdownMenu with its popper, about 50 KB), the shortcuts dialog and the shell components. The rest of `development` adds under 1% beyond current `main` |
+| 8.2 Smoke and e2e in `oidc` and `none` modes | `oidc` mode covered by CI run 49646261738; `OPENCG_TEST_AUTH_MODE=none make smoke` and `make e2e` carried to roadmap `run-live-stack-checks` |
+| 8.3 Full `make hydration-stress` against the production image | Carried to roadmap `run-live-stack-checks` |
+| 8.4 Docs, roadmap, guides and strict validation | `check-docs`, `check-roadmap`, `check-agent-guides` and `openspec-validate` passed in CI run 49646261738 |
+| 8.5 Owner walkthrough | Carried to roadmap `run-live-stack-checks` |
