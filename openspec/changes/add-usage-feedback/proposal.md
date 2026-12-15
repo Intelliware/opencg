@@ -1,3 +1,5 @@
+Roadmap item: [`add-usage-feedback`](../../../ROADMAP.md#add-usage-feedback)
+
 ## Why
 
 Roadmap item `add-usage-feedback` (Next band, size M; from `add-foundation` 2.2, 4.6 and 11.5). It depends on `add-background-enrichment`, whose job runtime this change registers a schedule on.

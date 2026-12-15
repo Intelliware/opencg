@@ -2,18 +2,23 @@
 
 ### Requirement: Graph reads follow entity entitlement
 
-Every `/graph` route that returns a concept or edge SHALL decide what to return from the entitlement of the entities behind it, using `opencg.entitlement`, once per request and not cached across requests. `GET /graph/traverse` MAY send one second `opencg.entitlement` request (tool `graph.communities`), only after its `graph.traverse` decision and `reachable_ids`, over at most `traverse_community_cap` stored communities of its returned nodes. Principals with `admin` MUST NOT bypass the decision.
+Every `/graph` route that returns a concept or edge SHALL decide what to return from the entitlement of the entities behind it, using the `opencg.entitlement` decision the entity routes use, once per request and not cached across requests. `GET /graph/traverse` MAY send one second `opencg.entitlement` request (tool `graph.communities`), only after its `graph.traverse` decision and `reachable_ids`, over at most `traverse_community_cap` stored communities of its returned nodes. Principals with the `admin` role MUST NOT bypass the decision.
+
+#### Scenario: One decision per request
+
+- **WHEN** a reader calls `GET /graph/concepts/{id}` for a concept whose neighbourhood cites 40 entities
+- **THEN** the pipeline sends exactly one entitlement request, listing those entities
+
+#### Scenario: Admin without the domain role
+
+- **WHEN** a principal with roles `["admin","reader"]` lists concepts
+- **THEN** concepts whose only current sources are `confidential:legal` are not returned
 
 #### Scenario: Traverse uses one decision plus a bounded community decision
 
 - **WHEN** a reader calls `GET /graph/traverse` for a concept whose subgraph cites 40 entities and whose returned nodes belong to stored communities
 - **THEN** the pipeline sends one `graph.traverse` entitlement request and, after computing `reachable_ids`, at most one `graph.communities` request over at most `traverse_community_cap` stored communities of the returned nodes
 - **AND** every other `/graph` read route sends exactly one entitlement request
-
-#### Scenario: Admin without the domain role
-
-- **WHEN** a principal with roles `["admin","reader"]` lists concepts
-- **THEN** concepts whose only current sources are `confidential:legal` are not returned
 
 ## ADDED Requirements
 

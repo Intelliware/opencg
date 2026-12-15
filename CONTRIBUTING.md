@@ -36,7 +36,7 @@ While you edit a service, `make up-hot` runs the dev stack with your `src` folde
 
 [`ROADMAP.md`](./ROADMAP.md) is the backlog. Pick an item with status `ready`, preferably from **Now**, and check what it depends on. Its heading is the name of the OpenSpec change you'll create. To suggest something that isn't there, add an item in a pull request or open a feature proposal issue.
 
-- **Starting:** in your proposal PR, set the item to `proposed` and add yourself as `Owner`.
+- **Starting:** in your proposal PR, set the item to `proposed`, add yourself as `Owner`, and link the two: the item's `Change` field links to `proposal.md`, and a `Roadmap item:` line at the top of the proposal links back to the item.
 - **Approved:** set it to `in-progress`.
 - **Shipped:** the PR that runs `openspec archive <id>` deletes the item. The CHANGELOG and `openspec/changes/archive/` record it from then on.
 

@@ -1,3 +1,5 @@
+Roadmap item: [`add-audit-partitions`](../../../ROADMAP.md#add-audit-partitions)
+
 ## Why
 
 Roadmap item `add-audit-partitions` (Next band; from `add-foundation` task 2.2 and the known issue in `docs/OPERATIONS.md`). `opencg.audit_log`, the retrieval audit log, is range-partitioned on `created_at` so that retention can drop a week at a time instead of deleting rows, which its append-only trigger forbids. But only `audit_log_default` exists, and nothing creates weekly partitions, so every row lands in the default partition. Retention is therefore impossible without breaking the append-only guarantee, and the default partition grows without bound. `opencg.yaml` also carries `audit.retention_days: 90` with the comment "0 disables pruning", yet nothing reads it, so operators are told pruning happens when it doesn't.

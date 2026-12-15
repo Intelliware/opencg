@@ -1,3 +1,5 @@
+Roadmap item: [`redesign-admin-data-pages`](../../../ROADMAP.md#redesign-admin-data-pages)
+
 ## Why
 
 Roadmap item `redesign-admin-data-pages` (Now band), the second slice of the admin UI redesign. `redesign-admin-ui` (PR [#19](https://github.com/Intelliware/opencg/pull/19)) built the design tokens, the app shell, the command palette, the page frame and the quality gates, and left the page bodies of the entity, query and ingestion pages to this item. Like that change, this item sits in Now but outside the benchmark programme: it changes no retrieval, ingestion or graph behaviour, so it neither blocks the programme nor waits for it. `docs/DEMO.md` and `add-comparison-demo` walk audiences through the query log, so a readable audit trail helps the programme's demo.

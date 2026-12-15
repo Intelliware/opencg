@@ -1,3 +1,5 @@
+Roadmap item: [`add-graph-communities`](../../../ROADMAP.md#add-graph-communities)
+
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

@@ -33,6 +33,8 @@ The `opencg.yaml` config SHALL have a `providers` section with sub-blocks `embed
 
 While `providers.embeddings.adapter` is unset, the embeddings client MUST take its `base_url`, `model` and `api_key` from the `ollama` block and its label from `providers.embeddings.provider`, as before. When `providers.embeddings.adapter` is set, the embeddings client MUST take `provider`, `base_url`, `model` and `api_key` from `providers.embeddings` alone.
 
+When `providers.chat` is absent, the config SHALL NOT invent a chat model: `providers.chat` stays unset, every chat-model feature is skipped, and the service MUST log one start-up warning naming the block to add.
+
 #### Scenario: Defaults wire Cloud chat and local embeddings
 
 - **WHEN** the project is cloned and only `.env.example` is copied to `.env`
@@ -44,7 +46,8 @@ While `providers.embeddings.adapter` is unset, the embeddings client MUST take i
 
 - **WHEN** a deployment's `opencg.yaml` still has only the old `ollama:` block (no `providers:` section)
 - **THEN** `providers.embeddings` is populated from `ollama.*`
-- **AND** `providers.chat` falls back to `{provider:ollama, base_url:http://ollama:11434, model:gemma3:4b, api_key:null}` so existing local deployments keep working without Cloud
+- **AND** `providers.chat` is unset, so graph extraction and document understanding are skipped
+- **AND** the service logs one warning at start-up saying a `providers.chat` block is needed to turn them on
 
 #### Scenario: Legacy Cloud label resolved
 

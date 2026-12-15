@@ -95,12 +95,27 @@ Each `GET /entities` item SHALL include `parent_entity_id`, `parent_title` and `
 
 ### Requirement: Entitlement on entity routes
 
-`GET /entities`, `GET /entities/{id}` and `POST /entities/lookup` SHALL apply the same `opencg.entitlement` decision as `/retrieve`: a row the caller may not retrieve MUST NOT be listed or returned, `GET /entities/{id}` MUST respond `404` for it, exactly as for a missing entity, and the lookup MUST omit it exactly as it omits a missing ID. Policy unavailability MUST respond `503 policy_unavailable`.
+`GET /entities`, `GET /entities/{id}` and `POST /entities/lookup` SHALL apply the same `opencg.entitlement` rules as `/retrieve`: a row the caller may not retrieve MUST NOT be listed or returned, `GET /entities/{id}` MUST respond `404` for it, as for a missing entity, and the lookup MUST omit it exactly as it omits a missing ID. `GET /entities` MUST take the caller's entitled classifications from one OPA call and filter in Postgres, so each page and `total` hold only visible rows. Policy unavailability MUST respond `503 policy_unavailable`.
 
 #### Scenario: Reader cannot open a confidential entity by id
 
 - **WHEN** a principal with roles `["reader"]` requests `GET /entities/{id}` for a `confidential:legal` entity
 - **THEN** the response is `404` and contains none of the entity's text
+
+#### Scenario: An all-hidden first page is filled with visible rows
+
+- **WHEN** the 50 newest entities are `confidential:compliance` and a principal with roles `["reader"]` calls `GET /entities?limit=50`
+- **THEN** the response holds the 50 newest `public` or `internal` entities
+
+#### Scenario: Total counts visible rows only
+
+- **WHEN** the catalogue holds 5,600 `public` or `internal` entities and 2,040 confidential ones, and a principal with roles `["reader"]` calls `GET /entities?limit=50&offset=100`
+- **THEN** `total` is 5,600
+
+#### Scenario: One policy call per list request
+
+- **WHEN** a principal calls `GET /entities?limit=200`
+- **THEN** the pipeline sends exactly one request to OPA's entitlement package
 
 #### Scenario: Lookup hides a confidential entity like a missing one
 

@@ -1,5 +1,7 @@
 # add-local-prod-profile
 
+Roadmap item: [`add-local-prod-profile`](../../../ROADMAP.md#add-local-prod-profile)
+
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

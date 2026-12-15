@@ -1,3 +1,5 @@
+Roadmap item: [`add-vector-projection`](../../../ROADMAP.md#add-vector-projection)
+
 ## Why
 
 Roadmap item `add-vector-projection` (Next band, Size M, from `add-foundation` 14.4). Its Problem: vector neighbourhoods are shown only as ranked lists. An operator looking at `/vectors` sees scores to four decimal places but can't see the shape of a neighbourhood: whether the hits form one tight cluster around the query, two topics that both match a word, or a few outliers that only just made the cut. A 2D map of the same hits answers that at a glance, and it is a useful demo of what "semantic search" means.

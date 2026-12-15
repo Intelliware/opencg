@@ -1,3 +1,5 @@
+Roadmap item: [`redact-trace-attributes`](../../../ROADMAP.md#redact-trace-attributes)
+
 ## Why
 
 Roadmap item `redact-trace-attributes` (Next band, size S), from the code review of `add-log-aggregation` (PR #54). It is pulled ahead of the Now band because it closes a live request-content and error-body leak on every trace export and is a small, self-contained fix. Traces leave every service through the OTLP exporter to the collector's `debug` log and, in the observability overlay, to Tempo. Two kinds of request content reach them today:

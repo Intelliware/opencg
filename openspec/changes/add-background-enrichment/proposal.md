@@ -1,3 +1,5 @@
+Roadmap item: [`add-background-enrichment`](../../../ROADMAP.md#add-background-enrichment)
+
 ## Why
 
 Roadmap item `add-background-enrichment` (Next band, size L; from `add-foundation` tasks 8.3, 11.1–11.4 and 11.6).

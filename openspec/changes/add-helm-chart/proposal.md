@@ -1,5 +1,7 @@
 # add-helm-chart
 
+Roadmap item: [`add-helm-chart`](../../../ROADMAP.md#add-helm-chart)
+
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

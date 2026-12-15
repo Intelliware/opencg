@@ -23,7 +23,7 @@ When OPA is unreachable, exceeds `OPENCG__OPA__TIMEOUT_MS` (default 2000), or re
 
 ### Requirement: What the access audit log records
 
-A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`), in the same transaction as the action when the action writes to Postgres. An `allow` of `route.structured` for a forward to the structured-data server SHALL be written before the question is sent, and a failed write MUST stop the forward. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed read actions, a `route.structured` allow that only returns a hint, and authentication failures MUST NOT be written to this table.
+A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`), in the same transaction as the action when the action writes to Postgres. An `allow` of `route.structured` for a forward to the structured-data server SHALL be written before the question is sent, and a failed write MUST stop the forward. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed read actions, a `route.structured` allow that only returns a hint, and authentication failures MUST NOT be written to this table.
 
 #### Scenario: Denied tombstone is recorded
 
@@ -45,6 +45,11 @@ A row SHALL be written to `access_audit_log` for every `deny` and for every `all
 
 - **WHEN** a reader lists entities, and separately a client sends an expired token
 - **THEN** no `access_audit_log` row is written for either request
+
+#### Scenario: Allowed legal hold is recorded
+
+- **WHEN** an admin places a legal hold on an audit row
+- **THEN** an `access_audit_log` row records `action = "audit.legal_hold"` and `decision = "allow"`, written in the hold's transaction
 
 #### Scenario: Forward recorded before it is sent
 
