@@ -20,11 +20,11 @@ A preview from `main` on 2026-12-11, against a dev stack in `none` mode, showed 
 
 ## Decisions
 
-### D1. A README section plus a separate guide
+### D1. A README section plus the existing guide, extended
 
-The README gets `## See it in action` with four to six screenshots, and `docs/ADMIN-UI.md` holds the page-by-page guide. The route table moves into the guide.
+The README gets `## See it in action` with four to six screenshots, and the page-by-page guide is the existing `docs/ADMIN_UI.md`, extended with a screenshot, purpose, actions and role differences per page. Its "The pages" table stays; the README's duplicate route table becomes a summary that links to it. No new docs file and no new README Documentation row.
 
-**Rationale:** the owner suggested a separate document. The README is for deciding and first use (`docs/STYLE.md`), so it shows the highlights; the guide is reference. "Link, don't duplicate" puts the route table in one place.
+**Decision (owner, 2026-12-15):** extend `docs/ADMIN_UI.md` instead of creating `docs/ADMIN-UI.md`. **Rationale:** the file already exists on `development` with the layout, pages, chat, agent, palette, shortcuts, themes and sign-in modes, and the README already links it. A second guide would split the facts; one home per fact. The README is for deciding and first use (`docs/STYLE.md`), so it shows the highlights; the guide is reference. "Link, don't duplicate" puts the route table in one place.
 
 **Placement:** after `## Try the demo`, because the screenshots show the demo's data and the reader has just seen how to load it. `README_SECTIONS` and the outline in `docs/STYLE.md` gain it in that position.
 
@@ -42,8 +42,8 @@ The README gets `## See it in action` with four to six screenshots, and `docs/AD
 
 ### D3. The rule, and how it is checked
 
-- **Written rule:** the agent guides, `CONTRIBUTING.md` ("Changing the admin UI") and the pull request template get one line: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN-UI.md` and reruns `make screenshots`.
-- **Check:** `scripts/check-ui-guide.py --base <ref>` lists files changed since the merge base. If any match `services/admin-ui/src/app/**` or `services/admin-ui/src/components/**`, other than `*.test.*`, `*.stories.*` and `__tests__/`, then `docs/ADMIN-UI.md` or a file under `docs/images/admin-ui/` must also change. Otherwise it fails with the list of UI files and the fix.
+- **Written rule:** the agent guides, `CONTRIBUTING.md` ("Changing the admin UI") and the pull request template get one line: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN_UI.md` and reruns `make screenshots`.
+- **Check:** `scripts/check-ui-guide.py --base <ref>` lists files changed since the merge base. If any match `services/admin-ui/src/app/**` or `services/admin-ui/src/components/**`, other than `*.test.*`, `*.stories.*` and `__tests__/`, then `docs/ADMIN_UI.md` or a file under `docs/images/admin-ui/` must also change. Otherwise it fails with the list of UI files and the fix.
 - **Waiver:** a commit on the branch whose message has the trailer `UI-guide: unchanged (<reason>)` passes the check. The reason is required and printed in the job log.
 - **CI:** a step in the `static` job on `pull_request` events, after `actions/checkout` with `fetch-depth: 0`, comparing with `origin/${{ github.base_ref }}`. On `push` and `schedule` it doesn't run. `make check-ui-guide BASE=origin/main` runs it locally.
 

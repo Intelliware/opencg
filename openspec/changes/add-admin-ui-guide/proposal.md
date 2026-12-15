@@ -19,15 +19,15 @@ A preview taken on 2026-12-11 from `main` against a dev stack shows why the scre
 ## What Changes
 
 - **A new README section, `## See it in action`**, after `## Try the demo`: four to six screenshots, each with one line on what it shows (the overview, a query's audit trail, the knowledge graph, an entity with its lineage, semantic search). The `## Admin UI` section keeps a short summary and links to the full guide.
-- **A full guide, `docs/ADMIN-UI.md`**, one section per page: what the page is for, a screenshot, and what you can do there, including role differences (what a reader sees compared with an admin). The route table moves here from the README, so each fact has one home.
+- **The existing guide, `docs/ADMIN_UI.md`, is extended, not duplicated.** It already covers the layout, the pages table, chat, the agent, the palette, shortcuts, themes and sign-in modes; all of that stays. It gains a screenshot and a short "what you can do there" section for each page, including role differences (what a reader sees compared with an admin). Its "The pages" table stays as the route index. The README's route table is replaced by a summary that links here, so each fact has one home.
 - **`make screenshots`**, a Playwright script that signs in to the demo stack as a fixed persona and captures every page in the guide:
   - fixed conditions: a 1440 × 900 window at 2× scale, the light theme, reduced motion, and the pinned demo corpus;
   - pages and records chosen by title or query text, never by a raw ID, so the same script works on any fresh demo stack;
   - PNGs written to `docs/images/admin-ui/`, overwriting the old ones, each at most 600 KB.
 
   It runs on demand, not in CI, because it needs the demo corpus and a signed-in stack.
-- **The rule**, in the agent guides (`AGENTS.md` and its three copies), `CONTRIBUTING.md` and the pull request template: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN-UI.md` and reruns `make screenshots` in the same pull request.
-- **A CI check, `scripts/check-ui-guide.py`**, run in the `static` job on pull requests. It fails when the diff against the base branch changes admin UI pages or components (`services/admin-ui/src/app/**` or `src/components/**`, excluding tests and stories) but neither `docs/ADMIN-UI.md` nor `docs/images/admin-ui/`. A commit on the branch with the trailer `UI-guide: unchanged (<reason>)` waives it, for refactors that change nothing visible.
+- **The rule**, in the agent guides (`AGENTS.md` and its three copies), `CONTRIBUTING.md` and the pull request template: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN_UI.md` and reruns `make screenshots` in the same pull request.
+- **A CI check, `scripts/check-ui-guide.py`**, run in the `static` job on pull requests. It fails when the diff against the base branch changes admin UI pages or components (`services/admin-ui/src/app/**` or `src/components/**`, excluding tests and stories) but neither `docs/ADMIN_UI.md` nor `docs/images/admin-ui/`. A commit on the branch with the trailer `UI-guide: unchanged (<reason>)` waives it, for refactors that change nothing visible.
 - **`docs/STYLE.md` and `scripts/check-docs.py`**: the README outline gains `See it in action`, and image size is checked for `docs/images/`.
 
 ## Capabilities
@@ -42,8 +42,8 @@ None.
 
 ## Impact
 
-- **New files:** `docs/ADMIN-UI.md`, `docs/images/admin-ui/*.png`, `services/admin-ui/playwright.screenshots.config.ts`, `services/admin-ui/e2e/screenshots/capture.ts`, `scripts/check-ui-guide.py` and its tests.
-- **Changed:** `README.md`, `docs/STYLE.md`, `scripts/check-docs.py`, `Makefile` (`screenshots`, and `check-ui-guide` in `ci-static`), `.github/workflows/ci.yml` (the check, with the base branch fetched), `.github/pull_request_template.md`, `CONTRIBUTING.md`, and the four agent guides.
+- **New files:** `docs/images/admin-ui/*.png`, `services/admin-ui/playwright.screenshots.config.ts`, `services/admin-ui/e2e/screenshots/capture.ts`, `scripts/check-ui-guide.py` and its tests.
+- **Changed:** `docs/ADMIN_UI.md` (extended), `README.md` (no new Documentation row: it already lists `docs/ADMIN_UI.md`), `docs/STYLE.md`, `scripts/check-docs.py`, `Makefile` (`screenshots`, and `check-ui-guide` in `ci-static`), `.github/workflows/ci.yml` (the check, with the base branch fetched), `.github/pull_request_template.md`, `CONTRIBUTING.md`, and the four agent guides.
 - **Other pull requests:** every open admin UI pull request that lands after this one must update the guide. That includes the redesign (#19), the page redesigns (#34, #35 and #36), the ontology screens (#26), the answer sandbox (#29), entity descriptions (#37) and document understanding (#48). If the redesign (#19) merges first, the first screenshots show the redesigned UI.
 - **Repository size:** about ten PNGs at up to 600 KB each, replaced (not added) on each update.
 - **Benchmark:** none.

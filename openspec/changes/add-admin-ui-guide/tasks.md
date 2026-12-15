@@ -12,10 +12,10 @@
 
 ## 3. Guide and README
 
-- [ ] 3.1 `docs/ADMIN-UI.md`: one section per page with its screenshot, purpose, actions and role differences; the route table moved from the README
+- [ ] 3.1 Extend `docs/ADMIN_UI.md`, keeping its existing sections: add per page a screenshot, purpose, actions and role differences; keep "The pages" table as the route index; remove the README's route table
 - [ ] 3.2 README: `## See it in action` after `## Try the demo`, four to six screenshots with alt text and one line each, noting the data is synthetic; `## Admin UI` shortened to a summary and a link
 - [ ] 3.3 `docs/STYLE.md` outline and `scripts/check-docs.py` `README_SECTIONS` gain the section; image size check for `docs/images/`; tests in `scripts/tests/`
-- [ ] 3.4 README Documentation table gains `docs/ADMIN-UI.md`; `make check-docs` passes
+- [ ] 3.4 README's existing Documentation row for `docs/ADMIN_UI.md` updated if its description changes (no new row); `make check-docs` passes
 
 ## 4. The rule and its check
 
