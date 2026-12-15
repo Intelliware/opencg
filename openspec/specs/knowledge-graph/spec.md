@@ -39,22 +39,37 @@ The vocabulary table MUST be editable through an admin API: add a row, edit `des
 
 ### Requirement: Deterministic code-graph extraction during ingestion
 
-For every code file (where `is_code_path(path)` is true), the ingestion service SHALL invoke `graphify.extract([path])` exactly once per file, then persist the resulting `{nodes, edges}` to `opencg.concept`, `opencg.relationship_edge`, and `opencg.relationship_evidence` via the `graph_writer` module. The persistence MUST run inside a single Postgres transaction so a partial failure leaves no orphan rows.
+For every code file (where `is_code_path(path)` is true), the ingestion service SHALL invoke graphifyy's extractor exactly once per file, through `graphifyy_adapter.extract_code_graph`. That one result MUST feed both the symbol chunker and the `graph_writer` module, which persists the resulting `{nodes, edges}` to `opencg.concept`, `opencg.relationship_edge`, and `opencg.relationship_evidence`. The persistence MUST run inside a single Postgres transaction so a partial failure leaves no orphan rows.
+
+Each extraction MUST start from an empty graphifyy cache in a temporary directory that is removed when the extraction returns. Extraction MUST NOT write to the working directory or reuse cached results from another file, ingest or repository. It MUST succeed when the working directory is read-only.
 
 Code extraction MUST NOT call any chat model. Code extraction MUST be best-effort: a graphifyy failure on one file MUST NOT abort the surrounding ingest — the file's catalog row and (text-fallback) chunks still upsert.
 
 #### Scenario: Python file extraction is deterministic and silent
 
 - **WHEN** ingestion processes a Python file containing two classes and a top-level function
-- **THEN** `graphify.extract` is called exactly once for that file
+- **THEN** graphifyy's extractor is called exactly once for that file
 - **AND** no chat-model call is made for any chunk derived from that file
 - **AND** the resulting concepts and edges land in `opencg.concept` / `opencg.relationship_edge` in a single transaction
+
+#### Scenario: Chunks and graph share one extraction
+
+- **WHEN** ingestion processes a code file
+- **THEN** every chunk that carries a `symbol_id` names the `id` of a node in the graph passed to `graph_writer` for that file
+- **AND** chunks from the paragraph fallback carry no `symbol_id`
+
+#### Scenario: Extraction leaves nothing behind
+
+- **WHEN** ingestion extracts a code file with the working directory set to a read-only directory
+- **THEN** the extraction returns the file's symbols
+- **AND** no `graphify-out` directory exists in the working directory afterwards
+- **AND** the extraction's cache directory no longer exists
 
 #### Scenario: Code file with zero symbols does not produce graph rows
 
 - **WHEN** ingestion processes a `.py` file that contains only configuration constants (no `def`, no `class`)
 - **THEN** the paragraph chunker handles embedding
-- **AND** no concept or edge rows are written for that file
+- **AND** no symbol concept is written for that file; only the file's own module concept, and edges from it to the modules it imports, may be written
 
 #### Scenario: Extraction failure does not abort the ingest
 
@@ -70,7 +85,7 @@ The `graph_writer` module SHALL assign `state` and numeric `confidence` to graph
 - `INFERRED` → `state = "confirmed"`, `confidence = 0.85`
 - `AMBIGUOUS` → `state = "candidate"`, `confidence = 0.5`
 
-Every persisted row MUST record `extractor_version` as `graphifyy/{version}` so admins can identify provenance.
+Every persisted row MUST record `extractor_version` as `graphifyy/{version}` so admins can identify provenance. `{version}` MUST be the installed graphifyy distribution's version, read from package metadata, or `unknown` when the metadata is missing.
 
 #### Scenario: EXTRACTED edge lands confirmed
 
@@ -86,6 +101,12 @@ Every persisted row MUST record `extractor_version` as `graphifyy/{version}` so 
 
 - **WHEN** the graph writer persists an edge with graphifyy confidence label `INFERRED`
 - **THEN** the row's `state` is `confirmed` and `confidence` is `0.85`
+
+#### Scenario: Version names the installed release
+
+- **WHEN** the graph writer persists a concept, an edge and an evidence row with graphifyy 0.9.129 installed
+- **THEN** each row's `extractor_version` is `graphifyy/0.9.129`
+- **AND** the symbol chunks of the same file carry the same `extractor_version`
 
 ### Requirement: Graphifyy relation mapping
 
@@ -118,7 +139,9 @@ Any graphifyy relation outside this map MUST be skipped with a debug log entry; 
 
 ### Requirement: External target concept creation
 
-When graphifyy emits an edge whose target is a string that isn't itself an AST node in the same extraction (e.g., `imports os` where `os` is an external module), the `graph_writer` SHALL create a concept row for that target on the fly so the edge has a valid `to_concept_id`. The on-the-fly concept MUST land at `state = "confirmed"`, `confidence = 1.0`, and dedupe on the normalised target name.
+When graphifyy emits an edge with a mapped relation whose source is a stored node and whose target isn't, the `graph_writer` SHALL create a concept row for that target on the fly so the edge has a valid `to_concept_id`. That includes an external module (`imports os`) and a stub node. A stub node is one that graphifyy emits with neither a `source_file` nor a `source_location`, for a name the file references but doesn't define. The on-the-fly concept MUST land at `state = "confirmed"`, `confidence = 1.0`, and dedupe on the normalised target name. Its `name` MUST be the stub node's `label` when the target is a stub node, and the target string otherwise.
+
+The writer MUST NOT store a stub node as a concept unless such an edge points at it. It MUST store every other AST code node with a non-empty normalised label, including a file node that has a `source_file` but no `source_location`. It MUST NOT create a concept for the target of an edge whose source isn't stored, or whose target normalises to an empty name.
 
 #### Scenario: imports os creates the os concept
 
@@ -126,18 +149,40 @@ When graphifyy emits an edge whose target is a string that isn't itself an AST n
 - **THEN** a new `opencg.concept` row is created with `name = "os"` and `state = "confirmed"`
 - **AND** the edge's `to_concept_id` references the new concept
 
+#### Scenario: Unreferenced stub node is not stored
+
+- **WHEN** the extraction contains a stub node `{"id": "parametrize", "label": "parametrize", "source_file": "", "source_location": ""}` whose only inbound edge has relation `references`
+- **THEN** no `opencg.concept` row is written for `parametrize`
+
+#### Scenario: Stub node behind a mapped edge keeps its label
+
+- **WHEN** the extraction contains a stub node `{"id": "path", "label": "Path", "source_file": "", "source_location": ""}` and an edge `(module, "imports_from", "path")`
+- **THEN** a concept is created with `name = "Path"`
+- **AND** an `imports` edge links the module's concept to it
+
+#### Scenario: File node without a line is stored
+
+- **WHEN** the extraction contains a file node `{"id": "schema", "label": "schema.sql", "source_file": "schema.sql", "source_location": null}` and an edge `("schema", "contains", "schema_users")` to a stored node
+- **THEN** a concept is written for `schema.sql`
+- **AND** a `defined_in` edge links it to the `schema_users` concept
+
+#### Scenario: Edge from a node that isn't stored creates nothing
+
+- **WHEN** the extraction contains an edge `("missing", "imports", "os")` and no stored node has id `missing`
+- **THEN** no concept is created for `os` and no edge row is written
+
 ### Requirement: Symbol identity flows through the catalog
 
 The catalog `metadata` JSONB on chunks produced by `chunk_code_by_symbols` MUST include:
 
-- `symbol_id` (graphifyy's stable per-symbol id derived from the file's **repo-relative path**, e.g., `auth_middleware_verify_token`; it MUST NOT contain a transient or randomly-generated filename stem)
+- `symbol_id`: graphifyy's per-symbol id, built from the file's name and the symbol's path within the file, never from the location of the checkout or of a temporary copy. For example, method `greet` of class `Greeter` in `evals/checks.py` is `checks_greeter_greet`. It MUST NOT contain a transient or randomly-generated path segment.
 - `symbol_kind` (one of `class`, `function`, `method`, `module`)
 - `start_line`, `end_line` (integers)
-- `extractor_version` (e.g., `graphifyy/0.8.38`)
+- `extractor_version` (e.g., `graphifyy/0.9.129`)
 
 These fields MUST be queryable via the existing `GET /entities/{id}` endpoint without changes to the route schema.
 
-The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_id}:{symbol_id}")` for symbol-aligned chunks. Because `symbol_id` derives from the stable repo-relative path rather than a transient temp filename, re-ingest of an unchanged file produces stable IDs and upserts are idempotent.
+The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_id}:{symbol_id}")` for symbol-aligned chunks. Because `symbol_id` doesn't depend on where the file was checked out or copied, re-ingest of an unchanged file produces stable IDs and upserts are idempotent.
 
 #### Scenario: Symbol chunk metadata is queryable
 
@@ -146,11 +191,29 @@ The chunk's `entity_id` MUST be derived as `uuid5(_SYMBOL_NS, f"{parent_entity_i
 
 #### Scenario: Idempotent re-ingest of unchanged code
 
-- **WHEN** a repo is re-ingested without changes
+- **WHEN** a repo is re-ingested without changes, with the same graphifyy release as the previous ingest
 - **THEN** existing symbol chunks have unchanged `entity_id` values
 - **AND** the catalog rows upsert in place (no duplicate rows)
-- **AND** no symbol chunk's `symbol_id` contains a transient temp-file stem
+- **AND** no symbol chunk written by that release has a `symbol_id` containing a transient temp-file stem
 - **AND** the existing graph concepts and edges are unchanged
+
+#### Scenario: First re-ingest after the graphifyy upgrade
+
+- **WHEN** a repo first ingested with graphifyy 0.8 is re-ingested unchanged with graphifyy 0.9
+- **THEN** every symbol chunk whose `symbol_id` 0.8 also produced keeps its `entity_id` and upserts in place
+- **AND** chunks whose `symbol_id` 0.9 no longer produces (such as 0.8's shell-script ids that held the temporary path) are left in place, not deleted
+- **AND** no `symbol_id` written by 0.9 contains a transient temp-file stem
+
+#### Scenario: IDs don't depend on the checkout location
+
+- **WHEN** the same file body and repo-relative path are extracted from two different temporary directories, one after the other in the same process
+- **THEN** both extractions produce the same node ids, edges and chunk `symbol_id` values
+
+#### Scenario: Symbol IDs are the established ones
+
+- **WHEN** ingestion extracts a file at `evals/checks.py` whose body defines class `Greeter` with methods `__init__` and `greet`, and functions `parse_registry` and `title_of`
+- **THEN** the ids of the AST code nodes that have a `source_location` are exactly `checks`, `checks_greeter`, `checks_greeter_init`, `checks_greeter_greet`, `checks_parse_registry` and `checks_title_of`, the ids graphifyy 0.8.38 produced for the same file
+- **AND** any stub nodes are additional, and those without a mapped inbound edge are not stored as concepts
 
 ### Requirement: Graph rows persist via a single transaction
 
@@ -270,18 +333,23 @@ The `dedupe_key` MUST be computed as `lower(unaccent(regexp_replace(trim(name), 
 
 ### Requirement: Evidence linkage
 
-Every candidate edge SHALL have at least one row in `opencg.relationship_evidence` linking it to the source chunk's `entity_id` (`opencg.entity`), with a `span TEXT` (optional, the supporting text fragment), `extractor_version`, and `confidence`. Promotion to `confirmed` MUST preserve all evidence rows.
+Every candidate edge SHALL have at least one row in `opencg.relationship_evidence` when written, linking it to the source chunk's `entity_id` (`opencg.entity`), with a `span TEXT` (optional, the supporting text fragment), `extractor_version`, `confidence`, and the entity's `content_hash` and `classification` at write time. Promotion to `confirmed` MUST preserve all evidence rows. Evidence rows MAY be removed only when their chunk is re-extracted or its content or classification changes.
 
 #### Scenario: Evidence row written alongside candidate edge
 
 - **WHEN** the extractor inserts a candidate edge from a specific chunk
-- **THEN** a row in `relationship_evidence` is written with the chunk's `entity_id`, the edge's `edge_id`, the `extractor_version`, and the `confidence`
+- **THEN** a row in `relationship_evidence` is written with the chunk's `entity_id`, the edge's `edge_id`, the `extractor_version`, the `confidence`, and the chunk's current `content_hash` and `classification`
 
 #### Scenario: Multiple chunks support the same edge
 
 - **WHEN** the same `(from, type, to)` triple is extracted from two different chunks
 - **THEN** the edge is deduped (one row in `relationship_edge`)
 - **AND** two rows exist in `relationship_evidence`, one per chunk
+
+#### Scenario: Re-extracting a chunk does not duplicate evidence
+
+- **WHEN** a chunk is re-extracted and yields the same edge again
+- **THEN** that chunk still has exactly one evidence row for the edge
 
 ### Requirement: Graph audit log immutability
 
@@ -294,9 +362,11 @@ The `opencg.graph_audit_log` table SHALL be append-only with the same immutabili
 
 ### Requirement: Code-graph names derive from the real source path
 
-graphifyy derives node labels and per-symbol ids from the file path it is given. Because the git connector exposes only a file **body** and a **repo-relative path** (`doc.metadata["path"]`) and never an on-disk location, the ingestion service SHALL materialise each code file under its true repo-relative path (e.g. `<tmpdir>/evals/checks.py`) before invoking `graphify.extract([path])` or `chunk_code_by_symbols(path, body)`.
+graphifyy derives node labels and per-symbol ids from the file path it is given. Because the git connector exposes only a file **body** and a **repo-relative path** (`doc.metadata["path"]`) and never an on-disk location, the ingestion service SHALL materialise each code file under its true repo-relative path (e.g. `<tmpdir>/evals/checks.py`) before extracting it.
 
-Module/file node labels and per-symbol ids MUST derive from that repo-relative path. The service MUST NOT feed graphifyy a randomly-named or otherwise transient filename whose stem would leak into node labels or symbol identifiers. Any temporary on-disk materialisation MUST be removed after extraction completes, including on the error/fallback path.
+Module/file node labels MUST be the file's real basename. Per-symbol ids MUST follow the "Symbol identity flows through the catalog" requirement. The service MUST NOT feed graphifyy a randomly-named or otherwise transient filename whose stem would leak into node labels or symbol identifiers.
+
+When graphifyy builds a node id or an edge endpoint from the absolute path of the materialised copy, the service MUST strip the copy's root from it before anything is chunked or stored, leaving the repository-relative part. An example is an import of a sibling file that wasn't copied. A node id or endpoint equal to the copy's root names nothing inside the repository, so the service MUST drop that node and every edge touching it. Any temporary on-disk materialisation MUST be removed after extraction completes, including on the error/fallback path.
 
 #### Scenario: Code-file node reflects its real basename
 
@@ -308,3 +378,293 @@ Module/file node labels and per-symbol ids MUST derive from that repo-relative p
 
 - **WHEN** the same file body and repo-relative path are extracted twice
 - **THEN** the `symbol_id` values produced are identical across both runs
+
+#### Scenario: Import of a file that wasn't copied
+
+- **WHEN** ingestion extracts `services/mcp-server/src/server.test.ts`, which imports `./server.js`, and only that one file is materialised
+- **THEN** the import edge's target is `services_mcp_server_src_server_js`
+- **AND** no node id or edge endpoint in the extraction contains the materialisation directory's name
+
+#### Scenario: Endpoint naming the copy's root is dropped
+
+- **WHEN** graphifyy returns an edge whose target is exactly the copy's root slug
+- **THEN** the returned extraction contains no such edge, and no node with that id
+
+### Requirement: Concept sources
+
+The system SHALL keep one `opencg.concept_source` row per concept and per entity that contributed to it, holding that entity's name, description, aliases and code symbol. A graph writer MUST replace an entity's rows and evidence in one transaction, so a concept the entity no longer yields loses it. A concept merge MUST move the merged concepts' rows onto the target.
+
+#### Scenario: Two chunks mention one concept
+
+- **WHEN** a public chunk and a `confidential:legal` chunk both yield the concept "Payments API" with different descriptions
+- **THEN** the concept has two `concept_source` rows, one per chunk entity
+- **AND** each row holds the description that chunk produced
+
+#### Scenario: Re-extracting a chunk replaces its contribution
+
+- **WHEN** a chunk that contributed "Payments API" and one edge is re-extracted and now yields only "Payments platform"
+- **THEN** the chunk has no `concept_source` row for "Payments API" and its earlier evidence row is gone
+- **AND** it has one row for "Payments platform"
+
+#### Scenario: Merge carries sources
+
+- **WHEN** an admin merges concept B into concept A
+- **THEN** every `concept_source` row of B is attached to A
+
+### Requirement: Graph extraction records
+
+Each graph writer SHALL record in `opencg.entity_graph_state` the entity's `content_hash` and `classification` and the extractor version it ran, in the same transaction as its rows, including when extraction yields nothing. A failed extraction MUST NOT write a record.
+
+#### Scenario: Extraction that yields nothing is recorded
+
+- **WHEN** the text extractor returns no concepts or relations for a chunk
+- **THEN** `entity_graph_state` holds a record for that chunk's current `content_hash` and `classification`
+
+### Requirement: Contributions are bound to the entity revision
+
+Every `concept_source` and `relationship_evidence` row SHALL store the entity's `content_hash` and `classification` at write time. A row MUST count as current only when both match the entity's present values, and graph reads MUST ignore rows that are not current.
+
+#### Scenario: Reclassified chunk with failed extraction
+
+- **WHEN** a `confidential:legal` chunk that contributed "Project Falcon" is re-ingested as `public` and extraction then fails
+- **THEN** no graph read treats its earlier contribution as a public source
+- **AND** "Project Falcon" is hidden from a principal with roles `["reader"]` unless another current source is entitled
+
+### Requirement: Re-ingest invalidates contributions
+
+When a catalogue upsert changes an entity's `content_hash` or `classification`, the same transaction SHALL delete that entity's `concept_source`, `relationship_evidence` and `entity_graph_state` rows. Re-ingesting unchanged content with the same classification MUST keep them.
+
+#### Scenario: Content change removes stale rows
+
+- **WHEN** a document is re-ingested with different text
+- **THEN** its chunks' earlier `concept_source` and evidence rows are deleted before extraction runs
+
+#### Scenario: Unchanged re-ingest keeps rows
+
+- **WHEN** a document is re-ingested with the same text and classification and extraction is disabled
+- **THEN** its chunks' `concept_source` and evidence rows are unchanged
+
+### Requirement: Concept source backfill
+
+The migration that creates `opencg.concept_source` SHALL backfill rows from `concept.source_entity_id` and from evidence entities of edges touching each concept, with no description, aliases or symbol. It MUST bind a backfilled or existing evidence row to its entity's revision only when the row is no older than the entity's `updated_at`, and MUST be safe to re-run.
+
+#### Scenario: Backfill on an existing stack
+
+- **WHEN** the migration runs twice on a database with existing concepts and edges
+- **THEN** every concept has a source row for its `source_entity_id` and for each evidence entity of its edges, with null description
+- **AND** the second run adds no rows and raises no error
+
+#### Scenario: Contributions older than the entity stay unbound
+
+- **WHEN** an evidence row was created before its chunk was last re-ingested
+- **THEN** the migration leaves its revision columns null and graph reads ignore it
+
+### Requirement: Graph reads follow entity entitlement
+
+Every `/graph` route that returns a concept or edge SHALL decide what to return from the entitlement of the entities behind it, using the `opencg.entitlement` decision the entity routes use, once per request and not cached across requests. Principals with the `admin` role MUST NOT bypass the decision.
+
+#### Scenario: One decision per request
+
+- **WHEN** a reader calls `GET /graph/traverse` for a concept whose subgraph cites 40 entities
+- **THEN** the pipeline sends exactly one entitlement request, listing those entities
+
+#### Scenario: Admin without the domain role
+
+- **WHEN** a principal with roles `["admin","reader"]` lists concepts
+- **THEN** concepts whose only current sources are `confidential:legal` are not returned
+
+### Requirement: Graph routes fail closed with a generic body
+
+When the entitlement decision is unavailable or leaves a candidate undecided, a graph route SHALL respond `503` with `detail` set to `{"code": "policy_unavailable", "message": "access policy unavailable"}` and no graph data, whether the action check or the entitlement decision failed. The body MUST NOT include the policy client's exception text or any entity ID.
+
+#### Scenario: OPA down blocks graph reads
+
+- **WHEN** OPA is stopped and a reader calls `GET /graph/concepts`
+- **THEN** the response is `503` with `code = "policy_unavailable"` and the generic message
+
+#### Scenario: Undecided candidate is not named
+
+- **WHEN** OPA returns no decision for one candidate entity of a traversal
+- **THEN** the `503` body does not contain that entity's ID
+
+### Requirement: Concept visibility
+
+A concept SHALL be visible when at least one current source is entitled to the caller. Tombstoned entities MUST be judged by their classification like any other, and confirmation MUST NOT make a concept visible. A concept with no current source MUST be hidden from every caller.
+
+#### Scenario: Concept only in confidential content
+
+- **WHEN** a concept's only source is classified `confidential:legal` and a principal with roles `["reader"]` searches for it
+- **THEN** it is not listed and `GET /graph/concepts/{id}` returns `404`
+- **AND** a principal with roles `["reader","legal"]` gets it
+
+#### Scenario: Confirmed code concept from a tombstoned confidential file
+
+- **WHEN** a code concept's only source is a tombstoned `confidential:legal` file and the concept is `confirmed`
+- **THEN** a principal with roles `["reader"]` does not see it
+- **AND** a principal with roles `["reader","legal"]` does
+
+### Requirement: Hidden concepts look missing
+
+A hidden concept MUST NOT appear in a concept list, as a neighbour peer, as a traversal node, or as an edge endpoint. `GET /graph/concepts/{id}` for a hidden concept MUST respond with the same status and body as for a missing one.
+
+#### Scenario: Detail of a hidden concept
+
+- **WHEN** a principal with roles `["reader"]` requests a concept whose only source is `confidential:legal`
+- **THEN** the status and body equal those for a concept ID that does not exist
+
+### Requirement: Concept projection
+
+Every concept a graph route returns SHALL be built from the caller's entitled current sources and the owner-set fields, never from the stored merged columns. This MUST apply to list rows, detail, neighbour peers, traversal nodes and write responses, and the response MUST NOT indicate that anything was withheld.
+
+#### Scenario: Reader sees only the public description
+
+- **WHEN** "Payments API" has a public source with description "Public REST API for payments" and a later `confidential:legal` source with description "Subject to the pending settlement"
+- **AND** a principal with roles `["reader"]` opens the concept or lists it
+- **THEN** its description is "Public REST API for payments" and its aliases include none contributed only by the legal source
+- **AND** the response has no field counting or flagging withheld sources
+
+#### Scenario: Fully entitled caller sees every contribution
+
+- **WHEN** a principal with roles `["reader","legal"]` opens the same concept
+- **THEN** its description is the legal source's, the most recently seen, and its aliases are those of both sources
+
+### Requirement: Projected concept fields
+
+In a projection, `name` SHALL be the owner-set name, else the stored name when an entitled source's name has the concept's `dedupe_key`, else the most recently seen entitled source's name. `description` MUST be the owner-set one, else the most recent entitled source's; `aliases` the owner-set ones plus entitled sources'. `symbol_id`, `symbol_kind` and `source_entity_id` MUST come only from entitled sources.
+
+#### Scenario: Merge does not expose the target's name
+
+- **WHEN** an admin merges a concept named "Payments API", sourced from a public chunk, into "Project Falcon", sourced only from `confidential:legal` chunks
+- **THEN** a principal with roles `["reader"]` sees the merged concept named "Payments API"
+- **AND** a principal with roles `["reader","legal"]` sees "Project Falcon"
+
+#### Scenario: Symbol from a confidential file is withheld
+
+- **WHEN** a concept's `symbol_id` came only from a `confidential:legal` file and it also has a public text source
+- **THEN** a principal with roles `["reader"]` sees `symbol_id` and `symbol_kind` as null
+
+### Requirement: Owner-set concept text
+
+`PATCH /graph/concepts/{id}` SHALL store a new name, description and aliases as owner-set values as well as updating the stored concept. Every caller who can see the concept MUST get the owner-set values.
+
+#### Scenario: Owner-set description reaches partial viewers
+
+- **WHEN** an admin patches the concept's description to "Payments platform API"
+- **THEN** a principal with roles `["reader"]` sees "Payments platform API"
+
+### Requirement: Edge visibility
+
+An edge SHALL be visible when both of its concepts are visible and at least one current evidence entity is entitled. An edge with no current evidence MUST be hidden from every caller. This rule MUST apply to `GET /graph/edges`, neighbour lists, traversal and write responses.
+
+#### Scenario: Edge evidenced only by confidential content
+
+- **WHEN** an edge joins two public concepts and its only evidence is a `confidential:legal` chunk
+- **THEN** it is absent from `GET /graph/edges` and from both concepts' neighbour lists for a principal with roles `["reader"]`
+
+#### Scenario: Edge whose evidence was invalidated
+
+- **WHEN** an edge's only evidence chunk is re-ingested with new text that no longer yields it
+- **THEN** the edge is hidden from every caller
+
+### Requirement: Edge projection
+
+Every edge a graph route returns SHALL list only entitled current evidence entities in `evidence_entity_ids`, and MUST take `confidence` and `extractor_version` from those evidence rows only.
+
+#### Scenario: Evidence list and confidence are filtered
+
+- **WHEN** an edge has public evidence with confidence 0.6 and `confidential:legal` evidence with confidence 0.9
+- **THEN** a principal with roles `["reader"]` sees only the public entity in `evidence_entity_ids` and `confidence = 0.6`
+
+### Requirement: Graph lists count only visible rows
+
+`GET /graph/concepts` and `GET /graph/edges` SHALL read at most `graph.list_scan_limit` matching rows in list order, filter them, and return the visible rows from `offset` to `offset + limit`. `total` MUST count only visible rows in that window, `has_more` MUST say whether visible rows follow the page, and the response MUST NOT say whether the window was cut short.
+
+#### Scenario: Searching for a confidential codename
+
+- **WHEN** "Project Falcon" appears only in `confidential:legal` concepts and a principal with roles `["reader"]` calls `GET /graph/concepts?search=falcon`
+- **THEN** the response has no items, `total = 0` and `has_more = false`
+- **AND** it equals the response for a search term that matches nothing
+
+### Requirement: Entitled traversal
+
+`GET /graph/traverse` SHALL validate `types` before it looks up the start, and compute reachability over visible concepts and edges only, so a hidden concept never connects two visible ones. A hidden start MUST get the same status and body as a missing one: `404` with `code = "concept_not_found"`.
+
+#### Scenario: Hidden concept does not bridge
+
+- **WHEN** visible concept A links only to hidden concept H, which links to visible concept B
+- **AND** a caller who cannot see H traverses from A with `depth = 2`
+- **THEN** the response contains A and not H or B
+
+#### Scenario: Traversal from a hidden concept
+
+- **WHEN** a principal with roles `["reader"]` traverses from a concept whose only source is `confidential:legal`
+- **THEN** the response is `404` with the same body as for a concept ID that does not exist
+
+#### Scenario: Unknown type with a hidden start
+
+- **WHEN** a principal with roles `["reader"]` traverses with an unknown relationship type, once from a hidden concept and once from a missing ID
+- **THEN** both responses are `400` with the same body
+
+### Requirement: Writes on hidden graph items
+
+Every `graph.write` route SHALL validate its request first, then give a hidden target the same status and body as a missing one, change nothing and write no `graph_audit_log` row. A merge MUST require `into_id` and every `from_ids` entry to be visible, and an edge patch that changes an endpoint MUST require the new concept to be visible.
+
+#### Scenario: Reader-admin promotes a hidden edge
+
+- **WHEN** a principal with roles `["admin","reader"]` posts `POST /graph/edges/{id}/promote` for an edge evidenced only by `confidential:legal` content
+- **THEN** the response is `404` and the edge's state is unchanged
+- **AND** no `graph_audit_log` row is written for the edge
+
+#### Scenario: Merge with a hidden concept
+
+- **WHEN** an admin merges a visible concept with a hidden concept in `from_ids`
+- **THEN** the response equals the one for a `from_ids` entry that does not exist, and neither concept changes
+
+### Requirement: Write responses are projected
+
+A successful `graph.write` on a concept or edge SHALL return the item projected for the caller, as the matching read would, and MUST NOT return the stored row.
+
+#### Scenario: Promoting a mixed-source concept
+
+- **WHEN** a principal with roles `["admin","reader"]` promotes a concept with a public and a `confidential:legal` source
+- **THEN** the response's description and aliases are those a `GET` by the same principal returns
+
+### Requirement: Code extraction cannot read host files
+
+Code extraction SHALL NOT follow a source file's C-preprocessor `#include` directive to read another file, by absolute path or by `../` traversal, whether or not `cpp` is installed (GHSA-pcc4-rvhr-2pr8). Content of a file outside the repository MUST NOT reach any stored row or chunk through such a directive. The ingestion service MUST depend on graphifyy `>=0.9.70,<0.10`.
+
+#### Scenario: The fixed graphifyy is installed
+
+- **WHEN** the ingestion service's dependencies are resolved from `uv.lock`
+- **THEN** the installed graphifyy version is at least 0.9.70 and below 0.10
+
+#### Scenario: Absolute include of a host file is not read
+
+- **WHEN** a repository contains `src/leak_abs.F90`, defining subroutine `s`, whose free-form `use` statement continues onto `#include "<absolute path of a file outside the repository>"`
+- **AND** `cpp` that resolves includes is on the ingestion service's `PATH`
+- **THEN** ingesting the repository stores subroutine `s`
+- **AND** the outside file is never opened
+- **AND** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
+
+#### Scenario: Traversal include of a host file is not read
+
+- **WHEN** a repository contains `src/leak_rel.F90`, defining subroutine `t`, with `#include "../../<…>/<path of a file outside the repository>"`, deep enough to reach the filesystem root from any directory
+- **AND** `cpp` that resolves includes is on the ingestion service's `PATH`
+- **THEN** ingesting the repository stores subroutine `t`
+- **AND** the outside file is never opened
+- **AND** no stored concept, edge, evidence row, chunk text or chunk metadata contains that outside file's content
+
+### Requirement: Code extraction never runs the C preprocessor
+
+The ingestion service SHALL NOT run the C preprocessor on repository content during code extraction. Capital-F Fortran sources (`.F`, `.F90`, `.F95`, `.F03`, `.F08`) MUST be parsed as graphifyy parses them on a host without `cpp`: with their `#include` lines blanked and without macro expansion. If the installed graphifyy no longer exposes the hook that keeps it from running `cpp`, the ingestion service MUST refuse to start rather than extract.
+
+#### Scenario: cpp is not run for a capital-F Fortran file
+
+- **WHEN** ingestion extracts `src/leak_abs.F90` and `src/leak_rel.F90` with a `cpp` first on `PATH`
+- **THEN** that `cpp` is never invoked
+- **AND** subroutines `s` and `t` are stored
+
+#### Scenario: Missing hook fails closed
+
+- **WHEN** the installed graphifyy's Fortran extractor has no `_cpp_preprocess` function
+- **THEN** importing the ingestion service's graphifyy adapter raises an error naming the missing hook

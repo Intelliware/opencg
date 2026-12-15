@@ -1,4 +1,4 @@
-import type { ConceptListItem, RelationshipEdge } from "@opencg/shared";
+import type { CommunitySummaryRef, ConceptListItem, RelationshipEdge } from "@opencg/shared";
 
 export interface GraphNode {
   id: string;
@@ -6,6 +6,7 @@ export interface GraphNode {
   state: ConceptListItem["state"];
   degree: number;
   isFocus: boolean;
+  communityId: string | null;
 }
 
 export interface GraphLink {
@@ -24,6 +25,22 @@ export interface GraphModel {
 export interface TraverseData {
   nodes: readonly ConceptListItem[];
   edges: readonly RelationshipEdge[];
+  communities?: readonly CommunitySummaryRef[];
+}
+
+export const COMMUNITY_COLOURS = 8;
+
+// A stable colour slot (1..8) for a community id, matching the --community-N
+// tokens, or null for a node with no community (it keeps the neutral fill).
+// FNV-1a keeps the slot the same across renders and sessions.
+export function communitySlot(communityId: string | null | undefined): number | null {
+  if (!communityId) return null;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < communityId.length; i++) {
+    hash ^= communityId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (hash % COMMUNITY_COLOURS) + 1;
 }
 
 // Build a force-graph-ready model from a traverse response. Degree is the
@@ -49,6 +66,7 @@ export function buildGraphModel(data: TraverseData, focusId: string | null): Gra
     state: n.state,
     degree: adjacency.get(n.concept_id)!.size,
     isFocus: n.concept_id === focusId,
+    communityId: n.community_id ?? null,
   }));
 
   return { nodes, links, adjacency };

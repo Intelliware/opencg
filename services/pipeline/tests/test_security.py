@@ -10,6 +10,7 @@ import pytest
 from authfakes import FakeOpa, authenticator, guarded_app, install
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from graphfakes import FakeGraphStore
 from opencg_pipeline import app as app_module
 from opencg_pipeline import security
 from opencg_pipeline.graph import routes as graph_routes
@@ -82,6 +83,15 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def live_entity_classifications(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, str]:
+        known = {h.entity_id: h.classification for h in self.hits}
+        return {eid: known[eid] for eid in entity_ids if eid in known}
+
+    async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
+        return {}, {}
+
 
 class _Vector:
     async def search(self, **_kwargs):
@@ -96,9 +106,11 @@ class _Embeddings:
 class _Audit:
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
+        self.context_fragments: list[Any] = []
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
         self.rows.append(row)
+        self.context_fragments.append(context_fragments)
         return len(self.rows)
 
 
@@ -221,7 +233,9 @@ def test_denied_candidates_are_backfilled_with_one_policy_call():
     assert len(opa.entitle_calls) == 1
     decisions = {d["entity_id"]: d for d in audit.rows[-1]["candidate_decisions"]}
     assert decisions["s1"]["decision"] == "deny"
-    assert decisions["c"] == {"entity_id": "c", "decision": "drop", "reason": "beyond_top_k"}
+    assert decisions["c"]["decision"] == "drop"
+    assert decisions["c"]["reason"] == "beyond_top_k"
+    assert isinstance(decisions["c"]["score"], float)
     assert audit.rows[-1]["candidate_ids"] == ["s1", "s2", "a", "b", "c"]
 
 
@@ -291,26 +305,21 @@ def test_reader_forbidden_from_retrieve_is_audited():
 # --- graph writes and access audit --------------------------------------------------------
 
 
-class _Graph:
+class _Graph(FakeGraphStore):
+    """Two public concepts joined by edge e1; records each transition's arguments."""
+
     def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
+        super().__init__()
+        self.add_entity("doc")
+        for concept_id in ("c1", "c2"):
+            self.add_concept(concept_id, concept_id.upper())
+            self.add_source(concept_id, "doc")
+        self.add_edge("e1", "c1", "c2", evidence=[("doc", 0.9)])
+        self.transitions: list[dict[str, Any]] = []
 
     async def transition_edge(self, **kwargs):
-        self.calls.append(kwargs)
-        return {
-            "edge_id": kwargs["edge_id"],
-            "tenant": "default",
-            "from_concept_id": "c1",
-            "to_concept_id": "c2",
-            "type": "depends_on",
-            "state": kwargs["state"],
-            "confidence": 0.9,
-            "evidence_uri": "x",
-            "extractor_version": "t",
-            "created_at": "2026-11-12T00:00:00Z",
-            "updated_at": "2026-11-12T00:00:00Z",
-            "reason": kwargs.get("reason"),
-        }
+        self.transitions.append(kwargs)
+        return await super().transition_edge(**kwargs)
 
 
 def _graph_client(opa: FakeOpa) -> tuple[TestClient, _Graph]:
@@ -327,7 +336,7 @@ def test_reader_cannot_promote_edge():
     resp = client.post("/graph/edges/e1/promote", json={})
     assert resp.status_code == 403
     assert resp.json()["detail"] == {"code": "forbidden", "reason": "forbidden"}
-    assert graph.calls == []  # no change, so no graph_audit_log row
+    assert graph.transitions == []  # no change, so no graph_audit_log row
     assert client.app.state.audit_pool.actions() == [("local-dev", "graph.write", "deny")]
 
 
@@ -335,23 +344,15 @@ def test_allowed_write_records_the_real_actor():
     client, graph = _graph_client(FakeOpa())
     resp = client.post("/graph/edges/e1/promote", json={})
     assert resp.status_code == 200, resp.text
-    assert graph.calls[0]["actor"] == "local-dev"
+    assert graph.transitions[0]["actor"] == "local-dev"
     # The fake graph store does not claim the pending row, so the guard writes it.
     assert client.app.state.audit_pool.actions() == [("local-dev", "graph.write", "allow")]
 
 
 def test_reads_are_not_access_audited():
     client, _ = _graph_client(FakeOpa())
-    client.app.state.graph.list_edges = _async_return({"items": [], "total": 0})
-    client.get("/graph/edges")
+    assert client.get("/graph/edges").status_code == 200
     assert client.app.state.audit_pool.rows == []
-
-
-def _async_return(value):
-    async def fn(**_kwargs):
-        return value
-
-    return fn
 
 
 @pytest.mark.asyncio
@@ -395,26 +396,38 @@ async def test_pending_row_is_written_in_the_callers_transaction():
 
 
 def test_vector_search_drops_unentitled_hits():
+    """Qdrant filters on the entitled set; the catalogue catches a stale payload."""
     from authfakes import guarded_app as _g  # noqa: F401
     from opencg_pipeline import admin_routes
     from opencg_pipeline.storage.vector import VectorHit
 
+    seen: dict = {}
+
     class Vector:
-        async def search_all(self, *, vector, limit, filters=None):
-            return [
+        async def search_all(self, *, vector, limit, filters=None, classifications=None):
+            seen["classifications"] = classifications
+            points = [
                 VectorHit(
                     entity_id="ok",
                     score=0.9,
                     collection="c",
                     payload={"classification": "internal", "source": "git"},
                 ),
+                # Stale: the payload says internal, the catalogue says legal.
                 VectorHit(
                     entity_id="legal",
                     score=0.8,
                     collection="c",
+                    payload={"classification": "internal", "source": "git"},
+                ),
+                VectorHit(
+                    entity_id="filtered",
+                    score=0.7,
+                    collection="c",
                     payload={"classification": "confidential:legal", "source": "git"},
                 ),
             ]
+            return [p for p in points if p.payload["classification"] in classifications]
 
     class Tracer:
         attributes: ClassVar[dict] = {}
@@ -440,10 +453,17 @@ def test_vector_search_drops_unentitled_hits():
     app.state.tracer = Tracer()
     app.state.vector = Vector()
     app.state.embeddings = _Embeddings()
-    app.state.catalog = _Catalog([])
+    app.state.catalog = _Catalog(
+        [
+            _hit("ok", "internal"),
+            _hit("legal", "confidential:legal"),
+            _hit("filtered", "confidential:legal"),
+        ]
+    )
     resp = TestClient(app).post("/search/vector", json={"query": "q", "top_k": 5})
     assert resp.status_code == 200, resp.text
     assert [h["entity_id"] for h in resp.json()["hits"]] == ["ok"]
+    assert "confidential:legal" not in seen["classifications"]
     assert Tracer.attributes["entitlement_filtered"] == 1
 
 
@@ -572,3 +592,159 @@ async def test_entitle_skips_opa_when_there_are_no_candidates():
     )
     assert out.allowed == [] and out.denied == []
     assert opa.entitle_calls == []
+
+
+# --- policy_unavailable counter -----------------------------------------------------------
+
+
+def _policy_unavail_count(service: str, action: str) -> float:
+    from opencg_shared.metrics import REGISTRY
+
+    return (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total", {"service": service, "action": action}
+        )
+        or 0.0
+    )
+
+
+@pytest.mark.parametrize("where", ["guard", "entitle"])
+def test_policy_unavailable_counter_increments_on_retrieve_branches(where):
+    opa = FakeOpa(unavailable=where == "guard", entitle_unavailable=where == "entitle")
+    client, _audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=opa)
+    before = _policy_unavail_count("pipeline", "retrieve")
+
+    resp = client.post("/retrieve", json=_body())
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    assert _policy_unavail_count("pipeline", "retrieve") == before + 1.0
+
+
+def test_policy_unavailable_counter_unchanged_on_allowed_retrieve():
+    client, _audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=FakeOpa())
+    before = _policy_unavail_count("pipeline", "retrieve")
+
+    resp = client.post("/retrieve", json=_body())
+
+    assert resp.status_code == 200
+    assert _policy_unavail_count("pipeline", "retrieve") == before
+
+
+def test_policy_unavailable_counter_increments_on_guard_admin_route():
+    from authfakes import guarded_app
+
+    app = guarded_app(opa=FakeOpa(unavailable=True))
+
+    @app.get("/audit/recent")
+    async def recent() -> dict:
+        return {"items": []}
+
+    before = _policy_unavail_count("pipeline", "audit.read")
+    resp = TestClient(app).get("/audit/recent")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    assert _policy_unavail_count("pipeline", "audit.read") == before + 1.0
+
+
+def test_policy_unavailable_counter_uses_route_action_on_entities_and_vector_search():
+    from authfakes import guarded_app
+    from opencg_pipeline import admin_routes
+    from opencg_pipeline.storage.vector import VectorHit
+
+    class _Catalog:
+        async def list_entities(self, **_kwargs):
+            return (
+                [
+                    {
+                        "entity_id": "11111111-1111-4111-8111-111111111111",
+                        "tenant": "default",
+                        "source": "git",
+                        "source_uri": "git://r/a.md",
+                        "title": "A",
+                        "classification": "internal",
+                        "kind": "document",
+                        "freshness_state": "fresh",
+                        "updated_at": "2026-06-01T00:00:00Z",
+                    }
+                ],
+                1,
+            )
+
+        async def live_entity_ids(self, *, tenant, entity_ids):
+            return set(entity_ids)
+
+        async def get_entity_with_lineage(self, **_kwargs):
+            return {
+                "entity_id": "11111111-1111-4111-8111-111111111111",
+                "tenant": "default",
+                "source": "git",
+                "source_uri": "git://r/a.md",
+                "title": "A",
+                "body": "hello",
+                "classification": "internal",
+                "kind": "document",
+                "freshness_state": "fresh",
+                "updated_at": "2026-06-01T00:00:00Z",
+            }
+
+    class _Vector:
+        async def search_all(self, *, vector, limit, filters=None):
+            return [
+                VectorHit(
+                    entity_id="e1",
+                    score=0.9,
+                    collection="c",
+                    payload={"classification": "internal", "source": "git"},
+                )
+            ]
+
+    class _Embed:
+        async def embed(self, _text):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(vector=[0.1, 0.2])
+
+    class _Tracer:
+        def start_as_current_span(self, _name, **_kw):
+            class _S:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *e):
+                    return None
+
+                def set_attribute(self, _k, _v):
+                    return None
+
+            return _S()
+
+    from opencg_shared import openCGConfig
+
+    app = guarded_app(opa=FakeOpa(entitle_unavailable=True))
+    app.include_router(admin_routes.router)
+    app.state.cfg = openCGConfig()
+    app.state.catalog = _Catalog()
+    app.state.vector = _Vector()
+    app.state.embeddings = _Embed()
+    app.state.tracer = _Tracer()
+    client = TestClient(app)
+
+    ent_before = _policy_unavail_count("pipeline", "entity.read")
+    ent_list_before = _policy_unavail_count("pipeline", "entity.list")
+    ent_get_before = _policy_unavail_count("pipeline", "entity.get")
+    vec_before = _policy_unavail_count("pipeline", "search.vector")
+
+    r_list = client.get("/entities")
+    r_get = client.get("/entities/11111111-1111-4111-8111-111111111111")
+    r_vec = client.post("/search/vector", json={"query": "hello", "top_k": 5})
+
+    assert r_list.status_code == 503 and r_list.json()["detail"]["code"] == "policy_unavailable"
+    assert r_get.status_code == 503 and r_get.json()["detail"]["code"] == "policy_unavailable"
+    assert r_vec.status_code == 503 and r_vec.json()["detail"]["code"] == "policy_unavailable"
+
+    assert _policy_unavail_count("pipeline", "entity.read") == ent_before + 2.0
+    assert _policy_unavail_count("pipeline", "entity.list") == ent_list_before
+    assert _policy_unavail_count("pipeline", "entity.get") == ent_get_before
+    assert _policy_unavail_count("pipeline", "search.vector") == vec_before + 1.0

@@ -1,0 +1,55 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "opencg.fullname" . }}
+{{- $inst := .Release.Name }}
+{{- range $c := list (dict "to" "opa" "port" 8181 "from" (list "pipeline" "ingestion")) (dict "to" "pipeline" "port" 8000 "from" (list "mcp-server" "admin-ui")) (dict "to" "ingestion" "port" 8100 "from" (list "pipeline")) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $c.to }}
+  labels: {{- include "opencg.labels" (dict "root" $ "component" $c.to) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opencg.selectorLabels" (dict "root" $ "component" $c.to) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $f := $c.from }}
+        {{- include "opencg.peer" (dict "root" $ "component" $f) | nindent 8 }}
+        {{- end }}
+        {{- if and $.Values.metrics.scrapeAnnotations (has $c.to (list "pipeline" "ingestion")) }}
+        {{- with $.Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - { port: {{ $c.port }}, protocol: TCP }
+{{- end }}
+{{- range $c := list (dict "to" "mcp-server" "port" 8080) (dict "to" "admin-ui" "port" 3000) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $c.to }}
+  labels: {{- include "opencg.labels" (dict "root" $ "component" $c.to) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opencg.selectorLabels" (dict "root" $ "component" $c.to) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - {{- if $.Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml $.Values.networkPolicy.ingressFrom | nindent 8 }}
+        {{- if and (eq $c.to "mcp-server") $.Values.metrics.scrapeAnnotations }}
+        {{- with $.Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+        {{- if eq $c.to "mcp-server" }}
+        {{- include "opencg.peer" (dict "root" $ "component" "registration-test") | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      ports:
+        - { port: {{ $c.port }}, protocol: TCP }
+{{- end }}
+{{- end }}

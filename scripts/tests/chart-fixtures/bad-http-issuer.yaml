@@ -1,0 +1,3 @@
+# expect: oidc.issuer
+oidc:
+  issuer: http://idp.example.com/realms/opencg

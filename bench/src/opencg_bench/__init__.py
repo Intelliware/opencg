@@ -17,5 +17,6 @@ __version__ = "0.1.0"
 # review's fixes (design D6, "Scorer 2.3"); 2.4: the scorer 2.3 review's fixes (design D6,
 # "Scorer 2.4"); 2.5: a unit after modifier words counts for reader-set disclosure and
 # leaks too (design D6, "Scorer 2.5"); 2.6: the approving review's scorer cases (design D6,
-# "Scorer 2.6").
-SCORER_VERSION = "2.6"
+# "Scorer 2.6"); 2.7: an `opencg/lookup_graph` result's documents and link endpoints
+# count by the classification their repository implies (add-document-links, design D12).
+SCORER_VERSION = "2.7"

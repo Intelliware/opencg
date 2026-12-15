@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConceptDetail } from "./ConceptDetail";
 
@@ -75,9 +75,57 @@ describe("ConceptDetail", () => {
     expect(screen.queryByRole("button", { name: /^delete$/i })).not.toBeInTheDocument();
   });
 
+  it("the tombstone confirmation opened from the actions menu stays open", () => {
+    render(<ConceptDetail concept={base} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /concept actions/i }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /^tombstone$/i }));
+    const dialog = screen.getByRole("alertdialog", { name: "Tombstone this concept?" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
   it("shows per-group counts on the segmented switch", () => {
     render(<ConceptDetail concept={{ ...base, neighbours_confirmed: [neighbour] }} />);
     expect(screen.getByText(/Confirmed 1/)).toBeInTheDocument();
     expect(screen.getByText(/Candidate 0/)).toBeInTheDocument();
+  });
+
+  describe("Community section", () => {
+    const community = { id: "k1", label: "Section parsing", size: 12 };
+
+    it("shows the label and size, the summary when returned, and Show community", () => {
+      const onShow = vi.fn();
+      render(
+        <ConceptDetail
+          concept={{ ...base, community }}
+          communitySummary="Parses sections."
+          onShowCommunity={onShow}
+        />,
+      );
+      const section = screen.getByRole("region", { name: "Community" });
+      expect(within(section).getByText("Section parsing")).toBeInTheDocument();
+      expect(within(section).getByText(/12 in view/)).toBeInTheDocument();
+      expect(within(section).getByText("Parses sections.")).toBeInTheDocument();
+      fireEvent.click(within(section).getByRole("button", { name: "Show community" }));
+      expect(onShow).toHaveBeenCalledOnce();
+    });
+
+    it("shows no summary text and no hint of one when summary is null", () => {
+      render(<ConceptDetail concept={{ ...base, community }} communitySummary={null} onShowCommunity={vi.fn()} />);
+      const section = screen.getByRole("region", { name: "Community" });
+      expect(section.querySelectorAll("p")).toHaveLength(1);
+      expect(section).not.toHaveTextContent(/summary/i);
+    });
+
+    it("says so when the concept is not in a community", () => {
+      render(<ConceptDetail concept={{ ...base, community: null }} onShowCommunity={vi.fn()} />);
+      const section = screen.getByRole("region", { name: "Community" });
+      expect(section).toHaveTextContent("Not in a community yet.");
+      expect(within(section).queryByRole("button")).toBeNull();
+    });
+
+    it("leaves the section out when the payload has no community field", () => {
+      render(<ConceptDetail concept={base} />);
+      expect(screen.queryByRole("region", { name: "Community" })).toBeNull();
+    });
   });
 });

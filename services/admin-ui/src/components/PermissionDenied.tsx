@@ -17,7 +17,7 @@ export function PermissionDenied({ action, detail, className }: PermissionDenied
     <div
       role="alert"
       className={cn(
-        "flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/5 px-3 py-2 text-sm text-red-700 dark:text-red-300",
+        "flex items-start gap-2 rounded-md border border-danger/50 bg-danger/5 px-3 py-2 text-sm text-danger-fg",
         className,
       )}
     >
