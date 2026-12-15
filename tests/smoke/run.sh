@@ -1496,7 +1496,11 @@ print(events[0]["id"])
 pass "worker /healthz ok; one document_created event ($README_EVENT_ID) for README.md at its content hash"
 
 say "Background enrichment: a forced freshness sweep marks the back-dated README stale"
-README_VERIFIED="$(psql_value "SELECT last_verified_at FROM opencg.entity WHERE entity_id = '$README_ID'")"
+README_FRESHNESS_ROW="$(psql_value "
+  SELECT last_verified_at, freshness_state FROM opencg.entity WHERE entity_id = '$README_ID'
+")"
+IFS='|' read -r README_VERIFIED README_FRESHNESS <<<"$README_FRESHNESS_ROW"
+[ "$README_FRESHNESS" = fresh ] || fail "README freshness_state is '$README_FRESHNESS' before the sweep (want fresh)"
 psql_value "
   UPDATE opencg.entity SET last_verified_at = now() - interval '400 days' WHERE entity_id = '$README_ID'
 " >/dev/null || fail "could not back-date last_verified_at on $README_ID"
@@ -1512,7 +1516,7 @@ if wait_until 30 force_freshness_sweep; then
   SWEPT_STATE="$(psql_value "SELECT freshness_state FROM opencg.entity WHERE entity_id = '$README_ID'")"
 fi
 psql_value "
-  UPDATE opencg.entity SET last_verified_at = '$README_VERIFIED', freshness_state = 'fresh'
+  UPDATE opencg.entity SET last_verified_at = '$README_VERIFIED', freshness_state = '$README_FRESHNESS'
   WHERE entity_id = '$README_ID'
 " >/dev/null || fail "could not restore last_verified_at and freshness_state on $README_ID"
 [ -n "$SWEPT_STATE" ] || fail "opencg-ingest enrichment run freshness_sweep did not run within 30s"
