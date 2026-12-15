@@ -7,8 +7,8 @@ The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
 - `GET /healthz` - liveness, returns `{"status":"ok"}`.
 - `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
 - `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git`, `custom-api` and `web` MUST have `supported = true`. `confluence` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
-- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
-- `GET /runs/recent` - returns the tenant's 100 most recent runs, newest first, as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, embed_errors, error, classification, requested_by}]`, read from the durable run history, including the runs the scheduler starts. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
+- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task in the caller's tenant using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
+- `GET /runs/recent` - returns the caller's tenant's 100 most recent runs, newest first, as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, embed_errors, error, classification, requested_by}]`, read from the durable run history, including the runs the scheduler starts. It MUST NOT return another tenant's runs. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
 - `GET /runs` - the paged run history (see `Paged run history`).
 
 `classification` MUST default to `internal` and MUST match `public`, `internal` or `confidential:<domain>` where `<domain>` is lowercase letters, digits and hyphens; any other value MUST be rejected with `400`. Every parent and chunk entity created by the run MUST carry that classification in the catalogue and in the vector payload. The CLI MUST accept the same value through a `--classification` option.
@@ -58,6 +58,16 @@ In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a va
 
 - **WHEN** principal `alice` with role `admin` in `oidc` mode posts a run that tombstones a removed file
 - **THEN** each of the run's `entity.tombstone` audit rows records `principal = "alice"`, `roles` containing `admin`, `auth_method = "oidc"` and `service = "ingestion"`
+
+#### Scenario: Run lands in the caller's tenant
+
+- **WHEN** an `acme` admin posts `{"repo_url": "<fixture>"}` to `POST /run/git`
+- **THEN** every catalogue row, vector payload, concept and edge written by the run carries tenant `acme`
+
+#### Scenario: Run history is scoped to the caller's tenant
+
+- **WHEN** `acme` triggers a run and a `default` caller calls `GET /runs/recent`
+- **THEN** the `acme` run does not appear in the `default` caller's response
 
 ## ADDED Requirements
 
