@@ -174,8 +174,12 @@ stop_stage() {
 # TERM landing in that window (an instant stage) would run the cleanup in the
 # fork, which prints "interrupted" and deletes the stage log the runner still
 # has to read. Every trap body is gated on this.
+#
+# BASHPID is the process's own pid, read from the kernel, so it is right even
+# in a fork that has not yet bumped BASH_SUBSHELL (bash 3.2 has no BASHPID, so
+# it falls back to BASH_SUBSHELL alone).
 in_runner() {
-  [ "$BASH_SUBSHELL" = 0 ]
+  [ "$BASH_SUBSHELL" = 0 ] && [ "${BASHPID:-$$}" = "$$" ]
 }
 
 # interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
