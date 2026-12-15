@@ -186,6 +186,7 @@ Page bodies keep their layout until the follow-up slices; the overview only gets
 ### redesign-admin-overview
 
 - **Status:** in-progress
+- **Change:** [proposal](./openspec/changes/redesign-admin-overview/proposal.md)
 - **Size:** M
 - **Capabilities:** admin-ui
 - **Depends on:** redesign-admin-ui, fix-entitled-list-paging
@@ -365,17 +366,6 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - a final report with an outcome, findings cited to sources and graph nodes, and gaps;
 - `lookup_graph` added to the tools both pages offer; its own action, limits and token accounting; nothing stored.
 
-### fix-entitled-list-paging
-
-- **Status:** ready
-- **Size:** M
-- **Capabilities:** catalog-store, entitlement-audit, vector-index, admin-ui
-- **Depends on:** none
-- **Source:** admin UI usability audit (2026-12-10)
-
-**Problem:** `GET /entities` and `POST /search/vector` fetch a page and then drop the rows the caller may not see. When the newest 50 entities are all confidential, a reader's first page is empty while it reports thousands of matches (the local stack showed "7585 matching · showing 0"). Totals still count hidden rows on other pages, a search for 20 hits returns 8, and the overview's "Top sources" is built from the same short page.
-
-**Scope:** return full pages of visible rows and totals that count only visible rows, for the entity list, vector search and the overview's source counts. Prefer pushing the caller's entitled classifications into SQL and the Qdrant filter, from one OPA decision per request, as `add-graph-entitlement` does for the graph; otherwise over-fetch until the page fills. No signal that anything was withheld. Tests for an all-hidden first page, totals and a short search.
 
 ## Next
 

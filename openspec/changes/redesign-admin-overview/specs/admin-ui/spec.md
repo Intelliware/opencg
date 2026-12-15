@@ -16,6 +16,12 @@ The admin UI home page SHALL be an overview built only from pipeline read endpoi
 - **THEN** the Connectors card and the Recent ingestion runs panel each show an error naming ingestion, not `0` or an empty list
 - **AND** the remaining cards render normally
 
+#### Scenario: Top sources count the whole visible catalogue
+
+- **WHEN** an operator opens `/` and their visible catalogue holds 5,600 entities, all from source `git`
+- **THEN** the top-sources card shows `git` with 5,600
+- **AND** the "Entities" stat card shows 5,600
+
 #### Scenario: Entity counts are totals, not page sizes
 
 - **WHEN** the caller may see 7,573 entities, all with source `git`

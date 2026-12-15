@@ -1,3 +1,5 @@
+Roadmap item: [`redesign-admin-overview`](../../../ROADMAP.md#redesign-admin-overview)
+
 ## Why
 
 Roadmap item `redesign-admin-overview` (Now band). It is the second of the five admin UI redesign slices that `redesign-admin-ui` (PR #19) planned, split out by the owner at that change's approval (2026-12-02). Like its parent, it sits in Now outside the benchmark programme: it changes no retrieval, ingestion or graph behaviour, so it neither blocks the programme nor waits for it.
