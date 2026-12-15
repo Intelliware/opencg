@@ -44,6 +44,7 @@ from opencg_bench.prices import Price, Usage
 from opencg_bench.providers import ANSWER_SCHEMA
 from opencg_bench.results import RunStore
 from opencg_bench.scoring import scattershot, score
+from opencg_bench.seed_feedback import USAGE_BOOST_ARM, answer_documents, coverage_and_overlap
 from opencg_bench.settings import BENCH
 
 SCORECARDS = BENCH / "scorecards"
@@ -1243,6 +1244,22 @@ def to_markdown(card: dict) -> str:
             "```",
             "",
         ]
+    if card.get("usage_boost"):
+        u = card["usage_boost"]
+        lines += [
+            "## Usage boost: development and evaluation answer documents",
+            "",
+            f"{u['arm']}: {u['overlap']} of {u['eval_answer_documents']} evaluation answer "
+            f"documents ({_p100(u['overlap_share'])}%) are also development answer documents, "
+            "the ones feedback seeding rates.",
+            "",
+        ]
+        if not u["measurable"]:
+            lines += [
+                "**Not measurable**: development rated no evaluation answer document, so the "
+                "boost can't help; read this row as not measurable, not as a loss.",
+                "",
+            ]
     if card.get("keep"):
         k = card["keep"]
         lines += [
@@ -1435,6 +1452,24 @@ def planned_records(store: RunStore, man: dict, ds: Dataset, accounts: dict[str,
             }
         out.append(rec)
     return out
+
+
+def usage_boost_overlap(
+    store: RunStore, ds: Dataset, split_seed: str, run_arms: set[str]
+) -> dict | None:
+    """The `usage-boost` row's coverage and overlap (add-usage-feedback D9), when the run
+    has that arm (`usage_boost.arm` in the run folder's copy of bench/config.yaml)."""
+    path = store.inputs / "config.yaml"
+    cfg = (yaml.safe_load(path.read_text()) if path.is_file() else None) or {}
+    arm = (cfg.get("usage_boost") or {}).get("arm") or USAGE_BOOST_ARM
+    if arm not in run_arms:
+        return None
+    return {
+        "arm": arm,
+        **coverage_and_overlap(
+            answer_documents(ds, split_seed, "dev"), answer_documents(ds, split_seed, "eval")
+        ),
+    }
 
 
 def configured_models(store: RunStore) -> list[str]:
@@ -1692,6 +1727,9 @@ def build(
         "secondary_leak_review": secondary_review(rows),
         "verification": {"problems": verification.problems, "notes": verification.notes},
     }
+    usage_boost = usage_boost_overlap(store, ds, man["seed"], run_arms)
+    if usage_boost:
+        card["usage_boost"] = usage_boost
     scored_eval = man["run_type"] == "scored" and slice_name in ("eval", "all")
     from opencg_bench.runner import evaluation_set_problems
 
