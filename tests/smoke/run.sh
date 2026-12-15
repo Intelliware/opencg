@@ -39,6 +39,8 @@ LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
 VERSIONS_RUN_ID="$RUN_ID-versions"
 VERSIONS_PREFIX="$(fixture_prefix "$VERSIONS_RUN_ID")"
 VERSIONS_PHRASE="ver$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# A two-chunk document for the enrichment worker's relationship inference.
+ENRICH_RUN_ID="$RUN_ID-enrich"
 # One-word run tokens: every chunk of a copy carries its token, and every query
 # that asserts on a copy's content includes it (design D1).
 RUN_TOKEN="$(fixture_token "$RUN_ID")"
@@ -212,6 +214,7 @@ cleanup() {
   fixture_remove "$LINKS_RUN_ID"
   fixture_remove "$LINKS_LEGAL_RUN_ID"
   fixture_remove "$VERSIONS_RUN_ID"
+  fixture_remove "$ENRICH_RUN_ID"
   dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
@@ -1458,6 +1461,173 @@ assert any(item["name"] == "git" and item["supported"] for item in json.load(sys
 '
 pass "git connector advertised"
 
+say "Background enrichment: the worker is healthy and the fixture's README has one ingest event"
+ENRICHMENT_URL="${ENRICHMENT_URL:-http://localhost:$(cfg OPENCG__ENRICHMENT__HOST_PORT 8190)}"
+curl -fsS "$ENRICHMENT_URL/healthz" | python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "ok"' \
+  || fail "enrichment worker /healthz at $ENRICHMENT_URL is not ok"
+# enrichment_events ENTITY_ID: ENTITY_ID's entries on the ingest-event stream
+# since the smoke started (less a minute for clock skew), as a JSON list.
+enrichment_events() {
+  "${COMPOSE[@]}" exec -T ingestion uv run --package opencg-ingestion python -c '
+import json, os, sys
+import redis
+from opencg_ingestion.enrichment.events import INGEST_STREAM
+client = redis.from_url(os.environ["OPENCG__VALKEY__URL"], decode_responses=True)
+entries = client.xrange(INGEST_STREAM, min=sys.argv[1])
+print(json.dumps([{"id": i, "fields": f} for i, f in entries if f.get("entity_id") == sys.argv[2]]))
+' "$((${SMOKE_START_NS%000000000} - 60))000" "$1" </dev/null
+}
+README_ROW="$(psql_value "
+  SELECT entity_id, content_hash FROM opencg.entity
+  WHERE source_uri = '${SOURCE_PREFIX}README.md' AND parent_entity_id IS NULL
+")"
+IFS='|' read -r README_ID README_HASH <<<"$README_ROW"
+[ -n "$README_ID" ] || fail "no current-run parent entity for README.md"
+README_EVENTS="$(enrichment_events "$README_ID")" || fail "could not read the enrichment stream"
+README_EVENT_ID="$(printf '%s' "$README_EVENTS" | python3 -c '
+import json, sys
+events = json.load(sys.stdin)
+assert len(events) == 1, f"want one event for the README, got {events}"
+fields = events[0]["fields"]
+want = {"type": "document_created", "content_hash": sys.argv[1], "source_uri": sys.argv[2]}
+assert {k: fields.get(k) for k in want} == want, fields
+print(events[0]["id"])
+' "$README_HASH" "${SOURCE_PREFIX}README.md")" || fail "the README's ingest event is missing or wrong"
+pass "worker /healthz ok; one document_created event ($README_EVENT_ID) for README.md at its content hash"
+
+say "Background enrichment: a forced freshness sweep marks the back-dated README stale"
+README_VERIFIED="$(psql_value "SELECT last_verified_at FROM opencg.entity WHERE entity_id = '$README_ID'")"
+psql_value "
+  UPDATE opencg.entity SET last_verified_at = now() - interval '400 days' WHERE entity_id = '$README_ID'
+" >/dev/null || fail "could not back-date last_verified_at on $README_ID"
+# Another worker holding the sweep's lock makes the run report a skip; retry.
+force_freshness_sweep() {
+  local out
+  out="$("${COMPOSE[@]}" exec -T enrichment-worker \
+    uv run --package opencg-ingestion opencg-ingest enrichment run freshness_sweep </dev/null)" || return
+  grep -qx 'freshness_sweep: ran' <<<"$out"
+}
+SWEPT_STATE=""
+if wait_until 30 force_freshness_sweep; then
+  SWEPT_STATE="$(psql_value "SELECT freshness_state FROM opencg.entity WHERE entity_id = '$README_ID'")"
+fi
+psql_value "
+  UPDATE opencg.entity SET last_verified_at = '$README_VERIFIED', freshness_state = 'fresh'
+  WHERE entity_id = '$README_ID'
+" >/dev/null || fail "could not restore last_verified_at and freshness_state on $README_ID"
+[ -n "$SWEPT_STATE" ] || fail "opencg-ingest enrichment run freshness_sweep did not run within 30s"
+[ "$SWEPT_STATE" = stale ] || fail "README freshness_state is '$SWEPT_STATE' after the sweep (want stale)"
+pass "the forced sweep moved README.md from fresh to stale; last_verified_at and freshness_state restored"
+
+ingest_enrichment_fixture() {
+  local filler="" revision
+  for _ in $(seq 1 18); do
+    filler+="The openCG catalogue keeps context windows small for an AI tool. "
+  done
+  fixture_new "$ENRICH_RUN_ID"
+  fixture_put "$ENRICH_RUN_ID" enrichment.md "# Smoke enrichment
+
+Smoke run: $ENRICH_RUN_ID. $filler
+
+## Second section
+
+Smoke run: $ENRICH_RUN_ID. $filler"
+  fixture_commit "$ENRICH_RUN_ID"
+  revision="$("${COMPOSE[@]}" exec -T ingestion git -C "$(fixture_dir "$ENRICH_RUN_ID")" rev-parse HEAD)" \
+    || return
+  fixture_register "$ENRICH_RUN_ID" "$revision"
+  fixture_ingest "$ENRICH_RUN_ID" stub internal
+}
+run_timed "Background enrichment: ingest a two-chunk fixture document" \
+  "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_enrichment_fixture
+
+say "Background enrichment: relationship inference on its ingest event writes a cross-chunk candidate edge"
+ENRICH_PREFIX="$(fixture_prefix "$ENRICH_RUN_ID")"
+ENRICH_ROW="$(psql_value "
+  SELECT p.entity_id, count(c.entity_id)
+  FROM opencg.entity p
+  LEFT JOIN opencg.entity c ON c.parent_entity_id = p.entity_id AND c.tombstoned_at IS NULL
+  WHERE p.source_uri = '${ENRICH_PREFIX}enrichment.md' AND p.parent_entity_id IS NULL
+  GROUP BY p.entity_id
+")"
+IFS='|' read -r ENRICH_ID ENRICH_CHUNKS <<<"$ENRICH_ROW"
+[ -n "$ENRICH_ID" ] || fail "no parent entity for ${ENRICH_PREFIX}enrichment.md"
+[ "$ENRICH_CHUNKS" = 2 ] || fail "the enrichment fixture document has $ENRICH_CHUNKS chunks (want 2)"
+ENRICH_EVENT="$(enrichment_events "$ENRICH_ID" | python3 -c '
+import json, sys
+events = json.load(sys.stdin)
+assert len(events) == 1, f"want one event, got {events}"
+print(json.dumps(events[0]["fields"]))
+')" || fail "the enrichment fixture document does not have exactly one ingest event"
+# The stack's worker runs with inference off (it spends tokens), so the job runs
+# here, on the stream entry, with the chat stub. A worker with inference on
+# handles the entry itself with its own model, so there is nothing to assert.
+INFER_OUT="$("${COMPOSE[@]}" exec -T \
+  -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama \
+  -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434 \
+  -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama \
+  -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat \
+  -e OPENCG__PROVIDERS__CHAT__API_KEY= \
+  enrichment-worker uv run --package opencg-ingestion python -c '
+import asyncio, json, sys
+from opencg_ingestion.enrichment import inference
+from opencg_pipeline.registry import build_chat
+from opencg_pipeline.storage.catalog import CatalogStore
+from opencg_shared import load_config
+
+async def main():
+    cfg = load_config()
+    if cfg.enrichment.inference.enabled:
+        print("worker")
+        return
+    catalog = CatalogStore(cfg.postgres.url)
+    await catalog.connect()
+    chat = build_chat(cfg.endpoint_for("chat"))
+    try:
+        print(await inference.make_event_handler(catalog, chat, cfg)(json.loads(sys.argv[1])))
+    finally:
+        await chat.close()
+        await catalog.close()
+
+asyncio.run(main())
+' "$ENRICH_EVENT" </dev/null)" || fail "the relationship-inference job failed on $ENRICH_ID"
+if [ "$INFER_OUT" = worker ]; then
+  printf '\e[33m○ skipped: the enrichment worker runs inference with its own chat model; no stub edge to check\e[0m\n'
+else
+  [ "$INFER_OUT" = ok ] || fail "the relationship-inference job returned '$INFER_OUT' for $ENRICH_ID (want ok)"
+  INFERRED="$(psql_value "
+    SELECT e.edge_id || ' ' || e.type || ' ' || e.state || ' ' || count(DISTINCT v.entity_id)
+    FROM opencg.relationship_edge e
+    JOIN opencg.relationship_evidence v ON v.edge_id = e.edge_id
+    JOIN opencg.entity chunk ON chunk.entity_id = v.entity_id
+    WHERE chunk.parent_entity_id = '$ENRICH_ID'
+      AND e.extractor_version LIKE 'relationship-inference/v1/%'
+      AND v.extractor_version LIKE 'relationship-inference/v1/%'
+    GROUP BY e.edge_id
+  ")"
+  read -r INFERRED_EDGE INFERRED_TYPE INFERRED_STATE INFERRED_CHUNKS <<<"$INFERRED"
+  [ -n "$INFERRED_EDGE" ] && [ "$(wc -l <<<"$INFERRED")" -eq 1 ] \
+    || fail "want one relationship-inference/v1/ edge on $ENRICH_ID's chunks, got: ${INFERRED:-none}"
+  [ "$INFERRED_TYPE $INFERRED_STATE $INFERRED_CHUNKS" = "depends_on candidate 2" ] \
+    || fail "inferred edge $INFERRED_EDGE is '$INFERRED_TYPE $INFERRED_STATE' with evidence from $INFERRED_CHUNKS chunks (want 'depends_on candidate' from 2)"
+  INFERRED_AUDIT="$(psql_value "
+    SELECT actor FROM opencg.graph_audit_log
+    WHERE target_kind = 'edge' AND target_id = '$INFERRED_EDGE' AND to_state = 'candidate'
+  ")"
+  [ "$INFERRED_AUDIT" = enrichment-worker ] \
+    || fail "graph_audit_log for inferred edge $INFERRED_EDGE has actor '${INFERRED_AUDIT:-none}' (want enrichment-worker)"
+  JOB_STATUS="$(psql_value "
+    SELECT status FROM opencg.enrichment_job_state
+    WHERE entity_id = '$ENRICH_ID' AND job = 'relationship_inference'
+  ")"
+  # The prune removes the copy's entities, concepts and edges; this row is ours alone.
+  psql_value "
+    DELETE FROM opencg.enrichment_job_state WHERE entity_id = '$ENRICH_ID'
+  " >/dev/null || fail "could not remove the job-state row for $ENRICH_ID"
+  [ "$JOB_STATUS" = ok ] || fail "enrichment_job_state for $ENRICH_ID is '${JOB_STATUS:-none}' (want ok)"
+  pass "candidate depends_on edge $INFERRED_EDGE (relationship-inference/v1/smoke-chat) joins concepts from 2 chunks; audited as enrichment-worker; job state ok"
+fi
+
 say "Verify current-run Graphifyy graph"
 CODE_COUNTS="$(psql_value "
   SELECT
@@ -2071,7 +2241,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
   pass "Alertmanager is ready"
 
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki alertmanager"
+  PROM_JOBS="pipeline ingestion enrichment-worker mcp-server projector otel-collector loki alertmanager"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
