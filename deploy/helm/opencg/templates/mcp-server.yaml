@@ -1,0 +1,22 @@
+{{- define "opencg.mcp.env" -}}
+{{ include "opencg.forcedEnv" . }}
+{{ include "opencg.oidcEnv" . }}
+{{ include "opencg.otelEnv" . }}
+- name: OPENCG__MCP__PUBLIC_URL
+  value: {{ .Values.mcpServer.publicUrl | quote }}
+- name: OPENCG__PIPELINE__URL
+  value: {{ include "opencg.url" (dict "root" . "name" "pipeline") | quote }}
+{{- include "opencg.settingsEnv" (dict "root" . "svc" "mcpServer") }}
+{{- end -}}
+{{ include "opencg.workload" (dict
+  "root" .
+  "component" "mcp-server"
+  "image" (include "opencg.image" (dict "root" . "name" "mcp-server"))
+  "uid" 1000
+  "port" 8080
+  "replicas" .Values.mcpServer.replicas
+  "resources" .Values.mcpServer.resources
+  "env" (include "opencg.mcp.env" .)
+  "live" "/healthz"
+  "ready" "/readyz"
+  "scrape" true) }}

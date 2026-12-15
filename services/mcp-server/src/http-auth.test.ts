@@ -247,7 +247,7 @@ describe("stdio transport", () => {
   it("oidc without OPENCG__MCP__STDIO_TOKEN: lists tools but fails calls with unauthenticated", async () => {
     const auth = new Authenticator(oidcConfig());
     const client = await connect(() => auth.authenticate(undefined));
-    expect((await client.listTools()).tools.length).toBe(5);
+    expect((await client.listTools()).tools.length).toBe(6);
     const result = (await client.callTool({
       name: "opencg/retrieve_for_context",
       arguments: { query: "q" },

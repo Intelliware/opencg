@@ -9,7 +9,7 @@ export function PolicyUnavailable({ className }: { className?: string }) {
     <div
       role="alert"
       className={cn(
-        "flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/5 px-3 py-2 text-sm text-amber-800 dark:text-amber-200",
+        "flex items-start gap-2 rounded-md border border-warning/50 bg-warning-subtle px-3 py-2 text-sm text-warning-fg",
         className,
       )}
     >

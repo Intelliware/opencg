@@ -53,3 +53,10 @@ def test_only_the_demo_overlay_loads_the_demo_data():
         if other.name in ("docker-compose.yml", "docker-compose.demo.yml"):
             continue
         assert "opa/demo" not in other.read_text(), other.name
+
+
+def test_demo_admin_holds_every_domain_role():
+    # demo-reset tombstones confidential entities; entity.tombstone is entitlement-checked
+    # and hides a denied entity as 404, so the account needs every domain role.
+    accounts = {a["client_id"]: a for a in _json("demo/personas.json")["service_accounts"]}
+    assert _demo_domains() <= set(accounts["opencg-demo-admin"]["roles"])

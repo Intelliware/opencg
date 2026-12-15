@@ -3,7 +3,9 @@
 ## Purpose
 
 Store and manage tenant-scoped knowledge entities, including indexed administration queries and soft deletion.
+
 ## Requirements
+
 ### Requirement: Direct query
 
 The catalog store SHALL accept structured filter queries from the admin UI via the pipeline's `GET /entities` endpoint and MUST evaluate them using existing indexes (`entity_classification_ix`, `entity_freshness_ix`, the `entity_source_uri_uq` covering source). No body-text scan is permitted for the admin list query.
@@ -46,18 +48,29 @@ The catalog store SHALL expose a live-subset lookup that, given a tenant and a l
 
 ### Requirement: Admin list query
 
-The catalog store SHALL expose a function callable from the pipeline that lists entities with filters `(tenant, source?, classification?, freshness_state?)`, sorted by `updated_at DESC`, paginated by `(limit, offset)`. It MUST also return a `total` count for the same filter set (single round-trip is acceptable; a second SELECT count is acceptable in v1).
+The catalog store SHALL expose a function callable from the pipeline that lists entities with filters `(tenant, source?, classification?, freshness_state?)` and the caller's entitled classifications, sorted by `updated_at DESC, entity_id`, paginated by `(limit, offset)`. Only rows whose classification is in the entitled set are eligible. It MUST also return a `total` count of eligible rows for the same filters; a second SELECT count is acceptable.
 
 #### Scenario: List with all filters
 
-- **WHEN** the pipeline calls the list function with `tenant="default", source="git", classification="internal", freshness_state="fresh", limit=50, offset=0`
+- **WHEN** the pipeline calls the list function with `tenant="default", source="git", classification="internal", freshness_state="fresh", classifications={"public","internal"}, limit=50, offset=0`
 - **THEN** the function returns an ordered slice of rows plus a `total` matching the count of rows satisfying the same filters
 
 #### Scenario: List without filters
 
-- **WHEN** the pipeline calls the list function with only `tenant` and pagination
-- **THEN** all entities for the tenant are eligible
-- **AND** results are ordered by `updated_at DESC`
+- **WHEN** the pipeline calls the list function with only `tenant`, the entitled classifications and pagination
+- **THEN** every entity for the tenant whose classification is in the set is eligible
+- **AND** results are ordered by `updated_at DESC, entity_id`
+
+#### Scenario: Hidden classifications are not eligible
+
+- **WHEN** the 60 newest entities are `confidential:compliance` and the list function is called with `classifications={"public","internal"}, limit=50, offset=0`
+- **THEN** it returns the 50 newest `public` or `internal` rows
+- **AND** `total` counts only `public` and `internal` rows
+
+#### Scenario: Equal timestamps page stably
+
+- **WHEN** 120 eligible rows share one `updated_at` and the pipeline reads them with `limit=50` at offsets 0, 50 and 100
+- **THEN** the three pages together return each of the 120 rows exactly once
 
 ### Requirement: Symbol-aware chunk id derivation
 
@@ -103,3 +116,60 @@ The catalog store SHALL expose a helper `get_evidence_chunks(edge_id) -> list[En
 - **THEN** the `relationship_evidence` row is preserved
 - **AND** the chunk's body is still fetchable via `GET /entities/{id}` (which already returns tombstoned rows)
 
+### Requirement: Entity counts per source
+
+The catalog store SHALL expose a function that returns, for a tenant and a set of entitled classifications, the number of entities per source whose classification is in the set, in one query. It MUST count the same rows as the admin list query with no filters, tombstoned rows included.
+
+#### Scenario: Counts cover the whole visible catalogue
+
+- **WHEN** a tenant has 5,600 `public` or `internal` entities and 2,040 confidential ones, all from source `git`, and the function is called with `{"public","internal"}`
+- **THEN** it returns one row, `git` with count 5,600
+
+### Requirement: Entity description column
+
+`opencg.entity` SHALL have a nullable `description TEXT` column, added by the re-runnable init script `infra/postgres/init/096_entity_description.sql` (`ADD COLUMN IF NOT EXISTS`). The column MUST have no default and no index. The same script SHALL create `opencg.entity_edit_log` (`CREATE TABLE IF NOT EXISTS`), append-only by trigger like `opencg.audit_log`. Existing volumes SHALL apply the script with `make db-apply SQL=096_entity_description.sql`.
+
+#### Scenario: Script is re-runnable
+
+- **WHEN** `make db-apply SQL=096_entity_description.sql` runs twice on an existing volume
+- **THEN** both runs succeed
+- **AND** `opencg.entity` has exactly one `description` column
+
+#### Scenario: New volume
+
+- **WHEN** Postgres starts on a new volume
+- **THEN** `opencg.entity.description` exists after the init scripts run
+
+### Requirement: Upsert writes description and owner
+
+The catalogue store's entity upsert SHALL write `description` and `owner` on insert and overwrite both on conflict, as it does `title` and `metadata`, except that a row whose `metadata.description_source` is `edited` MUST keep its `description` and its edit metadata, while `metadata.description_derived` is refreshed. The admin list query SHALL return `description`, `owner` and `doc_type` (from `metadata.front_matter.doc_type`) without scanning `body`, and lineage references SHALL include each entity's `description`.
+
+#### Scenario: Re-ingest refreshes the description
+
+- **WHEN** a document is re-ingested after its front-matter `summary` changed
+- **THEN** its row's `description` holds the new summary
+
+#### Scenario: List returns the new fields
+
+- **WHEN** the pipeline calls the admin list function
+- **THEN** each row includes `description`, `owner` and `doc_type`, null when absent
+
+#### Scenario: Re-ingest keeps an edited description
+
+- **WHEN** an admin has edited a document's description and the document is re-ingested with a changed front-matter `summary`
+- **THEN** its `description` is still the admin's text and `description_source` is still `edited`
+- **AND** `metadata.description_derived` holds the new summary
+
+### Requirement: Entity edit log
+
+`opencg.entity_edit_log` SHALL record every description edit and reset, with tenant, entity ID, field, old value, new value, principal ID, correlation ID and time, in the same transaction as the entity update. `UPDATE` and `DELETE` on it MUST fail.
+
+#### Scenario: Edit is logged
+
+- **WHEN** an admin changes a description from "A" to "B"
+- **THEN** one `entity_edit_log` row records field `description`, old value "A", new value "B" and the admin's principal ID
+
+#### Scenario: Log is append-only
+
+- **WHEN** any role runs `UPDATE` or `DELETE` on `opencg.entity_edit_log`
+- **THEN** the statement fails

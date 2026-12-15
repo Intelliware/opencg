@@ -120,6 +120,16 @@ class _Conn:
             return {"edge_id": str(args[0]), "state": "candidate", "confidence": args[6]}
         return {"concept_id": str(args[0]), "state": "candidate"}
 
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        self.statements.append((sql, args))
+        if "parent_entity_id" in sql:
+            return "doc"
+        if "INSERT INTO opencg.graph_provenance " in sql:
+            return len(self.statements)
+        if "INSERT INTO opencg.concept_link " in sql:
+            return str(args[0])
+        return None
+
     def transaction(self) -> _Tx:
         return _Tx()
 
@@ -240,3 +250,153 @@ async def test_a_failed_chunk_writes_nothing_and_the_run_continues(extracted):
     assert (summary.succeeded, summary.failed) == (1, 1)
     written = {args[0] for sql, args in conn.statements if "entity_graph_state" in sql}
     assert written == {"ok"}
+
+
+class _ReextractCatalog:
+    def __init__(self, dsn: str) -> None:
+        return None
+
+    def _require_pool(self) -> None:
+        return None
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_reextract_builds_chat_through_the_registry(monkeypatch):
+    """With chat on an OpenAI-compatible endpoint, re-extraction uses that client,
+    versions the evidence with its model, and closes it."""
+    import os
+    from pathlib import Path
+
+    from opencg_ingestion import reextract
+    from opencg_pipeline.openai_compatible import OpenAICompatibleChat
+    from opencg_shared.config import load_config
+
+    for key in list(os.environ):
+        if key.startswith("OPENCG__PROVIDERS__"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__ADAPTER", "openai-compatible")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__PROVIDER", "vllm")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__BASE_URL", "http://vllm:8000/v1")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT__MODEL", "qwen3-8b")
+    cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+
+    seen: dict = {}
+
+    async def chunks(catalog, **kwargs):
+        return [
+            {
+                "entity_id": "c1",
+                "body": "text",
+                "extractor_version": None,
+                "content_hash": "h",
+                "classification": "internal",
+            }
+        ]
+
+    async def vocab(catalog, tenant):
+        return ["depends_on"]
+
+    async def extract(**kwargs):
+        seen["chat"] = kwargs["chat"]
+        return object(), None
+
+    async def write(**kwargs):
+        seen["version"] = kwargs["extractor_version"]
+
+    async def no_kinds(pool, cfg, embeddings):
+        return None
+
+    monkeypatch.setattr(reextract, "CatalogStore", _ReextractCatalog)
+    monkeypatch.setattr(reextract, "load_extraction_kinds", no_kinds)
+    monkeypatch.setattr(reextract, "_list_chunks", chunks)
+    monkeypatch.setattr(reextract, "load_vocabulary", vocab)
+    monkeypatch.setattr(reextract, "extract_for_chunk", extract)
+    monkeypatch.setattr(reextract, "write_text_graph", write)
+
+    summary = await reextract.reextract_chunks(cfg)
+
+    assert summary == ReextractSummary(succeeded=1)
+    chat = seen["chat"]
+    assert type(chat) is OpenAICompatibleChat
+    assert (chat.provider, chat.model) == ("vllm", "qwen3-8b")
+    assert seen["version"] == current_extractor_version("qwen3-8b")
+    assert chat._client.is_closed
+
+
+@pytest.mark.asyncio
+async def test_reextract_does_nothing_with_extraction_off(monkeypatch):
+    from opencg_ingestion import reextract
+    from opencg_shared import openCGConfig
+
+    def refuse(cfg):
+        raise AssertionError("no chat client should be built")
+
+    monkeypatch.setattr(reextract, "build_chat", refuse)
+    cfg = openCGConfig()
+    cfg.providers.extraction.enabled = False
+    assert await reextract.reextract_chunks(cfg) == ReextractSummary()
+
+
+def test_the_kind_prompt_moves_the_extractor_version():
+    assert reextract.current_extractor_version("gemma4:31b") == "text-extractor/v2/gemma4:31b"
+
+
+class _Vectors:
+    def __init__(self, stored: list[float] | None) -> None:
+        self.stored = stored
+        self.calls: list[tuple[str, str]] = []
+
+    async def vector_of(self, *, source: str, entity_id: str):
+        self.calls.append((source, entity_id))
+        return self.stored
+
+
+class _Embedder:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def embed(self, text: str):
+        from opencg_pipeline.providers import EmbeddingResult
+
+        self.texts.append(text)
+        return EmbeddingResult(
+            vector=[0.5, 0.5], tokens_in=4, model="nomic-embed-text", provider="ollama"
+        )
+
+
+@pytest.mark.asyncio
+async def test_re_extract_reads_the_chunks_stored_vector():
+    vectors, embedder = _Vectors([0.1, 0.2]), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.1, 0.2]
+    assert vectors.calls == [("git", "chunk-1")] and embedder.texts == []
+
+
+@pytest.mark.asyncio
+async def test_re_extract_embeds_a_chunk_whose_vector_is_missing():
+    from opencg_shared import metrics
+
+    labels = {
+        "stage": "ingest_embed",
+        "model": "nomic-embed-text",
+        "provider": "ollama",
+        "tenant": "default",
+        "direction": "in",
+    }
+    before = metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) or 0.0
+    vectors, embedder = _Vectors(None), _Embedder()
+    row = {"entity_id": "chunk-1", "source": "git", "body": "text"}
+    got = await reextract.chunk_vector(
+        row, cfg=openCGConfig(), vectors=vectors, embeddings=embedder
+    )
+    assert got == [0.5, 0.5] and embedder.texts == ["text"]
+    assert metrics.REGISTRY.get_sample_value("opencg_tokens_total", labels) == before + 4

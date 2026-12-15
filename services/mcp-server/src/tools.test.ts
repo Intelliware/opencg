@@ -4,6 +4,8 @@ import {
   NotImplementedInMvpError,
   TOOL_DEFINITIONS,
   callTool,
+  listTools,
+  toolLabel,
 } from "./tools.js";
 import { loadConfig } from "./config.js";
 import type { PipelineClient } from "./pipeline-client.js";
@@ -23,12 +25,31 @@ class FakePipeline {
     return {
       correlation_id: req.correlation_id,
       fragments: [],
-      usage: { total_tokens_in: 0, total_tokens_out: 0, total_latency_ms: 1, by_stage: [] },
+      usage: {
+        total_tokens_in: 0,
+        total_tokens_out: 0,
+        total_latency_ms: 1,
+        by_stage: [],
+      },
       final_context_hash: "deadbeef",
     };
   }
   async health() {
     return true;
+  }
+  public feedbackError: Error | null = null;
+  public lastFeedback: any = null;
+  async submitFeedback(
+    req: any,
+    correlationId: string | undefined,
+    authorization: any,
+  ) {
+    this.lastFeedback = { req, correlationId, authorization };
+    if (this.feedbackError) throw this.feedbackError;
+    return {
+      feedback_id: "f-1",
+      rated_entity_ids: req.entity_ids ?? ["e-1", "e-2"],
+    };
   }
   async traverse(req: any) {
     this.lastRequest = req;
@@ -84,22 +105,25 @@ describe("retrieve_for_context", () => {
   it("rejects empty queries", async () => {
     const pipeline = new FakePipeline() as unknown as PipelineClient;
     await expect(
-      callTool("opencg/retrieve_for_context", { query: " " }, { config, pipeline }),
+      callTool(
+        "opencg/retrieve_for_context",
+        { query: " " },
+        { config, pipeline },
+      ),
     ).rejects.toThrow(/required/);
   });
 });
 
 describe("stub tools", () => {
-  it.each([
-    "opencg/search",
-    "opencg/get_entity",
-    "opencg/submit_feedback",
-  ])("%s throws NotImplementedInMvpError", async (name) => {
-    const pipeline = new FakePipeline() as unknown as PipelineClient;
-    await expect(callTool(name, {}, { config, pipeline })).rejects.toBeInstanceOf(
-      NotImplementedInMvpError,
-    );
-  });
+  it.each(["opencg/search", "opencg/get_entity"])(
+    "%s throws NotImplementedInMvpError",
+    async (name) => {
+      const pipeline = new FakePipeline() as unknown as PipelineClient;
+      await expect(
+        callTool(name, {}, { config, pipeline }),
+      ).rejects.toBeInstanceOf(NotImplementedInMvpError);
+    },
+  );
 });
 
 describe("traverse_graph", () => {
@@ -129,7 +153,10 @@ describe("traverse_graph", () => {
 
   it("maps a pipeline 404 to concept_not_found", async () => {
     const fake = new FakePipeline();
-    fake.traverseError = new PipelineRequestError(404, '{"detail":"not found"}');
+    fake.traverseError = new PipelineRequestError(
+      404,
+      '{"detail":"not found"}',
+    );
     const pipeline = fake as unknown as PipelineClient;
 
     await expect(
@@ -156,24 +183,37 @@ describe("retrieve_for_context top_k", () => {
   });
 
   it("advertises 1 to 200", () => {
-    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const tool = TOOL_DEFINITIONS.find(
+      (t) => t.name === "opencg/retrieve_for_context",
+    )!;
     const topK = (tool.inputSchema.properties as any).top_k;
     expect([topK.minimum, topK.maximum]).toEqual([1, 200]);
   });
 
   it.each([1, 200])("forwards %j", async (top_k) => {
     const pipeline = new FakePipeline();
-    await callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline));
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q", top_k },
+      ctx(pipeline),
+    );
     expect(pipeline.lastRequest.top_k).toBe(top_k);
   });
 
-  it.each([0, 201, 2.5, "10"])("rejects %j without calling the pipeline", async (top_k) => {
-    const pipeline = new FakePipeline();
-    await expect(
-      callTool("opencg/retrieve_for_context", { query: "q", top_k }, ctx(pipeline)),
-    ).rejects.toMatchObject({ code: "invalid_arguments" });
-    expect(pipeline.lastRequest).toBeNull();
-  });
+  it.each([0, 201, 2.5, "10"])(
+    "rejects %j without calling the pipeline",
+    async (top_k) => {
+      const pipeline = new FakePipeline();
+      await expect(
+        callTool(
+          "opencg/retrieve_for_context",
+          { query: "q", top_k },
+          ctx(pipeline),
+        ),
+      ).rejects.toMatchObject({ code: "invalid_arguments" });
+      expect(pipeline.lastRequest).toBeNull();
+    },
+  );
 });
 
 describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
@@ -183,20 +223,31 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
   });
 
   it("declares only source and classification", () => {
-    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const tool = TOOL_DEFINITIONS.find(
+      (t) => t.name === "opencg/retrieve_for_context",
+    )!;
     const filters = (tool.inputSchema.properties as any).filters;
-    expect(Object.keys(filters.properties).sort()).toEqual(["classification", "source"]);
+    expect(Object.keys(filters.properties).sort()).toEqual([
+      "classification",
+      "source",
+    ]);
     expect(filters.additionalProperties).toBe(false);
   });
 
   it("advertises the same non-empty rule the call enforces", () => {
-    const tool = TOOL_DEFINITIONS.find((t) => t.name === "opencg/retrieve_for_context")!;
+    const tool = TOOL_DEFINITIONS.find(
+      (t) => t.name === "opencg/retrieve_for_context",
+    )!;
     const filters = (tool.inputSchema.properties as any).filters;
     for (const key of ["source", "classification"]) {
       expect(filters.properties[key]).toEqual({
         oneOf: [
           { type: "string", minLength: 1 },
-          { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+          {
+            type: "array",
+            minItems: 1,
+            items: { type: "string", minLength: 1 },
+          },
         ],
       });
     }
@@ -206,7 +257,10 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
     const pipeline = new FakePipeline();
     await callTool(
       "opencg/retrieve_for_context",
-      { query: "q", filters: { classification: ["public", "internal"], source: "git" } },
+      {
+        query: "q",
+        filters: { classification: ["public", "internal"], source: "git" },
+      },
       ctx(pipeline),
     );
     expect(pipeline.lastRequest.filters).toEqual({
@@ -222,14 +276,266 @@ describe("retrieve_for_context filters (improve-retrieval-basics D6)", () => {
     [{ classification: [] }],
     [{ classification: ["public", ""] }],
     [["source"]],
-  ])(
+  ])("rejects %j without calling the pipeline", async (filters) => {
+    const pipeline = new FakePipeline();
+    await expect(
+      callTool(
+        "opencg/retrieve_for_context",
+        { query: "q", filters },
+        ctx(pipeline),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(pipeline.lastRequest).toBeNull();
+  });
+});
+
+describe("retrieve_for_context include_superseded (add-supersession-aware-retrieval D7)", () => {
+  const ctx = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+  });
+
+  it("advertises a boolean that defaults to false", () => {
+    const tool = TOOL_DEFINITIONS.find(
+      (t) => t.name === "opencg/retrieve_for_context",
+    )!;
+    const arg = (tool.inputSchema.properties as any).include_superseded;
+    expect([arg.type, arg.default]).toEqual(["boolean", false]);
+    expect(arg.description).toMatch(/earlier versions/);
+  });
+
+  it.each([true, false])("forwards %j", async (include_superseded) => {
+    const pipeline = new FakePipeline();
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q", include_superseded },
+      ctx(pipeline),
+    );
+    expect(pipeline.lastRequest.include_superseded).toBe(include_superseded);
+  });
+
+  it("sends no key when the caller leaves it out", async () => {
+    const pipeline = new FakePipeline();
+    await callTool(
+      "opencg/retrieve_for_context",
+      { query: "q" },
+      ctx(pipeline),
+    );
+    expect(pipeline.lastRequest).not.toHaveProperty("include_superseded");
+  });
+
+  it.each(["yes", "true", 1, null])(
     "rejects %j without calling the pipeline",
-    async (filters) => {
+    async (value) => {
       const pipeline = new FakePipeline();
       await expect(
-        callTool("opencg/retrieve_for_context", { query: "q", filters }, ctx(pipeline)),
+        callTool(
+          "opencg/retrieve_for_context",
+          { query: "q", include_superseded: value },
+          ctx(pipeline),
+        ),
       ).rejects.toMatchObject({ code: "invalid_arguments" });
       expect(pipeline.lastRequest).toBeNull();
     },
   );
+});
+
+describe("lookup_graph (add-document-links D8)", () => {
+  class LookupPipeline extends FakePipeline {
+    public lookups: Array<{
+      req: any;
+      correlationId: string | undefined;
+      authorization: string | null | undefined;
+    }> = [];
+    async lookup(
+      req: any,
+      correlationId?: string,
+      authorization?: string | null,
+    ) {
+      this.lookups.push({ req, correlationId, authorization });
+      return { concepts: [], documents: [] };
+    }
+  }
+
+  const caller = {
+    principal: "bob",
+    roles: ["reader"],
+    tenant: "default",
+    authMethod: "oidc" as const,
+    authorization: "Bearer caller-token",
+  };
+
+  it("forwards the trimmed query, limit and the caller's own credentials", async () => {
+    const pipeline = new LookupPipeline();
+    const out = await callTool(
+      "opencg/lookup_graph",
+      { query: "  heloc-methodology ", limit: 5 },
+      {
+        config,
+        pipeline: pipeline as unknown as PipelineClient,
+        correlationId: "corr-1",
+        caller: caller as any,
+      },
+    );
+    expect(out).toEqual({ concepts: [], documents: [] });
+    expect(pipeline.lookups).toEqual([
+      {
+        req: { query: "heloc-methodology", limit: 5 },
+        correlationId: "corr-1",
+        authorization: "Bearer caller-token",
+      },
+    ]);
+  });
+
+  it.each([
+    [{}, "query"],
+    [{ query: "   " }, "query"],
+    [{ query: "x".repeat(501) }, "query"],
+    [{ query: "a\u0000b" }, "control"],
+    [{ query: "ok", limit: 0 }, "limit"],
+    [{ query: "ok", limit: 51 }, "limit"],
+    [{ query: "ok", limit: 2.5 }, "limit"],
+  ])(
+    "rejects %j with invalid_arguments and no pipeline call",
+    async (args, word) => {
+      const pipeline = new LookupPipeline();
+      await expect(
+        callTool("opencg/lookup_graph", args, {
+          config,
+          pipeline: pipeline as unknown as PipelineClient,
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_arguments",
+        message: expect.stringContaining(word),
+      });
+      expect(pipeline.lookups).toHaveLength(0);
+    },
+  );
+
+  it("is listed and labelled by the switch", () => {
+    const off = loadConfig({
+      OPENCG__PIPELINE__URL: "http://unused",
+      OPENCG__MCP__GRAPH_LOOKUP: "false",
+    });
+    expect(listTools(config).map((t) => t.name)).toContain(
+      "opencg/lookup_graph",
+    );
+    expect(listTools(off).map((t) => t.name)).not.toContain(
+      "opencg/lookup_graph",
+    );
+    expect(toolLabel("opencg/lookup_graph", config)).toBe("lookup_graph");
+    expect(toolLabel("opencg/lookup_graph", off)).toBe("unknown");
+  });
+
+  it("refuses a disabled lookup without calling the pipeline", async () => {
+    const off = loadConfig({
+      OPENCG__PIPELINE__URL: "http://unused",
+      OPENCG__MCP__GRAPH_LOOKUP: "false",
+    });
+    const pipeline = new LookupPipeline();
+    await expect(
+      callTool(
+        "opencg/lookup_graph",
+        { query: "x" },
+        {
+          config: off,
+          pipeline: pipeline as unknown as PipelineClient,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "unknown_tool" });
+    expect(pipeline.lookups).toHaveLength(0);
+  });
+
+  it.each([
+    [undefined, true],
+    ["", true],
+    ["true", true],
+    ["TRUE", true],
+    ["false", false],
+    ["False", false],
+  ])("reads OPENCG__MCP__GRAPH_LOOKUP=%j as %j", (value, expected) => {
+    const env: Record<string, string> = {
+      OPENCG__PIPELINE__URL: "http://unused",
+    };
+    if (value !== undefined) env.OPENCG__MCP__GRAPH_LOOKUP = value;
+    expect(loadConfig(env).graphLookup).toBe(expected);
+  });
+
+  it.each(["flase", "0", "1", "yes"])(
+    "refuses to start on OPENCG__MCP__GRAPH_LOOKUP=%j",
+    (value) => {
+      expect(() =>
+        loadConfig({
+          OPENCG__PIPELINE__URL: "http://unused",
+          OPENCG__MCP__GRAPH_LOOKUP: value,
+        }),
+      ).toThrow(/OPENCG__MCP__GRAPH_LOOKUP/);
+    },
+  );
+});
+
+describe("submit_feedback", () => {
+  const ctxWith = (pipeline: FakePipeline) => ({
+    config,
+    pipeline: pipeline as unknown as PipelineClient,
+    correlationId: "call-1",
+  });
+
+  it("forwards the rating with the caller's identity and returns the pipeline result", async () => {
+    const pipeline = new FakePipeline();
+    const result = await callTool(
+      "opencg/submit_feedback",
+      {
+        correlation_id: "c-9",
+        rating: "useful",
+        notes: "good",
+        entity_ids: ["e-1"],
+      },
+      ctxWith(pipeline),
+    );
+    expect(result).toEqual({ feedback_id: "f-1", rated_entity_ids: ["e-1"] });
+    expect(pipeline.lastFeedback.req).toMatchObject({
+      correlation_id: "c-9",
+      rating: "useful",
+      notes: "good",
+      entity_ids: ["e-1"],
+      channel: "mcp",
+      identity: { principal: "alice" },
+    });
+    expect(pipeline.lastFeedback.correlationId).toBe("call-1");
+  });
+
+  it.each([
+    [{ rating: "useful" }, /correlation_id/],
+    [{ correlation_id: "c", rating: "great" }, /rating/],
+    [
+      { correlation_id: "c", rating: "useful", notes: "x".repeat(1001) },
+      /notes/,
+    ],
+    [{ correlation_id: "c", rating: "useful", entity_ids: [] }, /entity_ids/],
+    [{ correlation_id: "c", rating: "useful", entity_ids: [1] }, /entity_ids/],
+  ])("rejects %j without calling the pipeline", async (args, message) => {
+    const pipeline = new FakePipeline();
+    await expect(
+      callTool("opencg/submit_feedback", args, ctxWith(pipeline)),
+    ).rejects.toThrow(message);
+    expect(pipeline.lastFeedback).toBeNull();
+  });
+
+  it("passes a pipeline 404 retrieval_not_found through", async () => {
+    const pipeline = new FakePipeline();
+    pipeline.feedbackError = new PipelineRequestError(
+      404,
+      JSON.stringify({
+        detail: { code: "retrieval_not_found", message: "no" },
+      }),
+    );
+    const error = await callTool(
+      "opencg/submit_feedback",
+      { correlation_id: "c", rating: "not_useful" },
+      ctxWith(pipeline),
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(PipelineRequestError);
+    expect(error.errorCode).toBe("retrieval_not_found");
+  });
 });

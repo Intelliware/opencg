@@ -8,7 +8,7 @@ export function UnpricedBadge({ className }: { className?: string }) {
     <Badge
       variant="outline"
       className={cn(
-        "border-amber-500/60 px-1.5 py-0 font-medium text-amber-700 dark:text-amber-400",
+        "border-warning/60 px-1.5 py-0 font-medium text-warning-fg",
         className,
       )}
     >

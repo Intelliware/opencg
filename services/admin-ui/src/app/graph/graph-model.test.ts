@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConceptListItem, RelationshipEdge } from "@opencg/shared";
-import { buildGraphModel, labelVisibility, type TraverseData } from "./graph-model";
+import { buildGraphModel, communitySlot, labelVisibility, type TraverseData } from "./graph-model";
 
 function concept(id: string, overrides: Partial<ConceptListItem> = {}): ConceptListItem {
   return {
@@ -117,5 +117,29 @@ describe("labelVisibility", () => {
   it("returns empty for an empty model", () => {
     const empty = buildGraphModel({ nodes: [], edges: [] }, null);
     expect(labelVisibility(empty, { focusId: "x", zoom: 9 }).size).toBe(0);
+  });
+});
+
+describe("community colours", () => {
+  it("gives a node its community id, or null", () => {
+    const model = buildGraphModel(
+      { nodes: [concept("a", { community_id: "k1" }), concept("b"), concept("c", { community_id: null })], edges: [] },
+      null,
+    );
+    expect(model.nodes.map((n) => n.communityId)).toEqual(["k1", null, null]);
+  });
+
+  it("maps an id to the same slot 1..8 every time, and null to no slot", () => {
+    expect(communitySlot(null)).toBeNull();
+    expect(communitySlot(undefined)).toBeNull();
+    expect(communitySlot("")).toBeNull();
+    const ids = Array.from({ length: 200 }, (_, i) => `community-${i}`);
+    const slots = ids.map(communitySlot);
+    expect(slots).toEqual(ids.map(communitySlot));
+    for (const slot of slots) {
+      expect(slot).toBeGreaterThanOrEqual(1);
+      expect(slot).toBeLessThanOrEqual(8);
+    }
+    expect(new Set(slots).size).toBe(8);
   });
 });

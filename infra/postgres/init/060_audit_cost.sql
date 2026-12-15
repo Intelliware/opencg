@@ -5,8 +5,7 @@
 -- columns are covered by it as well.
 --
 -- Idempotent, so an existing database can apply it by hand:
---   docker compose exec postgres psql -U opencg -d opencg \
---     -f /docker-entrypoint-initdb.d/060_audit_cost.sql
+--   make db-apply SQL=060_audit_cost.sql
 
 ALTER TABLE opencg.audit_log
   ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(12,6),

@@ -1,0 +1,4 @@
+# expect: dev-only
+settings:
+  pipeline:
+    OPENCG__TENANT: dev-only-tenant

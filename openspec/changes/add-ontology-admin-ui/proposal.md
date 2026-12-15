@@ -1,3 +1,5 @@
+Roadmap item: [`add-ontology-admin-ui`](../../../ROADMAP.md#add-ontology-admin-ui)
+
 ## Why
 
 Roadmap item `add-ontology-admin-ui` (Next band). The graph pages show a force-directed map and a flat concept list. `add-domain-ontology` gives concepts a kind, typed links and a lineage trail, but only through the API. The people who curate the domain's vocabulary can't see its kinds, can't review what induction proposed, and can't answer "where did this concept come from?" without calling routes by hand.

@@ -50,3 +50,16 @@ test("a disallowed URL shows the ingestion service's reason", async ({ page }) =
   await submit.click();
   await expect(page.locator("form").getByText(/git remote helper/)).toBeVisible();
 });
+
+test("the run history filters by status and pages through the URL", async ({ page }) => {
+  await page.goto("/ingestion?status=interrupted");
+  await expect(page.getByLabel("Status")).toHaveValue("interrupted");
+  await expect(page.getByRole("heading", { name: "Run history" })).toBeVisible();
+  // The filter survives in the form; the "Newest" link only shows on a later page.
+  await expect(page.getByRole("link", { name: "Newest" })).toHaveCount(0);
+
+  await page.goto("/ingestion");
+  await page.getByLabel("Status").selectOption("failed");
+  await page.getByRole("button", { name: "Filter" }).click();
+  await expect(page).toHaveURL(/status=failed/);
+});

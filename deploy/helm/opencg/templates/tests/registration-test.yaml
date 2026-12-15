@@ -1,0 +1,49 @@
+{{- $name := printf "%s-registration-test" (include "opencg.fullname" .) }}
+{{- $ctx := dict "root" . "component" "registration-test" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  registration-test.sh: |
+{{ .Files.Get "files/scripts/registration-test.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $name }}
+  labels: {{- include "opencg.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.global.imagePullSecrets }}
+  imagePullSecrets: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext: {{- include "opencg.podSecurityContext" 100 | nindent 4 }}
+  containers:
+    - name: test
+      image: {{ printf "%s:%s" .Values.helmTest.image.repository .Values.helmTest.image.tag | quote }}
+      command: [sh, /scripts/registration-test.sh]
+      env:
+        - { name: ISSUER, value: {{ .Values.oidc.issuer | quote }} }
+        - { name: MCP_URL, value: {{ include "opencg.url" (dict "root" . "name" "mcp-server") | quote }} }
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      securityContext: {{- include "opencg.containerSecurityContext" . | nindent 8 }}
+      volumeMounts:
+        - { name: tmp, mountPath: /tmp }
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+  volumes:
+    - name: tmp
+      emptyDir: {}
+    - name: scripts
+      configMap: { name: {{ $name }} }

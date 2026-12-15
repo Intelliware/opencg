@@ -1,0 +1,12 @@
+groups:
+  - name: opencg
+    rules:
+      - alert: OpencgGoodAlert
+        expr: sum by (provider, error_code) (increase(opencg_provider_errors_total[10m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Provider {{ $labels.provider }} error ({{ $labels.error_code }})"
+          description: "Count {{ $value | humanize }}"
+          runbook: "docs/OPERATIONS.md#opencggoodalert"

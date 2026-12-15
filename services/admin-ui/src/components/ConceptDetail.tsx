@@ -12,14 +12,15 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ConceptActions } from "../app/graph/GraphActions";
+import { CommunitySection } from "./CommunitySection";
 import { NeighbourRow } from "./NeighbourRow";
 
 function stateDot(state: string) {
   return state === "confirmed"
-    ? "bg-emerald-500"
+    ? "bg-success"
     : state === "candidate"
-      ? "bg-amber-500"
-      : "bg-red-500";
+      ? "bg-warning"
+      : "bg-danger";
 }
 
 function NeighbourList({
@@ -44,9 +45,14 @@ function NeighbourList({
 export function ConceptDetail({
   concept,
   onNavigate,
+  communitySummary,
+  onShowCommunity,
 }: {
   concept: ConceptDetailType;
   onNavigate?: (conceptId: string) => void;
+  /** The community summary, when the community read returned one. */
+  communitySummary?: string | null;
+  onShowCommunity?: () => void;
 }) {
   const router = useRouter();
   const navigate = onNavigate ?? ((id: string) => router.push(`/graph?tab=map&focus=${id}`));
@@ -114,6 +120,14 @@ export function ConceptDetail({
             </dd>
           </div>
         </dl>
+
+        {concept.community !== undefined ? (
+          <CommunitySection
+            community={concept.community}
+            summary={communitySummary}
+            onShow={concept.community && onShowCommunity ? onShowCommunity : undefined}
+          />
+        ) : null}
 
         <Tabs defaultValue={defaultTab}>
           <TabsList className="grid w-full grid-cols-2">
