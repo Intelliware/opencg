@@ -309,6 +309,24 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - `isolate-service-env` 7.2–7.4: `make demo-up && make demo-smoke` and `make up-obs && make smoke-obs` pass. With `OPENCG__PROVIDERS__CHAT__API_KEY` set in `.env`, `docker inspect` lists that name (names only, as in its archived task 7.3) in the ingestion container only, and `OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET` only in `admin-ui` and `keycloak`. With `OPENCG__ADMIN_UI__PASSWORD=x` in `.env`, `make up-d` exits non-zero and the pipeline and admin UI stop with their stopgap messages; remove the line and run `make up-d` again.
 - CI: the `stack` and `observability` jobs are skipped on pull requests into `development`, so the changes merged there (among them `add-entity-descriptions`, `add-log-aggregation`, `isolate-service-env` and `tombstone-deleted-git-files`) have never run them. Both pass on the pull request that merges `development` into `main`.
 
+### add-document-upload
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** ingestion, admin-ui
+- **Depends on:** add-connector-framework
+- **Source:** owner request (2026-12-13)
+
+**Problem:** documents reach openCG only from a configured source: a git repository, a JSON API or a website. Someone with a policy PDF or a Word procedure on their laptop can't add it directly, so trying openCG on real documents, or adding one file to a demo, takes a detour through git. This sits in Now outside the benchmark programme: it neither blocks the programme nor waits for it.
+
+**Scope:**
+- An `upload` connector on the connector framework, and an ingestion route that accepts one or more uploaded files and a classification and ingests them as a run, through the same chunking, embedding, graph extraction and audit path as every other connector. The existing `ingestion.run` action decides who may upload.
+- Accepted formats: the text formats the git connector reads (Markdown, plain text, reStructuredText, YAML, JSON), plus text extraction from PDF and Word (`.docx`), written so `add-sharepoint-connector` can reuse it. Files are checked by content, not only by extension; size and count limits are configurable; anything else is rejected with a reason per file.
+- Re-uploading the same document updates its entity instead of adding a duplicate, and an unchanged file is skipped. The proposal decides what makes two uploads the same document.
+- An upload form on `/ingestion`, beside Run now: drag and drop or a file picker, a classification picker, and a result per file. Files go through an admin UI proxy route to ingestion, and the run appears in recent runs with `upload` as its connector, which `/connectors` lists as supported. If `redesign-admin-data-pages` lands first, the form follows its dialog pattern.
+- Unit tests for each format, a smoke check that uploads a fixture and retrieves it, an e2e test that uploads through the admin UI, and a section in `docs/` on uploading.
+- Not in scope: keeping the original file. Only the extracted text is stored, as for every other connector; storing originals for later download is `store-uploaded-originals`.
+
 ## Next
 
 ### add-answer-sandbox
@@ -324,6 +342,18 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 **Problem:** openCG builds the context window an AI tool answers from, but nobody can watch that happen inside openCG. To see what an agent would be told, an operator wires up an MCP client and then reads raw entity IDs in the audit record, with no view of which fragments the model used or how it reached its answer.
 
 **Scope:** an "Ask" page in the admin UI where a signed-in user chats with the configured chat model, which calls the MCP server's implemented tools in the pipeline as that user. A streamed trace shows the model's turns and tool calls, its reasoning text when the provider returns one, the exact context window with token counts, the answer with each citation tied to a fragment, and the fragments' sources with links to their entities and audit records. Rate limits, a `sandbox.chat` action and token accounting; no stored transcripts and no impersonation.
+
+### store-uploaded-originals
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** ingestion, catalog-store, entitlement-audit
+- **Depends on:** add-document-upload
+- **Source:** owner request (2026-12-13), deferred from `add-document-upload`
+
+**Problem:** `add-document-upload` keeps only the text it extracts from an uploaded file and discards the file itself. A user who finds a passage can't open the PDF or Word document it came from, an auditor can't see exactly what was uploaded, and an improved text extractor can't be rerun without asking for every file again.
+
+**Scope:** store each uploaded original in an object store that self-hosts in compose (the proposal picks it), linked from its entity by checksum. Add an entitlement-checked download route, with a link in the admin UI and a source link in retrieval results. Originals follow their entity's tombstone and legal hold, with configurable retention, and a re-extract action rebuilds an entity from its stored original.
 
 ### add-preregistered-mcp-clients
 
