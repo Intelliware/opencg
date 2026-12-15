@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -252,6 +253,127 @@ async def test_shared_text_uses_each_fragments_own_entitled_provenance():
     assert visible_full[1]["title"] == "Title sec"
     assert visible_full[0]["source_uri"] == "git://repo/pub.md"
     assert visible_full[1]["source_uri"] == "git://repo/sec.md"
+
+
+class _TenantConn:
+    """Fake asyncpg connection: `audit_log` and `context_text` rows filtered by tenant."""
+
+    def __init__(self, row: dict[str, Any], texts: dict[str, str], tenant: str) -> None:
+        self._row, self._texts, self._tenant = row, texts, tenant
+
+    async def fetchrow(self, sql: str, audit_id: int, tenant: str) -> dict[str, Any] | None:
+        return dict(self._row) if tenant == self._tenant and audit_id == self._row["id"] else None
+
+    async def fetch(self, sql: str, tenant: str, shas: list[str]) -> list[dict[str, Any]]:
+        if tenant != self._tenant:
+            return []
+        return [{"text_sha256": k, "text": v} for k, v in self._texts.items() if k in shas]
+
+
+class _TenantPool:
+    def __init__(self, conn: _TenantConn) -> None:
+        self._conn = conn
+
+    def acquire(self) -> Any:
+        conn = self._conn
+
+        class _Ctx:
+            async def __aenter__(self) -> _TenantConn:
+                return conn
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+        return _Ctx()
+
+
+class _TenantCatalog:
+    """Like the real lookup: scoped to the caller's tenant, returns each row's tenant."""
+
+    def __init__(self, tenant: str, entities: dict[str, dict[str, Any]]) -> None:
+        self._tenant, self._entities = tenant, entities
+
+    async def live_entities_for_entitlement(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        if tenant != self._tenant:
+            return {}
+        return {
+            e: {**self._entities[e], "tenant": tenant} for e in entity_ids if e in self._entities
+        }
+
+
+class _TenantOpa(FakeOpa):
+    """Denies any candidate whose tenant is missing or not the principal's, like the policy."""
+
+    async def entitle(self, *, identity, auth_method, request, candidates):
+        cands = list(candidates)
+        result = await super().entitle(
+            identity=identity, auth_method=auth_method, request=request, candidates=cands
+        )
+        for c in cands:
+            if not c.get("tenant") or c["tenant"] != identity.tenant:
+                result.decisions[c["entity_id"]] = replace(
+                    result.decisions[c["entity_id"]], allow=False, reason="tenant_mismatch"
+                )
+        return result
+
+
+@pytest.mark.asyncio
+async def test_replay_reads_text_and_source_in_the_rows_tenant_only():
+    from opencg_pipeline.storage.audit import AuditStore
+
+    row, texts = _recorded_row(entity_ids=["e1"], texts={"e1": "alpha body"}, tenant="tenant-a")
+    store = AuditStore("postgresql://unused")
+    store._pool = _TenantPool(_TenantConn(row, texts, "tenant-a"))  # type: ignore[assignment]
+    catalog = _TenantCatalog(
+        "tenant-a",
+        {"e1": {"classification": "internal", "source": "git", "source_uri": "git://repo/e1.md"}},
+    )
+    row["fragment_provenance"]["e1"].update(
+        classification="internal", source="git", source_uri="git://repo/e1.md"
+    )
+
+    async def replay_as(tenant: str) -> list[dict[str, Any]] | None:
+        loaded = await store.replay_inputs(42, tenant=tenant)
+        if loaded is None:
+            return None
+        loaded_row, loaded_texts = loaded
+        rec = replay.reconstruct(loaded_row, loaded_texts)
+        assert rec.outcome == "verified"
+        return await replay.withhold_fragments(
+            rec.fragments,
+            catalog=catalog,
+            opa=_TenantOpa(),
+            replayer=AuthenticatedIdentity(
+                identity=IdentityContext(principal="alice", roles=("admin",), tenant=tenant),
+                auth_method="oidc",
+            ),
+            correlation_id="c-t",
+            recorded_provenance=loaded_row["fragment_provenance"],
+        )
+
+    (own,) = await replay_as("tenant-a")  # type: ignore[misc]
+    assert own["text"] == "alpha body"
+    assert own["source_uri"] == "git://repo/e1.md"
+    assert own["text_withheld"] is False
+
+    # A tenant-B caller cannot even load tenant A's row (the route answers 404).
+    assert await replay_as("tenant-b") is None
+    # And a tenant-B caller handed tenant A's texts still gets nothing from the catalogue.
+    visible = await replay.withhold_fragments(
+        replay.reconstruct(row, texts).fragments,
+        catalog=catalog,
+        opa=_TenantOpa(),
+        replayer=AuthenticatedIdentity(
+            identity=IdentityContext(principal="mallory", roles=("admin",), tenant="tenant-b"),
+            auth_method="oidc",
+        ),
+        correlation_id="c-b",
+        recorded_provenance=row["fragment_provenance"],
+    )
+    assert visible[0]["text_withheld"] is True
+    assert "text" not in visible[0] and "source_uri" not in visible[0]
 
 
 # --- rerun & diff -----------------------------------------------------------------------

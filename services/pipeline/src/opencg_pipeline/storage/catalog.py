@@ -915,12 +915,15 @@ class CatalogStore:
     async def live_entities_for_entitlement(
         self, *, tenant: str, entity_ids: list[str]
     ) -> dict[str, dict[str, Any]]:
-        """Return live (non-tombstoned) entity metadata needed for OPA entitlement."""
+        """Return live (non-tombstoned) entity metadata needed for OPA entitlement.
+
+        Includes the row's `tenant`, which the policy requires on every candidate.
+        """
         if not entity_ids:
             return {}
         pool = self._require_pool()
         sql = """
-        SELECT entity_id::text, classification, source, source_uri
+        SELECT entity_id::text, tenant, classification, source, source_uri
         FROM opencg.entity
         WHERE tenant = $1 AND entity_id = ANY($2::uuid[]) AND tombstoned_at IS NULL
         """
