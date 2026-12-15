@@ -18,6 +18,8 @@ FAULTS_DIR = REPO_ROOT / "tests/smoke/faults"
 PROM_CLEAN = REPO_ROOT / "infra/prometheus/prometheus.yml"
 PROM_FAULT = FAULTS_DIR / "prometheus.ingestion-unscraped.yml"
 OTEL_FAULT = FAULTS_DIR / "otel-collector.no-tempo.yaml"
+LOKI_FAULT = FAULTS_DIR / "loki-log-export-off.yml"
+OBS_OVERLAY = REPO_ROOT / "infra/compose/docker-compose.observability.yml"
 
 
 def _cases() -> list[tuple[str, str, str, str]]:
@@ -85,6 +87,11 @@ case "$OBS_NEGATIVE_CASE" in
     echo "✗ Prometheus targets not up within 60s: ingestion" >&2
     exit 1
     ;;
+  loki-log-export-off)
+    echo "✓ Tempo trace 0af7651916cd43dd8448eb211c80319c spans=6 has mcp.retrieve_for_context, one trace_id, correlation_id on every span"
+    echo "✗ Loki lines for correlation_id cid-123: no lines from ['opencg-mcp-server', 'opencg-pipeline'] (found [])" >&2
+    exit 1
+    ;;
   clean)
     echo "Observability smoke PASSED"
     exit 0
@@ -107,6 +114,7 @@ esac
     assert result.returncode == 0, result.stdout + result.stderr
     assert "✓ tempo-exporter-removed: red as expected" in result.stdout
     assert "✓ ingestion-metrics-unscraped: red as expected" in result.stdout
+    assert "✓ loki-log-export-off: red as expected" in result.stdout
     assert "✓ clean: green as expected" in result.stdout
     assert restore_marker.exists()
 
@@ -114,6 +122,7 @@ esac
     assert seen == [
         "tempo-exporter-removed|tests/smoke/faults/tempo-exporter-removed.yml|60",
         "ingestion-metrics-unscraped|tests/smoke/faults/ingestion-metrics-unscraped.yml|60",
+        "loki-log-export-off|tests/smoke/faults/loki-log-export-off.yml|60",
         "clean||",
     ]
 
@@ -166,6 +175,11 @@ case "$OBS_NEGATIVE_CASE" in
     echo "✗ Prometheus targets not up within 60s: ingestion" >&2
     exit 1
     ;;
+  loki-log-export-off)
+    echo "✓ Tempo trace 0af7651916cd43dd8448eb211c80319c spans=6 has mcp.retrieve_for_context, one trace_id, correlation_id on every span"
+    echo "✗ Loki lines for correlation_id cid-123: no lines from ['opencg-mcp-server', 'opencg-pipeline'] (found [])" >&2
+    exit 1
+    ;;
   clean)
     exit 0
     ;;
@@ -184,6 +198,7 @@ esac
     assert result.returncode != 0
     assert "tempo-exporter-removed: red for the wrong reason" in result.stderr
     assert "✓ ingestion-metrics-unscraped: red as expected" in result.stdout
+    assert "✓ loki-log-export-off: red as expected" in result.stdout
     assert restore_marker.exists()
 
 
@@ -221,6 +236,11 @@ case "$OBS_NEGATIVE_CASE" in
     echo "✗ Prometheus targets not up within 60s: ingestion" >&2
     exit 1
     ;;
+  loki-log-export-off)
+    echo "✓ Tempo trace 0af7651916cd43dd8448eb211c80319c spans=6 has mcp.retrieve_for_context, one trace_id, correlation_id on every span"
+    echo "✗ Loki lines for correlation_id cid-123: no lines from ['opencg-mcp-server', 'opencg-pipeline'] (found [])" >&2
+    exit 1
+    ;;
   clean)
     echo "✗ stack stayed broken" >&2
     exit 1
@@ -240,6 +260,7 @@ esac
     assert result.returncode != 0
     assert "✓ tempo-exporter-removed: red as expected" in result.stdout
     assert "✓ ingestion-metrics-unscraped: red as expected" in result.stdout
+    assert "✓ loki-log-export-off: red as expected" in result.stdout
     assert "✗ clean: failed" in result.stderr
     assert restore_marker.exists()
 
@@ -312,6 +333,56 @@ def test_fault_prometheus_config_differs_only_in_ingestion_metrics_path():
     assert len(ingestion_jobs) == 1
     assert ingestion_jobs[0].pop("metrics_path") == "/opencg-negative-check-missing"
     assert mutated == clean
+    assert "loki" in {j["job_name"] for j in fault["scrape_configs"]}
+
+
+def test_loki_fault_turns_off_log_export_on_every_service_the_overlay_turns_on():
+    overlay = yaml.safe_load(OBS_OVERLAY.read_text())
+    exporting = {
+        name
+        for name, svc in overlay["services"].items()
+        if (svc.get("environment") or {}).get("OPENCG__TELEMETRY__EXPORT_LOGS") == "true"
+    }
+    assert exporting == {"pipeline", "ingestion", "mcp-server", "admin-ui"}
+
+    fault = yaml.safe_load(LOKI_FAULT.read_text())
+    assert set(fault["services"]) == exporting
+    for name, svc in fault["services"].items():
+        assert svc == {"environment": {"OPENCG__TELEMETRY__EXPORT_LOGS": "false"}}, name
+
+
+def test_loki_case_rejects_a_loki_that_answers_no_query(tmp_path: Path):
+    restore_marker = tmp_path / "restored"
+    stub = tmp_path / "stub-smoke.sh"
+    stub.write_text(
+        """#!/usr/bin/env bash
+case "$OBS_NEGATIVE_CASE" in
+  loki-log-export-off)
+    echo "✓ Tempo trace 0af7651916cd43dd8448eb211c80319c spans=6 has mcp.retrieve_for_context, one trace_id, correlation_id on every span"
+    echo "✗ Loki lines for correlation_id cid-123: Loki query failed" >&2
+    exit 1
+    ;;
+  clean)
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"""
+    )
+    stub.chmod(0o755)
+
+    result = _run_runner(
+        tmp_path,
+        {
+            "OBS_NEGATIVE_SMOKE_CMD": str(stub),
+            "OBS_NEGATIVE_RESTORE_CMD": f"touch '{restore_marker}'",
+        },
+    )
+    assert result.returncode != 0
+    assert "loki-log-export-off: red for the wrong reason" in result.stderr
+    assert restore_marker.exists()
 
 
 def test_fault_collector_config_drops_tempo_and_keeps_8888():

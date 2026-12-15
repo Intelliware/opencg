@@ -1,0 +1,16 @@
+# Negative-check compose override: turn log export off on the four services the
+# observability overlay turns it on for, so no openCG log line reaches Loki
+# while traces still reach Tempo.
+services:
+  pipeline:
+    environment:
+      OPENCG__TELEMETRY__EXPORT_LOGS: "false"
+  ingestion:
+    environment:
+      OPENCG__TELEMETRY__EXPORT_LOGS: "false"
+  mcp-server:
+    environment:
+      OPENCG__TELEMETRY__EXPORT_LOGS: "false"
+  admin-ui:
+    environment:
+      OPENCG__TELEMETRY__EXPORT_LOGS: "false"

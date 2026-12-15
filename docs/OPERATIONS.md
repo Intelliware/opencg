@@ -1620,9 +1620,17 @@ The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `ma
 
 ### Proving the checks can fail
 
-`make smoke-obs-negative` (`tests/smoke/obs-negative.sh`) proves the observability smoke checks catch broken configs. For each row in `tests/smoke/faults/cases.tsv` (`tempo-exporter-removed` and `ingestion-metrics-unscraped`), it passes a compose override via `SMOKE_COMPOSE_EXTRA` to `make smoke-obs` and requires the smoke to fail with that check's error message after the preceding check passes. It then runs a clean `make smoke-obs` and requires it to pass.
+`make smoke-obs-negative` (`tests/smoke/obs-negative.sh`) proves the observability smoke checks catch broken configs. For each row in `tests/smoke/faults/cases.tsv`, it passes a compose override via `SMOKE_COMPOSE_EXTRA` to `make smoke-obs` and requires the smoke to fail with that check's error message after the preceding check passes. It then runs a clean `make smoke-obs` and requires it to pass.
 
-The runner recreates `otel-collector` and `prometheus` with broken configs while it runs, so avoid running it against a shared stack. An `EXIT`/`INT`/`TERM` trap restores both containers to the clean overlay config on any stop or interrupt. Full logs for each case are written under `tests/smoke/.obs-negative/`.
+The cases break one thing each:
+
+| Case | What it breaks | The check that must fail |
+|---|---|---|
+| `tempo-exporter-removed` | The collector stops sending traces to Tempo | Tempo trace for the traced call |
+| `ingestion-metrics-unscraped` | Prometheus scrapes ingestion on a path that serves nothing | Prometheus targets up |
+| `loki-log-export-off` | The four openCG services stop sending their logs to the collector | Loki lines for the traced call |
+
+The runner recreates `otel-collector`, `prometheus` and the four openCG services with broken settings while it runs, so avoid running it against a shared stack. An `EXIT`/`INT`/`TERM` trap restores all of them to the clean overlay config on any stop or interrupt. Full logs for each case are written under `tests/smoke/.obs-negative/`.
 
 To add a fault case, add a compose override under `tests/smoke/faults/` and a tab-separated row to `tests/smoke/faults/cases.tsv` naming the override, the expected failure pattern and the preceding pass line from `tests/smoke/run.sh`.
 
