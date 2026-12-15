@@ -2,7 +2,7 @@
 
 ### Requirement: What the access audit log records
 
-A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.run`, `audit.legal_hold`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed read actions and authentication failures MUST NOT be written to this table.
+A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed reads and authentication failures MUST NOT be written; a `tenant_unknown` or `vocab_deployment_only` refusal is a deny and MUST be.
 
 #### Scenario: Denied tombstone is recorded
 
@@ -29,6 +29,16 @@ A row SHALL be written to `access_audit_log` for every `deny` and for every `all
 
 - **WHEN** an admin places a legal hold on an audit row
 - **THEN** an `access_audit_log` row records `action = "audit.legal_hold"` and `decision = "allow"`, written in the hold's transaction
+
+#### Scenario: Allowed replay is recorded
+
+- **WHEN** an admin replays an audit row
+- **THEN** an `access_audit_log` row records `action = "audit.replay"`, `resource = <audit id>` and `decision = "allow"`, written in the replay log's transaction
+
+#### Scenario: Unlisted tenant is recorded as a deny
+
+- **WHEN** a valid token whose tenant is not listed calls `GET /entities`
+- **THEN** the response is `403` and an `access_audit_log` row records the principal, `action = "authenticate"`, `decision = "deny"`, `reason = "tenant_unknown"`
 
 #### Scenario: An allowed import is recorded with the import
 

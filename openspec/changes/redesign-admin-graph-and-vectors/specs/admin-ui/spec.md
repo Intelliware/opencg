@@ -298,15 +298,6 @@ The vector page SHALL label a search's usage as "Embedding model", "Provider", "
 - **WHEN** a search completes
 - **THEN** the usage line shows the four labels with their values and no text `tokens_in`
 
-### Requirement: Graph commands in the palette
-
-The command registry SHALL include "Browse concepts" (`/graph?tab=concepts`), "Review candidate relationships" (`/graph?tab=candidates`) and "Manage relationship types" (`/graph?tab=vocabulary`), and the registry unit test MUST list them.
-
-#### Scenario: Review candidates from the palette
-
-- **WHEN** a user runs "Review candidate relationships" from the palette
-- **THEN** the browser opens `/graph?tab=candidates`
-
 ### Requirement: Graph and vector pages pass the gates without exceptions
 
 The accessibility, layout-shift and phone-width gates SHALL cover each graph tab, concept detail in its tab, a second page of candidates and `/vectors` with results. `e2e/a11y-exceptions.ts` MUST have no entry for these routes or their components, and MUST NOT accept `redesign-admin-graph-and-vectors` as a roadmap item.
@@ -337,6 +328,64 @@ The concept panel's source documents SHALL each show the document's title, linke
 - **THEN** the panel lists only the documents `bob` may read, with no title, count or marker for the hidden one
 
 ## MODIFIED Requirements
+
+### Requirement: Every primary action is in the command palette
+
+The palette SHALL offer, from one command registry: go to each of the six pages, to Connect ("Go to Connect", found also by "MCP" and "AI tool") and to Help and status, search vectors for the typed text, find a concept by the typed text, browse concepts (`/graph?tab=concepts`), review candidate relationships (`/graph?tab=candidates`), manage relationship types (`/graph?tab=vocabulary`), start a git ingestion run, switch theme to light, dark or system, collapse or expand the sidebar, show keyboard shortcuts, and sign out in `oidc` mode. Page actions such as tombstone, promote and merge are added by the follow-up page redesigns.
+
+#### Scenario: Registry covers navigation and declared actions
+
+- **WHEN** the command registry unit test runs
+- **THEN** every sidebar navigation item and every action listed in this requirement has a command
+- **AND** the test fails naming any listed action without a command
+
+#### Scenario: Hand-off commands carry the typed text
+
+- **WHEN** a user types `fee schedule` in the palette and runs "Search vectors for “fee schedule”"
+- **THEN** the browser opens `/vectors?q=fee%20schedule` and the vector search runs for that text without another click
+- **AND** the results are part of the page's first render, so nothing moves after it loads
+
+#### Scenario: A second hand-off while on the vector page
+
+- **WHEN** a user on `/vectors?q=fee%20schedule` runs "Search vectors for “card limits”" from the palette
+- **THEN** the page shows the results for `card limits`, not the previous query's
+
+#### Scenario: A repeated hand-off replaces a search typed since
+
+- **WHEN** a user on `/vectors?q=fee%20schedule` searches for `card limits` in the page's form, so the URL becomes `/vectors?q=card%20limits&k=10`, and then runs "Search vectors for “fee schedule”" from the palette
+- **THEN** the form shows `fee schedule` and its results, not `card limits`
+
+#### Scenario: A hand-off link from another site does not search
+
+- **WHEN** the browser opens `/vectors?q=fee%20schedule` from a page on another origin, including a sibling subdomain or another localhost port, or sends no `Sec-Fetch-Site` header
+- **THEN** the page fills in the search field and says the search hasn't run, and no embedding or vector search request is made until the user presses Search
+- **AND** opening the same URL from the admin UI, the address bar or a bookmark runs the search as above
+
+#### Scenario: Find a concept by name
+
+- **WHEN** a user types `catalogue` in the palette and runs "Find concept “catalogue”"
+- **THEN** the browser opens `/graph?tab=concepts&search=catalogue`
+
+#### Scenario: Review candidates from the palette
+
+- **WHEN** a user runs "Review candidate relationships" from the palette
+- **THEN** the browser opens `/graph?tab=candidates`
+
+#### Scenario: Start an ingestion run
+
+- **WHEN** a user runs "Start a git ingestion run" from another page, or while already on `/ingestion`
+- **THEN** `/ingestion` shows with the repository URL field of the Run-now form focused, and focus is not returned to the control that opened the palette
+
+#### Scenario: Mode-specific commands
+
+- **WHEN** the auth mode is `none`
+- **THEN** the palette lists no "Sign out" command
+- **AND** in `oidc` mode it does, and running it signs the user out exactly as the user menu's Sign out does
+
+#### Scenario: Connect is found by what it is for
+
+- **WHEN** a user types `MCP` or `AI tool` in the palette
+- **THEN** "Go to Connect" is listed, and running it opens `/connect`
 
 ### Requirement: Vector neighbourhood exploration
 
@@ -392,7 +441,7 @@ The admin UI SHALL manage the graph at `/graph` through the Map, Concepts, Candi
 
 ### Requirement: Interactive graph exploration view
 
-The Map tab SHALL be the default `/graph` view and render concepts as nodes and relationships as edges from `GET /graph/traverse`, seeded from a focused concept. Selecting a node MUST refocus the map and open its detail. The canvas MUST settle by force simulation and support drag, pan, zoom and hover spotlight. Focused and core nodes MUST stay labelled. Candidates MUST be toggleable and styled distinctly in both themes.
+The Map tab SHALL be the default `/graph` view and render concepts as nodes and relationships as edges from `GET /graph/traverse`, seeded from a focused concept. It MAY read the community fields and routes of the knowledge graph through the same proxy. Selecting a node MUST refocus the map and open its detail. The canvas MUST settle by force simulation and support drag, pan, zoom and hover spotlight. Focused and core nodes MUST stay labelled. Candidates MUST be toggleable and styled distinctly in both themes.
 
 #### Scenario: Map is the default graph view
 
@@ -434,9 +483,14 @@ The Map tab SHALL be the default `/graph` view and render concepts as nodes and 
 - **WHEN** there is no concept to focus on, or the traverse request fails or returns no nodes
 - **THEN** the Map view shows a clear empty or error state instead of a blank canvas or an unhandled error
 
+#### Scenario: Nodes show their community
+
+- **WHEN** the traversal returns nodes with a `community_id`
+- **THEN** each such node is filled with that community's colour, and nodes with a null `community_id` keep the neutral fill
+
 ### Requirement: Map detail panel content and navigation
 
-The Map SHALL show the selected concept's detail in `ConceptPanel`, including source documents and neighbour degree. Neighbours MUST be split by a Confirmed/Candidate switch with counts, each a sentence naming the peer with confidence and evidence; selecting a peer MUST swap the panel and refocus the map behind it. Concept actions MUST be in the panel footer, with no per-neighbour edit controls.
+The Map SHALL show the selected concept's detail in `ConceptPanel`, including source documents, neighbour degree and a Community section read from the `community_id` and `community` fields on `ConceptDetail`. Neighbours MUST be split by a Confirmed/Candidate switch with counts, each a sentence naming the peer with confidence and evidence; selecting a peer MUST swap the panel and refocus the map behind it. Concept actions MUST be in the panel footer, with no per-neighbour edit controls.
 
 #### Scenario: Neighbours show names, not UUIDs
 
@@ -457,6 +511,11 @@ The Map SHALL show the selected concept's detail in `ConceptPanel`, including so
 
 - **WHEN** an operator looks at the panel's footer
 - **THEN** promote, demote, edit, merge and tombstone are available for the concept, and no neighbour row has promote, demote, edit or delete controls
+
+#### Scenario: The panel shows the concept's community
+
+- **WHEN** the selected concept's `ConceptDetail` carries a non-null `community`
+- **THEN** the panel's Community section shows its label and visible size, read from that payload
 
 ### Requirement: Graph page tab order
 
