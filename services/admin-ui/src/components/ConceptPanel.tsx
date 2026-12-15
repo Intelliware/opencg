@@ -6,7 +6,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, MoreHorizontal, X } from "lucide-react";
-import type { ConceptDetail, Entity, UnderstandingRatingResponse } from "@opencg/shared";
+import type { ConceptCommunityResponse, ConceptDetail, Entity, UnderstandingRatingResponse } from "@opencg/shared";
+import { CommunitySection } from "@/components/CommunitySection";
 import { ConceptPicker } from "@/components/ConceptPicker";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DescriptionEditor } from "@/components/DescriptionEditor";
@@ -394,6 +395,10 @@ export interface ConceptPanelViewProps {
   onOpenInMap?: (conceptId: string) => void;
   /** The element focus returns to on close. */
   returnFocus?: () => HTMLElement | null;
+  /** The community summary, when the community read returned one. */
+  communitySummary?: string | null;
+  /** Show the concept's whole community on the map. */
+  onShowCommunity?: (conceptId: string) => void;
   /** Start in the editing state (stories). */
   initialEditing?: boolean;
 }
@@ -413,6 +418,8 @@ export function ConceptPanelView({
   onTombstoned,
   onOpenInMap,
   returnFocus,
+  communitySummary,
+  onShowCommunity,
   initialEditing = false,
 }: ConceptPanelViewProps) {
   const [editing, setEditing] = useState(initialEditing);
@@ -579,6 +586,15 @@ export function ConceptPanelView({
                   ]}
                 />
               </Section>
+              {concept.community !== undefined ? (
+                <CommunitySection
+                  community={concept.community}
+                  summary={communitySummary}
+                  onShow={
+                    concept.community && onShowCommunity ? () => onShowCommunity(concept.concept_id) : undefined
+                  }
+                />
+              ) : null}
               <Section title="Source documents">
                 <SourceDocuments load={documents} canWrite={canWrite} onChanged={onChanged} />
               </Section>
@@ -698,13 +714,36 @@ export function ConceptPanelView({
   );
 }
 
+// The summary comes with the community read, not the detail payload. It is best
+// effort: a failed read leaves the panel without one.
+function useCommunitySummary(concept: ConceptDetail | null): string | null {
+  const conceptId = concept?.concept_id ?? null;
+  const communityId = concept?.community?.id ?? null;
+  const [read, setRead] = useState<{ key: string; summary: string | null } | null>(null);
+  useEffect(() => {
+    if (!conceptId || !communityId) return;
+    let active = true;
+    const key = `${conceptId}|${communityId}`;
+    fetch(`/api/proxy/graph/concepts/${conceptId}/community`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<ConceptCommunityResponse>) : null))
+      .then((body) => active && setRead({ key, summary: body?.community?.summary ?? null }))
+      .catch(() => active && setRead({ key, summary: null }));
+    return () => {
+      active = false;
+    };
+  }, [conceptId, communityId]);
+  return conceptId && communityId && read?.key === `${conceptId}|${communityId}` ? read.summary : null;
+}
+
 /** The shared concept panel: reads the concept named by `concept=` in the URL. */
 export function ConceptPanel({
   canWrite,
   onOpenInMap,
+  onShowCommunity,
 }: {
   canWrite: boolean;
   onOpenInMap?: (conceptId: string) => void;
+  onShowCommunity?: (conceptId: string) => void;
 }) {
   const panel = useConceptPanel();
   const router = useRouter();
@@ -712,6 +751,7 @@ export function ConceptPanel({
   const load = useConceptLoad(panel.conceptId, reload);
   const concept = load.status === "ready" ? load.concept : null;
   const documents = useDocumentsLoad(concept, reload);
+  const communitySummary = useCommunitySummary(concept);
   return (
     <ConceptPanelView
       open={panel.conceptId !== null}
@@ -733,6 +773,8 @@ export function ConceptPanel({
       }}
       onOpenInMap={onOpenInMap}
       returnFocus={panel.opener}
+      communitySummary={communitySummary}
+      onShowCommunity={onShowCommunity}
     />
   );
 }

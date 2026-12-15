@@ -23,7 +23,7 @@
     {"username": "demo-reader", "first": "Demo", "last": "Reader", "roles": ["reader"], "shows": "Public and internal only: the referral, never the specifics"}
   ],
   "service_accounts": [
-    {"client_id": "opencg-demo-admin", "roles": ["admin", "reader"], "purpose": "demo-reset (tombstones through the pipeline API)"},
+    {"client_id": "opencg-demo-admin", "roles": ["admin", "reader", "wealth", "payments", "retail", "capital-markets", "commercial", "compliance", "corporate", "digital", "finance", "hr", "insurance", "risk", "technology", "treasury"], "purpose": "demo-reset (tombstones through the pipeline API; holds every domain role so it is entitled to the entities it tombstones)"},
     {"client_id": "opencg-demo-reader", "roles": ["reader"], "purpose": "demo-smoke, as demo-reader"},
     {"client_id": "opencg-demo-advisor", "roles": ["reader", "wealth"], "purpose": "demo-smoke, as demo-advisor"},
     {"client_id": "opencg-demo-payments-ops", "roles": ["reader", "payments"], "purpose": "demo-smoke, as demo-payments-ops"},

@@ -1,10 +1,10 @@
-// MCP tool schemas + handlers for the thin MVP.
-// Only `retrieve_for_context` is implemented end-to-end; the other tool stubs
-// are registered (so `tools/list` returns the v0 surface) but throw a
+// MCP tool schemas + handlers. `search` and `get_entity` are stubs: registered (so `tools/list` returns the v0 surface) but throw a
 // `not_implemented_in_mvp` error if called.
 
 import { randomUUID } from "node:crypto";
 import type {
+  FeedbackRating,
+  FeedbackResponse,
   LookupRequest,
   LookupResponse,
   RetrievalRequest,
@@ -14,7 +14,10 @@ import type {
 } from "@opencg/shared";
 import type { Caller } from "./auth.js";
 import type { McpConfig } from "./config.js";
-import { PipelineRequestError, type PipelineClient } from "./pipeline-client.js";
+import {
+  PipelineRequestError,
+  type PipelineClient,
+} from "./pipeline-client.js";
 
 export type ToolName =
   | "search"
@@ -72,7 +75,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: "opencg/search",
-    description: "Lightweight search returning entity IDs + scores. (Not implemented in thin MVP.)",
+    description:
+      "Lightweight search returning entity IDs + scores. (Not implemented in thin MVP.)",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string" }, top_k: { type: "integer" } },
@@ -118,7 +122,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: "string",
           minLength: 1,
           maxLength: 500,
-          description: "A concept name or alias, or a document's entity_id, source_uri or id.",
+          description:
+            "A concept name or alias, or a document's entity_id, source_uri or id.",
         },
         limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
       },
@@ -128,18 +133,45 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: "opencg/submit_feedback",
-    description: "Submit usage feedback for a prior retrieval. (Not implemented in thin MVP.)",
+    description:
+      "Rate how useful a prior retrieval was, using the correlation_id that retrieve_for_context returned. Rates every fragment it returned, or only entity_ids. You can rate only your own recent retrievals, and only fragments you were given.",
     inputSchema: {
       type: "object",
       properties: {
-        correlation_id: { type: "string" },
-        rating: { type: "string", enum: ["useful", "partially_useful", "not_useful"] },
-        notes: { type: "string" },
+        correlation_id: {
+          type: "string",
+          description: "The correlation_id of your retrieval.",
+        },
+        rating: {
+          type: "string",
+          enum: ["useful", "partially_useful", "not_useful"],
+        },
+        entity_ids: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: 200,
+          description:
+            "Rate only these fragments (default: every fragment returned).",
+        },
+        notes: { type: "string", maxLength: 1000 },
       },
       required: ["correlation_id", "rating"],
       additionalProperties: false,
     },
   },
+];
+
+/**
+ * Tools `callTool` runs end to end; the others throw `not_implemented_in_mvp`.
+ * Exported to `packages/shared/mcp-tools.json` so the pipeline's answer sandbox
+ * offers a model exactly these (add-answer-sandbox D2).
+ */
+export const IMPLEMENTED_TOOLS: readonly ToolName[] = [
+  "retrieve_for_context",
+  "lookup_graph",
+  "traverse_graph",
+  "submit_feedback",
 ];
 
 export class NotImplementedInMvpError extends Error {
@@ -169,14 +201,23 @@ export class UnauthenticatedError extends Error {
  * `opencg/lookup_graph` when OPENCG__MCP__GRAPH_LOOKUP is false. `tools/list`,
  * dispatch and the metric label all use it, so a disabled tool is unknown everywhere.
  */
-export function listTools(config: Pick<McpConfig, "graphLookup">): ToolDefinition[] {
-  return TOOL_DEFINITIONS.filter((t) => t.name !== "opencg/lookup_graph" || config.graphLookup);
+export function listTools(
+  config: Pick<McpConfig, "graphLookup">,
+): ToolDefinition[] {
+  return TOOL_DEFINITIONS.filter(
+    (t) => t.name !== "opencg/lookup_graph" || config.graphLookup,
+  );
 }
 
 /** `opencg/retrieve_for_context` → `retrieve_for_context`; anything not offered → `unknown`. */
-export function toolLabel(name: string, config?: Pick<McpConfig, "graphLookup">): string {
+export function toolLabel(
+  name: string,
+  config?: Pick<McpConfig, "graphLookup">,
+): string {
   const offered = config ? listTools(config) : TOOL_DEFINITIONS;
-  return offered.some((t) => t.name === name) ? name.replace(/^opencg\//, "") : "unknown";
+  return offered.some((t) => t.name === name)
+    ? name.replace(/^opencg\//, "")
+    : "unknown";
 }
 
 export interface RetrieveContextArgs {
@@ -211,7 +252,13 @@ export async function callTool(
   name: string,
   args: unknown,
   ctx: ToolCallContext,
-): Promise<RetrievalResponse | TraverseResponse | LookupResponse | Record<string, unknown>> {
+): Promise<
+  | RetrievalResponse
+  | TraverseResponse
+  | LookupResponse
+  | FeedbackResponse
+  | Record<string, unknown>
+> {
   if (!listTools(ctx.config).some((t) => t.name === name)) {
     throw new UnknownToolError(`Unknown tool: ${name}`);
   }
@@ -222,9 +269,10 @@ export async function callTool(
       return traverseGraph(args as TraverseRequest, ctx);
     case "opencg/lookup_graph":
       return lookupGraph(args as LookupRequest, ctx);
+    case "opencg/submit_feedback":
+      return submitFeedback(args as FeedbackArgs, ctx);
     case "opencg/search":
     case "opencg/get_entity":
-    case "opencg/submit_feedback":
       throw new NotImplementedInMvpError(`${name} ships in a follow-up change`);
     default:
       throw new UnknownToolError(`Unknown tool: ${name}`);
@@ -236,7 +284,9 @@ async function traverseGraph(
   ctx: ToolCallContext,
 ): Promise<TraverseResponse> {
   if (!args || typeof args.concept_id !== "string" || !args.concept_id.trim()) {
-    throw new ToolValidationError("concept_id is required and must be a non-empty string");
+    throw new ToolValidationError(
+      "concept_id is required and must be a non-empty string",
+    );
   }
   try {
     return await ctx.pipeline.traverse(
@@ -260,11 +310,84 @@ async function traverseGraph(
   }
 }
 
+interface FeedbackArgs {
+  correlation_id?: unknown;
+  rating?: unknown;
+  entity_ids?: unknown;
+  notes?: unknown;
+}
+
+const RATINGS: readonly string[] = ["useful", "partially_useful", "not_useful"];
+
+/** The pipeline's own rules for `POST /feedback`, checked before any call. */
+async function submitFeedback(
+  args: FeedbackArgs,
+  ctx: ToolCallContext,
+): Promise<FeedbackResponse> {
+  if (
+    !args ||
+    typeof args.correlation_id !== "string" ||
+    !args.correlation_id.trim()
+  ) {
+    throw new ToolValidationError(
+      "correlation_id is required and must be a non-empty string",
+    );
+  }
+  if (typeof args.rating !== "string" || !RATINGS.includes(args.rating)) {
+    throw new ToolValidationError(
+      "rating must be useful, partially_useful or not_useful",
+    );
+  }
+  if (
+    args.notes !== undefined &&
+    (typeof args.notes !== "string" || args.notes.length > 1000)
+  ) {
+    throw new ToolValidationError(
+      "notes must be a string of at most 1000 characters",
+    );
+  }
+  if (args.entity_ids !== undefined) {
+    const ids = args.entity_ids;
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 200 ||
+      !ids.every((i) => typeof i === "string" && i.length > 0)
+    ) {
+      throw new ToolValidationError(
+        "entity_ids must be 1 to 200 non-empty strings",
+      );
+    }
+  }
+  const caller = callerOf(ctx);
+  return await ctx.pipeline.submitFeedback(
+    {
+      correlation_id: args.correlation_id,
+      identity: {
+        principal: caller.principal,
+        roles: caller.roles,
+        tenant: caller.tenant,
+      },
+      rating: args.rating as FeedbackRating,
+      ...(args.entity_ids !== undefined
+        ? { entity_ids: args.entity_ids as string[] }
+        : {}),
+      ...(args.notes !== undefined ? { notes: args.notes as string } : {}),
+      channel: "mcp",
+    },
+    ctx.correlationId,
+    caller.authorization,
+  );
+}
+
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** The pipeline's own rules for `GET /graph/lookup`, checked before any call. */
-async function lookupGraph(args: LookupRequest, ctx: ToolCallContext): Promise<LookupResponse> {
+async function lookupGraph(
+  args: LookupRequest,
+  ctx: ToolCallContext,
+): Promise<LookupResponse> {
   if (!args || typeof args.query !== "string") {
     throw new ToolValidationError("query is required and must be a string");
   }
@@ -292,11 +415,16 @@ async function retrieveForContext(
   ctx: ToolCallContext,
 ): Promise<RetrievalResponse> {
   if (!args || typeof args.query !== "string" || !args.query.trim()) {
-    throw new ToolValidationError("query is required and must be a non-empty string");
+    throw new ToolValidationError(
+      "query is required and must be a non-empty string",
+    );
   }
   validateTopK(args.top_k);
   validateFilters(args.filters);
-  if (args.include_superseded !== undefined && typeof args.include_superseded !== "boolean") {
+  if (
+    args.include_superseded !== undefined &&
+    typeof args.include_superseded !== "boolean"
+  ) {
     throw new ToolValidationError("include_superseded must be a boolean");
   }
   const correlation_id = ctx.correlationId || randomUUID();
@@ -305,11 +433,17 @@ async function retrieveForContext(
   // forwarded token the pipeline ignores it and derives identity from the token.
   const req: RetrievalRequest = {
     correlation_id,
-    identity: { principal: caller.principal, roles: caller.roles, tenant: caller.tenant },
+    identity: {
+      principal: caller.principal,
+      roles: caller.roles,
+      tenant: caller.tenant,
+    },
     tool: "retrieve_for_context",
     query: args.query,
     ...(args.top_k !== undefined ? { top_k: args.top_k } : {}),
-    ...(args.token_budget !== undefined ? { token_budget: args.token_budget } : {}),
+    ...(args.token_budget !== undefined
+      ? { token_budget: args.token_budget }
+      : {}),
     ...(args.filters !== undefined ? { filters: args.filters } : {}),
     ...(args.include_superseded !== undefined
       ? { include_superseded: args.include_superseded }
@@ -321,7 +455,11 @@ async function retrieveForContext(
 /** The advertised `top_k` range, which the pipeline also enforces. */
 function validateTopK(topK: unknown): void {
   if (topK === undefined) return;
-  if (!Number.isInteger(topK) || (topK as number) < 1 || (topK as number) > 200) {
+  if (
+    !Number.isInteger(topK) ||
+    (topK as number) < 1 ||
+    (topK as number) > 200
+  ) {
     throw new ToolValidationError("top_k must be an integer from 1 to 200");
   }
 }
@@ -331,7 +469,11 @@ const FILTER_KEYS = new Set(["source", "classification"]);
 /** The declared `filters` keys, each a non-empty string or list of them (design D6). */
 function validateFilters(filters: unknown): void {
   if (filters === undefined) return;
-  if (filters === null || typeof filters !== "object" || Array.isArray(filters)) {
+  if (
+    filters === null ||
+    typeof filters !== "object" ||
+    Array.isArray(filters)
+  ) {
     throw new ToolValidationError("filters must be an object");
   }
   for (const [key, value] of Object.entries(filters)) {

@@ -7,7 +7,11 @@ import { Authenticator } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { buildMcpServer, handleMcpHttp } from "./server.js";
 
-function ctx(httpToken: string | null = null, graphLookup: string | null = null) {
+function ctx(
+  httpToken: string | null = null,
+  graphLookup: string | null = null,
+  pipelineOverrides: Record<string, unknown> = {},
+) {
   const config = loadConfig({
     OPENCG__IDENTITY__PRINCIPAL: "t",
     OPENCG__IDENTITY__ROLES: "reader",
@@ -24,6 +28,7 @@ function ctx(httpToken: string | null = null, graphLookup: string | null = null)
       documents: [{ entity_id: "d1", source_uri: `git://r/${req.query}.md`, concepts: [], links: [] }],
     }),
     health: async () => true,
+    ...pipelineOverrides,
   } as never;
   return { config, pipeline, authenticator: new Authenticator(config) };
 }
@@ -92,6 +97,68 @@ describe("buildMcpServer", () => {
     expect(disabledBody.message.replace("lookup_graph", "X")).toBe(
       unknownBody.message.replace("no_such_tool", "X"),
     );
+    await client.close();
+  });
+});
+
+describe("opencg/submit_feedback", () => {
+  it("returns the pipeline's JSON on success", async () => {
+    const body = { rated_entity_ids: ["e1"], feedback_ids: ["f1"] };
+    let sent: any;
+    const client = await inMemoryClient(
+      ctx(null, null, {
+        submitFeedback: async (req: unknown) => {
+          sent = req;
+          return body;
+        },
+      }),
+    );
+    const result = (await client.callTool({
+      name: "opencg/submit_feedback",
+      arguments: { correlation_id: "c1", rating: "useful" },
+    })) as any;
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toEqual(body);
+    expect(sent.channel).toBe("mcp");
+    await client.close();
+  });
+
+  const cases: [string, number, string | null, string][] = [
+    ["retrieval_not_found", 404, "retrieval_not_found", "retrieval_not_found"],
+    ["entity_not_in_retrieval", 422, "entity_not_in_retrieval", "entity_not_in_retrieval"],
+    ["no_fragments", 422, "no_fragments", "no_fragments"],
+    ["invalid_arguments", 422, "invalid_arguments", "invalid_arguments"],
+    ["forbidden", 403, null, "forbidden"],
+  ];
+  for (const [name, status, code, expected] of cases) {
+    it(`reports ${name} as the tool error code`, async () => {
+      const { PipelineRequestError } = await import("./pipeline-client.js");
+      const bodyText = JSON.stringify(code ? { detail: { code } } : {});
+      const client = await inMemoryClient(
+        ctx(null, null, {
+          submitFeedback: async () => {
+            throw new PipelineRequestError(status, bodyText);
+          },
+        }),
+      );
+      const result = (await client.callTool({
+        name: "opencg/submit_feedback",
+        arguments: { correlation_id: "c1", rating: "useful" },
+      })) as any;
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0].text).code).toBe(expected);
+      await client.close();
+    });
+  }
+
+  it("rejects a bad rating before calling the pipeline", async () => {
+    const client = await inMemoryClient(ctx());
+    const result = (await client.callTool({
+      name: "opencg/submit_feedback",
+      arguments: { correlation_id: "c1", rating: "great" },
+    })) as any;
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text).code).toBe("invalid_arguments");
     await client.close();
   });
 });
@@ -209,6 +276,18 @@ describe("toolResult (improve-retrieval-basics D7)", () => {
       "fragments",
     ]);
     expect(result._meta).toEqual({ "opencg/usage": usage, "opencg/final_context_hash": "h" });
+  });
+
+  it("never carries a retrieval explanation to the model or _meta (add-answer-sandbox D17)", async () => {
+    const { toolResult } = await import("./server.js");
+    const result = toolResult("opencg/retrieve_for_context", {
+      correlation_id: "c1",
+      fragments: [{ entity_id: "e1", text: "t" }],
+      explanation: { fragments: [], funnel: { dense: 1 } },
+      usage: { total_tokens_in: 3 },
+      final_context_hash: "h",
+    });
+    expect(JSON.stringify(result)).not.toContain("explanation");
   });
 
   it("puts the pipeline's coverage in the text the model reads (add-answerability-check)", async () => {

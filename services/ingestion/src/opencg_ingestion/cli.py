@@ -42,6 +42,32 @@ def _telemetry(cfg: openCGConfig) -> None:
     )
 
 
+@main.command("detect-communities")
+@click.option(
+    "--force", is_flag=True, help="Run even when the graph is unchanged since the last run."
+)
+def detect_communities(force: bool) -> None:
+    """Run community detection once and print the run record (add-graph-communities)."""
+    from opencg_ingestion.communities.job import run_on_url
+
+    cfg = load_config()
+    if not cfg.graph.communities.enabled:
+        raise click.ClickException(
+            "graph.communities.enabled is false; set OPENCG__GRAPH__COMMUNITIES__ENABLED=true"
+        )
+    _telemetry(cfg)
+    result = asyncio.run(run_on_url(cfg.postgres.url, cfg, trigger="cli", force=force))
+    if result.outcome == "locked":
+        click.echo("locked: a community detection run is already in progress")
+        return
+    click.echo(
+        f"{result.outcome} run={result.run_id} communities={result.community_count}"
+        + (f" error={result.error}" if result.error else "")
+    )
+    if result.outcome == "failed":
+        raise click.ClickException("community detection failed")
+
+
 @main.command()
 @click.argument("repo_url")
 @click.option(
@@ -104,6 +130,36 @@ def git(
         f"Understandings: generated={summary.understandings_generated} "
         f"skipped={summary.understandings_skipped} failed={summary.understandings_failed}"
     )
+
+
+@main.command("worker")
+def worker_cmd() -> None:
+    """Run the enrichment worker (add-background-enrichment): health on port 8190."""
+    from opencg_ingestion.enrichment.worker import serve
+
+    cfg = load_config()
+    _telemetry(cfg)
+    asyncio.run(serve(cfg))
+
+
+@main.group("enrichment")
+def enrichment_group() -> None:
+    """Enrichment jobs."""
+
+
+@enrichment_group.command("run")
+@click.argument("schedule")
+def enrichment_run(schedule: str) -> None:
+    """Run one enrichment schedule once, ignoring its interval."""
+    from opencg_ingestion.enrichment.worker import run_schedule_once
+
+    cfg = load_config()
+    _telemetry(cfg)
+    try:
+        ran = asyncio.run(run_schedule_once(cfg, schedule))
+    except StopIteration:
+        raise click.ClickException(f"no schedule named {schedule!r} is registered") from None
+    click.echo(f"{schedule}: {'ran' if ran else 'skipped (another worker holds the lock)'}")
 
 
 @main.command("source")

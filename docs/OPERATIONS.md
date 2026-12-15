@@ -17,6 +17,44 @@ Prometheus, Tempo, Loki and Grafana are **not** started by `make up-d`. They are
 
 First start downloads the Postgres+AGE image, the Qdrant image, the Valkey image, and the Ollama image, and then pulls the configured embedding model (~270 MB for `nomic-embed-text`). Expect 3–5 minutes on a typical laptop.
 
+## Production-shaped local stack
+
+Use this profile, `local-prod`, to see openCG run the way it must run in production, on your own machine: sign-in through OIDC only, no API keys, no dev users, and no data store reachable from the host. It is for trying and checking openCG, not a deployment: it has no TLS, no backups and no external identity provider. Banks that trial openCG usually ask to see this shape first.
+
+`local-prod` is the same compose file as `dev` plus an overlay, run as its own project (`opencg-local-prod`) with its own volumes. Its Keycloak imports the realm fresh in production mode, so it never inherits a dev realm, users or registered clients. It needs Docker Compose v2.24.0 or later and Compose service images built from your checkout.
+
+What it forces, whatever your env file says:
+
+- `OPENCG__ENVIRONMENT=production` on every openCG service and on Keycloak.
+- `OPENCG__AUTH__MODE=oidc` against the bundled Keycloak on the pipeline, ingestion, MCP server and admin UI.
+- An empty API-keys file and no MCP bearer token on the pipeline, ingestion and MCP server.
+- Keycloak starts first: the other services wait until it is healthy.
+- Only the admin UI (`3300`), the MCP server (`8481`) and Keycloak (`8580`) publish a port, on `OPENCG__BIND_ADDRESS`. Postgres, Qdrant, Valkey, Ollama, the OTel collector, OPA, the pipeline and ingestion are reachable only on the compose network. Use `docker compose -p opencg-local-prod exec ingestion ...` to run the ingestion CLI.
+- No Prometheus, Tempo or Grafana.
+
+The default host ports differ from `dev`'s, so both stacks can run side by side.
+
+Start it:
+
+1. Run `make local-prod-init`. It writes `.env.local-prod` and `.env.local-prod.keycloak` from their templates with fresh random secrets and mode `600`. It never overwrites a file and never prints a secret. The stack reads only these two files, never `.env` or `.env.keycloak`.
+2. Run `make up-local-prod`. A preflight (`scripts/check-production-env.py`) first refuses an env file that is not production-shaped, one line per problem and never a value: a `dev-only-*` value, a secret left at its public default, a missing secret, an API-keys file, a Keycloak-only setting in the app file, or a non-loopback bind address. Then it builds, starts and waits until every service is healthy.
+3. Open `http://localhost:3300` and sign in. In production mode the realm has no users: create one in the Keycloak admin console at `http://localhost:8580/admin` (user `admin`, password `OPENCG__KEYCLOAK__ADMIN_PASSWORD` from `.env.local-prod.keycloak`).
+
+Check it:
+
+- `make check-local-prod` renders the profile and fails if a guard, a port restriction or a no-source-mount rule is lost. It needs no running stack and runs in CI.
+- `make smoke-local-prod` checks the running stack: the forced settings in each container, no published port on the eight internal services, the dev users absent, `401` for a missing token or an API key, anonymous client registration refused, and a successful MCP `retrieve` with a temporary client that it creates and always deletes.
+
+Stop it with `make down-local-prod`; add `V=1` to delete its volumes too.
+
+Because it uses plain HTTP, `local-prod` keeps the bind address on loopback and the admin UI's session cookie is not marked `Secure`. A real deployment needs TLS in front of it, an identity provider you operate, and backups. Pointing `local-prod` at an external identity provider is not supported.
+
+## Hot reload
+
+`make up-hot` starts the `dev` stack with each service's `src` folder mounted read-only and run under a file watcher, so a saved change shows up without rebuilding an image. The pipeline and ingestion service restart under `uvicorn --reload`; the MCP server runs under `tsx watch` and the admin UI under `next dev`. Use it only while editing: `make up-d`, smoke, e2e, CI and the benchmark all run built images.
+
+Edits to the shared TypeScript package (`packages/shared`) still need a rebuild, because the Node services import its built output: run `docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.hot-reload.yml --profile dev build` and then `make up-hot` again. A change that works under `next dev` can still fail `next build`, so run `make up-d` before you open a pull request.
+
 ## Demo packs
 
 `make demo-up`, `make demo-seed`, `make demo-reset` and `make demo-smoke` run the wealth, payments and retail showcase: synthetic content in `demo/packs/`, demo personas in the bundled Keycloak, and per-persona scripts. All of it works only with `OPENCG__ENVIRONMENT=dev`. See [`docs/DEMO.md`](./DEMO.md).
@@ -42,6 +80,7 @@ Each host port can be moved in `.env` to dodge a collision; the container ports 
 | Grafana (observability overlay only, `make up-obs`) | `OPENCG__GRAFANA__HOST_PORT` | 3030 | 3000 |
 | Prometheus (observability overlay only) | `OPENCG__PROMETHEUS__HOST_PORT` | 9090 | 9090 |
 | Tempo query API (observability overlay only) | `OPENCG__TEMPO__HOST_PORT` | 3200 | 3200 |
+| Alertmanager (observability overlay only) | `OPENCG__ALERTMANAGER__HOST_PORT` | 9093 | 9093 |
 
 Ollama defaults to 11435 so it doesn't shadow a native Ollama app on 11434. The `curl` examples below use the default ports; substitute yours if you moved them. `make smoke` and `make e2e` read the same host-port variables from `.env`, and the Keycloak credentials they sign in with from `.env.keycloak`.
 
@@ -174,6 +213,8 @@ Success is Keycloak's log (`docker compose … logs keycloak`) showing `realm im
 
 ### Connecting your own IdP (Entra ID, Okta, Auth0, Keycloak)
 
+On Kubernetes, the same settings go in the Helm chart's values; see [Running openCG on Kubernetes](./KUBERNETES.md), including how to turn off anonymous registration in each provider.
+
 Set the public issuer and leave `INTERNAL_URL` unset:
 
 ```bash
@@ -216,7 +257,9 @@ Put the printed entry in a JSON list in a file and point `OPENCG__AUTH__API_KEYS
 The `opa` service evaluates two packages from `infra/opa/` (mounted read-only):
 
 - `opencg.entitlement`: one decision per retrieval candidate. `public` and `internal` need `reader` or `admin`; `confidential:<domain>` needs the role `<domain>` and the domain must be listed in `confidential_domains` in `infra/opa/data/opencg.json`; anything else is denied as `unknown_classification`. The demo stack also loads the demo's domains from `infra/opa/demo/` (see [DEMO.md](./DEMO.md)); no other stack does. Denied candidates are removed before the token budget.
-- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`). `reader` gets `retrieve`, `search.vector`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `audit.replay`, `audit.replay_as`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`, `sandbox.chat`). `reader` gets `retrieve`, `search.vector`, `sandbox.chat`, every `*.read` and `entity.rate` (rating a document's understanding); `admin` gets everything; unknown actions are denied.
+
+- `opencg.admin`: one decision per API action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.edit`, `entity.rate`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`, `sandbox.chat`, `feedback.submit`). `reader` gets `retrieve`, `search.vector`, `sandbox.chat`, every `*.read` `entity.rate` (rating a document's understanding) and `feedback.submit` (rating a retrieval); `admin` gets everything; unknown actions are denied.
 
 Entitlement applies wherever catalog content leaves the pipeline: `/retrieve`, `/search/vector`, `GET /entities` and `GET /entities/sources` (denied rows are neither listed nor counted), `GET /entities/{id}` (a denied entity is a `404`, like a missing one) and every graph route. Graph concepts and edges are judged by the documents behind them, so a reader sees only what readable documents say; see [Who sees which graph items](./ARCHITECTURE.md#who-sees-which-graph-items). There is no bypass for `admin`: an admin without the `legal` role doesn't see a concept that only `confidential:legal` documents mention.
 
@@ -232,7 +275,7 @@ To label content, ingest with a classification: `opencg-ingest git <url> --class
 
 ### Access audit log
 
-`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `entity.rate`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone, description-edit, rating and legal-hold rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
+`opencg.access_audit_log` records every **denied** request and every **allowed state-changing** action (`entity.tombstone`, `entity.edit`, `entity.rate`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`, `audit.replay`) with the principal, roles, auth method, action, resource, decision, reason and policy revision. Graph, tombstone, description-edit, rating, legal-hold and replay rows are written in the same transaction as the change. Reads and failed authentications are not recorded there (they are in `audit_log` and the metrics). Like the other audit tables it is append-only: `UPDATE`, `DELETE` and `TRUNCATE` raise errors. On an existing volume, create it with `make db-apply SQL=070_access_audit.sql`; the pipeline's and the ingestion service's `/readyz` report `503` until then, naming every missing table or column and the script that adds it (`060_audit_cost.sql` for the cost columns, `070_access_audit.sql` for this table and `audit_log.auth_method`).
 
 ### Migrating from the stopgaps
 
@@ -292,10 +335,10 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
 | `OPENCG__POSTGRES__URL` | derived | Set only to use an external database. |
 | `OPENCG__QDRANT__URL` | `http://qdrant:6333` | Vector store. |
-| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | The admin UI's sign-in sessions. |
+| `OPENCG__VALKEY__URL` | `redis://valkey:6379/0` | Admin UI sign-in sessions and the answer sandbox's per-user limits. |
 | `OPENCG__OLLAMA__BASE_URL` | `http://ollama:11434` | Compose-internal Ollama by default. |
 | `OPENCG__OLLAMA__EMBEDDING_MODEL` | `nomic-embed-text` | See "Swapping the embedding model" below. |
-| `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction. |
+| `OPENCG__PROVIDERS__CHAT__BASE_URL` | `https://ollama.com` | Chat endpoint used by text graph extraction and the [answer sandbox](#answer-sandbox). |
 | `OPENCG__PROVIDERS__CHAT__MODEL` | `gemma4:31b` | Independently configurable extraction model. |
 | `OPENCG__PROVIDERS__CHAT__API_KEY` | empty | Secret bearer token for the chat endpoint. |
 | `OPENCG__PROVIDERS__CHAT__ADAPTER` (and `__EMBEDDINGS__`, `__RERANK__`) | unset | Which client speaks to the endpoint: `ollama`, `openai-compatible` or `rerank-api`. Unset keeps today's client. See "Choosing model providers". |
@@ -469,6 +512,85 @@ To add links to a stack created before this feature:
 
 Success looks like `GET /graph/lookup?q=<a document's id>` listing its links. Each import counts under `opencg_document_link_writes_total{outcome}`: `ok`, `stale` (a newer run of the same document got there first and imports its own links) or `error` (logged with the document's URI; the ingest carries on). `opencg_document_links_changed_total{change}` counts links `added` and `removed`.
 
+### Graph communities
+
+The ingestion service groups confirmed concepts into communities on a schedule, so the Map can colour them and a concept's detail can name its group. The first run happens one interval after start-up. You can also run it by hand at any time.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__GRAPH__COMMUNITIES__ENABLED` | `true` | Turns the job and the community reads' data on or off. |
+| `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES` | `360` | Minutes between runs; `0` turns the schedule off, and the CLI still works. |
+| `OPENCG__GRAPH__COMMUNITIES__MIN_SIZE` | `3` | Smallest group kept as a community. |
+| `OPENCG__GRAPH__COMMUNITIES__MAX_MEMBERS` | `500` | Groups above this are split, so no read loads more. |
+| `OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED` | `false` | Writes a short summary per community with the chat model. |
+| `OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_PER_RUN` | `50` | Caps summary calls per run, which caps their cost. |
+
+To turn it on for a stack created before this feature:
+
+1. Apply the script. It is safe to run twice:
+
+   ```bash
+   make db-apply SQL=140_graph_communities.sql
+   ```
+
+   Until you do, the pipeline's and the ingestion service's `/readyz` return `503` and name `140_graph_communities.sql`.
+2. Run the job once instead of waiting for the schedule:
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml exec ingestion uv run python -m opencg_ingestion.cli detect-communities --force
+   ```
+
+   Without `--force`, a run is skipped when the graph hasn't changed since the last one.
+
+Success looks like the CLI printing a run record with a community count, and the Map showing a legend. Runs count under `opencg_community_runs_total{tenant,outcome}` (`succeeded`, `skipped`, `failed`). Summaries are off by default because each one is a chat-model call; when you turn them on, each call is counted under `opencg_tokens_total` with stage `graph_community_summary` and under `opencg_community_summaries_total{tenant,outcome}`. A failed summary never fails a run.
+
+## Answer sandbox
+
+The answer sandbox lets a signed-in user ask a question and see how an answer is built: the tool calls the chat model made, the fragments it got back, the exact context window and which fragment each claim cites. It runs on the pipeline as `POST /sandbox/chat` (see [`API.md`](./API.md#answer-sandbox)). The model gets the same tools as an MCP client, and they run as the signed-in user, so the sandbox never shows more than that user could retrieve through MCP.
+
+To turn it on:
+
+1. Configure a chat provider: `OPENCG__PROVIDERS__CHAT__BASE_URL` and `OPENCG__PROVIDERS__CHAT__MODEL`, and `OPENCG__PROVIDERS__CHAT__API_KEY` for Ollama Cloud. The default is `gemma4:31b` on Ollama Cloud.
+2. Restart the pipeline. Its log says "answer sandbox unavailable" if the provider is missing; otherwise the route answers.
+3. Check the policy: `sandbox.chat` is granted to `reader` and `admin` in `infra/opa/data/opencg.json`. To narrow it, for example to admins only, edit that list, then run `make opa-revision && make opa-test` and restart `opa`.
+
+The sandbox needs Ollama-style tool calling, so it works only when the chat adapter is `ollama` (`OPENCG__PROVIDERS__CHAT__ADAPTER=ollama`, or unset with an Ollama endpoint). With another adapter, such as `openai-compatible`, the route returns `503 sandbox_unavailable`.
+
+Without a chat provider, or with `OPENCG__SANDBOX__ENABLED=false`, the route returns `503 sandbox_unavailable` and makes no model call. At start-up the pipeline asks the model for its capabilities; when they include `thinking`, the sandbox requests and shows the model's reasoning text, labelled as the model's own unverified account.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__SANDBOX__ENABLED` | `true` | Turns the route on when a chat provider is configured. |
+| `OPENCG__SANDBOX__TURNS_PER_HOUR` | `30` | Questions per user per hour, counted in Valkey; over it the route returns `429` with `Retry-After`. |
+| `OPENCG__SANDBOX__MAX_TOOL_CALLS` | `4` | Tool calls per question; then the model gets one last call with no tools. |
+| `OPENCG__SANDBOX__MAX_HISTORY_TURNS` | `6` | Earlier question-and-answer pairs a request may carry. |
+| `OPENCG__SANDBOX__MAX_QUESTION_CHARS` | `2000` | Longest question accepted. |
+
+Each user can have one question in flight; a second gets `409 sandbox_busy` until the first ends, or after two minutes if the stream was cut. If Valkey is unreachable the sandbox refuses questions rather than run without limits.
+
+Cost: a question with four retrievals of 4,000 tokens each sends about 20,000 input tokens to the chat model, a few US cents on Ollama Cloud. Every model call counts in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`, and each question in `opencg_sandbox_turns_total{outcome}` (`answered`, `abstained`, `error`, `rate_limited`). The observability overlay's Requests dashboard has an Answer sandbox row.
+
+### Agent runs
+
+The same page group has an agent: `POST /sandbox/agent` (see [`API.md`](./API.md#agent-runs)) lets the chat model work towards a goal with the same tools, as the signed-in user. It needs the same chat provider as above. The OPA action is `sandbox.agent`, granted to `reader` and `admin` by default in `infra/opa/data/opencg.json`; narrow it the same way as `sandbox.chat`, then run `make opa-revision && make opa-test`.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__SANDBOX__AGENT_RUNS_PER_HOUR` | `10` | Runs per user per hour, counted in Valkey; over it the route returns `429` with `Retry-After`. |
+| `OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS` | `12` | Tool calls per run; accepted up to 24. |
+| `OPENCG__SANDBOX__AGENT_MAX_SECONDS` | `180` | Wall-clock limit for a run. |
+| `OPENCG__SANDBOX__MAX_GOAL_CHARS` | `1000` | Longest goal accepted. |
+| `OPENCG__SANDBOX__MAX_INPUT_CHARS` | `20000` | Longest input accepted. |
+| `OPENCG__SANDBOX__MAX_AGENTS` | `20` | Most downstream agents a request may list; over it the route returns `422 invalid_arguments`. |
+
+The agent simulates an orchestrator: its lookups are real, but its actions for other agents are simulated. A simulated action calls no other system, executes nothing and writes no audit row, and it counts against the tool-call budget. Only the lookups leave audit rows.
+
+A person can have one Chat or Agent request in flight, so a second gets `409 sandbox_busy`.
+
+Cost: at the defaults a run can use up to about 13 model calls (12 tool calls and a final answer), and each call re-sends the growing context, including every earlier retrieval. A run that uses its whole budget is therefore several times the cost of a Chat question. This is an estimate, to be replaced by the figure from the acceptance run. Model calls count in `opencg_tokens_total{stage="sandbox_agent"}` and `opencg_cost_usd_total`, and each run in `opencg_sandbox_agent_runs_total{outcome}`. The Requests dashboard's Answer sandbox row has a panel for runs by outcome. The input is never logged or stored; audit rows use tool `sandbox-agent` with the run's correlation ID.
+
+The pipeline keeps no transcript and logs no question or answer text. What stays is what an MCP client would leave: one audit row per retrieval with tool `sandbox` and the question's correlation ID, access-log rows for denied actions, and metrics.
+
 ## Ingestion
 
 Two connectors ship today: `git`, for repositories, and `custom-api`, for internal systems that answer with JSON (see [Custom API sources](#custom-api-sources)). You can ingest a repository once, as below, or configure it as a source that ingestion keeps in sync on a schedule (see [Configured sources and schedules](#configured-sources-and-schedules)). Trigger a one-off git ingest from any of:
@@ -493,7 +615,17 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 
 URLs submitted through the admin UI or the HTTP API (options 2 and 3) are checked before cloning. They must be `https://`, `ssh://`, `git://` or `user@host:path`, must not embed a password or start with `-`, and must resolve to a public address. Local paths are refused unless they sit under a directory in `OPENCG__INGESTION__GIT__LOCAL_ROOTS`. `OPENCG__INGESTION__GIT__ALLOWED_HOSTS` lists internal git hosts that may resolve to private addresses. The CLI (options 1 and 4) is operator-driven and not restricted. Configured git sources go through the same checks before every run, because the scheduler runs them with nobody watching.
 
-Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history (from options 2 and 3) is in-memory inside the ingestion container — restarting clears it. A follow-up change adds durable history.
+Re-ingest is idempotent (entities are upserted by stable ID derived from `(tenant, source_uri)`). Run history is kept in Postgres (see [Run history](#run-history)).
+
+### Run history
+
+The ingestion service records every run it starts (admin UI, HTTP API or schedule) in `opencg.ingestion_run`, so the list on `/ingestion` survives restarts. Runs started with the CLI (`opencg-ingest git`, `opencg-ingest source`) are not recorded.
+
+- **Existing volumes** need the table before you start the new ingestion image: `make db-apply SQL=125_ingestion_runs.sql`. Until then `/readyz` on the pipeline and ingestion services reports it missing, and every new run is refused with `503`.
+- **Retention.** Finished runs older than `ingestion.runs.retention_days` (default 90, 1 to 3650; `OPENCG__INGESTION__RUNS__RETENTION_DAYS`) are deleted when the service starts and when a run finishes. Runs still queued or running are never deleted.
+- **`interrupted`.** When the service starts, it marks every run still `queued` or `running` as `interrupted`, because the process that was running it is gone. The run may have finished anyway: if only its last status update failed, the entities and the source's saved state show the result. Nothing needs fixing for the source; a scheduled source runs again at its next interval, and a one-off run needs "Run now" again.
+- **Failures to record.** `opencg_ingestion_run_record_errors_total{op}` counts failed writes (`add`, `update`, `recover`, `prune`). Only a failed `add` stops a run; the others are logged and the ingest carries on.
+- **One ingestion replica.** A second replica starting would mark the first one's live runs `interrupted`. Run one ingestion service per tenant.
 
 ### What re-ingest does with removed files
 
@@ -537,6 +669,26 @@ docker compose -f infra/compose/docker-compose.yml exec ingestion \
 ```
 
 A chunk is skipped when it was already extracted from its current text and classification by the current extractor version. Add `--force` to re-extract every selected chunk anyway. Failures are counted and the command continues with later chunks.
+
+### Background enrichment
+
+The `enrichment-worker` service runs a freshness sweep and, if you turn it on, relationship inference. If your database predates this feature, apply the new tables once: `make db-apply SQL=150_enrichment.sql`. Then `make up-d` starts the worker. Its health check is `http://127.0.0.1:8190/healthz` (200 when Postgres and Valkey answer) and its metrics are on `/metrics`.
+
+**What `stale` means.** Every ingest marks the documents it writes `fresh`. The sweep marks a document `stale` when its source hasn't re-confirmed it for `enrichment.freshness.stale_after_days` (30 by default; set `per_source` for a different number of days for one source). It means "not re-verified lately", not "wrong". Re-ingesting a stale document makes it `fresh` again straight away. Nothing in retrieval reads it yet.
+
+**Relationship inference** is off by default because it spends chat tokens. To turn it on, set `OPENCG__ENRICHMENT__INFERENCE__ENABLED=true` and configure the chat provider. It makes one call per changed document, at most `max_documents_per_run` (200) a day, and writes `candidate` edges that appear in the graph review queue with an `extractor_version` starting `relationship-inference/`. Watch `opencg_tokens_total{stage="relationship_inference"}` and `opencg_enrichment_errors_total`. To run a schedule once by hand: `docker compose -f infra/compose/docker-compose.yml exec enrichment-worker uv run --package opencg-ingestion opencg-ingest enrichment run freshness_sweep`.
+
+To stop all enrichment, set `OPENCG__ENRICHMENT__ENABLED=false`; the worker stays up and idle.
+
+### Usage feedback
+
+People and agents rate retrievals with `opencg/submit_feedback` ([MCP.md](./MCP.md#rating-a-retrieval-with-submit_feedback)). Each rating is kept, never changed, in `opencg.usage_feedback`. If your database predates this feature, apply the tables once: `make db-apply SQL=160_usage_feedback.sql`; until then `/readyz` returns `503` and names the script.
+
+**The usage score.** Every `usage.score.interval_minutes` (15) the enrichment worker recomputes `opencg.usage_score` for each document: it takes each person's latest rating in the last `window_days` (90), ignores ratings given before the document last changed, and averages them with a pull toward neutral. A document gets a score only once `min_raters` (3) different people have rated it, so one person can't move it, and three people who all say `useful` give 0.6875 rather than 1. A failed run shows in `opencg.enrichment_schedule`.
+
+**The ranking boost is off.** Scores don't change retrieval until you set `OPENCG__RETRIEVAL__USAGE_BOOST__ENABLED=true`. Then retrieval multiplies each fragment's score by `1 + weight × (2 × usage − 1)` (`weight` 0.2, so 0.8 to 1.2) and re-sorts, after access control and any rerank and before compression. It stays off until a benchmark row shows it helps; turn it on at your own risk. `opencg_retrieval_usage_boosted_total{outcome}` counts boosted and unscored fragments.
+
+**Feedback stays inside access control.** You can rate only a retrieval you made and only the fragments it returned. The boost only reorders fragments the caller may already read, and no route returns ratings, notes or scores, so a hidden document can't influence or be inferred from anyone else's results. Notes are free text kept for good: don't put secrets in them. `opencg_feedback_total{rating,outcome}` counts submissions.
 
 ### Configured sources and schedules
 
@@ -844,6 +996,16 @@ curl -X POST http://localhost:8000/search/vector \
 
 Results are fused across every source collection by Reciprocal Rank Fusion. `top_k` is server-capped at 100.
 
+### The projector
+
+`POST /search/vector/projection` returns the same hits as a 2D map: each hit gets an `x` and `y` in [-1, 1], so close points are similar passages. The pipeline asks the `projector` service, a small container with no host port, to lay the vectors out. It sends vectors only, never IDs, titles or text, and the projector has no secrets.
+
+1. Check it's up with `docker compose --profile dev ps projector`. It reports healthy once its first (slow) start-up compile finishes, which can take about a minute.
+2. Watch it in the observability overlay: the `projector` Prometheus job exposes `opencg_projection_requests_total{method,outcome}` and `opencg_projection_seconds`, and the pipeline's `opencg_projection_calls_total{outcome}` counts `ok`, `empty` and `unavailable`.
+3. If it's down or slow (over `OPENCG__PROJECTOR__TIMEOUT_S`, default 10 seconds), the route answers `503` with code `projection_unavailable`. Search, retrieval and ingestion are unaffected.
+
+The map uses UMAP from 10 hits, PCA from 3 to 9, and fixed positions for 1 or 2. The same search gives the same map.
+
 ## Entity browse and tombstone
 
 Browse via the admin UI (`/entities` with filters) or directly:
@@ -982,17 +1144,17 @@ Until then, retrieval works but ranks worse. Each pipeline process logs one warn
 
 ## Choosing model providers
 
-openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn it on, a reranker. Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat` and `rerank`. This section is for operators who want to run one of them somewhere other than the default.
+openCG calls three kinds of model: an embedding model (for every chunk it stores and every query), a chat model (for knowledge-graph extraction during ingest) and, if you turn them on, a reranker and an intent classifier ([Intent classification](#intent-classification)). Each has its own endpoint under `providers` in `opencg.yaml`: `embeddings`, `chat`, `rerank` and `intent`. This section is for operators who want to run one of them somewhere other than the default.
 
 Each endpoint has two names. The **provider** is a label: tokens, cost, errors and traces are counted under it, and prices are looked up by provider and model. The **adapter** is the client that speaks to the server. One adapter can serve many labels, so a vLLM server and OpenAI can both use the OpenAI-compatible adapter under the labels `vllm` and `openai`.
 
 | Adapter | Serves | Speaks to |
 |---|---|---|
-| `ollama` | embeddings, chat | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
-| `openai-compatible` | embeddings, chat | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
+| `ollama` | embeddings, chat, intent | Ollama's own API (`/api/embed`, `/api/chat`), locally or on Ollama Cloud |
+| `openai-compatible` | embeddings, chat, intent | `/embeddings` and `/chat/completions` on vLLM, LM Studio, llama.cpp, OpenAI, Ollama's `/v1` routes and similar servers |
 | `rerank-api` | rerank | `/v1/rerank`, as served by the bundled llama.cpp reranker |
 
-With no `adapter` set, embeddings and chat use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
+With no `adapter` set, embeddings, chat and intent use `ollama` and rerank uses `rerank-api`, which is what a new stack runs. An adapter that can't serve its endpoint, or a name openCG doesn't know, stops the services at start-up with a message naming the adapters that would work.
 
 **What leaves your network.** Every ingested chunk is sent to the embeddings endpoint, of every classification, confidential included, and so is every query. Chunks sent for extraction go to the chat endpoint. Point either at a hosted provider only if your data may go there. The ingestion service's `/readyz` also makes one small embedding call each time it is checked; compose's own health checks use `/healthz`, so it runs only when you or your monitoring call it.
 
@@ -1037,6 +1199,47 @@ It is off by default while the benchmark measures it. It makes no model call: it
 Two thresholds set the `weak` level. `MIN_TERM_COVERAGE` (default `0.5`) is the share of the question's words that must appear in some fragment. `MIN_DENSE_SCORE` (default `0.5`) is the closest fragment's cosine similarity. Set `MIN_DENSE_SCORE` to an empty value or `null` to turn that test off, which you must do if `qdrant.distance` is `dot`.
 
 Each retrieval adds a `pipeline.coverage` span and a `coverage` entry to the usage envelope. If the coverage query fails, the retrieval still succeeds without `coverage`, and the counter records `level="unavailable"`. To turn coverage off, remove the line from `.env` and run `make up-d` again.
+
+## Intent classification
+
+Intent classification lets a short chat-model call decide how a question is searched. A question for one exact figure leans on keyword search, and a question about a concept leans on meaning-based search. This section is for operators who want to try it.
+
+It is off by default while the benchmark measures it, and with it off no model is called and retrieval is unchanged. When it is on, every question is sent to the model you name under `providers.intent`, in addition to the embeddings endpoint. If that is a hosted model, the questions leave your network. The classifier never falls back to the `chat` endpoint, so a hosted chat model never receives questions you didn't choose to send. A local model keeps them inside the deployment.
+
+The model sees only the question and the labels and source descriptions in your configuration. It never sees fragments, who is asking or any audit data. It picks one of five labels, `lookup`, `conceptual`, `code`, `relational` or `general`, and your configuration turns the label into a plan. The plan only reorders fragments the caller may already read. Access control is unchanged, and a request's `filters` are never widened.
+
+1. Add the endpoint to `.env`: `OPENCG__PROVIDERS__INTENT__PROVIDER`, `OPENCG__PROVIDERS__INTENT__BASE_URL` and `OPENCG__PROVIDERS__INTENT__MODEL`, plus `OPENCG__PROVIDERS__INTENT__API_KEY` for a hosted one. Any chat adapter works ([Choosing model providers](#choosing-model-providers)).
+2. Add `OPENCG__RETRIEVAL__INTENT__ENABLED=true` to `.env`.
+3. Restart the pipeline with `make up-d`. With the switch on and no `providers.intent`, the pipeline refuses to start and names the setting.
+4. Ask a question through `retrieve_for_context`. Success is an `intent` entry in the result's usage, and a growing `opencg_intent_classifications_total` on the pipeline's `/metrics`.
+
+The plan table `retrieval.intent.plans` in `opencg.yaml` gives each label a `dense` and a `keyword` weight (0 to 4) and an advisory `graph_depth` (0 to 2). The weights multiply each search's contribution when the two rankings are combined. A weight of `0` skips that search, and skipping the dense one also skips the embedding call. Both weights can't be `0`.
+
+| Label | `dense` | `keyword` | `graph_depth` |
+|---|---|---|---|
+| `lookup` | 0.7 | 1.3 | 0 |
+| `conceptual` | 1.3 | 0.7 | 0 |
+| `code` | 0.8 | 1.2 | 0 |
+| `relational` | 1.0 | 1.0 | 1 |
+| `general` | 1.0 | 1.0 | 0 |
+
+`graph_depth` is recorded in the audit row for a later graph search to read; this release adds no graph lookups. `retrieval.intent.sources` maps a source label to a one-line description, and the model may name sources that probably hold the answer. Those sources get their scores multiplied by `source_boost` (default 1.5). Nothing is removed, and a request's `source` filter turns the boost off.
+
+Skip rules decide the label without a model call. List them in `retrieval.intent.rules`, in order, each with a regular expression `pattern` and an `intent`; the first match wins. For example, to send anything that looks like a code identifier to the `code` plan:
+
+```yaml
+retrieval:
+  intent:
+    rules:
+      - pattern: '\w+\.\w+\(|::|\.py\b'
+        intent: code
+```
+
+A question longer than `max_query_chars` (default 2000) skips the model too. A bad pattern or an unknown intent stops the service at start-up.
+
+If the model is slow, fails or replies with something unusable, the question is searched exactly as it is with the classifier off. A call that takes longer than `timeout_seconds` (default 5) counts as a failure. The retrieval never fails because of the classifier. The audit row's `intent_plan` records the outcome (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error` or `fallback_invalid`), the label, the weights and the model that classified, and `opencg_intent_classifications_total{tenant,intent,outcome}` counts them. The **Intent classification** row of the stage dashboard charts the outcomes. A warning in the pipeline log names the outcome and the endpoint, never the question.
+
+To turn the classifier off, remove `OPENCG__RETRIEVAL__INTENT__ENABLED` from `.env` (or set it to `false`) and restart the pipeline with `make up-d`. There is nothing to migrate back.
 
 ## Structured-data routing
 
@@ -1149,7 +1352,7 @@ In-place swap (preserves catalog rows but rebuilds vector points) is not yet sup
 
 Every service is instrumented whether or not the backends run:
 
-- **Traces.** The MCP server, the pipeline and the ingestion service export OpenTelemetry spans over OTLP/HTTP to the bundled collector, which prints them to its log (`docker compose -f infra/compose/docker-compose.yml logs otel-collector`). An MCP tool call and the pipeline work it triggers share one trace (`mcp.<tool>` → `pipeline.retrieve` → `pipeline.identity` / `pipeline.hybrid_retrieval` / `pipeline.entitle` / `pipeline.rerank` / `pipeline.compress` / `pipeline.assemble` → `model.embed` / `model.chat` / `model.rerank`; the rerank and compress spans appear only when those steps are on), and every span carries `correlation_id`.
+- **Traces.** The MCP server, the pipeline and the ingestion service export OpenTelemetry spans over OTLP/HTTP to the bundled collector, which prints them to its log (`docker compose -f infra/compose/docker-compose.yml logs otel-collector`). An MCP tool call and the pipeline work it triggers share one trace (`mcp.<tool>` → `pipeline.retrieve` → `pipeline.identity` / `pipeline.hybrid_retrieval` / `pipeline.entitle` / `pipeline.rerank` / `pipeline.compress` / `pipeline.assemble` → `model.embed` / `model.chat` / `model.rerank`; the rerank and compress spans appear only when those steps are on), and every span carries `correlation_id`. Exported spans keep the route template (`http.route`) and `error.type`, and strip raw paths, query strings, exception messages, tracebacks and status descriptions.
 - **Metrics.** The pipeline (`:8000/metrics`), the ingestion service (`:8100/metrics`) and the MCP server (`:8181/metrics`) serve Prometheus text without authentication. `/metrics` on the MCP server works even when `OPENCG__MCP__HTTP_TOKEN` gates `/mcp`.
 - **Usage and cost.** Every `/retrieve` and `/search/vector` response carries a `usage` envelope with per-stage tokens, `by_provider`, `estimated_cost_usd` and `cost_complete`. The retrieval audit row stores the same cost, and the admin UI shows it beside every token count.
 - **Logs.** Every service writes structured JSON log lines to stderr, so `docker compose logs` shows them. See [Log lines](#log-lines).
@@ -1184,14 +1387,15 @@ As a second line of defence, every service passes each line through the same red
 
 ### What the overlay adds
 
-`infra/compose/docker-compose.observability.yml` adds four services and changes five:
+`infra/compose/docker-compose.observability.yml` adds five services and changes five:
 
 | Service | Image | What it does |
 |---|---|---|
-| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector, Tempo and Loki every 15 s ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
+| Prometheus | `prom/prometheus:v3.15.1` | Scrapes the pipeline, ingestion, MCP server, collector, Tempo, Loki and Alertmanager every 15 s, evaluates [`infra/prometheus/rules/opencg.rules.yml`](../infra/prometheus/rules/opencg.rules.yml) and sends firing alerts to Alertmanager ([`infra/prometheus/prometheus.yml`](../infra/prometheus/prometheus.yml)). |
+| Alertmanager | `prom/alertmanager:v0.35.1` | Groups, silences and routes Prometheus alerts ([`infra/alertmanager/alertmanager.yml`](../infra/alertmanager/alertmanager.yml)). Safe by default: shipped receivers have no external integrations. |
 | Tempo | `grafana/tempo:3.1.1` | Stores traces (monolithic mode, local disk; [`infra/tempo/tempo.yaml`](../infra/tempo/tempo.yaml)). Its OTLP receiver is compose-internal; only the query API is published. |
 | Loki | `grafana/loki:3.7.11` | Stores log lines (single binary, local disk; [`infra/loki/loki.yaml`](../infra/loki/loki.yaml)). |
-| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder, and links between traces and their logs ([`infra/grafana/`](../infra/grafana/)). |
+| Grafana | `grafana/grafana:13.2.5` | Six provisioned dashboards in an "openCG" folder, trace-to-log links, and the `opencg-alertmanager` datasource for viewing and silencing alerts ([`infra/grafana/`](../infra/grafana/)). |
 | OTel Collector (changed) | unchanged image | Also loads [`infra/otel/otel-collector.tempo.yaml`](../infra/otel/otel-collector.tempo.yaml) (traces to Tempo as well as to its log, and its own metrics on `:8888`, internal only) and [`infra/otel/otel-collector.loki.yaml`](../infra/otel/otel-collector.loki.yaml) (logs to Loki). |
 | The four openCG services (changed) | unchanged images | `OPENCG__TELEMETRY__EXPORT_LOGS=true`: each also sends its log lines over OTLP to the collector. The default stack leaves this off, and its collector has no logs pipeline. |
 
@@ -1200,21 +1404,22 @@ As a second line of defence, every service passes each line through the same red
 ```bash
 make up-obs        # dev stack + overlay, detached; waits for health
 open http://localhost:3030   # Grafana (admin / admin unless you set a password)
-make smoke-obs     # optional: smoke + Prometheus/Tempo/Loki/Grafana checks
+make smoke-obs     # optional: smoke + Prometheus/Alertmanager/Tempo/Loki/Grafana checks
 make down          # stops everything, overlay containers included (keeps volumes)
-make down-v        # also DELETES the prometheus-data, tempo-data, loki-data and grafana-data volumes
+make down-v        # also DELETES the prometheus-data, alertmanager-data, tempo-data, loki-data and grafana-data volumes
 ```
 
-`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Tempo, Loki and Grafana running as orphans, and the services stop shipping logs; run `make down` or `make up-obs` to get back to a consistent state.
+`make down` always passes the overlay file and `--remove-orphans`, so it removes the overlay's containers whether or not you started them. Running plain `make up-d` while the overlay is up switches the collector back to its default config (log only) and leaves Prometheus, Alertmanager, Tempo, Loki and Grafana running as orphans, and the services stop shipping logs; run `make down` or `make up-obs` to get back to a consistent state.
 
 | Port | Variable | Default | Notes |
 |---|---|---|---|
 | Grafana | `OPENCG__GRAFANA__HOST_PORT` | 3030 | Not 3000 (admin UI) or 3001 (the e2e overlay's gated admin UI). |
 | Prometheus | `OPENCG__PROMETHEUS__HOST_PORT` | 9090 | Web UI and HTTP API, no login. |
+| Alertmanager | `OPENCG__ALERTMANAGER__HOST_PORT` | 9093 | Web UI and HTTP API (can create silences), no login. |
 | Tempo | `OPENCG__TEMPO__HOST_PORT` | 3200 | Query API, no login. |
 | Loki | `OPENCG__LOKI__HOST_PORT` | 3100 | Query API, no login. |
 
-Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus, Tempo and Loki have no authentication, and traces and logs carry principal, tenant and source names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
+Unlike every other port, these do **not** follow `OPENCG__BIND_ADDRESS`. Prometheus, Alertmanager, Tempo and Loki have no authentication, and traces and logs carry principal, tenant and source names, so they always bind to `127.0.0.1`. From another machine, use an SSH tunnel (`ssh -L 9090:127.0.0.1:9090 host`). Grafana binds to `127.0.0.1` unless you set `OPENCG__GRAFANA__BIND_ADDRESS`; `make up-obs` then refuses to start while `OPENCG__GRAFANA__ADMIN_PASSWORD` is unset or `admin`. This matters most in `oidc` mode, which is the mode for a non-loopback `OPENCG__BIND_ADDRESS`.
 
 ### Grafana login
 
@@ -1269,6 +1474,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_cost_usd_total` | `provider`, `model`, `tenant` | pipeline, ingestion |
 | `opencg_cost_unpriced_tokens_total` | `provider`, `model` | pipeline, ingestion |
 | `opencg_provider_errors_total` | `provider`, `error_code` | pipeline, ingestion |
+| `opencg_policy_unavailable_total` | `service`, `action` | pipeline, ingestion |
 | `opencg_audit_writes_total` | `log` (`retrieval`, `graph`), `outcome` | pipeline |
 | `opencg_ingestion_runs_total` | `connector`, `status` | ingestion |
 | `opencg_ingestion_documents_total`, `opencg_ingestion_chunks_total` | `connector` | ingestion |
@@ -1283,6 +1489,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_understanding_ratings_total` | `tenant`, `score` | pipeline |
 | `opencg_retrieval_profile_mismatch_total` | `tenant` | pipeline |
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
+| `opencg_intent_classifications_total` | `tenant`, `intent` (a label, or `none`), `outcome` (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error`, `fallback_invalid`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 | `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |
@@ -1307,28 +1514,109 @@ To refresh a rate: check the provider's price page, update `input_usd_per_1k` / 
 make db-apply SQL=060_audit_cost.sql
 ```
 
+### Alerts
+
+Alert rules live in [`infra/prometheus/rules/opencg.rules.yml`](../infra/prometheus/rules/opencg.rules.yml) (group `opencg`) and are evaluated by Prometheus only when the observability overlay is running (`make up-obs`). Every alert aggregates onto allowlisted labels only (`job`, `tool`, `stage`, `provider`, `model`, `error_code`, `action`) so notifications never carry query text, document text, tenants, principals, hostnames or secrets. Run `make check-alerts` to validate rules, unit tests (`promtool test rules`) and Alertmanager config offline.
+
+| Alert | Default threshold | For | Severity | Labels kept |
+|---|---|---|---|---|
+| `OpencgTargetDown` | `up == 0` for `pipeline`, `ingestion`, or `mcp-server` | 2m | `critical` | `job` |
+| `OpencgRequestErrors` | Error share > 5% over 10m (min 10 requests) | 10m | `warning` | `tool` |
+| `OpencgProviderErrors` | >= 5 provider errors in 10m | 5m | `warning` | `provider`, `error_code` |
+| `OpencgPolicyUnavailable` | Any 503 `policy_unavailable` in 5m | 2m | `critical` | `action` |
+| `OpencgToolLatencyHigh` | MCP tool p95 > 10s over 10m (min 10 calls) | 15m | `warning` | none |
+| `OpencgDailyCostHigh` | Rolling 24h estimated cost > USD 20 | 5m | `warning` | none |
+| `OpencgUnpricedTokens` | Any unpriced tokens in 1h | 15m | `info` | `provider`, `model` |
+| `OpencgAlertingWatchdog` | Always firing (`vector(1)`) | none | `none` | none |
+
+#### OpencgTargetDown
+
+Prometheus could not scrape `pipeline`, `ingestion` or `mcp-server` for two minutes. Likely causes: a crashed container, an out-of-memory kill, a startup failure after a bad config change, or a network disconnect. First steps: check `make ps` and `docker compose -f infra/compose/docker-compose.yml logs --tail=100 <service>`, then inspect `/healthz` and `/readyz` on that service.
+
+#### OpencgRequestErrors
+
+More than 5% of calls to one tool ended with `outcome="error"` over a 10-minute window with at least 10 calls. Likely causes: downstream dependency errors (Postgres, Qdrant, Ollama or OPA), invalid client requests or a regression after deploy. First steps: open the **openCG / Requests** dashboard in Grafana, filter Loki by `{service_name=~"opencg-.+"} | level="error"`, and inspect a failing trace in Tempo.
+
+#### OpencgProviderErrors
+
+A model provider returned at least five errors with the same `error_code` (HTTP status or `timeout`) in 10 minutes. Likely causes: upstream rate limits (429), expired API keys (401/403), provider outage (5xx) or an overloaded local Ollama container. First steps: open **openCG / Providers** in Grafana, verify credentials and endpoint health, and check whether retries or fallback models are absorbing the errors.
+
+#### OpencgPolicyUnavailable
+
+One or more requests were answered HTTP 503 `policy_unavailable` because OPA could not be reached or returned no decision. openCG fails closed by design, so affected users cannot read or write until OPA recovers. First steps: check `make ps`, inspect OPA logs (`docker compose -f infra/compose/docker-compose.yml logs --tail=100 opa`), verify OPA `/health`, and confirm the policy bundle loaded without errors.
+
+#### OpencgToolLatencyHigh
+
+The 95th-percentile latency of MCP tool calls (`stage="mcp"`) exceeded 10 seconds over 10 minutes with at least 10 calls. Likely causes: slow embedding or chat responses, Qdrant or Postgres contention, or a large retrieval budget. First steps: open **openCG / Requests** and **openCG / Retrieval**, compare stage latencies (`hybrid_retrieval`, `entitle`, `assemble`, `model.embed`), and inspect slow traces in Tempo.
+
+#### OpencgDailyCostHigh
+
+Total estimated model cost across all providers exceeded USD 20 over a **rolling 24-hour window** (`increase(opencg_cost_usd_total[24h])`, not a calendar day). Counter resets on service restart are handled by `increase()`, and after a burst stops the alert resolves once the burst ages out of the 24-hour window. First steps: open **openCG / Cost & Tokens** in Grafana to identify which provider, model and stage drove the spend, and check for runaway ingestion or retrieval loops.
+
+#### OpencgUnpricedTokens
+
+Tokens were spent on a `(provider, model)` pair missing from `observability.pricing` in `opencg.yaml`. Those tokens are excluded from `opencg_cost_usd_total`, so `OpencgDailyCostHigh` cannot see them. First steps: add a price entry with `source` and `as_of` following [Pricing](#pricing), then rebuild and restart the pipeline and ingestion services.
+
+#### OpencgAlertingWatchdog
+
+Always-firing dead-man's-switch alert with `severity="none"`, routed to the dedicated `watchdog` receiver (12-hour repeat interval). It confirms that Prometheus is evaluating the `opencg` rule group and delivering to Alertmanager. If you connect an external dead-man's-switch monitor, route only the `watchdog` receiver to it so regular receivers stay quiet.
+
+#### Adding receivers with secrets in files
+
+The shipped [`infra/alertmanager/alertmanager.yml`](../infra/alertmanager/alertmanager.yml) defines empty `default` and `watchdog` receivers so nothing leaves the machine by default. To send notifications, copy it to an ignored local file such as `infra/alertmanager/alertmanager.local.yml`, keep every secret in a mounted read-only file referenced via Alertmanager's `*_file` fields (`url_file`, `api_url_file`, `auth_password_file`), and set `OPENCG__ALERTMANAGER__CONFIG=../alertmanager/alertmanager.local.yml` in `.env`:
+
+```yaml
+receivers:
+  - name: default
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager-webhook-url
+        send_resolved: true
+  - name: watchdog
+```
+
+Never commit receiver URLs, tokens or passwords into `alertmanager.yml` or `.env`.
+
+#### Silencing alerts and changing thresholds
+
+To silence an alert during maintenance, open Alertmanager at `http://localhost:9093` (or **Alerting → Silences** in Grafana using the `opencg-alertmanager` datasource) and match on `alertname` and any allowlisted label.
+
+To change alert thresholds without dirtying git, copy [`infra/prometheus/rules/`](../infra/prometheus/rules/) to your own directory, edit the constants in `opencg.rules.yml`, point `OPENCG__PROMETHEUS__RULES_DIR` at that directory in `.env`, and run `make up-obs`.
+
 ### Retention, disk and RAM
 
 | Backend | Retention | Volume |
 |---|---|---|
 | Prometheus | `OPENCG__PROMETHEUS__RETENTION` (default `7d`), capped at 2 GB | `prometheus-data` |
+| Alertmanager | 120 h notification log and silences (Alertmanager default) | `alertmanager-data` |
 | Tempo | 48 h of trace blocks | `tempo-data` |
 | Loki | 72 h of log lines, so logs outlive the traces they link to ([`infra/loki/loki.yaml`](../infra/loki/loki.yaml)) | `loki-data` |
 | Grafana | users and preferences only (dashboards come from files) | `grafana-data` |
 
-The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `make smoke-obs`, Tempo used about 340 MB, Grafana about 260 MB and Prometheus about 70 MB; Loki is estimated at 150 to 300 MB. Tempo and Loki grow with volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all four volumes.
+The backends add about 1 GB of resident memory. Measured on 2026-11-12 after `make smoke-obs`, Tempo used about 340 MB, Grafana about 260 MB and Prometheus about 70 MB; Loki is estimated at 150 to 300 MB and Alertmanager uses roughly 30 to 50 MB. Tempo and Loki grow with volume and retention. On Docker Desktop, make sure the VM has headroom before `make up-obs`. `make down-v` deletes all five volumes.
 
 ### Observability troubleshooting
 
-- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200` and `loki` on `:3100`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **A Prometheus target is down** (Prometheus → Status → Targets, or `curl -s localhost:9090/api/v1/targets`): `pipeline`, `ingestion`, `mcp-server` are scraped on their container ports, `otel-collector` on `:8888`, `tempo` on `:3200`, `loki` on `:3100` and `alertmanager` on `:9093`. A down `otel-collector` target usually means the collector was started without the overlay config; run `make up-obs` again. A down app target usually means the service is still starting or restarting (`make ps`).
+- **Rule group `opencg` missing in Prometheus**: verify `OPENCG__PROMETHEUS__RULES_DIR` points to a directory containing `opencg.rules.yml` (default `../prometheus/rules`), run `make check-alerts`, and check Prometheus logs for rule-loading errors.
+- **No active Alertmanager in Prometheus** (`curl -s localhost:9090/api/v1/alertmanagers`): check that the `alertmanager` container is healthy (`curl -s localhost:9093/-/ready`) and that `OPENCG__ALERTMANAGER__CONFIG` points to a valid Alertmanager YAML file (`amtool check-config`).
 - **No traces in Tempo**: check that the collector loaded all three configs (`otel-collector.yaml`, `otel-collector.tempo.yaml` and `otel-collector.loki.yaml`; `docker compose ... logs otel-collector` should show the `otlp/tempo` exporter), that `OTEL_EXPORTER_OTLP_ENDPOINT` is not `none`, and that Tempo is ready (`curl localhost:3200/ready`). Export errors to `tempo:4317` in the collector log mean Tempo is not running. Search results appear a few seconds after a trace ends.
 - **Grafana shows "No data"**: the time range may predate the first scrape, or a family has not been written yet (for example `opencg_provider_errors_total` stays empty until a provider call fails).
 - **No logs in Loki**: check that Loki is ready (`curl localhost:3100/ready`) and that the collector loaded all three configs (its log should show the `otlphttp/loki` exporter; run `make up-obs` again if not). A service only ships logs when the overlay set `OPENCG__TELEMETRY__EXPORT_LOGS=true` on it, so a service started with plain `make up-d` ships nothing until you run `make up-obs`. Lines can take a few seconds to appear. Query by label, for example `{service_name="opencg-pipeline"}`, before adding filters.
 - **Grafana port clash**: move it with `OPENCG__GRAFANA__HOST_PORT` in `.env`.
 
+### Proving the checks can fail
+
+`make smoke-obs-negative` (`tests/smoke/obs-negative.sh`) proves the observability smoke checks catch broken configs. For each row in `tests/smoke/faults/cases.tsv` (`tempo-exporter-removed` and `ingestion-metrics-unscraped`), it passes a compose override via `SMOKE_COMPOSE_EXTRA` to `make smoke-obs` and requires the smoke to fail with that check's error message after the preceding check passes. It then runs a clean `make smoke-obs` and requires it to pass.
+
+The runner recreates `otel-collector` and `prometheus` with broken configs while it runs, so avoid running it against a shared stack. An `EXIT`/`INT`/`TERM` trap restores both containers to the clean overlay config on any stop or interrupt. Full logs for each case are written under `tests/smoke/.obs-negative/`.
+
+To add a fault case, add a compose override under `tests/smoke/faults/` and a tab-separated row to `tests/smoke/faults/cases.tsv` naming the override, the expected failure pattern and the preceding pass line from `tests/smoke/run.sh`.
+
 ## Audit log
 
-Every retrieval writes a row to `opencg.audit_log` (range-partitioned on `created_at`; only the default partition exists until weekly partitions are pre-created; append-only enforced by trigger). Two endpoints read recent rows and one full record; search and legal hold follow below.
+Every retrieval writes a row to `opencg.audit_log` (range-partitioned by UTC week on `created_at`, append-only enforced by trigger). On fresh volumes, `infra/postgres/init/130_audit_partitions.sql` creates weekly partitions (`opencg.audit_log_pYYYYMMDD`, Monday 00:00 UTC to next Monday 00:00 UTC) for the current week and the next four weeks. The pipeline runs `opencg.ensure_audit_partitions(audit.partitions.weeks_ahead)` at startup and then every `audit.partitions.check_interval_hours` under a transaction-scoped Postgres advisory lock.
+
+Two endpoints read recent rows and one full record; search and legal hold follow below.
 
 ```bash
 # Both are scoped to the caller's tenant: another tenant's row is a 404.
@@ -1369,12 +1657,76 @@ curl -X POST -H "Authorization: Bearer <token>" "http://localhost:8000/audit/<au
 
 Each hold writes an `access_audit_log` row with your principal, `action = "audit.legal_hold"` and the row ID as `resource`, in the same transaction as the hold. Holding a held row returns `changed: false` and is recorded too. The smoke test holds the audit row of its own retrieval each run, so a stack you smoke-test keeps one held row per run.
 
+On an existing volume created before `130_audit_partitions.sql`, apply the script once and restart the pipeline:
+
+```bash
+make db-apply SQL=130_audit_partitions.sql
+```
+
+Rows already in `opencg.audit_log_default` are never moved or deleted; if the current week already has rows in `audit_log_default`, `ensure_audit_partitions` skips that week and starts creating partitions from next week. To pre-create additional weeks by hand, run:
+
+```sql
+SELECT * FROM opencg.ensure_audit_partitions(8);
+```
+
+### Retention of the retrieval audit log
+
+openCG never drops, detaches or deletes audit data on its own. Retention is an operator procedure guided by the read-only report `opencg.audit_partitions(<retention_days>)` (pass your configured `audit.retention_days` value; passing `0` marks nothing as past retention):
+
+1. Inspect the partitions:
+
+```sql
+SELECT * FROM opencg.audit_partitions(90);
+```
+
+2. For each partition with `past_retention = true` and `has_legal_hold = false`, detach it concurrently as its own statement outside any transaction block (do not wrap multiple detaches in `BEGIN`/`COMMIT`), and wait for it to return before moving on:
+
+```sql
+ALTER TABLE opencg.audit_log DETACH PARTITION opencg.audit_log_p20260105 CONCURRENTLY;
+```
+
+3. Archive the detached table if your records policy requires it, for example with `pg_dump -t opencg.audit_log_p20260105`.
+4. Only after the detach has returned, drop the detached table:
+
+```sql
+DROP TABLE opencg.audit_log_p20260105;
+```
+
+Never detach or drop a partition where `has_legal_hold = true`, and never drop `opencg.audit_log_default`.
+
+### Replaying a retrieval
+
+Use replay to verify the context a retrieval returned or to compare it with what the same request returns today. Find the record's ID by [searching the audit log](#searching-the-audit-log). You need `audit.replay` for either mode and `audit.replay_as` to repeat the request as the original caller. The default policy grants both actions to `admin`. You can only replay records from your tenant, and rerunning requires you to hold every role recorded for the original caller.
+
+Verify the historical context with the command below. Replace `<token>` with your access token and `<audit-id>` with the record ID. Look for `outcome: "verified"` when the stored context matches.
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer <token>" \
+  "http://localhost:8000/audit/<audit-id>/replay"
+```
+
+To compare against today's results, add `-H 'Content-Type: application/json' -d '{"mode":"rerun"}'` to the command. Check `outcome` and the `diff` for changes in candidates, decisions or included text. A rerun uses the current embedding provider and can incur its usual costs. See the [API reference](./API.md#retrieval-health-and-audit) for the full response and the outcomes for older rows.
+
+On an existing Postgres volume, apply the replay schema before deploying the new services.
+
+```bash
+make db-apply SQL=118_audit_replay.sql
+```
+
+Reload OPA's updated policy and rebuild the pipeline. Check that the pipeline and ingestion `/readyz` endpoints both return HTTP `200`.
+
+Stored text can contain confidential fragments and persists after a document is re-ingested or tombstoned. Reconstruction checks your current entitlements against both the current document and the source and classification recorded with the retrieval. Include the replay tables and the retrieval audit log in your database and backup capacity planning. To measure space used by the replay tables and their indexes, run this query in the openCG database.
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('opencg.context_text')) AS context_text,
+       pg_size_pretty(pg_total_relation_size('opencg.audit_replay_log')) AS replay_log;
+```
+
 ## Known issues
 
-- **Audit partitioning is planned, not active.** Every audit row lands in the default partition until weekly partitions are pre-created.
 - **No schema migrations.** Changing an init script needs a fresh volume (`make down-v`) or `make db-apply SQL=<file>`.
-- **Run history is in memory.** The ingestion run list clears when the service restarts. Each configured source's position and last-run state are kept in Postgres.
-- **One scheduler per deployment.** Each ingestion service runs its own scheduler. If you run more than one ingestion replica, set `OPENCG__INGESTION__SCHEDULER__ENABLED=false` on all but one.
+- **CLI runs are not in the run history.** `opencg-ingest git` and `opencg-ingest source` (including `make demo-seed`) don't appear on `/ingestion`. Runs started from the admin UI, the HTTP API or a schedule are kept in Postgres.
+- **One scheduler per deployment.** The scheduler runs inside the ingestion service, and you run one ingestion service per tenant (see [One ingestion replica](#troubleshooting)), so each tenant has one scheduler. A second replica would start a second scheduler and mark the first one's live runs `interrupted`.
 - **Development-only dependency advisories** remain in copies of `ws` bundled inside Storybook's Vite and Playwright; none ships in a service image. They are listed with their exposure in [`SECURITY.md`](../SECURITY.md#dependency-advisories).
 - **`none` auth mode is the default.** It is meant for a single-user, loopback-only stack. Use `oidc` for anything shared; see [`SECURITY.md`](../SECURITY.md#deployment-model-and-known-stopgaps).
 
@@ -1388,6 +1740,12 @@ Each hold writes an `access_audit_log` row with your principal, `action = "audit
 - **`make test` can't find `pytest`, or `make lint` can't find `ruff`**: run `make bootstrap`, which installs the root `dev` dependency group (pytest, pytest-asyncio, respx, ruff) from `uv.lock`.
 - **`make e2e` says Chromium is missing**: `make bootstrap` installs it, or run `pnpm --filter @opencg/admin-ui exec playwright install chromium`. On Linux add `--with-deps` for the system libraries.
 - **Images rebuild slowly or the build context is huge**: the repo-root `.dockerignore` keeps `node_modules`, `.venv` and build output out of the context. If you vendor something large, add it there.
+
+### Production-shaped local stack
+
+- **`make up-local-prod` prints lines such as `.env.local-prod: OPENCG__POSTGRES__PASSWORD is required…`**: the preflight refuses the file before anything starts. Fix each named setting, or run `make local-prod-init` for a fresh pair of files. It never prints a value.
+- **`docker compose: v2.24.0 or later is required`**: the profile resets ports with `!reset`, which older Compose versions don't understand. Upgrade Docker Compose.
+- **`make local-prod-init` says a file already exists**: it never overwrites. Delete the file you want regenerated, and `make down-local-prod V=1` first if the stack already ran with the old secrets.
 
 ### Bundled Keycloak
 

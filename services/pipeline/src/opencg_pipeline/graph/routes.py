@@ -29,6 +29,7 @@ from opencg_shared.metrics import observe_stage
 from pydantic import BaseModel, Field
 
 from opencg_pipeline import security
+from opencg_pipeline.graph import communities
 from opencg_pipeline.graph.entitlement import GraphView, entitle_graph
 from opencg_pipeline.storage.graph import reachable_ids
 
@@ -157,16 +158,26 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     if row is None:
         raise HTTPException(status_code=404, detail="concept not found")
     neighbours = [*row["neighbours_confirmed"], *row["neighbours_candidate"]]
+    # The concept's one stored community joins this decision (add-graph-communities
+    # D5): only the requested concept chooses it, from stored rows.
+    run = await communities.current_run(request)
+    stored_id = (await communities.communities_of(request, run, [concept_id])).get(concept_id)
+    stored = await communities.load(request, run, [stored_id] if stored_id else [], summaries=False)
+    extra = communities.decision_inputs(stored)
     view = await entitle_graph(
         request,
         tool="graph.concept",
-        concept_ids=[concept_id],
-        edges=[n["edge"] for n in neighbours],
+        concept_ids=[concept_id, *extra["concept_ids"]],
+        edges=[*(n["edge"] for n in neighbours), *extra["edges"]],
+        entity_ids=extra["entity_ids"],
     )
     projected = view.project_concept(row)
     if projected is None:
         raise HTTPException(status_code=404, detail="concept not found")
     projected["sources"] = view.concept_sources(concept_id)
+    found = communities.by_concept(communities.build_views(view, stored)).get(concept_id)
+    projected["community_id"] = found.id if found else None
+    projected["community"] = found.ref() if found else None
     for key in ("neighbours_confirmed", "neighbours_candidate"):
         kept = []
         for neighbour in row[key]:
@@ -278,14 +289,55 @@ async def _run_traverse(request, concept_id, types, depth, limit, include_candid
     # joins two visible ones.
     reachable = reachable_ids(concept_id=concept_id, edges=edges, depth=depth, limit=limit)
     reachable_set = set(reachable)
+    returned = [nodes[node_id] for node_id in reachable]
+    refs = await _traverse_communities(request, returned)
     return {
-        "nodes": [nodes[node_id] for node_id in reachable],
+        "nodes": returned,
         "edges": [
             edge
             for edge in edges
             if edge["from_concept_id"] in reachable_set and edge["to_concept_id"] in reachable_set
         ],
+        "communities": refs,
     }
+
+
+async def _traverse_communities(request: Request, returned: list[dict[str, Any]]) -> list[dict]:
+    """Traversal's second, bounded `graph.communities` decision (add-graph-communities D5, D11).
+
+    Runs only after #25's decision and `reachable_ids`, so only returned
+    (visible) nodes choose which stored communities load: at most
+    `traverse_community_cap`, by how many returned nodes each holds, ties by
+    stored ID. Sets each node's `community_id` and returns the referenced
+    view communities.
+    """
+    for node in returned:
+        node["community_id"] = None
+    run = await communities.current_run(request)
+    if run is None or not returned:
+        return []
+    ids = [str(n["concept_id"]) for n in returned]
+    of = await communities.communities_of(request, run, ids)
+    counts: dict[str, int] = {}
+    for node_id in ids:
+        if node_id in of:
+            counts[of[node_id]] = counts.get(of[node_id], 0) + 1
+    if not counts:
+        return []
+    cap = request.app.state.cfg.graph.communities.traverse_community_cap
+    picked = sorted(counts, key=lambda c: (-counts[c], c))[:cap]
+    stored = await communities.load(request, run, picked, summaries=False)
+    view = await entitle_graph(
+        request, tool="graph.communities", **communities.decision_inputs(stored)
+    )
+    index = communities.by_concept(communities.build_views(view, stored))
+    refs: dict[str, dict] = {}
+    for node in returned:
+        found = index.get(str(node["concept_id"]))
+        if found is not None:
+            node["community_id"] = found.id
+            refs.setdefault(found.id, found.ref())
+    return list(refs.values())
 
 
 # --- Writes ------------------------------------------------------------------

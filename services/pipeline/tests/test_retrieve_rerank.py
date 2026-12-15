@@ -88,7 +88,7 @@ class _Audit:
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
 
-    async def write(self, row: dict[str, Any]) -> int:
+    async def write(self, row: dict[str, Any], *, context_fragments=None) -> int:
         self.rows.append(row)
         return len(self.rows)
 
@@ -201,7 +201,9 @@ def test_switches_off_leave_retrieval_unchanged():
     assert _spans("pipeline.rerank") == [] and _spans("pipeline.compress") == []
     row = audit.rows[-1]
     assert "reranker" not in row["model_versions"]
-    assert row["retriever_versions"] == {"pipeline": app_module._VERSION, "supersession": "exclude"}
+    assert row["retriever_versions"]["pipeline"] == app_module._VERSION
+    assert row["retriever_versions"]["supersession"] == "exclude"
+    assert "compress" not in row["retriever_versions"]
 
 
 def test_rerank_pool_sizes_retrieval_and_entitlement_and_reorders():
@@ -372,7 +374,9 @@ def test_compression_without_rerank_drops_duplicates_and_marks_the_audit_row():
     client, audit, _, _ = _client(hits, compression=True)
     body = client.post("/retrieve", json=_body(5)).json()
     assert [f["entity_id"] for f in body["fragments"]] == ["a", "c"]
-    assert _decisions(audit)["b"] == {"entity_id": "b", "decision": "drop", "reason": "duplicate"}
+    dup = _decisions(audit)["b"]
+    assert isinstance(dup.pop("score"), float)  # replay needs a score on every decision
+    assert dup == {"entity_id": "b", "decision": "drop", "reason": "duplicate"}
     assert audit.rows[-1]["retriever_versions"]["compress"] == "1"
     stage = next(s for s in body["usage"]["by_stage"] if s["stage"] == "compress")
     assert (stage["model"], stage["tokens_in"]) == (None, 0)

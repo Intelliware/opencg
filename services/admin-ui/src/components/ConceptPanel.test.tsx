@@ -226,3 +226,33 @@ describe("ConceptPanel actions", () => {
     expect(screen.getByRole("button", { name: "Open in map" })).toBeInTheDocument();
   });
 });
+
+describe("ConceptPanel community", () => {
+  const community = { id: "k1", label: "Section parsing", size: 12 };
+
+  it("shows the community with its summary and shows it on the map", async () => {
+    pipeline({
+      "GET /api/proxy/graph/concepts/ledger": () => Response.json({ ...ledger, community }),
+      "GET /api/proxy/graph/concepts/ledger/community": () =>
+        Response.json({ community: { ...community, summary: "Parses sections.", nodes: [], edges: [] } }),
+    });
+    const onShowCommunity = vi.fn();
+    render(<ConceptPanel canWrite onShowCommunity={onShowCommunity} />);
+    const section = await screen.findByRole("region", { name: "Community" });
+    expect(within(section).getByText("Section parsing")).toBeInTheDocument();
+    expect(await within(section).findByText("Parses sections.")).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Show community" }));
+    expect(onShowCommunity).toHaveBeenCalledWith("ledger");
+  });
+
+  it("says so when the concept is in no community, and omits the section without the field", async () => {
+    pipeline({ "GET /api/proxy/graph/concepts/ledger": () => Response.json({ ...ledger, community: null }) });
+    const { unmount } = render(<ConceptPanel canWrite />);
+    expect(await screen.findByText("Not in a community yet.")).toBeInTheDocument();
+    unmount();
+    pipeline();
+    render(<ConceptPanel canWrite />);
+    await screen.findByText("The book of accounts.");
+    expect(screen.queryByRole("region", { name: "Community" })).toBeNull();
+  });
+});

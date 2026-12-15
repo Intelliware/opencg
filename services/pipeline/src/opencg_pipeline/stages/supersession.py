@@ -48,6 +48,7 @@ class SupersessionOutcome:
     ordered: list[Candidate]  # what entitle gets: current first (exclude) or fused (history)
     superseded: dict[str, list[str]] = field(default_factory=dict)  # candidate -> successors
     versions: dict[str, FragmentVersion] = field(default_factory=dict)  # candidate -> version
+    document_of: dict[str, str] = field(default_factory=dict)  # candidate -> its document's ID
 
 
 def _strings(value: object) -> list[str]:
@@ -96,7 +97,13 @@ async def run(
         or _strings(d.get("superseded_by"))
     }
     ordered = _current_first(candidates, superseded) if mode == EXCLUDE else list(candidates)
-    return SupersessionOutcome(mode=mode, ordered=ordered, superseded=superseded, versions=versions)
+    return SupersessionOutcome(
+        mode=mode,
+        ordered=ordered,
+        superseded=superseded,
+        versions=versions,
+        document_of={entity_id: d["document"] for entity_id, d in documents.items()},
+    )
 
 
 def _current_first(candidates: list[Candidate], superseded: dict) -> list[Candidate]:

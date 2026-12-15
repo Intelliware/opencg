@@ -11,10 +11,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import MemoryRunStore, make_catalog
 from fastapi.testclient import TestClient
 from opencg_ingestion import server as srv
 from opencg_ingestion.pipeline_runner import IngestionSummary
-from opencg_ingestion.runs import RunStore
 from opencg_ingestion.source_state import SourceState
 from opencg_ingestion.sources import resolve_sources
 from opencg_shared import openCGConfig
@@ -43,7 +43,7 @@ def make_client(monkeypatch):
         app.state.cfg = openCGConfig.model_validate(
             {"ingestion": {"git": {"allowed_hosts": ["example.com"]}}}
         )
-        app.state.runs = RunStore(cap=10)
+        app.state.runs = MemoryRunStore()
         app.state.sources = {}
         app.state.scheduler = None
         app.state.state_store = None
@@ -602,6 +602,34 @@ async def test_readyz_warnings_only_when_present(monkeypatch, warning):
     assert body == ({"status": "ready", "warnings": [warning]} if warning else {"status": "ready"})
 
 
+def test_policy_unavailable_counts_ingestion_service_and_action(make_client):
+    from opencg_shared.metrics import REGISTRY
+    from opencg_shared.testing import FakeOpa
+
+    client = make_client()
+    client.app.state.opa = FakeOpa(unavailable=True)
+    before = (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total",
+            {"service": "ingestion", "action": "ingestion.read"},
+        )
+        or 0.0
+    )
+
+    resp = client.get("/connectors")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "policy_unavailable"
+    after = (
+        REGISTRY.get_sample_value(
+            "opencg_policy_unavailable_total",
+            {"service": "ingestion", "action": "ingestion.read"},
+        )
+        or 0.0
+    )
+    assert after == before + 1.0
+
+
 # --- on-demand kind induction (add-domain-ontology, design I16) -------------------
 
 _CHAT = {"provider": "ollama", "base_url": "http://chat:11434", "model": "m"}
@@ -659,3 +687,299 @@ def test_induce_needs_graph_write(make_client, monkeypatch):
 
     monkeypatch.setattr(srv.ontology, "induce", induce)
     assert client.post("/ontology/induce", json={"source": "handbook"}).status_code == 403
+
+
+# --- durable run history (add-durable-ingestion-runs) -------------------------
+
+
+def _sample(name: str, labels: dict[str, str]) -> float:
+    from opencg_shared import metrics
+
+    return metrics.REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def _errors(op: str) -> float:
+    return _sample("opencg_ingestion_run_record_errors_total", {"op": op})
+
+
+def test_run_is_refused_with_503_and_nothing_started_when_the_record_cannot_be_made(make_client):
+    client = make_client()
+    client.app.state.runs.fail["add"] = RuntimeError("connection refused")
+    before = _errors("add")
+    resp = client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "run_history_unavailable"
+    assert _errors("add") == before + 1
+    assert client.app.state.runs.rows == []
+
+
+def test_a_failed_record_update_never_fails_the_ingest(make_client):
+    client = make_client()
+    client.app.state.runs.fail["update"] = RuntimeError("connection lost")
+    before = _errors("update")
+    resp = client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    assert resp.status_code == 200
+    # Both the running and the succeeded update failed; the run row is still queued.
+    assert _errors("update") == before + 2
+    assert [r.status for r in client.app.state.runs.rows] == ["queued"]
+
+
+def test_a_finished_run_prunes_history(make_client):
+    client = make_client()
+    client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    assert client.app.state.runs.pruned == 1
+
+
+def test_a_failed_prune_is_counted_and_the_run_still_succeeds(make_client):
+    client = make_client()
+    client.app.state.runs.fail["prune"] = RuntimeError("boom")
+    before = _errors("prune")
+    client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    assert _errors("prune") == before + 1
+    assert client.get("/runs/recent").json()[0]["status"] == "succeeded"
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_tick_is_skipped_when_the_record_cannot_be_made(make_client, monkeypatch):
+    client = make_client()
+    cfg = _with_sources(client, HANDBOOK)
+    client.app.state.runs.fail["add"] = RuntimeError("down")
+    started = []
+
+    async def run_source(source, cfg_, **kwargs):
+        started.append(source.name)
+        return IngestionSummary()
+
+    monkeypatch.setattr(srv, "run_source", run_source)
+    before = _errors("add")
+    with pytest.raises(srv.RunRecordUnavailable):
+        await srv.run_configured(cfg.ingestion.sources[0], "schedule")
+    assert started == [] and _errors("add") == before + 1
+
+
+def _start_service(monkeypatch, rows, **fail):
+    """Run the real lifespan over a shared `rows` list, as a service restart would."""
+    from opencg_shared import openCGConfig as Cfg
+
+    world = type("W", (), {})()
+    world.catalog_connects = 0
+    store = MemoryRunStore(rows, fail=fail)
+    cfg = Cfg()
+    monkeypatch.setattr(srv, "load_config", lambda: cfg)
+    monkeypatch.setattr(srv, "CatalogStore", make_catalog(world))
+    monkeypatch.setattr(srv, "RunStore", lambda pool, tenant, **kw: store)
+    monkeypatch.setattr(srv, "setup_otel", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "startup_checks", lambda settings: None)
+    monkeypatch.setattr(srv, "resolve_sources", lambda cfg: {})
+    from opencg_shared.testing import FakeOpa, authenticator
+
+    class _Opa(FakeOpa):
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(srv, "OpaClient", _Opa)
+    monkeypatch.setattr(srv, "Authenticator", lambda settings: authenticator())
+    return TestClient(srv.app), store
+
+
+def test_history_survives_a_restart_and_interrupted_runs_are_marked(make_client, monkeypatch):
+    client = make_client()
+    client.post("/run/git", json={"repo_url": "https://example.com/done.git"})
+    rows = client.app.state.runs.rows
+    queued = rows[0].model_copy(update={"run_id": "11111111-1111-1111-1111-111111111111"})
+    running = queued.model_copy(
+        update={"run_id": "22222222-2222-2222-2222-222222222222", "status": "running"}
+    )
+    queued = queued.model_copy(update={"status": "queued"})
+    rows.extend([queued, running])
+    before = _sample("opencg_ingestion_runs_total", {"connector": "git", "status": "interrupted"})
+    new_client, _ = _start_service(monkeypatch, rows)
+    with new_client:
+        listed = new_client.get("/runs/recent").json()
+    by_id = {r["run_id"]: r for r in listed}
+    assert len(listed) == 3
+    assert by_id[queued.run_id]["status"] == "interrupted"
+    assert by_id[running.run_id]["status"] == "interrupted"
+    assert "no terminal status was recorded" in by_id[running.run_id]["error"]
+    assert by_id[running.run_id]["finished_at"] is not None
+    assert [r["status"] for r in listed].count("succeeded") == 1
+    after = _sample("opencg_ingestion_runs_total", {"connector": "git", "status": "interrupted"})
+    assert after == before + 2
+
+
+def test_a_run_whose_final_update_failed_reads_interrupted_after_a_restart(
+    make_client, monkeypatch
+):
+    client = make_client()
+    store = client.app.state.runs
+    store.fail["update"] = RuntimeError("lost")
+    client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    assert [r.status for r in store.rows] == ["queued"]
+    new_client, _ = _start_service(monkeypatch, store.rows)
+    with new_client:
+        run = new_client.get("/runs/recent").json()[0]
+    assert run["status"] == "interrupted"
+    assert "may have finished" in run["error"]
+
+
+def test_a_failed_recovery_is_counted_and_startup_continues(make_client, monkeypatch):
+    client = make_client()
+    client.post("/run/git", json={"repo_url": "https://example.com/repo.git"})
+    rows = client.app.state.runs.rows
+    rows[0] = rows[0].model_copy(update={"status": "running"})
+    before = _errors("recover")
+    new_client, _ = _start_service(
+        monkeypatch, rows, recover_interrupted=RuntimeError("no such table")
+    )
+    with new_client:
+        assert new_client.get("/healthz").status_code == 200
+        assert new_client.get("/runs/recent").json()[0]["status"] == "running"
+    assert _errors("recover") == before + 1
+
+
+def _seed(client, n: int, **fields):
+    from opencg_shared import IngestionRun
+
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    for i in range(n):
+        client.app.state.runs.rows.append(
+            IngestionRun(
+                run_id=f"00000000-0000-0000-0000-{i:012d}",
+                connector="git",
+                started_at=base - timedelta(minutes=i),
+                status=fields.get("status", "succeeded"),
+                source=fields.get("source"),
+            )
+        )
+
+
+def test_runs_pages_newest_first_without_gaps_or_repeats(make_client):
+    client = make_client()
+    _seed(client, 120)
+    seen, cursor, sizes = [], None, []
+    while True:
+        params = {"limit": 50, **({"before": cursor} if cursor else {})}
+        page = client.get("/runs", params=params).json()
+        sizes.append(len(page["runs"]))
+        seen += [r["run_id"] for r in page["runs"]]
+        cursor = page["next_before"]
+        if cursor is None:
+            break
+    assert sizes == [50, 50, 20]
+    assert len(set(seen)) == 120
+    assert seen == sorted(seen)  # newest first = lowest minute offset = lowest id
+
+
+def test_runs_filters_by_source_and_status(make_client):
+    client = make_client()
+    _seed(client, 3, source="a")
+    _seed(client, 2, source="b", status="failed")
+    only_b = client.get("/runs", params={"source": "b"}).json()["runs"]
+    assert {r["source"] for r in only_b} == {"b"}
+    failed = client.get("/runs", params={"status": "failed", "source": "b"}).json()["runs"]
+    assert len(failed) == 2
+    assert client.get("/runs", params={"status": "interrupted"}).json()["runs"] == []
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"limit": 0}, {"limit": 201}, {"limit": "x"}, {"status": "bogus"}, {"before": "not-a-cursor"}],
+)
+def test_runs_rejects_bad_query_with_400(make_client, params):
+    client = make_client()
+    assert client.get("/runs", params=params).status_code == 400
+
+
+def test_runs_requires_ingestion_read_in_oidc_mode(make_client):
+    from opencg_shared.testing import FakeOpa
+
+    client = make_client()
+    client.app.state.opa = FakeOpa(deny_actions={"ingestion.read"})
+    assert client.get("/runs").status_code == 403
+    assert client.get("/runs/recent").status_code == 403
+
+
+def test_readyz_reports_missing_replay_schema(make_client):
+    class _Conn:
+        async def execute(self, _sql):
+            pass
+
+        async def fetch(self, _sql, tables):
+            present = [
+                ("audit_log", "estimated_cost_usd"),
+                ("audit_log", "usage_by_provider"),
+                ("audit_log", "auth_method"),
+                ("access_audit_log", "id"),
+                ("entity", "search_tsv"),
+                ("audit_replay_log", "id"),
+            ]
+            return [
+                {"table_schema": "opencg", "table_name": t, "column_name": c}
+                for (t, c) in present
+                if t in tables
+            ]
+
+    class _Acquire:
+        async def __aenter__(self):
+            return _Conn()
+
+        async def __aexit__(self, *exc):
+            return None
+
+    class _Pool:
+        def acquire(self):
+            return _Acquire()
+
+    class _Catalog:
+        def _require_pool(self):
+            return _Pool()
+
+    client = make_client()
+    srv.app.state.catalog = _Catalog()
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "opencg.context_text" in detail
+    assert "opencg.audit_log.fragment_provenance" in detail
+    assert "118_audit_replay.sql" in detail
+
+
+class _FakeCatalog:
+    def __init__(self, url):
+        self.closed = False
+
+    async def connect(self):
+        pass
+
+    def _require_pool(self):
+        return object()
+
+    async def close(self):
+        self.closed = True
+
+
+async def _lifespan_state(monkeypatch, communities: dict):
+    cfg = openCGConfig.model_validate({"graph": {"communities": communities}})
+    monkeypatch.setattr(srv, "load_config", lambda: cfg)
+    monkeypatch.setattr(srv, "startup_checks", lambda _s: None)
+    monkeypatch.setattr(srv, "setup_otel", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "CatalogStore", _FakeCatalog)
+    monkeypatch.setattr(srv, "SourceStateStore", lambda pool: None)
+    return srv.app
+
+
+@pytest.mark.asyncio
+async def test_lifespan_starts_and_cancels_the_communities_loop(monkeypatch):
+    app = await _lifespan_state(monkeypatch, {"every_minutes": 5})
+    async with srv.lifespan(app):
+        task = app.state.communities_task
+        assert task is not None and not task.done()
+    assert task.cancelled() or task.done()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("communities", [{"every_minutes": 0}, {"enabled": False}])
+async def test_lifespan_has_no_communities_loop_when_off(monkeypatch, communities):
+    app = await _lifespan_state(monkeypatch, communities)
+    async with srv.lifespan(app):
+        assert app.state.communities_task is None

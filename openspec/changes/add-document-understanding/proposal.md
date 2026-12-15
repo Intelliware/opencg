@@ -1,3 +1,5 @@
+Roadmap item: [`add-document-understanding`](../../../ROADMAP.md#add-document-understanding)
+
 ## Why
 
 Roadmap item `add-document-understanding` (Now band), from the owner's request of 2026-12-11:

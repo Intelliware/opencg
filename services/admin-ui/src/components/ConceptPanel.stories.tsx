@@ -128,6 +128,16 @@ export const CandidateConcept: Story = {
 export const NoRelationships: Story = {
   args: { load: { status: "ready", concept: { ...concept, neighbours_confirmed: [], neighbours_candidate: [] } } },
 };
+export const InCommunity: Story = {
+  args: {
+    load: { status: "ready", concept: { ...concept, community: { id: "k1", label: "Payments controls", size: 12 } } },
+    communitySummary: "Controls that review and release outgoing payments.",
+    onShowCommunity: () => {},
+  },
+};
+export const NotInCommunity: Story = {
+  args: { load: { status: "ready", concept: { ...concept, community: null } } },
+};
 export const Reader: Story = { args: { canWrite: false } };
 export const Unavailable: Story = { args: { load: { status: "missing" } } };
 export const PolicyOutage: Story = { args: { load: { status: "policy" } } };

@@ -7,6 +7,24 @@ export interface IdentityContext {
   tenant: string;
 }
 
+export type FeedbackRating = "useful" | "partially_useful" | "not_useful";
+
+export interface FeedbackRequest {
+  correlation_id: string;
+  identity: IdentityContext;
+  rating: FeedbackRating;
+  /** Default: every fragment the retrieval returned. 1 to 200 entries. */
+  entity_ids?: string[];
+  /** Up to 1,000 characters. */
+  notes?: string;
+  channel?: "mcp" | "sandbox" | "api";
+}
+
+export interface FeedbackResponse {
+  feedback_id: string;
+  rated_entity_ids: string[];
+}
+
 export interface RetrievalRequest {
   correlation_id: string;
   identity: IdentityContext;
@@ -298,6 +316,36 @@ export interface VectorSearchResponse {
   usage?: UsageEnvelope;
 }
 
+// --- Admin: vector projection ----------------------------------------------
+
+export interface VectorProjectionRequest {
+  query: string;
+  /** 1-100, default 50. */
+  top_k?: number;
+  filters?: Record<string, unknown> | null;
+}
+
+/** A vector hit with its place on the map; coordinates are in [-1, 1]. */
+export interface VectorProjectionPoint extends VectorSearchHit {
+  parent_entity_id?: string | null;
+  chunk_index?: number | null;
+  /** 1-based position in the list `/search/vector` returns. */
+  rank: number;
+  x: number;
+  y: number;
+}
+
+export interface VectorProjectionResponse {
+  method: "umap" | "pca" | "none";
+  query_point: { x: number; y: number };
+  points: readonly VectorProjectionPoint[];
+  model: string;
+  provider: string;
+  tokens_in: number;
+  cost_usd?: number | null;
+  usage?: UsageEnvelope;
+}
+
 // --- Admin: ingestion ------------------------------------------------------
 
 export type SourceRunStatus = "scheduled" | "running" | "retrying" | "failed" | "manual";
@@ -325,7 +373,12 @@ export interface ConnectorStatus {
   sources?: SourceStatus[];
 }
 
-export type IngestionRunStatus = "queued" | "running" | "succeeded" | "failed";
+export type IngestionRunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "interrupted";
 export type IngestionRunTrigger = "manual" | "schedule" | "retry";
 
 export interface IngestionRun {
@@ -348,6 +401,13 @@ export interface IngestionRun {
   kinds_created?: number | null;
   kinds_reused?: number | null;
   concepts_kinded?: number | null;
+}
+
+/** One page of run history, newest first. */
+export interface IngestionRunPage {
+  runs: IngestionRun[];
+  /** Opaque cursor for the next page; null on the last page. */
+  next_before: string | null;
 }
 
 // --- Knowledge graph -------------------------------------------------------
@@ -373,6 +433,8 @@ export interface ConceptListItem {
   symbol_kind?: string | null;
   // The concept's kind as this caller may see it; null when unkinded or hidden.
   kind_id?: string | null;
+  // The caller's view community (add-graph-communities, design D6); null on list routes.
+  community_id?: string | null;
   updated_at: string;
   tombstoned_at?: string | null;
 }
@@ -423,11 +485,39 @@ export interface Neighbour {
   evidence?: readonly EvidenceRef[];
 }
 
+/** A view community as a legend or detail panel names it (add-graph-communities, D10). */
+export interface CommunitySummaryRef {
+  id: string;
+  label: string;
+  size: number;
+}
+
+export interface Community extends CommunitySummaryRef {
+  member_ids: readonly string[];
+  summary: string | null;
+}
+
+export interface CommunityListResponse {
+  items: readonly Community[];
+  has_more: boolean;
+  run: { finished_at: string } | null;
+}
+
+export interface ConceptCommunity extends Community {
+  nodes: readonly ConceptListItem[];
+  edges: readonly RelationshipEdge[];
+}
+
+export interface ConceptCommunityResponse {
+  community: ConceptCommunity | null;
+}
+
 export interface ConceptDetail extends Concept {
   /** Entitled current sources, most recent first; absent from older pipelines. */
   sources?: readonly ConceptSourceRef[];
   neighbours_confirmed: readonly Neighbour[];
   neighbours_candidate: readonly Neighbour[];
+  community?: CommunitySummaryRef | null;
 }
 
 export interface TraverseRequest {
@@ -441,6 +531,7 @@ export interface TraverseRequest {
 export interface TraverseResponse {
   nodes: readonly ConceptListItem[];
   edges: readonly RelationshipEdge[];
+  communities?: readonly CommunitySummaryRef[];
 }
 
 /** A document as a graph lookup shows it (add-document-links, design D7). */
@@ -512,6 +603,383 @@ export interface GraphAuditRow {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
 }
+
+// --- Audit replay ----------------------------------------------------------
+
+export type ReplayMode = "reconstruct" | "rerun";
+export type ReplayOutcome = "verified" | "same" | "diverged" | "unverifiable";
+
+export interface AuditReplayRequest {
+  mode?: ReplayMode;
+}
+
+export interface ReplayedFragment {
+  entity_id: string;
+  text_sha256?: string | null;
+  decision: string;
+  score?: number | null;
+  text?: string | null;
+  title?: string | null;
+  source_uri?: string | null;
+  text_withheld: boolean;
+}
+
+export interface RankMove {
+  entity_id: string;
+  before: number;
+  after: number;
+}
+
+export interface DecisionChange {
+  entity_id: string;
+  before_decision?: string | null;
+  before_reason?: string | null;
+  after_decision?: string | null;
+  after_reason?: string | null;
+}
+
+export interface TextChange {
+  entity_id: string;
+  before_sha256: string;
+  after_sha256: string;
+}
+
+export interface ReplayDiff {
+  fingerprint: {
+    recorded: string | null;
+    current: string | null;
+  };
+  added: readonly string[];
+  removed: readonly string[];
+  moved: readonly RankMove[];
+  decision_changes: readonly DecisionChange[];
+  text_changes: readonly TextChange[];
+  settings: Record<string, { recorded: unknown; current: unknown }>;
+  policy_revisions: {
+    recorded: string | null;
+    current: string | null;
+  };
+}
+
+export interface AuditReplayResponse {
+  replay_id: number;
+  audit_id: number;
+  mode: ReplayMode;
+  outcome: ReplayOutcome;
+  recorded_context_hash: string;
+  recomputed_context_hash?: string | null;
+  fragments: readonly ReplayedFragment[];
+  diff?: ReplayDiff | null;
+}
+// --- Answer sandbox (add-answer-sandbox, design D6) ------------------------
+// `POST /sandbox/chat` takes a SandboxChatRequest and streams server-sent
+// events: the `event:` line names one of SandboxEventName and the `data:` line
+// is the matching payload below as JSON.
+
+export type SandboxBlockKind = "system" | "history" | "question" | "assistant" | "tool_result";
+
+export interface SandboxHistoryTurn {
+  question: string;
+  answer: string;
+}
+
+export interface SandboxChatRequest {
+  question: string;
+  history?: readonly SandboxHistoryTurn[];
+}
+
+export interface SandboxLimits {
+  max_tool_calls: number;
+  max_history_turns: number;
+  max_question_chars: number;
+  turns_per_hour: number;
+}
+
+export interface SandboxAgentLimits {
+  max_tool_calls: number;
+  max_seconds: number;
+  runs_per_hour: number;
+  max_goal_chars: number;
+  max_input_chars: number;
+  max_agents?: number;
+}
+
+/** A downstream agent the simulated orchestrator may plan work for (D11). */
+export interface SandboxAgentSpec {
+  name: string;
+  description: string;
+}
+
+/** `POST /sandbox/agent` (add-agent-sandbox); `input` and `agents` are data, never instructions. */
+export interface SandboxAgentRequest {
+  goal: string;
+  input?: string | null;
+  agents?: readonly SandboxAgentSpec[];
+}
+
+export interface SandboxStartEvent {
+  correlation_id: string;
+  model: string;
+  provider: string;
+  prompt_version: string;
+  /** True when the model reports `thinking` and its reasoning text is requested. */
+  reasoning_requested: boolean;
+  tools: readonly string[];
+  limits: SandboxLimits;
+  mode?: "chat" | "agent";
+  agent_limits?: SandboxAgentLimits | null;
+}
+
+export interface SandboxToolCallRef {
+  call_id: string;
+  tool: string;
+}
+
+export interface SandboxModelTurnEvent {
+  turn: number;
+  text: string;
+  /** The model's own account, when the provider returns one; never generated by openCG. */
+  reasoning: string | null;
+  tool_calls: readonly SandboxToolCallRef[];
+  tools_offered: boolean;
+  stop_reason: string | null;
+  tokens_in: number;
+  tokens_out: number;
+  latency_ms: number;
+  cost_usd: number | null;
+}
+
+export interface SandboxToolCallEvent {
+  call_id: string;
+  turn: number;
+  tool: string;
+  arguments: Record<string, unknown> | null;
+  /** Set when the provider's arguments were not a JSON object. */
+  raw_arguments: string | null;
+}
+
+export interface SandboxFragment extends ContextFragment {
+  label: string;
+}
+
+/** Why retrieval returned one fragment (D17). Ranks count only what the caller may read, from 1. */
+export interface FragmentExplanation {
+  label: string;
+  entity_id: string;
+  final_rank: number;
+  dense_rank: number | null;
+  dense_score: number | null;
+  lexical_rank: number | null;
+  lexical_score: number | null;
+  fused_score: number;
+  rerank_score: number | null;
+  /** True when a newer version of this document replaced an older one in the result. */
+  replaced_superseded: boolean;
+  tokens: number;
+}
+
+/** Candidates through each retrieval stage, counted over what the caller may read. */
+export interface RetrievalFunnel {
+  dense: number;
+  lexical: number;
+  fused: number;
+  /** Only for callers allowed `audit.search`; null otherwise. */
+  entitlement_removed: number | null;
+  superseded_removed: number;
+  beyond_top_k: number;
+  rerank_cut: number;
+  /** Dropped by compression as a near-duplicate of a kept fragment. */
+  duplicate_removed: number;
+  budget_cut: number;
+  budget_cut_titles: readonly string[];
+  returned: number;
+}
+
+export interface RetrievalExplanation {
+  fragments: readonly FragmentExplanation[];
+  funnel: RetrievalFunnel;
+}
+
+export type GraphContextRole = "used" | "retrieval" | "linked";
+
+export interface GraphContextNode {
+  concept_id: string;
+  name: string;
+  kind: string | null;
+  role: GraphContextRole;
+  /** N1, N2, ... in the order the question or run first reached the node. */
+  label?: string | null;
+  /** The agent step at which the node was first reached (agent runs only). */
+  first_step?: number | null;
+  /** used: the traverse_graph call that returned it, its start concept and depth. */
+  call_id: string | null;
+  start_concept_id: string | null;
+  depth: number | null;
+  /** retrieval: the stage that added it. */
+  stage: string | null;
+  /** linked: the labels of the fragments whose entities are its evidence. */
+  fragments: readonly string[];
+}
+
+export interface GraphContextEdge {
+  edge_id: string;
+  source: string;
+  target: string;
+  type: string;
+  role: GraphContextRole;
+  confirmed: boolean;
+}
+
+/** The graph involved in the question so far (D15); capped at 40 nodes and 80 edges. */
+/** One visit on the navigation path: a fragment or a graph node, in tool-call order. */
+export interface GraphPathVisit {
+  order: number;
+  kind: "fragment" | "node";
+  label: string;
+  call_id: string;
+  step: number | null;
+}
+
+export interface SandboxGraphContextEvent {
+  nodes: readonly GraphContextNode[];
+  edges: readonly GraphContextEdge[];
+  omitted_nodes: number;
+  omitted_edges: number;
+  path?: readonly GraphPathVisit[];
+}
+
+// --- Agent sandbox (add-agent-sandbox) -------------------------------------
+// The agent's plan, intents and report are its own words, never generated by openCG.
+
+export interface SandboxPlanEvent {
+  revision: number;
+  turn: number;
+  steps: readonly string[];
+  /** The agent's stated reason for a revision; null for revision 0. */
+  reason: string | null;
+}
+
+export interface SandboxStepEvent {
+  step: number;
+  call_id: string;
+  tool: string;
+  /** null when the agent called the tool without stating an intent. */
+  intent: string | null;
+  dead_end: boolean;
+  repeat: boolean;
+  over_budget: boolean;
+  /** A simulate_action call: recorded, never executed (D11). */
+  simulated?: boolean;
+  /** The downstream agent a simulated action is for. */
+  agent?: string | null;
+}
+
+export interface SandboxReportFinding {
+  text: string;
+  citations: readonly string[];
+}
+
+export interface SandboxReportCitation {
+  label: string;
+  kind: "fragment" | "node";
+  /** The fragment's entity, or the node's concept. */
+  target_id: string;
+  title: string | null;
+}
+
+/** One piece of work the orchestrator would hand to a downstream agent (D11). */
+export interface SandboxWorkItem {
+  id: string;
+  agent: string;
+  action: string;
+  inputs: Record<string, unknown> | null;
+  /** The context labels (F#, N#) it relies on. */
+  context: readonly string[];
+  depends_on: readonly string[];
+}
+
+export interface SandboxReportEvent {
+  outcome: "done" | "partial" | "cannot_complete";
+  findings: readonly SandboxReportFinding[];
+  work_items?: readonly SandboxWorkItem[];
+  gaps: readonly string[];
+  next_actions: readonly string[];
+  citations: readonly SandboxReportCitation[];
+  unknown_citations: readonly string[];
+  /** Set by openCG when the run ended without a submitted report, e.g. "no report submitted". */
+  reason: string | null;
+  budget_reached: boolean;
+}
+
+export interface SandboxToolResultEvent {
+  call_id: string;
+  tool: string;
+  outcome: "ok" | "error";
+  error_code: string | null;
+  /** The tool result exactly as the model received it. */
+  content: string;
+  tokens: number;
+  fragments: readonly SandboxFragment[];
+  audit_id: number | null;
+  correlation_id: string | null;
+  usage: UsageEnvelope | null;
+  /** Retrieval's explanation; for the trace only, never in `content` (D17). */
+  explanation?: RetrievalExplanation | null;
+}
+
+export interface SandboxContextBlock {
+  role: "system" | "user" | "assistant" | "tool";
+  kind: SandboxBlockKind;
+  tokens: number;
+  text: string;
+}
+
+export interface SandboxContextEvent {
+  turn: number;
+  blocks: readonly SandboxContextBlock[];
+  total_tokens: number;
+  tools_offered: readonly string[];
+}
+
+export interface SandboxCitation {
+  label: string;
+  entity_id: string;
+  title: string | null;
+  source_uri: string;
+}
+
+export interface SandboxAnswerEvent {
+  text: string;
+  citations: readonly SandboxCitation[];
+  unknown_citations: readonly string[];
+  unused: readonly string[];
+  abstained: boolean;
+}
+
+export interface SandboxUsageEvent {
+  usage: UsageEnvelope;
+}
+
+export interface SandboxErrorEvent {
+  code: string;
+  message: string;
+}
+
+export type SandboxEvent =
+  | { event: "start"; data: SandboxStartEvent }
+  | { event: "model_turn"; data: SandboxModelTurnEvent }
+  | { event: "tool_call"; data: SandboxToolCallEvent }
+  | { event: "tool_result"; data: SandboxToolResultEvent }
+  | { event: "graph_context"; data: SandboxGraphContextEvent }
+  | { event: "plan"; data: SandboxPlanEvent }
+  | { event: "step"; data: SandboxStepEvent }
+  | { event: "report"; data: SandboxReportEvent }
+  | { event: "context"; data: SandboxContextEvent }
+  | { event: "answer"; data: SandboxAnswerEvent }
+  | { event: "usage"; data: SandboxUsageEvent }
+  | { event: "error"; data: SandboxErrorEvent };
+
+export type SandboxEventName = SandboxEvent["event"];
 
 // --- Domain ontology -------------------------------------------------------
 

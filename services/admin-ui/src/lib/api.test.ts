@@ -210,6 +210,14 @@ describe("pipeline calls in oidc mode", () => {
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
   });
+
+  it("keeps a 503 from runGit as 503 and folds other 5xx into 502", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    await expect(runGit("https://github.com/a/b")).resolves.toMatchObject({ ok: false, status: 503 });
+    fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
+    await expect(runGit("https://github.com/a/b")).resolves.toMatchObject({ ok: false, status: 502 });
+  });
 });
 
 describe("graph reads during a policy outage", () => {

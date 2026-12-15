@@ -1,0 +1,11 @@
+rule_files:
+  - good.rules.yml
+evaluation_interval: 15s
+tests:
+  - name: silent only
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpencgGoodAlert
+        exp_alerts: []

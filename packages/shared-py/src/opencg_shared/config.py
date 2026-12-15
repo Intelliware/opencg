@@ -56,13 +56,14 @@ _LOGGED_LABEL_RESOLUTIONS: set[str] = set()
 # The adapters and the capabilities each serves. The pipeline's registry maps every
 # pair to a client class; a test keeps the two in step.
 ADAPTER_CAPABILITIES: dict[str, frozenset[str]] = {
-    "ollama": frozenset({"embeddings", "chat"}),
-    "openai-compatible": frozenset({"embeddings", "chat"}),
+    "ollama": frozenset({"embeddings", "chat", "intent"}),
+    "openai-compatible": frozenset({"embeddings", "chat", "intent"}),
     "rerank-api": frozenset({"rerank"}),
 }
 DEFAULT_ADAPTERS: dict[str, str] = {
     "embeddings": "ollama",
     "chat": "ollama",
+    "intent": "ollama",
     "rerank": "rerank-api",
 }
 
@@ -123,6 +124,9 @@ class ProvidersCfg(BaseModel):
     chat: ProviderEndpoint | None = None
     # The cross-encoder behind the rerank stage (add-rerank-and-compression).
     rerank: ProviderEndpoint | None = None
+    # The chat model behind intent classification (add-intent-classifier). It never
+    # falls back to `chat`: turning the classifier on sends every query here.
+    intent: ProviderEndpoint | None = None
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
     @model_validator(mode="after")
@@ -204,6 +208,91 @@ class RetrievalSupersessionCfg(BaseModel):
     enabled: bool = True
 
 
+INTENT_LABELS = ("lookup", "conceptual", "code", "relational", "general")
+
+
+class RetrievalIntentPlanCfg(BaseModel):
+    """What one intent label does to retrieval (add-intent-classifier, design D1)."""
+
+    dense: float = Field(default=1.0, ge=0, le=4)
+    keyword: float = Field(default=1.0, ge=0, le=4)
+    graph_depth: int = Field(default=0, ge=0, le=2)
+
+    @model_validator(mode="after")
+    def _a_leg_must_run(self) -> RetrievalIntentPlanCfg:
+        if self.dense == 0 and self.keyword == 0:
+            raise ValueError("dense and keyword weights can't both be 0")
+        return self
+
+
+class RetrievalIntentRuleCfg(BaseModel):
+    """A skip rule: a query matching `pattern` gets `intent` with no model call (D6)."""
+
+    pattern: str
+    intent: str
+
+    @field_validator("pattern")
+    @classmethod
+    def _pattern_compiles(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"invalid pattern {value!r}: {exc}") from exc
+        return value
+
+    @field_validator("intent")
+    @classmethod
+    def _known_intent(cls, value: str) -> str:
+        if value not in INTENT_LABELS:
+            raise ValueError(f"unknown intent {value!r}; use one of: {', '.join(INTENT_LABELS)}")
+        return value
+
+
+def _default_intent_plans() -> dict[str, RetrievalIntentPlanCfg]:
+    return {
+        "lookup": RetrievalIntentPlanCfg(dense=0.7, keyword=1.3),
+        "conceptual": RetrievalIntentPlanCfg(dense=1.3, keyword=0.7),
+        "code": RetrievalIntentPlanCfg(dense=0.8, keyword=1.2),
+        "relational": RetrievalIntentPlanCfg(dense=1.0, keyword=1.0, graph_depth=1),
+        "general": RetrievalIntentPlanCfg(dense=1.0, keyword=1.0),
+    }
+
+
+class RetrievalIntentCfg(BaseModel):
+    """Stage 2, intent classification (add-intent-classifier). Off until its benchmark row is kept."""
+
+    enabled: bool = False
+    timeout_seconds: float = Field(default=5.0, gt=0)
+    max_query_chars: int = Field(default=2000, ge=1)
+    rules: list[RetrievalIntentRuleCfg] = Field(default_factory=list)
+    # Source label -> one-line description shown to the classifier (a soft boost, D4).
+    sources: dict[str, str] = Field(default_factory=dict)
+    source_boost: float = Field(default=1.5, ge=1, le=4)
+    plans: dict[str, RetrievalIntentPlanCfg] = Field(default_factory=_default_intent_plans)
+
+    @model_validator(mode="after")
+    def _plans_cover_every_label(self) -> RetrievalIntentCfg:
+        missing = [label for label in INTENT_LABELS if label not in self.plans]
+        extra = [label for label in self.plans if label not in INTENT_LABELS]
+        if missing or extra:
+            raise ValueError(
+                "retrieval.intent.plans needs exactly the labels "
+                f"{', '.join(INTENT_LABELS)} (missing: {missing or 'none'}; unknown: {extra or 'none'})"
+            )
+        return self
+
+
+class RetrievalUsageBoostCfg(BaseModel):
+    """Reorder entitled candidates by their usage score (add-usage-feedback, design D7).
+
+    Off until the benchmark row `usage-boost` is kept.
+    """
+
+    enabled: bool = False
+    # A score of 1 multiplies a candidate by 1 + weight, a score of 0 by 1 - weight.
+    weight: float = Field(default=0.2, ge=0, le=1)
+
+
 class RetrievalCfg(BaseModel):
     default_top_k: int = 20
     default_token_budget: int = 4000
@@ -215,8 +304,10 @@ class RetrievalCfg(BaseModel):
     supersession: RetrievalSupersessionCfg = Field(default_factory=RetrievalSupersessionCfg)
     rerank: RetrievalRerankCfg = Field(default_factory=RetrievalRerankCfg)
     compression: RetrievalCompressionCfg = Field(default_factory=RetrievalCompressionCfg)
+    usage_boost: RetrievalUsageBoostCfg = Field(default_factory=RetrievalUsageBoostCfg)
 
     coverage: RetrievalCoverageCfg = Field(default_factory=RetrievalCoverageCfg)
+    intent: RetrievalIntentCfg = Field(default_factory=RetrievalIntentCfg)
 
 
 DEFAULT_ROUTING_CUES = (
@@ -368,8 +459,14 @@ class EmbeddingsCfg(BaseModel):
     profile: EmbeddingProfileCfg = Field(default_factory=EmbeddingProfileCfg)
 
 
+class AuditPartitionsCfg(BaseModel):
+    weeks_ahead: int = Field(default=4, ge=0, le=52)
+    check_interval_hours: int = Field(default=24, ge=1)
+
+
 class AuditCfg(BaseModel):
     retention_days: int = 90
+    partitions: AuditPartitionsCfg = Field(default_factory=AuditPartitionsCfg)
 
 
 class PriceEntry(BaseModel):
@@ -460,12 +557,35 @@ class OntologyCfg(BaseModel):
     grounding: Literal["annotate", "strict"] = "annotate"
 
 
+class CommunitySummariesCfg(BaseModel):
+    """Optional model-written community summaries (add-graph-communities, D7)."""
+
+    enabled: bool = False
+    max_per_run: int = Field(default=50, ge=0)
+    max_members_in_prompt: int = Field(default=30, ge=1)
+
+
+class CommunitiesCfg(BaseModel):
+    """Scheduled community detection and its reads (add-graph-communities, D9)."""
+
+    enabled: bool = True
+    every_minutes: int = Field(default=360, ge=0)  # 0 turns the schedule off
+    resolution: float = Field(default=1.0, gt=0)
+    seed: int = 42
+    min_size: int = Field(default=3, ge=2)
+    max_members: int = Field(default=500, ge=2)
+    traverse_community_cap: int = Field(default=4, ge=1)
+    list_scan_communities: int = Field(default=20, ge=1)
+    summaries: CommunitySummariesCfg = Field(default_factory=CommunitySummariesCfg)
+
+
 class GraphCfg(BaseModel):
     # Graph lists filter by entitlement in a bounded window of matching rows
     # (add-graph-entitlement, design D7); `total` counts visible rows in it.
     list_scan_limit: int = Field(default=1000, ge=1)
     document_links: DocumentLinksCfg = Field(default_factory=DocumentLinksCfg)
     ontology: OntologyCfg = Field(default_factory=OntologyCfg)
+    communities: CommunitiesCfg = Field(default_factory=CommunitiesCfg)
 
 
 class IngestionGitCfg(BaseModel):
@@ -595,10 +715,17 @@ class IngestionSchedulerCfg(BaseModel):
     enabled: bool = True
 
 
+class IngestionRunsCfg(BaseModel):
+    """Run history kept in Postgres (add-durable-ingestion-runs D5)."""
+
+    retention_days: int = Field(default=90, ge=1, le=3650)
+
+
 class IngestionCfg(BaseModel):
     git: IngestionGitCfg = Field(default_factory=IngestionGitCfg)
     understanding: UnderstandingCfg = Field(default_factory=UnderstandingCfg)
     scheduler: IngestionSchedulerCfg = Field(default_factory=IngestionSchedulerCfg)
+    runs: IngestionRunsCfg = Field(default_factory=IngestionRunsCfg)
     sources: list[IngestionSourceCfg] = Field(default_factory=list)
 
     @field_validator("sources")
@@ -610,6 +737,93 @@ class IngestionCfg(BaseModel):
                 raise ValueError(f"source {source.name!r}: name: used by more than one source")
             seen.add(source.name)
         return sources
+
+
+class EnrichmentStreamCfg(BaseModel):
+    visibility_timeout_seconds: int = Field(default=300, ge=1)
+    max_attempts: int = Field(default=3, ge=1)
+
+
+class EnrichmentFreshnessCfg(BaseModel):
+    interval_minutes: int = Field(default=60, ge=1)
+    stale_after_days: int = Field(default=30, ge=1)
+    # Source name -> days; overrides `stale_after_days` for that source.
+    per_source: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("per_source")
+    @classmethod
+    def _positive_days(cls, value: dict[str, int]) -> dict[str, int]:
+        for source, days in value.items():
+            if days < 1:
+                raise ValueError(f"enrichment.freshness.per_source.{source}: days must be >= 1")
+        return value
+
+
+class EnrichmentInferenceCfg(BaseModel):
+    enabled: bool = False  # spends tokens: off until the owner turns it on
+    interval_hours: int = Field(default=24, ge=1)
+    recent_hours: int = Field(default=48, ge=1)
+    max_documents_per_run: int = Field(default=200, ge=1)
+    max_concepts: int = Field(default=40, ge=2)
+    timeout_seconds: int = Field(default=60, ge=1)
+
+
+class EnrichmentCfg(BaseModel):
+    """Background enrichment worker (add-background-enrichment, design D9)."""
+
+    enabled: bool = True
+    stream: EnrichmentStreamCfg = Field(default_factory=EnrichmentStreamCfg)
+    freshness: EnrichmentFreshnessCfg = Field(default_factory=EnrichmentFreshnessCfg)
+    inference: EnrichmentInferenceCfg = Field(default_factory=EnrichmentInferenceCfg)
+
+
+class UsageFeedbackCfg(BaseModel):
+    # A rating must describe a retrieval this recent (hours).
+    max_age_hours: int = Field(default=168, ge=1)
+
+
+class UsageScoreCfg(BaseModel):
+    interval_minutes: int = Field(default=15, ge=1)
+    window_days: int = Field(default=90, ge=1)
+    # Distinct raters an entity needs before it gets a score.
+    min_raters: int = Field(default=3, ge=1)
+
+
+class UsageCfg(BaseModel):
+    """User feedback and the usage score (add-usage-feedback, design D8)."""
+
+    feedback: UsageFeedbackCfg = Field(default_factory=UsageFeedbackCfg)
+    score: UsageScoreCfg = Field(default_factory=UsageScoreCfg)
+
+
+class ProjectorCfg(BaseModel):
+    """The projector sidecar the pipeline calls for the `/vectors` map (add-vector-projection)."""
+
+    url: str = "http://projector:8000"
+    timeout_s: float = Field(default=10.0, gt=0)
+
+
+class SandboxCfg(BaseModel):
+    """The admin UI's answer sandbox, `POST /sandbox/chat` (add-answer-sandbox D8), and
+    its agent, `POST /sandbox/agent` (add-agent-sandbox).
+
+    On by default; it still answers 503 `sandbox_unavailable` when no chat
+    provider is configured.
+    """
+
+    enabled: bool = True
+    turns_per_hour: int = Field(default=30, ge=1)
+    max_tool_calls: int = Field(default=4, ge=1, le=16)
+    max_history_turns: int = Field(default=6, ge=0)
+    max_question_chars: int = Field(default=2000, ge=1)
+    max_history_chars: int = Field(default=20000, ge=0)
+    # The agent, `POST /sandbox/agent` (add-agent-sandbox D4, D8).
+    agent_runs_per_hour: int = Field(default=10, ge=1)
+    agent_max_tool_calls: int = Field(default=12, ge=1, le=24)
+    agent_max_seconds: int = Field(default=180, ge=1)
+    max_goal_chars: int = Field(default=1000, ge=1)
+    max_input_chars: int = Field(default=20000, ge=0)
+    max_agents: int = Field(default=20, ge=0)
 
 
 class openCGConfig(BaseModel):
@@ -627,7 +841,11 @@ class openCGConfig(BaseModel):
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     observability: ObservabilityCfg = Field(default_factory=ObservabilityCfg)
     ingestion: IngestionCfg = Field(default_factory=IngestionCfg)
+    projector: ProjectorCfg = Field(default_factory=ProjectorCfg)
+    sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     graph: GraphCfg = Field(default_factory=GraphCfg)
+    enrichment: EnrichmentCfg = Field(default_factory=EnrichmentCfg)
+    usage: UsageCfg = Field(default_factory=UsageCfg)
 
     @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:
@@ -656,7 +874,7 @@ class openCGConfig(BaseModel):
         )
 
     def endpoint_for(self, capability: str) -> ProviderEndpoint | None:
-        """The resolved endpoint for `embeddings`, `chat` or `rerank`, adapter filled in."""
+        """The resolved endpoint for `embeddings`, `chat`, `intent` or `rerank`, adapter filled in."""
         if capability == "embeddings":
             return self.embeddings_endpoint()
         configured: ProviderEndpoint | None = getattr(self.providers, capability)

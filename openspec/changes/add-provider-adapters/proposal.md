@@ -1,5 +1,7 @@
 # add-provider-adapters
 
+Roadmap item: [`add-provider-adapters`](../../../ROADMAP.md#add-provider-adapters)
+
 Status: approved for implementation under the owner's instruction (2026-12-08) to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

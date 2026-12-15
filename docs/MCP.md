@@ -22,9 +22,9 @@ The stack must be running (`make up-d`) for any of this to work. If it is down, 
 | `opencg/lookup_graph` | Live | Turns a concept name, or a document's ID, URI or front-matter `id`, into graph IDs, and lists the document's concepts and the links it declares |
 | `opencg/search` | Planned | Lightweight search returning entity IDs and scores |
 | `opencg/get_entity` | Planned | Fetches one entity by ID |
-| `opencg/submit_feedback` | Planned | Rates a past retrieval as useful or not |
+| `opencg/submit_feedback` | Live | Rates a retrieval of yours as useful, partly useful or not useful |
 
-Planned tools are advertised but return `not_implemented_in_mvp`.
+`opencg/search` and `opencg/get_entity` are planned: they are advertised but return `not_implemented_in_mvp`.
 
 ### What `retrieve_for_context` returns
 
@@ -126,6 +126,16 @@ In hint mode, `routing` names the server and the tool to ask. In forward mode, o
 
 The forwarded answer is not a fragment: it doesn't count against the token budget.
 
+### Rating a retrieval with `submit_feedback`
+
+Rate a retrieval when you know whether it helped. openCG records the rating and, in the background, turns many people's ratings into a usage score for each document. Pass the `correlation_id` that `retrieve_for_context` returned, and a `rating` of `useful`, `partially_useful` or `not_useful`. Optionally pass `entity_ids` to rate only some of the fragments (otherwise every returned fragment is rated, up to 200) and `notes` of up to 1,000 characters.
+
+```json
+{ "correlation_id": "c-1f2e", "rating": "not_useful", "entity_ids": ["<entity-id>"] }
+```
+
+The result is `{feedback_id, rated_entity_ids}`. You can rate only your own retrievals, and only the fragments you were given, so feedback never names a document you couldn't see. A correlation ID that is unknown, someone else's or older than `usage.feedback.max_age_hours` (168) returns `retrieval_not_found`; a fragment that retrieval didn't return returns `entity_not_in_retrieval`. Rating again adds a new rating; each person's latest one counts. Nothing returns ratings, notes or scores to any caller. See [Usage feedback](./OPERATIONS.md#usage-feedback).
+
 ### What `lookup_graph` returns
 
 `traverse_graph` needs a `concept_id`, and `lookup_graph` is how an agent gets one. Pass `query` and, optionally, `limit` (1–50, default 10):
@@ -188,6 +198,8 @@ Add the same entry to `.cursor/mcp.json` (this project) or `~/.cursor/mcp.json` 
 
 The server also listens at `http://localhost:8181/mcp`, the same port as its health checks.
 
+On a running stack, the admin UI's **Connect** page (`/connect`) gives the steps below for your deployment, with its address filled in, and one-click install buttons for claude.ai, VS Code and Cursor.
+
 ### Open mode (`OPENCG__AUTH__MODE=none`)
 
 On a loopback-only stack `/mcp` is open:
@@ -246,7 +258,22 @@ Claude Desktop's own connectors (Settings → Connectors) work like claude.ai; s
 }
 ```
 
+VS Code takes the client ID in an `oauth` object in `.vscode/mcp.json` (or your user profile's `mcp.json`, from the **MCP: Open User Configuration** command). The client's redirect URIs are `http://127.0.0.1:33418/` and `https://vscode.dev/redirect`:
+
+```json
+{ "servers": { "opencg": { "type": "http", "url": "<mcp-url>", "oauth": { "clientId": "<client-id>" } } } }
+```
+
+Without a client ID, VS Code uses the same entry without `oauth`, and asks you to sign in when it shows **Authentication required**.
+
 In each, `<mcp-url>` is `${OPENCG__MCP__PUBLIC_URL}/mcp`, for example `https://opencg-mcp.example.com/mcp`.
+
+### Install links
+
+VS Code and Cursor open an install screen from a link, which the Connect page builds for you. Both carry only the server's name and address (and, for Cursor, a client ID), never a key:
+
+- VS Code: `vscode:mcp/install?` followed by the URL-encoded `{"name":"opencg","type":"http","url":"<mcp-url>"}` (`vscode-insiders:` for Insiders).
+- Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=opencg&config=` followed by the base64url of `{"url":"<mcp-url>"}`.
 
 ## Connect from claude.ai
 
@@ -258,6 +285,19 @@ claude.ai's **Settings → Connectors → Add custom connector** needs an HTTPS 
 4. In claude.ai, add `https://<your-host>/mcp` as the connector. Under the OAuth client choice, pick **Your own OAuth client** (older dialogs: **Advanced settings**, **OAuth Client ID** and **OAuth Client Secret**), and enter the client ID and secret.
 
 Success looks like claude.ai sending you to Keycloak's sign-in page, then listing openCG's tools under the connector.
+
+The link `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=openCG&connectorUrl=<url-encoded mcp-url>` opens step 4's dialog with the name and address filled in; the Connect page's **Add to Claude** button is that link.
+
+## Connect from ChatGPT
+
+ChatGPT, like claude.ai, connects from its own servers, so it needs the same HTTPS address, `oidc` mode, and with the bundled Keycloak a client an administrator created for it (steps 1 to 3 above, with ChatGPT's callback URL as the redirect URI). Custom MCP servers are available on ChatGPT's web app, and a Business or Enterprise workspace may need an admin's permission.
+
+1. Open ChatGPT's plugins page, `https://chatgpt.com/plugins`, select **+**, then **Add custom MCP server**.
+2. Enter a name, such as `openCG`, and `https://<your-host>/mcp` as the server URL.
+3. Choose **OAuth**, and enter the client ID and secret from your administrator.
+4. Tick the risk acknowledgement, select **Create as a plugin**, install it, and sign in.
+
+ChatGPT has no install link, so the Connect page's ChatGPT button opens the plugins page, with the name and address beside it to copy.
 
 Never expose a `none`-mode stack this way. The services refuse to start in `none` mode on a non-loopback bind address for that reason.
 
