@@ -30,7 +30,7 @@ describe("GraphExplorer", () => {
       "fetch",
       vi.fn(async () => Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 })),
     );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Access policy unavailable.");
     expect(screen.queryByTestId("force-graph")).not.toBeInTheDocument();
@@ -49,7 +49,7 @@ describe("GraphExplorer", () => {
           : Response.json({ detail: "concept not found" }, { status: 404 }),
       ),
     );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
 
     expect(await screen.findByText("Payments API")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("GraphExplorer", () => {
           : Response.json({ detail: "concept not found" }, { status: 404 }),
       ),
     );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
 
     expect(await screen.findByRole("button", { name: /Payments/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Identity/ })).toBeInTheDocument();
@@ -97,7 +97,7 @@ describe("GraphExplorer", () => {
         : Response.json({ detail: "concept not found" }, { status: 404 }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} initialCommunity="c1" />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf="c1" onCommunityChange={() => {}} />);
 
     expect(await screen.findByText("Payments API")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Payments\s*1/ })).toBeInTheDocument();
@@ -113,7 +113,7 @@ describe("GraphExplorer", () => {
           : Response.json({ detail: "concept not found" }, { status: 404 }),
       ),
     );
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} initialCommunity="c1" />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf="c1" onCommunityChange={() => {}} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Access policy unavailable.");
     expect(screen.queryByTestId("force-graph")).not.toBeInTheDocument();

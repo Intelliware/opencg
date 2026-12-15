@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 
 import { CandidateEdgeRow } from "@/components/CandidateEdgeRow";
-import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptRow } from "@/components/ConceptRow";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { PageHeader } from "@/components/PageHeader";
@@ -10,8 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { VocabCreateForm } from "./GraphActions";
-import { GraphExplorer } from "./GraphExplorer";
-import { getGraphConcept, listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
+import { GraphWorkspace } from "./GraphWorkspace";
+import { listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
+import { authMode } from "@/lib/auth/config";
+import { currentSession } from "@/lib/auth/request";
+import { ConceptPanelProvider } from "@/lib/concept-panel";
 import { PolicyUnavailableError } from "@/lib/policy";
 import { PAGES } from "@/lib/pages";
 
@@ -50,9 +52,11 @@ function GraphTabs({ tab }: { tab: string }) {
 
 export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; concept?: string; search?: string; focus?: string; community?: string; depth?: string; candidates?: string }> }) {
   const params = await searchParams;
-  // `concept` is the short form the Chat page links with.
-  const conceptId = params.concept_id || params.concept;
-  const tab = params.tab || "map";
+  // An old detail link (`concept_id`) opens the Concepts list with the panel open.
+  const tab = params.concept_id ? "concepts" : params.tab || "map";
+  const open = authMode() === "none";
+  const session = open ? null : await currentSession();
+  const canWrite = open || (session?.roles.includes("admin") ?? false);
   const depth = Math.min(Math.max(Number(params.depth) || 2, 1), 3);
   const includeCandidates = params.candidates === "1";
   let reads;
@@ -61,7 +65,6 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: 50 }),
       listGraphEdges({ state: "candidate", limit: 50 }),
       listGraphVocabulary(),
-      conceptId ? getGraphConcept(conceptId) : Promise.resolve(null),
     ]);
   } catch (error) {
     if (!(error instanceof PolicyUnavailableError)) throw error;
@@ -78,13 +81,22 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       </>
     );
   }
-  const [concepts, candidates, vocabulary, detail] = reads;
+  const [concepts, candidates, vocabulary] = reads;
   return (
-    <>
+    <ConceptPanelProvider>
       <PageHeader {...PAGES.graph} />
-      <div className="space-y-4">
-        <GraphTabs tab={tab} />
-        {detail ? <ConceptDetail concept={detail} /> : tab === "candidates" ? (
+      <GraphWorkspace
+        tab={tab}
+        canWrite={canWrite}
+        initialCommunity={params.community || null}
+        tabs={<GraphTabs tab={tab} />}
+        explorer={{
+          initialFocus: params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null,
+          initialDepth: depth,
+          initialCandidates: includeCandidates,
+        }}
+      >
+        {tab === "candidates" ? (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Candidate review</h2>
             {candidates.items.length ? (
@@ -105,16 +117,6 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
               </div>
             </div>
           </div>
-        ) : tab === "map" ? (
-          <div>
-            <h2 className="mb-2 text-lg font-semibold">Map</h2>
-            <GraphExplorer
-              initialFocus={params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
-              initialDepth={depth}
-              initialCandidates={includeCandidates}
-              initialCommunity={params.community || null}
-            />
-          </div>
         ) : (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Concepts</h2>
@@ -132,7 +134,7 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
             ) : <p className="text-sm text-muted-foreground">No concepts.</p>}
           </div>
         )}
-      </div>
-    </>
+      </GraphWorkspace>
+    </ConceptPanelProvider>
   );
 }

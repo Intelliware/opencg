@@ -174,6 +174,7 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     projected = view.project_concept(row)
     if projected is None:
         raise HTTPException(status_code=404, detail="concept not found")
+    projected["sources"] = view.concept_sources(concept_id)
     found = communities.by_concept(communities.build_views(view, stored)).get(concept_id)
     projected["community_id"] = found.id if found else None
     projected["community"] = found.ref() if found else None
@@ -189,6 +190,7 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
                     "edge": edge,
                     "peer": peer,
                     "evidence_entity_ids": edge.pop("evidence_entity_ids"),
+                    "evidence": view.edge_evidence(neighbour["edge"]),
                 }
             )
         projected[key] = kept
