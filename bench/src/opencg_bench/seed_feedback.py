@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from opencg_bench.dataset import Dataset, Question, slice_of
 from opencg_bench.identities import READER
 
+# bench/config.yaml `usage_boost.arm`, for a run folder without its copy of the config
+USAGE_BOOST_ARM = "A4-usage-boost"
+
 # (identity, question text) -> the retrieve_for_context result as JSON text
 Ask = Callable[[str, str], Awaitable[str]]
 # (identity, submit_feedback arguments) -> the result text
@@ -108,6 +111,19 @@ async def seed(
                 else:
                     report.errors.append(f"{q.id}/{identity}: {out[:120]}")
     return report
+
+
+def answer_documents(ds: Dataset, split_seed: str, slice_name: str) -> set[str]:
+    """The corpus answer documents of a slice's answerable questions: for `dev`, the
+    documents `seed` rates."""
+    return {
+        q.answer_doc
+        for q in ds.questions
+        if slice_of(q.id, split_seed) == slice_name
+        and q.answerable
+        and q.answer_doc
+        and q.answer_doc in ds.docs
+    }
 
 
 def coverage_and_overlap(

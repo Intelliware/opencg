@@ -36,11 +36,11 @@
 ## 7. Benchmark row
 
 - [x] 7.1 `bench/seed_feedback.py`: seed development-set feedback as each entitled persona (design D9), with an optional flip rate for the sensitivity seeding; unit tests with recorded responses.
-- [ ] 7.2 `bench/config.yaml`: the `usage-boost` row; the report prints coverage and development/evaluation answer-document overlap. (Done: the `usage_boost` entry in `bench/config.yaml` and `seed_feedback.coverage_and_overlap`. Not done: calling it from `report.py`; the owner or the follow-up wires it when the row is first run.)
+- [x] 7.2 `bench/config.yaml`: the `usage-boost` row; the report prints coverage and development/evaluation answer-document overlap. (Done: the `usage_boost` entry in `bench/config.yaml` and `seed_feedback.coverage_and_overlap`; `report.build` adds a `usage_boost` scorecard block, printed in the Markdown, for a run with the `usage_boost.arm` arm, with offline tests in `bench/tests/test_seed_feedback.py`. Which documents passed the three-rater floor lives in the stack's `usage_score` table, read when the row is first run.)
 
 ## 8. Live-stack checks and archive
 
-- [ ] 8.1 `make db-apply SQL=160_usage_feedback.sql`; extend `tests/smoke/run.sh`: retrieve, rate as the same principal (`200`), rate as another persona (`404`), rate a dropped candidate (`422`), `UPDATE` on `usage_feedback` refused.
-- [ ] 8.2 `make smoke && make e2e` green, with the boost off.
-- [ ] 8.3 Note in the pull request the follow-ups: run the `usage-boost` row and record its ledger entry once `add-benchmark-harness` merges (flipping the default only if kept), and update the `usage-signals` sentence in `add-background-enrichment` D8.
+- [x] 8.1 `make db-apply SQL=160_usage_feedback.sql`; extend `tests/smoke/run.sh`: retrieve, rate as the same principal (`200`), rate as another persona (`404`), rate a dropped candidate (`422`), `UPDATE` on `usage_feedback` refused. (Done: the "Usage feedback" smoke section: own fragment `200`, another principal `404` (the reader token in `oidc` mode, another body principal in `none` mode), a dropped candidate `422`, one row written, `UPDATE` and `DELETE` refused, and `160_usage_feedback.sql` re-applied twice with `make db-apply`'s `psql` call. A fresh CI volume runs the init scripts, so applying 160 to a pre-existing volume isn't proved in CI; passed in CI run https://github.com/Intelliware/opencg/actions/runs/49664797775.)
+- [x] 8.2 `make smoke && make e2e` green, with the boost off. (Done: passed in CI run https://github.com/Intelliware/opencg/actions/runs/49664797775.)
+- [x] 8.3 Note in the pull request the follow-ups: run the `usage-boost` row and record its ledger entry once `add-benchmark-harness` merges (flipping the default only if kept), and update the `usage-signals` sentence in `add-background-enrichment` D8. (Done: listed under Follow-ups in https://github.com/Intelliware/opencg/pull/95.)
 - [ ] 8.4 `openspec archive add-usage-feedback` and delete the `ROADMAP.md` item in the same pull request.

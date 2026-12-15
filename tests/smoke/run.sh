@@ -847,6 +847,110 @@ for table in context_text audit_replay_log; do
 done
 pass "replay tables are protected from TRUNCATE"
 
+# usage_feedback is append-only, so the smoke's rows stay; they are the ones with
+# this run's correlation ID, and one rater never passes the usage score's rater floor.
+say "Usage feedback: a rating binds to the rater's own retrieval and its returned fragments"
+FEEDBACK_CID="smoke-$RUN_ID-feedback"
+FEEDBACK_NOTE="smoke feedback note $RUN_ID"
+# top_k 1 with entitlement backfill overfetches, so the audit row also holds dropped candidates.
+FEEDBACK_RESP="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" -H 'content-type: application/json' -d "{
+    \"correlation_id\": \"$FEEDBACK_CID\",
+    \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
+    \"tool\": \"retrieve_for_context\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
+    \"top_k\": 1,
+    \"token_budget\": 2000
+  }")" || fail "retrieve for $FEEDBACK_CID failed"
+RATED_ID="$(printf '%s' "$FEEDBACK_RESP" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["fragments"][0]["entity_id"])
+')" || fail "retrieve for $FEEDBACK_CID returned no fragment to rate"
+FEEDBACK_AUDIT_ID="$(psql_value "
+  SELECT max(id) FROM opencg.audit_log WHERE correlation_id = '$FEEDBACK_CID' AND outcome = 'ok'
+")"
+[ -n "$FEEDBACK_AUDIT_ID" ] || fail "no ok audit_log row for $FEEDBACK_CID"
+DROPPED_ID="$(psql_value "
+  SELECT d->>'entity_id'
+  FROM opencg.audit_log a, jsonb_array_elements(a.candidate_decisions) d
+  WHERE a.id = $FEEDBACK_AUDIT_ID AND d->>'decision' IN ('drop', 'deny')
+    AND NOT (d->>'entity_id' = ANY(a.final_entity_ids::text[]))
+  LIMIT 1
+")"
+[ -n "$DROPPED_ID" ] || fail "audit_log row $FEEDBACK_AUDIT_ID records no dropped or denied candidate"
+# feedback_post CLIENT PRINCIPAL ENTITY_ID: rate ENTITY_ID under FEEDBACK_CID; prints
+# the status and the error code, or the rated entity IDs on success. PRINCIPAL is
+# the body identity, which only none mode honours.
+feedback_post() {
+  local body code
+  body="$(mktemp)"
+  code="$(acurl_as "$1" -s -o "$body" -w '%{http_code}' -X POST "$PIPELINE_URL/feedback" \
+    -H 'content-type: application/json' -d "{
+      \"correlation_id\": \"$FEEDBACK_CID\",
+      \"identity\": {\"principal\":\"$2\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
+      \"rating\": \"useful\",
+      \"entity_ids\": [\"$3\"],
+      \"notes\": \"$FEEDBACK_NOTE\",
+      \"channel\": \"api\"
+    }")"
+  printf '%s %s\n' "$code" "$(python3 -c '
+import json, sys
+body = json.load(open(sys.argv[1]))
+detail = body.get("detail")
+print(detail.get("code") if isinstance(detail, dict) else ",".join(body.get("rated_entity_ids", [])))
+' "$body" 2>/dev/null || true)"
+  rm -f "$body"
+}
+OWN="$(feedback_post opencg-smoke local-dev "$RATED_ID")"
+[ "$OWN" = "200 $RATED_ID" ] || fail "rating own fragment $RATED_ID returned '$OWN' (want '200 $RATED_ID')"
+if oidc; then
+  RATER="$SMOKE_PRINCIPAL"
+  OTHER="$(feedback_post opencg-smoke-reader local-dev "$RATED_ID")"
+  OTHER_NAME="$READER_PRINCIPAL"
+else
+  RATER="local-dev"
+  OTHER="$(feedback_post opencg-smoke "smoke-other-$RUN_ID" "$RATED_ID")"
+  OTHER_NAME="body principal smoke-other-$RUN_ID"
+fi
+[ "$OTHER" = "404 retrieval_not_found" ] \
+  || fail "$OTHER_NAME rating $FEEDBACK_CID returned '$OTHER' (want '404 retrieval_not_found')"
+DROPPED="$(feedback_post opencg-smoke local-dev "$DROPPED_ID")"
+[ "$DROPPED" = "422 entity_not_in_retrieval" ] \
+  || fail "rating dropped candidate $DROPPED_ID returned '$DROPPED' (want '422 entity_not_in_retrieval')"
+FEEDBACK_ROWS="$(psql_value "
+  SELECT count(*) || ' ' || count(*) FILTER (
+    WHERE principal = '$RATER' AND entity_id = '$RATED_ID' AND audit_id = $FEEDBACK_AUDIT_ID
+      AND rating = 'useful' AND channel = 'api')
+  FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID'
+")"
+[ "$FEEDBACK_ROWS" = "1 1" ] \
+  || fail "usage_feedback for $FEEDBACK_CID holds '$FEEDBACK_ROWS' (want '1 1': one row, by $RATER on $RATED_ID)"
+acurl -fsS "$PIPELINE_URL/audit/$FEEDBACK_AUDIT_ID" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+row = json.loads(text)
+assert row["id"] == int(sys.argv[2]), "audit detail returned the wrong row"
+assert sys.argv[1] not in text and not {"rating", "notes"} & set(row), "audit detail holds the feedback"
+' "$FEEDBACK_NOTE" "$FEEDBACK_AUDIT_ID" || fail "GET /audit/$FEEDBACK_AUDIT_ID returned the rating or its note"
+for statement in \
+  "UPDATE opencg.usage_feedback SET rating = 'not_useful' WHERE correlation_id = '$FEEDBACK_CID'" \
+  "DELETE FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID'"; do
+  if OUT="$(psql_value "BEGIN; $statement; ROLLBACK;" 2>&1)"; then
+    fail "usage_feedback accepted: $statement"
+  fi
+  grep -q 'usage_feedback is append-only' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+for _ in 1 2; do
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    <"$ROOT/infra/postgres/init/160_usage_feedback.sql" >/dev/null \
+    || fail "re-applying 160_usage_feedback.sql failed"
+done
+KEPT="$(psql_value "
+  SELECT count(*) FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID' AND rating = 'useful'
+")"
+[ "$KEPT" = 1 ] || fail "after re-applying 160 usage_feedback holds $KEPT useful rows for $FEEDBACK_CID (want 1)"
+pass "own fragment rated (200); $OTHER_NAME got 404; dropped candidate $DROPPED_ID got 422; one row written, absent from the audit detail; UPDATE and DELETE refused; 160 applied twice"
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
