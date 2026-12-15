@@ -2,7 +2,7 @@
 
 ### Requirement: Sandbox model picker
 
-The Ask page SHALL load the caller's models through a route handler under `src/app/api/proxy/sandbox/` and SHALL show a model picker beside the question box, preselecting the tenant default when it is available, otherwise the first available model, and showing unavailable models disabled with their reason. The picker MUST be a shared component in `src/components/` with a `*.stories.tsx` neighbour.
+The Chat page SHALL load the caller's models through a route handler under `src/app/api/proxy/sandbox/` and SHALL show a model picker beside the question box, preselecting the tenant default when it is available, otherwise the first available model, and showing unavailable models disabled with their reason. The picker MUST be a shared component in `src/components/` with a `*.stories.tsx` neighbour.
 
 #### Scenario: Unavailable model
 
@@ -16,7 +16,7 @@ The Ask page SHALL load the caller's models through a route handler under `src/a
 
 ### Requirement: Sandbox model per question
 
-The Ask page SHALL send the chosen model with each question, keep the choice only in the tab's state, and show the answering model's label on each answer. With exactly one model it SHALL show that model's label instead of a picker.
+The Chat page SHALL send the chosen model with each question, keep the choice only in the tab's state, and show the answering model's label on each answer. With exactly one model it SHALL show that model's label instead of a picker.
 
 #### Scenario: Choosing a model
 

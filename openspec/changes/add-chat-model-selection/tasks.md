@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add the `add-chat-model-selection` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
 - [ ] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes.
-- [ ] 1.3 Before phase 3, confirm `add-answer-sandbox` (PR #29) is implemented on the base: the sandbox route, loop, capability read and Ask page exist. If #29 changed shape, revise this change through OpenSpec first.
+- [ ] 1.3 Before phase 3, confirm `add-answer-sandbox` is on the base (it is merged): `sandbox/routes.py`, `loop.py`, `build_sandbox_chat` in `app.py` and the Chat page at `/chat` exist, and `POST /sandbox/agent` shares the engine. If they changed shape since this proposal, revise this change through OpenSpec first.
 
 ## 2. Configuration
 
@@ -25,7 +25,7 @@
 
 - [ ] 4.1 Proxy route handler for `GET /sandbox/models`.
 - [ ] 4.2 `ModelPicker` in `src/components/` with stories (one model, several, one unavailable) and unit tests, including preselecting the first available model when the default is unavailable (D9).
-- [ ] 4.3 The Ask page sends the chosen model with each question, keeps it in tab state only, and shows the model's label on each answer.
+- [ ] 4.3 The Chat page sends the chosen model with each question, keeps it in tab state only, and shows the model's label on each answer.
 - [ ] 4.4 `make storybook-a11y` passes in both themes.
 
 ## 5. Stack tests
@@ -39,5 +39,5 @@
 - [ ] 6.1 `docs/OPERATIONS.md`: configuring chat models and tenants, keys from the environment, what a hosted model receives, and cost.
 - [ ] 6.2 `docs/API.md` (`GET /sandbox/models`, the `model` field, the new error code) and `docs/ADMIN_UI.md` (the picker); `make check-docs` passes.
 - [ ] 6.3 `CHANGELOG.md` entry.
-- [ ] 6.4 If `add-provider-adapters` (#45) has merged by now, accept `adapter` and configured `capabilities` on entries with a test (D6); otherwise leave that to #45.
+- [ ] 6.4 Accept `adapter` and configured `capabilities` on entries with a test (D6; `add-provider-adapters` is merged).
 - [ ] 6.5 `openspec validate add-chat-model-selection --strict` passes; after `add-answer-sandbox` archives, archive this change and delete its roadmap item in the same PR.

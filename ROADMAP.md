@@ -374,9 +374,9 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Owner:** `emphilip`
 - **Change:** [proposal](./openspec/changes/add-chat-model-selection/proposal.md)
 
-**Problem:** the Ask page chats with one model, the deployment's `providers.chat`. A tenant that has several chat models available can't offer users a choice, so nobody can compare how a cheaper, larger or local model answers from the same context.
+**Problem:** the Chat page chats with one model, the deployment's `providers.chat`. A tenant that has several chat models available can't offer users a choice, so nobody can compare how a cheaper, larger or local model answers from the same context.
 
-**Scope:** a catalogue of named chat models in configuration, each optionally limited to some tenants; a route that lists the models the caller's tenant may use, without endpoints or keys; a model picker on the Ask page; the chosen model validated server-side before any call and recorded in the trace, tokens and cost. Ingest-time extraction and the benchmark keep `providers.chat`.
+**Scope:** a catalogue of named chat models in configuration, each optionally limited to some tenants; a route that lists the models the caller's tenant may use, without endpoints or keys; a model picker on the Chat page; the chosen model validated server-side before any call and recorded in the trace, tokens and cost. Ingest-time extraction and the benchmark keep `providers.chat`.
 
 ## Next
 
