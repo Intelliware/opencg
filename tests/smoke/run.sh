@@ -2245,7 +2245,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
   pass "Alertmanager is ready"
 
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion enrichment-worker mcp-server projector otel-collector loki alertmanager"
+  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki alertmanager enrichment-worker"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"
