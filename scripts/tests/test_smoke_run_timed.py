@@ -247,3 +247,18 @@ def test_each_stage_log_is_removed_before_the_next(tmp_path):
     first, second = re.search(r"first=(\S+) second=(\S+)", result.stdout).groups()
     assert first != second
     assert not Path(first).exists()
+
+
+def test_a_fork_is_never_the_runner_even_before_bash_counts_it(tmp_path):
+    probe = subprocess.run(["bash", "-c", "echo ${BASHPID:-}"], capture_output=True, text=True)
+    if not probe.stdout.strip():
+        pytest.skip("bash without BASHPID (3.2): in_runner falls back to BASH_SUBSHELL")
+    # A fork that gets a trap before bash bumps BASH_SUBSHELL still reads 0 there.
+    # Simulate it: the fork's own pid must say it is not the runner.
+    body = (
+        "( BASH_SUBSHELL=0; if in_runner; then echo fork=runner; else echo fork=other; fi )\n"
+        'if in_runner; then echo main=runner; fi'
+    )
+    result = run(harness(tmp_path, body))
+    assert result.returncode == 0, result.stderr
+    assert "fork=other" in result.stdout and "main=runner" in result.stdout
