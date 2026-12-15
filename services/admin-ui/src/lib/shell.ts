@@ -13,6 +13,8 @@ export interface ShellUser {
   /** The signed-in principal (preferred_username, or sub). */
   principal: string;
   roles: string[];
+  /** The caller's tenant (`oidc` mode, when the tenant claim is configured). */
+  tenant?: string;
 }
 
 /**

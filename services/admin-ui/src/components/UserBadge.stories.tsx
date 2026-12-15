@@ -19,3 +19,6 @@ export const LongName: Story = {
 
 /** The 52 px rail: the avatar alone. The user menu's tooltip carries the name and roles. */
 export const Compact: Story = { args: { principal: "alice", roles: ["admin", "reader"], compact: true } };
+
+/** A caller in a named tenant: the tenant follows the roles. */
+export const WithTenant: Story = { args: { principal: "dave", roles: ["admin", "reader"], tenant: "acme" } };

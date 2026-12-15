@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ThemeMenu } from "@/components/ThemeMenu";
-import { UserBadge, rolesText } from "@/components/UserBadge";
+import { UserBadge, rolesAndTenantText } from "@/components/UserBadge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,14 +66,14 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, onNavi
         )}
       >
         {user ? (
-          <UserBadge principal={user.principal} roles={user.roles} compact={compact} />
+          <UserBadge principal={user.principal} roles={user.roles} tenant={user.tenant} compact={compact} />
         ) : (
           <LocalBadge compact={compact} />
         )}
         {compact ? (
           <Tooltip>
             <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-            <TooltipContent side="right">{user ? `${user.principal} · ${rolesText(user.roles)}` : label}</TooltipContent>
+            <TooltipContent side="right">{user ? `${user.principal} · ${rolesAndTenantText(user.roles, user.tenant)}` : label}</TooltipContent>
           </Tooltip>
         ) : (
           trigger
@@ -84,7 +84,7 @@ export function UserMenu({ user = null, compact = false, onOpenShortcuts, onNavi
           {user ? (
             <>
               <span className="block truncate text-sm font-medium">{user.principal}</span>
-              <span className="block truncate text-xs text-fg-muted">{rolesText(user.roles)}</span>
+              <span className="block truncate text-xs text-fg-muted">{rolesAndTenantText(user.roles, user.tenant)}</span>
             </>
           ) : (
             <span className="block text-sm font-medium">{LOCAL_MODE_LABEL}</span>

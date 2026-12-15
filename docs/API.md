@@ -17,7 +17,7 @@ In `none` mode requests run as the stub identity, and OPA still applies. Dev-onl
 | Method and path | Purpose |
 |---|---|
 | `GET /healthz` · `GET /readyz` | Liveness; readiness of Postgres and Qdrant, plus the embedding model, provider label and adapter in use (`embedding_model`, `embedding_provider`, `embedding_adapter`) and the vector size. It never reports a base URL or key |
-| `GET /metrics` | Prometheus metrics, including `opencg_tokens_total{stage,model,provider,tenant,direction}` |
+| `GET /metrics` | Prometheus metrics, including `opencg_tokens_total{stage,model,provider,tenant,direction}` and `opencg_wrong_tenant_hits_total{stage}`, which should stay at zero |
 | `POST /retrieve` | Run the retrieval pipeline (body below); returns fragments, a per-stage `usage` envelope and the context hash; writes one audit row |
 | `GET /audit/recent?limit=` · `GET /audit/{id}` | Recent retrieval audit rows; one full audit record |
 | `GET /audit/search?correlation_id=&principal=&tool=&entity_id=&since=&until=&limit=&before=` | Search retrieval audit rows, newest first, a page at a time (admin only by default; below) |
@@ -123,6 +123,8 @@ A tool error, such as invalid arguments, an unknown concept, a denied action or 
 The response is `{items, next_cursor}`, where `next_cursor` is `null` on the last page. Each item has the fields of `GET /audit/recent` plus `legal_hold`. A bad value, such as a time without an offset, a Unix timestamp or `since` not before `until`, returns `422`.
 
 `POST /audit/{id}/legal-hold` takes no body and returns `{id, legal_hold: true, changed}`, where `changed` is `false` if the row was already held. A row that isn't in your tenant returns `404`, and an `{id}` that isn't a whole number from 1 to 2⁶³−1, written without a sign or leading zeros, returns `422`.
+
+Every route runs in the caller's tenant (see [`OPERATIONS.md`](./OPERATIONS.md#tenants)): another tenant's entity, concept or edge ID is a `404`, exactly as if it did not exist. A caller whose token names a tenant the deployment does not list gets `403` with `code: tenant_unknown`, and changing the shared relationship vocabulary from any tenant but the deployment tenant gets `403` with `code: vocab_deployment_only`. `POST /search/vector` takes no `tenant` filter; sending one returns `422` with `code: invalid_arguments`.
 
 Both routes return `403` with `code: forbidden` when the policy denies the action, and `503` with `code: policy_unavailable` when the policy can't be evaluated.
 

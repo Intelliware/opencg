@@ -147,6 +147,7 @@ async def ingest_documents(
     docs: Iterable[GitDocument],
     *,
     cfg: openCGConfig,
+    tenant: str,
     max_documents: int | None = None,
     max_chunks: int | None = None,
     run_id: str | None = None,
@@ -166,6 +167,7 @@ async def ingest_documents(
     With `sweep`, a run that wrote every document without hitting a limit then
     tombstones what it did not write.
     """
+    cfg = cfg.for_tenant(tenant)
     run_id = run_id or f"ingest-{uuid.uuid4()}"
     if tracer is None:
         tracer = setup_otel(
@@ -803,6 +805,7 @@ def _chunk_id(doc: GitDocument, ch, ch_index: int, *, is_code: bool) -> str:
 async def run(
     repo_url: str,
     cfg: openCGConfig,
+    tenant: str,
     *,
     max_documents: int | None = None,
     max_chunks: int | None = None,
@@ -816,6 +819,7 @@ async def run(
     return await run_source(
         one_off_git_source(repo_url, classification),
         cfg,
+        tenant,
         transient=True,
         run_id=run_id,
         actor=actor or CLI_ACTOR,
@@ -827,6 +831,7 @@ async def run(
 def run_sync(
     repo_url: str,
     cfg: openCGConfig,
+    tenant: str,
     *,
     max_documents: int | None = None,
     max_chunks: int | None = None,
@@ -842,6 +847,7 @@ def run_sync(
         run(
             repo_url,
             cfg,
+            tenant,
             max_documents=max_documents,
             max_chunks=max_chunks,
             classification=classification,

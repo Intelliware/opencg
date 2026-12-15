@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query, Request
 from opencg_shared import CommunityListResponse, ConceptCommunityResponse
 
+from opencg_pipeline import security
 from opencg_pipeline.graph import communities
 from opencg_pipeline.graph.entitlement import entitle_graph
 
@@ -26,7 +27,7 @@ async def list_communities(
     window: list[str] = []
     if run is not None:
         window = await request.app.state.graph.community_window(
-            tenant=request.app.state.cfg.tenant,
+            tenant=security.tenant_of(request),
             run_id=str(run["run_id"]),
             limit=request.app.state.cfg.graph.communities.list_scan_communities,
         )

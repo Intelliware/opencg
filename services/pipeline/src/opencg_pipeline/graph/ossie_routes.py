@@ -166,7 +166,7 @@ async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict
     for name, count in plan.counts.items():
         span.set_attribute(f"ossie.{name}", count)
 
-    tenant = request.app.state.cfg.tenant
+    tenant = security.tenant_of(request)
     store = request.app.state.graph
     uri = plan.source_uri
     existing = await store.find_ossie_entity(tenant=tenant, source_uri=uri)
@@ -176,6 +176,8 @@ async def _import(request: Request, body: OssieImport, span: trace.Span) -> dict
             "classification": body.classification,
             "source": SOURCE,
             "source_uri": uri,
+            # Not stored yet: it will be written under the caller's tenant.
+            "tenant": tenant,
         }
     ]
     if existing is not None:

@@ -14,6 +14,7 @@ from opencg_ingestion import cli, pipeline_runner, sync
 from opencg_ingestion.connectors.base import stable_entity_id
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.pipeline_runner import IngestionSummary
+from opencg_shared import openCGConfig
 from opencg_shared.logs import configure_logging
 from opentelemetry.sdk.trace import TracerProvider
 
@@ -50,7 +51,7 @@ def test_cli_keeps_stdout_for_the_summary(monkeypatch, restore_root):
         logging.getLogger("opencg_ingestion.pipeline_runner").info("ingesting 1 documents")
         return IngestionSummary(parents=1, chunks=2)
 
-    monkeypatch.setattr(cli, "load_config", lambda: object())
+    monkeypatch.setattr(cli, "load_config", lambda: openCGConfig())
     monkeypatch.setattr(cli, "_telemetry", lambda cfg: None)
     monkeypatch.setattr(cli, "run_sync", fake_run)
     result = CliRunner().invoke(cli.main, ["git", "https://example.com/repo.git"])
@@ -110,7 +111,7 @@ async def test_run_lines_carry_the_run_id_from_clone_to_finish(monkeypatch, line
     monkeypatch.setattr(git, "ingest_repo", fake_repo)
     monkeypatch.setattr(sync, "ingest_documents", fake_ingest)
     await pipeline_runner.run(
-        "https://user:fake-pw@git.example.com/org/repo.git", _cfg(), run_id="ingest-r1"
+        "https://user:fake-pw@git.example.com/org/repo.git", _cfg(), "default", run_id="ingest-r1"
     )
     got = [line for line in lines() if line["logger"] != "opencg_shared.config"]
     assert [line["message"].split(" ")[0] for line in got] == [
@@ -139,7 +140,7 @@ async def test_failed_run_logs_a_failed_finish_line(monkeypatch, lines):
 
     monkeypatch.setattr(git, "ingest_repo", broken_repo)
     with pytest.raises(RuntimeError):
-        await pipeline_runner.run("https://git.example.com/org/repo.git", _cfg())
+        await pipeline_runner.run("https://git.example.com/org/repo.git", _cfg(), "default")
     (last,) = [line for line in lines() if line["logger"] != "opencg_shared.config"]
     assert last["message"] == "ingestion run finished"
     assert last["level"] == "error"

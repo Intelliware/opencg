@@ -88,7 +88,8 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
             clauses.append(
                 f"(name ILIKE ${n} OR owner_name ILIKE ${n} OR EXISTS ("
                 "SELECT 1 FROM opencg.concept_source cs "
-                f"WHERE cs.concept_id = concept.concept_id AND cs.name ILIKE ${n}))"
+                f"WHERE cs.tenant = concept.tenant AND cs.concept_id = concept.concept_id "
+                f"AND cs.name ILIKE ${n}))"
             )
         where = " AND ".join(clauses)
         async with self._require_pool().acquire() as conn:
@@ -142,7 +143,7 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                          FILTER (WHERE ev.entity_id IS NOT NULL), '{}') AS evidence_entity_ids
                 FROM opencg.relationship_edge e
                 JOIN opencg.concept peer
-                  ON peer.concept_id = CASE
+                  ON peer.tenant = e.tenant AND peer.concept_id = CASE
                     WHEN e.from_concept_id = $2 THEN e.to_concept_id
                     ELSE e.from_concept_id
                   END
@@ -280,6 +281,7 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
             params = json.dumps(
                 {
                     "concept_id": concept_id,
+                    "tenant": tenant,
                     "candidate_limit": min(limit * 10, 2000),
                 }
             )
@@ -289,9 +291,9 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                 FROM ag_catalog.cypher(
                   'opencg',
                   $cypher$
-                    MATCH (start:Concept {{concept_id: $concept_id}})
-                          -[edges{relation_pattern}*1..{depth}]-
-                          (peer:Concept)
+                    MATCH (start:Concept {{concept_id: $concept_id, tenant: $tenant}})
+                          -[edges{relation_pattern}*1..{depth} {{tenant: $tenant}}]-
+                          (peer:Concept {{tenant: $tenant}})
                     RETURN DISTINCT peer.concept_id
                     LIMIT $candidate_limit
                   $cypher$,
@@ -377,13 +379,17 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                            cs.entity_id::text, cs.name, cs.description, cs.aliases,
                            cs.symbol_id, cs.symbol_kind, cs.extractor_version,
                            cs.last_seen_at, cs.entity_content_hash, cs.entity_classification,
+                           e.tenant AS entity_tenant,
                            e.content_hash, e.classification, e.source, e.source_uri,
                            e.title AS entity_title, e.parent_entity_id::text AS entity_parent_id,
                            p.title AS parent_title, p.classification AS parent_classification
                     FROM opencg.concept c
-                    LEFT JOIN opencg.concept_source cs ON cs.concept_id = c.concept_id
-                    LEFT JOIN opencg.entity e ON e.entity_id = cs.entity_id
-                    LEFT JOIN opencg.entity p ON p.entity_id = e.parent_entity_id
+                    LEFT JOIN opencg.concept_source cs
+                           ON cs.concept_id = c.concept_id AND cs.tenant = c.tenant
+                    LEFT JOIN opencg.entity e
+                           ON e.entity_id = cs.entity_id AND e.tenant = c.tenant
+                    LEFT JOIN opencg.entity p
+                           ON p.entity_id = e.parent_entity_id AND p.tenant = c.tenant
                     WHERE c.tenant = $1 AND c.concept_id = ANY($2::uuid[])
                     """,
                     tenant,
@@ -413,15 +419,21 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                     SELECT ev.evidence_id, ev.edge_id::text, ev.entity_id::text,
                            ev.confidence, ev.extractor_version, ev.created_at,
                            ev.entity_content_hash, ev.entity_classification, ev.role, ev.span,
+                           e.tenant AS entity_tenant,
                            e.content_hash, e.classification, e.source, e.source_uri,
                            e.title AS entity_title, e.parent_entity_id::text AS entity_parent_id,
                            e.metadata->>'heading_path' AS heading_path,
                            p.title AS parent_title, p.classification AS parent_classification
                     FROM opencg.relationship_evidence ev
-                    JOIN opencg.entity e ON e.entity_id = ev.entity_id
-                    LEFT JOIN opencg.entity p ON p.entity_id = e.parent_entity_id
-                    WHERE ev.edge_id = ANY($1::uuid[])
+                    JOIN opencg.relationship_edge ed
+                           ON ed.edge_id = ev.edge_id AND ed.tenant = $1
+                    JOIN opencg.entity e
+                           ON e.entity_id = ev.entity_id AND e.tenant = $1
+                    LEFT JOIN opencg.entity p
+                           ON p.entity_id = e.parent_entity_id AND p.tenant = $1
+                    WHERE ev.edge_id = ANY($2::uuid[])
                     """,
+                    tenant,
                     edge_ids,
                 )
                 evidence = [dict(row) for row in rows]
@@ -1071,28 +1083,33 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                         duplicate_id = str(duplicate["edge_id"])
                         await conn.execute(
                             """
-                            UPDATE opencg.relationship_evidence
+                            UPDATE opencg.relationship_evidence ev
                             SET edge_id = $1
-                            WHERE edge_id = $2
+                            FROM opencg.entity e
+                            WHERE ev.edge_id = $2
+                              AND e.entity_id = ev.entity_id AND e.tenant = $3
                             """,
                             duplicate_id,
                             edge_id,
+                            tenant,
                         )
                         await conn.execute(
-                            "DELETE FROM opencg.relationship_edge WHERE edge_id = $1",
+                            "DELETE FROM opencg.relationship_edge WHERE tenant = $2 AND edge_id = $1",
                             edge_id,
+                            tenant,
                         )
                         continue
                     updated = await conn.fetchrow(
                         """
                         UPDATE opencg.relationship_edge
                         SET from_concept_id = $2, to_concept_id = $3, updated_at = now()
-                        WHERE edge_id = $1
+                        WHERE tenant = $4 AND edge_id = $1
                         RETURNING *
                         """,
                         edge_id,
                         new_from,
                         new_to,
+                        tenant,
                     )
                     await reflect_edge(
                         conn,
@@ -1105,8 +1122,10 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                         confidence=float(updated["confidence"]),
                     )
 
-                merged_inputs = await _current_source_entities(conn, source_ids)
-                await _move_concept_sources(conn, into_id=into_id, from_ids=source_ids)
+                merged_inputs = await _current_source_entities(conn, tenant, source_ids)
+                await _move_concept_sources(
+                    conn, tenant=tenant, into_id=into_id, from_ids=source_ids
+                )
 
                 into_before = dict(into_row)
                 merged_aliases = list(into_before["aliases"] or [])
@@ -1240,17 +1259,20 @@ async def _edit_lineage(
     )
 
 
-async def _current_source_entities(conn: Any, concept_ids: list[str]) -> dict[str, list[str]]:
+async def _current_source_entities(
+    conn: Any, tenant: str, concept_ids: list[str]
+) -> dict[str, list[str]]:
     """Each concept's current source entities, snapshotted by its merge lineage row."""
     rows = await conn.fetch(
         """
         SELECT cs.concept_id::text, cs.entity_id::text
         FROM opencg.concept_source cs
-        JOIN opencg.entity e ON e.entity_id = cs.entity_id
-        WHERE cs.concept_id = ANY($1::uuid[])
+        JOIN opencg.entity e ON e.entity_id = cs.entity_id AND e.tenant = cs.tenant
+        WHERE cs.tenant = $1 AND cs.concept_id = ANY($2::uuid[])
           AND cs.entity_content_hash = e.content_hash
           AND cs.entity_classification = e.classification
         """,
+        tenant,
         concept_ids,
     )
     out: dict[str, list[str]] = {}
@@ -1311,7 +1333,9 @@ def combine_sources(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return combined
 
 
-async def _move_concept_sources(conn: Any, *, into_id: str, from_ids: list[str]) -> None:
+async def _move_concept_sources(
+    conn: Any, *, tenant: str, into_id: str, from_ids: list[str]
+) -> None:
     """Attach the merged concepts' sources to the target, combining per entity."""
     ids = [into_id, *from_ids]
     rows = await conn.fetch(
@@ -1323,15 +1347,17 @@ async def _move_concept_sources(conn: Any, *, into_id: str, from_ids: list[str])
                (cs.entity_content_hash = e.content_hash
                 AND cs.entity_classification = e.classification) AS current
         FROM opencg.concept_source cs
-        JOIN opencg.entity e ON e.entity_id = cs.entity_id
-        WHERE cs.concept_id = ANY($1::uuid[])
+        JOIN opencg.entity e ON e.entity_id = cs.entity_id AND e.tenant = cs.tenant
+        WHERE cs.tenant = $1 AND cs.concept_id = ANY($2::uuid[])
         FOR UPDATE OF cs
         """,
+        tenant,
         ids,
     )
     combined = combine_sources([dict(row) for row in rows])
     await conn.execute(
-        "DELETE FROM opencg.concept_source WHERE concept_id = ANY($1::uuid[])",
+        "DELETE FROM opencg.concept_source WHERE tenant = $1 AND concept_id = ANY($2::uuid[])",
+        tenant,
         ids,
     )
     for row in combined:
@@ -1343,7 +1369,7 @@ async def _move_concept_sources(conn: Any, *, into_id: str, from_ids: list[str])
               entity_content_hash, entity_classification, first_seen_at, last_seen_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             """,
-            row["tenant"],
+            tenant,
             into_id,
             row["entity_id"],
             row["name"],

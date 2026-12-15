@@ -67,6 +67,7 @@ async def run(
                 "classification": c.classification,
                 "source": c.source,
                 "source_uri": c.source_uri,
+                "tenant": c.tenant,
             }
             for c in candidates
         ],

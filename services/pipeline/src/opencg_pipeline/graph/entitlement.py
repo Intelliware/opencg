@@ -81,6 +81,7 @@ from fastapi import Request
 from opencg_shared.metrics import observe_stage
 from opentelemetry import trace
 
+from opencg_pipeline import security
 from opencg_pipeline.policy import Entitlement, entitle_entities
 
 GRAPH_TOOLS = frozenset(
@@ -562,7 +563,7 @@ async def entitle_graph(
     tracer = getattr(request.app.state, "tracer", None) or trace.get_tracer("opencg.pipeline")
     with tracer.start_as_current_span("pipeline.graph_entitle") as span:
         span.set_attribute("tool", tool)
-        tenant = request.app.state.cfg.tenant
+        tenant = security.tenant_of(request)
         load_kwargs: dict[str, Any] = {"conn": conn} if conn is not None else {}
         heads, sources, evidence = await graph.load_entitlement_inputs(
             tenant=tenant, concept_ids=ids, edge_ids=edge_ids, **load_kwargs
@@ -602,6 +603,7 @@ async def entitle_graph(
                             "classification": row.get("current_classification"),
                             "source": row.get("current_source"),
                             "source_uri": row.get("current_source_uri"),
+                            "tenant": row.get("current_tenant"),
                         },
                     )
                 candidates.setdefault(snapshot_candidate_id(row), row)
@@ -616,7 +618,10 @@ async def entitle_graph(
         t0 = time.perf_counter()
         entitlement = await entitle_entities(
             request,
-            [{**row, "entity_id": eid} for eid, row in candidates.items()],
+            [
+                {**row, "entity_id": eid, "tenant": row.get("tenant") or row.get("entity_tenant")}
+                for eid, row in candidates.items()
+            ],
             tool=tool,
             always=True,
         )

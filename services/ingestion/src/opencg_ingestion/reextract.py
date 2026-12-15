@@ -63,11 +63,13 @@ def is_current(row: dict, version: str) -> bool:
 
 async def reextract_chunks(
     cfg: openCGConfig,
+    tenant: str,
     *,
     source: str | None = None,
     since: datetime | None = None,
     force: bool = False,
 ) -> ReextractSummary:
+    cfg = cfg.for_tenant(tenant)
     chat = build_chat(cfg.endpoint_for("chat")) if cfg.providers.extraction.enabled else None
     if chat is None:
         return ReextractSummary()
@@ -198,12 +200,13 @@ async def chunk_vector(
 
 def reextract_sync(
     cfg: openCGConfig,
+    tenant: str,
     *,
     source: str | None = None,
     since: datetime | None = None,
     force: bool = False,
 ) -> ReextractSummary:
-    return asyncio.run(reextract_chunks(cfg, source=source, since=since, force=force))
+    return asyncio.run(reextract_chunks(cfg, tenant, source=source, since=since, force=force))
 
 
 async def _list_chunks(

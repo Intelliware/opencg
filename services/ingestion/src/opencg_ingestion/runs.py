@@ -72,6 +72,7 @@ class RunStore:
         requested_by: str | None = None,
         source: str | None = None,
         trigger: IngestionRunTrigger = "manual",
+        tenant: str | None = None,
     ) -> IngestionRun:
         sql = f"""
         INSERT INTO opencg.ingestion_run (
@@ -84,7 +85,7 @@ class RunStore:
             row = await conn.fetchrow(
                 sql,
                 uuid4(),
-                self._tenant,
+                tenant or self._tenant,
                 connector,
                 source,
                 repo,
@@ -109,6 +110,7 @@ class RunStore:
         kinds_created: int | None = None,
         kinds_reused: int | None = None,
         concepts_kinded: int | None = None,
+        tenant: str | None = None,
     ) -> IngestionRun | None:
         sql = f"""
         UPDATE opencg.ingestion_run SET
@@ -133,7 +135,7 @@ class RunStore:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 sql,
-                self._tenant,
+                tenant or self._tenant,
                 key,
                 status,
                 parents,
@@ -155,10 +157,11 @@ class RunStore:
         before: str | None = None,
         source: str | None = None,
         status: str | None = None,
+        tenant: str | None = None,
     ) -> tuple[list[IngestionRun], str | None]:
         """Newest first by (started_at, run_id); the second value is the next cursor."""
         clauses = ["tenant = $1"]
-        args: list[Any] = [self._tenant]
+        args: list[Any] = [tenant or self._tenant]
         if before is not None:
             stamp, last_id = decode_cursor(before)
             args += [stamp, last_id]
@@ -180,11 +183,11 @@ class RunStore:
         more = len(rows) > limit
         return runs, encode_cursor(runs[-1].started_at, runs[-1].run_id) if more else None
 
-    async def list_recent(self) -> list[IngestionRun]:
-        runs, _ = await self.list_page(limit=RECENT_LIMIT)
+    async def list_recent(self, tenant: str | None = None) -> list[IngestionRun]:
+        runs, _ = await self.list_page(limit=RECENT_LIMIT, tenant=tenant)
         return runs
 
-    async def recover_interrupted(self) -> list[str]:
+    async def recover_interrupted(self, tenant: str | None = None) -> list[str]:
         """Mark this tenant's queued and running rows `interrupted`; the connector of each."""
         sql = """
         UPDATE opencg.ingestion_run
@@ -193,10 +196,10 @@ class RunStore:
         RETURNING connector
         """
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(sql, self._tenant, INTERRUPTED_ERROR)
+            rows = await conn.fetch(sql, tenant or self._tenant, INTERRUPTED_ERROR)
         return [row["connector"] for row in rows]
 
-    async def prune(self) -> int:
+    async def prune(self, tenant: str | None = None) -> int:
         """Delete finished rows older than the retention; active runs are never deleted."""
         sql = """
         DELETE FROM opencg.ingestion_run
@@ -205,7 +208,7 @@ class RunStore:
            AND status NOT IN ('queued', 'running')
         """
         async with self._pool.acquire() as conn:
-            result = await conn.execute(sql, self._tenant, self._retention_days)
+            result = await conn.execute(sql, tenant or self._tenant, self._retention_days)
         try:
             return int(str(result).rsplit(" ", 1)[-1])
         except ValueError:
