@@ -583,7 +583,7 @@ async def retrieve_core(
         ]
     }
     _annotate_decisions(by_id, reranked, compressed)
-    decisions = [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
+    decisions = _ordered_decisions(by_id, candidates)
     explanation: RetrievalExplanation | None = None
     if explain:
         may_search = await _may_search_audit(state, ident, auth_method)
@@ -904,6 +904,18 @@ def _retriever_versions(cfg: openCGConfig, req: RetrievalRequest) -> dict:
             include_superseded=req.include_superseded,
         ),
     }
+
+
+def _ordered_decisions(by_id: dict[str, dict], candidates: list) -> list[dict]:
+    """One decision per candidate in retrieval order, each with a numeric `score`.
+
+    Not every stage records a score (rerank, supersession and compress drops do not),
+    but `reconstruct` replay treats a decision without one as unverifiable.
+    """
+    for c in candidates:
+        if c.entity_id in by_id:
+            by_id[c.entity_id].setdefault("score", c.score)
+    return [by_id[c.entity_id] for c in candidates if c.entity_id in by_id]
 
 
 def _annotate_decisions(

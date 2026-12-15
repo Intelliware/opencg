@@ -1160,8 +1160,18 @@ assert {alpha, beta, vault} <= ids, ids
 ' "$COMM_A" "$COMM_B" "$COMM_L" || fail "opencg-smoke-legal did not see the pair in one community"
   pass "domain persona: the pair and the confidential concept share a community"
 
-  # Leave no seeded concepts behind (community rows cascade), then refresh the run.
-  psql_value "DELETE FROM opencg.concept WHERE extractor_version = '$COMM_VERSION'" >/dev/null \
+  # Leave no seeded concepts behind, then refresh the run. Edges and concept
+  # links reference concepts without ON DELETE CASCADE, so delete those first
+  # (any edge touching a fixture concept, whoever wrote it); evidence, sources
+  # and community rows cascade.
+  psql_value "
+    DELETE FROM opencg.relationship_edge
+     WHERE from_concept_id IN (SELECT concept_id FROM opencg.concept WHERE extractor_version = '$COMM_VERSION')
+        OR to_concept_id IN (SELECT concept_id FROM opencg.concept WHERE extractor_version = '$COMM_VERSION');
+    DELETE FROM opencg.concept_link
+     WHERE concept_id IN (SELECT concept_id FROM opencg.concept WHERE extractor_version = '$COMM_VERSION');
+    DELETE FROM opencg.concept WHERE extractor_version = '$COMM_VERSION';
+  " >/dev/null \
     || fail "could not remove the community fixture concepts"
   "${COMPOSE[@]}" exec -T ingestion uv run python -m opencg_ingestion.cli detect-communities --force >/dev/null \
     || fail "detect-communities --force after cleanup failed"
