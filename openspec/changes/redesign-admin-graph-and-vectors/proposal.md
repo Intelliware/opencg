@@ -1,3 +1,5 @@
+Roadmap item: [`redesign-admin-graph-and-vectors`](../../../ROADMAP.md#redesign-admin-graph-and-vectors)
+
 ## Why
 
 Roadmap item `redesign-admin-graph-and-vectors` (Now band, outside the benchmark programme). It is the slice of the admin UI redesign that `redesign-admin-ui` (PR #19) left for `/graph` and `/vectors`: those pages got the tokens, the page frame and the small width and label fixes, but not new bodies.
