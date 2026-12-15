@@ -61,5 +61,5 @@
 
 ## 8. Ship
 
-- [ ] 8.1 Commit and push; open the PR (after #46 is merged or with #46 as its base).
+- [x] 8.1 Commit and push; open the PR (after #46 is merged or with #46 as its base). (Done: #72 merged into `development` on 2026-12-14, after #46.)
 - [ ] 8.2 After #46 is archived, `openspec archive add-durable-ingestion-runs` and delete its `ROADMAP.md` item in the same PR.
