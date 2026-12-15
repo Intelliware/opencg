@@ -9,8 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { VocabCreateForm } from "./GraphActions";
-import { GraphConceptPanel } from "./GraphConceptPanel";
-import { GraphExplorer } from "./GraphExplorer";
+import { GraphWorkspace } from "./GraphWorkspace";
 import { listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
 import { authMode } from "@/lib/auth/config";
 import { currentSession } from "@/lib/auth/request";
@@ -86,9 +85,17 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
   return (
     <ConceptPanelProvider>
       <PageHeader {...PAGES.graph} />
-      <GraphConceptPanel tab={tab} canWrite={canWrite} />
-      <div className="space-y-4">
-        <GraphTabs tab={tab} />
+      <GraphWorkspace
+        tab={tab}
+        canWrite={canWrite}
+        initialCommunity={params.community || null}
+        tabs={<GraphTabs tab={tab} />}
+        explorer={{
+          initialFocus: params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null,
+          initialDepth: depth,
+          initialCandidates: includeCandidates,
+        }}
+      >
         {tab === "candidates" ? (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Candidate review</h2>
@@ -110,16 +117,6 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
               </div>
             </div>
           </div>
-        ) : tab === "map" ? (
-          <div>
-            <h2 className="mb-2 text-lg font-semibold">Map</h2>
-            <GraphExplorer
-              initialFocus={params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
-              initialDepth={depth}
-              initialCandidates={includeCandidates}
-              initialCommunity={params.community || null}
-            />
-          </div>
         ) : (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Concepts</h2>
@@ -137,7 +134,7 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
             ) : <p className="text-sm text-muted-foreground">No concepts.</p>}
           </div>
         )}
-      </div>
+      </GraphWorkspace>
     </ConceptPanelProvider>
   );
 }

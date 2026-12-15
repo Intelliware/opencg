@@ -54,13 +54,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("GraphExplorer and the concept panel", () => {
   it("has no inline detail column", async () => {
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
     await screen.findByRole("button", { name: "Ledger" });
     expect(document.querySelector("aside")).toBeNull();
   });
 
   it("opens the panel from a node and refocuses the map on it", async () => {
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "General ledger" }));
     expect(panel.open).toHaveBeenCalledWith("c2", expect.any(HTMLElement));
     await waitFor(() => expect(traversed).toContain("c2"));
@@ -70,16 +70,26 @@ describe("GraphExplorer and the concept panel", () => {
     panel.open.mockImplementation(() => {
       expect(new URLSearchParams(window.location.search).get("focus")).toBe("c2");
     });
-    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "General ledger" }));
     expect(panel.open).toHaveBeenCalled();
   });
 
   it("follows the panel when it walks to another concept", async () => {
-    const view = render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    const view = render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
     await screen.findByRole("button", { name: "Ledger" });
     panel.conceptId = "c2";
-    view.rerender(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} />);
+    view.rerender(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
     await waitFor(() => expect(traversed.at(-1)).toBe("c2"));
+  });
+});
+
+describe("GraphExplorer community view props", () => {
+  it("shows a Back control that calls onCommunityChange(null) in community view", async () => {
+    const onCommunityChange = vi.fn();
+    render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf="c1" onCommunityChange={onCommunityChange} />);
+    const back = await screen.findByRole("button", { name: /neighbourhood|back|map/i });
+    fireEvent.click(back);
+    expect(onCommunityChange).toHaveBeenCalledWith(null);
   });
 });

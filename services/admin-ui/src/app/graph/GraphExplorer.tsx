@@ -15,7 +15,6 @@ import {
   type GraphNode,
   type TraverseData,
 } from "./graph-model";
-import { SHOW_COMMUNITY_EVENT } from "./GraphConceptPanel";
 import { useConceptPanel } from "@/lib/concept-panel";
 import { PolicyUnavailableError, throwIfPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
@@ -96,19 +95,19 @@ export function GraphExplorer({
   initialFocus,
   initialDepth,
   initialCandidates,
-  initialCommunity = null,
+  communityOf,
+  onCommunityChange,
 }: {
   initialFocus: string | null;
   initialDepth: number;
   initialCandidates: boolean;
-  /** A concept id whose whole community the Map opens on (the shared link). */
-  initialCommunity?: string | null;
+  /** The concept whose whole community the Map shows, or null for a neighbourhood. Owned by the parent so the concept panel can switch it. */
+  communityOf: string | null;
+  onCommunityChange: (conceptId: string | null) => void;
 }) {
   const [focus, setFocus] = useState<string | null>(initialFocus);
   const [depth, setDepth] = useState(initialDepth);
   const [includeCandidates, setIncludeCandidates] = useState(initialCandidates);
-  // The concept whose whole community the Map shows, instead of a neighbourhood.
-  const [communityOf, setCommunityOf] = useState<string | null>(initialCommunity);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [data, setData] = useState<TraverseData>({ nodes: [], edges: [] });
   const [error, setError] = useState<string | null>(null);
@@ -197,16 +196,11 @@ export function GraphExplorer({
     if (selectedId && !communityOf) setFocus(selectedId);
   }, [selectedId, communityOf]);
 
-  // "Show community" in the panel asks the map for the whole community.
+  // "Show community" in the panel sets `communityOf`: focus follows it.
   useEffect(() => {
-    const show = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail;
-      setFocus(id);
-      setCommunityOf(id);
-    };
-    window.addEventListener(SHOW_COMMUNITY_EVENT, show);
-    return () => window.removeEventListener(SHOW_COMMUNITY_EVENT, show);
-  }, []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the parent's community choice drives the map's focus
+    if (communityOf) setFocus(communityOf);
+  }, [communityOf]);
 
   const model = useMemo(() => buildGraphModel(data, focus), [data, focus]);
 
@@ -296,13 +290,13 @@ export function GraphExplorer({
   const focusConcept = useCallback(
     (conceptId: string) => {
       setFocus(conceptId);
-      setCommunityOf(null);
+      onCommunityChange(null);
       // The map's focus replaces the current entry first, so Back from the
       // panel's entry lands on the map as it is now.
       syncUrl(conceptId, depth, includeCandidates, null);
       openPanel(conceptId, containerRef.current);
     },
-    [openPanel, depth, includeCandidates],
+    [openPanel, depth, includeCandidates, onCommunityChange],
   );
 
   // In a community view a click opens the panel only, so the view stays on the community.
@@ -349,7 +343,7 @@ export function GraphExplorer({
             {includeCandidates ? "Candidates: on" : "Candidates: off"}
           </Button>
           {communityOf ? (
-            <Button size="sm" variant="outline" onClick={() => setCommunityOf(null)}>
+            <Button size="sm" variant="outline" onClick={() => onCommunityChange(null)}>
               Back to neighbourhood
             </Button>
           ) : null}
