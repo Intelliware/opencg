@@ -351,7 +351,9 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
 
         Returns (concept heads by id, source rows, evidence rows); every source
         and evidence row carries its binding and its entity's current
-        `content_hash`, `classification`, `source` and `source_uri`. With `conn`,
+        `content_hash`, `classification`, `source` and `source_uri`, plus the
+        entity's title and its parent document's id, title and classification
+        (evidence rows also the span and the chunk's heading path). With `conn`,
         the queries run on that connection (a caller's snapshot,
         add-document-links D7); otherwise on one from the pool.
         """
@@ -375,10 +377,13 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                            cs.entity_id::text, cs.name, cs.description, cs.aliases,
                            cs.symbol_id, cs.symbol_kind, cs.extractor_version,
                            cs.last_seen_at, cs.entity_content_hash, cs.entity_classification,
-                           e.content_hash, e.classification, e.source, e.source_uri
+                           e.content_hash, e.classification, e.source, e.source_uri,
+                           e.title AS entity_title, e.parent_entity_id::text AS entity_parent_id,
+                           p.title AS parent_title, p.classification AS parent_classification
                     FROM opencg.concept c
                     LEFT JOIN opencg.concept_source cs ON cs.concept_id = c.concept_id
                     LEFT JOIN opencg.entity e ON e.entity_id = cs.entity_id
+                    LEFT JOIN opencg.entity p ON p.entity_id = e.parent_entity_id
                     WHERE c.tenant = $1 AND c.concept_id = ANY($2::uuid[])
                     """,
                     tenant,
@@ -407,10 +412,14 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                     """
                     SELECT ev.evidence_id, ev.edge_id::text, ev.entity_id::text,
                            ev.confidence, ev.extractor_version, ev.created_at,
-                           ev.entity_content_hash, ev.entity_classification, ev.role,
-                           e.content_hash, e.classification, e.source, e.source_uri
+                           ev.entity_content_hash, ev.entity_classification, ev.role, ev.span,
+                           e.content_hash, e.classification, e.source, e.source_uri,
+                           e.title AS entity_title, e.parent_entity_id::text AS entity_parent_id,
+                           e.metadata->>'heading_path' AS heading_path,
+                           p.title AS parent_title, p.classification AS parent_classification
                     FROM opencg.relationship_evidence ev
                     JOIN opencg.entity e ON e.entity_id = ev.entity_id
+                    LEFT JOIN opencg.entity p ON p.entity_id = e.parent_entity_id
                     WHERE ev.edge_id = ANY($1::uuid[])
                     """,
                     edge_ids,

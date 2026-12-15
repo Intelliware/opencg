@@ -541,10 +541,28 @@ class RelationshipEdge(BaseModel):
     tombstoned_at: datetime | None = None
 
 
+class ConceptSourceRef(BaseModel):
+    """An entitled source of a concept, and the document it belongs to."""
+
+    entity_id: str
+    title: str | None = None
+    document_id: str
+    document_title: str | None = None
+
+
+class EvidenceRef(ConceptSourceRef):
+    """An entitled evidence entity of an edge, with the passage the extractor quoted."""
+
+    source_uri: str | None = None
+    heading_path: str | None = None
+    span: str | None = None
+
+
 class Neighbour(BaseModel):
     edge: RelationshipEdge
     peer: ConceptListItem
     evidence_entity_ids: list[str] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
 
 
 class CommunitySummaryRef(BaseModel):
@@ -574,6 +592,7 @@ class CommunityListResponse(BaseModel):
 
 
 class ConceptDetail(Concept):
+    sources: list[ConceptSourceRef] = Field(default_factory=list)
     neighbours_confirmed: list[Neighbour] = Field(default_factory=list)
     neighbours_candidate: list[Neighbour] = Field(default_factory=list)
     community: CommunitySummaryRef | None = None

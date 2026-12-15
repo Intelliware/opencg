@@ -6,7 +6,15 @@ import { Input } from "@/components/ui/input";
 import { isPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
-export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => void }) {
+export function ConceptSearch({
+  onSelect,
+  inputClassName = "w-48",
+  label = "Search concepts",
+}: {
+  onSelect: (conceptId: string, concept: ConceptListItem) => void;
+  inputClassName?: string;
+  label?: string;
+}) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ConceptListItem[]>([]);
   const [open, setOpen] = useState(false);
@@ -48,8 +56,8 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
     };
   }, [query]);
 
-  function choose(conceptId: string) {
-    onSelect(conceptId);
+  function choose(concept: ConceptListItem) {
+    onSelect(concept.concept_id, concept);
     setQuery("");
     setResults([]);
     setOpen(false);
@@ -59,7 +67,7 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
   return (
     <div className="relative">
       <Input
-        aria-label="Search concepts"
+        aria-label={label}
         data-page-search
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -67,7 +75,7 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(event) => event.key === "Escape" && setOpen(false)}
         placeholder="Search concepts…"
-        className="w-48"
+        className={inputClassName}
       />
       {open ? (
         <ul className="absolute z-10 mt-1 max-h-64 w-64 overflow-auto rounded-md border bg-popover text-sm shadow-md">
@@ -77,7 +85,7 @@ export function ConceptSearch({ onSelect }: { onSelect: (conceptId: string) => v
                 <button
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(concept.concept_id)}
+                  onClick={() => choose(concept)}
                   className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-accent"
                 >
                   <span className="min-w-0 truncate">{concept.name}</span>
