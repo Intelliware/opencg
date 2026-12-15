@@ -528,3 +528,53 @@ def test_audit_replays_metric_registered():
 
     record_audit_replay("reconstruct", "verified")
     assert AUDIT_REPLAYS.labels(mode="reconstruct", outcome="verified")._value.get() == before + 1
+
+
+def test_retrieval_audit_row_replays_as_verified_when_stages_drop_without_scores():
+    """Rerank, supersession and compress drops record no score; the audit row must still verify."""
+    from opencg_pipeline.app import _ordered_decisions
+    from opencg_pipeline.stages.hybrid_retrieval import Candidate
+
+    def cand(eid: str, score: float, text: str) -> Candidate:
+        return Candidate(
+            entity_id=eid,
+            score=score,
+            source="s",
+            source_uri="u",
+            title=None,
+            text=text,
+            classification="internal",
+            via=["dense"],
+        )
+
+    kept = [cand("e1", 0.9, "alpha"), cand("e2", 0.8, "beta")]
+    candidates = [*kept, cand("e3", 0.7, "gamma"), cand("e4", 0.6, "delta")]
+    by_id = {
+        "e1": {
+            "entity_id": "e1",
+            "decision": "include",
+            "score": 0.9,
+            "text_sha256": sha256_text("alpha"),
+        },
+        "e2": {
+            "entity_id": "e2",
+            "decision": "include",
+            "score": 0.8,
+            "text_sha256": sha256_text("beta"),
+        },
+        "e3": {"entity_id": "e3", "decision": "drop", "reason": "rerank_cut", "rerank_score": 0.1},
+        "e4": {"entity_id": "e4", "decision": "drop", "reason": "superseded"},
+    }
+    decisions = _ordered_decisions(by_id, candidates)
+    row = {
+        "vector_snapshot_id": snapshot_fingerprint(
+            "fp", ["c"], [(c.entity_id, c.score) for c in candidates]
+        ),
+        "candidate_decisions": decisions,
+        "final_entity_ids": ["e1", "e2"],
+        "final_context_hash": hash_context(
+            [{"entity_id": c.entity_id, "score": c.score, "text": c.text} for c in kept]
+        ),
+    }
+    result = replay.reconstruct(row, {sha256_text("alpha"): "alpha", sha256_text("beta"): "beta"})
+    assert result.outcome == "verified", result.summary
