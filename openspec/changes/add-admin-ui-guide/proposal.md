@@ -1,3 +1,5 @@
+Roadmap item: [`add-admin-ui-guide`](../../../ROADMAP.md#add-admin-ui-guide)
+
 ## Why
 
 Roadmap item `add-admin-ui-guide` (Now band), from the owner's request of 2026-12-11:

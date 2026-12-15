@@ -1,6 +1,6 @@
 ## Context
 
-The README's `## Admin UI` section is a route table (`/`, `/queries`, `/vectors`, `/entities`, `/ingestion`, `/graph`). `docs/STYLE.md` fixes the README's H2 outline, and `scripts/check-docs.py` enforces it (`README_SECTIONS`), with a 2,500-word cap on prose. The Playwright e2e suite already signs in as `alice` (admin) and `bob` (reader) against the bundled Keycloak, and the demo overlay seeds personas and the pinned Juniper Bay corpus.
+The README's `## Admin UI` section is a route table (`/`, `/queries`, `/vectors`, `/entities`, `/ingestion`, `/graph`, plus the Test pages `/chat` and `/agent`, and `/help`, which covers connecting an AI tool). `docs/STYLE.md` fixes the README's H2 outline, and `scripts/check-docs.py` enforces it (`README_SECTIONS`), with a 2,500-word cap on prose. The Playwright e2e suite already signs in as `alice` (admin) and `bob` (reader) against the bundled Keycloak, and the demo overlay seeds personas and the pinned Juniper Bay corpus.
 
 A preview from `main` on 2026-12-11, against a dev stack in `none` mode, showed the unauthenticated banner on every page, the graph map drawing one node at full canvas size, and a 404 on a query page picked by its audit ID. The script must control all three.
 

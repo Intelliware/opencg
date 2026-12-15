@@ -277,12 +277,13 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-admin-ui-guide
 
-- **Status:** in-progress
+- **Status:** proposed
 - **Size:** M
 - **Capabilities:** release-readiness
 - **Depends on:** none
 - **Source:** owner request (2026-12-11); approved 2026-12-11 to be built after the admin UI redesign (#19) merges
 - **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-admin-ui-guide/proposal.md)
 
 **Problem:** the README lists the admin UI's routes but shows none of it, so a newcomer never sees the audit trail, the knowledge graph or entity lineage. Hand-taken screenshots would go stale as the admin UI changes.
 
