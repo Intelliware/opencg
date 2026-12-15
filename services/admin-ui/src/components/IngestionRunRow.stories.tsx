@@ -43,6 +43,18 @@ export const Failed: Story = {
   },
 };
 
+export const Interrupted: Story = {
+  args: {
+    run: {
+      ...base,
+      finished_at: new Date("2026-06-11T12:05:00Z").toISOString(),
+      status: "interrupted",
+      error:
+        "no terminal status was recorded before the ingestion service stopped; the run may have finished",
+    },
+  },
+};
+
 export const Queued: Story = {
   args: { run: { ...base, status: "queued" } },
 };

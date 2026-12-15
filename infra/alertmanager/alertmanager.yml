@@ -1,0 +1,25 @@
+# Alertmanager configuration for the opt-in observability overlay
+# (add-alerting, design D6).
+#
+# Safe by default: both receivers have no external integrations so nothing
+# leaves the machine until an operator configures their own file via
+# OPENCG__ALERTMANAGER__CONFIG (see docs/OPERATIONS.md § Alerts).
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: default
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - alertname="OpencgAlertingWatchdog"
+      receiver: watchdog
+      repeat_interval: 12h
+
+receivers:
+  - name: default
+  - name: watchdog

@@ -8,7 +8,7 @@ use budget. This stage only enforces the token budget.
 from __future__ import annotations
 
 from opencg_pipeline.stages.hybrid_retrieval import Candidate
-from opencg_pipeline.util import estimate_tokens
+from opencg_pipeline.util import estimate_tokens, sha256_text
 
 
 def run(
@@ -25,10 +25,23 @@ def run(
         tokens = estimate_tokens(c.text, tokens_per_char=tokens_per_char)
         if used + tokens > token_budget:
             decisions.append(
-                {"entity_id": c.entity_id, "decision": "drop", "reason": "budget_exhausted"}
+                {
+                    "entity_id": c.entity_id,
+                    "decision": "drop",
+                    "reason": "budget_exhausted",
+                    "score": c.score,
+                }
             )
             continue
         kept.append(c)
         used += tokens
-        decisions.append({"entity_id": c.entity_id, "decision": "include", "tokens": tokens})
+        decisions.append(
+            {
+                "entity_id": c.entity_id,
+                "decision": "include",
+                "tokens": tokens,
+                "score": c.score,
+                "text_sha256": sha256_text(c.text),
+            }
+        )
     return kept, decisions

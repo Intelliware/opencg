@@ -1,3 +1,5 @@
+Roadmap item: [`redesign-admin-ui`](../../../ROADMAP.md#redesign-admin-ui)
+
 ## Why
 
 Roadmap item `redesign-admin-ui` (Now band), from the owner's request: "make sure the UI for the admin is modern, sleek, and intuitive to use. It should be a delightful experience for anyone that uses it." The owner named Linear as the reference: "Linear UI is a great ui kit to use for the admin interface."

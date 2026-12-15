@@ -62,6 +62,7 @@ KEYCLOAK_ONLY_VARIABLES = (
     "OPENCG__KEYCLOAK__ADMIN_PASSWORD",
     "OPENCG__KEYCLOAK__DB_PASSWORD",
     "OPENCG__SMOKE_LEGAL__CLIENT_SECRET",
+    "OPENCG__SMOKE_PRUNE__CLIENT_SECRET",
     "OPENCG__SMOKE_READER__CLIENT_SECRET",
     "OPENCG__SMOKE__CLIENT_SECRET",
 )
@@ -290,8 +291,8 @@ def keycloak_only_message(names: list[str], environment: str) -> str:
     )
     return (
         f"{', '.join(names)} reached this service, which never uses them: they are the "
-        "bundled Keycloak's secrets and belong in .env.keycloak, not .env (compose loads .env "
-        "into every service). Without the bundled Keycloak, delete these lines from .env; "
+        "bundled Keycloak's secrets and belong in .env.keycloak, which only Keycloak and "
+        "Postgres read, not in .env. Without the bundled Keycloak, delete these lines from .env; "
         f"with it, move them to .env.keycloak. {action} "
         f"(OPENCG__ENVIRONMENT={environment}). See {KEYCLOAK_ENV_MIGRATION_DOC}."
     )

@@ -58,3 +58,30 @@ planning:
     A2: {input: 18000, output: 1500}
     A2b: {input: 18000, output: 1500}
     A3: {input: 18000, output: 1500}
+
+# Public datasets (add-public-benchmarks D4, D6, D11). The sample seed is fixed before
+# any public run; a different seed or size is a different, non-comparable question set.
+public:
+  sample_seed: "2a92ea91cd8c555a"
+  per_type: 100
+  # MultiHop-RAG's categories fill gemma's window, so A1 plans for the whole window
+  # (262,144 tokens less the 16,000-token reserve) instead of a Juniper Bay division.
+  planning:
+    multihop-rag:
+      tokens_per_conversation:
+        A1: {input: 246000, cached_fraction: 0.0, output: 800}
+
+# The `usage-boost` row (add-usage-feedback, design D9). Run it as an A4-onward arm on a
+# freshly reset demo stack: seed development-set feedback with seed_feedback.py, run the
+# usage-score schedule once, then score the evaluation set with
+# OPENCG__RETRIEVAL__USAGE_BOOST__ENABLED=true. The report prints evaluation answer
+# documents that development also rated (overlap); with none the row is "not measurable",
+# not a loss. Running it and recording the ledger entry belong to the follow-up that
+# would flip the default.
+usage_boost:
+  arm: A4-usage-boost
+  stack_env:
+    OPENCG__RETRIEVAL__USAGE_BOOST__ENABLED: "true"
+  seed_feedback:
+    set: dev            # development questions only; the evaluation set is never rated
+    flip_rate: 0.0      # 0.2 for the sensitivity seeding (description only)

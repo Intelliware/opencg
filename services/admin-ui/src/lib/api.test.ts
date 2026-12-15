@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_COOKIE, createSession } from "@/lib/auth/session";
 import { MemoryStore, setSessionStoreForTests } from "@/lib/auth/store";
+import { captureLogLinesForTests } from "@/lib/log";
 
 const cookieJar = new Map<string, string>();
 const requestHeaders = new Headers();
@@ -21,8 +22,18 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth/oidc", () => ({ refreshTokens: vi.fn() }));
 
-const { listEntities, tombstoneEntity, runGit } = await import("./api");
-const { DELETE } = await import("@/app/api/proxy/entities/[id]/route");
+const {
+  listEntities,
+  listEntitySources,
+  topSources,
+  tombstoneEntity,
+  runGit,
+  listGraphConcepts,
+  traverseGraph,
+  getGraphConcept,
+} = await import("./api");
+const { PolicyUnavailableError } = await import("./policy");
+const { DELETE, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
 const graphRoute = await import("@/app/api/proxy/graph/[...path]/route");
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -88,7 +99,12 @@ describe("pipeline calls in oidc mode", () => {
     const res = await graphRoute.POST(req, { params: Promise.resolve({ path: ["edges", "e1", "promote"] }) });
     expect(res.status).toBe(200);
     const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.headers).toEqual({ "content-type": "application/json", authorization: "Bearer alice-token" });
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      authorization: "Bearer alice-token",
+      "x-correlation-id": expect.any(String),
+      traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/),
+    });
   });
 
   it("send the user to sign in again on a pipeline 401 from a page read", async () => {
@@ -115,6 +131,31 @@ describe("pipeline calls in oidc mode", () => {
       action: "tombstone this entity",
       message: "You don't have permission to tombstone this entity.",
     });
+  });
+
+  it("forwards a description edit with the token and passes the pipeline's answer through", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(
+      Response.json({ detail: { code: "invalid_arguments", message: "too long" } }, { status: 422 }),
+    );
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: "New." }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(422);
+    expect((await res.json()).detail.code).toBe("invalid_arguments");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/entities\/e1$/);
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe('{"description":"New."}');
+    expect(sentAuthorization()).toBe("Bearer alice-token");
+  });
+
+  it("names the description edit in a 403 from the entity proxy", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
+    const req = new Request("http://x", { method: "PATCH", body: JSON.stringify({ description: null }) });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "e1" }) });
+    expect(res.status).toBe(403);
+    expect((await res.json()).action).toBe("edit this entity's description");
   });
 
   it("pass a pipeline 503 policy_unavailable on tombstone through with its status and body", async () => {
@@ -156,5 +197,112 @@ describe("pipeline calls in oidc mode", () => {
     await signIn();
     fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
     await expect(runGit("https://github.com/a/b")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("keeps a 503 from runGit as 503 and folds other 5xx into 502", async () => {
+    await signIn();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    await expect(runGit("https://github.com/a/b")).resolves.toMatchObject({ ok: false, status: 503 });
+    fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
+    await expect(runGit("https://github.com/a/b")).resolves.toMatchObject({ ok: false, status: 502 });
+  });
+});
+
+describe("graph reads during a policy outage", () => {
+  const outage = () =>
+    Response.json(
+      { detail: { code: "policy_unavailable", message: "access policy unavailable" } },
+      { status: 503 },
+    );
+
+  it("throw PolicyUnavailableError instead of returning an empty graph", async () => {
+    fetchMock.mockImplementation(async () => outage());
+    await expect(listGraphConcepts({ search: "falcon" })).rejects.toBeInstanceOf(PolicyUnavailableError);
+    await expect(traverseGraph({ conceptId: "c1" })).rejects.toBeInstanceOf(PolicyUnavailableError);
+    await expect(getGraphConcept("c1")).rejects.toBeInstanceOf(PolicyUnavailableError);
+  });
+
+  it("keep other failures as an empty result", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ detail: "boom" }, { status: 503 }));
+    await expect(listGraphConcepts()).resolves.toEqual({ items: [], total: 0 });
+    fetchMock.mockImplementation(async () => Response.json({ detail: "concept not found" }, { status: 404 }));
+    await expect(getGraphConcept("hidden")).resolves.toBeNull();
+  });
+
+  it("pass has_more through on a list", async () => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0, has_more: false, limit: 50, offset: 0 }));
+    await expect(listGraphConcepts()).resolves.toMatchObject({ total: 0, has_more: false });
+  });
+});
+
+describe("entity source counts", () => {
+  it("read GET /entities/sources and map the top five to ranked rows", async () => {
+    const items = [
+      { source: "git", count: 5600 },
+      { source: "confluence", count: 40 },
+      { source: "a b", count: 9 },
+      { source: "d", count: 3 },
+      { source: "e", count: 2 },
+      { source: "f", count: 1 },
+    ];
+    fetchMock.mockResolvedValue(Response.json({ items, total: 5655 }));
+    const sources = await listEntitySources();
+    expect(fetchMock.mock.calls[0][0]).toBe("http://pipeline:8000/entities/sources");
+    expect(sources?.total).toBe(5655);
+    const rows = topSources(sources);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toEqual({ label: "git", value: 5600, href: "/entities?source=git" });
+    expect(rows[2].href).toBe("/entities?source=a%20b");
+  });
+
+  it("return null on a failed read, which maps to no rows", async () => {
+    fetchMock.mockResolvedValue(Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 }));
+    const sources = await listEntitySources();
+    expect(sources).toBeNull();
+    expect(topSources(sources)).toEqual([]);
+  });
+});
+
+describe("pipeline-call log line", () => {
+  let lines: string[];
+  let restore: () => void;
+  beforeEach(() => {
+    lines = [];
+    restore = captureLogLinesForTests(lines);
+  });
+  afterEach(() => restore());
+
+  const callLines = () =>
+    lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.message === "pipeline call");
+
+  it("sends a correlation ID and a sampled traceparent, and logs both without the path", async () => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0, limit: 50, offset: 0 }));
+    await listEntities({ source: "secret-plan" });
+    const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    expect(headers["x-correlation-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    const match = /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/.exec(headers.traceparent ?? "");
+    expect(match).not.toBeNull();
+    const [line] = callLines();
+    expect(line).toMatchObject({
+      level: "info",
+      action: "view entities",
+      method: "GET",
+      status: 200,
+      correlation_id: headers["x-correlation-id"],
+      trace_id: match![1],
+      span_id: match![2],
+    });
+    expect(typeof line!.duration_ms).toBe("number");
+    expect(lines.join("\n")).not.toContain("secret-plan");
+    expect(lines.join("\n")).not.toContain("/entities");
+  });
+
+  it("logs a failed fetch at error", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    await expect(tombstoneEntity("git:repo:secret-plan.md")).resolves.toMatchObject({ status: 502 });
+    const [line] = callLines();
+    expect(line).toMatchObject({ level: "error", action: "tombstone this entity", method: "DELETE", error_type: "TypeError" });
+    expect(line).not.toHaveProperty("status");
+    expect(lines.join("\n")).not.toContain("secret-plan");
   });
 });

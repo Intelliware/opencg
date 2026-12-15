@@ -63,6 +63,24 @@
     --chart-4: 330 74% 48%;
     --chart-5: 199 89% 38%;
 
+    /* Graph communities: a fill and the colour that reads on it, eight pairs */
+    --community-1: 243 75% 50%;
+    --community-2: 173 80% 28%;
+    --community-3: 26 90% 36%;
+    --community-4: 330 74% 44%;
+    --community-5: 199 89% 34%;
+    --community-6: 280 60% 46%;
+    --community-7: 85 70% 26%;
+    --community-8: 0 70% 44%;
+    --community-1-fg: 0 0% 100%;
+    --community-2-fg: 0 0% 100%;
+    --community-3-fg: 0 0% 100%;
+    --community-4-fg: 0 0% 100%;
+    --community-5-fg: 0 0% 100%;
+    --community-6-fg: 0 0% 100%;
+    --community-7-fg: 0 0% 100%;
+    --community-8-fg: 0 0% 100%;
+
     /* shadcn aliases — same names, same meanings */
     --background: var(--bg);
     --foreground: var(--fg);
@@ -128,6 +146,24 @@
     --chart-3: 43 96% 56%;
     --chart-4: 330 81% 70%;
     --chart-5: 199 89% 60%;
+
+    /* Graph communities: a fill and the colour that reads on it, eight pairs */
+    --community-1: 234 89% 74%;
+    --community-2: 172 66% 50%;
+    --community-3: 43 96% 56%;
+    --community-4: 330 81% 70%;
+    --community-5: 199 89% 60%;
+    --community-6: 280 80% 75%;
+    --community-7: 85 60% 52%;
+    --community-8: 0 85% 70%;
+    --community-1-fg: 240 10% 4%;
+    --community-2-fg: 240 10% 4%;
+    --community-3-fg: 240 10% 4%;
+    --community-4-fg: 240 10% 4%;
+    --community-5-fg: 240 10% 4%;
+    --community-6-fg: 240 10% 4%;
+    --community-7-fg: 240 10% 4%;
+    --community-8-fg: 240 10% 4%;
 
     /* shadcn aliases — same names, same meanings */
     --background: var(--bg);

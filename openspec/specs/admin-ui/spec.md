@@ -67,8 +67,8 @@ The admin UI SHALL expose `/ingestion`. The page MUST list configured connectors
 #### Scenario: Connector listing surfaces deferred connectors
 
 - **WHEN** the page renders the connector list
-- **THEN** the git connector appears with `supported = true`
-- **AND** the deferred connectors (`confluence`, `custom-api`, `web`) appear with `supported = false` and a `Reason` tooltip naming the follow-up change
+- **THEN** the git, custom-api and web connectors appear with `supported = true`
+- **AND** the deferred connector (`confluence`) appears with `supported = false` and its reason, naming the follow-up change, shown on the card
 
 ### Requirement: Graph relationship management
 
@@ -174,12 +174,12 @@ The admin UI SHALL present a persistent left sidebar containing the product name
 
 ### Requirement: Overview dashboard at /
 
-The admin UI home page SHALL be an overview dashboard composed exclusively from existing pipeline read endpoints (no new API surface): a row of `StatCard`s (recent query count, entity total, candidate-edge count, supported-connector count), a `BreakdownCard` containing a Tremor chart of recent query activity derived from `/audit/recent`, and a `RankedList` of top sources by entity count. If a value is not derivable from existing endpoints the corresponding card is omitted.
+The admin UI home page SHALL be an overview dashboard composed from pipeline read endpoints: a row of `StatCard`s (recent query count, entity total, candidate-edge count, supported-connector count), a `BreakdownCard` with a Tremor chart of recent query activity from `/audit/recent`, and a `RankedList` of the top five sources by visible entity count from `GET /entities/sources`. A card whose value can't be derived is omitted.
 
 #### Scenario: Dashboard renders from existing endpoints
 
 - **WHEN** an operator opens `/` with the stack running
-- **THEN** the page issues reads only to existing endpoints (audit, entities, graph edges, ingestion connectors) via the existing proxy pattern
+- **THEN** the page issues reads only to pipeline read endpoints (audit, entities, entity sources, graph edges, ingestion connectors)
 - **AND** stat cards, the activity chart, and the ranked list render with live values
 
 #### Scenario: Dashboard degrades gracefully
@@ -187,6 +187,12 @@ The admin UI home page SHALL be an overview dashboard composed exclusively from 
 - **WHEN** one of the underlying reads fails
 - **THEN** the affected card renders an error/empty state
 - **AND** the remaining cards render normally
+
+#### Scenario: Top sources count the whole visible catalogue
+
+- **WHEN** an operator opens `/` and their visible catalogue holds 5,600 entities, all from source `git`
+- **THEN** the top-sources card shows `git` with 5,600
+- **AND** the "Entities" stat card shows 5,600
 
 ### Requirement: Authored dashboard components with stories
 
@@ -571,3 +577,210 @@ The admin UI SHALL run on an exact-pinned Next.js 16 release that includes the f
 
 - **WHEN** the production build runs
 - **THEN** the access gate is defined in `src/proxy.ts` with an exported `proxy` function, no `src/middleware.ts` exists, and the build prints no `middleware` deprecation warning
+
+### Requirement: Graph entitlement e2e coverage
+
+In `oidc` mode the e2e suite SHALL ingest a `confidential:legal` copy of the fixture and check the graph pages as a reader without the `legal` role (`bob`) and a reader with it (`carol`). Searching for the legal run's ID MUST show `bob` no concepts and `carol` the run's concepts. In `none` mode these tests MUST be skipped with a stated reason.
+
+#### Scenario: Reader without the legal role
+
+- **WHEN** `bob` searches `/graph?tab=concepts` for the legal run's ID
+- **THEN** the page lists no concepts
+
+#### Scenario: Reader with the legal role
+
+- **WHEN** `carol` searches for the same run ID
+- **THEN** the legal run's "Smoke catalogue" and "Context windows" concepts are listed and their detail opens
+
+### Requirement: Hidden concepts by URL
+
+Opening a hidden concept by URL, either `/graph?concept_id=<id>` or the map's `/graph?tab=map&focus=<id>`, SHALL render the page as for a concept ID that does not exist: no concept name, detail or neighbourhood, and no error. The e2e suite MUST check both URLs as `bob` in `oidc` mode.
+
+#### Scenario: Detail URL for a hidden concept
+
+- **WHEN** `bob` opens `/graph?concept_id=<legal concept id>`
+- **THEN** the page renders without the concept's name or detail, and without an error
+
+#### Scenario: Map focus URL for a hidden concept
+
+- **WHEN** `bob` opens `/graph?tab=map&focus=<legal concept id>`
+- **THEN** the map shows the same state as for a missing concept ID, with no node or label from the legal run
+
+### Requirement: Graph pages during a policy outage
+
+When a graph read returns `503` with `code = "policy_unavailable"`, the graph pages SHALL show that the access policy is unavailable and show no graph data. They MUST NOT present the outage as an empty result such as "No concepts".
+
+#### Scenario: OPA unavailable
+
+- **WHEN** the pipeline answers `GET /graph/concepts` and `GET /graph/traverse` with `503 policy_unavailable`
+- **THEN** the concepts tab and the map each show a policy-unavailable message and no concepts, edges or nodes
+
+### Requirement: Admin writes report their outcome
+
+Every admin UI write to `/api/proxy/**` SHALL go through one shared client helper. A 2xx response MUST show a success toast naming the action and then refresh the page. Any other response, or no response, MUST show an error toast with the pipeline's message (or a fallback naming the action and status), clear the busy state, and leave the page as it was. A 401 MUST still start sign-in, and a 403 MUST show the permission-denied message.
+
+#### Scenario: Successful promote is confirmed
+
+- **WHEN** an operator clicks "Promote" on a candidate relationship and the proxy answers 200
+- **THEN** a "Relationship promoted" toast appears
+- **AND** the page refreshes and the row leaves the candidate queue
+
+#### Scenario: Pipeline error message is shown
+
+- **WHEN** a write is answered 400 or 404 with `{"detail": "edge not found"}`, or 409 or 422 with `{"detail": {"code": "invalid_arguments", "message": "type is required"}}`
+- **THEN** an error toast shows the pipeline's message
+- **AND** the page does not refresh and the row stays
+
+#### Scenario: Validation error from the request schema
+
+- **WHEN** a write is answered 422 with a FastAPI validation body `{"detail": [{"loc": ["body", "reason"], "msg": "Field required"}]}`
+- **THEN** the error toast shows the field name and "Field required"
+
+#### Scenario: Server error without a JSON body
+
+- **WHEN** a write is answered 500 with an HTML error page, or the request fails before any response
+- **THEN** the error toast reads "Couldn't <action>" with the status, or says the server didn't respond
+- **AND** the control's busy state is cleared
+
+#### Scenario: Expired session on a write
+
+- **WHEN** a write is answered 401
+- **THEN** the browser is sent to sign in and returns to the same page
+
+#### Scenario: Permission denied on a write
+
+- **WHEN** a write is answered 403
+- **THEN** an error toast reads "You don't have permission to <action>."
+- **AND** the page does not refresh
+
+### Requirement: Policy outage message on writes
+
+When a write is answered 503 with `detail.code` equal to `policy_unavailable`, the admin UI SHALL show a fixed message saying permissions couldn't be checked because the policy service is unavailable, that nothing was changed, and to try again. It MUST NOT show the pipeline's `detail.message` for this code. Other 503 responses MUST follow the normal error message rules.
+
+#### Scenario: OPA is down during a promote
+
+- **WHEN** an operator promotes a candidate relationship and the proxy answers 503 `{"detail": {"code": "policy_unavailable", "message": "ConnectError: opa:8181"}}`
+- **THEN** the error toast says the policy service is unavailable and nothing was changed
+- **AND** the toast does not contain "opa:8181"
+- **AND** the row stays in the candidate queue
+
+### Requirement: Proxy routes keep the pipeline's write errors
+
+Admin UI route handlers under `src/app/api/proxy/**` that forward a write SHALL answer with the pipeline's status and JSON body when the pipeline answers a non-2xx other than 401 or 403. They MUST NOT replace it with a generic status. If the pipeline can't be reached, the handler MUST answer 502 with a JSON `error` message.
+
+#### Scenario: Entity tombstone during a policy outage
+
+- **WHEN** the pipeline answers `DELETE /entities/E1` with 503 `policy_unavailable`
+- **THEN** the admin UI route `DELETE /api/proxy/entities/E1` answers 503 with the same JSON body
+- **AND** the entity page shows the policy-outage message
+
+### Requirement: Destructive admin actions are confirmed
+
+Deleting a relationship, tombstoning a concept or an entity, and deprecating a relationship type SHALL first open a shared `ConfirmDialog` built on the vendored Radix dialog, naming what will change. Focus MUST start on Cancel; Cancel, Esc and the close button MUST send nothing. Where the API takes a reason, the dialog MUST offer an optional reason, defaulting to today's fixed text. The browser's `confirm()` MUST NOT be used, and `ConfirmDialog` MUST have stories.
+
+#### Scenario: Cancelling a delete sends nothing
+
+- **WHEN** an operator clicks "Delete" on a candidate relationship and then presses Esc
+- **THEN** the dialog closes and no request is sent
+- **AND** the row stays
+
+#### Scenario: Deprecating with a reason
+
+- **WHEN** an admin clicks "Deprecate" on a relationship type, types "replaced by depends_on" and confirms
+- **THEN** the UI posts `/graph/vocab/{name}/deprecate` with that reason
+- **AND** a "Relationship type deprecated" toast appears
+
+#### Scenario: Confirming with no reason keeps the default
+
+- **WHEN** an operator confirms a concept tombstone with the reason field left empty
+- **THEN** the request carries the existing default reason, so the audit row's reason is never empty
+
+#### Scenario: Entity tombstone uses the dialog
+
+- **WHEN** an operator clicks "Tombstone" on an entity page
+- **THEN** the shared confirmation dialog opens instead of a browser dialog
+- **AND** confirming issues `DELETE /api/proxy/entities/{id}`
+
+### Requirement: Write failure test coverage
+
+The admin UI SHALL have vitest coverage of the shared write helper for 200, 400, 401, 403, 404, 409, 422 (both body shapes), 500 (JSON and non-JSON), 503 `policy_unavailable`, another 503, and a network failure. The Playwright suite MUST include a test that stubs a failed promote and checks the error is shown and the relationship is unchanged.
+
+#### Scenario: Failed promote in the browser
+
+- **WHEN** the e2e test stubs `POST /api/proxy/graph/edges/{id}/promote` to answer 503 `policy_unavailable` and clicks "Promote" on one of the current run's candidates
+- **THEN** the policy-outage toast is visible
+- **AND** the row is still listed
+- **AND** the pipeline still reports the edge as a candidate
+
+### Requirement: Entity descriptions in the entity browser and page
+
+The entity list SHALL show an entity's description as one truncated line under its title, with the full text as a tooltip, and nothing extra when it is null. The entity page SHALL show a Description row, and Document type and Owner rows when present, above the metadata, and SHALL show descriptions under lineage entries. `EntityRow` and `EntityDetail` stories MUST cover both cases.
+
+#### Scenario: Description under the title
+
+- **WHEN** an operator opens `/entities` and a listed entity has a description
+- **THEN** its row shows the title with the description on a muted line beneath it
+
+#### Scenario: No description
+
+- **WHEN** a listed entity's description is null
+- **THEN** its row shows the title only, with no empty placeholder line
+
+#### Scenario: Entity page fields
+
+- **WHEN** an operator opens `/entities/{id}` for a document with a description, `doc_type` `policy` and an owner
+- **THEN** the page shows Description, Document type `policy` and Owner rows above the metadata JSON
+- **AND** each chunk listed under the document shows its own description when it has one
+
+#### Scenario: Stories cover both states
+
+- **WHEN** Storybook builds
+- **THEN** `EntityRow` and `EntityDetail` each have a story with a description and one without
+
+### Requirement: Editing a description on the entity page
+
+For an admin, the entity page's Description row SHALL offer Edit, which turns it into a text area with a 300-character counter, Save and Cancel, and SHALL offer "Reset to the document's own text" when the description was edited. The row SHALL note who edited it and when. Saving MUST go through the shared admin write helper and a proxy route, and MUST show the helper's error on failure. Readers MUST NOT see Edit.
+
+#### Scenario: Admin edits and saves
+
+- **WHEN** an admin edits a document's description on `/entities/{id}` and saves
+- **THEN** the row shows the new text and "Edited by <principal> on <date>"
+- **AND** a reload shows the same text
+
+#### Scenario: Reader sees no edit control
+
+- **WHEN** a reader opens the same page
+- **THEN** the Description row has no Edit button
+
+#### Scenario: Edited description differs from the document
+
+- **WHEN** an edited description differs from `metadata.description_derived`
+- **THEN** the row shows the document's own text beneath it, labelled, with "Reset to the document's own text"
+
+### Requirement: Source status on the ingestion page
+
+Each connector card on `/ingestion` SHALL list the connector's configured sources from `GET /ingestion/connectors`, each with its name, a status badge, its last run time and status, its next run time, and, when its error count is above zero, the count with the last error as a tooltip. A connector with no sources MUST render as before. `ConnectorCard` MUST keep a `*.stories.tsx` neighbour with stories for healthy, retrying and failed sources.
+
+#### Scenario: Sources shown on the card
+
+- **WHEN** `/ingestion` renders and the git connector has a `handbook` source with `status = "scheduled"` and a `next_run_at`
+- **THEN** the git card lists `handbook` with a `scheduled` badge and its next run time
+
+#### Scenario: Failing source shows its errors
+
+- **WHEN** a source has `status = "failed"`, `error_count = 3` and a `last_error`
+- **THEN** its row shows a `failed` badge and `3 errors`, with the last error as the tooltip
+
+#### Scenario: Connector without sources
+
+- **WHEN** a connector has `sources = []`
+- **THEN** its card shows its name, its supported or deferred badge and its reason or last-run summary, as before
+
+### Requirement: Scheduled runs in the recent-runs list
+
+A run in the `/ingestion` recent-runs list that has no repository MUST show its source name where the repository would be.
+
+#### Scenario: Scheduled run without a repository
+
+- **WHEN** the recent-runs list contains a run with `source = "handbook"` and no `repo`
+- **THEN** its row shows `handbook` where the repository would be

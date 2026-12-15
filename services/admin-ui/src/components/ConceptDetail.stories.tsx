@@ -57,3 +57,11 @@ export const Empty: Story = {
   args: { concept: { ...concept, description: undefined, neighbours_confirmed: [], neighbours_candidate: [] } },
 };
 export const Candidate: Story = { args: { concept: { ...concept, state: "candidate" } } };
+export const InCommunity: Story = {
+  args: {
+    concept: { ...concept, community: { id: "k1", label: "Section parsing", size: 12 } },
+    communitySummary: "Functions that parse and level document sections.",
+    onShowCommunity: () => {},
+  },
+};
+export const NotInCommunity: Story = { args: { concept: { ...concept, community: null } } };

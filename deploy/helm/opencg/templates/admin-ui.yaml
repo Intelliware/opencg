@@ -1,0 +1,28 @@
+{{- define "opencg.adminui.env" -}}
+{{ include "opencg.forcedEnv" . }}
+{{ include "opencg.oidcEnv" . }}
+- name: OPENCG__ADMIN_UI__PUBLIC_URL
+  value: {{ .Values.adminUi.publicUrl | quote }}
+- name: OPENCG__MCP__PUBLIC_URL
+  value: {{ .Values.mcpServer.publicUrl | quote }}
+- name: OPENCG__ADMIN_UI__OIDC__CLIENT_ID
+  value: {{ .Values.adminUi.oidc.clientId | quote }}
+- name: OPENCG__PIPELINE__URL
+  value: {{ include "opencg.url" (dict "root" . "name" "pipeline") | quote }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET" "ref" .Values.adminUi.oidc.clientSecret "label" "adminUi.oidc.clientSecret") }}
+{{- include "opencg.secretEnv" (dict "name" "OPENCG__VALKEY__URL" "ref" .Values.valkey.urlSecret "label" "valkey.urlSecret") }}
+{{- include "opencg.settingsEnv" (dict "root" . "svc" "adminUi") }}
+{{- end -}}
+{{ include "opencg.workload" (dict
+  "root" .
+  "component" "admin-ui"
+  "image" (include "opencg.image" (dict "root" . "name" "admin-ui"))
+  "uid" 1000
+  "port" 3000
+  "replicas" .Values.adminUi.replicas
+  "resources" .Values.adminUi.resources
+  "env" (include "opencg.adminui.env" .)
+  "mounts" "- { name: next-cache, mountPath: /app/services/admin-ui/.next/cache }"
+  "volumes" "- name: next-cache\n  emptyDir: { sizeLimit: 256Mi }"
+  "live" "/api/healthz"
+  "ready" "/api/healthz") }}

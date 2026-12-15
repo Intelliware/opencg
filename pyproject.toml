@@ -21,6 +21,7 @@ members = [
   "packages/shared-py",
   "services/pipeline",
   "services/ingestion",
+  "services/projector",
 ]
 # The benchmark harness is its own uv project with its own lockfile, so no
 # service image depends on it (add-benchmark-harness, design D1).

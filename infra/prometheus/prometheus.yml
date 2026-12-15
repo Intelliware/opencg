@@ -9,16 +9,34 @@ global:
   scrape_timeout: 10s
   evaluation_interval: 15s
 
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: pipeline
     static_configs:
       - targets: ["pipeline:8000"]
+
+  # The projector sidecar (add-vector-projection); only runs in the dev profile.
+  - job_name: projector
+    static_configs:
+      - targets: ["projector:8000"]
 
   # Ingestion serves a multiprocess registry, so one-shot CLI runs
   # (`make ingest-git`, the smoke) are counted too.
   - job_name: ingestion
     static_configs:
       - targets: ["ingestion:8100"]
+
+  # The enrichment worker: a single process with its own registry.
+  - job_name: enrichment-worker
+    static_configs:
+      - targets: ["enrichment-worker:8190"]
 
   # The MCP server's HTTP port; /metrics needs no bearer token.
   - job_name: mcp-server
@@ -34,6 +52,14 @@ scrape_configs:
     static_configs:
       - targets: ["tempo:3200"]
 
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

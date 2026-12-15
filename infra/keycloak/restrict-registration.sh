@@ -32,6 +32,7 @@ broker
 opencg-admin-ui
 opencg-smoke
 opencg-smoke-legal
+opencg-smoke-prune
 opencg-smoke-reader
 realm-management
 security-admin-console'
@@ -173,12 +174,12 @@ printf '%s\n' "$expected" | while IFS= read -r want; do
 done
 
 # --- A realm imported in dev or test ----------------------------------------------
-# The three smoke clients and the users infra/keycloak/realm-opencg-dev-users.json
+# The four smoke clients and the users infra/keycloak/realm-opencg-dev-users.json
 # seeds exist only in a realm imported in dev or test, with public secrets. A
 # seeded user is matched by username or by email, since either may have been
 # edited while the dev-only password stayed.
 dev=""
-for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal; do
+for smoke in opencg-smoke opencg-smoke-reader opencg-smoke-legal opencg-smoke-prune; do
 	LC_ALL=C grep -qx "[^$sep]*$sep$smoke${sep}true" "$work/clients" && dev="$dev client $smoke (enabled),"
 done
 for user in alice bob carol; do

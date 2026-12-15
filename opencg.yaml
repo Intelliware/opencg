@@ -58,11 +58,45 @@ providers:
     base_url: https://ollama.com
     model: gemma4:31b
     api_key: null
+  # The cross-encoder for the rerank stage (retrieval.rerank). The `reranker`
+  # compose service serves it on the compose network only, under the `rerank`
+  # profile (`make up-d RERANK=1`). `llama-cpp` is the label for metrics and pricing.
+  rerank:
+    provider: llama-cpp
+    base_url: http://reranker:8080
+    model: bge-reranker-v2-m3
+    api_key: null
+  # Intent classification's own endpoint, used only with retrieval.intent.enabled.
+  # Every query goes here; keep it local to keep queries inside the deployment.
+  # intent:
+  #   provider: ollama
+  #   base_url: http://ollama:11434
+  #   model: gemma3:4b
+  #   api_key: null
   extraction:
     enabled: true
     min_confidence: 0.6
     timeout_seconds: 30
     chat_qps: null
+
+graph:
+  # Concept kinds (docs/OPERATIONS.md, "Concept kinds"). Each key can be set with
+  # OPENCG__GRAPH__ONTOLOGY__<KEY>. Induction also needs providers.extraction.enabled.
+  ontology:
+    induction_enabled: true
+    # Per chunk classification: a run must first create this many concepts from
+    # chunks of one classification before induction runs for it.
+    min_new_concepts: 20
+    sample_chunks: 40
+    sample_tokens: 8000
+    max_kinds_per_run: 15
+    # Cosine similarity at which a proposed kind reuses an existing one.
+    kind_similarity: 0.85
+    # Kinds offered to the extractor per chunk.
+    kinds_per_chunk: 8
+    # annotate: an unknown kind name becomes a candidate kind.
+    # strict: only confirmed kinds are assigned.
+    grounding: annotate
 
 retrieval:
   default_top_k: 20
@@ -79,6 +113,21 @@ retrieval:
     query_prefix: true
     document_profile: true   # embedded text and titles; read at ingest time, so re-ingest after changing it
     entitle_backfill: true
+  # Stage 5, off until the benchmark keeps it. Turn on per stack in .env with
+  # OPENCG__RETRIEVAL__RERANK__ENABLED / OPENCG__RETRIEVAL__COMPRESSION__ENABLED;
+  # rerank also needs the reranker service (make up-d RERANK=1). docs/OPERATIONS.md.
+  rerank:
+    enabled: false
+    candidates: 20        # the reranker scores max(top_k, candidates) allowed candidates
+    max_chars: 2000       # each candidate's text is cut to this for scoring only
+    timeout_seconds: 30   # past this, retrieval falls back to fused order
+  compression:
+    enabled: false
+  # Reorder entitled candidates by the usage score from user feedback (a retrieval
+  # change). Off until the `usage-boost` benchmark row is kept.
+  usage_boost:
+    enabled: false
+    weight: 0.2           # 1 + weight x (2 x usage - 1): 0.8x to 1.2x
   # Answerability coverage: which query terms the returned fragments contain, and
   # how strongly they match, in the response and the MCP result the model reads.
   # No model call. Off until its benchmark row is kept.
@@ -87,6 +136,26 @@ retrieval:
     min_term_coverage: 0.5   # below this share of supported terms, the level is weak
     min_dense_score: 0.5     # cosine; below this best dense score, weak (null turns it off)
     max_terms: 32
+  # Stage 2, intent classification: a chat model picks one label and the plan
+  # table below turns it into leg weights. Off until its benchmark row is kept.
+  # Needs providers.intent (no fallback to providers.chat); docs/OPERATIONS.md.
+  intent:
+    enabled: false
+    timeout_seconds: 5      # past this, retrieval uses the default plan
+    max_query_chars: 2000   # a longer query skips the model
+    rules: []               # ordered; e.g. - {pattern: '\w+\.\w+\(|::|\.py\b', intent: code}
+    sources: {}             # source label -> one-line description; a soft boost, never a filter
+    source_boost: 1.5
+    plans:
+      lookup: {dense: 0.7, keyword: 1.3, graph_depth: 0}
+      conceptual: {dense: 1.3, keyword: 0.7, graph_depth: 0}
+      code: {dense: 0.8, keyword: 1.2, graph_depth: 0}
+      relational: {dense: 1.0, keyword: 1.0, graph_depth: 1}
+      general: {dense: 1.0, keyword: 1.0, graph_depth: 0}
+  # Leave superseded document versions (declared in front matter) out of retrieval,
+  # unless a request asks for history. Off ignores declared versions.
+  supersession:
+    enabled: true
 
 # Structured-data routing: when coverage is weak and the question asks for figures,
 # point the agent at an external MCP server (hint) or ask it as the caller (forward).
@@ -119,8 +188,16 @@ embeddings:
     document_template: "{title}\n{heading_path}\n\n{text}"
 
 audit:
-  # Retention in days. 0 disables pruning.
+  # Retention in days for the audit partition report. openCG never drops audit
+  # data; pass this value to `opencg.audit_partitions(<retention_days>)` when
+  # you follow the retention procedure in docs/OPERATIONS.md. 0 marks nothing as
+  # past retention.
   retention_days: 90
+  partitions:
+    # Weekly UTC partitions pre-created ahead of the current week (0-52).
+    weeks_ahead: 4
+    # Hours between scheduled partition maintenance runs (>= 1).
+    check_interval_hours: 24
 
 observability:
   # Cost estimation. USD per 1,000 tokens, keyed by the endpoint's `provider`
@@ -135,6 +212,12 @@ observability:
       output_usd_per_1k: 0
       source: compose-local Ollama container; no per-token charge
       as_of: 2026-11-12
+    - provider: llama-cpp
+      model: bge-reranker-v2-m3
+      input_usd_per_1k: 0
+      output_usd_per_1k: 0
+      source: compose-local llama.cpp reranker container; no per-token charge
+      as_of: 2026-12-10
     # Ollama Cloud publishes per-token rates (USD per million; divided by 1,000
     # here). Standard (peak) input and output rates; cached-input and off-peak
     # discounts are not modelled. The price list names Gemma 4 `gemma4`; Ollama
@@ -276,7 +359,109 @@ observability:
 telemetry:
   otlp_endpoint: http://otel-collector:4318
   service_namespace: opencg
+  export_logs: false  # the observability overlay turns it on (Loki)
+
+# The projector sidecar behind the map on /vectors (docs/OPERATIONS.md).
+projector:
+  url: http://projector:8000
+  timeout_s: 10
 
 ingestion:
   git:
     repos: []  # populated at runtime via the ingestion CLI or admin UI
+  # A model-written understanding of each document, at most 100 words, sent to
+  # providers.chat (the whole body up to max_input_tokens). Regenerated only when
+  # the document, the model or the prompt changes. `enabled: false` turns it off.
+  understanding:
+    enabled: true
+    max_input_tokens: 6000
+    timeout_seconds: 60
+    max_words: 100  # capped at 100
+  scheduler:
+    enabled: true
+  runs:
+    retention_days: 90  # run history older than this is deleted (1 to 3650)
+  # Configured sources, each with its connector, classification and optional
+  # schedule. See docs/OPERATIONS.md (Configured sources). For example:
+  #   - name: handbook
+  #     connector: git
+  #     classification: internal
+  #     schedule: {every_minutes: 60}
+  #     options: {repo_url: https://github.com/<org>/<repo>}
+  #   - name: policy-register
+  #     connector: custom-api
+  #     secrets: {api_token: {env: OPENCG_SOURCE_POLICY_TOKEN}}
+  #     options:
+  #       url: https://<host>/api/v1/policies
+  #       auth: {header: Authorization, secret: api_token, prefix: "Bearer "}
+  #       records: "$.items[*]"
+  #       fields: {id: "$.id", title: "$.title", body: "$.content"}
+  #   - name: handbook-site
+  #     connector: web
+  #     classification: internal
+  #     schedule: {every_minutes: 1440}
+  #     options:
+  #       start_urls: [https://docs.example.com/handbook/]
+  #       max_pages: 500
+  sources: []
+
+graph:
+  # Links Markdown documents declare, imported at ingest as confirmed links
+  # (front-matter references by `id`, and relative Markdown links). Read
+  # through GET /graph/lookup and the MCP tool opencg/lookup_graph.
+  document_links:
+    enabled: true          # OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED
+    markdown_links: true   # OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS
+    front_matter_keys:     # front-matter key -> link type (refers_to or related_to)
+      refers_to: refers_to
+      related: related_to
+
+# Background enrichment worker (`enrichment-worker` service): a freshness sweep
+# and relationship inference over recently changed documents. Every key has an
+# OPENCG__ENRICHMENT__... override, for example OPENCG__ENRICHMENT__INFERENCE__ENABLED.
+enrichment:
+  enabled: true
+  stream:
+    visibility_timeout_seconds: 300   # a delivered entry not acked in this time is reclaimed
+    max_attempts: 3                   # deliveries before an entry is given up on
+  freshness:
+    interval_minutes: 60
+    stale_after_days: 30              # "not re-verified by its source within this many days"
+    per_source: {}                    # e.g. { git: 14 }
+  inference:
+    enabled: false                    # spends chat tokens: turn on deliberately
+    interval_hours: 24
+    recent_hours: 48
+    max_documents_per_run: 200
+    max_concepts: 40
+    timeout_seconds: 60
+
+# User feedback (`submit_feedback`) and the usage score the worker computes from it.
+# Every key has an OPENCG__USAGE__... override.
+usage:
+  feedback:
+    max_age_hours: 168      # a rating must describe a retrieval this recent
+  score:
+    interval_minutes: 15
+    window_days: 90         # only each rater's latest rating inside this window counts
+    min_raters: 3           # distinct raters before an entity gets a score
+
+# Answer sandbox: the admin UI's Chat page (POST /sandbox/chat) and Agent page
+# (POST /sandbox/agent). Both use providers.chat; without a configured chat
+# provider they answer 503. Limits are per principal; the actions `sandbox.chat`
+# and `sandbox.agent` are granted in OPA data.
+sandbox:
+  enabled: true
+  turns_per_hour: 30
+  max_tool_calls: 4
+  max_history_turns: 6
+  max_question_chars: 2000
+  max_history_chars: 20000
+  # The Agent page (POST /sandbox/agent, action `sandbox.agent`): a run costs several
+  # questions' worth of tokens, so its limits are separate.
+  agent_runs_per_hour: 10
+  agent_max_tool_calls: 12   # at most 24; submit_report is free
+  agent_max_seconds: 180
+  max_goal_chars: 1000
+  max_input_chars: 20000
+  max_agents: 20            # downstream agents a run may list

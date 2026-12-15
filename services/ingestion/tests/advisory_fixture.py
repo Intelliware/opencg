@@ -233,6 +233,17 @@ class _Conn:
     async def execute(self, sql: str, *args: object) -> None:
         self.statements.append((sql, args))
 
+    async def fetch(self, sql: str, *args: object) -> list:
+        self.statements.append((sql, args))
+        return []
+
+    async def fetchrow(self, sql: str, *args: object) -> None:
+        self.statements.append((sql, args))
+
+    async def fetchval(self, sql: str, *args: object) -> int:
+        self.statements.append((sql, args))
+        return 1  # a lineage row's provenance_id
+
     def transaction(self) -> _Conn:
         return self
 
@@ -268,7 +279,12 @@ async def _ingest(fixture: Fixture) -> Outcome:
         chunks, graph = await pipeline_runner._extract_code(_Tracer(), doc, path)
         if graph is not None:
             await write_code_graph(
-                catalog=catalog, tenant="t", file_entity_id=doc.entity_id, graphify_result=graph
+                catalog=catalog,
+                tenant="t",
+                file_entity_id=doc.entity_id,
+                graphify_result=graph,
+                content_hash=doc.content_hash,
+                classification="internal",
             )
         places = {
             "graph nodes or edges": json.dumps(graph, default=str),

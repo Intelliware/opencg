@@ -62,6 +62,18 @@ fi
 if [ "${SMOKE_OBS:-0}" = "1" ]; then
   COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.observability.yml")
 fi
+if [ -n "${SMOKE_COMPOSE_EXTRA:-}" ]; then
+  # Space-separated compose override files, applied after every other overlay
+  # (used by tests/smoke/obs-negative.sh).
+  read -r -a _smoke_extras <<<"$SMOKE_COMPOSE_EXTRA"
+  for _smoke_extra in "${_smoke_extras[@]}"; do
+    case "$_smoke_extra" in
+      /*) COMPOSE+=(-f "$_smoke_extra") ;;
+      *)  COMPOSE+=(-f "$ROOT/$_smoke_extra") ;;
+    esac
+  done
+  unset _smoke_extra _smoke_extras
+fi
 COMPOSE+=(--env-file "$ROOT/.env" --profile dev)
 # The bundled Keycloak's secrets: compose reads them only to fill in variables.
 # Added only when the file exists (compose exits on a missing --env-file);
@@ -156,6 +168,70 @@ check_keycloak_secret_isolation() {
   return "$status"
 }
 
+# check_service_env: the container of every running service in the compose
+# configuration holds only the variables its image sets or its compose
+# `environment:` gives a value (an unset bare key gives none), and holds every one
+# compose gives a value. A mismatch means a stale container. Orphans from another
+# overlay are skipped; all four openCG services must be judged. A HOSTNAME the
+# container holds is allowed: Docker sets it, and it is never a secret. Names
+# only: compose's resolved configuration, values included, goes straight into a
+# filter on stdin that prints `service<TAB>name`.
+check_service_env() {
+  local expected services svc id image image_names names allowed valued hit judged="" status=0
+  expected="$(
+    set -o pipefail
+    "${COMPOSE[@]}" config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin).get("services") or {}
+for service, spec in services.items():
+    env = spec.get("environment") or {}
+    if isinstance(env, list):
+        env = {item.split("=", 1)[0]: ("=" in item) or None for item in env}
+    print(service, "", sep="\t")
+    for key, value in env.items():
+        if value is not None:
+            print(service, key, sep="\t")
+'
+  )" || { echo "could not read the compose configuration" >&2; return 1; }
+  services="$("${COMPOSE[@]}" ps --services --status running)" ||
+    { echo "could not list the running services" >&2; return 1; }
+  while IFS= read -r svc; do
+    printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s { f = 1 } END { exit !f }' || continue
+    judged+="$svc"$'\n'
+    names="$(container_env_names "$svc")" || return 1
+    id="$("${COMPOSE[@]}" ps -q "$svc" | head -n 1)"
+    image="$(docker inspect --format '{{.Image}}' "$id")" ||
+      { echo "could not read the image of $svc's container" >&2; return 1; }
+    image_names="$(
+      set -o pipefail
+      docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" |
+        sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'
+    )" || { echo "could not read the image environment of $svc" >&2; return 1; }
+    valued="$(printf '%s\n' "$expected" | awk -F'\t' -v s="$svc" '$1 == s && $2 != "" { print $2 }' | LC_ALL=C sort -u)"
+    allowed="$(printf '%s\n' "$valued" "$image_names" HOSTNAME | LC_ALL=C sort -u)"
+    hit="$(LC_ALL=C comm -23 <(printf '%s\n' "$names") <(printf '%s\n' "$allowed") | sed '/^$/d')"
+    if [ -n "$hit" ]; then
+      echo "$svc holds variables neither its compose environment nor its image sets: $(printf '%s' "$hit" | tr '\n' ' ')" >&2
+      status=1
+    fi
+    hit="$(LC_ALL=C comm -23 <(printf '%s\n' "$valued") <(printf '%s\n' "$names") | sed '/^$/d')"
+    if [ -n "$hit" ]; then
+      echo "$svc lacks variables its compose environment gives it (a stale container; run make up-d): $(printf '%s' "$hit" | tr '\n' ' ')" >&2
+      status=1
+    fi
+  done <<<"$services"
+  for svc in pipeline ingestion mcp-server admin-ui; do
+    case $'\n'"$judged" in
+      *$'\n'"$svc"$'\n'*) ;;
+      *)
+        echo "$svc is not running, so its environment can't be checked" >&2
+        status=1
+        ;;
+    esac
+  done
+  return "$status"
+}
+
 # ---------------------------------------------------------------------------
 # Tokens (oidc mode). Client-credentials grant against the bundled Keycloak's
 # host-published port; the token's `iss` is the public issuer the services
@@ -175,6 +251,7 @@ client_secret_var() {
     opencg-smoke) echo OPENCG__SMOKE__CLIENT_SECRET ;;
     opencg-smoke-reader) echo OPENCG__SMOKE_READER__CLIENT_SECRET ;;
     opencg-smoke-legal) echo OPENCG__SMOKE_LEGAL__CLIENT_SECRET ;;
+    opencg-smoke-prune) echo OPENCG__SMOKE_PRUNE__CLIENT_SECRET ;;
     *) return 1 ;;
   esac
 }
@@ -431,6 +508,7 @@ fixture_ingest() {
   local max_documents max_chunks
   if [ "$mode" = "stub" ]; then
     args+=(
+      -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama
       -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434
       -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama
       -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat
@@ -450,6 +528,25 @@ fixture_ingest() {
     --classification "$classification"
 }
 
+# fixture_new RUN_ID, fixture_put RUN_ID NAME CONTENT, fixture_commit RUN_ID:
+# build a small fixture repository file by file (the document-link fixtures).
+fixture_new() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'rm -rf "$1" && mkdir -p "$1"' sh "$(fixture_dir "$1")"
+}
+fixture_put() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c 'printf "%s\n" "$3" >"$1/$2"' sh "$(fixture_dir "$1")" "$2" "$3"
+}
+fixture_commit() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    git -C "$1" init -q
+    git -C "$1" config user.name "openCG Smoke"
+    git -C "$1" config user.email "smoke@localhost"
+    git -C "$1" add .
+    git -C "$1" commit -qm "smoke fixture"
+  ' sh "$(fixture_dir "$1")"
+}
+
 # fixture_add_phrase RUN_ID: append a privileged-legal line carrying the copy's
 # run token to the fixture's README and commit, for the confidential:legal copy.
 fixture_add_phrase() {
@@ -462,6 +559,22 @@ fixture_add_phrase() {
     git -C "$1" rev-parse HEAD
   ' sh "$(fixture_dir "$1")" "$(fixture_token "$1")")" || return
   fixture_register "$1" "$(tail -n 1 <<<"$revision")"
+}
+
+# fixture_add_versions RUN_ID PHRASE: add a superseded and a current version of one
+# document, declared in front matter, with PHRASE so retrieval can single them out.
+fixture_add_versions() {
+  "${COMPOSE[@]}" exec -T ingestion sh -c '
+    set -eu
+    printf "%s\n" "---" "id: smoke-fee-schedule-v1" "version: 1" \
+      "superseded_by: smoke-fee-schedule" "---" "# Smoke fee schedule (superseded)" "" \
+      "The $2 returned-item fee was 13 dollars." >"$1/fee-schedule-v1.md"
+    printf "%s\n" "---" "id: smoke-fee-schedule" "version: 2" \
+      "supersedes: [smoke-fee-schedule-v1]" "---" "# Smoke fee schedule" "" \
+      "The $2 returned-item fee is 15 dollars." >"$1/fee-schedule.md"
+    git -C "$1" add fee-schedule-v1.md fee-schedule.md
+    git -C "$1" commit -qm "two versions"
+  ' sh "$(fixture_dir "$1")" "$2"
 }
 
 # fixture_remove RUN_ID: delete the fixture copy (catalogue rows stay; every
@@ -507,6 +620,7 @@ PRUNE_TENANT=""
 PRUNE_COLLECTION=""
 PRUNE_QDRANT_URL=""
 PRUNE_AUTH_MODE=""
+PRUNE_CLIENT=opencg-smoke
 
 # _prune_settings: tenant, Qdrant URL and collection prefix from the running
 # pipeline's load_config(), and its auth mode from OPENCG__AUTH__MODE (default
@@ -670,15 +784,39 @@ _prune_tombstone() {
 }
 
 _prune_tombstone_batch() {
-  local kind="$1" batch="$2" file
+  local kind="$1" batch="$2" file hidden="" count direct=0
   shift 2
-  local header=()
+  local header=() extra=()
   if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
-    file="$(auth_header_file opencg-smoke)" || return 1
+    file="$(auth_header_file "$PRUNE_CLIENT")" || return 1
     header=(--header-file "$file")
   fi
-  printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" --kind "$kind" \
-    ${header[@]+"${header[@]}"} "$@"
+  # A graph item the prune's identity may not see answers 404 (graph
+  # entitlement); those IDs are tombstoned directly (fix-legal-fixture-prune D4).
+  case "$kind" in
+    graph/*)
+      hidden="$(mktemp "${TMPDIR:-/tmp}/opencg-prune-hidden.XXXXXX")" || return 1
+      extra=(--not-found-file "$hidden")
+      ;;
+  esac
+  count="$(printf '%s\n' "$batch" | python3 "$PRUNE_PY" tombstone --base "$PIPELINE_URL" \
+    --kind "$kind" ${header[@]+"${header[@]}"} ${extra[@]+"${extra[@]}"} "$@")" \
+    || { [ -z "$hidden" ] || rm -f "$hidden"; return 1; }
+  if [ -n "$hidden" ]; then
+    if [ -s "$hidden" ]; then
+      direct="$(_prune_graph_direct "$kind" <"$hidden")" || { rm -f "$hidden"; return 1; }
+    fi
+    rm -f "$hidden"
+  fi
+  printf '%s' "$((count + direct))"
+}
+
+# _prune_graph_direct KIND: tombstone the graph IDs on stdin through the
+# pipeline's GraphStore, in its container (prune.py graph-direct).
+_prune_graph_direct() {
+  "${COMPOSE[@]}" exec -T pipeline uv run --no-sync --package opencg-pipeline \
+    python -c "$(cat "$PRUNE_PY")" graph-direct --tag "$PRUNE_HELPER_TAG" --kind "$1" \
+    --tenant "$PRUNE_TENANT" --actor "opencg-smoke-prune (direct)"
 }
 
 # _prune_select [IDS...]: which copies (all, or only IDS) to prune now, oldest
@@ -807,6 +945,15 @@ fixture_prune() {
   }
   PRUNE_KEEP=" $* "
   _prune_settings || return 1
+  # Decided here, in the caller's shell, so every batch's subshell sees it.
+  PRUNE_CLIENT=opencg-smoke
+  if [ "$PRUNE_AUTH_MODE" = "oidc" ]; then
+    if auth_header_file opencg-smoke-prune >/dev/null 2>&1; then
+      PRUNE_CLIENT=opencg-smoke-prune
+    else
+      echo "prune: no token for opencg-smoke-prune; using opencg-smoke (graph items it may not see are tombstoned directly)" >&2
+    fi
+  fi
 
   registry="$(psql_value "-- prune: registry
     SELECT to_regclass('$FIXTURE_REGISTRY') IS NOT NULL
@@ -993,21 +1140,21 @@ print(f"{total:g}")
 # MCP over Streamable HTTP: initialize, call one tool, close the session.
 # ---------------------------------------------------------------------------
 
-# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context over HTTP and
-# print the result's correlation_id. In oidc mode it sends the opencg-smoke
-# service account's token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set
-# (in the environment or .env). The token is never printed.
-mcp_retrieve() {
+# mcp_tool_call MCP_URL TOOL ARGS_JSON: call one tool over HTTP and print the
+# text of its result. In oidc mode it sends the opencg-smoke service account's
+# token; in none mode OPENCG__MCP__HTTP_TOKEN when it is set (in the environment
+# or .env). The token is never printed.
+mcp_tool_call() {
   local token
   if [ "$TEST_AUTH_MODE" = "oidc" ]; then
     token="$(bearer_token opencg-smoke)" || { echo "no token for opencg-smoke" >&2; return 1; }
   else
     token="$(cfg OPENCG__MCP__HTTP_TOKEN "")"
   fi
-  MCP_TOKEN="$token" python3 - "$1" "$2" <<'PY'
+  MCP_TOKEN="$token" python3 - "$1" "$2" "$3" <<'PY'
 import json, os, sys, urllib.error, urllib.request
 
-url, query = sys.argv[1], sys.argv[2]
+url, tool, arguments = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 token = os.environ.get("MCP_TOKEN", "").strip()
 session = None
 
@@ -1055,18 +1202,27 @@ result_for(post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
 }}), 1)
 post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 result = result_for(post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-    "name": "opencg/retrieve_for_context",
-    "arguments": {"query": query, "top_k": 5, "token_budget": 1000},
+    "name": tool,
+    "arguments": arguments,
 }}), 2)
 if result.get("isError"):
     raise SystemExit(f"tool call failed: {result['content'][0]['text']}")
-payload = json.loads(result["content"][0]["text"])
 try:
     post(None, method="DELETE")
 except SystemExit:
     pass  # closing the session is best effort
-print(payload["correlation_id"])
+print(result["content"][0]["text"])
 PY
+}
+
+# mcp_retrieve MCP_URL QUERY: call opencg/retrieve_for_context as opencg-smoke
+# and print the result's correlation ID.
+mcp_retrieve() {
+  local text
+  text="$(mcp_tool_call "$1" opencg/retrieve_for_context \
+    "$(python3 -c 'import json, sys; print(json.dumps({"query": sys.argv[1], "top_k": 5, "token_budget": 1000}))' "$2")")" \
+    || return 1
+  printf '%s' "$text" | python3 -c 'import json, sys; print(json.load(sys.stdin)["correlation_id"])'
 }
 
 # ---------------------------------------------------------------------------
@@ -1156,4 +1312,306 @@ elif missing_cid:
 else:
     print(f"ok {trace_id} spans={len(names)}")
 ' "$@"
+}
+
+# ----- Loki (observability overlay) ------------------------------------------
+#
+# Loki's OTLP path keeps `service_name` as a stream label and `trace_id`,
+# `span_id` and the record attributes (`correlation_id`, ...) as structured
+# metadata. Every helper asks for categorised labels and merges the stream
+# labels with each entry's metadata, so it reads the same either way.
+
+# loki_entries LOKI_URL QUERY START_NS LIMIT: print a JSON list of
+# {"line", "labels"} objects (labels = stream labels + metadata), or nothing
+# when the query fails.
+loki_entries() {
+  local loki="$1" query="$2" start="$3" limit="$4"
+  curl -fsS -G "$loki/loki/api/v1/query_range" \
+    -H 'X-Loki-Response-Encoding-Flags: categorize-labels' \
+    --data-urlencode "query=$query" \
+    --data-urlencode "start=$start" \
+    --data-urlencode "end=$(( $(date +%s) + 300 ))000000000" \
+    --data-urlencode "limit=$limit" \
+    --data-urlencode "direction=forward" \
+    2>/dev/null | python3 -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)["data"]["result"]
+except Exception:
+    raise SystemExit(0)
+entries = []
+for stream in result:
+    base = dict(stream.get("stream") or {})
+    for value in stream.get("values") or []:
+        labels = dict(base)
+        if len(value) > 2 and isinstance(value[2], dict):
+            # Categorised ({"structuredMetadata": {...}, "parsed": {...}}) or flat.
+            for key, group in value[2].items():
+                if isinstance(group, dict):
+                    labels.update(group)
+                else:
+                    labels[key] = group
+        entries.append({"line": value[1], "labels": labels})
+print(json.dumps(entries))
+'
+}
+
+# loki_call_check LOKI_URL CORRELATION_ID TRACE_ID START_NS: prints "ok <n>"
+# when the call's lines come from both the MCP server and the pipeline and all
+# carry TRACE_ID (compared as 32 lower-case hex digits); otherwise why not.
+loki_call_check() {
+  local loki="$1" cid="$2" trace_id="$3" start="$4"
+  loki_entries "$loki" "{service_name=~\"opencg-.+\"} | correlation_id=\"$cid\"" "$start" 1000 \
+    | python3 -c '
+import json, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+norm = lambda t: (t or "").lower().zfill(32)
+want = norm(sys.argv[1])
+services = {e["labels"].get("service_name") for e in entries}
+missing = {"opencg-mcp-server", "opencg-pipeline"} - services
+traces = {norm(e["labels"].get("trace_id")) for e in entries}
+if missing:
+    print(f"no lines from {sorted(missing)} (found {sorted(s for s in services if s)})")
+elif traces != {want}:
+    print(f"lines carry trace ids {sorted(traces)}, want {want}")
+else:
+    print(f"ok {len(entries)}")
+' "$trace_id"
+}
+
+# loki_has_lines LOKI_URL SERVICE START_NS: true when SERVICE has a line since START_NS.
+loki_has_lines() {
+  local count
+  count="$(loki_entries "$1" "{service_name=\"$2\"}" "$3" 1 \
+    | python3 -c 'import json, sys; raw = sys.stdin.read().strip(); print(len(json.loads(raw)) if raw else 0)')"
+  [ "${count:-0}" -gt 0 ]
+}
+
+# loki_leak_check LOKI_URL START_NS TEXT: prints "ok <n>" when no line since
+# START_NS contains TEXT or a bearer token, in its text, labels or metadata.
+# Fails on a full page (5000, Loki's default max_entries_limit_per_query), so a
+# truncated window can't pass.
+loki_leak_check() {
+  local loki="$1" start="$2" text="$3"
+  loki_entries "$loki" '{service_name=~"opencg-.+"}' "$start" 5000 | python3 -c '
+import json, re, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    print("Loki query failed")
+    raise SystemExit(0)
+entries = json.loads(raw)
+if len(entries) >= 5000:
+    print(f"{len(entries)} lines: the window was truncated, cannot prove no leak")
+    raise SystemExit(0)
+text = sys.argv[1].lower()
+bearer = re.compile(r"(?i)bearer [a-z0-9._~+/=-]{20,}")
+for entry in entries:
+    blob = entry["line"] + " " + json.dumps(entry["labels"], ensure_ascii=False)
+    service = entry["labels"].get("service_name")
+    if text in blob.lower():
+        print(f"{service} logged the query text (a line or its metadata)")
+        raise SystemExit(0)
+    if bearer.search(blob):
+        print(f"{service} logged a bearer token")
+        raise SystemExit(0)
+print(f"ok {len(entries)}")
+' "$text"
+}
+
+# grafana_loki_wiring_check GRAFANA_URL PASSWORD: prints "ok" when the Loki
+# datasource links trace_id to Tempo with the literal ${__value.raw}, and Tempo
+# links traces to Loki with a custom query holding the literal ${__trace.traceId}.
+grafana_loki_wiring_check() {
+  local grafana="$1" password="$2" loki tempo
+  loki="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-loki" 2>/dev/null || true)"
+  tempo="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-tempo" 2>/dev/null || true)"
+  LOKI_DS="$loki" TEMPO_DS="$tempo" python3 -c '
+import json, os
+try:
+    loki = json.loads(os.environ["LOKI_DS"])
+    tempo = json.loads(os.environ["TEMPO_DS"])
+except Exception:
+    print("could not read the opencg-loki or opencg-tempo datasource")
+    raise SystemExit(0)
+fields = (loki.get("jsonData") or {}).get("derivedFields") or []
+link = [
+    f for f in fields
+    if f.get("matcherType") == "label"
+    and f.get("matcherRegex") == "trace_id"
+    and f.get("datasourceUid") == "opencg-tempo"
+]
+t2l = (tempo.get("jsonData") or {}).get("tracesToLogsV2") or {}
+if not link:
+    print("opencg-loki has no trace_id label-matcher link to opencg-tempo")
+elif link[0].get("url") != "${__value.raw}":
+    url = link[0].get("url")
+    print(f"opencg-loki trace link url is {url!r}, want the literal ${{__value.raw}}")
+elif t2l.get("datasourceUid") != "opencg-loki":
+    print("opencg-tempo has no traces-to-logs link to opencg-loki")
+elif t2l.get("customQuery") is not True or t2l.get("filterByTraceID") is not False:
+    custom, by_trace = t2l.get("customQuery"), t2l.get("filterByTraceID")
+    print(f"opencg-tempo traces-to-logs: customQuery={custom} filterByTraceID={by_trace}")
+elif "${__trace.traceId}" not in (t2l.get("query") or ""):
+    query = t2l.get("query")
+    print(f"opencg-tempo traces-to-logs query lacks the literal ${{__trace.traceId}}: {query!r}")
+else:
+    print("ok")
+'
+}
+
+# prom_rule_group_check PROMETHEUS_URL GROUP EXPECTED_COUNT: prints "ok <count>"
+# when Prometheus lists rule group GROUP with EXPECTED_COUNT alerting rules,
+# every rule with health == "ok".
+prom_rule_group_check() {
+  local prom="$1" group="$2" expected="$3" payload
+  payload="$(curl -fsS "$prom/api/v1/rules?type=alert" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+group_name, expected = sys.argv[1], int(sys.argv[2])
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("could not decode Prometheus /api/v1/rules response")
+    raise SystemExit(0)
+if data.get("status") != "success":
+    print("Prometheus rules API status=%r" % (data.get("status"),))
+    raise SystemExit(0)
+groups = (data.get("data") or {}).get("groups") or []
+matches = [g for g in groups if g.get("name") == group_name]
+if not matches:
+    print(f"rule group {group_name!r} is missing from Prometheus /api/v1/rules")
+    raise SystemExit(0)
+rules = matches[0].get("rules") or []
+if len(rules) != expected:
+    print(f"rule group {group_name!r} has {len(rules)} rules, expected {expected}")
+    raise SystemExit(0)
+unhealthy = [
+    "%s:%s" % (r.get("name"), r.get("health"))
+    for r in rules
+    if r.get("health") != "ok"
+]
+if unhealthy:
+    print(f"unhealthy rules in {group_name!r}: {unhealthy}")
+    raise SystemExit(0)
+print(f"ok {len(rules)}")
+' "$group" "$expected"
+}
+
+# prom_alertmanagers_check PROMETHEUS_URL: prints "ok <count>" when Prometheus
+# has at least one active Alertmanager.
+prom_alertmanagers_check() {
+  local prom="$1" payload
+  payload="$(curl -fsS "$prom/api/v1/alertmanagers" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("could not decode Prometheus /api/v1/alertmanagers response")
+    raise SystemExit(0)
+if data.get("status") != "success":
+    print("Prometheus alertmanagers API status=%r" % (data.get("status"),))
+    raise SystemExit(0)
+active = (data.get("data") or {}).get("activeAlertmanagers") or []
+if not active:
+    print("Prometheus lists no active Alertmanagers")
+    raise SystemExit(0)
+print(f"ok {len(active)}")
+'
+}
+
+# am_watchdog_check ALERTMANAGER_URL: prints "ok" when OpencgAlertingWatchdog
+# is listed as active in Alertmanager's /api/v2/alerts.
+am_watchdog_check() {
+  local am="$1" payload
+  payload="$(curl -fsS "$am/api/v2/alerts" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    alerts = json.load(sys.stdin)
+except Exception:
+    print("could not decode Alertmanager /api/v2/alerts response")
+    raise SystemExit(0)
+if not isinstance(alerts, list):
+    print("Alertmanager /api/v2/alerts did not return a JSON array")
+    raise SystemExit(0)
+if not alerts:
+    print("Alertmanager returned no active alerts")
+    raise SystemExit(0)
+for alert in alerts:
+    labels = alert.get("labels") or {}
+    state = (alert.get("status") or {}).get("state")
+    if labels.get("alertname") == "OpencgAlertingWatchdog" and state == "active":
+        print("ok")
+        raise SystemExit(0)
+print("OpencgAlertingWatchdog not active in Alertmanager")
+'
+}
+
+# am_leak_check ALERTMANAGER_URL QUERY_TEXT: prints "ok <count>" when Alertmanager
+# holds active alerts and none of their labels or annotations contains QUERY_TEXT
+# or "Bearer ".
+am_leak_check() {
+  local am="$1" text="$2" payload
+  payload="$(curl -fsS "$am/api/v2/alerts" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+needle = sys.argv[1].lower()
+try:
+    alerts = json.load(sys.stdin)
+except Exception:
+    print("could not decode Alertmanager /api/v2/alerts response")
+    raise SystemExit(0)
+if not isinstance(alerts, list):
+    print("Alertmanager /api/v2/alerts did not return a JSON array")
+    raise SystemExit(0)
+if not alerts:
+    print("Alertmanager returned no active alerts")
+    raise SystemExit(0)
+for alert in alerts:
+    name = (alert.get("labels") or {}).get("alertname", "<unknown>")
+    blob = json.dumps(
+        {"labels": alert.get("labels") or {}, "annotations": alert.get("annotations") or {}},
+        ensure_ascii=False,
+    )
+    if needle in blob.lower():
+        print(f"alert {name} leaked query text")
+        raise SystemExit(0)
+    if "Bearer " in blob or "bearer " in blob.lower():
+        print(f"alert {name} leaked a Bearer token")
+        raise SystemExit(0)
+print(f"ok {len(alerts)}")
+' "$text"
+}
+
+# grafana_alertmanager_check GRAFANA_URL PASSWORD: prints "ok" when Grafana
+# provisions the `opencg-alertmanager` datasource pointing at Alertmanager.
+grafana_alertmanager_check() {
+  local grafana="$1" password="$2" payload
+  payload="$(curl -fsS -u "admin:$password" "$grafana/api/datasources/uid/opencg-alertmanager" 2>/dev/null || true)"
+  printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    ds = json.load(sys.stdin)
+except Exception:
+    print("could not read the opencg-alertmanager datasource")
+    raise SystemExit(0)
+jd = ds.get("jsonData") or {}
+if ds.get("uid") != "opencg-alertmanager":
+    print("unexpected datasource uid %r" % (ds.get("uid"),))
+elif ds.get("type") != "alertmanager":
+    print("opencg-alertmanager type is %r, want alertmanager" % (ds.get("type"),))
+elif ds.get("url") != "http://alertmanager:9093":
+    print("opencg-alertmanager url is %r, want http://alertmanager:9093" % (ds.get("url"),))
+elif jd.get("implementation") != "prometheus":
+    print("opencg-alertmanager implementation is %r, want prometheus" % (jd.get("implementation"),))
+elif jd.get("handleGrafanaManagedAlerts") is not False:
+    print("opencg-alertmanager must set handleGrafanaManagedAlerts=false")
+else:
+    print("ok")
+'
 }

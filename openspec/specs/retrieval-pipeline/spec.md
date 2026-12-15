@@ -73,13 +73,7 @@ The pipeline service SHALL expose entity-side read endpoints used by the admin U
 
 ### Requirement: Vector search HTTP endpoint
 
-The pipeline service SHALL expose `POST /search/vector` accepting `{"query": <string>, "top_k"?: <int 1..100>, "filters"?: { … }}`. The endpoint MUST embed the query through the same embeddings client used by the retrieve path and MUST return `{"hits": [{ "entity_id", "score", "source", "source_uri", "title", "classification", "snippet" }], "model": "…", "provider": "…", "tokens_in": <int> }`.
-
-The endpoint MUST NOT return hits whose catalogue entity is tombstoned. It SHALL over-fetch from the vector index (up to `min(2 × top_k, 200)` points), drop tombstoned hits using the catalog store's live-subset lookup, and return at most `top_k` hits. It MUST record the number of dropped hits as the `tombstoned_filtered` attribute of its span.
-
-The endpoint MUST NOT return hits the caller is not entitled to. After the tombstone filter, it MUST submit the remaining hits to the `opencg.entitlement` policy in one request with the caller's identity, drop denied hits, and record their number as the `entitlement_filtered` attribute of its span. When the policy is unavailable it MUST respond `503` with `code = "policy_unavailable"`.
-
-The endpoint MUST NOT write an audit row. It MUST emit an OTel span and increment the token counter as defined in the "Per-stage token accounting" requirement above.
+The pipeline service SHALL expose `POST /search/vector` accepting `{query, top_k?: 1..100, filters?}`. It MUST embed the query with the retrieve path's embeddings client and return `{hits: [{entity_id, score, source, source_uri, title, classification, snippet}], model, provider, tokens_in}`. It MUST NOT return tombstoned or non-entitled hits, MUST NOT write an audit row, and MUST emit an OTel span and count tokens as "Per-stage token accounting" requires.
 
 #### Scenario: Vector search end-to-end
 
@@ -108,7 +102,6 @@ The endpoint MUST NOT write an audit row. It MUST emit an OTel span and incremen
 
 - **WHEN** a principal without the `legal` role searches with a query that matches a `confidential:legal` entity
 - **THEN** no hit carries that `entity_id`
-- **AND** the span's `entitlement_filtered` attribute counts it
 
 ### Requirement: Ingestion control proxies
 
@@ -319,7 +312,7 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 
 ### Requirement: API action authorization
 
-Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
+Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
 
 #### Scenario: Reader cannot edit the graph
 
@@ -331,6 +324,11 @@ Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map t
 
 - **WHEN** a contributor adds a pipeline route without an action mapping
 - **THEN** the route-coverage unit test fails and names the route
+
+#### Scenario: Audit routes have their own actions
+
+- **WHEN** a client calls `GET /audit/search` or `POST /audit/{audit_id}/legal-hold`
+- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search` or `audit.legal_hold` respectively, not `audit.read`
 
 ### Requirement: Default action permissions
 
@@ -348,12 +346,27 @@ The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `
 
 ### Requirement: Entitlement on entity routes
 
-`GET /entities` and `GET /entities/{id}` SHALL apply the same `opencg.entitlement` decision as `/retrieve`: a row the caller may not retrieve MUST NOT be listed, and `GET /entities/{id}` MUST respond `404` for it, exactly as for a missing entity. Policy unavailability MUST respond `503 policy_unavailable`.
+`GET /entities` and `GET /entities/{id}` SHALL apply the same `opencg.entitlement` rules as `/retrieve`: a row the caller may not retrieve MUST NOT be listed, and `GET /entities/{id}` MUST respond `404` for it, as for a missing entity. `GET /entities` MUST take the caller's entitled classifications from one OPA call and filter in Postgres, so each page and `total` hold only visible rows. Policy unavailability MUST respond `503 policy_unavailable`.
 
 #### Scenario: Reader cannot open a confidential entity by id
 
 - **WHEN** a principal with roles `["reader"]` requests `GET /entities/{id}` for a `confidential:legal` entity
 - **THEN** the response is `404` and contains none of the entity's text
+
+#### Scenario: An all-hidden first page is filled with visible rows
+
+- **WHEN** the 50 newest entities are `confidential:compliance` and a principal with roles `["reader"]` calls `GET /entities?limit=50`
+- **THEN** the response holds the 50 newest `public` or `internal` entities
+
+#### Scenario: Total counts visible rows only
+
+- **WHEN** the catalogue holds 5,600 `public` or `internal` entities and 2,040 confidential ones, and a principal with roles `["reader"]` calls `GET /entities?limit=50&offset=100`
+- **THEN** `total` is 5,600
+
+#### Scenario: One policy call per list request
+
+- **WHEN** a principal calls `GET /entities?limit=200`
+- **THEN** the pipeline sends exactly one request to OPA's entitlement package
 
 ### Requirement: Audit routes scoped to the caller's tenant
 
@@ -472,3 +485,117 @@ Whatever `retrieval.basics.query_prefix` says, the dense leg SHALL count dense h
 
 - **WHEN** the document template is edited, the profile name is kept, and the index has not been re-embedded
 - **THEN** every dense hit embedded before the edit counts towards `profile_mismatch`
+
+### Requirement: Vector search fills top_k with visible hits
+
+`POST /search/vector` SHALL take the caller's entitled classifications from one OPA call before embedding and pass them to the vector-search wrapper. It MUST drop hits that are tombstoned, missing, or whose catalogue classification is outside the set, and MUST query again with twice the limit until it has `top_k` hits, the index has no more matches, or 1,000 points were scanned. Policy unavailability MUST respond `503 policy_unavailable`.
+
+#### Scenario: A reader gets a full result
+
+- **WHEN** a principal with roles `["reader"]` requests `top_k = 20` and at least 20 live `public` or `internal` points match the query
+- **THEN** the response contains 20 hits, in score order, none of them confidential
+
+#### Scenario: Tombstones trigger a refill
+
+- **WHEN** a client requests `top_k = 10` and 25 of the first 40 matching points are tombstoned
+- **THEN** the route queries again with a larger limit and returns 10 live hits, in score order
+- **AND** the span records `scan_rounds = 2`
+
+#### Scenario: A stale payload is caught by the catalogue
+
+- **WHEN** a point's Qdrant payload says `internal` but its catalogue row is `confidential:legal`, and a principal without the `legal` role searches
+- **THEN** no hit carries that `entity_id`
+- **AND** the span's `entitlement_filtered` attribute counts it
+
+#### Scenario: No entitled classification means no embedding
+
+- **WHEN** a principal with no recognised role calls `POST /search/vector`
+- **THEN** the response has no hits and the embeddings client is not called
+
+### Requirement: Entity source counts endpoint
+
+The pipeline SHALL expose `GET /entities/sources`, mapped to the `entity.read` action, returning `{items: [{source, count}], total}`: the caller's visible entity counts per source, sorted by count descending then source, and their sum. It MUST take the entitled classifications from one OPA call, count the same rows as an unfiltered `GET /entities` for that caller, and respond `503 policy_unavailable` when policy is unavailable.
+
+#### Scenario: Counts match the list total
+
+- **WHEN** a principal with roles `["reader"]` calls `GET /entities/sources` and `GET /entities`
+- **THEN** the sources response's `total` equals the list response's `total`
+
+#### Scenario: The route has an action
+
+- **WHEN** the route-coverage unit test runs
+- **THEN** `("GET", "/entities/sources")` maps to `entity.read`
+
+### Requirement: Entitled reads reveal nothing about hidden rows
+
+Responses from `GET /entities`, `GET /entities/sources` and `POST /search/vector` SHALL be the same whether or not rows hidden from the caller exist: no count, field or status MUST depend on hidden rows. When policy is unavailable, the `503` body MUST be the generic `{"code": "policy_unavailable", "message": "access policy unavailable"}`, with the policy client's error only in the log and the span.
+
+#### Scenario: A hidden classification filter looks like no match
+
+- **WHEN** a principal with roles `["reader"]` calls `GET /entities?classification=confidential:legal` on a catalogue with legal entities
+- **THEN** the response is `200` with no items and `total` 0, the same as for `?classification=confidential:none`
+
+#### Scenario: Policy outage gives the generic body
+
+- **WHEN** OPA is unreachable and a client calls `GET /entities`, `GET /entities/sources` or `POST /search/vector`
+- **THEN** each response is `503` with the generic `policy_unavailable` body and names no entity
+
+### Requirement: Entity descriptions on entity reads
+
+`GET /entities` items and `GET /entities/{id}` SHALL include `description`, `owner` and `doc_type`, each null when absent, and the detail's lineage `parent` and `children` SHALL include `description`. These fields MUST follow the entity's existing entitlement: an entity the caller may not see is neither listed nor returned, so its description is never sent. No new route or action is added.
+
+#### Scenario: Entitled reader sees the description
+
+- **WHEN** a caller allowed to read an internal document calls `GET /entities/{id}` for it
+- **THEN** the response includes its `description`, `owner` and `doc_type`
+- **AND** each lineage child includes its own `description`
+
+#### Scenario: Hidden entity hides its description
+
+- **WHEN** a principal with roles `["reader"]` calls `GET /entities/{id}` for a `confidential:legal` document that has a description
+- **THEN** the response is `404`
+- **AND** `GET /entities` does not list that document or its description
+
+#### Scenario: Older rows
+
+- **WHEN** an entity has no description yet because the backfill has not run
+- **THEN** the endpoints return it with `description: null`
+
+### Requirement: Readiness checks the description column
+
+The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when `opencg.entity.description` is missing, naming `opencg.entity.description` and `096_entity_description.sql`.
+
+#### Scenario: Unapplied description script
+
+- **WHEN** an existing volume lacks `opencg.entity.description`
+- **THEN** the pipeline's `/readyz` responds `503` naming `opencg.entity.description` and `096_entity_description.sql`
+
+### Requirement: Description edit route
+
+`PATCH /entities/{entity_id}` SHALL set an entity's description to the given text, or reset it to `metadata.description_derived` when given `null`. Text MUST be trimmed and be 1 to 300 characters with no newline; any other value or key MUST be rejected with 422 `invalid_arguments`. The route MUST be authorised as the action `entity.edit`, granted to `admin` only, and MUST apply the entity's entitlement, returning 404 for an entity the caller may not see and 409 `tombstoned` for a tombstoned one. The response SHALL be the updated entity list item.
+
+#### Scenario: Admin edits a description
+
+- **WHEN** an admin sends `PATCH /entities/{id}` with `{"description": "Steps for reversing an NSF fee."}`
+- **THEN** the response's `description` is that text
+- **AND** `GET /entities/{id}` returns it with `metadata.description_source = "edited"`, `description_edited_by` and `description_edited_at`
+
+#### Scenario: Reset to the derived text
+
+- **WHEN** an admin sends `{"description": null}` for an edited entity
+- **THEN** its `description` equals `metadata.description_derived` and `description_source` is the derived source again
+
+#### Scenario: Reader cannot edit
+
+- **WHEN** a principal with roles `["reader"]` sends the `PATCH`
+- **THEN** the response is 403 from the `opencg.admin` policy and nothing changes
+
+#### Scenario: Hidden entity
+
+- **WHEN** an admin without the `legal` role sends the `PATCH` for a `confidential:legal` document
+- **THEN** the response is 404 and nothing changes
+
+#### Scenario: Invalid text
+
+- **WHEN** the description is empty after trimming, longer than 300 characters, or contains a newline
+- **THEN** the response is 422 with `code = "invalid_arguments"`

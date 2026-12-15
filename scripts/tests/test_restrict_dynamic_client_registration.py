@@ -35,6 +35,7 @@ EXPECTED_CLIENTS = [
     "opencg-admin-ui",
     "opencg-smoke",
     "opencg-smoke-legal",
+    "opencg-smoke-prune",
     "opencg-smoke-reader",
     "realm-management",
     "security-admin-console",
@@ -453,7 +454,7 @@ def test_restrict_fails_when_it_cannot_read_every_client(fake: Path) -> None:
     (fake / "clients.json").write_text(text)
     p = run_restrict(fake)
     assert p.returncode == 1
-    assert "read 10 clients but Keycloak listed 11" in p.stderr
+    assert "read 11 clients but Keycloak listed 12" in p.stderr
 
 
 def test_restrict_fails_on_a_client_without_a_clientid(fake: Path) -> None:
@@ -594,6 +595,7 @@ def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
         "client opencg-smoke (enabled)",
         "client opencg-smoke-reader (enabled)",
         "client opencg-smoke-legal (enabled)",
+        "client opencg-smoke-prune (enabled)",
         "user alice",
         "user bob",
         "user carol",
@@ -603,7 +605,9 @@ def test_restrict_fails_on_a_dev_imported_realm_after_turning_registration_off(
     assert (fake / "max-clients").read_text().strip() == "0"
 
 
-@pytest.mark.parametrize("smoke", ["opencg-smoke-reader", "opencg-smoke-legal"])
+@pytest.mark.parametrize(
+    "smoke", ["opencg-smoke-reader", "opencg-smoke-legal", "opencg-smoke-prune"]
+)
 def test_restrict_catches_a_dev_realm_with_opencg_smoke_disabled(fake: Path, smoke: str) -> None:
     objects = realm_clients()
     for obj in objects:
